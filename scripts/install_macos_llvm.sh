@@ -32,6 +32,9 @@ PY
 # Reuse the runner's runtime libraries. Upgrading them can pull in source
 # builds of CMake even though LLVM itself is installed from a bottle.
 toolchain="cppgm/ci/llvm@$major"
+if brew help trust >/dev/null 2>&1; then
+  brew trust --formula "$toolchain"
+fi
 runtime_dependencies=$(brew deps --formula --topological "$toolchain")
 for dependency in $runtime_dependencies; do
   if ! brew list --versions "$dependency" >/dev/null 2>&1; then
