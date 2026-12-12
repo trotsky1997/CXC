@@ -258,7 +258,9 @@ int test_runner_real_main(int argc, char** argv) {
         self.healthy()
 
     def test_timeout_kills_descendant_after_leader_exits_on_term(self):
-        self.assertEqual(self.send(self.request('descendants', self.path / 'ids', wall=100)), ['124', 'timeout'])
+        # Allow the probe to exec, fork and record both PIDs on a busy host.
+        # A timeout before that point would never exercise group cleanup.
+        self.assertEqual(self.send(self.request('descendants', self.path / 'ids', wall=1000)), ['124', 'timeout'])
         for pid in self.wait_ids():
             self.assert_gone(pid)
         self.healthy()
