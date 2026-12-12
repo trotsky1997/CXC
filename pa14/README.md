@@ -442,6 +442,10 @@ substituted requirement. A call or operator with dependent operands can
 find declarations from associated namespaces at instantiation. See N4861
 `[expr.prim.req]`, `[temp.dep.expr]` and `[temp.dep.candidate]`.
 
+Type dumps walk the names of a local parameter's dependent array bound after an
+invalid type in it. The required `tests/types/` lane checks that walk with
+`--emit-types`.
+
 ### C++20 named concepts
 
 A concept is a namespace-scope template definition with a boolean constraint;

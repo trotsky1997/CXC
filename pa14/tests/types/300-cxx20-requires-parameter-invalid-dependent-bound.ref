@@ -1,0 +1,22 @@
+1 translation units
+start translation unit 1
+translation-unit
+  scope namespace <global>
+    concept Sized
+    concept Aligned
+    concept Pointer
+    variable sized bool
+    variable aligned bool
+    variable pointer bool
+    scope template-parameters
+      type T typename T
+      type Holder struct Holder
+      scope class Holder
+        variable value const int
+    scope template-parameters
+      type T typename T
+    scope template-parameters
+      type T typename T
+    scope template-parameters
+      type T typename T
+end translation unit

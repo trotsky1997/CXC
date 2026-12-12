@@ -20,6 +20,7 @@ VPATH = $(SRC)
 RDEPDIR = $(OBJ)/release/.d
 DDEPDIR = $(OBJ)/debug/.d
 CONTROL_TEST_ROOT ?= tests/controls
+TYPE_TEST_ROOT ?= tests/types
 
 $(shell mkdir -p $(RDEPDIR) $(DDEPDIR) >/dev/null)
 
@@ -71,10 +72,15 @@ CONTROLS_RUN = if [ -d "$(CONTROL_TEST_ROOT)" ]; then \
 		perl ../scripts/compare_results_common.pl control_t ref my "$(CONTROL_TEST_ROOT)"; \
 	fi
 
+TYPES_RUN = CPPGM_APP_ARGS="--emit-types --target=x86_64-linux-gnu" scripts/run_all_tests.pl
+TYPES_COMPARE = perl ../scripts/compare_results_common.pl text_t
+
 test: $(TEST_DEPS)
-	@scripts/run_all_tests.pl $(CPPGM_TEST_APP) my tests
-	@scripts/compare_results.pl ref my tests
+	@scripts/run_all_tests.pl $(CPPGM_TEST_APP) my "tests/general tests/spec"
+	@scripts/compare_results.pl ref my "tests/general tests/spec"
 	@$(CONTROLS_RUN)
+	@$(TYPES_RUN) $(CPPGM_TEST_APP) my "$(TYPE_TEST_ROOT)"
+	@$(TYPES_COMPARE) ref my "$(TYPE_TEST_ROOT)"
 
 test-controls: $(TEST_DEPS)
 	@$(CONTROLS_RUN)
@@ -83,15 +89,19 @@ ref-test:
 	@$(REF_TEST_RUN)
 
 REF_TEST_RUN = case "$(TEST)" in \
+	"") scripts/run_all_tests.pl $(REF_TEST_APP) ref "tests/general tests/spec" && $(TYPES_RUN) $(REF_TEST_APP) ref "$(TYPE_TEST_ROOT)" ;; \
+	$(TYPE_TEST_ROOT)|$(TYPE_TEST_ROOT)/*) $(TYPES_RUN) $(REF_TEST_APP) ref "$(TEST)" ;; \
 	$(CONTROL_TEST_ROOT)/*) echo "$(TEST): self-checking control has no reference sidecar" ;; \
 	*) scripts/run_all_tests.pl $(REF_TEST_APP) ref "$(if $(strip $(TEST)),$(TEST),tests)" ;; \
 esac
 
 CHECK_RUN = case "$(TEST)" in \
+	$(TYPE_TEST_ROOT)|$(TYPE_TEST_ROOT)/*) $(TYPES_RUN) $(CPPGM_TEST_APP) check "$(TEST)" ;; \
 	$(CONTROL_TEST_ROOT)/*) CPPGM_CONTROL_NATIVE_APP="$(NATIVE_REFERENCE_APP)" perl ../scripts/run_all_tests_common.pl control_t $(CPPGM_TEST_APP) check "$(TEST)" ;; \
 	*) scripts/run_all_tests.pl $(CPPGM_TEST_APP) check "$(TEST)" ;; \
 esac
 CHECK_COMPARE = case "$(TEST)" in \
+	$(TYPE_TEST_ROOT)|$(TYPE_TEST_ROOT)/*) $(TYPES_COMPARE) ref check "$(TEST)" ;; \
 	$(CONTROL_TEST_ROOT)/*) perl ../scripts/compare_results_common.pl control_t ref check "$(TEST)" ;; \
 	*) scripts/compare_results.pl ref check "$(TEST)" ;; \
 esac

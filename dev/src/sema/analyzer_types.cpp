@@ -195,7 +195,8 @@ void Analyzer::specifiers(const syntax::Slice<syntax::DeclSpecifier>& list, Scop
 	out.uses = names_.dependent_uses();
 	const auto named_with_alignment = [&](const syntax::Name& name) {
 		const Type* named = named_type(name, scope);
-		if (named_binding_->aligned_alias)
+		// A name that failed (in a substitution, 14.8.2p8) found no binding.
+		if (named != nullptr && named_binding_->aligned_alias)
 			out.alias_alignment = declared_alignment(named_binding_, 0);
 		return named;
 	};
