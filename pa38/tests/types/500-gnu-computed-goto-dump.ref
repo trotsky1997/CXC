@@ -1,0 +1,10 @@
+1 translation units
+start translation unit 1
+translation-unit
+  scope namespace <global>
+    function dispatch function of (int) returning int
+    scope function dispatch
+      parameter condition int
+      scope block
+        variable target pointer to void
+end translation unit

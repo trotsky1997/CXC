@@ -2465,10 +2465,15 @@ AbiNode ProgramLowering::aggregate_argument_expression(const sema::Type* value)
 		const sema::DataMember* member = cls->members;
 		for (; member->ordinal + 1 != value->bound; member = member->next)
 			continue;
-		const Identifier* name = member->variable->name;
+		// An anonymous struct or union member is designated by its first
+		// named member, as GCC and Clang mangle it.
+		const Identifier* name = member->variable->name != nullptr
+			? member->variable->name
+			: FirstNamedMember(sema::ClassOf(member->variable->type));
 		const sema::Type* subobject = value->params[0];
-		if (member == cls->members && subobject->bound == 0 && subobject->param_count == 0 &&
-			subobject->entity == nullptr)
+		if (name == nullptr ||
+			(member == cls->members && subobject->bound == 0 && subobject->param_count == 0 &&
+				subobject->entity == nullptr))
 			return abi_graph_.expression_list(abi_pack_operation_code('t', 'l'), target, nullptr, 0);
 		const AbiNode source_name = abi_graph_.string(name->spelling, name->length);
 		const AbiNode init = aggregate_argument_expression(subobject);

@@ -1,0 +1,9 @@
+function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
+  block ^entry:
+    %t1 = cmp eq u8 1, 0
+    %t2 = convert trunc i32 i64 %t1
+    %t3 = binary mul nowrap i32 2, %t2
+    %t4 = convert zext i32 u8 0
+    %t5 = binary add nowrap i32 %t4, %t3
+    return i32 %t5
+}

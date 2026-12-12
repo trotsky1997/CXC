@@ -1125,8 +1125,9 @@ FunctionEntity* Analyzer::closure_call(ClassEntity* closure, const syntax::Lambd
 	placeholder_suffix_ = saved_placeholder;
 	pending_prototype_ = saved_prototype;
 	// A deferred reserved builtin call in its declarator (see
-	// deferrable_statement): no call operator.
-	if (deferred_reserved_call())
+	// deferrable_statement), or an invalid parameter or result type in a
+	// substitution (14.8.2p8): no call operator.
+	if (failed())
 		return nullptr;
 	// 10.4p3: no parameter or return type is an abstract class (a deduced
 	// one: see deduced_result).

@@ -1,0 +1,17 @@
+function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
+  block ^entry:
+    %t1 = convert zext i32 u8 0
+    %t2 = convert zext i32 u8 0
+    %t3 = binary add nowrap i32 %t1, %t2
+    %t4 = convert zext i32 u8 0
+    %t5 = binary add nowrap i32 %t3, %t4
+    %t6 = convert zext i32 u8 0
+    %t7 = binary add nowrap i32 %t5, %t6
+    %t8 = convert zext i32 u8 0
+    %t9 = binary add nowrap i32 %t7, %t8
+    %t10 = convert zext i32 u8 0
+    %t11 = binary add nowrap i32 %t9, %t10
+    %t12 = convert zext i32 u8 0
+    %t13 = binary add nowrap i32 %t11, %t12
+    return i32 %t13
+}

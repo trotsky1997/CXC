@@ -261,6 +261,9 @@ bool ConstantEvaluator::eval(const syntax::Expr& expr, Constant& value)
 			type = analyzer_.type_id(*trait.type, scope_);
 		else if (!operand_type(*trait.operand, type))
 			return false;
+		// An invalid type-id in a substitution (14.8.2p8) is its failure.
+		if (type == nullptr)
+			return false;
 		if (type->is_reference())
 			type = type->element;
 		if (analyzer_.template_depth_ != 0 && analyzer_.dependent_type(type))
@@ -640,6 +643,9 @@ bool ConstantEvaluator::conditional(const syntax::ConditionalExpr& expr, Constan
 
 bool ConstantEvaluator::cast(const Type* type, const syntax::Expr* operand, uint32_t location, Constant& value)
 {
+	// An invalid target type-id in a substitution (14.8.2p8) is its failure.
+	if (type == nullptr)
+		return false;
 	const Type* target = type->unqualified;
 	IntegralKind kind;
 	if (!IntegralKindOf(target, kind))
@@ -715,6 +721,9 @@ bool ConstantEvaluator::size_of(const syntax::SizeofExpr& expr, Constant& value)
 	if (expr.type != nullptr)
 		type = analyzer_.type_id(*expr.type, scope_);
 	else if (!operand_type(*expr.operand, type))
+		return false;
+	// An invalid type-id in a substitution (14.8.2p8) is its failure.
+	if (type == nullptr)
 		return false;
 	if (type->is_reference())
 		type = type->element;

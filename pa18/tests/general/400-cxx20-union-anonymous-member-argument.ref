@@ -1,0 +1,27 @@
+function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
+  block ^entry:
+    %t1 = call i32 @pick()
+    %t2 = call i32 @pick__2()
+    %t3 = binary add nowrap i32 %t1, %t2
+    %t4 = call i32 @pick__3()
+    %t5 = binary add nowrap i32 %t3, %t4
+    %t6 = call i32 @pick__4()
+    %t7 = binary add nowrap i32 %t5, %t6
+    return i32 %t7
+}
+function @pick() -> i32 [binding=weak, object=_Z4pickIXtl5Valuedi5firsttlNS0_Ut_ELi1EEEEEiv] {
+  block ^entry:
+    return i32 0
+}
+function @pick__2() -> i32 [binding=weak, object=_Z4pickIXtl5Valuedi5firsttlNS0_Ut_ELi1ELi2EEEEEiv] {
+  block ^entry:
+    return i32 0
+}
+function @pick__3() -> i32 [binding=weak, object=_Z4pickIXtl5Valuedi5otherLl3EEEEiv] {
+  block ^entry:
+    return i32 0
+}
+function @pick__4() -> i32 [binding=weak, object=_Z4pickIXtl5ValueEEEiv] {
+  block ^entry:
+    return i32 0
+}

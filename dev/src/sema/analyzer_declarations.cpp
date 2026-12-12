@@ -435,6 +435,9 @@ void Analyzer::simple_declaration(const syntax::SimpleDecl& decl, Scope* scope)
 			if (specifier != nullptr)
 				error(specifier->location, "an alignment-specifier on a bit-field");
 			bit_field_member(specifiers, init, *width, scope, decl.location, entity_alignment, entity_packed);
+			// A deferred reserved builtin call (see deferrable_statement).
+			if (deferred_reserved_call())
+				break;
 			settle_declaration_access(pending, retained, init.declared);
 			continue;
 		}
@@ -3444,7 +3447,10 @@ void Analyzer::bit_field_member(const Specifiers& specifiers, const syntax::Init
 		Constant value;
 		if (semantic())
 			integral_constant_operand(width_expr, scope, nullptr);
-		integer_constant_expression(width_expr, scope, value, true);
+		// A deferred reserved builtin call (see deferrable_statement), or a
+		// soft failure, leaves no width.
+		if (deferred_reserved_call() || !integer_constant_expression(width_expr, scope, value, true))
+			return;
 		if (IsScopedEnumeration(value.type) || (IsSignedConstant(value) && static_cast<int64_t>(value.bits) < 0))
 			error(width_expr.location, "invalid bit-field width");
 		width = value.bits;

@@ -1164,6 +1164,9 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 						attribute->kind == syntax::AttributeKind::VectorSize, scope, attribute->location);
 			}
 	}
+	// An invalid vector in a substitution (14.8.2p8) is its failure.
+	if (type == nullptr && failed())
+		return info;
 	// Names after a qualified declarator-id are looked up in the scope it
 	// names (3.4.3p3); the ptr-operators precede it.
 	Scope* after = scope;

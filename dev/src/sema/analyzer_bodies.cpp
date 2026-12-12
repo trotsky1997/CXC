@@ -879,9 +879,16 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 		const syntax::GotoStmt& jump = static_cast<const syntax::GotoStmt&>(stmt);
 		if (jump.target != nullptr)
 		{
-			if (body == nullptr)
+			if (semantic() && body == nullptr)
 				error(stmt.location, "computed goto requires a function body");
+			// A template's operand is typed where it is instantiated; a type
+			// dump checks its names only (as a throw's).
+			if (body == nullptr || body->pattern)
+				return expression(jump.target, scope);
 			ExprFacts* target = typed(*jump.target, scope);
+			// A deferred reserved builtin call (see deferrable_statement).
+			if (target == nullptr)
+				return;
 			const Type* type = decayed(target);
 			if (type->kind != TypeKind::Pointer || !IsVoid(type->element))
 				error(stmt.location, "computed goto requires a void pointer");

@@ -346,7 +346,12 @@ bool Analyzer::name_words(
 				type = value->canonical;
 			}
 			if (type == nullptr)
-				type = type_id(*argument.type, scope)->canonical;
+			{
+				type = type_id(*argument.type, scope);
+				if (type == nullptr)
+					return false;
+				type = type->canonical;
+			}
 			words.push_back(PointerWord(type));
 			if (resolving || !keyed_dependent_)
 			{
@@ -713,7 +718,10 @@ bool Analyzer::decltype_words(const syntax::Expr* expr, Scope* scope)
 	case syntax::ExprKind::Cast:
 	{
 		const syntax::CastExpr* cast = static_cast<const syntax::CastExpr*>(expr);
-		const Type* type = type_id(*cast->type, scope)->canonical;
+		const Type* type = type_id(*cast->type, scope);
+		if (type == nullptr)
+			return false;
+		type = type->canonical;
 		words.push_back(Word(kWordNode, kind | static_cast<uint64_t>(cast->cast) << 8));
 		words.push_back(PointerWord(type));
 		keyed_dependent_ = keyed_dependent_ || dependent_type(type);
@@ -939,7 +947,11 @@ bool Analyzer::size_words(const syntax::Expr& expr, Scope* scope)
 		Word(kWordNode, static_cast<uint64_t>(expr.kind) | keyword << 8 | (type != nullptr ? 1u : 0u) << 24));
 	if (type != nullptr)
 	{
-		const Type* operand_type = type_id(*type, scope)->canonical;
+		// An invalid type in a substitution (14.8.2p8), as in trait_words.
+		const Type* operand_type = type_id(*type, scope);
+		if (operand_type == nullptr)
+			return false;
+		operand_type = operand_type->canonical;
 		words.push_back(PointerWord(operand_type));
 		keyed_dependent_ = keyed_dependent_ || dependent_type(operand_type);
 		return true;

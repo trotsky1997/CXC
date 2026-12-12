@@ -985,7 +985,8 @@ assignments. `tests/controls/*.t` state an expected program result and run the
 generated LowIR through the supplied native backend.
 
 The required `tests/types/*.t` lane runs `--emit-types -x c`. It covers
-name traversal of GNU omitted-middle conditionals with a `gnu17` sidecar.
+name traversal of GNU omitted-middle conditionals and computed gotos with
+`gnu17` sidecars.
 
 `make test-wasm` runs the same source inputs through PA37's Wasm checker and
 their `.wasm-expect` result sidecars. It requires the pinned Wasm tools and SDK.
