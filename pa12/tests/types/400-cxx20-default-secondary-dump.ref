@@ -1,0 +1,32 @@
+1 translation units
+start translation unit 1
+translation-unit
+  scope namespace <global>
+    type C struct C
+    function operator!= function of (struct C, struct C) returning bool
+    scope class C
+      function operator< function of (lvalue-reference to const struct C) const returning bool
+      function operator<= function of (lvalue-reference to const struct C) const returning bool
+      function operator> function of (lvalue-reference to const struct C) const returning bool
+      function operator>= function of (lvalue-reference to const struct C) const returning bool
+      function operator!= function of (lvalue-reference to const struct C) const returning bool
+      scope function operator<
+        parameter __comparison_left lvalue-reference to const struct C
+        scope block
+      scope function operator<=
+        parameter __comparison_left lvalue-reference to const struct C
+        scope block
+      scope function operator>
+        parameter __comparison_left lvalue-reference to const struct C
+        scope block
+      scope function operator>=
+        parameter __comparison_left lvalue-reference to const struct C
+        scope block
+      scope function operator!=
+        parameter __comparison_left lvalue-reference to const struct C
+        scope block
+      scope function operator!=
+        parameter __comparison_left struct C
+        parameter __comparison_right struct C
+        scope block
+end translation unit

@@ -1880,7 +1880,8 @@ void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool une
 	{
 		const syntax::ConditionalExpr& conditional = static_cast<const syntax::ConditionalExpr&>(expr);
 		work.push_back(PendingExpr{ conditional.else_expr, unevaluated });
-		work.push_back(PendingExpr{ conditional.then_expr, unevaluated });
+		if (conditional.then_expr != nullptr)
+			work.push_back(PendingExpr{ conditional.then_expr, unevaluated });
 		work.push_back(PendingExpr{ conditional.condition, unevaluated });
 		return;
 	}

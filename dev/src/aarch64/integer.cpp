@@ -1115,9 +1115,40 @@ void Selector::search_cases(
 	out_.reference(Op::B, Fixup::Block, search.other);
 }
 
+void Selector::switch_value_edges(const lowir::Instruction& inst, BlockId from, Type type)
+{
+	const bool narrow = integer_bits(type.kind()) <= 32;
+	for (unsigned i = 0; i < inst.extra_count; i += 2)
+	{
+		const unsigned source = operand_register(inst.ops[0], type, 15);
+		const Value operand = body_.operands[inst.extra_first + i];
+		const unsigned value = operand_register(operand, type, 11);
+		out_.emit(narrow ? Op::SubsW : Op::Subs, 31, source, value);
+		const BlockId target = body_.operands[inst.extra_first + i + 1].index;
+		if (empty_edge(from, target))
+			out_.reference(Op::BCond, Fixup::Block, target, 0);
+		else
+		{
+			const auto next = static_cast<uint32_t>(out_.labels.size());
+			out_.labels.push_back(kNoId);
+			out_.reference(Op::BCond, Fixup::Block, next, 1);
+			edge(from, target);
+			out_.bind(next);
+		}
+	}
+	edge(from, inst.ops[1].index, true);
+}
+
 void Selector::switch_edges(const lowir::Instruction& inst, BlockId from)
 {
 	const Type type = type_of(inst.ops[0], Type::scalar(TypeKind::I64));
+	// SSA case operands can hold constants or runtime values, including loads.
+	for (unsigned i = 0; i < inst.extra_count; i += 2)
+		if (!body_.operands[inst.extra_first + i].is(ValueKind::Integer))
+		{
+			switch_value_edges(inst, from, type);
+			return;
+		}
 	const unsigned bits = type.is_pointer() ? 64 : integer_bits(type.kind());
 	const uint64_t mask = bits < 64 ? (uint64_t(1) << bits) - 1 : ~uint64_t(0);
 	std::vector<std::pair<int64_t, uint32_t>> cases;

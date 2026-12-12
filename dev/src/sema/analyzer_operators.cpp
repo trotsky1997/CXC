@@ -391,6 +391,9 @@ uint32_t Analyzer::builtin_operator(TokenKind op, const syntax::Slice<syntax::Ex
 	// (13.3.1.2p3). `,` has none (13.3.1.2p3), ++ and -- none for an
 	// enumeration (only arithmetic types, 13.6p3-p5).
 	const Type* t1 = operands[0]->facts->type;
+	// An unresolved overload set needs a target type from a user-defined candidate.
+	if (t1 == nullptr)
+		return 0;
 	const Type* boolean = types_.fundamental(FundamentalType::Bool);
 	if (operands.size == 1)
 	{
@@ -420,6 +423,8 @@ uint32_t Analyzer::builtin_operator(TokenKind op, const syntax::Slice<syntax::Ex
 		return 0;
 	}
 	const Type* t2 = operands[1]->facts->type;
+	if (t2 == nullptr)
+		return 0;
 	const Type* p1 = t1->kind == TypeKind::Array ? types_.pointer(t1->element) : t1->unqualified;
 	const Type* p2 = t2->kind == TypeKind::Array ? types_.pointer(t2->element) : t2->unqualified;
 	const Type* difference = types_.fundamental(FundamentalType::LongInt);
@@ -631,8 +636,6 @@ ExprFacts* Analyzer::overloaded_operator(
 	sequences_.clear();
 	++graph_.resolutions;
 	graph_.candidates += set.size();
-	const Type* left = operands[0]->facts->type;
-	const Type* right = count > 1 ? operands[1]->facts->type : nullptr;
 	const bool same_enumeration_list = operator_function_candidates(
 		op, operands, postfix, members_only, class_operand, 0);
 	// 13.3.1.2p3 bullet 3: class operands' built-in candidates (13.6)
@@ -644,7 +647,7 @@ ExprFacts* Analyzer::overloaded_operator(
 	// 13.3.1.2p3 bullet 3: operands of enumeration but no class type also
 	// have the built-in candidates (13.6), the best of which competes as a
 	// candidate of no function.
-	if (!class_operand && left != nullptr && (count == 1 || right != nullptr))
+	if (!class_operand)
 	{
 		const Type* parameters[2] = { nullptr, nullptr };
 		if (builtin_operator(op, operands, postfix, same_enumeration_list, parameters) == count)

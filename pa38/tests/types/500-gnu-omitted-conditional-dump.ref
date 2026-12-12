@@ -1,0 +1,21 @@
+1 translation units
+start translation unit 1
+translation-unit
+  scope namespace <global>
+    function omitted function of (int, int) returning int
+    function nested function of (int, int) returning int
+    function explicit function of (int, int, int) returning int
+    scope function omitted
+      parameter condition int
+      parameter fallback int
+      scope block
+    scope function nested
+      parameter condition int
+      parameter fallback int
+      scope block
+    scope function explicit
+      parameter condition int
+      parameter selected int
+      parameter fallback int
+      scope block
+end translation unit

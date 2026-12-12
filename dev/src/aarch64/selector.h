@@ -230,6 +230,7 @@ private:
 	void select(const lowir::Instruction& inst, lowir::BlockId block);
 	void atomic(const lowir::Instruction& inst);
 	void switch_edges(const lowir::Instruction& inst, lowir::BlockId block);
+	void switch_value_edges(const lowir::Instruction& inst, lowir::BlockId from, lowir::Type type);
 	struct SwitchSearch;
 	bool search_switch(SwitchSearch& search, lowir::BlockId from, lowir::Type type);
 	void search_cases(const SwitchSearch& search, uint32_t first, uint32_t past, int64_t lo, int64_t hi, bool compared);

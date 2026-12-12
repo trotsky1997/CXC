@@ -181,7 +181,8 @@ void Analyzer::analyze_comparison_body(
 	if (!function->deleted)
 		compound(body, scope, true);
 	function->deleted = function->deleted || substitution.failed();
-	if (!function->deleted && function->operator_token != TokenKind::OP_EQ &&
+	// Template patterns and type-only analysis have no synthesized return expression.
+	if (!function->deleted && !body.items.empty() && function->operator_token != TokenKind::OP_EQ &&
 		function->operator_token != TokenKind::OP_SPACESHIP)
 	{
 		const syntax::Expr* equivalent = static_cast<const syntax::ValueStmt*>(body.items[0])->value;

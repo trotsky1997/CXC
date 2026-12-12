@@ -1,0 +1,13 @@
+{
+  "lowir": true,
+  "hosted": true,
+  "units": [
+    "300-switch-temp-loaded.t.1"
+  ],
+  "commands": [
+    {
+      "exit": 0,
+      "stdout": ""
+    }
+  ]
+}
