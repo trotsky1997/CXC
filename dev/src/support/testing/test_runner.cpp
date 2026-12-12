@@ -42,10 +42,25 @@ typedef std::vector<std::pair<std::string, std::string>> EnvOverrides;
 
 volatile sig_atomic_t active_child = 0;
 
+// Cancellation or timeout can arrive before the child has created its group.
+// Signal the child first if it is still ours, then catch any descendants even
+// if the leader has already exited. This also runs from the signal handler.
+void kill_child_group(pid_t pid)
+{
+	pid_t waited;
+	do
+	{
+		waited = waitpid(pid, NULL, WNOHANG);
+	} while (waited < 0 && errno == EINTR);
+	if (waited == 0)
+		kill(pid, SIGKILL);
+	kill(-pid, SIGKILL);
+}
+
 void cancel_worker(int signal)
 {
 	if (active_child > 0)
-		kill(-active_child, SIGKILL);
+		kill_child_group(active_child);
 	_exit(128 + signal);
 }
 
@@ -820,6 +835,8 @@ ExecOutcome run_exec_request(const ExecRequest& request)
 	if (pid == 0)
 	{
 		close(setup_pipe[0]);
+		// Only the child creates the group. Concurrent setpgid calls from
+		// both sides of fork can fail with EPERM on macOS.
 		if (setpgid(0, 0) != 0)
 			child_setup_failure(125, setup_pipe[1]);
 		reset_caught_signal_dispositions();
@@ -832,10 +849,7 @@ ExecOutcome run_exec_request(const ExecRequest& request)
 	}
 	close(setup_pipe[1]);
 	if (pid > 0)
-	{
-		setpgid(pid, pid);
 		active_child = pid;
-	}
 	sigprocmask(SIG_SETMASK, &previous, NULL);
 	if (pid < 0)
 	{
@@ -843,8 +857,7 @@ ExecOutcome run_exec_request(const ExecRequest& request)
 		return { 125, "setup" };
 	}
 	const ExecOutcome outcome = supervise_exec(pid, request, setup_pipe[0]);
-	// Always kill the group, even if its leader exited normally or handled TERM.
-	kill(-pid, SIGKILL);
+	kill_child_group(pid);
 	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
 	{
 	}

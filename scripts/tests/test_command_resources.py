@@ -31,6 +31,7 @@ class CommandResources(unittest.TestCase):
 int test_runner_real_main(int argc, char** argv) {
     if (argc < 2) return 0;
     if (!strcmp(argv[1], "exit")) return atoi(argv[2]);
+    if (!strcmp(argv[1], "group-leader")) return getpgrp() == getpid() ? 0 : 1;
     if (!strcmp(argv[1], "signal-mask")) {
         sigset_t mask;
         if (sigprocmask(SIG_SETMASK, nullptr, &mask) != 0) return 2;
@@ -157,6 +158,11 @@ int test_runner_real_main(int argc, char** argv) {
             self.assertEqual(self.send(self.request('exit', status)), [str(status), 'exit'])
         self.assertEqual(self.send(self.request('signal-mask')), ['0', 'exit'])
         self.healthy()
+
+    def test_commands_start_in_their_own_process_group(self):
+        # Both cancellation and memory accounting depend on this being true
+        # before the command can fork or run any of its own code.
+        self.assertEqual(self.send(self.request('group-leader')), ['0', 'exit'])
 
     def healthy(self):
         self.assertEqual(self.send(self.request('echo', 'ready')), ['0', 'exit'])
