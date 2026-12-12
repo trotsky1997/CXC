@@ -58,9 +58,9 @@ jobs:
       - run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential ca-certificates git perl python3 qemu-user \
-            clang-22=1:22.1.2-1ubuntu1 llvm-22=1:22.1.2-1ubuntu1 lld-22=1:22.1.2-1ubuntu1 \
-            g++-14-aarch64-linux-gnu=14.3.0-14ubuntu1cross1 libgcc-14-dev-arm64-cross=14.3.0-14ubuntu1cross1 \
-            libstdc++-14-dev-arm64-cross=14.3.0-14ubuntu1cross1 libc6-dev-arm64-cross=2.43-2ubuntu2cross1
+            clang-22 llvm-22 lld-22 \
+            g++-14-aarch64-linux-gnu libgcc-14-dev-arm64-cross \
+            libstdc++-14-dev-arm64-cross libc6-dev-arm64-cross
       - uses: actions/checkout@v6
       - run: make test-pa39
       - name: Link and check typed LowIR library objects on both Arm targets
