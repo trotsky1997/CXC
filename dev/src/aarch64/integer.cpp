@@ -1117,12 +1117,22 @@ void Selector::search_cases(
 
 void Selector::switch_value_edges(const lowir::Instruction& inst, BlockId from, Type type)
 {
-	const bool narrow = integer_bits(type.kind()) <= 32;
+	const unsigned bits = type.is_pointer() ? 64 : integer_bits(type.kind());
+	const bool narrow = bits <= 32;
 	for (unsigned i = 0; i < inst.extra_count; i += 2)
 	{
-		const unsigned source = operand_register(inst.ops[0], type, 15);
+		unsigned source = operand_register(inst.ops[0], type, 15);
 		const Value operand = body_.operands[inst.extra_first + i];
-		const unsigned value = operand_register(operand, type, 11);
+		unsigned value = operand_register(operand, type, 11);
+		if (bits < 32)
+		{
+			move(15, source);
+			move(11, value);
+			extend(15, bits, false);
+			extend(11, bits, false);
+			source = 15;
+			value = 11;
+		}
 		out_.emit(narrow ? Op::SubsW : Op::Subs, 31, source, value);
 		const BlockId target = body_.operands[inst.extra_first + i + 1].index;
 		if (empty_edge(from, target))

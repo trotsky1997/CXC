@@ -8,6 +8,14 @@ function @dispatch(%selector : i64, %key : i64) -> i64 {
     %result = phi i64 [^entry: 7, ^miss: 3]
     return i64 %result
 }
+function @dispatch_narrow(%selector : i8, %key : i64) -> i64 {
+  block ^entry:
+    switch %selector, ^miss, %key:^hit
+  block ^hit:
+    return i64 1
+  block ^miss:
+    return i64 0
+}
 function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
   block ^entry:
     %hit = call i64 @dispatch(-4294967295, -4294967295)
@@ -18,6 +26,9 @@ function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
     %c = cmp ne i64 %miss, 3
     %ab = binary or i1 %a, %b
     %abc = binary or i1 %ab, %c
-    %exit = convert zext i32 i1 %abc
+    %narrow = call i64 @dispatch_narrow(-1, 255)
+    %d = cmp ne i64 %narrow, 1
+    %abcd = binary or i1 %abc, %d
+    %exit = convert zext i32 i1 %abcd
     return i32 %exit
 }
