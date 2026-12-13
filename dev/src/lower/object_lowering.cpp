@@ -1714,7 +1714,10 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 			throw LoweringError(location, "an immediate constructor without a constant result");
 		Place source = Place();
 		source.storage = lowir::Value::symbol(lowering_.constant_temporary(value, location));
-		copy_object(type, address_of(source), address_of(place), location);
+		// Both addresses emit instructions. Allocate the destination temporary first.
+		const lowir::Value dst = address_of(place);
+		const lowir::Value src = address_of(source);
+		copy_object(type, src, dst, location);
 		return;
 	}
 	const syntax::Expr* array_source = initializer != nullptr && initializer->array_copy
@@ -1747,7 +1750,9 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 					this->place(new_block(lowir::BlockKind::Unreachable));
 				Place constant = Place();
 				constant.storage = lowir::Value::symbol(symbol);
-				copy_object(type, address_of(constant), address_of(place), location);
+				const lowir::Value dst = address_of(place);
+				const lowir::Value src = address_of(constant);
+				copy_object(type, src, dst, location);
 				return;
 			}
 		}

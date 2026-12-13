@@ -1,0 +1,17 @@
+global @__ref_tmp__1 [binding=internal] = {
+  i32 42
+}
+
+function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
+  slot $local : obj<4x4>
+
+  block ^entry:
+    %t1 = addr $local
+    %t2 = addr @__ref_tmp__1
+    copyobj 4x4 %t2, %t1
+    %t3 = addr $local
+    %t4 = index inbounds i8 [projection=field] %t3, 0
+    %t5 = load typed i32 %t4
+    %t6 = binary sub nowrap i32 %t5, 42
+    return i32 %t6
+}
