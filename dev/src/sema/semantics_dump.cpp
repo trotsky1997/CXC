@@ -930,22 +930,26 @@ void Printer::statement(const syntax::Stmt& stmt, unsigned depth)
 		return;
 	}
 	case syntax::StmtKind::Case:
-	{
-		const syntax::CaseStmt& case_stmt = static_cast<const syntax::CaseStmt&>(stmt);
-		simple_line(depth, "case-statement");
-		expression(case_stmt.value, depth + 1);
-		if (case_stmt.range_end != nullptr)
-			expression(case_stmt.range_end->expression, depth + 1);
-		statement(*case_stmt.body, depth + 1);
-		return;
-	}
 	case syntax::StmtKind::Default:
-		simple_line(depth, "default-statement");
-		statement(*static_cast<const syntax::LabeledStmt&>(stmt).body, depth + 1);
-		return;
 	case syntax::StmtKind::Labeled:
-		statement(*static_cast<const syntax::LabeledStmt&>(stmt).body, depth);
-		return;
+	{
+		const syntax::Stmt* current = &stmt;
+		while (const syntax::Stmt* body = syntax::LabelBody(*current))
+		{
+			if (current->kind == syntax::StmtKind::Case)
+			{
+				const syntax::CaseStmt& label = static_cast<const syntax::CaseStmt&>(*current);
+				simple_line(depth++, "case-statement");
+				expression(label.value, depth);
+				if (label.range_end != nullptr)
+					expression(label.range_end->expression, depth);
+			}
+			else if (current->kind == syntax::StmtKind::Default)
+				simple_line(depth++, "default-statement");
+			current = body;
+		}
+		return statement(*current, depth);
+	}
 	case syntax::StmtKind::Break:
 		simple_line(depth, "break-statement");
 		return;

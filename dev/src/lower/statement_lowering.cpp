@@ -94,8 +94,19 @@ bool ScalarImageArray(const sema::Type* type)
 }
 } // namespace
 
-void FunctionLowering::statement(const syntax::Stmt& stmt)
+void FunctionLowering::statement(const syntax::Stmt& first)
 {
+	const syntax::Stmt* current = &first;
+	while (const syntax::Stmt* body = syntax::LabelBody(*current))
+	{
+		const DebugScope debug(*this, current->location);
+		if (current->kind == syntax::StmtKind::Labeled)
+			enter_label(goto_label(static_cast<const syntax::LabeledStmt*>(current)->label));
+		else
+			enter_label(switch_label(*current));
+		current = body;
+	}
+	const syntax::Stmt& stmt = *current;
 	// Unreachable code is dropped unless a label inside makes part of it
 	// reachable again (6.4.2p5 case labels, 6.6.4 goto targets).
 	check_stack(stmt.location);
@@ -153,21 +164,6 @@ void FunctionLowering::statement(const syntax::Stmt& stmt)
 		return range_for_statement(static_cast<const syntax::RangeForStmt&>(stmt));
 	case syntax::StmtKind::Switch:
 		return switch_statement(static_cast<const syntax::ConditionalLoopStmt&>(stmt));
-	case syntax::StmtKind::Case:
-	case syntax::StmtKind::Default:
-	{
-		enter_label(switch_label(stmt));
-		const syntax::Stmt* body = stmt.kind == syntax::StmtKind::Case
-			? static_cast<const syntax::CaseStmt&>(stmt).body
-			: static_cast<const syntax::LabeledStmt&>(stmt).body;
-		return statement(*body);
-	}
-	case syntax::StmtKind::Labeled:
-	{
-		const syntax::LabeledStmt& labeled = static_cast<const syntax::LabeledStmt&>(stmt);
-		enter_label(goto_label(labeled.label));
-		return statement(*labeled.body);
-	}
 	case syntax::StmtKind::Goto:
 		return goto_statement(static_cast<const syntax::GotoStmt&>(stmt));
 	case syntax::StmtKind::Break:
@@ -1281,22 +1277,25 @@ void FunctionLowering::switch_range_branches(const RValue& selector)
 	}
 }
 
-void FunctionLowering::scan_switch_labels(const syntax::Stmt& stmt, std::vector<SwitchLabels>& out)
+void FunctionLowering::scan_switch_labels(const syntax::Stmt& first, std::vector<SwitchLabels>& out)
 {
 	// The case and default labels of this switch: anywhere in its body but
 	// inside a nested switch statement.
+	const syntax::Stmt* current = &first;
+	while (const syntax::Stmt* body = syntax::LabelBody(*current))
+	{
+		if (current->kind != syntax::StmtKind::Labeled)
+		{
+			const lowir::BlockKind kind = current->kind == syntax::StmtKind::Case ? lowir::BlockKind::SwitchCase
+																				  : lowir::BlockKind::SwitchDefault;
+			out.push_back(SwitchLabels{ current, new_block(kind) });
+			switch_blocks_.set(current, out.back().block);
+		}
+		current = body;
+	}
+	const syntax::Stmt& stmt = *current;
 	switch (stmt.kind)
 	{
-	case syntax::StmtKind::Case:
-		out.push_back(SwitchLabels{ &stmt, new_block(lowir::BlockKind::SwitchCase) });
-		switch_blocks_.set(&stmt, out.back().block);
-		return scan_switch_labels(*static_cast<const syntax::CaseStmt&>(stmt).body, out);
-	case syntax::StmtKind::Default:
-		out.push_back(SwitchLabels{ &stmt, new_block(lowir::BlockKind::SwitchDefault) });
-		switch_blocks_.set(&stmt, out.back().block);
-		return scan_switch_labels(*static_cast<const syntax::LabeledStmt&>(stmt).body, out);
-	case syntax::StmtKind::Labeled:
-		return scan_switch_labels(*static_cast<const syntax::LabeledStmt&>(stmt).body, out);
 	case syntax::StmtKind::Ambiguous:
 		return scan_switch_labels(static_cast<const syntax::AmbiguousStmt&>(stmt).reading(), out);
 	case syntax::StmtKind::Compound:
@@ -1637,12 +1636,13 @@ RValue FunctionLowering::condition_variable(const syntax::ConditionDeclaration& 
 
 // --------------------------------------------------------------- returns
 
-void FunctionLowering::returned_local(const syntax::Stmt& stmt, const sema::Entity*& local, bool& single)
+void FunctionLowering::returned_local(const syntax::Stmt& first, const sema::Entity*& local, bool& single)
 {
 	// The block-scope variable of the result's class that every return
 	// statement names alone (its parenthesized id-expression), declared in
 	// the function's own body: an enclosing function's a lambda captured
 	// is no candidate (12.8p31, CWG 1579).
+	const syntax::Stmt& stmt = syntax::Unlabeled(first);
 	check_stack(stmt.location);
 	switch (stmt.kind)
 	{
@@ -1695,11 +1695,6 @@ void FunctionLowering::returned_local(const syntax::Stmt& stmt, const sema::Enti
 		return returned_local(*static_cast<const syntax::ForStmt&>(stmt).body, local, single);
 	case syntax::StmtKind::RangeFor:
 		return returned_local(*static_cast<const syntax::RangeForStmt&>(stmt).body, local, single);
-	case syntax::StmtKind::Case:
-		return returned_local(*static_cast<const syntax::CaseStmt&>(stmt).body, local, single);
-	case syntax::StmtKind::Default:
-	case syntax::StmtKind::Labeled:
-		return returned_local(*static_cast<const syntax::LabeledStmt&>(stmt).body, local, single);
 	default:
 		return;
 	}
@@ -1955,12 +1950,27 @@ void FunctionLowering::return_from_body(const lowir::Instruction& inst)
 
 // ------------------------------------------------- returns and labels
 
-uint32_t FunctionLowering::count_returns(const syntax::Stmt& stmt, uint32_t live)
+uint32_t FunctionLowering::count_returns(const syntax::Stmt& first, uint32_t live)
 {
 	// The return statements of each set of alive automatic objects (keyed
 	// by the innermost) and the set at each label, declarations tracked
 	// lexically in a persistent chain; returns the set after the statement
 	// (a declaration's grows it, a nested scope's ends with it).
+	const syntax::Stmt* current = &first;
+	while (const syntax::Stmt* body = syntax::LabelBody(*current))
+	{
+		if (current->kind == syntax::StmtKind::Labeled)
+		{
+			// The objects alive at a label: a goto destroys the others (6.6p2).
+			const syntax::LabeledStmt& labeled = static_cast<const syntax::LabeledStmt&>(*current);
+			label_live_.set(labeled.label, live == kNoLive ? 0 : live + 1);
+			label_contexts_.set(labeled.label, scan_contexts_);
+			if (scan_floor_ != 0)
+				label_floors_.set(labeled.label, scan_floor_);
+		}
+		current = body;
+	}
+	const syntax::Stmt& stmt = *current;
 	check_stack(stmt.location);
 	switch (stmt.kind)
 	{
@@ -2069,20 +2079,6 @@ uint32_t FunctionLowering::count_returns(const syntax::Stmt& stmt, uint32_t live
 		count_returns(*loop.body, inner);
 		return live;
 	}
-	case syntax::StmtKind::Case:
-		return count_returns(*static_cast<const syntax::CaseStmt&>(stmt).body, live);
-	case syntax::StmtKind::Labeled:
-	{
-		// The objects alive at a label: a goto destroys the others (6.6p2).
-		const syntax::LabeledStmt& labeled = static_cast<const syntax::LabeledStmt&>(stmt);
-		label_live_.set(labeled.label, live == kNoLive ? 0 : live + 1);
-		label_contexts_.set(labeled.label, scan_contexts_);
-		if (scan_floor_ != 0)
-			label_floors_.set(labeled.label, scan_floor_);
-		return count_returns(*labeled.body, live);
-	}
-	case syntax::StmtKind::Default:
-		return count_returns(*static_cast<const syntax::LabeledStmt&>(stmt).body, live);
 	case syntax::StmtKind::Try:
 	{
 		// The try block and each handler are contexts of their labels; a

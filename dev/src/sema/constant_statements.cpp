@@ -64,57 +64,52 @@ const syntax::Stmt* SwitchTarget(
 {
 	if (stmt == nullptr || depth > 256)
 		return nullptr;
-	switch (stmt->kind)
+	// Consecutive labels do not consume the nesting budget for blocks.
+	while (const syntax::Stmt* body = syntax::LabelBody(*stmt))
 	{
-	case syntax::StmtKind::Compound:
+		if (stmt->kind == syntax::StmtKind::Default && fallback == nullptr)
+			fallback = stmt;
+		if (stmt->kind == syntax::StmtKind::Case)
+		{
+			const syntax::CaseStmt* label = static_cast<const syntax::CaseStmt*>(stmt);
+			if (label->range_end != nullptr && IsWideIntegral(value.type))
+			{
+				const unsigned __int128 bits = (static_cast<unsigned __int128>(value.high) << 64) | value.bits;
+				const unsigned __int128 first = (static_cast<unsigned __int128>(label->converted_high) << 64) |
+					label->converted;
+				const unsigned __int128 last = (static_cast<unsigned __int128>(label->range_end->converted_high)
+												   << 64) |
+					label->range_end->converted;
+				if (bits - first <= last - first)
+					return stmt;
+			}
+			else if (label->range_end != nullptr)
+			{
+				if (value.bits - label->converted <= label->range_end->converted - label->converted)
+					return stmt;
+			}
+			else if (label->converted == value.bits &&
+				(!IsWideIntegral(value.type) || label->converted_high == value.high))
+				return stmt;
+		}
+		stmt = body;
+	}
+	if (stmt->kind == syntax::StmtKind::Compound)
+	{
 		for (const syntax::Stmt* item : static_cast<const syntax::CompoundStmt*>(stmt)->items)
 		{
 			if (const syntax::Stmt* found = SwitchTarget(item, value, fallback, depth + 1))
 				return found;
 		}
-		return nullptr;
-	case syntax::StmtKind::Case:
-	{
-		const syntax::CaseStmt* label = static_cast<const syntax::CaseStmt*>(stmt);
-		if (label->range_end != nullptr && IsWideIntegral(value.type))
-		{
-			const unsigned __int128 bits = (static_cast<unsigned __int128>(value.high) << 64) | value.bits;
-			const unsigned __int128 first = (static_cast<unsigned __int128>(label->converted_high) << 64) |
-				label->converted;
-			const unsigned __int128 last = (static_cast<unsigned __int128>(label->range_end->converted_high) << 64) |
-				label->range_end->converted;
-			if (bits - first <= last - first)
-				return stmt;
-		}
-		else if (label->range_end != nullptr)
-		{
-			if (value.bits - label->converted <= label->range_end->converted - label->converted)
-				return stmt;
-		}
-		else if (label->converted == value.bits && (!IsWideIntegral(value.type) || label->converted_high == value.high))
-			return stmt;
-		return SwitchTarget(label->body, value, fallback, depth + 1);
 	}
-	case syntax::StmtKind::Default:
-		if (fallback == nullptr)
-			fallback = stmt;
-		return SwitchTarget(static_cast<const syntax::LabeledStmt*>(stmt)->body, value, fallback, depth + 1);
-	case syntax::StmtKind::Labeled:
-		return SwitchTarget(static_cast<const syntax::LabeledStmt*>(stmt)->body, value, fallback, depth + 1);
-	default:
-		return nullptr;
-	}
+	return nullptr;
 }
 
 // A declaration statement, labeled or not: its variables stay in scope
 // after it, to the end of the block (3.3.3p1).
 bool Declares(const syntax::Stmt* stmt)
 {
-	while (stmt->kind == syntax::StmtKind::Case || stmt->kind == syntax::StmtKind::Default ||
-		stmt->kind == syntax::StmtKind::Labeled)
-		stmt = stmt->kind == syntax::StmtKind::Case ? static_cast<const syntax::CaseStmt*>(stmt)->body
-													: static_cast<const syntax::LabeledStmt*>(stmt)->body;
-	return syntax::ChosenReading(*stmt).kind == syntax::StmtKind::Declaration;
+	return syntax::ChosenReading(syntax::Unlabeled(*stmt)).kind == syntax::StmtKind::Declaration;
 }
 
 } // namespace
@@ -1128,33 +1123,23 @@ bool ConstantInterpreter::execute_substatement(const syntax::Stmt& stmt, Flow& f
 	return release(scope) && done;
 }
 
-bool ConstantInterpreter::execute(const syntax::Stmt& stmt, Flow& flow)
+bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 {
+	const syntax::Stmt* current = &first;
+	while (const syntax::Stmt* body = syntax::LabelBody(*current))
+	{
+		if (!step(current->location))
+			return false;
+		if (current == seeking_)
+			seeking_ = nullptr;
+		current = body;
+	}
+	const syntax::Stmt& stmt = *current;
 	if (!step(stmt.location))
 		return false;
-	if (seeking_ != nullptr)
-	{
-		// A switch transferring to its label: statements before it are not
-		// executed (6.4.2p5).
-		switch (stmt.kind)
-		{
-		case syntax::StmtKind::Compound:
-			return compound(static_cast<const syntax::CompoundStmt&>(stmt), flow);
-		case syntax::StmtKind::Case:
-		case syntax::StmtKind::Default:
-		case syntax::StmtKind::Labeled:
-		{
-			const syntax::Stmt* inner = stmt.kind == syntax::StmtKind::Case
-				? static_cast<const syntax::CaseStmt&>(stmt).body
-				: static_cast<const syntax::LabeledStmt&>(stmt).body;
-			if (&stmt == seeking_)
-				seeking_ = nullptr;
-			return execute(*inner, flow);
-		}
-		default:
-			return true;
-		}
-	}
+	// A switch transferring to its label skips preceding statements.
+	if (seeking_ != nullptr && stmt.kind != syntax::StmtKind::Compound)
+		return true;
 	const Region statement = region();
 	switch (stmt.kind)
 	{
@@ -1265,11 +1250,6 @@ bool ConstantInterpreter::execute(const syntax::Stmt& stmt, Flow& flow)
 		// Analysis checks the edition at this declaration. An evaluated
 		// throw still fails the constant expression before reaching a handler.
 		return execute_substatement(*static_cast<const syntax::TryStmt&>(stmt).body, flow);
-	case syntax::StmtKind::Case:
-		return execute(*static_cast<const syntax::CaseStmt&>(stmt).body, flow);
-	case syntax::StmtKind::Default:
-	case syntax::StmtKind::Labeled:
-		return execute(*static_cast<const syntax::LabeledStmt&>(stmt).body, flow);
 	case syntax::StmtKind::Break:
 		flow = Flow::Break;
 		return true;

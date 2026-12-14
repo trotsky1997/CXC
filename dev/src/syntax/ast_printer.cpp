@@ -878,27 +878,29 @@ void AstDumper::statement(const Stmt& stmt)
 		break;
 	}
 	case StmtKind::Case:
-	{
-		const CaseStmt& label = static_cast<const CaseStmt&>(stmt);
-		open("case-statement");
-		expression(*label.value);
-		if (label.range_end != nullptr)
-			expression(*label.range_end->expression);
-		statement(*label.body);
-		close();
-		break;
-	}
 	case StmtKind::Default:
-		open("default-statement");
-		statement(*static_cast<const LabeledStmt&>(stmt).body);
-		close();
-		break;
 	case StmtKind::Labeled:
 	{
-		const LabeledStmt& label = static_cast<const LabeledStmt&>(stmt);
-		open("labeled-statement", Spelling(label.label));
-		statement(*label.body);
-		close();
+		const unsigned saved = depth_;
+		const Stmt* current = &stmt;
+		while (const Stmt* body = LabelBody(*current))
+		{
+			if (current->kind == StmtKind::Case)
+			{
+				const CaseStmt& label = static_cast<const CaseStmt&>(*current);
+				open("case-statement");
+				expression(*label.value);
+				if (label.range_end != nullptr)
+					expression(*label.range_end->expression);
+			}
+			else if (current->kind == StmtKind::Default)
+				open("default-statement");
+			else
+				open("labeled-statement", Spelling(static_cast<const LabeledStmt&>(*current).label));
+			current = body;
+		}
+		statement(*current);
+		depth_ = saved;
 		break;
 	}
 	case StmtKind::Asm:

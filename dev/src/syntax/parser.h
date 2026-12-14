@@ -389,7 +389,7 @@ private:
 
 	// -------------------------------------------------------- statements
 	Stmt* parse_statement(Stmt** declaration_after_label = nullptr);
-	Stmt* parse_label_body(Stmt** declaration_after_label);
+	Stmt* parse_unlabeled_statement(Attribute* attributes, const ParseToken& token);
 	CompoundStmt* parse_compound_statement(bool new_scope);
 	bool at_local_label();
 	bool parse_local_labels(size_t first);

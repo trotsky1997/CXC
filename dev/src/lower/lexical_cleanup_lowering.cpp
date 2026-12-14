@@ -222,11 +222,12 @@ bool FunctionLowering::detached_body()
 	return body_unwinds(*body->body, alive);
 }
 
-bool FunctionLowering::body_unwinds(const syntax::Stmt& stmt, bool& alive)
+bool FunctionLowering::body_unwinds(const syntax::Stmt& first, bool& alive)
 {
 	// A try statement, a local whose destructor may throw, or a statement
 	// that may throw while a local (with a destructor) is alive; `alive`
 	// grows with a scope's declarations.
+	const syntax::Stmt& stmt = syntax::Unlabeled(first);
 	check_stack(stmt.location);
 	switch (stmt.kind)
 	{
@@ -330,11 +331,6 @@ bool FunctionLowering::body_unwinds(const syntax::Stmt& stmt, bool& alive)
 			return true;
 		return body_unwinds(*loop.body, inner);
 	}
-	case syntax::StmtKind::Case:
-		return body_unwinds(*static_cast<const syntax::CaseStmt&>(stmt).body, alive);
-	case syntax::StmtKind::Default:
-	case syntax::StmtKind::Labeled:
-		return body_unwinds(*static_cast<const syntax::LabeledStmt&>(stmt).body, alive);
 	default:
 		return alive && statement_may_throw(stmt);
 	}

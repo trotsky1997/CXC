@@ -527,32 +527,35 @@ void Analyzer::handlers(const syntax::Slice<syntax::Handler>& list, Scope* scope
 	}
 }
 
-void Analyzer::statement(const syntax::Stmt& stmt, Scope* scope)
+void Analyzer::statement(const syntax::Stmt& first, Scope* scope)
 {
-	check_stack(stmt.location);
-	// Semantics mode checks the statement rules too (inside a template
-	// nothing is typed until instantiation). A selection or iteration
-	// statement's condition and substatement variables end with it.
-	BodyContext* body = semantic() ? body_ : nullptr;
-	SwitchContext* context = body != nullptr ? body->switch_statement : nullptr;
-	const uint32_t initialized = context != nullptr ? context->initialized : 0;
-	if (deferring_reserved_ != 0 && body != nullptr)
+	check_stack(first.location);
+	for (const syntax::Stmt* current = &first; current != nullptr; current = syntax::LabelBody(*current))
 	{
-		// A deferral no statement consumed (see function_body) skips the
-		// rest of the body.
-		if (deferred_reserved_call())
-			return;
-		if (!body->pattern)
-			deferrable_statement(stmt, scope, body);
+		const syntax::Stmt& stmt = *current;
+		// Semantics mode checks the statement rules too (inside a template
+		// nothing is typed until instantiation). A selection or iteration
+		// statement's condition and substatement variables end with it.
+		BodyContext* body = semantic() ? body_ : nullptr;
+		SwitchContext* context = body != nullptr ? body->switch_statement : nullptr;
+		const uint32_t initialized = context != nullptr ? context->initialized : 0;
+		if (deferring_reserved_ != 0 && body != nullptr)
+		{
+			// A deferral no statement consumed (see function_body) skips the
+			// rest of the body.
+			if (deferred_reserved_call())
+				return;
+			if (!body->pattern)
+				deferrable_statement(stmt, scope, body);
+			else
+				scoped_statement(stmt, scope, body);
+		}
 		else
 			scoped_statement(stmt, scope, body);
+		if (context != nullptr && syntax::LabelBody(stmt) == nullptr &&
+			syntax::ChosenReading(stmt).kind != syntax::StmtKind::Declaration)
+			context->initialized = initialized;
 	}
-	else
-		scoped_statement(stmt, scope, body);
-	if (context != nullptr && syntax::ChosenReading(stmt).kind != syntax::StmtKind::Declaration &&
-		stmt.kind != syntax::StmtKind::Case && stmt.kind != syntax::StmtKind::Default &&
-		stmt.kind != syntax::StmtKind::Labeled)
-		context->initialized = initialized;
 }
 
 void Analyzer::deferrable_statement(const syntax::Stmt& stmt, Scope* scope, BodyContext* body)
@@ -801,7 +804,7 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 			if (case_stmt.range_end != nullptr)
 				expression(case_stmt.range_end->expression, scope);
 		}
-		return statement(*case_stmt.body, scope);
+		return;
 	}
 	case syntax::StmtKind::Default:
 		if (body != nullptr)
@@ -818,13 +821,13 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 					"default label inside a try block, handler (15p2) or statement expression the switch encloses");
 			body->switch_statement->has_default = true;
 		}
-		return statement(*static_cast<const syntax::LabeledStmt&>(stmt).body, scope);
+		return;
 	case syntax::StmtKind::Labeled:
 		if (body != nullptr && body->lambda != nullptr)
 			body->constexpr_lambda_ineligible = true;
 		if (body != nullptr)
 			label_statement(static_cast<const syntax::LabeledStmt&>(stmt), scope);
-		return statement(*static_cast<const syntax::LabeledStmt&>(stmt).body, scope);
+		return;
 	case syntax::StmtKind::Return:
 		if (body != nullptr && body->constructor_handlers)
 			error(stmt.location, "a return statement in a handler of a constructor's function-try-block (15.3p14)");

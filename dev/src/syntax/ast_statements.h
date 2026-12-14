@@ -199,6 +199,25 @@ struct LabeledStmt : Stmt
 	Stmt* body;
 };
 
+// A run of labels is one statement with multiple entry points. Keep its
+// nested syntax for source views, but walk the links without recursion.
+inline const Stmt* LabelBody(const Stmt& stmt)
+{
+	if (stmt.kind == StmtKind::Case)
+		return static_cast<const CaseStmt&>(stmt).body;
+	if (stmt.kind == StmtKind::Default || stmt.kind == StmtKind::Labeled)
+		return static_cast<const LabeledStmt&>(stmt).body;
+	return nullptr;
+}
+
+inline const Stmt& Unlabeled(const Stmt& stmt)
+{
+	const Stmt* current = &stmt;
+	while (const Stmt* body = LabelBody(*current))
+		current = body;
+	return *current;
+}
+
 // goto.
 struct GotoStmt : Stmt
 {

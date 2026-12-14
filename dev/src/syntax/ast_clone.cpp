@@ -1557,27 +1557,39 @@ Stmt* SyntaxCloner::stmt(const Stmt* stmt)
 		return result;
 	}
 	case StmtKind::Case:
-	{
-		CaseStmt* result = copy(static_cast<const CaseStmt*>(stmt));
-		result->value = expr(result->value);
-		if (result->range_end != nullptr)
-		{
-			result->range_end = copy(result->range_end);
-			result->range_end->expression = expr(result->range_end->expression);
-			result->range_end->converted = 0;
-			result->range_end->converted_high = 0;
-		}
-		result->body = this->stmt(result->body);
-		result->converted = 0;
-		result->converted_high = 0;
-		return result;
-	}
 	case StmtKind::Default:
 	case StmtKind::Labeled:
 	{
-		LabeledStmt* result = copy(static_cast<const LabeledStmt*>(stmt));
-		result->body = this->stmt(result->body);
-		return result;
+		Stmt* first = nullptr;
+		Stmt** slot = &first;
+		while (const Stmt* body = LabelBody(*stmt))
+		{
+			if (stmt->kind == StmtKind::Case)
+			{
+				CaseStmt* result = copy(static_cast<const CaseStmt*>(stmt));
+				result->value = expr(result->value);
+				if (result->range_end != nullptr)
+				{
+					result->range_end = copy(result->range_end);
+					result->range_end->expression = expr(result->range_end->expression);
+					result->range_end->converted = 0;
+					result->range_end->converted_high = 0;
+				}
+				result->converted = 0;
+				result->converted_high = 0;
+				*slot = result;
+				slot = &result->body;
+			}
+			else
+			{
+				LabeledStmt* result = copy(static_cast<const LabeledStmt*>(stmt));
+				*slot = result;
+				slot = &result->body;
+			}
+			stmt = body;
+		}
+		*slot = this->stmt(stmt);
+		return first;
 	}
 	case StmtKind::Return:
 	case StmtKind::Throw:

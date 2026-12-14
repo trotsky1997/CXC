@@ -1980,10 +1980,11 @@ bool FunctionLowering::initializer_may_throw(const syntax::Initializer* init)
 	return may_throw(init->expression);
 }
 
-bool FunctionLowering::statement_may_throw(const syntax::Stmt& stmt)
+bool FunctionLowering::statement_may_throw(const syntax::Stmt& first)
 {
 	// Whether the statement evaluates a call that may throw, a constructor
 	// of a declared object included.
+	const syntax::Stmt& stmt = syntax::Unlabeled(first);
 	check_stack(stmt.location);
 	switch (stmt.kind)
 	{
@@ -2076,11 +2077,6 @@ bool FunctionLowering::statement_may_throw(const syntax::Stmt& stmt)
 		}
 		return false;
 	}
-	case syntax::StmtKind::Case:
-		return statement_may_throw(*static_cast<const syntax::CaseStmt&>(stmt).body);
-	case syntax::StmtKind::Default:
-	case syntax::StmtKind::Labeled:
-		return statement_may_throw(*static_cast<const syntax::LabeledStmt&>(stmt).body);
 	case syntax::StmtKind::Asm:
 	{
 		// Its operands' expressions (the lifted operations do not throw).

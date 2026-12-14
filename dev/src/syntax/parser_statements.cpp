@@ -142,52 +142,87 @@ bool HeadNamesSpecialized(const ParseToken& name, const ParseToken& next, const 
 
 } // namespace
 
-Stmt* Parser::parse_label_body(Stmt** declaration_after_label)
-{
-	if (!c_source_)
-		return parse_statement();
-	const ParseToken following = tok();
-	if (declaration_after_label != nullptr && following.is(TokenKind::OP_RBRACE))
-	{
-		require_c_extension(following, CEdition::C23, "a label at the end of a compound statement requires C23");
-	}
-	else
-	{
-		Stmt* body = parse_statement(declaration_after_label);
-		if (body == nullptr || body->kind != StmtKind::Declaration)
-			return body;
-		if (declaration_after_label == nullptr)
-			throw ParseError(
-				following.location, "a label before a declaration requires an enclosing compound statement");
-		require_c_extension(following, CEdition::C23, "a label before a declaration requires C23");
-		*declaration_after_label = body;
-	}
-	// A free label ends in an implicit null statement. The following
-	// declaration, if any, is a separate item in the same block.
-	ExpressionStmt* empty = make<ExpressionStmt>(StmtKind::Expression, following.location);
-	empty->expression = nullptr;
-	return empty;
-}
-
 Stmt* Parser::parse_statement(Stmt** declaration_after_label)
 {
 	NestingGuard nesting(*this);
-	// A declaration statement's leading attributes are its declaration's
-	// (7p1); other statements drop theirs.
-	Attribute* attributes = nullptr;
-	if (!collect_attributes(attributes, nullptr, CAlignment::EndAttributes))
-		return nullptr;
-	const uint32_t start = location();
-	const ParseToken token = tok();
-	if (token.is_identifier() && at(TokenKind::OP_COLON, 1))
+	// The next label or the final statement fills the previous label's
+	// body directly in the arena. Only a nested statement needs a new frame.
+	Stmt* first = nullptr;
+	Stmt** slot = &first;
+	for (;;)
 	{
-		LabeledStmt* label = make<LabeledStmt>(StmtKind::Labeled, start);
-		label->label = local_label(token.identifier);
-		next();
-		next();
-		label->body = parse_label_body(declaration_after_label);
-		return label->body == nullptr ? nullptr : label;
+		const ParseToken following = tok();
+		if (first != nullptr && c_source_ && declaration_after_label != nullptr && following.is(TokenKind::OP_RBRACE))
+		{
+			require_c_extension(following, CEdition::C23, "a label at the end of a compound statement requires C23");
+		}
+		else
+		{
+			// Leading attributes belong to a declaration, otherwise drop them.
+			Attribute* attributes = nullptr;
+			if (!collect_attributes(attributes, nullptr, CAlignment::EndAttributes))
+				return nullptr;
+			const ParseToken token = tok();
+			const uint32_t start = token.location;
+			if (token.is(TokenKind::KW_CASE))
+			{
+				CaseStmt* label = make<CaseStmt>(StmtKind::Case, start);
+				next();
+				label->value = parse_expression();
+				if (c_source_ && accept(TokenKind::OP_DOTS))
+				{
+					require_gnu_c_extension(start, "case ranges are a GNU C extension");
+					Expr* last = parse_expression();
+					if (last == nullptr)
+						return nullptr;
+					label->range_end = make<CaseRangeEnd>();
+					label->range_end->expression = last;
+				}
+				if (label->value == nullptr || !expect(TokenKind::OP_COLON))
+					return nullptr;
+
+				*slot = label;
+				slot = &label->body;
+				continue;
+			}
+			if (token.is(TokenKind::KW_DEFAULT) || (token.is_identifier() && at(TokenKind::OP_COLON, 1)))
+			{
+				const bool named = token.is_identifier();
+				LabeledStmt* label = make<LabeledStmt>(named ? StmtKind::Labeled : StmtKind::Default, start);
+				label->label = named ? local_label(token.identifier) : nullptr;
+				next();
+				if (!expect(TokenKind::OP_COLON))
+					return nullptr;
+				*slot = label;
+				slot = &label->body;
+				continue;
+			}
+			Stmt* body = parse_unlabeled_statement(attributes, token);
+			if (body == nullptr)
+				return nullptr;
+			if (first == nullptr || !c_source_ || body->kind != StmtKind::Declaration)
+			{
+				*slot = body;
+				return first;
+			}
+			if (declaration_after_label == nullptr)
+				throw ParseError(
+					following.location, "a label before a declaration requires an enclosing compound statement");
+			require_c_extension(following, CEdition::C23, "a label before a declaration requires C23");
+			*declaration_after_label = body;
+		}
+		// A C23 free label ends in an implicit null statement. A following
+		// declaration is a separate item in the same block.
+		ExpressionStmt* empty = make<ExpressionStmt>(StmtKind::Expression, following.location);
+		empty->expression = nullptr;
+		*slot = empty;
+		return first;
 	}
+}
+
+Stmt* Parser::parse_unlabeled_statement(Attribute* attributes, const ParseToken& token)
+{
+	const uint32_t start = token.location;
 	if (is_coroutine_keyword(token, TokenKind::KW_CO_RETURN, coroutine_keywords_[2]))
 	{
 		// co_return expression-or-braced-init-list? ; (C++20 9.5.4).
@@ -268,35 +303,6 @@ Stmt* Parser::parse_statement(Stmt** declaration_after_label)
 		return read_statement(&Parser::parse_value_statement, nullptr);
 	case TokenKind::KW_ASM:
 		return parse_asm();
-	case TokenKind::KW_CASE:
-	{
-		CaseStmt* label = make<CaseStmt>(StmtKind::Case, start);
-		next();
-		label->value = parse_expression();
-		if (c_source_ && accept(TokenKind::OP_DOTS))
-		{
-			require_gnu_c_extension(start, "case ranges are a GNU C extension");
-			Expr* last = parse_expression();
-			if (last == nullptr)
-				return nullptr;
-			label->range_end = make<CaseRangeEnd>();
-			label->range_end->expression = last;
-		}
-		if (label->value == nullptr || !expect(TokenKind::OP_COLON))
-			return nullptr;
-		label->body = parse_label_body(declaration_after_label);
-		return label->body == nullptr ? nullptr : label;
-	}
-	case TokenKind::KW_DEFAULT:
-	{
-		LabeledStmt* label = make<LabeledStmt>(StmtKind::Default, start);
-		label->label = nullptr;
-		next();
-		if (!expect(TokenKind::OP_COLON))
-			return nullptr;
-		label->body = parse_label_body(declaration_after_label);
-		return label->body == nullptr ? nullptr : label;
-	}
 	default:
 		return parse_declaration_or_expression_statement(attributes);
 	}

@@ -1008,29 +1008,31 @@ void SyntaxRenderer::statement(const Stmt& stmt)
 		break;
 	}
 	case StmtKind::Case:
-	{
-		const CaseStmt& label = static_cast<const CaseStmt&>(stmt);
-		text("case");
-		expression(*label.value);
-		if (label.range_end != nullptr)
-		{
-			text("...");
-			expression(*label.range_end->expression);
-		}
-		text(":");
-		statement(*label.body);
-		break;
-	}
 	case StmtKind::Default:
 	case StmtKind::Labeled:
 	{
-		const LabeledStmt& label = static_cast<const LabeledStmt&>(stmt);
-		if (stmt.kind == StmtKind::Default)
-			text("default");
-		else
-			identifier(label.label);
-		text(":");
-		statement(*label.body);
+		const Stmt* current = &stmt;
+		while (const Stmt* body = LabelBody(*current))
+		{
+			if (current->kind == StmtKind::Case)
+			{
+				const CaseStmt& label = static_cast<const CaseStmt&>(*current);
+				text("case");
+				expression(*label.value);
+				if (label.range_end != nullptr)
+				{
+					text("...");
+					expression(*label.range_end->expression);
+				}
+			}
+			else if (current->kind == StmtKind::Default)
+				text("default");
+			else
+				identifier(static_cast<const LabeledStmt&>(*current).label);
+			text(":");
+			current = body;
+		}
+		statement(*current);
 		break;
 	}
 	case StmtKind::Asm:
