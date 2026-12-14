@@ -2694,6 +2694,14 @@ bool MemoryForwarding::pre_load(BlockId block, InstId prev, InstId id)
 			if (base_phi != kNoId)
 				recompute.ops[0] = phi_incoming(body_, body_.instructions[base_phi], pred);
 			at_address = append_before_jump(pred, recompute, edge);
+			if (base_phi != kNoId)
+			{
+				// The incoming pointer can already include the loop's stride.
+				// Describe the translated address, not the step from the phi.
+				AddressFacts f = facts_of(recompute.ops[0]);
+				f.offset += want.offset;
+				address_[at_address.index] = f;
+			}
 		}
 		else if (base_phi != kNoId)
 			at_address = phi_incoming(body_, body_.instructions[base_phi], pred);

@@ -1,0 +1,57 @@
+global @points : obj<56x8> = {
+  i64 0
+  i64 0
+  i64 0
+  i64 0
+  i64 0
+  i64 0
+  i64 0
+}
+
+function @mutate(%p : ptr) -> void [no_inline=yes] {
+  block ^entry:
+    %a = index i8 %p, 24
+    %b = index i8 %p, 48
+    store i32 17, %a
+    store i32 41, %b
+    return void
+}
+function @walk(%base : ptr) -> i32 [no_inline=yes] {
+  block ^entry:
+    %end = index i8 %base, 24
+    call void @mutate(%base)
+    %t2 = index i8 %base, 48
+    %t3 = load i32 %t2
+    %t4 = load i32 %end
+    %t5 = binary sub i32 %t3, %t4
+    return i32 %t5
+}
+function @mutate_back(%p : ptr) -> void [no_inline=yes] {
+  block ^entry:
+    %a = index i8 %p, -24
+    %b = index i8 %p, -48
+    store i32 17, %a
+    store i32 41, %b
+    return void
+}
+function @walk_back(%base : ptr) -> i32 [no_inline=yes] {
+  block ^entry:
+    %end = index i8 %base, -24
+    call void @mutate_back(%base)
+    %t2 = index i8 %base, -48
+    %t3 = load i32 %t2
+    %t4 = load i32 %end
+    %t5 = binary sub i32 %t3, %t4
+    return i32 %t5
+}
+function @main() -> i32 [role=entry] {
+  block ^entry:
+    %answer = call i32 @walk(@points)
+    %bad_forward = cmp ne i32 %answer, 24
+    %back = index i8 @points, 48
+    %answer_back = call i32 @walk_back(%back)
+    %bad_back = cmp ne i32 %answer_back, 24
+    %bad = binary or i1 %bad_forward, %bad_back
+    %result = convert zext i32 i1 %bad
+    return i32 %result
+}

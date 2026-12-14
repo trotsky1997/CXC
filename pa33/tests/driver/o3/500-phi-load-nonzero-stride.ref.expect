@@ -1,0 +1,10 @@
+# budget from 500-phi-load-nonzero-stride.ref: the course solution's count, widened by 10% and rounded up, plus one, and at least three more than the count
+instructions <= 54
+blocks <= 6
+count(call) <= 5
+count(load) <= 7
+count(store) <= 19
+count(phi) <= 3
+instructions <= 8 in @mutate
+instructions <= 14 in @walk
+instructions <= 37 in @main

@@ -1,0 +1,59 @@
+function @mutate(%p : ptr) -> void [binding=strong, object=_Z6mutateP5Point, no_inline=yes] {
+  block ^entry:
+    %t1 = index inbounds i8 [projection=array_element] %p, 24
+    store typed i32 17, %t1
+    %t2 = index inbounds i8 [projection=array_element] %p, 48
+    store typed i32 41, %t2
+    return void
+}
+function @walk(%p : ptr) -> i32 [binding=strong, object=_Z4walkP5Point, no_inline=yes] {
+  block ^entry:
+    %t1 = load typed i32 %p
+    %t2 = index inbounds i8 [projection=array_element] %p, 24
+    %t3 = load typed i32 %t2
+    call void @mutate(%p)
+    %t4 = index inbounds i8 [projection=array_element] %p, 48
+    %t5 = load typed i32 %t4
+    %t6 = load typed i32 %t2
+    %t7 = binary sub nowrap i32 %t5, %t6
+    %t8 = binary add nowrap i32 %t1, %t7
+    %t9 = binary sub nowrap i32 %t8, %t3
+    return i32 %t9
+}
+function @main() -> i32 [role=entry, binding=strong, keep_alias=yes] {
+  slot $points : obj<56x4>
+
+  block ^entry:
+    %t1 = addr $points
+    store typed i32 0, %t1
+    %t2 = index inbounds i8 [projection=field] %t1, 4
+    store typed i32 0, %t2
+    %t3 = index i8 %t1, 8
+    store typed i32 0, %t3
+    %t4 = index i8 [projection=field] %t1, 12
+    store typed i32 0, %t4
+    %t5 = index i8 %t1, 16
+    store typed i32 0, %t5
+    %t6 = index i8 [projection=field] %t1, 20
+    store typed i32 0, %t6
+    %t7 = index i8 %t1, 24
+    store typed i32 0, %t7
+    %t8 = index i8 [projection=field] %t1, 28
+    store typed i32 0, %t8
+    %t9 = index i8 %t1, 32
+    store typed i32 0, %t9
+    %t10 = index i8 [projection=field] %t1, 36
+    store typed i32 0, %t10
+    %t11 = index i8 %t1, 40
+    store typed i32 0, %t11
+    %t12 = index i8 [projection=field] %t1, 44
+    store typed i32 0, %t12
+    %t13 = index i8 %t1, 48
+    store typed i32 0, %t13
+    %t14 = index i8 [projection=field] %t1, 52
+    store typed i32 0, %t14
+    %t15 = call i32 @walk(%t1)
+    %t16 = cmp ne i32 %t15, 24
+    %t17 = convert trunc i32 i64 %t16
+    return i32 %t17
+}
