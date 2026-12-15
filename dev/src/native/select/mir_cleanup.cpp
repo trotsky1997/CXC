@@ -2646,10 +2646,11 @@ bool left_value(
 		if (writes && inst.op == Op::Lea)
 		{
 			const Operand& m = inst.ops[1];
+			// Frame operands use kFrame. Without a frame pointer, RBP can
+			// hold an ordinary integer and lea [rbp-1] can produce zero.
 			nonzero = (inst.type == lowir::TypeKind::Void || inst.type == lowir::TypeKind::Ptr ||
 						  inst.type == lowir::TypeKind::I64) &&
-				m.index == kNoReg &&
-				(m.symbol != lowir::kNoId ? defined(m.symbol, m.access) : m.reg == RBP || m.reg == RSP);
+				m.index == kNoReg && (m.symbol != lowir::kNoId ? defined(m.symbol, m.access) : frame_based(m));
 			return nonzero;
 		}
 		if (simple_inst(inst) ? written_reg(inst) == r : reads_or_writes(inst, r))

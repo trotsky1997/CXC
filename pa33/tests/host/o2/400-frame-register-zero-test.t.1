@@ -1,0 +1,28 @@
+// Six values live across calls let the x86-64 allocator use rbp for n.
+// After consuming the only item, the empty mask must see zero remaining.
+volatile unsigned long count = 1, mask = 0, sum;
+
+__attribute__((noinline)) void keep(unsigned long a, unsigned long b, unsigned long c,
+                                    unsigned long d, unsigned long e) {
+  sum = a + b + c + d + e;
+}
+
+__attribute__((noinline)) unsigned long next_mask() {
+  return mask;
+}
+
+int main() {
+  unsigned long n = count;
+  unsigned long a = count, b = count, c = count, d = count, e = count;
+  keep(a, b, c, d, e);
+  unsigned long bits = next_mask();
+  unsigned long remaining = n - 1;
+  while (bits) {
+    bits = next_mask();
+    --remaining;
+  }
+  if (remaining) return 1;
+  count = n;
+  keep(a, b, c, d, e);
+  return 0;
+}
