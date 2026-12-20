@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-brand="CXC" data-base="../../../"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>严格 C++ 子集 · CXC</title><meta name="description" content="了解 CXC 如何诊断危险操作、当前验证器的覆盖范围和 unsafe 授权的责任。">
+<meta property="og:title" content="严格 C++ 子集 · CXC"><meta property="og:type" content="website">
+<meta property="og:description" content="了解 CXC 如何诊断危险操作、当前验证器的覆盖范围和 unsafe 授权的责任。"><meta property="og:url" content="https://trotsky1997.github.io/CXC/zh/guide/safety/">
+<link rel="canonical" href="https://trotsky1997.github.io/CXC/zh/guide/safety/"><link rel="alternate" hreflang="zh-CN" href="https://trotsky1997.github.io/CXC/zh/guide/safety/">
+<link rel="alternate" hreflang="en" href="https://trotsky1997.github.io/CXC/guide/safety/">
+<link rel="icon" href="../../../brand.svg" type="image/svg+xml">
+<link rel="preload" href="../../../assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../../style.css"><script defer src="../../../app.js"></script></head>
+<body><a class="skip" href="#main">跳至正文</a><header><div class="wrap bar">
+    <a class="logo" aria-label="CXC 主页" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a>
+    <nav id="navigation">
+      <a href="../../../zh/" >概览</a>
+      <a href="../../../zh/guide/" aria-current="page">文档</a>
+      <a href="../../../zh/guide/bootstrap/">自举</a>
+      <a href="https://trotsky1997.github.io/CX/zh/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    </nav>
+    <div class="tools"><button class="searchBtn" data-open-search aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><span>搜索文档</span><kbd>/</kbd></button>
+    <a class="language" href="../../../guide/safety/" lang="en" hreflang="en"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M2 12h20M12 2c-5 5-5 15 0 20 5-5 5-15 0-20Z"/></svg>EN</a>
+    <a class="git" href="https://github.com/trotsky1997/CXC" aria-label="CXC on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1a11 11 0 0 0-3.48 21.43c.55.1.75-.24.75-.53v-2.09c-3.07.67-3.71-1.29-3.71-1.29-.5-1.28-1.22-1.61-1.22-1.61-1-.69.07-.67.07-.67 1.1.08 1.68 1.14 1.68 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.47-2.45-.28-5.03-1.23-5.03-5.45 0-1.2.43-2.18 1.14-2.96-.11-.28-.49-1.4.11-2.92 0 0 .92-.3 3.02 1.13a10.37 10.37 0 0 1 5.51 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.52.23 2.64.11 2.92.71.78 1.14 1.76 1.14 2.96 0 4.23-2.58 5.16-5.04 5.44.4.34.75 1.01.75 2.04v3.04c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg></a>
+    <button class="menu" aria-label="菜单" aria-controls="navigation" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></div>
+  </div></header><main id="main"><div class="manual wrap">
+      <aside class="chapters" aria-label="文档"><details><summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 3 6 3 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 2v14"/></svg>所有章节</summary><section><strong>入门</strong><a  href="../../../zh/guide/">编译第一个文件</a><a  href="../../../zh/guide/setup/">构建 SDK</a><a  href="../../../zh/guide/driver/">选择编译路径</a></section><section><strong>语言</strong><a  href="../../../zh/guide/experiments/">C++29 工作配置</a><a  href="../../../zh/guide/modules/">编译命名模块</a><a aria-current="page" href="../../../zh/guide/safety/">严格 C++ 子集</a><a  href="../../../zh/guide/runtime/">选择运行时</a></section><section><strong>编译器工程</strong><a  href="../../../zh/guide/bootstrap/">复现编译器</a><a  href="../../../zh/guide/contribute/">阅读与修改源码</a></section></details><div class="desktopchapters"><section><strong>入门</strong><a  href="../../../zh/guide/">编译第一个文件</a><a  href="../../../zh/guide/setup/">构建 SDK</a><a  href="../../../zh/guide/driver/">选择编译路径</a></section><section><strong>语言</strong><a  href="../../../zh/guide/experiments/">C++29 工作配置</a><a  href="../../../zh/guide/modules/">编译命名模块</a><a aria-current="page" href="../../../zh/guide/safety/">严格 C++ 子集</a><a  href="../../../zh/guide/runtime/">选择运行时</a></section><section><strong>编译器工程</strong><a  href="../../../zh/guide/bootstrap/">复现编译器</a><a  href="../../../zh/guide/contribute/">阅读与修改源码</a></section></div></aside>
+      <article><div class="crumb"><a href="../../../zh/">CXC</a> / 语言</div>
+        <h1>严格 C++ 子集</h1><p class="intro">了解 CXC 如何诊断危险操作、当前验证器的覆盖范围和 unsafe 授权的责任。</p><h2 id="编译一个小例子">编译一个小例子<a href="#编译一个小例子" class="anchor" aria-label="链接到该标题">#</a></h2><p>把以下代码保存为 <code>borrow.cpp</code>，用常规 C++ 标准模式和 CXC 的托管前端检查。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;vector&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">read</span><span class="hljs-params">()</span> </span>{
+    std::vector&lt;<span class="hljs-type">int</span>&gt; v{<span class="hljs-number">1</span>, <span class="hljs-number">2</span>};
+    <span class="hljs-keyword">auto</span>&amp; first = v[<span class="hljs-number">0</span>];
+    v.<span class="hljs-built_in">push_back</span>(<span class="hljs-number">3</span>);
+    <span class="hljs-keyword">return</span> first;
+}</code></pre></div><div class="code"><div class="file"><span>bash</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--strict</span> <span class="hljs-attr">-fsyntax-only</span> <span class="hljs-attr">--safety-report</span>=borrow.jsonl borrow.cpp</code></pre></div><p>预期得到非零退出码和 <code>CX2003</code>。插入元素可能触发扩容。若需要旧值，用 <code>int first = v[0];</code> 复制它。若需要新值，在 <code>push_back</code> 后重新借用。JSON Lines 流按翻译单元记录策略、区域、诊断和汇总。读取方应同时检查退出码和报告完整性。</p>
+<h2 id="检查如何生效">检查如何生效<a href="#检查如何生效" class="anchor" aria-label="链接到该标题">#</a></h2><p>解析器跟踪显式授权。类型检查器核对内置操作和完成重载决议的调用。函数体降低之前，验证器构造控制流图，跟踪初始化、所有权转移、活跃借用、可选值状态和部分失效操作。借用最后一次可达的使用点决定两次访问是否重叠。某些无法分析的形式会被保守拒绝。</p>
+<div class="hscroll"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>当前规则</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>裸分配或解引用</td>
+<td>要求对应授权，包含通过类型别名间接使用的情况。</td>
+</tr>
+<tr>
+<td>消耗所有权后再次使用</td>
+<td>在重新赋值前拒绝再次使用。单独的移动转换不会消耗对象。</td>
+</tr>
+<tr>
+<td>返回局部对象的借用</td>
+<td>拒绝已识别的逃逸，核对声明的返回来源。</td>
+</tr>
+<tr>
+<td>访问可选值</td>
+<td>要求可识别的非空保护，或使用带检查的访问操作。</td>
+</tr>
+<tr>
+<td>算术与边界</td>
+<td>对非法常量发出诊断。原生模式为支持的动态操作插入陷阱检查，优化构建仍然生效。</td>
+</tr>
+<tr>
+<td>跨线程引用捕获</td>
+<td>拒绝已识别的借用跨异步任务转移。</td>
+</tr>
+</tbody></table></div>
+<p>原生检查覆盖有符号溢出、除法、移位位数、部分数组下标、浮点转换、空指针、对齐和部分非法值表示。<code>--portable</code> 对依赖原生插桩的操作附加静态限制，可能需要显式使用安全算术。跨编译器构建还需要保持源代码、预处理结果和依赖行为一致。</p>
+<h2 id="只声明需要的能力">只声明需要的能力<a href="#只声明需要的能力" class="anchor" aria-label="链接到该标题">#</a></h2><div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>[[cx::<span class="hljs-built_in">unsafe</span>(<span class="hljs-string">&quot;pointer_deref&quot;</span>)]]
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">load</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">int</span>* p)</span> </span>{
+    [[cx::<span class="hljs-built_in">unsafe</span>(<span class="hljs-string">&quot;pointer_deref&quot;</span>)]] {
+        <span class="hljs-comment">// SAFETY: the caller guarantees a valid live object.</span>
+        <span class="hljs-keyword">return</span> *p;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">example</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> x = <span class="hljs-number">42</span>;
+    [[cx::<span class="hljs-built_in">unsafe</span>(<span class="hljs-string">&quot;pointer_deref&quot;</span>)]] {
+        <span class="hljs-comment">// SAFETY: x remains alive until the call returns.</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-built_in">load</span>(&amp;x);
+    }
+}</code></pre></div><p>函数属性要求调用者满足前置条件，函数体中的授权明确实现者的责任。其他编译器可能忽略厂商属性，依赖这些检查的工程应固定 CXC。显式授权不会使未定义行为合法。<code>--verified</code> 会同时拒绝这两类授权。</p>
+<p><code>[[cx::returns_borrowed_from(1, 2)]]</code> 声明返回引用可能来自前两个参数，编号从一开始。CXC 对可见定义检查已支持的返回路径。跨翻译单元或二进制边界仍需信任并审阅相关声明。</p>
+<h2 id="已知边界">已知边界<a href="#已知边界" class="anchor" aria-label="链接到该标题">#</a></h2><p>验证器仍处在实验阶段。目前还无法对任意别名、隐藏写入、自定义分配器、全部异常退出路径、任意协程和并发协议给出全程序证明。第三方库和原生调用可能破坏已检查代码的假设。测试不能证明分析器健全，仍应按场景保留独立审阅、动态检测和进程隔离。</p>
+<p>通过 <a href="https://trotsky1997.github.io/CX/zh/guide/safety/">CX 项目策略</a> 配置预算、依赖模式和审阅摘要。<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/safety.py">前端用例</a> 包含各规则的正反例。</p>
+
+        <div class="doclinks"><a rel="prev" href="../../../zh/guide/modules/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>编译命名模块</a><a rel="next" href="../../../zh/guide/runtime/">选择运行时<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+        <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/safety.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+      </article>
+      <aside class="contents"><strong>本页内容</strong><a href="#编译一个小例子">编译一个小例子</a><a href="#检查如何生效">检查如何生效</a><a href="#只声明需要的能力">只声明需要的能力</a><a href="#已知边界">已知边界</a></aside>
+    </div></main><footer><div class="wrap">
+    <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
+    <a href="../../../zh/guide/">文档</a>
+    <a href="https://github.com/trotsky1997/CXC">GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    <a href="https://trotsky1997.github.io/CX/zh/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </div></footer><dialog aria-label="搜索文档">
+    <div class="searchField"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><input type="search" autocomplete="off" placeholder="搜索文档" aria-label="搜索"><form method="dialog"><button type="submit" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></form></div>
+    <div class="matches" aria-live="polite"></div></dialog><div id="toast" role="status"></div></body></html>
