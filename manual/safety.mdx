@@ -1,0 +1,70 @@
+---
+title: "The strict C++ subset"
+description: "Understand CXC diagnostics, the limits of the current verifier and the obligations of unsafe code."
+---
+
+## Compile a small example
+
+Save this example in `borrow.cpp`. Use an ordinary C++ dialect and the hosted CXC frontend.
+
+```cpp
+#include <vector>
+
+int read() {
+    std::vector<int> v{1, 2};
+    auto& first = v[0];
+    v.push_back(3);
+    return first;
+}
+```
+
+```bash
+cxc -std=c++23 --strict -fsyntax-only --safety-report=borrow.jsonl borrow.cpp
+```
+
+Expect a nonzero exit and `CX2003`. The new element can cause a reallocation. Copy the value with `int first = v[0];` or move the borrow after `push_back`. The JSON lines stream records the policy, regions, diagnostics and a summary for a single translation unit. A consumer must check the exit status and require a complete report.
+
+## How the checks work
+
+The parser tracks explicit grants. The type checker validates built-in operations and resolved calls. Before lowering function bodies, the verifier builds a control-flow graph and tracks initialization, owner consumption, active borrows, optional state and selected invalidations. It uses the last reachable use of a borrow to distinguish overlapping access from sequential reuse. Unsupported shapes can be conservatively rejected.
+
+| Example | Current rule |
+| --- | --- |
+| Raw allocation or dereference | Require a matching explicit grant, even when hidden behind an alias. |
+| Using an owner after a consuming move | Reject the use until the owner is reinitialized. A move cast alone does not consume it. |
+| Returning a borrow of a local object | Reject known escapes and check declared return origins. |
+| Optional access | Require a recognized nonempty guard or a checked access. |
+| Arithmetic and bounds | Diagnose invalid constants. In native mode use trap checks on supported dynamic operations, including optimized builds. |
+| Reference captures across threads | Reject recognized borrowed transfers into asynchronous work. |
+
+Native instrumentation covers signed overflow, division, shift counts, certain array indices, floating conversion, null, alignment and selected invalid value representations. `--portable` adds static restrictions when an operation would depend on native instrumentation. Code may need explicit checked arithmetic. A successful portable check still depends on equivalent source, preprocessing and dependency behavior.
+
+## Declare only the required capability
+
+```cpp
+[[cx::unsafe("pointer_deref")]]
+int load(const int* p) {
+    [[cx::unsafe("pointer_deref")]] {
+        // SAFETY: the caller guarantees a valid live object.
+        return *p;
+    }
+}
+
+int example() {
+    int x = 42;
+    [[cx::unsafe("pointer_deref")]] {
+        // SAFETY: x remains alive until the call returns.
+        return load(&x);
+    }
+}
+```
+
+The function attribute places an obligation on callers. The inner grant covers the implementation. Unsupported compilers can ignore vendor attributes, so code relying on these checks must pin CXC. A grant cannot legalize undefined behavior. `--verified` refuses both kinds of grants.
+
+`[[cx::returns_borrowed_from(1, 2)]]` declares that a returned reference can derive from either of the first two arguments. Indices start at one. CXC checks the supported return paths of a visible definition. Treat declarations crossing translation-unit or binary boundaries as part of the trust model.
+
+## Understand the limits
+
+The verifier is experimental. It has no whole-program proof for arbitrary aliases, hidden mutations, custom allocators, all exceptional exits, arbitrary coroutines or concurrent protocols. Unsupported libraries and native calls can violate the assumptions of the checked code. Tests cannot establish soundness. Keep independent review, sanitizers and isolation where appropriate.
+
+Use the [CX project policy](https://trotsky1997.github.io/CX/guide/safety/) to enforce budgets, dependency modes and review digests. The [frontend tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/safety.py) contain accepted and rejected applications of individual rules.

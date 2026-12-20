@@ -38,6 +38,14 @@ if [[ ! -f Makefile ]]; then
 fi
 targets=(gcc target-libgcc target-libstdc++-v3 target-libatomic target-libgomp)
 make -j"$jobs" "${make_args[@]}" "${targets[@]/#/all-}"
+# A configure test can mistake an unavailable frontend for a missing libc
+# feature and still produce working binaries with incomplete C++ headers.
+for log in "$cross_obj/$target"/libstdc++-v3/config.log; do
+  if [[ -f "$log" ]] && grep -Eq "(cannot execute|cannot exec).*'(cc1plus|cc1)'|Text file busy" "$log"; then
+    echo "Compiler unavailable during runtime configuration. Reconfigure the runtime in a clean tree. See $log" >&2
+    exit 1
+  fi
+done
 make -j"$jobs" "${make_args[@]}" "${targets[@]/#/install-}"
 # A cross build can inhibit the gcov entry points despite an available CRT.
 make -C "$cross_obj/$target/libgcc" -j"$jobs" INHIBIT_LIBC_CFLAGS= \

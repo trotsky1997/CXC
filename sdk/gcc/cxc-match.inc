@@ -328,7 +328,10 @@ struct expansion
   }
   void unreachable ()
   {
-    id ("__builtin_unreachable"); add (CPP_OPEN_PAREN);
+    // Fail closed if a generated fallthrough is ever reached under Strict.
+    // The source-level __builtin_unreachable remains forbidden in this mode.
+    id (flag_cxc_safety ? "__builtin_trap" : "__builtin_unreachable");
+    add (CPP_OPEN_PAREN);
     add (CPP_CLOSE_PAREN); add (CPP_SEMICOLON);
   }
   void bool_result (bool value)

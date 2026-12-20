@@ -1,0 +1,383 @@
+--- a/gcc/c-family/c.opt
++++ b/gcc/c-family/c.opt
+@@ -2377,6 +2377,38 @@
+ C++ ObjC++ Var(flag_range_for_ext_temps)
+ Enable lifetime extension of range based for temporaries.
+ 
++Enum
++Name(cxc_safety_level) Type(int) UnknownError(argument %qs to %<-fcx-safety=%> not recognized)
++
++EnumValue
++Enum(cxc_safety_level) String(legacy) Value(0)
++
++EnumValue
++Enum(cxc_safety_level) String(strict) Value(1)
++
++EnumValue
++Enum(cxc_safety_level) String(verified) Value(2)
++
++fcx-safety=
++C++ Joined RejectNegative Enum(cxc_safety_level) Var(flag_cxc_safety) Init(0)
++-fcx-safety=[legacy|strict|verified]	Enforce the CXC safety subset for C++.
++
++fcx-portable
++C++ Var(flag_cxc_portable) Init(0)
++Require static evidence for operations that rely on CXC runtime checks.
++
++fcx-unsafe-categories
++C++ Var(flag_cxc_unsafe_categories) Init(0)
++Require a specific capability on every cx::unsafe attribute.
++
++fcx-safety-report=
++C++ Joined RejectNegative Var(cxc_safety_report)
++-fcx-safety-report=<path>	Write CXC semantic diagnostics and unsafe regions as JSON lines.
++
++fcx-legacy-roots=
++C++ Joined RejectNegative Var(cxc_legacy_roots)
++-fcx-legacy-roots=<path>	Read a list of legacy dependency source roots.
++
+ fpattern-matching
+ C++ ObjC++ Var(flag_cxc_patterns) Init(0)
+ Enable CXC experimental C++29 pattern matching.
+--- a/gcc/c-family/c-pragma.cc
++++ b/gcc/c-family/c-pragma.cc
+@@ -894,6 +894,16 @@
+       return;
+     }
+ 
++  if (flag_cxc_safety && !in_system_header_at (data.loc_kind)
++      && data.pd_kind != pragma_diagnostic_data::PK_PUSH
++      && data.pd_kind != pragma_diagnostic_data::PK_POP
++      && strcmp (data.kind_str, "error"))
++    {
++      if (want_diagnostics)
++        error_at (data.loc_kind, "[CX1110] strict code cannot weaken compiler diagnostics");
++      return;
++    }
++
+   switch (data.pd_kind)
+     {
+ 
+@@ -1157,6 +1167,11 @@
+ static void
+ handle_pragma_optimize (cpp_reader *)
+ {
++  if (flag_cxc_safety && !in_system_header_at (input_location))
++    {
++      error_at (input_location, "[CX1110] strict code cannot change function optimization options");
++      return;
++    }
+   enum cpp_ttype token;
+   tree x;
+   bool close_paren_needed_p = false;
+--- a/gcc/cp/cp-objcp-common.h
++++ b/gcc/cp/cp-objcp-common.h
+@@ -123,11 +123,13 @@
+ #undef LANG_HOOKS_FINALIZE_EARLY_DEBUG
+ #define LANG_HOOKS_FINALIZE_EARLY_DEBUG c_common_finalize_early_debug
+ 
++extern const scoped_attribute_specs cxc_attribute_table;
+ static const scoped_attribute_specs *const cp_objcp_attribute_table[] =
+ {
+   &std_attribute_table,
+   &cxx_gnu_attribute_table,
+   &cxx_clang_attribute_table,
++  &cxc_attribute_table,
+   &c_common_gnu_attribute_table,
+   &c_common_clang_attribute_table,
+   &c_common_format_attribute_table,
+--- a/gcc/cp/decl.cc
++++ b/gcc/cp/decl.cc
+@@ -27,11 +27,17 @@
+    line numbers.  For example, the CONST_DECLs for enum values.  */
+ 
+ #include "config.h"
++#define INCLUDE_VECTOR
++#define INCLUDE_MAP
++#define INCLUDE_ALGORITHM
++#define INCLUDE_SET
++#define INCLUDE_STRING
+ #include "system.h"
+ #include "coretypes.h"
+ #include "target.h"
+ #include "c-family/c-target.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "timevar.h"
+ #include "stringpool.h"
+ #include "cgraph.h"
+@@ -21114,6 +21120,10 @@
+ 	  || is_valid_constexpr_fn (fndecl, /*complain*/false))
+ 	 && potential_constant_expression (DECL_SAVED_TREE (fndecl)));
+ 
++  if (flag_cxc_safety && !processing_template_decl && DECL_SAVED_TREE (fndecl)
++      && !DECL_CLONED_FUNCTION_P (fndecl))
++    cxc_verify_body (fndecl);
++
+   /* Invoke the pre-genericize plugin before we start munging things.  */
+   if (!processing_template_decl)
+     invoke_plugin_callbacks (PLUGIN_PRE_GENERICIZE, fndecl);
+@@ -21758,4 +21768,5 @@
+   return expr;
+ }
+ 
++#include "cxc-safety.inc"
+ #include "gt-cp-decl.h"
+--- a/gcc/cp/parser.cc
++++ b/gcc/cp/parser.cc
+@@ -24,6 +24,7 @@
+ #include "system.h"
+ #include "coretypes.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "cxc-tt.inc"
+ #include "c-family/c-common.h"
+ #include "timevar.h"
+@@ -11758,6 +11759,8 @@
+ 	      location_t cast_loc = make_location (open_paren_loc,
+ 						   open_paren_loc,
+ 						   expr.get_finish ());
++	      if (flag_cxc_safety)
++		cxc_check_operation (cast_loc, CX_C_CAST, expr, type);
+ 	      expr = build_c_cast (cast_loc, type, expr);
+ 	      return expr;
+ 	    }
+@@ -14676,7 +14679,11 @@
+   else if (token->type == CPP_OPEN_BRACE)
+     {
+       std_attrs = process_stmt_hotness_attribute (std_attrs, attrs_loc);
++      unsigned cx_scope
++        = std_attrs ? cxc_open_block (&std_attrs, attrs_loc, statement_location) : 0;
+       statement = cp_parser_compound_statement (parser, NULL, BCS_NORMAL, false);
++      if (cx_scope)
++        cxc_close_block (cx_scope, cp_lexer_previous_token (parser->lexer)->location);
+     }
+   /* CPP_PRAGMA is a #pragma inside a function body, which constitutes
+      a statement all its own.  */
+--- a/gcc/cp/typeck.cc
++++ b/gcc/cp/typeck.cc
+@@ -29,6 +29,7 @@
+ #include "coretypes.h"
+ #include "target.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "cxc-tt.inc"
+ #include "stor-layout.h"
+ #include "varasm.h"
+@@ -3951,6 +3952,8 @@
+ build_x_indirect_ref (location_t loc, tree expr, ref_operator errorstring,
+ 		      tree lookups, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_STAR, expr);
+   tree orig_expr = expr;
+   tree rval;
+   tree overload = NULL_TREE;
+@@ -5033,6 +5036,8 @@
+ 		   enum tree_code arg2_code, tree lookups,
+ 		   tree *overload_p, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_binary (loc, code, arg1, arg2);
+   tree orig_arg1;
+   tree orig_arg2;
+   tree expr;
+@@ -5093,6 +5098,8 @@
+ build_x_array_ref (location_t loc, tree arg1, tree arg2,
+ 		   tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_INDEX, arg1, arg2);
+   tree orig_arg1 = arg1;
+   tree orig_arg2 = arg2;
+   tree expr;
+@@ -7514,6 +7521,8 @@
+ build_x_unary_op (location_t loc, enum tree_code code, cp_expr xarg,
+ 		  tree lookups, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_binary (loc, code, xarg.get_value (), NULL_TREE);
+   tree orig_expr = xarg;
+   tree exp;
+   int ptrmem = 0;
+@@ -9308,6 +9317,8 @@
+ build_static_cast (location_t loc, tree type, tree oexpr,
+ 		   tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_STATIC_CAST, oexpr, type);
+   tree expr = oexpr;
+   tree result;
+   bool valid_p;
+@@ -9651,6 +9662,8 @@
+ build_reinterpret_cast (location_t loc, tree type, tree expr,
+ 			tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_REINTERPRET, expr);
+   tree r;
+ 
+   if (type == error_mark_node || expr == error_mark_node)
+@@ -9838,6 +9851,8 @@
+ build_const_cast (location_t loc, tree type, tree expr,
+ 		  tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_CONST_CAST, expr);
+   tree r;
+ 
+   if (type == error_mark_node || error_operand_p (expr))
+@@ -10530,6 +10545,8 @@
+ build_x_modify_expr (location_t loc, tree lhs, enum tree_code modifycode,
+ 		     tree rhs, tree lookups, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_binary (loc, modifycode, lhs, rhs);
+   tree orig_lhs = lhs;
+   tree orig_rhs = rhs;
+   tree overload = NULL_TREE;
+@@ -11754,6 +11771,10 @@
+   int fn_returns_value_p;
+   location_t loc = cp_expr_loc_or_input_loc (retval);
+ 
++  if (flag_cxc_safety && retval && retval != error_mark_node)
++    cxc_check_operation (loc, CX_RETURN_LOCAL, retval,
++                         TREE_TYPE (TREE_TYPE (current_function_decl)));
++
+   *no_warning = false;
+   *dangling = false;
+ 
+--- a/gcc/cp/semantics.cc
++++ b/gcc/cp/semantics.cc
+@@ -29,6 +29,7 @@
+ #include "target.h"
+ #include "bitmap.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "stringpool.h"
+ #include "cgraph.h"
+ #include "stmt.h"
+@@ -2274,6 +2275,8 @@
+ 		 tree output_operands, tree input_operands, tree clobbers,
+ 		 tree labels, bool inline_p, bool toplev_p)
+ {
++  if (flag_cxc_safety)
++    cxc_check_operation (loc, CX_ASM, NULL_TREE);
+   tree r;
+   tree t;
+   int ninputs = list_length (input_operands);
+--- a/gcc/cp/call.cc
++++ b/gcc/cp/call.cc
+@@ -27,6 +27,7 @@
+ #include "coretypes.h"
+ #include "target.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "timevar.h"
+ #include "stringpool.h"
+ #include "cgraph.h"
+@@ -11617,6 +11618,9 @@
+   if (!orig_fndecl)
+     orig_fndecl = fndecl;
+ 
++  if (flag_cxc_safety && (complain & tf_error) && orig_fndecl)
++    cxc_verify_call (input_location, orig_fndecl, nargs, argarray);
++
+   /* Check that arguments to builtin functions match the expectations.  */
+   if (fndecl
+       && !processing_template_decl
+--- a/gcc/cp/init.cc
++++ b/gcc/cp/init.cc
+@@ -25,6 +25,7 @@
+ #include "coretypes.h"
+ #include "target.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "stringpool.h"
+ #include "varasm.h"
+ #include "gimplify.h"
+@@ -4011,6 +4012,8 @@
+ 	   tree nelts, vec<tree, va_gc> **init, int use_global_new,
+ 	   tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_RAW_NEW, NULL_TREE);
+   tree rval;
+   vec<tree, va_gc> *orig_placement = NULL;
+   tree orig_nelts = NULL_TREE;
+--- a/gcc/cp/decl2.cc
++++ b/gcc/cp/decl2.cc
+@@ -32,6 +32,7 @@
+ #include "memmodel.h"
+ #include "target.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "c-family/c-common.h"
+ #include "timevar.h"
+ #include "stringpool.h"
+@@ -578,6 +579,9 @@
+       if (array_expr == error_mark_node || index_exp == error_mark_node)
+ 	error ("ambiguous conversion for array subscript");
+ 
++      if (flag_cxc_safety && (complain & tf_error))
++        cxc_check_operation (loc, CX_INDEX, array_expr, index_exp);
++
+       if (TYPE_PTR_P (TREE_TYPE (array_expr)))
+ 	array_expr = mark_rvalue_use (array_expr);
+       else
+@@ -669,6 +673,8 @@
+ delete_sanity (location_t loc, tree exp, tree size, bool doing_vec,
+ 	       int use_global_delete, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_RAW_DELETE, exp);
+   tree t, type;
+ 
+   if (exp == error_mark_node)
+--- a/gcc/cp/typeck2.cc
++++ b/gcc/cp/typeck2.cc
+@@ -29,6 +29,7 @@
+ #include "system.h"
+ #include "coretypes.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "stor-layout.h"
+ #include "varasm.h"
+ #include "intl.h"
+@@ -2487,6 +2488,8 @@
+ tree
+ build_x_arrow (location_t loc, tree expr, tsubst_flags_t complain)
+ {
++  if (flag_cxc_safety && (complain & tf_error))
++    cxc_check_operation (loc, CX_ARROW, expr);
+   tree orig_expr = expr;
+   tree type = TREE_TYPE (expr);
+   tree last_rval = NULL_TREE;
+--- a/gcc/cp/lex.cc
++++ b/gcc/cp/lex.cc
+@@ -26,6 +26,7 @@
+ #include "system.h"
+ #include "coretypes.h"
+ #include "cp-tree.h"
++#include "cxc-safety-api.inc"
+ #include "stringpool.h"
+ #include "c-family/c-pragma.h"
+ #include "c-family/c-objc.h"
+@@ -79,6 +80,8 @@
+ void
+ cxx_finish (void)
+ {
++  if (flag_cxc_safety || cxc_safety_report)
++    cxc_safety_finish ();
+   c_common_finish ();
+ }
+ 
+@@ -339,6 +342,8 @@
+ bool
+ cxx_init (void)
+ {
++  if (flag_cxc_safety || cxc_safety_report)
++    cxc_safety_init ();
+   location_t saved_loc;
+   unsigned int i;
+   static const enum tree_code stmt_codes[] = {

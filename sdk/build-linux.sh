@@ -20,6 +20,14 @@ if [[ ! -f Makefile ]]; then
     --enable-default-pie --enable-default-ssp --enable-linker-build-id
 fi
 make -j"$jobs" "${make_args[@]}" all
+# A configure test can mistake an unavailable frontend for a missing libc
+# feature and still produce working binaries with incomplete C++ headers.
+for log in "$obj"/*/libstdc++-v3/config.log; do
+  if [[ -f "$log" ]] && grep -Eq "(cannot execute|cannot exec).*'(cc1plus|cc1)'|Text file busy" "$log"; then
+    echo "Compiler unavailable during runtime configuration. Reconfigure the runtime in a clean tree. See $log" >&2
+    exit 1
+  fi
+done
 make -j"$jobs" "${make_args[@]}" DESTDIR="$dest" install-strip
 python3 -I "$here/prepare.py" --src "$src" --install "$prefix"
 python3 -I "$here/driver_inputs.py" --build "$obj" --prefix "$prefix" --host-config g++

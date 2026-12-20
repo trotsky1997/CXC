@@ -165,7 +165,17 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
     check(not any(expected.values()), "incomplete CX source set")
     links = report["links"]
     for pkg in ("engine", "cxc", "cxc-native"):
+        if WIN and pkg == "engine":
+            tool = compiler.parent / "ar.exe"
+            check(Path(links[pkg][0]).samefile(tool) and links[pkg][1] == "rcsD",
+                  "expected deterministic COFF archives from this CXC SDK")
+            continue
         check(Path(links[pkg][0]).samefile(compiler), "unexpected linker driver for " + pkg)
+        if WIN:
+            group = links[pkg].index(report["outputs"]["engine"])
+            check(links[pkg][group-1] == "-Wl,--whole-archive" and
+                  links[pkg][group+1] == "-Wl,--no-whole-archive",
+                  "the complete COFF engine must participate in the final PE link")
     check("-DCXC_LINK_GNU" in next(u["arguments"] for u in report["units"] if u["package"] == "cxc"),
           "GNU entry point missing")
     gnu = [Path(n).name for n in links["cxc"] if Path(n).parent.name == "cxc-bootstrap"]
@@ -215,6 +225,14 @@ def generation(previous, dest, inputs, options, fresh=False):
              "-o", "test.ir"], work, test_env)
         check((work / "test.ir").stat().st_size > 0, "empty LowIR")
         (work / "test.ir").unlink()
+        # The parser must unwind through native engine frames into the driver's
+        # diagnostic handler. A PE with corrupt .pdata can pass the positive test.
+        rejected = subprocess.run(
+            [binary, "--backend=native", "-std=c++29", "-O2", "-c",
+             ROOT / "sdk/tests/common/bad_unknown.cpp", "-o", "invalid.o"],
+            cwd=work, env=test_env, capture_output=True, timeout=120)
+        check(rejected.returncode == 1 and b"jump label does not name" in rejected.stderr and
+              not (work / "invalid.o").exists(), "native diagnostic did not unwind correctly")
     print(f"{dest.name} {products}", flush=True)
     check(fingerprint == source_fingerprint(work), "CXC inputs changed during compilation")
     proof.update(sourceSha256=fingerprint, products=products, seconds=round(time.perf_counter() - start, 3))

@@ -1,6 +1,7 @@
 // CXC's two compilation paths share one option planner. The native path
 // enters the cppgm compiler in-process, including all --emit-* requests.
 #include "cxc_platform.h"
+#include <algorithm>
 #ifdef CXC_LINK_GNU
 extern "C" int cxc_gnu_main(int argc, char** argv);
 #endif
@@ -17,6 +18,9 @@ struct Request
 	std::string engine = "auto";
 	std::string standard;
 	std::string runtime = "auto";
+	std::string safety;
+	bool portable = false;
+	bool safety_report = false;
 	std::string error;
 	Strings features;
 	Strings rest;
@@ -123,6 +127,25 @@ void parse(Request& request, const Strings& args)
 				request.runtime != "freestanding")
 				request.error = "unsupported runtime selection '" + request.runtime + "'";
 		}
+		else if (arg == "--strict" || arg == "--verified" || begins(arg, "-fcx-safety="))
+		{
+			std::string mode = arg == "--strict" ? "strict" : arg == "--verified" ? "verified" : arg.substr(12);
+			if (mode != "strict" && mode != "verified" && mode != "legacy")
+				request.error = "unknown CXC safety mode";
+			if (!request.safety.empty() && mode != request.safety)
+				request.error = "conflicting CXC safety modes";
+			request.safety = mode;
+		}
+		else if (arg == "--portable" || arg == "-fcx-portable")
+			request.portable = true;
+		else if (begins(arg, "--safety-report=") || begins(arg, "-fcx-safety-report="))
+		{
+			std::string file = arg.substr(arg.find('=') + 1);
+			if (file.empty() || request.safety_report)
+				request.error = "specify one safety report path";
+			request.rest.push_back("-fcx-safety-report=" + file);
+			request.safety_report = true;
+		}
 		else if (arg == "--experimental")
 			experiments(request, "reflection,contracts,pattern-matching");
 		else if (begins(arg, "--experimental="))
@@ -201,6 +224,26 @@ void parse(Request& request, const Strings& args)
 		request.error = "shared runtime conflicts with static link flags";
 	if (request.runtime != "auto" && request.engine == "native")
 		request.error = "--runtime requires the hosted backend";
+	if ((request.portable || request.safety_report) && request.safety.empty())
+		request.safety = "strict";
+	if ((request.portable || request.safety_report) && request.safety == "legacy")
+		request.error = "safety options require strict or verified mode";
+	if (!request.safety.empty() && request.safety != "legacy")
+	{
+		if (request.engine != "gcc" || request.c_input)
+			request.error = "the strict C++ subset needs the CXC hosted C++ frontend";
+		if (request.no_defaults)
+			request.error = "pass strict compile arguments directly";
+		for (const auto& f : request.rest)
+			if (f == "-w" || f == "-fwrapv" || f == "-ffast-math" || f == "-Ofast" || begins(f, "-fno-cx-") ||
+				f == "-fno-strict-overflow" || f == "-fno-threadsafe-statics" || f == "-fpermissive" ||
+				f == "-fpreprocessed" || f == "-Wno-error" ||
+				(begins(f, "-Wno-error=") && f != "-Wno-error=date-time") || begins(f, "-fno-sanitize") ||
+				begins(f, "-fplugin") || begins(f, "-specs") || begins(f, "-fcx-safety=") ||
+				begins(f, "-U__CXC_STRICT__") || begins(f, "-D__CXC_STRICT__") || begins(f, "-D_GLIBCXX_ASSERTIONS") ||
+				begins(f, "-U_GLIBCXX_ASSERTIONS"))
+				request.error = "incompatible safety override: " + f;
+	}
 	if (request.json && !(request.plan || request.help || request.version))
 		request.error = "use --json with --print-plan, --version or --help";
 }
@@ -263,6 +306,22 @@ Strings command(const std::string& engine, Request& request)
 	}
 	args.insert(args.end(), request.features.begin(), request.features.end());
 	args.insert(args.end(), request.rest.begin(), request.rest.end());
+	if (!request.safety.empty() && request.safety != "legacy")
+	{
+		args.push_back("-fcx-safety=" + request.safety);
+		if (request.portable)
+			args.push_back("-fcx-portable");
+		const char* checks[] = { "-D_GLIBCXX_ASSERTIONS=1", "-D__CXC_STRICT__=1", "-Werror=uninitialized",
+			"-Werror=maybe-uninitialized", "-Werror=return-type", "-Werror=return-local-addr", "-Werror=conversion",
+			"-Werror=sign-conversion", "-Werror=div-by-zero", "-Werror=array-bounds", "-Werror=shift-count-overflow",
+			"-Werror=shift-count-negative", "-Werror=sequence-point", "-Werror=overflow", "-Werror=use-after-free",
+			"-Wuse-after-free=3", "-Werror=dangling-pointer", "-Wdangling-pointer=2", "-Werror=dangling-reference",
+			"-Werror=delete-non-virtual-dtor", "-Werror=attributes", "-Werror=class-memaccess",
+			"-Werror=mismatched-new-delete" };
+		for (const char* check : checks)
+			if (std::find(args.begin(), args.end(), check) == args.end())
+				args.push_back(check);
+	}
 	if (request.runtime == "freestanding" && !request.compile_only)
 	{
 		args.push_back("-lcxc-freestanding");
@@ -298,6 +357,8 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"inProcess\":true,\"gnuDriver\":" << (hosted() ? "\"17-20261213\"" : "null")
 			  << ",\"runtime\":" << quoted(request.runtime) << ",\"standard\":" << quoted(request.standard)
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
+			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
+			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
 			  << ",\"draft\":\"C++29\",\"conformance\":\"partial\""
 			  << ",\"available\":" << (request.engine == "native" || hosted() ? "true" : "false")
 			  << ",\"dialects\":[\"c++11\",\"c++14\",\"c++17\",\"c++20\",\"c++23\",\"c++26\",\"c++29\"]"
@@ -312,6 +373,8 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
+					  "  --strict|--verified [--portable]   enforce the CXC safety subset\n"
+					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
