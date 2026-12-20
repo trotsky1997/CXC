@@ -1,0 +1,19 @@
+{
+  "name": "CXC",
+  "repo": "https://github.com/trotsky1997/CXC",
+  "origin": "https://trotsky1997.github.io/CXC/",
+  "peer": "CX",
+  "peerUrl": "https://trotsky1997.github.io/CX/",
+  "title": [
+    "CXC · The compiler for CX",
+    "CXC · CX 的 C++ 编译器"
+  ],
+  "description": [
+    "Compile C++23 and C++26, try the C++29 working profile, and inspect the compiler’s intermediate code.",
+    "编译 C++23 和 C++26 程序，试用 C++29 工作配置，查看从源代码生成的中间表示。"
+  ],
+  "subtitle": [
+    "The compiler for CX",
+    "CX 的 C++ 编译器"
+  ]
+}
