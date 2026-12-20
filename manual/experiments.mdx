@@ -1,0 +1,50 @@
+---
+title: "C++29 working profile"
+description: "Test one proposal at a time and record exactly which compiler and mode you used."
+---
+
+C++29 is a working designation. This profile combines a specific GNU development snapshot and CXC changes. Names, syntax, ABI and feature-test macros can change. Use the [profile and test matrix](https://github.com/trotsky1997/CXC/blob/main/sdk/PROFILE.md) to check the current boundaries.
+
+## Opt in to a feature
+
+Save `match.cpp`. This experimental syntax requires explicit opt-in. The two static assertions exercise the selected case and fallback at compile time.
+
+```cpp
+#include <print>
+
+constexpr int answer(int n) {
+    return match (n) { case 0 => 42; case _ => 1; };
+}
+static_assert(answer(0) == 42);
+static_assert(answer(2) == 1);
+
+int main() { std::println("{}", answer(0)); }
+```
+
+```bash
+cxc -std=c++29 --experimental=pattern-matching match.cpp -o match
+./match
+```
+
+With the hosted compiler the program prints `42`. To isolate one experiment, use `--experimental=pattern-matching`, `--experimental=contracts` or `--experimental=reflection`. The combined `--experimental` flag opts into all three. Modules have their own switch.
+
+## Request probes in CX
+
+A CX project can declare the features it needs. Check support on the actual target toolchain.
+
+```toml
+[package]
+name = "trial"
+cpp = 29
+
+[requires]
+proposals = ["P2841R7", "P2688R7"]
+```
+
+```bash
+cx capabilities --list --json
+cx capabilities --probe P2841R7 --json
+cx capabilities --probe P2688R7 --json
+```
+
+Passing a probe confirms the tested program compiled or ran as required. Keep project-specific coverage for corner cases, separate translation units and library behavior. A passing probe alone cannot establish conformance to an entire proposal or a future standard.

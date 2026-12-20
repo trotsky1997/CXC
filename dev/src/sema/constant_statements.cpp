@@ -1178,7 +1178,7 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 				return false;
 			if (!selected)
 				break;
-			if (!loop_body(*loop.body, flow, leave))
+			if (!loop_body(stmt, *loop.body, flow, leave))
 				return false;
 			if (!release(iteration))
 				return false;
@@ -1194,7 +1194,7 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 		{
 			const Region iteration = region();
 			bool selected = false, leave = false;
-			if (!step(stmt.location) || !loop_body(*loop.body, flow, leave))
+			if (!step(stmt.location) || !loop_body(stmt, *loop.body, flow, leave))
 				return false;
 			if (leave)
 				break;
@@ -1225,7 +1225,7 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 			}
 			if (!selected)
 				break;
-			if (!loop_body(*loop.body, flow, leave))
+			if (!loop_body(stmt, *loop.body, flow, leave))
 			{
 				done = false;
 				break;
@@ -1251,10 +1251,9 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 		// throw still fails the constant expression before reaching a handler.
 		return execute_substatement(*static_cast<const syntax::TryStmt&>(stmt).body, flow);
 	case syntax::StmtKind::Break:
-		flow = Flow::Break;
-		return true;
 	case syntax::StmtKind::Continue:
-		flow = Flow::Continue;
+		jump_target_ = static_cast<const syntax::JumpStmt&>(stmt).target;
+		flow = stmt.kind == syntax::StmtKind::Break ? Flow::Break : Flow::Continue;
 		return true;
 	case syntax::StmtKind::Return:
 	{
@@ -1296,7 +1295,7 @@ bool ConstantInterpreter::range_for(const syntax::RangeForStmt& stmt, Flow& flow
 			return false;
 		if (!selected)
 			break;
-		if (!declare(facts->declaration) || !loop_body(*stmt.body, flow, leave))
+		if (!declare(facts->declaration) || !loop_body(stmt, *stmt.body, flow, leave))
 			return false;
 		if (leave)
 			break;
@@ -1310,10 +1309,19 @@ bool ConstantInterpreter::range_for(const syntax::RangeForStmt& stmt, Flow& flow
 	return release(statement);
 }
 
-bool ConstantInterpreter::loop_body(const syntax::Stmt& body, Flow& flow, bool& leave)
+bool ConstantInterpreter::loop_body(const syntax::Stmt& owner, const syntax::Stmt& body, Flow& flow, bool& leave)
 {
 	if (!execute_substatement(body, flow))
 		return false;
+	if (flow == Flow::Break || flow == Flow::Continue)
+	{
+		if (jump_target_ != nullptr && jump_target_ != &owner)
+		{
+			leave = true;
+			return true;
+		}
+		jump_target_ = nullptr;
+	}
 	if (flow == Flow::Break)
 	{
 		flow = Flow::Next;
@@ -1364,8 +1372,11 @@ bool ConstantInterpreter::switch_statement(const syntax::ConditionalLoopStmt& st
 		seeking_ = target;
 		done = execute_substatement(*stmt.body, flow);
 		seeking_ = nullptr;
-		if (flow == Flow::Break)
+		if (flow == Flow::Break && (jump_target_ == nullptr || jump_target_ == &stmt))
+		{
+			jump_target_ = nullptr;
 			flow = Flow::Next;
+		}
 	}
 	return release(statement) && done;
 }

@@ -101,7 +101,7 @@ void FunctionLowering::statement(const syntax::Stmt& first)
 	{
 		const DebugScope debug(*this, current->location);
 		if (current->kind == syntax::StmtKind::Labeled)
-			enter_label(goto_label(static_cast<const syntax::LabeledStmt*>(current)->label));
+			enter_named_label(static_cast<const syntax::LabeledStmt*>(current)->label);
 		else
 			enter_label(switch_label(*current));
 		current = body;
@@ -167,22 +167,22 @@ void FunctionLowering::statement(const syntax::Stmt& first)
 	case syntax::StmtKind::Goto:
 		return goto_statement(static_cast<const syntax::GotoStmt&>(stmt));
 	case syntax::StmtKind::Break:
-		// 6.6.1: to the end of the innermost loop or switch, destroying the
-		// objects of the scopes left (6.6p2).
-		destroy_cleanups(jumps_.back().cleanup_depth, false, jumps_.back().context_depth);
-		return jump(jumps_.back().break_target);
 	case syntax::StmtKind::Continue:
 	{
-		// 6.6.2: to the continuation of the innermost loop.
+		const syntax::Stmt* target = static_cast<const syntax::JumpStmt&>(stmt).target;
 		for (size_t i = jumps_.size(); i-- > 0;)
 		{
-			if (jumps_[i].continue_target != lowir::kNoId)
-			{
-				destroy_cleanups(jumps_[i].cleanup_depth, false, jumps_[i].context_depth);
-				return jump(jumps_[i].continue_target);
-			}
+			const JumpTargets dest = jumps_[i];
+			if (target != nullptr && target != dest.owner)
+				continue;
+			const lowir::BlockId block = stmt.kind == syntax::StmtKind::Break ? dest.break_target
+																			  : dest.continue_target;
+			if (block == lowir::kNoId)
+				continue;
+			destroy_cleanups(dest.cleanup_depth, false, dest.context_depth);
+			return jump(block);
 		}
-		throw LoweringError(stmt.location, "continue outside a loop");
+		throw LoweringError(stmt.location, "no active target for break or continue");
 	}
 	case syntax::StmtKind::Return:
 		return return_statement(static_cast<const syntax::ValueStmt&>(stmt));
@@ -472,7 +472,7 @@ RValue FunctionLowering::statement_expression(const syntax::StatementExpr& expr,
 	for (const syntax::Stmt* item = value != nullptr ? &syntax::ChosenReading(*block.items[statements]) : nullptr;
 		item != nullptr && item->kind == syntax::StmtKind::Labeled;
 		item = &syntax::ChosenReading(*static_cast<const syntax::LabeledStmt*>(item)->body))
-		enter_label(goto_label(static_cast<const syntax::LabeledStmt*>(item)->label));
+		enter_named_label(static_cast<const syntax::LabeledStmt*>(item)->label);
 	RValue result;
 	if (value != nullptr && !terminated_)
 	{
@@ -522,6 +522,19 @@ void FunctionLowering::enter_label(lowir::BlockId block)
 	if (!terminated_)
 		jump(block);
 	place(block);
+}
+
+void FunctionLowering::enter_named_label(const Identifier* label)
+{
+	// A repeated definition is valid in C++29 only when no goto refers
+	// to it. Leave a forward reference bound to the first definition.
+	if (label_definitions_.find(label) == PointerMap::kMissing)
+	{
+		label_definitions_.set(label, 1);
+		enter_label(goto_label(label));
+	}
+	else
+		enter_label(new_block(lowir::BlockKind::Goto));
 }
 
 lowir::BlockId FunctionLowering::goto_label(const Identifier* label)
@@ -1235,7 +1248,7 @@ void FunctionLowering::switch_statement(const syntax::ConditionalLoopStmt& stmt)
 	}
 	if (lowering_.zero_automatic_variables_)
 		record_auto_init_edge();
-	jumps_.push_back(JumpTargets{ end, lowir::kNoId, cleanups_.size(), eh_contexts_.size() });
+	jumps_.push_back(JumpTargets{ &stmt, end, lowir::kNoId, cleanups_.size(), eh_contexts_.size() });
 	substatement(*stmt.body);
 	jumps_.pop_back();
 	if (!terminated_)
@@ -1360,7 +1373,7 @@ void FunctionLowering::while_statement(const syntax::ConditionalLoopStmt& stmt)
 	else
 		condition_branch(*stmt.condition.expression, body, end, false);
 	place(body);
-	jumps_.push_back(JumpTargets{ end, condition, depth, eh_contexts_.size() });
+	jumps_.push_back(JumpTargets{ &stmt, end, condition, depth, eh_contexts_.size() });
 	substatement(*stmt.body);
 	jumps_.pop_back();
 	if (!terminated_)
@@ -1386,7 +1399,7 @@ void FunctionLowering::do_statement(const syntax::DoStmt& stmt)
 	const lowir::BlockId end = new_block(lowir::BlockKind::DoEnd);
 	jump(body);
 	place(body);
-	jumps_.push_back(JumpTargets{ end, condition, cleanups_.size(), eh_contexts_.size() });
+	jumps_.push_back(JumpTargets{ &stmt, end, condition, cleanups_.size(), eh_contexts_.size() });
 	substatement(*stmt.body);
 	jumps_.pop_back();
 	if (!terminated_)
@@ -1439,7 +1452,7 @@ void FunctionLowering::for_statement(const syntax::ForStmt& stmt)
 	else
 		condition_branch(*stmt.condition->expression, body, end, false);
 	place(body);
-	jumps_.push_back(JumpTargets{ exit, iteration, cleanups_.size(), eh_contexts_.size() });
+	jumps_.push_back(JumpTargets{ &stmt, exit, iteration, cleanups_.size(), eh_contexts_.size() });
 	substatement(*stmt.body);
 	jumps_.pop_back();
 	if (!terminated_)
@@ -1494,7 +1507,7 @@ void FunctionLowering::range_for_statement(const syntax::RangeForStmt& stmt)
 	}
 	place(body);
 	const size_t scope = cleanups_.size();
-	jumps_.push_back(JumpTargets{ end, iteration, scope, eh_contexts_.size() });
+	jumps_.push_back(JumpTargets{ &stmt, end, iteration, scope, eh_contexts_.size() });
 	local_variable(facts.declaration);
 	substatement(*stmt.body);
 	leave_scope(scope);

@@ -104,6 +104,10 @@ SUBMAKE_CC_FLAGS_ARG = $(if $(strip $(CC_FLAGS)),CC_FLAGS="$(CC_FLAGS)")
 
 all: build
 
+.PHONY: cxc
+cxc:
+	$(MAKE) -C dev cxc
+
 # Optional maintainer lane; dependencies and frozen results are described in
 # scripts/experimental/README.md. This is independent of the student report.
 test-wasm-inception: build

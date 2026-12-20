@@ -1,0 +1,2847 @@
+--- a/libstdc++-v3/include/bits/ranges_algo.h
++++ b/libstdc++-v3/include/bits/ranges_algo.h
+@@ -106,6 +106,24 @@
+ 
+   struct __all_of_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -134,6 +152,24 @@
+ 
+   struct __any_of_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -162,6 +198,24 @@
+ 
+   struct __none_of_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -240,6 +294,35 @@
+ 
+   struct __for_each_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirectly_unary_invocable<projected<_I, _Proj>> _Fun> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Fun __f, _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __last - __first;
++            __detail::__for_chunks<_Ep, _I>(__len, [__first, __f, __proj](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  std::__invoke(__f, std::__invoke(__proj, *__it));
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirectly_unary_invocable<projected<iterator_t<_R>, _Proj>> _Fun>
++          borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Fun __f, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __f, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirectly_unary_invocable<projected<_Iter, _Proj>> _Fun>
+@@ -269,6 +352,28 @@
+ 
+   struct __for_each_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, class _Proj = identity,
++          indirectly_unary_invocable<projected<_I, _Proj>> _Fun> _I
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n, _Fun __f, _Proj __proj = {})
++          const
++      {
++        __try
++          {
++            auto __len = __detail::__count_nonnegative(__n);
++            __detail::__for_chunks<_Ep, _I>(__len, [__first, __f, __proj](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  std::__invoke(__f, std::__invoke(__proj, *__it));
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++#endif
++
+     template<input_iterator _Iter, typename _Proj = identity,
+ 	     indirectly_unary_invocable<projected<_Iter, _Proj>> _Fun>
+       constexpr for_each_n_result<_Iter, _Fun>
+@@ -301,6 +406,31 @@
+ 
+   struct __find_first_of_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> _I1
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2>
++          borrowed_iterator_t<_R1>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     forward_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -340,6 +470,28 @@
+ 
+   struct __count_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = projected_value_t<_I, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<_I, _Proj>, const _T*>
++          iter_difference_t<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __value, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __value, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = projected_value_t<iterator_t<_R>, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const
++          _T*> range_difference_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -375,6 +527,26 @@
+ 
+   struct __count_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++          iter_difference_t<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++          range_difference_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -407,6 +579,31 @@
+ 
+   struct __search_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Pred = ranges::equal_to, class _Proj = identity, class _T = projected_value_t<_I,
++          _Proj>>
++      requires indirectly_comparable<_I, const _T*, _Pred, _Proj> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, iter_difference_t<_I> __count, const _T&
++          __value, _Pred __pred = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __count, __value, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Pred
++          = ranges::equal_to, class _Proj = identity, class _T = projected_value_t<iterator_t<_R>,
++          _Proj>>
++      requires indirectly_comparable<iterator_t<_R>, const _T*, _Pred, _Proj>
++          borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, range_difference_t<_R> __count, const _T& __value, _Pred
++          __pred = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __count, __value, __pred, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Pred = ranges::equal_to, typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -501,6 +698,30 @@
+ #if __glibcxx_ranges_starts_ends_with // C++ >= 23
+   struct __starts_with_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -583,6 +804,30 @@
+ 
+   struct __ends_with_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -748,6 +993,31 @@
+ 
+   struct __find_end_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> subrange<_I1>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2>
++          borrowed_subrange_t<_R1>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<forward_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     forward_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -927,6 +1197,39 @@
+ 
+   struct __copy_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _Proj = identity,
++          indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires indirectly_copyable<_I, _O> copy_if_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, _Pred
++          __pred, _Proj __proj = {}) const
++      {
++        __try
++          {
++            for (; __first != __last; ++__first)
++              if (std::__invoke(__pred, std::__invoke(__proj, *__first)))
++                {
++                  if (__result == __result_last) break;
++                  *__result = *__first;
++                  ++__result;
++                }
++            return {__first, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _Proj = identity,
++          indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          copy_if_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out, typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -966,6 +1269,27 @@
+ 
+   struct __swap_ranges_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2>
++      requires indirectly_swappable<_I1, _I2> swap_ranges_result<_I1, _I2>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2>
++      requires indirectly_swappable<iterator_t<_R1>, iterator_t<_R2>>
++          swap_ranges_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)));
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2>
+       requires indirectly_swappable<_Iter1, _Iter2>
+@@ -1024,6 +1348,73 @@
+ 
+   struct __transform_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, copy_constructible _F, class
++          _Proj = identity>
++      requires indirectly_writable<_O, indirect_result_t<_F&, projected<_I, _Proj>>>
++          unary_transform_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first1, _S __last1, _O __result, _OutS __result_last, _F __op,
++          _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__last1 - __first1, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first1, __result, __op, __proj](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = std::__invoke(__op, std::__invoke(__proj, __first1[__i]));
++            });
++            return {__first1 + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, copy_constructible _F, class _Proj =
++          identity>
++      requires indirectly_writable<iterator_t<_OutR>, indirect_result_t<_F&,
++          projected<iterator_t<_R>, _Proj>>> unary_transform_result<borrowed_iterator_t<_R>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, _F __op, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __op, __proj);
++      }
++
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, copy_constructible _F, class _Proj1 = identity, class _Proj2
++          = identity>
++      requires indirectly_writable<_O, indirect_result_t<_F&, projected<_I1, _Proj1>, projected<_I2,
++          _Proj2>>> binary_transform_result<_I1, _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _F __binary_op, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__detail::__bounded_count(__last1 - __first1, __last2 - __first2), __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first1, __first2, __result, __binary_op, __proj1, __proj2](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = std::__invoke(__binary_op, std::__invoke(__proj1, __first1[__i]), std::__invoke(__proj2, __first2[__i]));
++            });
++            return {__first1 + __len, __first2 + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          copy_constructible _F, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_writable<iterator_t<_OutR>, indirect_result_t<_F&,
++          projected<iterator_t<_R1>, _Proj1>, projected<iterator_t<_R2>, _Proj2>>>
++          binary_transform_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _F __binary_op, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __binary_op, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out,
+ 	     copy_constructible _Fp, typename _Proj = identity>
+@@ -1097,6 +1488,43 @@
+ 
+   struct __replace_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T1 = projected_value_t<_I, _Proj>, class _T2 =
++          iter_value_t<_I>>
++      requires indirectly_writable<_I, const _T2&> && indirect_binary_predicate<ranges::equal_to,
++          projected<_I, _Proj>, const _T1*> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T1& __old_value, const _T2&
++          __new_value, _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __last - __first;
++            __detail::__for_chunks<_Ep, _I>(__len, [__first, &__old_value, &__new_value, __proj](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  if (std::__invoke(__proj, *__it) == __old_value) *__it = __new_value;
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T1 = projected_value_t<iterator_t<_R>, _Proj>, class _T2 =
++          range_value_t<_R>>
++      requires indirectly_writable<iterator_t<_R>, const _T2&> &&
++          indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const _T1*>
++          borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T1& __old_value, const _T2& __new_value, _Proj
++          __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __old_value, __new_value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp1 _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj),
+@@ -1137,6 +1565,40 @@
+ 
+   struct __replace_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = iter_value_t<_I>,
++          indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires indirectly_writable<_I, const _T&> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, const _T& __new_value, _Proj
++          __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __last - __first;
++            __detail::__for_chunks<_Ep, _I>(__len, [__first, &__new_value, __pred, __proj](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  if (std::__invoke(__pred, std::__invoke(__proj, *__it))) *__it = __new_value;
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = range_value_t<_R>,
++          indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires indirectly_writable<iterator_t<_R>, const _T&> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, const _T& __new_value, _Proj __proj = {})
++          const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __new_value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Iter>),
+@@ -1174,6 +1636,42 @@
+ 
+   struct __replace_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _Proj = identity, class _T1
++          = projected_value_t<_I, _Proj>, class _T2 = iter_value_t<_O>>
++      requires indirectly_copyable<_I, _O> && indirect_binary_predicate<ranges::equal_to,
++          projected<_I, _Proj>, const _T1*> && indirectly_writable<_O, const _T2&>
++          replace_copy_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, const _T1&
++          __old_value, const _T2& __new_value, _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result, __proj, &__new_value, &__old_value](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                if (std::__invoke(__proj, __first[__i]) == __old_value) __result[__i] = __new_value; else __result[__i] = __first[__i];
++            });
++            return {__first + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _Proj = identity, class _T1 =
++          projected_value_t<iterator_t<_R>, _Proj>, class _T2 = range_value_t<_OutR>>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>> &&
++          indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const _T1*>
++          && indirectly_writable<iterator_t<_OutR>, const _T2&>
++          replace_copy_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, const _T1& __old_value, const _T2&
++          __new_value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __old_value, __new_value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Out, typename _Proj = identity,
+ 	     typename _Tp1 _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj),
+@@ -1223,6 +1721,40 @@
+ 
+   struct __replace_copy_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _T = iter_value_t<_O>,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires indirectly_copyable<_I, _O> && indirectly_writable<_O, const _T&>
++          replace_copy_if_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, _Pred
++          __pred, const _T& __new_value, _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result, __proj, &__new_value, __pred](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                if (std::__invoke(__pred, std::__invoke(__proj, __first[__i]))) __result[__i] = __new_value; else __result[__i] = __first[__i];
++            });
++            return {__first + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _T = range_value_t<_OutR>, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>> &&
++          indirectly_writable<iterator_t<_OutR>, const _T&>
++          replace_copy_if_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, _Pred __pred, const _T& __new_value,
++          _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __pred, __new_value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Out,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Out>),
+@@ -1305,6 +1837,26 @@
+ 
+   struct __remove_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -1344,6 +1896,28 @@
+ 
+   struct __remove_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = projected_value_t<_I, _Proj>>
++      requires permutable<_I> && indirect_binary_predicate<ranges::equal_to, projected<_I, _Proj>,
++          const _T*> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __value, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __value, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = projected_value_t<iterator_t<_R>, _Proj>>
++      requires permutable<iterator_t<_R>> && indirect_binary_predicate<ranges::equal_to,
++          projected<iterator_t<_R>, _Proj>, const _T*> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value, __proj);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -1383,6 +1957,39 @@
+ 
+   struct __remove_copy_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _Proj = identity,
++          indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires indirectly_copyable<_I, _O> remove_copy_if_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, _Pred
++          __pred, _Proj __proj = {}) const
++      {
++        __try
++          {
++            for (; __first != __last; ++__first)
++              if (!std::__invoke(__pred, std::__invoke(__proj, *__first)))
++                {
++                  if (__result == __result_last) break;
++                  *__result = *__first;
++                  ++__result;
++                }
++            return {__first, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _Proj = identity,
++          indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          remove_copy_if_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out, typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -1422,6 +2029,42 @@
+ 
+   struct __remove_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _Proj = identity, class _T
++          = projected_value_t<_I, _Proj>>
++      requires indirectly_copyable<_I, _O> && indirect_binary_predicate<ranges::equal_to,
++          projected<_I, _Proj>, const _T*> remove_copy_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, const _T&
++          __value, _Proj __proj = {}) const
++      {
++        __try
++          {
++            for (; __first != __last; ++__first)
++              if (!(std::__invoke(__proj, *__first) == __value))
++                {
++                  if (__result == __result_last) break;
++                  *__result = *__first;
++                  ++__result;
++                }
++            return {__first, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _Proj = identity, class _T =
++          projected_value_t<iterator_t<_R>, _Proj>>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>> &&
++          indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const _T*>
++          remove_copy_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, const _T& __value, _Proj __proj = {})
++          const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out, typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -1463,6 +2106,28 @@
+ 
+   struct __unique_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_equivalence_relation<projected<_I, _Proj>> _C =
++          ranges::equal_to>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _C __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_equivalence_relation<projected<iterator_t<_R>, _Proj>> _C =
++          ranges::equal_to>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _C __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_equivalence_relation<
+@@ -1511,6 +2176,42 @@
+ 
+   struct __unique_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS, class _Proj = identity,
++          indirect_equivalence_relation<projected<_I, _Proj>> _C = ranges::equal_to>
++      requires indirectly_copyable<_I, _O> unique_copy_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last, _C __comp =
++          {}, _Proj __proj = {}) const
++      {
++        __try
++          {
++            auto __prev = __first;
++            for (; __first != __last; ++__first)
++              if (__first == __prev || !std::__invoke(__comp, std::__invoke(__proj, *__prev), std::__invoke(__proj, *__first)))
++                {
++                  if (__result == __result_last) break;
++                  *__result = *__first;
++                  ++__result;
++                  __prev = __first;
++                }
++            return {__first, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR, class _Proj = identity,
++          indirect_equivalence_relation<projected<iterator_t<_R>, _Proj>> _C = ranges::equal_to>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          unique_copy_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r, _C __comp = {}, _Proj __proj = {})
++          const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out, typename _Proj = identity,
+ 	     indirect_equivalence_relation<
+@@ -1594,6 +2295,24 @@
+ 
+   struct __reverse_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S>
++      requires permutable<_I> _I
++      operator()(_Ep&& __exec, _I __first, _S __last) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R>
++      requires permutable<iterator_t<_R>> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)));
++      }
++#endif
++
+     template<bidirectional_iterator _Iter, sentinel_for<_Iter> _Sent>
+       requires permutable<_Iter>
+       constexpr _Iter
+@@ -1644,8 +2363,43 @@
+   template<typename _Iter, typename _Out>
+     using reverse_copy_result = in_out_result<_Iter, _Out>;
+ 
++
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++  template<typename _I1, typename _O>
++    using reverse_copy_truncated_result = in_in_out_result<_I1, _I1, _O>;
++#endif
++
+   struct __reverse_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS>
++      requires indirectly_copyable<_I, _O> reverse_copy_truncated_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last) const
++      {
++        __try
++          {
++            auto __tail = __first + (__last - __first);
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__tail, __result](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = *(__tail - (__i + 1));
++            });
++            return {__tail, __tail - __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          reverse_copy_truncated_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)));
++      }
++#endif
++
+     template<bidirectional_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out>
+       requires indirectly_copyable<_Iter, _Out>
+@@ -1677,6 +2431,24 @@
+ 
+   struct __rotate_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _I __middle, _S __last) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __middle, __last);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, iterator_t<_R> __middle) const
++      {
++        return (*this)(__exec, ranges::begin(__r), __middle, (ranges::begin(__r) + ranges::distance(__r)));
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent>
+       constexpr subrange<_Iter>
+       operator()(_Iter __first, _Iter __middle, _Sent __last) const
+@@ -1829,8 +2601,46 @@
+   template<typename _Iter, typename _Out>
+     using rotate_copy_result = in_out_result<_Iter, _Out>;
+ 
++
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++  template<typename _I1, typename _O>
++    using rotate_copy_truncated_result = in_in_out_result<_I1, _I1, _O>;
++#endif
++
+   struct __rotate_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS>
++      requires indirectly_copyable<_I, _O> rotate_copy_truncated_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _I __middle, _S __last, _O __result, _OutS __result_last)
++          const
++      {
++        __try
++          {
++            auto __tail = __last - __middle;
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result, __middle, __tail](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = __i < __tail ? __middle[__i] : __first[__i - __tail];
++            });
++            if (__len < __tail)
++              return {__middle + __len, __first, __result + __len};
++            return {__middle + __tail, __first + (__len - __tail), __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          rotate_copy_truncated_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, iterator_t<_R> __middle, _OutR&& __result_r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), __middle, (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)));
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out>
+       requires indirectly_copyable<_Iter, _Out>
+@@ -2285,6 +3095,26 @@
+ 
+   struct __is_heap_until_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -2322,6 +3152,26 @@
+ 
+   struct __is_heap_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> bool
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -2503,6 +3353,26 @@
+ 
+   struct __sort_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Comp = ranges::less, class _Proj = identity>
++      requires sortable<_I, _Comp, _Proj> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Comp
++          = ranges::less, class _Proj = identity>
++      requires sortable<iterator_t<_R>, _Comp, _Proj> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Comp = ranges::less, typename _Proj = identity>
+       requires sortable<_Iter, _Comp, _Proj>
+@@ -2705,6 +3575,26 @@
+ 
+   struct __stable_sort_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Comp = ranges::less, class _Proj = identity>
++      requires sortable<_I, _Comp, _Proj> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Comp
++          = ranges::less, class _Proj = identity>
++      requires sortable<iterator_t<_R>, _Comp, _Proj> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Comp = ranges::less, typename _Proj = identity>
+       requires sortable<_Iter, _Comp, _Proj>
+@@ -2771,6 +3661,28 @@
+ 
+   struct __partial_sort_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Comp = ranges::less, class _Proj = identity>
++      requires sortable<_I, _Comp, _Proj> _I
++      operator()(_Ep&& __exec, _I __first, _I __middle, _S __last, _Comp __comp = {}, _Proj __proj =
++          {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __middle, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Comp
++          = ranges::less, class _Proj = identity>
++      requires sortable<iterator_t<_R>, _Comp, _Proj> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, iterator_t<_R> __middle, _Comp __comp = {}, _Proj __proj =
++          {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), __middle, (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Comp = ranges::less, typename _Proj = identity>
+       requires sortable<_Iter, _Comp, _Proj>
+@@ -2817,6 +3729,35 @@
+ 
+   struct __partial_sort_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Comp = ranges::less,
++          class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_copyable<_I1, _I2> && sortable<_I2, _Comp, _Proj2> &&
++          indirect_strict_weak_order<_Comp, projected<_I1, _Proj1>, projected<_I2, _Proj2>>
++          partial_sort_copy_result<_I1, _I2>
++      operator()(_Ep&& __exec, _I1 __first, _S1 __last, _I2 __result_first, _S2 __result_last, _Comp
++          __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __result_first, __result_last, __comp, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Comp = ranges::less, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_copyable<iterator_t<_R1>, iterator_t<_R2>> && sortable<iterator_t<_R2>,
++          _Comp, _Proj2> && indirect_strict_weak_order<_Comp, projected<iterator_t<_R1>, _Proj1>,
++          projected<iterator_t<_R2>, _Proj2>> partial_sort_copy_result<borrowed_iterator_t<_R1>,
++          borrowed_iterator_t<_R2>>
++      operator()(_Ep&& __exec, _R1&& __r, _R2&& __result_r, _Comp __comp = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     random_access_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Comp = ranges::less,
+@@ -2889,6 +3830,26 @@
+ 
+   struct __is_sorted_until_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -2924,6 +3885,26 @@
+ 
+   struct __is_sorted_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> bool
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -2987,6 +3968,28 @@
+ 
+   struct __nth_element_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Comp = ranges::less, class _Proj = identity>
++      requires sortable<_I, _Comp, _Proj> _I
++      operator()(_Ep&& __exec, _I __first, _I __nth, _S __last, _Comp __comp = {}, _Proj __proj =
++          {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __nth, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Comp
++          = ranges::less, class _Proj = identity>
++      requires sortable<iterator_t<_R>, _Comp, _Proj> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, iterator_t<_R> __nth, _Comp __comp = {}, _Proj __proj = {})
++          const
++      {
++        return (*this)(__exec, ranges::begin(__r), __nth, (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<random_access_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Comp = ranges::less, typename _Proj = identity>
+       requires sortable<_Iter, _Comp, _Proj>
+@@ -3222,6 +4225,24 @@
+ 
+   struct __is_partitioned_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred> bool
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -3253,6 +4274,26 @@
+ 
+   struct __partition_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -3399,6 +4440,26 @@
+ 
+   struct __stable_partition_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<bidirectional_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -3482,6 +4543,51 @@
+ 
+   struct __partition_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O1, sized_sentinel_for<_O1> _OutS1, random_access_iterator _O2,
++          sized_sentinel_for<_O2> _OutS2, class _Proj = identity,
++          indirect_unary_predicate<projected<_I, _Proj>> _Pred>
++      requires indirectly_copyable<_I, _O1> && indirectly_copyable<_I, _O2>
++          partition_copy_result<_I, _O1, _O2>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O1 __out_true, _OutS1 __last_true, _O2
++          __out_false, _OutS2 __last_false, _Pred __pred, _Proj __proj = {}) const
++      {
++        __try
++          {
++            for (; __first != __last; ++__first)
++              if (std::__invoke(__pred, std::__invoke(__proj, *__first)))
++                {
++                  if (__out_true == __last_true) break;
++                  *__out_true = *__first;
++                  ++__out_true;
++                }
++              else
++                {
++                  if (__out_false == __last_false) break;
++                  *__out_false = *__first;
++                  ++__out_false;
++                }
++            return {__first, __out_true, __out_false};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR1, __detail::__sized_random_access_range
++          _OutR2, class _Proj = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>>
++          _Pred>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR1>> &&
++          indirectly_copyable<iterator_t<_R>, iterator_t<_OutR2>>
++          partition_copy_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR1>,
++          borrowed_iterator_t<_OutR2>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR1&& __out_true_r, _OutR2&& __out_false_r, _Pred
++          __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__out_true_r), (ranges::begin(__out_true_r) + ranges::distance(__out_true_r)), ranges::begin(__out_false_r), (ranges::begin(__out_false_r) + ranges::distance(__out_false_r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out1, weakly_incrementable _Out2,
+ 	     typename _Proj = identity,
+@@ -3574,6 +4680,43 @@
+ 
+   struct __merge_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, class _Comp = ranges::less, class _Proj1 = identity, class
++          _Proj2 = identity>
++      requires mergeable<_I1, _I2, _O, _Comp, _Proj1, _Proj2> merge_result<_I1, _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _Comp __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            while (__result != __result_last && (__first1 != __last1 || __first2 != __last2))
++              {
++                if (__first1 == __last1 || (__first2 != __last2 && std::__invoke(__comp, std::__invoke(__proj2, *__first2), std::__invoke(__proj1, *__first1))))
++                  { *__result = *__first2; ++__first2; }
++                else
++                  { *__result = *__first1; ++__first1; }
++                ++__result;
++              }
++            return {__first1, __first2, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          class _Comp = ranges::less, class _Proj1 = identity, class _Proj2 = identity>
++      requires mergeable<iterator_t<_R1>, iterator_t<_R2>, iterator_t<_OutR>, _Comp, _Proj1, _Proj2>
++          merge_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _Comp __comp = {}, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     weakly_incrementable _Out, typename _Comp = ranges::less,
+@@ -3841,6 +4984,28 @@
+ 
+   struct __inplace_merge_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Comp = ranges::less, class _Proj = identity>
++      requires sortable<_I, _Comp, _Proj> _I
++      operator()(_Ep&& __exec, _I __first, _I __middle, _S __last, _Comp __comp = {}, _Proj __proj =
++          {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __middle, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Comp
++          = ranges::less, class _Proj = identity>
++      requires sortable<iterator_t<_R>, _Comp, _Proj> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, iterator_t<_R> __middle, _Comp __comp = {}, _Proj __proj =
++          {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), __middle, (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<bidirectional_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Comp = ranges::less,
+ 	     typename _Proj = identity>
+@@ -3914,6 +5079,30 @@
+ 
+   struct __includes_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Proj1 = identity,
++          class _Proj2 = identity, indirect_strict_weak_order<projected<_I1, _Proj1>, projected<_I2,
++          _Proj2>> _Comp = ranges::less> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Comp __comp =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __comp, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Proj1 = identity, class _Proj2 =
++          identity, indirect_strict_weak_order<projected<iterator_t<_R1>, _Proj1>,
++          projected<iterator_t<_R2>, _Proj2>> _Comp = ranges::less> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Comp __comp = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Proj1 = identity, typename _Proj2 = identity,
+@@ -3967,6 +5156,44 @@
+ 
+   struct __set_union_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, class _Comp = ranges::less, class _Proj1 = identity, class
++          _Proj2 = identity>
++      requires mergeable<_I1, _I2, _O, _Comp, _Proj1, _Proj2> set_union_result<_I1, _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _Comp __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            while (__first1 != __last1 || __first2 != __last2)
++              {
++                if (__first2 == __last2 || (__first1 != __last1 && std::__invoke(__comp, std::__invoke(__proj1, *__first1), std::__invoke(__proj2, *__first2))))
++                  { if (__result == __result_last) break; *__result = *__first1; ++__result; ++__first1; }
++                else if (__first1 == __last1 || std::__invoke(__comp, std::__invoke(__proj2, *__first2), std::__invoke(__proj1, *__first1)))
++                  { if (__result == __result_last) break; *__result = *__first2; ++__result; ++__first2; }
++                else
++                  { if (__result == __result_last) break; *__result = *__first1; ++__result; ++__first1; ++__first2; }
++              }
++            return {__first1, __first2, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          class _Comp = ranges::less, class _Proj1 = identity, class _Proj2 = identity>
++      requires mergeable<iterator_t<_R1>, iterator_t<_R2>, iterator_t<_OutR>, _Comp, _Proj1, _Proj2>
++          set_union_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _Comp __comp = {}, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     weakly_incrementable _Out, typename _Comp = ranges::less,
+@@ -4035,6 +5262,50 @@
+ 
+   struct __set_intersection_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, class _Comp = ranges::less, class _Proj1 = identity, class
++          _Proj2 = identity>
++      requires mergeable<_I1, _I2, _O, _Comp, _Proj1, _Proj2> set_intersection_result<_I1, _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _Comp __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            auto __p = __first1;
++            auto __q = __first2;
++            while (__first1 != __last1 && __first2 != __last2)
++              {
++                if (std::__invoke(__comp, std::__invoke(__proj1, *__first1), std::__invoke(__proj2, *__first2))) ++__first1;
++                else if (std::__invoke(__comp, std::__invoke(__proj2, *__first2), std::__invoke(__proj1, *__first1))) ++__first2;
++                else
++                  {
++                    if (__result == __result_last) return {__first1, __first2, __result};
++                    *__result = *__first1;
++                    ++__result;
++                    __p = ++__first1;
++                    __q = ++__first2;
++                  }
++              }
++            return {__p, __q, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          class _Comp = ranges::less, class _Proj1 = identity, class _Proj2 = identity>
++      requires mergeable<iterator_t<_R1>, iterator_t<_R2>, iterator_t<_OutR>, _Comp, _Proj1, _Proj2>
++          set_intersection_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _Comp __comp = {}, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     weakly_incrementable _Out, typename _Comp = ranges::less,
+@@ -4091,8 +5362,58 @@
+   template<typename _Iter, typename _Out>
+     using set_difference_result = in_out_result<_Iter, _Out>;
+ 
++
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++  template<typename _I1, typename _I2, typename _O>
++    using set_difference_truncated_result = in_in_out_result<_I1, _I2, _O>;
++#endif
++
+   struct __set_difference_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, class _Comp = ranges::less, class _Proj1 = identity, class
++          _Proj2 = identity>
++      requires mergeable<_I1, _I2, _O, _Comp, _Proj1, _Proj2> set_difference_truncated_result<_I1,
++          _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _Comp __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            auto __p = __first2;
++            while (__first1 != __last1)
++              {
++                if (__first2 == __last2 || std::__invoke(__comp, std::__invoke(__proj1, *__first1), std::__invoke(__proj2, *__first2)))
++                  {
++                    if (__result == __result_last) return {__first1, __first2, __result};
++                    *__result = *__first1;
++                    ++__result;
++                    ++__first1;
++                    __p = __first2;
++                  }
++                else if (std::__invoke(__comp, std::__invoke(__proj2, *__first2), std::__invoke(__proj1, *__first1))) ++__first2;
++                else { ++__first1; ++__first2; ++__p; }
++              }
++            return {__first1, __p, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          class _Comp = ranges::less, class _Proj1 = identity, class _Proj2 = identity>
++      requires mergeable<iterator_t<_R1>, iterator_t<_R2>, iterator_t<_OutR>, _Comp, _Proj1, _Proj2>
++          set_difference_truncated_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _Comp __comp = {}, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     weakly_incrementable _Out, typename _Comp = ranges::less,
+@@ -4151,6 +5472,45 @@
+ 
+   struct __set_symmetric_difference_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS, class _Comp = ranges::less, class _Proj1 = identity, class
++          _Proj2 = identity>
++      requires mergeable<_I1, _I2, _O, _Comp, _Proj1, _Proj2> set_symmetric_difference_result<_I1,
++          _I2, _O>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _O __result,
++          _OutS __result_last, _Comp __comp = {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        __try
++          {
++            while (__first1 != __last1 || __first2 != __last2)
++              {
++                if (__first2 == __last2 || (__first1 != __last1 && std::__invoke(__comp, std::__invoke(__proj1, *__first1), std::__invoke(__proj2, *__first2))))
++                  { if (__result == __result_last) break; *__result = *__first1; ++__result; ++__first1; }
++                else if (__first1 == __last1 || std::__invoke(__comp, std::__invoke(__proj2, *__first2), std::__invoke(__proj1, *__first1)))
++                  { if (__result == __result_last) break; *__result = *__first2; ++__result; ++__first2; }
++                else
++                  { ++__first1; ++__first2; }
++              }
++            return {__first1, __first2, __result};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, __detail::__sized_random_access_range _OutR,
++          class _Comp = ranges::less, class _Proj1 = identity, class _Proj2 = identity>
++      requires mergeable<iterator_t<_R1>, iterator_t<_R2>, iterator_t<_OutR>, _Comp, _Proj1, _Proj2>
++          set_symmetric_difference_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>,
++          borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _OutR&& __result_r, _Comp __comp = {}, _Proj1
++          __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     weakly_incrementable _Out, typename _Comp = ranges::less,
+@@ -4217,6 +5577,19 @@
+ 
+   struct __max_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less>
++      requires indirectly_copyable_storable<iterator_t<_R>, range_value_t<_R>*> range_value_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__r, __comp, __proj);
++        }();
++      }
++#endif
++
+     template<typename _Tp, typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<const _Tp*, _Proj>>
+ 	       _Comp = ranges::less>
+@@ -4321,6 +5694,20 @@
+ 
+   struct __minmax_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less>
++      requires indirectly_copyable_storable<iterator_t<_R>, range_value_t<_R>*>
++          minmax_result<range_value_t<_R>>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__r, __comp, __proj);
++        }();
++      }
++#endif
++
+     template<typename _Tp, typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<const _Tp*, _Proj>>
+ 	       _Comp = ranges::less>
+@@ -4412,6 +5799,26 @@
+ 
+   struct __min_element_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -4449,6 +5856,26 @@
+ 
+   struct __max_element_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -4489,6 +5916,26 @@
+ 
+   struct __minmax_element_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_strict_weak_order<projected<_I, _Proj>> _Comp =
++          ranges::less> minmax_element_result<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __comp, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less> minmax_element_result<borrowed_iterator_t<_R>>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __comp, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<_Iter, _Proj>>
+@@ -4560,6 +6007,30 @@
+ 
+   struct __lexicographical_compare_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Proj1 = identity,
++          class _Proj2 = identity, indirect_strict_weak_order<projected<_I1, _Proj1>, projected<_I2,
++          _Proj2>> _Comp = ranges::less> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Comp __comp =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __comp, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Proj1 = identity, class _Proj2 =
++          identity, indirect_strict_weak_order<projected<iterator_t<_R1>, _Proj1>,
++          projected<iterator_t<_R2>, _Proj2>> _Comp = ranges::less> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Comp __comp = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __comp, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Proj1 = identity, typename _Proj2 = identity,
+@@ -4816,6 +6287,27 @@
+ #if __glibcxx_ranges_contains >= 202207L // C++ >= 23
+   struct __contains_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = projected_value_t<_I, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<_I, _Proj>, const _T*> bool
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __value, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __value, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = projected_value_t<iterator_t<_R>, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const
++          _T*> bool
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	    typename _Proj = identity,
+ 	    typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -4840,6 +6332,30 @@
+ 
+   struct __contains_subrange_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<forward_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     forward_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -4877,6 +6393,28 @@
+ 
+   struct __find_last_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = projected_value_t<_I, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<_I, _Proj>, const _T*>
++          subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __value, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __value, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = projected_value_t<iterator_t<_R>, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const
++          _T*> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -4923,6 +6461,25 @@
+ 
+   struct __find_last_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++          borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent, typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+       [[nodiscard]] constexpr subrange<_Iter>
+@@ -4965,6 +6522,25 @@
+ 
+   struct __find_last_if_not_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++          borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent, typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+       [[nodiscard]] constexpr subrange<_Iter>
+@@ -5361,6 +6937,24 @@
+ #if __glibcxx_shift >= 202202L // C++ >= 23
+   struct __shift_left_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, iter_difference_t<_I> __n) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __n);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, range_difference_t<_R> __n) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __n);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent>
+       constexpr subrange<_Iter>
+       operator()(_Iter __first, _Sent __last, iter_difference_t<_Iter> __n) const
+@@ -5386,6 +6980,24 @@
+ 
+   struct __shift_right_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S>
++      requires permutable<_I> subrange<_I>
++      operator()(_Ep&& __exec, _I __first, _S __last, iter_difference_t<_I> __n) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __n);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R>
++      requires permutable<iterator_t<_R>> borrowed_subrange_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, range_difference_t<_R> __n) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __n);
++      }
++#endif
++
+     template<permutable _Iter, sentinel_for<_Iter> _Sent>
+       constexpr subrange<_Iter>
+       operator()(_Iter __first, _Sent __last, iter_difference_t<_Iter> __n) const
+--- a/libstdc++-v3/include/bits/ranges_algobase.h
++++ b/libstdc++-v3/include/bits/ranges_algobase.h
+@@ -96,6 +96,30 @@
+ 
+   struct __equal_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2> bool
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -332,6 +356,34 @@
+ 
+   struct __copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS>
++      requires indirectly_copyable<_I, _O> copy_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = __first[__i];
++            });
++            return {__first + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR>
++      requires indirectly_copyable<iterator_t<_R>, iterator_t<_OutR>>
++          copy_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)));
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out>
+       requires indirectly_copyable<_Iter, _Out>
+@@ -357,6 +409,34 @@
+ 
+   struct __move_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          random_access_iterator _O, sized_sentinel_for<_O> _OutS>
++      requires indirectly_movable<_I, _O> move_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, _S __last, _O __result, _OutS __result_last) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__last - __first, __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = ranges::iter_move(__first + __i);
++            });
++            return {__first + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R,
++          __detail::__sized_random_access_range _OutR>
++      requires indirectly_movable<iterator_t<_R>, iterator_t<_OutR>>
++          move_result<borrowed_iterator_t<_R>, borrowed_iterator_t<_OutR>>
++      operator()(_Ep&& __exec, _R&& __r, _OutR&& __result_r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), ranges::begin(__result_r), (ranges::begin(__result_r) + ranges::distance(__result_r)));
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     weakly_incrementable _Out>
+       requires indirectly_movable<_Iter, _Out>
+@@ -520,6 +600,26 @@
+ 
+   struct __copy_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, random_access_iterator _O,
++          sized_sentinel_for<_O> _OutS>
++      requires indirectly_copyable<_I, _O> copy_n_result<_I, _O>
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n, _O __result, _OutS
++          __result_last) const
++      {
++        __try
++          {
++            auto __len = __detail::__bounded_count(__detail::__count_nonnegative(__n), __result_last - __result);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, __result](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                __result[__i] = __first[__i];
++            });
++            return {__first + __len, __result + __len};
++          }
++        __catch (...) { std::__terminate(); }
++      }
++#endif
++
+     template<input_iterator _Iter, weakly_incrementable _Out>
+       requires indirectly_copyable<_Iter, _Out>
+       constexpr copy_n_result<_Iter, _Out>
+@@ -544,6 +644,28 @@
+ 
+   struct __fill_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _O, class _T =
++          iter_value_t<_O>>
++      requires indirectly_writable<_O, const _T&> _O
++      operator()(_Ep&& __exec, _O __first, iter_difference_t<_O> __n, const _T& __value) const
++      {
++        __try
++          {
++            auto __len = __detail::__count_nonnegative(__n);
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, &__value](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  *__it = __value;
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++#endif
++
+     template<typename _Out,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Out>)>
+       requires output_iterator<_Out, const _Tp&>
+@@ -591,6 +713,36 @@
+ 
+   struct __fill_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _O, sized_sentinel_for<_O> _S,
++          class _T = iter_value_t<_O>>
++      requires indirectly_writable<_O, const _T&> _O
++      operator()(_Ep&& __exec, _O __first, _S __last, const _T& __value) const
++      {
++        __try
++          {
++            auto __len = __last - __first;
++            __detail::__for_chunks<_Ep, _O>(__len, [__first, &__value](auto __i, auto __end) mutable {
++              for (; __i != __end; ++__i)
++                {
++                  auto __it = __first + __i;
++                  *__it = __value;
++                }
++            });
++            return __first + __len;
++          }
++        __catch (...) { std::__terminate(); }
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _T =
++          range_value_t<_R>>
++      requires indirectly_writable<iterator_t<_R>, const _T&> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value);
++      }
++#endif
++
+     template<typename _Out,
+ 	     sentinel_for<_Out> _Sent,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Out>)>
+--- a/libstdc++-v3/include/bits/ranges_base.h
++++ b/libstdc++-v3/include/bits/ranges_base.h
+@@ -36,6 +36,9 @@
+ 
+ #if __cplusplus > 201703L
+ #include <initializer_list>
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED && defined(_GLIBCXX_HAS_GTHREADS)
++# include <bits/gthr.h>
++#endif
+ #include <bits/stl_iterator.h>
+ #include <ext/numeric_traits.h>
+ #include <bits/max_size_type.h>
+@@ -1240,6 +1243,87 @@
+ /// @endcond
+ #endif
+ 
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++  namespace execution
++  {
++    class sequenced_policy;
++    class unsequenced_policy;
++    class parallel_policy;
++    class parallel_unsequenced_policy;
++  }
++
++  namespace ranges::__detail
++  {
++    template<typename _Ep>
++      concept __execution_policy
++        = same_as<remove_cvref_t<_Ep>, execution::sequenced_policy>
++          || same_as<remove_cvref_t<_Ep>, execution::unsequenced_policy>
++          || same_as<remove_cvref_t<_Ep>, execution::parallel_policy>
++          || same_as<remove_cvref_t<_Ep>, execution::parallel_unsequenced_policy>;
++
++    template<typename _R>
++      concept __sized_random_access_range = random_access_range<_R> && sized_range<_R>;
++
++    template<typename _I>
++      constexpr auto __count_nonnegative(_I __n)
++      { return __n > 0 ? __n : _I(0); }
++
++    template<typename _N, typename _M>
++      constexpr _N __bounded_count(_N __n, _M __m)
++      { return __n > __m ? static_cast<_N>(__m) : __n; }
++
++    // Use independent functor copies, and wait for all workers before
++    // releasing the ranges. A failed thread creation runs its block locally.
++    template<typename _Ep, typename _Output, typename _N, typename _Fn>
++      void __for_chunks(_N __n, _Fn __fn) noexcept
++      {
++#if defined(_GLIBCXX_HAS_GTHREADS)
++        if constexpr ((same_as<remove_cvref_t<_Ep>, execution::parallel_policy>
++                       || same_as<remove_cvref_t<_Ep>, execution::parallel_unsequenced_policy>)
++                      && is_lvalue_reference_v<iter_reference_t<_Output>>)
++          if (__n >= 4096 && __gthread_active_p())
++            {
++              struct _Block
++              {
++                _N _M_first;
++                _N _M_last;
++                _Fn* _M_fn;
++                static void* _S_run(void* __p) noexcept
++                {
++                  auto& __b = *static_cast<_Block*>(__p);
++                  _Fn __local(*__b._M_fn);
++                  __local(__b._M_first, __b._M_last);
++                  return nullptr;
++                }
++              };
++              constexpr int __workers = 4;
++              _Block __blocks[__workers];
++              __gthread_t __threads[__workers - 1];
++              bool __started[__workers - 1]{};
++              const _N __step = __n / __workers;
++              for (int __j = 0; __j < __workers; ++__j)
++                {
++                  _N __lo = __step * __j;
++                  _N __hi = (__j == __workers-1) ? __n : __lo + __step;
++                  __blocks[__j] = {__lo, __hi, std::__addressof(__fn)};
++                }
++              for (int __j = 0; __j < __workers-1; ++__j)
++                __started[__j] = !__gthread_create(__threads+__j, &_Block::_S_run, __blocks+__j);
++              _Block::_S_run(__blocks+__workers-1);
++              for (int __j = 0; __j < __workers-1; ++__j)
++                if (!__started[__j])
++                  _Block::_S_run(__blocks+__j);
++                else if (__gthread_join(__threads[__j], nullptr))
++                  __builtin_trap();
++              return;
++            }
++#endif
++        __fn(_N(0), __n);
++      }
++  }
++#endif
++
++
+ _GLIBCXX_END_NAMESPACE_VERSION
+ } // namespace std
+ #endif // library concepts
+--- a/libstdc++-v3/include/bits/ranges_uninitialized.h
++++ b/libstdc++-v3/include/bits/ranges_uninitialized.h
+@@ -78,8 +78,45 @@
+ 	   && __nothrow_forward_iterator<iterator_t<_Range>>);
+   } // namespace __detail
+ 
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++  namespace __detail
++  {
++    template<typename _Iter>
++      concept __nothrow_random_access_iterator
++        = __nothrow_forward_iterator<_Iter> && random_access_iterator<_Iter>;
++
++    template<typename _Range>
++      concept __nothrow_sized_random_access_range
++        = __sized_random_access_range<_Range> && __nothrow_forward_range<_Range>;
++
++    template<typename _Sent, typename _Iter>
++      concept __nothrow_sized_sentinel_for
++        = __nothrow_sentinel<_Sent, _Iter> && sized_sentinel_for<_Sent, _Iter>;
++  }
++#endif
++
++
+   struct __destroy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I,
++          __detail::__nothrow_sized_sentinel_for<_I> _S>
++      requires destructible<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, _S __last) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_sized_random_access_range _R>
++      requires destructible<range_value_t<_R>> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)));
++      }
++#endif
++
+     template<__detail::__nothrow_input_iterator _Iter,
+ 	     __detail::__nothrow_sentinel<_Iter> _Sent>
+       requires destructible<iter_value_t<_Iter>>
+@@ -143,6 +180,25 @@
+ 
+   struct __uninitialized_default_construct_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I,
++          __detail::__nothrow_sized_sentinel_for<_I> _S>
++      requires default_initializable<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, _S __last) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_sized_random_access_range _R>
++      requires default_initializable<range_value_t<_R>> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)));
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter,
+ 	     __detail::__nothrow_sentinel<_Iter> _Sent>
+       requires default_initializable<iter_value_t<_Iter>>
+@@ -178,6 +234,17 @@
+ 
+   struct __uninitialized_default_construct_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I>
++      requires default_initializable<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __n);
++        }();
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter>
+       requires default_initializable<iter_value_t<_Iter>>
+       _GLIBCXX26_CONSTEXPR
+@@ -203,6 +270,25 @@
+ 
+   struct __uninitialized_value_construct_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I,
++          __detail::__nothrow_sized_sentinel_for<_I> _S>
++      requires default_initializable<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, _S __last) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_sized_random_access_range _R>
++      requires default_initializable<range_value_t<_R>> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)));
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter,
+ 	     __detail::__nothrow_sentinel<_Iter> _Sent>
+       requires default_initializable<iter_value_t<_Iter>>
+@@ -239,6 +325,17 @@
+ 
+   struct __uninitialized_value_construct_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I>
++      requires default_initializable<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __n);
++        }();
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter>
+       requires default_initializable<iter_value_t<_Iter>>
+       _GLIBCXX26_CONSTEXPR
+@@ -268,6 +365,29 @@
+ 
+   struct __uninitialized_copy_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I>
++          _S1, __detail::__nothrow_random_access_iterator _O,
++          __detail::__nothrow_sized_sentinel_for<_O> _S2>
++      requires constructible_from<iter_value_t<_O>, iter_reference_t<_I>>
++          uninitialized_copy_result<_I, _O>
++      operator()(_Ep&& __exec, _I __ifirst, _S1 __ilast, _O __ofirst, _S2 __olast) const
++      {
++        return [&]() noexcept {
++          return (*this)(__ifirst, __ilast, __ofirst, __olast);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _IR,
++          __detail::__nothrow_sized_random_access_range _OR>
++      requires constructible_from<range_value_t<_OR>, range_reference_t<_IR>>
++          uninitialized_copy_result<borrowed_iterator_t<_IR>, borrowed_iterator_t<_OR>>
++      operator()(_Ep&& __exec, _IR&& __in_range, _OR&& __out_range) const
++      {
++        return (*this)(__exec, ranges::begin(__in_range), (ranges::begin(__in_range) + ranges::distance(__in_range)), ranges::begin(__out_range), (ranges::begin(__out_range) + ranges::distance(__out_range)));
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _ISent,
+ 	     __detail::__nothrow_forward_iterator _Out,
+ 	     __detail::__nothrow_sentinel<_Out> _OSent>
+@@ -321,6 +441,21 @@
+ 
+   struct __uninitialized_copy_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I,
++          __detail::__nothrow_random_access_iterator _O, __detail::__nothrow_sized_sentinel_for<_O>
++          _S>
++      requires constructible_from<iter_value_t<_O>, iter_reference_t<_I>>
++          uninitialized_copy_n_result<_I, _O>
++      operator()(_Ep&& __exec, _I __ifirst, iter_difference_t<_I> __n, _O __ofirst, _S __olast)
++          const
++      {
++        return [&]() noexcept {
++          return (*this)(__ifirst, __n, __ofirst, __olast);
++        }();
++      }
++#endif
++
+     template<input_iterator _Iter, __detail::__nothrow_forward_iterator _Out,
+ 	     __detail::__nothrow_sentinel<_Out> _Sent>
+       requires constructible_from<iter_value_t<_Out>, iter_reference_t<_Iter>>
+@@ -359,6 +494,29 @@
+ 
+   struct __uninitialized_move_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I>
++          _S1, __detail::__nothrow_random_access_iterator _O,
++          __detail::__nothrow_sized_sentinel_for<_O> _S2>
++      requires constructible_from<iter_value_t<_O>, iter_rvalue_reference_t<_I>>
++          uninitialized_move_result<_I, _O>
++      operator()(_Ep&& __exec, _I __ifirst, _S1 __ilast, _O __ofirst, _S2 __olast) const
++      {
++        return [&]() noexcept {
++          return (*this)(__ifirst, __ilast, __ofirst, __olast);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _IR,
++          __detail::__nothrow_sized_random_access_range _OR>
++      requires constructible_from<range_value_t<_OR>, range_rvalue_reference_t<_IR>>
++          uninitialized_move_result<borrowed_iterator_t<_IR>, borrowed_iterator_t<_OR>>
++      operator()(_Ep&& __exec, _IR&& __in_range, _OR&& __out_range) const
++      {
++        return (*this)(__exec, ranges::begin(__in_range), (ranges::begin(__in_range) + ranges::distance(__in_range)), ranges::begin(__out_range), (ranges::begin(__out_range) + ranges::distance(__out_range)));
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _ISent,
+ 	     __detail::__nothrow_forward_iterator _Out,
+ 	     __detail::__nothrow_sentinel<_Out> _OSent>
+@@ -417,6 +575,21 @@
+ 
+   struct __uninitialized_move_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I,
++          __detail::__nothrow_random_access_iterator _O, __detail::__nothrow_sized_sentinel_for<_O>
++          _S>
++      requires constructible_from<iter_value_t<_O>, iter_rvalue_reference_t<_I>>
++          uninitialized_move_n_result<_I, _O>
++      operator()(_Ep&& __exec, _I __ifirst, iter_difference_t<_I> __n, _O __ofirst, _S __olast)
++          const
++      {
++        return [&]() noexcept {
++          return (*this)(__ifirst, __n, __ofirst, __olast);
++        }();
++      }
++#endif
++
+     template<input_iterator _Iter, __detail::__nothrow_forward_iterator _Out,
+       __detail::__nothrow_sentinel<_Out> _Sent>
+ 	requires constructible_from<iter_value_t<_Out>,
+@@ -457,6 +630,26 @@
+ 
+   struct __uninitialized_fill_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I,
++          __detail::__nothrow_sized_sentinel_for<_I> _S, class _T = iter_value_t<_I>>
++      requires constructible_from<iter_value_t<_I>, const _T&> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __x) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __x);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_sized_random_access_range _R,
++          class _T = range_value_t<_R>>
++      requires constructible_from<range_value_t<_R>, const _T&> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __x) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __x);
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter,
+ 	     __detail::__nothrow_sentinel<_Iter> _Sent,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Iter>)>
+@@ -494,6 +687,18 @@
+ 
+   struct __uninitialized_fill_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I, class
++          _T = iter_value_t<_I>>
++      requires constructible_from<iter_value_t<_I>, const _T&> _I
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n, const _T& __x) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __n, __x);
++        }();
++      }
++#endif
++
+     template<__detail::__nothrow_forward_iterator _Iter,
+ 	     typename _Tp _GLIBCXX26_DEF_VAL_T(iter_value_t<_Iter>)>
+       requires constructible_from<iter_value_t<_Iter>, const _Tp&>
+@@ -581,6 +786,17 @@
+ 
+   struct __destroy_n_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__nothrow_random_access_iterator _I>
++      requires destructible<iter_value_t<_I>> _I
++      operator()(_Ep&& __exec, _I __first, iter_difference_t<_I> __n) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __n);
++        }();
++      }
++#endif
++
+     template<__detail::__nothrow_input_iterator _Iter>
+       requires destructible<iter_value_t<_Iter>>
+       constexpr _Iter
+--- a/libstdc++-v3/include/bits/ranges_util.h
++++ b/libstdc++-v3/include/bits/ranges_util.h
+@@ -565,6 +565,27 @@
+ {
+   struct __find_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, class _T = projected_value_t<_I, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<_I, _Proj>, const _T*> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, const _T& __value, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __value, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, class _T = projected_value_t<iterator_t<_R>, _Proj>>
++      requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_R>, _Proj>, const
++          _T*> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, const _T& __value, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __value, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     typename _Tp _GLIBCXX26_RANGE_ALGO_DEF_VAL_T(_Iter, _Proj)>
+@@ -618,6 +639,25 @@
+ 
+   struct __find_if_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++          borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -646,6 +686,25 @@
+ 
+   struct __find_if_not_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_unary_predicate<projected<_I, _Proj>> _Pred> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_unary_predicate<projected<iterator_t<_R>, _Proj>> _Pred>
++          borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<input_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+@@ -698,6 +757,31 @@
+ 
+   struct __mismatch_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> mismatch_result<_I1, _I2>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2>
++          mismatch_result<borrowed_iterator_t<_R1>, borrowed_iterator_t<_R2>>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<input_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     input_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -741,6 +825,31 @@
+ 
+   struct __search_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I1, sized_sentinel_for<_I1>
++          _S1, random_access_iterator _I2, sized_sentinel_for<_I2> _S2, class _Pred =
++          ranges::equal_to, class _Proj1 = identity, class _Proj2 = identity>
++      requires indirectly_comparable<_I1, _I2, _Pred, _Proj1, _Proj2> subrange<_I1>
++      operator()(_Ep&& __exec, _I1 __first1, _S1 __last1, _I2 __first2, _S2 __last2, _Pred __pred =
++          {}, _Proj1 __proj1 = {}, _Proj2 __proj2 = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first1, __last1, __first2, __last2, __pred, __proj1, __proj2);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R1,
++          __detail::__sized_random_access_range _R2, class _Pred = ranges::equal_to, class _Proj1 =
++          identity, class _Proj2 = identity>
++      requires indirectly_comparable<iterator_t<_R1>, iterator_t<_R2>, _Pred, _Proj1, _Proj2>
++          borrowed_subrange_t<_R1>
++      operator()(_Ep&& __exec, _R1&& __r1, _R2&& __r2, _Pred __pred = {}, _Proj1 __proj1 = {},
++          _Proj2 __proj2 = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r1), (ranges::begin(__r1) + ranges::distance(__r1)), ranges::begin(__r2), (ranges::begin(__r2) + ranges::distance(__r2)), __pred, __proj1, __proj2);
++      }
++#endif
++
+     template<forward_iterator _Iter1, sentinel_for<_Iter1> _Sent1,
+ 	     forward_iterator _Iter2, sentinel_for<_Iter2> _Sent2,
+ 	     typename _Pred = ranges::equal_to,
+@@ -805,6 +914,19 @@
+ 
+   struct __min_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_strict_weak_order<projected<iterator_t<_R>, _Proj>> _Comp =
++          ranges::less>
++      requires indirectly_copyable_storable<iterator_t<_R>, range_value_t<_R>*> range_value_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Comp __comp = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__r, __comp, __proj);
++        }();
++      }
++#endif
++
+     template<typename _Tp, typename _Proj = identity,
+ 	     indirect_strict_weak_order<projected<const _Tp*, _Proj>>
+ 	       _Comp = ranges::less>
+@@ -859,6 +981,26 @@
+ 
+   struct __adjacent_find_fn
+   {
++#if __cplusplus > 202302L && _GLIBCXX_HOSTED
++    template<__detail::__execution_policy _Ep, random_access_iterator _I, sized_sentinel_for<_I> _S,
++          class _Proj = identity, indirect_binary_predicate<projected<_I, _Proj>, projected<_I,
++          _Proj>> _Pred = ranges::equal_to> _I
++      operator()(_Ep&& __exec, _I __first, _S __last, _Pred __pred = {}, _Proj __proj = {}) const
++      {
++        return [&]() noexcept {
++          return (*this)(__first, __last, __pred, __proj);
++        }();
++      }
++
++    template<__detail::__execution_policy _Ep, __detail::__sized_random_access_range _R, class _Proj
++          = identity, indirect_binary_predicate<projected<iterator_t<_R>, _Proj>,
++          projected<iterator_t<_R>, _Proj>> _Pred = ranges::equal_to> borrowed_iterator_t<_R>
++      operator()(_Ep&& __exec, _R&& __r, _Pred __pred = {}, _Proj __proj = {}) const
++      {
++        return (*this)(__exec, ranges::begin(__r), (ranges::begin(__r) + ranges::distance(__r)), __pred, __proj);
++      }
++#endif
++
+     template<forward_iterator _Iter, sentinel_for<_Iter> _Sent,
+ 	     typename _Proj = identity,
+ 	     indirect_binary_predicate<projected<_Iter, _Proj>,

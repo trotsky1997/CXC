@@ -275,8 +275,14 @@ Stmt* Parser::parse_unlabeled_statement(Attribute* attributes, const ParseToken&
 	case TokenKind::KW_BREAK:
 	case TokenKind::KW_CONTINUE:
 	{
-		Stmt* jump = make<Stmt>(token.simple == TokenKind::KW_BREAK ? StmtKind::Break : StmtKind::Continue, start);
+		JumpStmt* jump = make<JumpStmt>(
+			token.simple == TokenKind::KW_BREAK ? StmtKind::Break : StmtKind::Continue, start);
 		next();
+		if (cxx29_ && at_identifier())
+		{
+			jump->label = local_label(tok().identifier);
+			next();
+		}
 		return expect(TokenKind::OP_SEMICOLON) ? jump : nullptr;
 	}
 	case TokenKind::KW_GOTO:

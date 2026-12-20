@@ -1,0 +1,33 @@
+---
+title: "Build a named module"
+description: "Compile the interface first and provide its object to the final link."
+---
+
+Start in an empty working directory using a hosted SDK. Save the module interface as `math.cppm`.
+
+```cpp
+export module math;
+export int twice(int n) { return 2 * n; }
+```
+
+Use it from `main.cpp`.
+
+```cpp
+import math;
+int main() { return twice(21) - 42; }
+```
+
+Run all three commands from the same directory. A successful program exits with status zero.
+
+```bash
+cxc -std=c++29 --experimental=modules -c math.cppm -o math.o
+cxc -std=c++29 --experimental=modules -c main.cpp -o main.o
+cxc -std=c++29 math.o main.o -o app
+./app
+```
+
+The importer needs the compiler's module artifact. The final executable needs the implementation object. Keep the driver revision, target, dialect, ABI and configuration identical across consumers. When these inputs change, switch to a fresh module cache.
+
+## Importing the standard library
+
+The hosted SDK supplies a matching standard library module source. When you use `import std;` in a CX project, CX schedules its compilation and reuses it for compatible builds. With a direct compiler invocation, compile the matching module source before compiling importers. A prebuilt module from an unrelated installation may have incompatible internal data.

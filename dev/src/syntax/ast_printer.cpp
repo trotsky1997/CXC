@@ -908,11 +908,15 @@ void AstDumper::statement(const Stmt& stmt)
 		line("asm-statement");
 		break;
 	case StmtKind::Break:
-		line("break-statement");
-		break;
 	case StmtKind::Continue:
-		line("continue-statement");
+	{
+		const char* kind = stmt.kind == StmtKind::Break ? "break-statement" : "continue-statement";
+		if (const Identifier* label = static_cast<const JumpStmt&>(stmt).label)
+			line(kind, Spelling(label));
+		else
+			line(kind);
 		break;
+	}
 	case StmtKind::Goto:
 		if (const Expr* target = static_cast<const GotoStmt&>(stmt).target)
 		{

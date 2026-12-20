@@ -136,7 +136,7 @@ bool LiteralValue(
 	}
 	if (spelling.length == 0 || ((spelling.text[0] < '0' || spelling.text[0] > '9') && spelling.text[0] != '.'))
 		return false;
-	const NumberLiteral number = ClassifyNumber(spelling.text, spelling.length);
+	const NumberLiteral number = ClassifyNumber(spelling.text, spelling.length, HostedNumberDialect(cxx_edition));
 	type = number.type;
 	if (number.kind == NumberLiteralKind::Integer)
 	{

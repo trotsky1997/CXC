@@ -37,6 +37,12 @@ const char* CxxVersionMacro(uint8_t edition)
 {
 	switch (edition)
 	{
+	case 29:
+		return "202700L";
+	case 26:
+		return "202611L";
+	case 23:
+		return "202302L";
 	case 20:
 		return "202002L";
 	case 17:
@@ -93,7 +99,19 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 													  : "#define __GNUC_STDC_INLINE__ 1\n";
 	}
 	else
+	{
 		text += std::string("#define __cplusplus ") + CxxVersionMacro(options.cxx_edition) + "\n";
+		if (options.cxx_edition >= 23)
+			text += "#define __cpp_size_t_suffix 202011L\n";
+		if (options.cxx_edition >= 26)
+		{
+			text += "#define __STDC_EMBED_NOT_FOUND__ 0\n#define __STDC_EMBED_FOUND__ 1\n"
+					"#define __STDC_EMBED_EMPTY__ 2\n";
+			text += options.cxx_edition >= 29 ? "#define __cpp_pp_embed 202606L\n" : "#define __cpp_pp_embed 202502L\n";
+		}
+		if (options.cxx_edition >= 29)
+			text += "#define __cpp_0o_octals 202611L\n#define __cpp_break_label 202611L\n";
+	}
 	// Like Clang, advertise the lack of <threads.h> for Darwin targets.
 	if (target_model::is_darwin(options.target))
 		text += "#define __STDC_NO_THREADS__ 1\n";
@@ -189,8 +207,8 @@ static SourceTranslation TranslationOptions(const PreprocessorOptions& options)
 
 Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string& path, std::istream* input)
 	: identifiers_(arena_, options.language, options.cxx_edition >= 20, options.c_edition, options.gnu_c()),
-	  names_(identifiers_, options.language == SourceLanguage::C), files_(TranslationOptions(options)),
-	  source_(files_, identifiers_, arena_, names_, *this),
+	  names_(identifiers_, options.language == SourceLanguage::C, options.cxx_edition),
+	  files_(TranslationOptions(options)), source_(files_, identifiers_, arena_, names_, *this),
 	  expander_(arena_, identifiers_, names_, *this, macro_state_), directive_expander_(&expander_),
 	  macro_query_(identifiers_), evaluator_(macro_query_, options.literals, options.plain_char_unsigned),
 	  definition_parser_(arena_, names_.va_args, options.hosted, options.assembler), predefined_(nullptr),
@@ -341,15 +359,16 @@ void Preprocessor::define_builtin_macros()
 	names_.counter->macro = MakeBuiltinMacro(arena_, names_.counter, BuiltinMacro::Counter);
 	names_.has_cpp_attribute->macro = MakeBuiltinMacro(arena_, names_.has_cpp_attribute, BuiltinMacro::HasCppAttribute);
 	names_.has_attribute->macro = MakeBuiltinMacro(arena_, names_.has_attribute, BuiltinMacro::HasAttribute);
-	if (modes_.language == 0)
+	if (modes_.language == 0 || modes_.language >= 26)
 	{
 		const auto define_c_probe = [this](const char* spelling, uint32_t length, BuiltinMacro probe) {
 			Identifier* name = identifiers_.intern(spelling, length);
 			name->role = static_cast<uint8_t>(IdentifierRole::ReservedMacroName);
 			name->macro = MakeBuiltinMacro(arena_, name, probe);
 		};
-		define_c_probe("__has_c_attribute", sizeof("__has_c_attribute") - 1, BuiltinMacro::HasCAttribute);
-		if (modes_.c_edition >= CEdition::C23)
+		if (modes_.language == 0)
+			define_c_probe("__has_c_attribute", sizeof("__has_c_attribute") - 1, BuiltinMacro::HasCAttribute);
+		if (modes_.language >= 26 || modes_.c_edition >= CEdition::C23)
 			define_c_probe("__has_embed", sizeof("__has_embed") - 1, BuiltinMacro::HasEmbed);
 	}
 	if (!hosted_)

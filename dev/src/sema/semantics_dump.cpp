@@ -951,10 +951,15 @@ void Printer::statement(const syntax::Stmt& stmt, unsigned depth)
 		return statement(*current, depth);
 	}
 	case syntax::StmtKind::Break:
-		simple_line(depth, "break-statement");
-		return;
 	case syntax::StmtKind::Continue:
-		simple_line(depth, "continue-statement");
+		begin(depth);
+		line_ += stmt.kind == syntax::StmtKind::Break ? "break-statement" : "continue-statement";
+		if (const Identifier* label = static_cast<const syntax::JumpStmt&>(stmt).label)
+		{
+			line_ += " ";
+			line_ += label->spelling;
+		}
+		end();
 		return;
 	case syntax::StmtKind::Return:
 	{

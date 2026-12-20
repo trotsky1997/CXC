@@ -1,0 +1,27 @@
+---
+title: "选择运行时"
+description: "理解 C++ 运行库如何参与链接，以及程序还依赖哪些系统组件。"
+---
+
+## 比较两份计划
+
+使用[入门示例](/zh)中的 `answer.cpp`。查看链接参数和编译子程序路径。
+
+```bash
+cxc -std=c++23 --runtime=static --print-plan --json answer.cpp
+cxc -std=c++23 --runtime=shared --print-plan --json answer.cpp
+cxc -std=c++23 --runtime=static answer.cpp -o answer
+```
+
+| 模式 | 适用情况 |
+| --- | --- |
+| `auto` | 一般宿主可执行程序默认使用静态 C++ 运行库。 |
+| `shared` | 应用动态加载匹配的 C++ 运行库，执行机需要提供它。 |
+| `static` | 静态链接 C++ 运行库，操作系统的 C 库或其他动态库仍可能存在。 |
+| `freestanding` | 移除普通启动文件和宿主库，入口与系统接口由程序提供。 |
+
+## 检查最终程序
+
+在 Linux 用 `readelf -d answer` 查看动态依赖。在 Windows 用 `objdump -p answer.exe` 查看 DLL 导入项。编译器自身运行所需的库和用户程序的依赖要分开核对。
+
+[独立环境测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp)实际执行内存辅助函数、数组排序和平台退出逻辑。也可以参考其中与目标平台约定有关的入口和调用方式。

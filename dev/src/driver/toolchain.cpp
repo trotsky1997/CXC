@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <sys/stat.h>
+#include "support/path_identity.h"
 #include <utility>
 #include <vector>
 
@@ -89,7 +90,7 @@ static NumberDialect hosted_number_dialect(const PreprocessorOptions& options)
 		return pedantic ? NumberDialect::StrictHostedCxx11 : NumberDialect::HostedCxx11;
 	if (options.cxx_edition == 14 && pedantic)
 		return NumberDialect::StrictHostedCxx14;
-	return NumberDialect::Gnu;
+	return HostedNumberDialect(options.cxx_edition);
 }
 
 bool trivial_auto_var_init_option(const std::string& option, bool& zero)
@@ -170,7 +171,7 @@ void configure_source_language(const std::string& language, const std::string& s
 		options.literals = hosted_number_dialect(options);
 		if (options.strict)
 			options.literals = static_cast<NumberDialect>(
-				static_cast<uint8_t>(options.literals) & ~number_syntax::QuadSuffix);
+				static_cast<uint16_t>(options.literals) & ~number_syntax::QuadSuffix);
 	}
 }
 
@@ -1531,14 +1532,13 @@ bool regular_file(const std::string& path)
 // refuse too).
 void check_output(const Invocation& invocation, const std::string& output)
 {
-	struct stat out;
-	if (stat(output.c_str(), &out) != 0 || !S_ISREG(out.st_mode))
+	path_identity::Key out;
+	if (!path_identity::read(output, out))
 		return;
 	for (const Input& input : invocation.inputs)
 	{
-		struct stat in;
-		if (input.kind != Input::Kind::Library && stat(input.name.c_str(), &in) == 0 && in.st_dev == out.st_dev &&
-			in.st_ino == out.st_ino)
+		path_identity::Key in;
+		if (input.kind != Input::Kind::Library && path_identity::read(input.name, in) && in == out)
 			throw InvocationError("input file " + input.name + " is the same as the output file");
 	}
 }

@@ -1028,6 +1028,8 @@ int run_emit_types_mode(vector<string> args)
 				analyzer.set_source_language(options);
 				analyzer.set_atomics_enabled(options.atomics_enabled);
 				analyzer.set_hosted(options.hosted);
+				if (options.cxx_edition >= 23)
+					analyzer.set_number_dialect(options.literals);
 				analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 				analyzer.set_exceptions(options.modes.exceptions);
 				analyzer.set_source_positions(&unit.positions());
@@ -1113,6 +1115,8 @@ int run_emit_semantics_mode(vector<string> args)
 				analyzer.set_source_language(options);
 				analyzer.set_atomics_enabled(options.atomics_enabled);
 				analyzer.set_hosted(options.hosted);
+				if (options.cxx_edition >= 23)
+					analyzer.set_number_dialect(options.literals);
 				analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 				analyzer.set_exceptions(options.modes.exceptions);
 				analyzer.set_source_positions(&unit.positions());
@@ -1272,6 +1276,8 @@ int run_emit_lowir_mode(vector<string> args)
 			analyzer.set_source_language(options);
 			analyzer.set_atomics_enabled(options.atomics_enabled);
 			analyzer.set_hosted(options.hosted);
+			if (options.cxx_edition >= 23)
+				analyzer.set_number_dialect(options.literals);
 			analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 			analyzer.set_exceptions(options.modes.exceptions);
 			analyzer.set_source_positions(&unit.positions());

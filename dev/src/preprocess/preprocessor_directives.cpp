@@ -132,14 +132,14 @@ void Preprocessor::run_error(const PPToken& directive)
 
 void Preprocessor::run_warning(const PPToken& directive)
 {
-	if (modes_.language != 0)
+	if (modes_.language != 0 && modes_.language < 23)
 	{
 		if (!hosted_)
 			throw PreprocessError(directive.begin, "invalid preprocessing directive");
 		source_.skip_line();
 		return;
 	}
-	if (!allow_c_extension(directive.begin, CEdition::C23, "#warning is a C23 extension"))
+	if (modes_.language == 0 && !allow_c_extension(directive.begin, CEdition::C23, "#warning is a C23 extension"))
 		throw PreprocessError(directive.begin, "#warning requires C23");
 	if (suppress_warnings_)
 	{
@@ -205,7 +205,7 @@ Identifier* Preprocessor::conditional_macro(const PPToken& directive, const char
 
 void Preprocessor::check_elif_macro(IdentifierRole role, const PPToken& directive) const
 {
-	if (IsElifMacro(role) &&
+	if (IsElifMacro(role) && modes_.language == 0 &&
 		!allow_c_extension(directive.begin, CEdition::C23, "#elifdef and #elifndef are C23 extensions"))
 		throw PreprocessError(directive.begin, "#elifdef and #elifndef require C23");
 }

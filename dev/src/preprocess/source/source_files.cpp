@@ -1,6 +1,7 @@
 #include "preprocess/source/source_files.h"
 
 #include <sys/stat.h>
+#include "support/path_identity.h"
 
 #include <algorithm>
 #include <cstring>
@@ -12,11 +13,11 @@
 
 bool GetFileIdentity(const std::string& path, FileIdentity& identity)
 {
-	struct stat info;
-	if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+	path_identity::Key key;
+	if (!path_identity::read(path, key))
 		return false;
-	identity.device = static_cast<unsigned long long>(info.st_dev);
-	identity.inode = static_cast<unsigned long long>(info.st_ino);
+	identity.device = key.first;
+	identity.inode = key.second;
 	return true;
 }
 

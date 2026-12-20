@@ -1,0 +1,13 @@
+--- a/libstdc++-v3/include/c_compatibility/stdlib.h
++++ b/libstdc++-v3/include/c_compatibility/stdlib.h
+@@ -63,8 +63,10 @@
+ #if __cplusplus <= 202302L
+ using std::div;
+ #elif !defined(__CORRECT_ISO_CPP_STDLIB_H_PROTO)
++extern "C++" {
+ inline constexpr auto div(long __a, long __b) noexcept { return std::div(__a, __b); }
+ inline constexpr auto div(long long __a, long long __b) noexcept { return std::div(__a, __b); }
++}
+ #endif
+ using std::free;
+ using std::getenv;

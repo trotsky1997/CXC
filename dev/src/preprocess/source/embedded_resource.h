@@ -11,8 +11,8 @@
 class EmbeddedResource
 {
 public:
-	EmbeddedResource(const std::string& path, uint64_t size, uint32_t location, std::vector<PPToken> prefix,
-		std::vector<PPToken> suffix);
+	EmbeddedResource(const std::string& path, uint64_t offset, uint64_t size, uint32_t location,
+		std::vector<PPToken> prefix, std::vector<PPToken> suffix);
 	~EmbeddedResource();
 	EmbeddedResource(const EmbeddedResource&) = delete;
 	EmbeddedResource& operator=(const EmbeddedResource&) = delete;

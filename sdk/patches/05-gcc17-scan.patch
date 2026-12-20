@@ -1,0 +1,20 @@
+--- a/gcc/cp/lex.cc
++++ b/gcc/cp/lex.cc
+@@ -573,6 +573,17 @@
+ 	/* FALLTHROUGH  */
+ 
+       case module_cont:
++	/* The private fragment starts a new definition domain, not a
++	   second module.  In particular, -E and P1689 scanners must not
++	   report a dependency on a fictitious partition named private.  */
++	if (got_colon && !is_import && import == module && module
++	    && ((type == CPP_KEYWORD && keyword == RID_PRIVATE)
++		|| (type == CPP_NAME && id_equal (value, "private"))))
++	  {
++	    import = NULL;
++	    state = module_end;
++	    break;
++	  }
+ 	switch (type)
+ 	  {
+ 	  case CPP_PADDING:

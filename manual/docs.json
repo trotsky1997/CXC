@@ -1,0 +1,89 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "CXC",
+  "colors": {
+    "primary": "#5335CC",
+    "light": "#AB99FF",
+    "dark": "#5335CC"
+  },
+  "favicon": "/brand.svg",
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "groups": [
+          {
+            "group": "Start here",
+            "pages": [
+              "index",
+              "setup",
+              "driver"
+            ]
+          },
+          {
+            "group": "Language",
+            "pages": [
+              "experiments",
+              "modules",
+              "runtime"
+            ]
+          },
+          {
+            "group": "Toolchain",
+            "pages": [
+              "bootstrap",
+              "contribute"
+            ]
+          }
+        ]
+      },
+      {
+        "language": "zh-CN",
+        "groups": [
+          {
+            "group": "入门",
+            "pages": [
+              "zh/index",
+              "zh/setup",
+              "zh/driver"
+            ]
+          },
+          {
+            "group": "语言",
+            "pages": [
+              "zh/experiments",
+              "zh/modules",
+              "zh/runtime"
+            ]
+          },
+          {
+            "group": "编译器工程",
+            "pages": [
+              "zh/bootstrap",
+              "zh/contribute"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Project",
+        "href": "https://trotsky1997.github.io/CXC/"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/trotsky1997/CXC"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/trotsky1997/CXC"
+    }
+  }
+}

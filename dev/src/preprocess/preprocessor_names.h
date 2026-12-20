@@ -56,7 +56,7 @@ inline bool VariadicMacroName(const Identifier* identifier)
 // Interns the names the preprocessor recognizes and records their roles.
 struct PreprocessorNames
 {
-	PreprocessorNames(IdentifierTable& identifiers, bool c_source);
+	PreprocessorNames(IdentifierTable& identifiers, bool c_source, uint8_t edition);
 
 	Identifier* defined;
 	Identifier* va_args;

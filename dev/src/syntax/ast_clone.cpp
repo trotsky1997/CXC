@@ -1613,7 +1613,11 @@ Stmt* SyntaxCloner::stmt(const Stmt* stmt)
 	}
 	case StmtKind::Break:
 	case StmtKind::Continue:
-		return copy(stmt);
+	{
+		JumpStmt* result = copy(static_cast<const JumpStmt*>(stmt));
+		result->target = nullptr;
+		return result;
+	}
 	case StmtKind::Asm:
 	{
 		AsmStmt* result = copy(static_cast<const AsmStmt*>(stmt));

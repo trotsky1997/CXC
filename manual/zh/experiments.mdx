@@ -1,0 +1,50 @@
+---
+title: "C++29 工作配置"
+description: "逐个测试提案，记录实际使用的编译器和工作模式。"
+---
+
+C++29 目前是工作名称。这里的配置组合了固定的 GNU 开发快照与 CXC 补丁。名字、语法、ABI 和特性宏仍可能变化。具体覆盖面见[语言与测试矩阵](https://github.com/trotsky1997/CXC/blob/main/sdk/PROFILE.md)。
+
+## 显式启用一个实验
+
+保存 `match.cpp`。这里的模式匹配是单独启用的实验语法。两条静态断言在编译期分别检查命中分支和兜底分支。
+
+```cpp
+#include <print>
+
+constexpr int answer(int n) {
+    return match (n) { case 0 => 42; case _ => 1; };
+}
+static_assert(answer(0) == 42);
+static_assert(answer(2) == 1);
+
+int main() { std::println("{}", answer(0)); }
+```
+
+```bash
+cxc -std=c++29 --experimental=pattern-matching match.cpp -o match
+./match
+```
+
+宿主编译器生成的程序会输出 `42`。要单独启用功能，使用 `--experimental=pattern-matching`、`--experimental=contracts` 或 `--experimental=reflection`。合并的 `--experimental` 一起选择这三项。模块需要单独开启。
+
+## 在 CX 中声明探测要求
+
+项目可以在清单中声明需要的功能，再检查实际目标工具链。
+
+```toml
+[package]
+name = "trial"
+cpp = 29
+
+[requires]
+proposals = ["P2841R7", "P2688R7"]
+```
+
+```bash
+cx capabilities --list --json
+cx capabilities --probe P2841R7 --json
+cx capabilities --probe P2688R7 --json
+```
+
+探测成功代表所测程序按要求编译或运行。边界输入、跨翻译单元调用和具体库的行为仍要由项目测试覆盖。通过有限样例无法证明完整实现了一份提案或尚在演进的语言标准。

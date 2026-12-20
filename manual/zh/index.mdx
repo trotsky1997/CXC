@@ -1,0 +1,33 @@
+---
+title: "编译第一个文件"
+description: "先查看编译计划，再生成并运行程序。"
+---
+
+CXC 是 [CX](https://trotsky1997.github.io/CX/zh/) 使用的 C++ 编译器，源于 [cppgm](https://github.com/vishvananda/cppgm)。它保留了原生前端，也提供基于定制 GNU 工具链的宿主后端。请先[构建完整 SDK](/zh/setup)，将它的 `bin` 目录加入搜索路径。
+
+## 从 C++23 开始
+
+在新目录里保存 `answer.cpp`。
+
+```cpp
+#include <print>
+
+int main() {
+    std::println("{}", 6 * 7);
+}
+```
+
+```bash
+cxc --version --json
+cxc --print-plan --json -std=c++23 answer.cpp -o answer
+cxc -std=c++23 answer.cpp -o answer
+./answer
+```
+
+查看计划时会显示选中的后端和实参，这一步不写可执行文件。真正的编译命令生成程序，运行后应输出 `42`。Windows 下请使用 `-o answer.exe`，然后执行 `.\answer.exe`。
+
+## 下一步
+
+- 用不依赖标准库的小程序[查看原生 LowIR](/zh/driver)。
+- 在独立的构建中[试用语言实验](/zh/experiments)。
+- [重建 CXC](/zh/bootstrap)，比较两代编译结果。

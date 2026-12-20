@@ -41,8 +41,15 @@ int run() {
     bad += array != reinterpret_cast<long*>(array_storage) || array[0]+array[1]+array[2] != 10 || effects != 5;
     Derived d; d.value = 1; d.tag = 2; d.sentinel = 99;
     Base b; b.value = 47; b.tag = 8;
-    Base* base = new(static_cast<void*>(static_cast<Base*>(&d))) Base(b);
-    bad += base->value != 47 || base->tag != 8 || d.sentinel != 99;
+    // A new complete Base would reuse d's storage and end d's lifetime.
+    // Exercise placement construction in separate storage and the copy
+    // into an overlapping base via its memberwise assignment operator.
+    alignas(Base) unsigned char base_storage[sizeof(Base)];
+    Base* base = new(base_storage) Base(b);
+    bad += base->value != 47 || base->tag != 8;
+    static_cast<Base&>(d) = *base;
+    bad += d.value != 47 || d.tag != 8 || d.sentinel != 99;
+    base->~Base();
     return bad != 0;
 }
 int main() { int bad = run(); std::printf("%d %u %u\n", bad, effects, destroyed); return bad; }

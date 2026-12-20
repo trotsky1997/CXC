@@ -1039,10 +1039,11 @@ void SyntaxRenderer::statement(const Stmt& stmt)
 		text("asm(...);");
 		break;
 	case StmtKind::Break:
-		text("break;");
-		break;
 	case StmtKind::Continue:
-		text("continue;");
+		text(stmt.kind == StmtKind::Break ? "break" : "continue");
+		if (const Identifier* label = static_cast<const JumpStmt&>(stmt).label)
+			identifier(label);
+		text(";");
 		break;
 	case StmtKind::Goto:
 		text("goto");

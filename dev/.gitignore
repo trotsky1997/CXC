@@ -16,6 +16,10 @@
 /cpplink
 /tmplsolve
 /cppgm
+/cxc
+/cxc.exe
+/cxc.tmp
+/cxc.exe.tmp
 /cppgm-telemetry-off
 /cpptoolchain
 /cpphostinterop
@@ -54,3 +58,5 @@ gcctmplmetrics.so
 *-debug
 *-asan
 *-fast
+/cxc-hosted
+/cxc-hosted.exe

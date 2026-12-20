@@ -1,0 +1,1 @@
+int count;bool step(int n){return ++count==n;}struct X{virtual void g() pre(step(1)) post(step(4)) {}};struct Y:X{void g() override pre(step(2)) post(step(3)) {}};void call(X&b){b.g();}int main(){Y d;call(d);return count!=4;}

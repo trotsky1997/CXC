@@ -101,3 +101,6 @@ FRONTEND_LIBRARY_SOURCE_IDS_lowir_library := $(FRONTEND_PHASE_BASENAMES_lowir) $
 # Explicit embedding link options shared by the source and LowIR drivers.
 FRONTEND_OBJ_BASENAMES_cppgm += driver/wasm_link_options
 FRONTEND_OBJ_BASENAMES_lowir2native += driver/wasm_link_options
+
+# CXC embeds the complete native pipeline and has its own command entry.
+CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm)

@@ -1,0 +1,1 @@
+struct N {int i; constexpr N(int b):i(b){} constexpr N(const N& a):i(a.i){} constexpr ~N(){} constexpr N& operator++(){i++;return *this;} N operator++(int)=default;};constexpr int f(){N a(1);N v=a++;return v.i+a.i;}static_assert(f()==3);

@@ -1,0 +1,27 @@
+---
+title: "Select a runtime"
+description: "Choose how C++ runtime libraries enter the link and understand the dependencies that remain."
+---
+
+## Compare two plans
+
+Use `answer.cpp` from [the example](/). Look at the link arguments and the path to the compiler passes.
+
+```bash
+cxc -std=c++23 --runtime=static --print-plan --json answer.cpp
+cxc -std=c++23 --runtime=shared --print-plan --json answer.cpp
+cxc -std=c++23 --runtime=static answer.cpp -o answer
+```
+
+| Mode | Intended use |
+| --- | --- |
+| `auto` | Normal hosted executables default to static C++ runtime support. |
+| `shared` | The application loads the matching shared C++ runtime. Provide it on the execution host. |
+| `static` | Link static C++ runtime libraries. The platform C library or other shared dependencies can remain. |
+| `freestanding` | Omit normal startup files and hosted libraries. The program supplies the entry point and operating system interface. |
+
+## Check the final executable
+
+On Linux inspect `readelf -d answer` for required shared objects. On Windows inspect `objdump -p answer.exe` for DLL imports. Compiler host dependencies and application dependencies are separate.
+
+The [freestanding fixture](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp) exercises memory helpers, array sorting and platform exit paths. It also shows the entry point and calling convention assumptions that have to match the target.

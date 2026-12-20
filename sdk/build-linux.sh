@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Build the relocatable Linux hosted SDK from source, without a system install.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/common.sh"
+linux_root="$work/linux"
+obj="$linux_root/build"
+dest="$linux_root/stage"
+prefix="$dest/opt/cxc"
+mkdir -p "$obj" "$dest"
+cd "$obj"
+build_cc=${CC:-gcc}
+build_cxx=${CXX:-g++}
+record_host "$obj" "$build_cc" "$build_cxx"
+if [[ ! -f Makefile ]]; then
+  CC="$build_cc" CXX="$build_cxx" \
+  CFLAGS="$opts" CXXFLAGS="$opts" \
+  "$src/configure" --prefix=/opt/cxc "${base_args[@]}" --with-system-zlib \
+    --enable-default-pie --enable-default-ssp --enable-linker-build-id
+fi
+make -j"$jobs" "${make_args[@]}" all
+make -j"$jobs" "${make_args[@]}" DESTDIR="$dest" install-strip
+python3 -I "$here/prepare.py" --src "$src" --install "$prefix"
+python3 -I "$here/driver_inputs.py" --build "$obj" --prefix "$prefix" --host-config g++
+make -j"$jobs" -C "$root/dev" CPPGM_HOST_CXX=g++ CXX="$build_cxx" \
+  CPPGM_TEST_RUNNER=0 OBJ="$linux_root/engine" \
+  CC_FLAGS="$engine_opts" CXC_GNU_BUILD="$obj" \
+  CXC_OUTPUT="$prefix/bin/cxc-native" CXC_HOSTED_OUTPUT="$prefix/bin/cxc" cxc cxc-sdk
+strip "$prefix/bin/cxc" "$prefix/bin/cxc-native"
+build_memory "$prefix" "$prefix/bin/cxc" x86_64-pc-linux-gnu ar
+"$prefix/bin/cxc" --version --json
+python3 -I "$here/describe_sdk.py" "$prefix"
+printf 'Linux SDK in %s\n' "$prefix"

@@ -1,2 +1,8 @@
 docs/performance/preview/badges/*.svg linguist-generated=true
 docs/performance/preview/details-v1/*.md linguist-generated=true
+sdk/** text=auto eol=lf
+sdk/patches/*.patch -text
+sdk/vendor/** -text
+manual/** text=auto eol=lf
+site/** text=auto eol=lf
+site/assets/*.woff2 -text

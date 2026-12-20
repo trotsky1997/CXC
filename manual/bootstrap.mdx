@@ -1,0 +1,36 @@
+---
+title: "Reproduce the compiler"
+description: "Compare generations of the native engine, hosted drivers or the Linux compiler passes and runtime."
+---
+
+## Choose the scope
+
+| Build | Recompiles | External inputs |
+| --- | --- | --- |
+| cppgm inception | Native frontend through executable | Host configuration, assembler and linker |
+| Hosted driver | Both CXC entry points and cppgm sources | Seed GNU driver objects, compiler passes, target runtime |
+| Linux full bootstrap | Hosted drivers, native engine, GNU C and C++ frontends, LTO and runtime libraries | OS, build utilities, system libraries, original seed |
+
+The [native ladder and scripts](https://github.com/trotsky1997/CXC/blob/main/sdk/BOOTSTRAP.md) describe the individual comparisons. Matching outputs establish repeatability for the measured build. They do not establish correctness of the compiler or trustworthiness of the seed.
+
+## Hosted driver on Linux or Windows
+
+Start in the repository root after [building an SDK](/setup). Use a new output directory outside the SDK. On Windows run native Python and replace both paths with local paths.
+
+```bash
+python3 -I sdk/bootstrap.py --sdk "$CXC_HOME" \
+  --out /var/tmp/cxc-drivers -j 4 --opt=-O2 --test
+```
+
+The script validates the input manifest, builds into fresh directories twice and checks object files and both executables. Review `bootstrap.json` and the second-generation `tests.json`.
+
+## Linux including compiler passes
+
+```bash
+python3 -I sdk/bootstrap_full.py --sdk "$CXC_HOME" \
+  --work /var/tmp/cxc-full \
+  --archive /var/tmp/cxc-17/distfiles/gcc-17-20261213.tar.xz \
+  -j 6 --test
+```
+
+The build uses CXC for C++ and the corresponding GCC for C. It rebuilds the second generation in the same configure location with fresh objects. Check `bootstrap-full.json` for `producer`, `producerC`, the set of compared artifacts and any differences. Use `--resume` only with the same inputs.

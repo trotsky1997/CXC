@@ -7,13 +7,16 @@
 
 #include <cstdint>
 
-#ifndef __wasi__
+#if !defined(__wasi__) && !defined(_WIN32)
 #include <sys/resource.h>
 #endif
 
 inline std::uintptr_t stack_budget_bytes()
 {
-#ifdef __wasi__
+#if defined(_WIN32)
+	// The PE driver reserves a 16 MiB stack at link time.
+	return 8u << 20;
+#elif defined(__wasi__)
 	// The experimental WASI build reserves an 8 MiB linear-memory stack.
 	// Engine call-stack limits are qualified separately by the runner.
 	return 4u << 20;

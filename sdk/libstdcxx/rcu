@@ -1,0 +1,211 @@
+// CXC standard library extension. SPDX-License-Identifier: Apache-2.0
+#ifndef CXC_LIBSTDCXX_RCU
+#define CXC_LIBSTDCXX_RCU
+#include <bits/c++config.h>
+#define __glibcxx_want_rcu
+#include <bits/version.h>
+#ifdef __glibcxx_rcu
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <utility>
+
+namespace std _GLIBCXX_VISIBILITY(default) {
+_GLIBCXX_BEGIN_NAMESPACE_VERSION
+class rcu_domain;
+rcu_domain& rcu_default_domain() noexcept;
+void rcu_synchronize(rcu_domain& = rcu_default_domain()) noexcept;
+void rcu_barrier(rcu_domain& = rcu_default_domain()) noexcept;
+template<class _T, class _D = default_delete<_T>>
+void rcu_retire(_T*, _D = _D(), rcu_domain& = rcu_default_domain());
+
+namespace __cxc_rcu {
+struct _Job
+{
+	_Job* _M_next = nullptr;
+	uint64_t _M_epoch = 0;
+	void (*_M_invoke)(_Job*) noexcept = nullptr;
+};
+
+template<class _T, class _D>
+struct _Owned final : _Job
+{
+	_T* _M_value;
+	[[no_unique_address]] _D _M_del;
+	_Owned(_T* __p, _D&& __d) : _M_value(__p), _M_del(std::move(__d))
+	{
+		_M_invoke = [](_Job* __j) noexcept {
+			unique_ptr<_Owned> __own(static_cast<_Owned*>(__j));
+			__own->_M_del(__own->_M_value);
+		};
+	}
+};
+} // namespace __cxc_rcu
+
+// The standard exposes one domain. Readers link a thread-local record on
+// outermost entry. Jobs only wait for readers present at publication time.
+// Callbacks never run under the domain mutex.
+class rcu_domain
+{
+	using _Job = __cxc_rcu::_Job;
+	struct _Reader
+	{
+		_Reader* _M_next = nullptr;
+		_Reader** _M_prev = nullptr;
+		uint64_t _M_epoch = 0;
+		size_t _M_nesting = 0;
+	};
+	static _Reader& _S_reader() noexcept
+	{
+		static thread_local _Reader __r{};
+		return __r;
+	}
+
+	mutex _M_guard;
+	condition_variable _M_changed;
+	_Reader* _M_readers = nullptr;
+	_Job* _M_head = nullptr;
+	_Job** _M_tail = &_M_head;
+	uint64_t _M_epoch = 0;
+	uint64_t _M_scheduled = 0;
+	uint64_t _M_done = 0;
+	bool _M_running = false;
+	rcu_domain() noexcept = default;
+
+	bool _M_ready(uint64_t __epoch) const noexcept
+	{
+		for (auto* __r = _M_readers; __r; __r = __r->_M_next)
+			if (__r->_M_epoch < __epoch)
+				return false;
+		return true;
+	}
+
+	void _M_drain(unique_lock<mutex>& __lk) noexcept
+	{
+		if (_M_running)
+			return;
+		_M_running = true;
+		while (_M_head && _M_ready(_M_head->_M_epoch))
+		{
+			_Job* __j = _M_head;
+			const auto __ticket = __j->_M_epoch;
+			_M_head = __j->_M_next;
+			if (!_M_head)
+				_M_tail = &_M_head;
+			__lk.unlock();
+			__j->_M_invoke(__j);
+			__lk.lock();
+			_M_done = __ticket;
+			_M_changed.notify_all();
+		}
+		_M_running = false;
+	}
+
+	void _M_schedule(_Job* __job) noexcept
+	{
+		unique_lock __lk(_M_guard);
+		__job->_M_next = nullptr;
+		__job->_M_epoch = _M_scheduled = ++_M_epoch;
+		*_M_tail = __job;
+		_M_tail = &__job->_M_next;
+		_M_drain(__lk);
+	}
+
+	template<class, class>
+	friend class rcu_obj_base;
+	template<class _T, class _D>
+	friend void rcu_retire(_T*, _D, rcu_domain&);
+	friend rcu_domain& rcu_default_domain() noexcept;
+	friend void rcu_synchronize(rcu_domain&) noexcept;
+	friend void rcu_barrier(rcu_domain&) noexcept;
+
+public:
+	rcu_domain(const rcu_domain&) = delete;
+	rcu_domain& operator=(const rcu_domain&) = delete;
+	void lock() noexcept
+	{
+		_Reader& __r = _S_reader();
+		if (__r._M_nesting++ != 0)
+			return;
+		lock_guard __lk(_M_guard);
+		__r._M_epoch = _M_epoch;
+		__r._M_next = _M_readers;
+		__r._M_prev = &_M_readers;
+		if (_M_readers)
+			_M_readers->_M_prev = &__r._M_next;
+		_M_readers = &__r;
+	}
+	bool try_lock() noexcept
+	{
+		lock();
+		return true;
+	}
+	void unlock() noexcept
+	{
+		_Reader& __r = _S_reader();
+		__glibcxx_assert(__r._M_nesting != 0);
+		if (--__r._M_nesting != 0)
+			return;
+		unique_lock __lk(_M_guard);
+		*__r._M_prev = __r._M_next;
+		if (__r._M_next)
+			__r._M_next->_M_prev = __r._M_prev;
+		_M_changed.notify_all();
+		_M_drain(__lk);
+	}
+};
+
+inline rcu_domain& rcu_default_domain() noexcept
+{
+	// Remain available to deleters invoked during static destruction.
+	static auto* const __domain = new rcu_domain;
+	return *__domain;
+}
+inline void rcu_synchronize(rcu_domain& __d) noexcept
+{
+	unique_lock __lk(__d._M_guard);
+	const auto __cutoff = ++__d._M_epoch;
+	__d._M_changed.wait(__lk, [&] { return __d._M_ready(__cutoff); });
+}
+inline void rcu_barrier(rcu_domain& __d) noexcept
+{
+	unique_lock __lk(__d._M_guard);
+	const auto __cutoff = __d._M_scheduled;
+	__d._M_drain(__lk);
+	__d._M_changed.wait(__lk, [&] { return __d._M_done >= __cutoff; });
+}
+template<class _T, class _D>
+void rcu_retire(_T* __p, _D __d, rcu_domain& __dom)
+{
+	__dom._M_schedule(new __cxc_rcu::_Owned<_T, _D>(__p, std::move(__d)));
+}
+
+template<class _T, class _D = default_delete<_T>>
+class rcu_obj_base : private __cxc_rcu::_Job
+{
+	[[no_unique_address]] _D _M_deleter;
+
+protected:
+	rcu_obj_base() = default;
+	rcu_obj_base(const rcu_obj_base&) = default;
+	rcu_obj_base(rcu_obj_base&&) = default;
+	rcu_obj_base& operator=(const rcu_obj_base&) = default;
+	rcu_obj_base& operator=(rcu_obj_base&&) = default;
+	~rcu_obj_base() = default;
+
+public:
+	void retire(_D __d = _D(), rcu_domain& __dom = rcu_default_domain()) noexcept
+	{
+		_M_deleter = std::move(__d);
+		_M_invoke = [](__cxc_rcu::_Job* __j) noexcept {
+			auto* __self = static_cast<rcu_obj_base*>(__j);
+			__self->_M_deleter(static_cast<_T*>(__self));
+		};
+		__dom._M_schedule(this);
+	}
+};
+_GLIBCXX_END_NAMESPACE_VERSION
+} // namespace std
+#endif
+#endif

@@ -218,6 +218,15 @@ inline const Stmt& Unlabeled(const Stmt& stmt)
 	return *current;
 }
 
+// An ordinary break or continue has neither field. For a named transfer
+// (P3568) semantic analysis binds the enclosing loop or switch, whose
+// identity is shared by the constant evaluator and the code generator.
+struct JumpStmt : Stmt
+{
+	const Identifier* label = nullptr;
+	mutable const Stmt* target = nullptr;
+};
+
 // goto.
 struct GotoStmt : Stmt
 {

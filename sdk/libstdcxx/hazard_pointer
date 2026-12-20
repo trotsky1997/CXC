@@ -1,0 +1,299 @@
+// CXC standard library extension. SPDX-License-Identifier: Apache-2.0
+#ifndef CXC_LIBSTDCXX_HAZARD_POINTER
+#define CXC_LIBSTDCXX_HAZARD_POINTER
+#include <bits/c++config.h>
+#define __glibcxx_want_hazard_pointer
+#include <bits/version.h>
+#ifdef __glibcxx_hazard_pointer
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <utility>
+
+namespace std _GLIBCXX_VISIBILITY(default) {
+_GLIBCXX_BEGIN_NAMESPACE_VERSION
+class hazard_pointer;
+#if __cpp_lib_hazard_pointer >= 202611L
+class hazard_pointer_cohort;
+#endif
+hazard_pointer make_hazard_pointer();
+#if __cpp_lib_hazard_pointer >= 202611L
+void hazard_pointer_try_reclamation() noexcept;
+#endif
+
+namespace __cxc_hp {
+struct _Slot
+{
+	atomic<const volatile void*> _M_value{ nullptr };
+	_Slot* _M_next = nullptr;
+	_Slot** _M_prev = nullptr;
+};
+
+struct _Retired
+{
+	_Retired* _M_next = nullptr;
+	const volatile void* _M_object = nullptr;
+	size_t* _M_pending = nullptr;
+	void (*_M_del)(_Retired*) noexcept = nullptr;
+};
+
+// Slots and retired nodes are intrusive. Only list maintenance and reclamation
+// scans take the mutex. A protection change is one sequentially consistent store.
+struct _Domain
+{
+	mutex _M_guard;
+	condition_variable _M_done;
+	_Slot* _M_slots = nullptr;
+	_Retired* _M_retired = nullptr;
+	size_t _M_count = 0;
+	size_t _M_live = 0;
+
+	void _M_add(_Slot* __p) noexcept
+	{
+		lock_guard __lk(_M_guard);
+		__p->_M_next = _M_slots;
+		__p->_M_prev = &_M_slots;
+		if (_M_slots)
+			_M_slots->_M_prev = &__p->_M_next;
+		_M_slots = __p;
+		++_M_live;
+	}
+
+	void _M_remove(_Slot* __p) noexcept
+	{
+		lock_guard __lk(_M_guard);
+		*__p->_M_prev = __p->_M_next;
+		if (__p->_M_next)
+			__p->_M_next->_M_prev = __p->_M_prev;
+		--_M_live;
+	}
+
+	void _M_enqueue(_Retired* __node) noexcept
+	{
+		bool __scan;
+		auto* __cohort = __node->_M_pending;
+		{
+			lock_guard __lk(_M_guard);
+			if (__node->_M_pending)
+				++*__node->_M_pending;
+			__node->_M_next = _M_retired;
+			_M_retired = __node;
+			__scan = ++_M_count >= 32 + 2 * _M_live;
+		}
+		if (__scan)
+			_M_reclaim(__cohort);
+	}
+
+	bool _M_protected(const volatile void* __p) const noexcept
+	{
+		for (_Slot* __s = _M_slots; __s; __s = __s->_M_next)
+			if (__s->_M_value.load(memory_order_seq_cst) == __p)
+				return true;
+		return false;
+	}
+
+	void _M_reclaim(size_t* __cohort = nullptr) noexcept
+	{
+		_Retired* __ready = nullptr;
+		{
+			lock_guard __lk(_M_guard);
+			atomic_thread_fence(memory_order_seq_cst);
+			_Retired** __link = &_M_retired;
+			while (_Retired* __n = *__link)
+			{
+				if ((!__cohort || __cohort == __n->_M_pending) && !_M_protected(__n->_M_object))
+				{
+					*__link = __n->_M_next;
+					__n->_M_next = __ready;
+					__ready = __n;
+					--_M_count;
+				}
+				else
+					__link = &__n->_M_next;
+			}
+		}
+
+		// A deleter may itself retire objects. Capture everything that is needed
+		// before invoking it and never access the reclaimed object afterwards.
+		while (__ready)
+		{
+			auto* __p = __ready;
+			__ready = __p->_M_next;
+			size_t* __pending = __p->_M_pending;
+			__p->_M_del(__p);
+			if (__pending)
+			{
+				lock_guard __lk(_M_guard);
+				--*__pending;
+				_M_done.notify_all();
+			}
+		}
+	}
+};
+
+inline _Domain& _S_domain() noexcept
+{
+	static auto* const __d = new _Domain;
+	return *__d;
+}
+} // namespace __cxc_hp
+
+#if __cpp_lib_hazard_pointer >= 202611L
+class hazard_pointer_cohort
+{
+	size_t _M_pending = 0;
+	template<class, class>
+	friend class hazard_pointer_obj_base;
+
+public:
+	constexpr hazard_pointer_cohort() noexcept = default;
+	hazard_pointer_cohort(const hazard_pointer_cohort&) = delete;
+	hazard_pointer_cohort(hazard_pointer_cohort&&) = delete;
+	hazard_pointer_cohort& operator=(const hazard_pointer_cohort&) = delete;
+	hazard_pointer_cohort& operator=(hazard_pointer_cohort&&) = delete;
+
+	~hazard_pointer_cohort()
+	{
+		auto& __d = __cxc_hp::_S_domain();
+		__d._M_reclaim(&_M_pending);
+		unique_lock __lk(__d._M_guard);
+		__d._M_done.wait(__lk, [this] { return _M_pending == 0; });
+	}
+};
+
+#endif
+template<class _T, class _D = default_delete<_T>>
+class hazard_pointer_obj_base : private __cxc_hp::_Retired
+{
+	[[no_unique_address]] _D _M_deleter;
+	void _M_retire(_D&& __d, size_t* __pending) noexcept
+	{
+		_M_deleter = std::move(__d);
+		_M_object = static_cast<_T*>(this);
+		_M_pending = __pending;
+		_M_del = [](__cxc_hp::_Retired* __node) noexcept {
+			auto* __self = static_cast<hazard_pointer_obj_base*>(__node);
+			__self->_M_deleter(static_cast<_T*>(__self));
+		};
+		__cxc_hp::_S_domain()._M_enqueue(this);
+	}
+
+protected:
+	hazard_pointer_obj_base() = default;
+	hazard_pointer_obj_base(const hazard_pointer_obj_base&) = default;
+	hazard_pointer_obj_base(hazard_pointer_obj_base&&) = default;
+	hazard_pointer_obj_base& operator=(const hazard_pointer_obj_base&) = default;
+	hazard_pointer_obj_base& operator=(hazard_pointer_obj_base&&) = default;
+	~hazard_pointer_obj_base() = default;
+
+public:
+	void retire(_D __d = _D()) noexcept { _M_retire(std::move(__d), nullptr); }
+#if __cpp_lib_hazard_pointer >= 202611L
+	void retire_to_cohort(hazard_pointer_cohort& __c, _D __d = _D()) noexcept
+	{
+		_M_retire(std::move(__d), &__c._M_pending);
+	}
+#endif
+};
+
+class hazard_pointer
+{
+	__cxc_hp::_Slot* _M_slot = nullptr;
+	explicit hazard_pointer(__cxc_hp::_Slot* __slot) noexcept : _M_slot(__slot)
+	{
+		__cxc_hp::_S_domain()._M_add(__slot);
+	}
+	friend hazard_pointer make_hazard_pointer();
+
+public:
+	hazard_pointer() noexcept = default;
+	hazard_pointer(hazard_pointer&& __h) noexcept : _M_slot(std::exchange(__h._M_slot, nullptr)) {}
+	hazard_pointer& operator=(hazard_pointer&& __h) noexcept
+	{
+		if (this != &__h)
+			hazard_pointer(std::move(__h)).swap(*this);
+		return *this;
+	}
+	~hazard_pointer()
+	{
+		if (_M_slot)
+		{
+			__cxc_hp::_S_domain()._M_remove(_M_slot);
+			delete _M_slot;
+		}
+	}
+
+	[[nodiscard]] bool empty() const noexcept { return !_M_slot; }
+	template<class _T>
+	[[nodiscard]] _T* protect(const atomic<_T*>& __src) noexcept
+	{
+		_T* __p = __src.load(memory_order_relaxed);
+		while (!try_protect(__p, __src))
+		{
+		}
+		return __p;
+	}
+	template<class _T>
+	bool try_protect(_T*& __p, const atomic<_T*>& __src) noexcept
+	{
+		_T* __old = __p;
+		reset_protection(__old);
+		__p = __src.load(memory_order_seq_cst);
+		if (__p == __old)
+			return true;
+		reset_protection();
+		return false;
+	}
+	template<class _T>
+	void reset_protection(const _T* __p) noexcept
+	{
+		__glibcxx_assert(!empty());
+		_M_slot->_M_value.store(__p, memory_order_seq_cst);
+	}
+	void reset_protection(nullptr_t = nullptr) noexcept
+	{
+		__glibcxx_assert(!empty());
+		_M_slot->_M_value.store(nullptr, memory_order_seq_cst);
+	}
+	void swap(hazard_pointer& __other) noexcept { std::swap(_M_slot, __other._M_slot); }
+};
+
+inline hazard_pointer make_hazard_pointer()
+{
+	return hazard_pointer(new __cxc_hp::_Slot);
+}
+inline void swap(hazard_pointer& __a, hazard_pointer& __b) noexcept
+{
+	__a.swap(__b);
+}
+#if __cpp_lib_hazard_pointer >= 202611L
+inline void make_hazard_pointer_batch(span<hazard_pointer> __batch)
+{
+	size_t __count = 0;
+	for (const auto& __h : __batch)
+		__count += __h.empty();
+	if (!__count)
+		return;
+	unique_ptr<hazard_pointer[]> __pending(new hazard_pointer[__count]);
+	for (size_t __i = 0; __i != __count; ++__i)
+		__pending[__i] = make_hazard_pointer();
+	for (auto& __h : __batch)
+		if (__h.empty())
+			__h.swap(__pending[--__count]);
+}
+inline void clear_hazard_pointer_batch(span<hazard_pointer> __batch) noexcept
+{
+	for (auto& __h : __batch)
+		__h = hazard_pointer{};
+}
+inline void hazard_pointer_try_reclamation() noexcept
+{
+	__cxc_hp::_S_domain()._M_reclaim();
+}
+#endif
+_GLIBCXX_END_NAMESPACE_VERSION
+} // namespace std
+#endif
+#endif

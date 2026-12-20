@@ -326,7 +326,7 @@ bool ConstantEvaluator::literal(const syntax::LiteralExpr& expr, Constant& value
 		return true;
 	}
 	const NumberLiteral number = ClassifyNumber(
-		spelling.text, spelling.length, NumberDialect::Gnu, analyzer_.types_.target());
+		spelling.text, spelling.length, analyzer_.number_dialect_, analyzer_.types_.target());
 	if (number.kind == NumberLiteralKind::Floating)
 		return fail(expr.location, "floating-point constant evaluation is not supported here");
 	if (number.kind != NumberLiteralKind::Integer)

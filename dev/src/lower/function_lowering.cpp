@@ -85,6 +85,7 @@ void FunctionLowering::begin_unit()
 	local_index_.clear();
 	locals_.clear();
 	labels_.clear();
+	label_definitions_.clear();
 	auto_init_flow_.reset();
 	auto_init_current_ = 0;
 }

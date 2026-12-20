@@ -1,0 +1,33 @@
+---
+title: "Compile your first file"
+description: "Use the CXC driver to plan a hosted build, compile a program and run it."
+---
+
+CXC is the C++ compiler used by [CX](https://trotsky1997.github.io/CX/). It is a [fork of cppgm](https://github.com/vishvananda/cppgm) with a native frontend and a hosted backend built from a patched GNU toolchain. [Build a hosted SDK](/setup) and put its `bin` directory on your path.
+
+## Start with C++23
+
+Save `answer.cpp` in a new directory.
+
+```cpp
+#include <print>
+
+int main() {
+    std::println("{}", 6 * 7);
+}
+```
+
+```bash
+cxc --version --json
+cxc --print-plan --json -std=c++23 answer.cpp -o answer
+cxc -std=c++23 answer.cpp -o answer
+./answer
+```
+
+The planning command prints the selected backend and compiler arguments without creating the executable. The actual compilation should produce a program that prints `42`. On Windows use `-o answer.exe` and run `.\answer.exe`.
+
+## Pick your next step
+
+- [Inspect native LowIR](/driver) for a small program without standard library dependencies.
+- [Try an experimental language feature](/experiments) in a separate build.
+- [Rebuild CXC](/bootstrap) and compare two generations of output.

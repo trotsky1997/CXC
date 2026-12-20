@@ -446,7 +446,7 @@ private:
 	bool declaration(const syntax::Decl& decl);
 	bool local_variable(const VariableEntity* variable, const syntax::Initializer* initializer, uint32_t location);
 	bool condition(const syntax::Condition& condition, bool& out, uint32_t location);
-	bool loop_body(const syntax::Stmt& body, Flow& flow, bool& leave);
+	bool loop_body(const syntax::Stmt& owner, const syntax::Stmt& body, Flow& flow, bool& leave);
 	bool range_for(const syntax::RangeForStmt& stmt, Flow& flow);
 	bool switch_statement(const syntax::ConditionalLoopStmt& stmt, Flow& flow);
 	bool returned(const syntax::ValueStmt& stmt);
@@ -482,6 +482,7 @@ private:
 	ConstValue* constructing_value_;
 	// Switch statements seeking their label: the label to resume at.
 	const syntax::Stmt* seeking_;
+	const syntax::Stmt* jump_target_ = nullptr;
 	// The outermost default argument (or constructor's member
 	// initializer) being evaluated: the location the source location
 	// builtins report (kNoSourceSite: their own).

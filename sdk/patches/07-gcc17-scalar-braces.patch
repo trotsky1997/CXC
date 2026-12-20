@@ -1,0 +1,15 @@
+--- a/gcc/cp/typeck2.cc
++++ b/gcc/cp/typeck2.cc
+@@ -1102,7 +1102,11 @@
+ 	{
+ 	  /* As in massage_init_elt, do not fold a CONSTRUCTOR in a template
+ 	     it has already been folded c++/126811.  */
+-	  if (!(processing_template_decl && TREE_CODE (value) == CONSTRUCTOR))
++	  /* A scalar list-initializer can still be a syntactic CONSTRUCTOR
++	     in a template.  Normalize that form before constant evaluation.
++	     Retain the non-scalar guard for already-folded NSDMI.  */
++	  if (!(processing_template_decl && TREE_CODE (value) == CONSTRUCTOR
++		&& !SCALAR_TYPE_P (type)))
+ 	    value = fold_non_dependent_expr (value, tf_warning_or_error,
+ 					     /*manifestly_const_eval=*/true,
+ 					     decl);

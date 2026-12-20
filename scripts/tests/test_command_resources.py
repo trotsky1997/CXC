@@ -48,7 +48,7 @@ int test_runner_real_main(int argc, char** argv) {
     }
     if (!strcmp(argv[1], "busy")) {
         volatile unsigned count = 0;
-        for (;;) ++count;
+        for (;;) count = count + 1U;
     }
     if (!strcmp(argv[1], "memory")) {
         for (;;) {

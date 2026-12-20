@@ -1,0 +1,1 @@
+struct A{ virtual constexpr int f(int n) pre(n>0) post(r: r==8) {return n;} };struct B:A{constexpr int f(int n) override{return n+1;}};constexpr int test(const int n){B b;A& a=b;return a.f(n);} static_assert(test(7)==8);int main(){return 0;}

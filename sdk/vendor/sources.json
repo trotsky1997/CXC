@@ -1,0 +1,23 @@
+[
+  {
+    "project": "plf_hive",
+    "url": "https://github.com/mattreecebentley/plf_hive",
+    "commit": "1378d52731c57b22c842cab03beef080c23d6278",
+    "license": "LICENSE.md",
+    "treeSha256": "ea896fcbe6973fa6c61d1446632eef512dd2d4361eb11dd3bfa4fcedba99875e"
+  },
+  {
+    "project": "stdexec",
+    "url": "https://github.com/NVIDIA/stdexec",
+    "commit": "fb7165ac78ef873ad5e18b5293cc95da7b80a381",
+    "license": "LICENSE.txt",
+    "treeSha256": "dd5de214c33d6727564e827a9550179b2dcf95e2ff274363ad5894bbdcc40183"
+  },
+  {
+    "project": "stdBLAS",
+    "url": "https://github.com/kokkos/stdBLAS",
+    "commit": "146f4743a953e51d7319156f50d932bca7a6507f",
+    "license": "LICENSE",
+    "treeSha256": "58869ab30bc14203c2fd25fb83fa23b490f9191aa80218894137b61749b83234"
+  }
+]

@@ -1,0 +1,24 @@
+---
+title: "Navigate the source"
+description: "Choose the right frontend, add a regression and keep builds reproducible."
+---
+
+## Pick the owner of the change
+
+- [Native compiler](https://github.com/trotsky1997/CXC/tree/main/dev/src) contains lexical analysis, syntax, semantic analysis, lowering, LowIR, optimizations and code generation. Follow [the repository guide](https://github.com/trotsky1997/CXC/blob/main/AGENTS.md) for fixture placement.
+- [Driver](https://github.com/trotsky1997/CXC/blob/main/dev/cxc.cpp) selects a path, validates the options and reports the plan.
+- [Hosted patches](https://github.com/trotsky1997/CXC/tree/main/sdk/patches) and [frontend sources](https://github.com/trotsky1997/CXC/tree/main/sdk/gcc) are applied to the verified GNU source tree. Keep the input tarball unchanged.
+
+## Exercise the change
+
+A new feature needs an accepting example and a diagnostic example. Add a runtime test when behavior depends on lowering. Test module ownership or linkage across translation units using separate files.
+
+```bash
+python3 sdk/tests/run.py --cxc "$CXC_HOME/bin/cxc" \
+  --jobs 4 --opt=-O2 --match 'private-|concept-module' --json checks.json
+make test-report
+make test-debuginfo
+make test-harness
+```
+
+The first invocation selects a subset. Remove `--match` for the complete SDK suite. To compare compiler generations, use the [bootstrap instructions](/bootstrap). Preserve licenses and corresponding source material as described in [component sources](https://github.com/trotsky1997/CXC/blob/main/sdk/SOURCES.md).

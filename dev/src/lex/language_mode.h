@@ -33,7 +33,10 @@ inline LanguageMode ReadLanguageMode(const std::string& standard)
 	} modes[] = { { { "c++11", "gnu++11", "c++0x", "gnu++0x" }, 11, NumberDialect::Cxx11 },
 		{ { "c++14", "gnu++14", "c++1y", "gnu++1y" }, 14, NumberDialect::Cxx14 },
 		{ { "c++17", "gnu++17", "c++1z", "gnu++1z" }, 17, NumberDialect::Cxx17 },
-		{ { "c++20", "gnu++20", "c++2a", "gnu++2a" }, 20, NumberDialect::Cxx17 } };
+		{ { "c++20", "gnu++20", "c++2a", "gnu++2a" }, 20, NumberDialect::Cxx17 },
+		{ { "c++23", "gnu++23", "c++2b", "gnu++2b" }, 23, NumberDialect::Cxx23 },
+		{ { "c++26", "gnu++26", "c++2c", "gnu++2c" }, 26, NumberDialect::Cxx23 },
+		{ { "c++29", "gnu++29", "c++2d", "gnu++2d" }, 29, NumberDialect::Cxx29 } };
 	for (const auto& mode : modes)
 		for (const char* name : mode.names)
 			if (standard == name)

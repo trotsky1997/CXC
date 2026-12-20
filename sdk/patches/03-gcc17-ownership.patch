@@ -1,0 +1,2462 @@
+--- a/libstdc++-v3/include/bits/out_ptr.h
++++ b/libstdc++-v3/include/bits/out_ptr.h
+@@ -63,7 +63,7 @@
+ #endif
+ 
+     public:
+-      explicit
++      _GLIBCXX26_CONSTEXPR explicit
+       out_ptr_t(_Smart& __smart, _Args... __args)
+       : _M_impl{__smart, std::forward<_Args>(__args)...}
+       {
+@@ -73,12 +73,12 @@
+ 
+       out_ptr_t(const out_ptr_t&) = delete;
+ 
+-      ~out_ptr_t() = default;
+-
+-      operator _Pointer*() const noexcept
++      _GLIBCXX26_CONSTEXPR ~out_ptr_t() = default;
++
++      _GLIBCXX26_CONSTEXPR operator _Pointer*() const noexcept
+       { return _M_impl._M_get(); }
+ 
+-      operator void**() const noexcept requires (!same_as<_Pointer, void*>)
++      _GLIBCXX26_CONSTEXPR operator void**() const noexcept requires (!same_as<_Pointer, void*>)
+       {
+ 	static_assert(is_pointer_v<_Pointer>);
+ 	_Pointer* __p = *this;
+@@ -93,12 +93,12 @@
+ 	  // This constructor must not modify __s because out_ptr_t and
+ 	  // inout_ptr_t want to do different things. After construction
+ 	  // they call _M_out_init() or _M_inout_init() respectively.
+-	  _Impl(_Smart& __s, _Args&&... __args)
++	  _GLIBCXX26_CONSTEXPR _Impl(_Smart& __s, _Args&&... __args)
+ 	  : _M_smart(__s), _M_args(std::forward<_Args>(__args)...)
+ 	  { }
+ 
+ 	  // Called by out_ptr_t to clear the smart pointer before using it.
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_out_init()
+ 	  {
+ 	    // _GLIBCXX_RESOLVE_LIB_DEFECTS
+@@ -111,17 +111,17 @@
+ 
+ 	  // Called by inout_ptr_t to copy the smart pointer's value
+ 	  // to the pointer that is returned from _M_get().
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_inout_init()
+ 	  { _M_ptr = _M_smart.release(); }
+ 
+ 	  // The pointer value returned by operator Pointer*().
+-	  _Pointer*
++	  _GLIBCXX26_CONSTEXPR _Pointer*
+ 	  _M_get() const
+ 	  { return __builtin_addressof(const_cast<_Pointer&>(_M_ptr)); }
+ 
+ 	  // Finalize the effects on the smart pointer.
+-	  ~_Impl() noexcept(false);
++	  _GLIBCXX26_CONSTEXPR ~_Impl() noexcept(false);
+ 
+ 	  _Smart& _M_smart;
+ 	  [[no_unique_address]] _Pointer _M_ptr{};
+@@ -132,15 +132,15 @@
+       template<typename _Tp>
+ 	struct _Impl<_Tp*, _Tp*>
+ 	{
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_out_init()
+ 	  { _M_p = nullptr; }
+ 
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_inout_init()
+ 	  { }
+ 
+-	  _Tp**
++	  _GLIBCXX26_CONSTEXPR _Tp**
+ 	  _M_get() const
+ 	  { return __builtin_addressof(const_cast<_Tp*&>(_M_p)); }
+ 
+@@ -151,24 +151,24 @@
+       template<typename _Tp, typename _Ptr> requires (!is_same_v<_Ptr, _Tp*>)
+ 	struct _Impl<_Tp*, _Ptr>
+ 	{
+-	  explicit
++	  _GLIBCXX26_CONSTEXPR explicit
+ 	  _Impl(_Tp*& __p)
+ 	  : _M_p(__p)
+ 	  { }
+ 
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_out_init()
+ 	  { _M_p = nullptr; }
+ 
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_inout_init()
+ 	  { _M_ptr = _M_p; }
+ 
+-	  _Pointer*
++	  _GLIBCXX26_CONSTEXPR _Pointer*
+ 	  _M_get() const
+ 	  { return __builtin_addressof(const_cast<_Pointer&>(_M_ptr)); }
+ 
+-	  ~_Impl() { _M_p = static_cast<_Tp*>(_M_ptr); }
++	  _GLIBCXX26_CONSTEXPR ~_Impl() { _M_p = static_cast<_Tp*>(_M_ptr); }
+ 
+ 	  _Tp*& _M_p;
+ 	  _Pointer _M_ptr{};
+@@ -184,11 +184,11 @@
+ 	struct _Impl<unique_ptr<_Tp, _Del>,
+ 		     typename unique_ptr<_Tp, _Del>::pointer>
+ 	{
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_out_init()
+ 	  { _M_smart.reset(); }
+ 
+-	  _Pointer*
++	  _GLIBCXX26_CONSTEXPR _Pointer*
+ 	  _M_get() const noexcept
+ 	  { return __builtin_addressof(_M_smart._M_t._M_ptr()); }
+ 
+@@ -202,15 +202,15 @@
+ 	struct _Impl<unique_ptr<_Tp, _Del>,
+ 		     typename unique_ptr<_Tp, _Del>::pointer, _Del2>
+ 	{
+-	  void
++	  _GLIBCXX26_CONSTEXPR void
+ 	  _M_out_init()
+ 	  { _M_smart.reset(); }
+ 
+-	  _Pointer*
++	  _GLIBCXX26_CONSTEXPR _Pointer*
+ 	  _M_get() const noexcept
+ 	  { return __builtin_addressof(_M_smart._M_t._M_ptr()); }
+ 
+-	  ~_Impl()
++	  _GLIBCXX26_CONSTEXPR ~_Impl()
+ 	  {
+ 	    if (_M_smart.get())
+ 	      _M_smart._M_t._M_deleter() = std::forward<_Del2>(_M_del);
+@@ -232,7 +232,7 @@
+ 	struct _Impl<shared_ptr<_Tp>,
+ 		     typename shared_ptr<_Tp>::element_type*, _Del, _Alloc>
+ 	{
+-	  _Impl(_Smart& __s, _Del __d, _Alloc __a = _Alloc())
++	  _GLIBCXX26_CONSTEXPR _Impl(_Smart& __s, _Del __d, _Alloc __a = _Alloc())
+ 	  : _M_smart(__s)
+ 	  {
+ 	    // We know shared_ptr cannot be used with inout_ptr_t
+@@ -248,11 +248,11 @@
+ 	    _M_smart._M_refcount._M_pi = __mem;
+ 	  }
+ 
+-	  _Pointer*
++	  _GLIBCXX26_CONSTEXPR _Pointer*
+ 	  _M_get() const noexcept
+ 	  { return __builtin_addressof(_M_smart._M_ptr); }
+ 
+-	  ~_Impl()
++	  _GLIBCXX26_CONSTEXPR ~_Impl()
+ 	  {
+ 	    auto& __pi = _M_smart._M_refcount._M_pi;
+ 
+@@ -305,7 +305,7 @@
+ #endif
+ 
+     public:
+-      explicit
++      _GLIBCXX26_CONSTEXPR explicit
+       inout_ptr_t(_Smart& __smart, _Args... __args)
+       : _M_impl{__smart, std::forward<_Args>(__args)...}
+       {
+@@ -315,12 +315,12 @@
+ 
+       inout_ptr_t(const inout_ptr_t&) = delete;
+ 
+-      ~inout_ptr_t() = default;
+-
+-      operator _Pointer*() const noexcept
++      _GLIBCXX26_CONSTEXPR ~inout_ptr_t() = default;
++
++      _GLIBCXX26_CONSTEXPR operator _Pointer*() const noexcept
+       { return _M_impl._M_get(); }
+ 
+-      operator void**() const noexcept requires (!same_as<_Pointer, void*>)
++      _GLIBCXX26_CONSTEXPR operator void**() const noexcept requires (!same_as<_Pointer, void*>)
+       {
+ 	static_assert(is_pointer_v<_Pointer>);
+ 	_Pointer* __p = *this;
+@@ -402,7 +402,7 @@
+    * @headerfile <memory>
+    */
+   template<typename _Pointer = void, typename _Smart, typename... _Args>
+-    inline auto
++    _GLIBCXX26_CONSTEXPR inline auto
+     out_ptr(_Smart& __s, _Args&&... __args)
+     {
+       using _TypeId = decltype(__detail::__choose_ptr<_Pointer, _Smart>());
+@@ -423,7 +423,7 @@
+    * @headerfile <memory>
+    */
+   template<typename _Pointer = void, typename _Smart, typename... _Args>
+-    inline auto
++    _GLIBCXX26_CONSTEXPR inline auto
+     inout_ptr(_Smart& __s, _Args&&... __args)
+     {
+       using _TypeId = decltype(__detail::__choose_ptr<_Pointer, _Smart>());
+@@ -437,7 +437,7 @@
+   /// @cond undocumented
+   template<typename _Smart, typename _Pointer, typename... _Args>
+   template<typename _Smart2, typename _Pointer2, typename... _Args2>
+-    inline
++    _GLIBCXX26_CONSTEXPR inline
+     out_ptr_t<_Smart, _Pointer, _Args...>::
+     _Impl<_Smart2, _Pointer2, _Args2...>::~_Impl()
+     {
+--- a/libstdc++-v3/include/bits/shared_ptr.h
++++ b/libstdc++-v3/include/bits/shared_ptr.h
+@@ -75,7 +75,7 @@
+     }
+ 
+   template<typename _Del, typename _Tp, _Lock_policy _Lp>
+-    inline _Del*
++    _GLIBCXX26_CONSTEXPR inline _Del*
+     get_deleter(const __shared_ptr<_Tp, _Lp>& __p) noexcept
+     {
+ #if __cpp_rtti
+@@ -90,7 +90,7 @@
+   /// If `__p` has a deleter of type `_Del`, return a pointer to it.
+   /// @relates shared_ptr
+   template<typename _Del, typename _Tp>
+-    inline _Del*
++    _GLIBCXX26_CONSTEXPR inline _Del*
+     get_deleter(const shared_ptr<_Tp>& __p) noexcept
+     {
+ #if __cpp_rtti
+@@ -195,7 +195,7 @@
+        */
+       constexpr shared_ptr() noexcept : __shared_ptr<_Tp>() { }
+ 
+-      shared_ptr(const shared_ptr&) noexcept = default; ///< Copy constructor
++      _GLIBCXX26_CONSTEXPR shared_ptr(const shared_ptr&) noexcept = default; ///< Copy constructor
+ 
+       /**
+        *  @brief  Construct a %shared_ptr that owns the pointer @a __p.
+@@ -204,7 +204,7 @@
+        *  @throw  std::bad_alloc, in which case @c delete @a __p is called.
+        */
+       template<typename _Yp, typename = _Constructible<_Yp*>>
+-	explicit
++	_GLIBCXX26_CONSTEXPR explicit
+ 	shared_ptr(_Yp* __p) : __shared_ptr<_Tp>(__p) { }
+ 
+       /**
+@@ -222,7 +222,7 @@
+        */
+       template<typename _Yp, typename _Deleter,
+ 	       typename = _Constructible<_Yp*, _Deleter>>
+-	shared_ptr(_Yp* __p, _Deleter __d)
++	_GLIBCXX26_CONSTEXPR shared_ptr(_Yp* __p, _Deleter __d)
+         : __shared_ptr<_Tp>(__p, std::move(__d)) { }
+ 
+       // _GLIBCXX_RESOLVE_LIB_DEFECTS
+@@ -242,7 +242,7 @@
+        *  The last owner will call __d(__p)
+        */
+       template<typename _Deleter>
+-	shared_ptr(nullptr_t __p, _Deleter __d,
++	_GLIBCXX26_CONSTEXPR shared_ptr(nullptr_t __p, _Deleter __d,
+ 		   _NullptrDeleter<_Deleter> = __shared_nullptr_ctor_tag(nullptr))
+         : __shared_ptr<_Tp>(__p, std::move(__d)) { }
+ 
+@@ -263,7 +263,7 @@
+        */
+       template<typename _Yp, typename _Deleter, typename _Alloc,
+ 	       typename = _Constructible<_Yp*, _Deleter, _Alloc>>
+-	shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
++	_GLIBCXX26_CONSTEXPR shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
+ 	: __shared_ptr<_Tp>(__p, std::move(__d), std::move(__a)) { }
+ 
+       /**
+@@ -282,7 +282,7 @@
+        *  The last owner will call __d(__p)
+        */
+       template<typename _Deleter, typename _Alloc>
+-	shared_ptr(nullptr_t __p, _Deleter __d, _Alloc __a,
++	_GLIBCXX26_CONSTEXPR shared_ptr(nullptr_t __p, _Deleter __d, _Alloc __a,
+ 		   _NullptrDeleter<_Deleter> = __shared_nullptr_ctor_tag(nullptr))
+ 	: __shared_ptr<_Tp>(__p, std::move(__d), std::move(__a)) { }
+ 
+@@ -307,7 +307,7 @@
+        * @endcode
+        */
+       template<typename _Yp>
+-	shared_ptr(const shared_ptr<_Yp>& __r, element_type* __p) noexcept
++	_GLIBCXX26_CONSTEXPR shared_ptr(const shared_ptr<_Yp>& __r, element_type* __p) noexcept
+ 	: __shared_ptr<_Tp>(__r, __p) { }
+ 
+ #if __cplusplus > 201703L
+@@ -335,7 +335,7 @@
+        * @endcode
+        */
+       template<typename _Yp>
+-	shared_ptr(shared_ptr<_Yp>&& __r, element_type* __p) noexcept
++	_GLIBCXX26_CONSTEXPR shared_ptr(shared_ptr<_Yp>&& __r, element_type* __p) noexcept
+ 	: __shared_ptr<_Tp>(std::move(__r), __p) { }
+ #endif
+       /**
+@@ -347,7 +347,7 @@
+        */
+       template<typename _Yp,
+ 	       typename = _Constructible<const shared_ptr<_Yp>&>>
+-	shared_ptr(const shared_ptr<_Yp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR shared_ptr(const shared_ptr<_Yp>& __r) noexcept
+         : __shared_ptr<_Tp>(__r) { }
+ 
+       /**
+@@ -355,7 +355,7 @@
+        *  @param  __r  A %shared_ptr rvalue.
+        *  @post   *this contains the old value of @a __r, @a __r is empty.
+        */
+-      shared_ptr(shared_ptr&& __r) noexcept
++      _GLIBCXX26_CONSTEXPR shared_ptr(shared_ptr&& __r) noexcept
+       : __shared_ptr<_Tp>(std::move(__r)) { }
+ 
+       /**
+@@ -364,7 +364,7 @@
+        *  @post   *this contains the old value of @a __r, @a __r is empty.
+        */
+       template<typename _Yp, typename = _Constructible<shared_ptr<_Yp>>>
+-	shared_ptr(shared_ptr<_Yp>&& __r) noexcept
++	_GLIBCXX26_CONSTEXPR shared_ptr(shared_ptr<_Yp>&& __r) noexcept
+ 	: __shared_ptr<_Tp>(std::move(__r)) { }
+ 
+       /**
+@@ -376,7 +376,7 @@
+        *          in which case the constructor has no effect.
+        */
+       template<typename _Yp, typename = _Constructible<const weak_ptr<_Yp>&>>
+-	explicit shared_ptr(const weak_ptr<_Yp>& __r)
++	_GLIBCXX26_CONSTEXPR explicit shared_ptr(const weak_ptr<_Yp>& __r)
+ 	: __shared_ptr<_Tp>(__r) { }
+ 
+ #if _GLIBCXX_USE_DEPRECATED
+@@ -391,7 +391,7 @@
+       // 2399. shared_ptr's constructor from unique_ptr should be constrained
+       template<typename _Yp, typename _Del,
+ 	       typename = _Constructible<unique_ptr<_Yp, _Del>>>
+-	shared_ptr(unique_ptr<_Yp, _Del>&& __r)
++	_GLIBCXX26_CONSTEXPR shared_ptr(unique_ptr<_Yp, _Del>&& __r)
+ 	: __shared_ptr<_Tp>(std::move(__r)) { }
+ 
+ #if __cplusplus <= 201402L && _GLIBCXX_USE_DEPRECATED
+@@ -410,10 +410,10 @@
+        */
+       constexpr shared_ptr(nullptr_t) noexcept : shared_ptr() { }
+ 
+-      shared_ptr& operator=(const shared_ptr&) noexcept = default;
++      _GLIBCXX26_CONSTEXPR shared_ptr& operator=(const shared_ptr&) noexcept = default;
+ 
+       template<typename _Yp>
+-	_Assignable<const shared_ptr<_Yp>&>
++	_GLIBCXX26_CONSTEXPR _Assignable<const shared_ptr<_Yp>&>
+ 	operator=(const shared_ptr<_Yp>& __r) noexcept
+ 	{
+ 	  this->__shared_ptr<_Tp>::operator=(__r);
+@@ -433,7 +433,7 @@
+ #pragma GCC diagnostic pop
+ #endif
+ 
+-      shared_ptr&
++      _GLIBCXX26_CONSTEXPR shared_ptr&
+       operator=(shared_ptr&& __r) noexcept
+       {
+ 	this->__shared_ptr<_Tp>::operator=(std::move(__r));
+@@ -441,7 +441,7 @@
+       }
+ 
+       template<class _Yp>
+-	_Assignable<shared_ptr<_Yp>>
++	_GLIBCXX26_CONSTEXPR _Assignable<shared_ptr<_Yp>>
+ 	operator=(shared_ptr<_Yp>&& __r) noexcept
+ 	{
+ 	  this->__shared_ptr<_Tp>::operator=(std::move(__r));
+@@ -449,7 +449,7 @@
+ 	}
+ 
+       template<typename _Yp, typename _Del>
+-	_Assignable<unique_ptr<_Yp, _Del>>
++	_GLIBCXX26_CONSTEXPR _Assignable<unique_ptr<_Yp, _Del>>
+ 	operator=(unique_ptr<_Yp, _Del>&& __r)
+ 	{
+ 	  this->__shared_ptr<_Tp>::operator=(std::move(__r));
+@@ -459,79 +459,79 @@
+     private:
+       // This constructor is non-standard, it is used by allocate_shared.
+       template<typename _Alloc, typename... _Args>
+-	shared_ptr(_Sp_alloc_shared_tag<_Alloc> __tag, _Args&&... __args)
++	_GLIBCXX26_CONSTEXPR shared_ptr(_Sp_alloc_shared_tag<_Alloc> __tag, _Args&&... __args)
+ 	: __shared_ptr<_Tp>(__tag, std::forward<_Args>(__args)...)
+ 	{ }
+ 
+       template<typename _Yp, typename _Alloc, typename... _Args>
+-	friend shared_ptr<_NonArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_NonArray<_Yp>>
+ 	allocate_shared(const _Alloc&, _Args&&...);
+ 
+       template<typename _Yp, typename... _Args>
+-	friend shared_ptr<_NonArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_NonArray<_Yp>>
+ 	make_shared(_Args&&...);
+ 
+ #if __glibcxx_shared_ptr_arrays >= 201707L
+       // This constructor is non-standard, it is used by allocate_shared<T[]>.
+-      template<typename _Alloc, typename _Init = const remove_extent_t<_Tp>*>
+-	shared_ptr(const _Sp_counted_array_base<_Alloc>& __a,
++      template<typename _Alloc, typename _Init = nullptr_t>
++	_GLIBCXX26_CONSTEXPR shared_ptr(const _Sp_counted_array_base<_Alloc>& __a,
+ 		   _Init __init = nullptr)
+ 	: __shared_ptr<_Tp>(__a, __init)
+ 	{ }
+ 
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	allocate_shared(const _Alloc&, size_t);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	make_shared(size_t);
+ 
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	allocate_shared(const _Alloc&, size_t, const remove_extent_t<_Yp>&);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	make_shared(size_t, const remove_extent_t<_Yp>&);
+ 
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_BoundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_BoundedArray<_Yp>>
+ 	allocate_shared(const _Alloc&);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_BoundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_BoundedArray<_Yp>>
+ 	make_shared();
+ 
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_BoundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_BoundedArray<_Yp>>
+ 	allocate_shared(const _Alloc&, const remove_extent_t<_Yp>&);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_BoundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_BoundedArray<_Yp>>
+ 	make_shared(const remove_extent_t<_Yp>&);
+ 
+ #if __glibcxx_smart_ptr_for_overwrite
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_NotUnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_NotUnboundedArray<_Yp>>
+ 	allocate_shared_for_overwrite(const _Alloc&);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_NotUnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_NotUnboundedArray<_Yp>>
+ 	make_shared_for_overwrite();
+ 
+       template<typename _Yp, typename _Alloc>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	allocate_shared_for_overwrite(const _Alloc&, size_t);
+ 
+       template<typename _Yp>
+-	friend shared_ptr<_UnboundedArray<_Yp>>
++	_GLIBCXX26_CONSTEXPR friend shared_ptr<_UnboundedArray<_Yp>>
+ 	make_shared_for_overwrite(size_t);
+ #endif
+ #endif
+ 
+       // This constructor is non-standard, it is used by weak_ptr::lock().
+-      shared_ptr(const weak_ptr<_Tp>& __r, std::nothrow_t) noexcept
++      _GLIBCXX26_CONSTEXPR shared_ptr(const weak_ptr<_Tp>& __r, std::nothrow_t) noexcept
+       : __shared_ptr<_Tp>(__r, std::nothrow) { }
+ 
+       friend class weak_ptr<_Tp>;
+@@ -550,25 +550,25 @@
+ 
+   /// Equality operator for shared_ptr objects, compares the stored pointers
+   template<typename _Tp, typename _Up>
+-    _GLIBCXX_NODISCARD inline bool
++    _GLIBCXX_NODISCARD _GLIBCXX26_CONSTEXPR inline bool
+     operator==(const shared_ptr<_Tp>& __a, const shared_ptr<_Up>& __b) noexcept
+     { return __a.get() == __b.get(); }
+ 
+   /// shared_ptr comparison with nullptr
+   template<typename _Tp>
+-    _GLIBCXX_NODISCARD inline bool
++    _GLIBCXX_NODISCARD _GLIBCXX26_CONSTEXPR inline bool
+     operator==(const shared_ptr<_Tp>& __a, nullptr_t) noexcept
+     { return !__a; }
+ 
+ #ifdef __cpp_lib_three_way_comparison
+   template<typename _Tp, typename _Up>
+-    inline strong_ordering
++    _GLIBCXX26_CONSTEXPR inline strong_ordering
+     operator<=>(const shared_ptr<_Tp>& __a,
+ 		const shared_ptr<_Up>& __b) noexcept
+     { return compare_three_way()(__a.get(), __b.get()); }
+ 
+   template<typename _Tp>
+-    inline strong_ordering
++    _GLIBCXX26_CONSTEXPR inline strong_ordering
+     operator<=>(const shared_ptr<_Tp>& __a, nullptr_t) noexcept
+     {
+       using pointer = typename shared_ptr<_Tp>::element_type*;
+@@ -687,7 +687,7 @@
+ 
+   /// Swap overload for shared_ptr
+   template<typename _Tp>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     swap(shared_ptr<_Tp>& __a, shared_ptr<_Tp>& __b) noexcept
+     { __a.swap(__b); }
+ 
+@@ -695,7 +695,7 @@
+ 
+   /// Convert type of `shared_ptr`, via `static_cast`
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     static_pointer_cast(const shared_ptr<_Up>& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -704,7 +704,7 @@
+ 
+   /// Convert type of `shared_ptr`, via `const_cast`
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     const_pointer_cast(const shared_ptr<_Up>& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -713,7 +713,7 @@
+ 
+   /// Convert type of `shared_ptr`, via `dynamic_cast`
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     dynamic_pointer_cast(const shared_ptr<_Up>& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -740,7 +740,7 @@
+   /// Convert type of `shared_ptr` rvalue, via `static_cast`
+   /// @since C++20
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     static_pointer_cast(shared_ptr<_Up>&& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -751,7 +751,7 @@
+   /// Convert type of `shared_ptr` rvalue, via `const_cast`
+   /// @since C++20
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     const_pointer_cast(shared_ptr<_Up>&& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -762,7 +762,7 @@
+   /// Convert type of `shared_ptr` rvalue, via `dynamic_cast`
+   /// @since C++20
+   template<typename _Tp, typename _Up>
+-    inline shared_ptr<_Tp>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_Tp>
+     dynamic_pointer_cast(shared_ptr<_Up>&& __r) noexcept
+     {
+       using _Sp = shared_ptr<_Tp>;
+@@ -824,26 +824,26 @@
+ 
+       template<typename _Yp,
+ 	       typename = _Constructible<const shared_ptr<_Yp>&>>
+-	weak_ptr(const shared_ptr<_Yp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR weak_ptr(const shared_ptr<_Yp>& __r) noexcept
+ 	: __weak_ptr<_Tp>(__r) { }
+ 
+-      weak_ptr(const weak_ptr&) noexcept = default;
++      _GLIBCXX26_CONSTEXPR weak_ptr(const weak_ptr&) noexcept = default;
+ 
+       template<typename _Yp, typename = _Constructible<const weak_ptr<_Yp>&>>
+-	weak_ptr(const weak_ptr<_Yp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR weak_ptr(const weak_ptr<_Yp>& __r) noexcept
+ 	: __weak_ptr<_Tp>(__r) { }
+ 
+-      weak_ptr(weak_ptr&&) noexcept = default;
++      _GLIBCXX26_CONSTEXPR weak_ptr(weak_ptr&&) noexcept = default;
+ 
+       template<typename _Yp, typename = _Constructible<weak_ptr<_Yp>>>
+-	weak_ptr(weak_ptr<_Yp>&& __r) noexcept
++	_GLIBCXX26_CONSTEXPR weak_ptr(weak_ptr<_Yp>&& __r) noexcept
+ 	: __weak_ptr<_Tp>(std::move(__r)) { }
+ 
+-      weak_ptr&
++      _GLIBCXX26_CONSTEXPR weak_ptr&
+       operator=(const weak_ptr& __r) noexcept = default;
+ 
+       template<typename _Yp>
+-	_Assignable<const weak_ptr<_Yp>&>
++	_GLIBCXX26_CONSTEXPR _Assignable<const weak_ptr<_Yp>&>
+ 	operator=(const weak_ptr<_Yp>& __r) noexcept
+ 	{
+ 	  this->__weak_ptr<_Tp>::operator=(__r);
+@@ -851,25 +851,25 @@
+ 	}
+ 
+       template<typename _Yp>
+-	_Assignable<const shared_ptr<_Yp>&>
++	_GLIBCXX26_CONSTEXPR _Assignable<const shared_ptr<_Yp>&>
+ 	operator=(const shared_ptr<_Yp>& __r) noexcept
+ 	{
+ 	  this->__weak_ptr<_Tp>::operator=(__r);
+ 	  return *this;
+ 	}
+ 
+-      weak_ptr&
++      _GLIBCXX26_CONSTEXPR weak_ptr&
+       operator=(weak_ptr&& __r) noexcept = default;
+ 
+       template<typename _Yp>
+-	_Assignable<weak_ptr<_Yp>>
++	_GLIBCXX26_CONSTEXPR _Assignable<weak_ptr<_Yp>>
+ 	operator=(weak_ptr<_Yp>&& __r) noexcept
+ 	{
+ 	  this->__weak_ptr<_Tp>::operator=(std::move(__r));
+ 	  return *this;
+ 	}
+ 
+-      shared_ptr<_Tp>
++      _GLIBCXX26_CONSTEXPR shared_ptr<_Tp>
+       lock() const noexcept
+       { return shared_ptr<_Tp>(*this, std::nothrow); }
+     };
+@@ -883,7 +883,7 @@
+   /// Swap overload for weak_ptr
+   /// @relates weak_ptr
+   template<typename _Tp>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     swap(weak_ptr<_Tp>& __a, weak_ptr<_Tp>& __b) noexcept
+     { __a.swap(__b); }
+ 
+@@ -978,20 +978,20 @@
+     protected:
+       constexpr enable_shared_from_this() noexcept { }
+ 
+-      enable_shared_from_this(const enable_shared_from_this&) noexcept { }
+-
+-      enable_shared_from_this&
++      _GLIBCXX26_CONSTEXPR enable_shared_from_this(const enable_shared_from_this&) noexcept { }
++
++      _GLIBCXX26_CONSTEXPR enable_shared_from_this&
+       operator=(const enable_shared_from_this&) noexcept
+       { return *this; }
+ 
+-      ~enable_shared_from_this() { }
++      _GLIBCXX26_CONSTEXPR ~enable_shared_from_this() { }
+ 
+     public:
+-      shared_ptr<_Tp>
++      _GLIBCXX26_CONSTEXPR shared_ptr<_Tp>
+       shared_from_this()
+       { return shared_ptr<_Tp>(this->_M_weak_this); }
+ 
+-      shared_ptr<const _Tp>
++      _GLIBCXX26_CONSTEXPR shared_ptr<const _Tp>
+       shared_from_this() const
+       { return shared_ptr<const _Tp>(this->_M_weak_this); }
+ 
+@@ -1000,11 +1000,11 @@
+        * Get a `weak_ptr` referring to the object that has `*this` as its base.
+        * @since C++17
+        */
+-      weak_ptr<_Tp>
++      _GLIBCXX26_CONSTEXPR weak_ptr<_Tp>
+       weak_from_this() noexcept
+       { return this->_M_weak_this; }
+ 
+-      weak_ptr<const _Tp>
++      _GLIBCXX26_CONSTEXPR weak_ptr<const _Tp>
+       weak_from_this() const noexcept
+       { return this->_M_weak_this; }
+       /// @}
+@@ -1012,12 +1012,12 @@
+ 
+     private:
+       template<typename _Tp1>
+-	void
++	_GLIBCXX26_CONSTEXPR void
+ 	_M_weak_assign(_Tp1* __p, const __shared_count<>& __n) const noexcept
+ 	{ _M_weak_this._M_assign(__p, __n); }
+ 
+       // Found by ADL when this is an associated class.
+-      friend const enable_shared_from_this*
++      _GLIBCXX26_CONSTEXPR friend const enable_shared_from_this*
+       __enable_shared_from_this_base(const __shared_count<>&,
+ 				     const enable_shared_from_this* __p)
+       { return __p; }
+@@ -1042,7 +1042,7 @@
+    *  and the new object.
+    */
+   template<typename _Tp, typename _Alloc, typename... _Args>
+-    inline shared_ptr<_NonArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_NonArray<_Tp>>
+     allocate_shared(const _Alloc& __a, _Args&&... __args)
+     {
+       return shared_ptr<_Tp>(_Sp_alloc_shared_tag<_Alloc>{__a},
+@@ -1057,7 +1057,7 @@
+    *          constructor of @a _Tp.
+    */
+   template<typename _Tp, typename... _Args>
+-    inline shared_ptr<_NonArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_NonArray<_Tp>>
+     make_shared(_Args&&... __args)
+     {
+       using _Alloc = allocator<void>;
+@@ -1069,7 +1069,7 @@
+ #if __glibcxx_shared_ptr_arrays >= 201707L
+   /// @cond undocumented
+   template<typename _Tp, typename _Alloc = allocator<void>>
+-    auto
++    _GLIBCXX26_CONSTEXPR auto
+     __make_shared_arr_tag(size_t __n, const _Alloc& __a = _Alloc()) noexcept
+     {
+       using _Up = remove_all_extents_t<_Tp>;
+@@ -1082,21 +1082,21 @@
+   /// @endcond
+ 
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     allocate_shared(const _Alloc& __a, size_t __n)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arr_tag<_Tp>(__n, __a));
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     make_shared(size_t __n)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arr_tag<_Tp>(__n));
+     }
+ 
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     allocate_shared(const _Alloc& __a, size_t __n,
+ 		    const remove_extent_t<_Tp>& __u)
+     {
+@@ -1105,7 +1105,7 @@
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     make_shared(size_t __n, const remove_extent_t<_Tp>& __u)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arr_tag<_Tp>(__n),
+@@ -1114,7 +1114,7 @@
+ 
+   /// @cond undocumented
+   template<typename _Tp, typename _Alloc = allocator<void>>
+-    auto
++    _GLIBCXX26_CONSTEXPR auto
+     __make_shared_arrN_tag(const _Alloc& __a = _Alloc()) noexcept
+     {
+       using _Up = remove_all_extents_t<_Tp>;
+@@ -1125,21 +1125,21 @@
+   /// @endcond
+ 
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_BoundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_BoundedArray<_Tp>>
+     allocate_shared(const _Alloc& __a)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arrN_tag<_Tp>(__a));
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_BoundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_BoundedArray<_Tp>>
+     make_shared()
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arrN_tag<_Tp>());
+     }
+ 
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_BoundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_BoundedArray<_Tp>>
+     allocate_shared(const _Alloc& __a, const remove_extent_t<_Tp>& __u)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arrN_tag<_Tp>(__a),
+@@ -1147,7 +1147,7 @@
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_BoundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_BoundedArray<_Tp>>
+     make_shared(const remove_extent_t<_Tp>& __u)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arrN_tag<_Tp>(),
+@@ -1156,7 +1156,7 @@
+ 
+ #if __glibcxx_smart_ptr_for_overwrite
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_NotUnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_NotUnboundedArray<_Tp>>
+     allocate_shared_for_overwrite(const _Alloc& __a)
+     {
+       if constexpr (is_array_v<_Tp>)
+@@ -1173,7 +1173,7 @@
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_NotUnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_NotUnboundedArray<_Tp>>
+     make_shared_for_overwrite()
+     {
+       if constexpr (is_array_v<_Tp>)
+@@ -1187,7 +1187,7 @@
+     }
+ 
+   template<typename _Tp, typename _Alloc>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     allocate_shared_for_overwrite(const _Alloc& __a, size_t __n)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arr_tag<_Tp>(__n, __a),
+@@ -1195,7 +1195,7 @@
+     }
+ 
+   template<typename _Tp>
+-    inline shared_ptr<_UnboundedArray<_Tp>>
++    _GLIBCXX26_CONSTEXPR inline shared_ptr<_UnboundedArray<_Tp>>
+     make_shared_for_overwrite(size_t __n)
+     {
+       return shared_ptr<_Tp>(std::__make_shared_arr_tag<_Tp>(__n),
+--- a/libstdc++-v3/include/bits/shared_ptr_base.h
++++ b/libstdc++-v3/include/bits/shared_ptr_base.h
+@@ -84,13 +84,20 @@
+   class bad_weak_ptr : public std::exception
+   {
+   public:
++#if __cplusplus > 202302L
++    [[__gnu__::__gnu_inline__]]
++    constexpr inline virtual char const* what() const noexcept
++    { return "bad_weak_ptr"; }
++    [[__gnu__::__gnu_inline__]]
++    constexpr inline virtual ~bad_weak_ptr() noexcept {}
++#else
+     virtual char const* what() const noexcept;
+-
+     virtual ~bad_weak_ptr() noexcept;
++#endif
+   };
+ 
+   // Substitute for bad_weak_ptr object in the case of -fno-exceptions.
+-  inline void
++  inline _GLIBCXX26_CONSTEXPR void
+   __throw_bad_weak_ptr()
+   { _GLIBCXX_THROW_OR_ABORT(bad_weak_ptr()); }
+ 
+@@ -125,33 +132,38 @@
+     : public _Mutex_base<_Lp>
+     {
+     public:
+-      _Sp_counted_base() noexcept
++      _GLIBCXX26_CONSTEXPR _Sp_counted_base() noexcept
+       : _M_use_count(1), _M_weak_count(1) { }
+ 
+-      virtual
++      _GLIBCXX26_CONSTEXPR virtual
+       ~_Sp_counted_base() noexcept
+       { }
+ 
+       // Called when _M_use_count drops to zero, to release the resources
+       // managed by *this.
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept = 0;
+ 
+       // Called when _M_weak_count drops to zero.
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       { delete this; }
+ 
+-      virtual void*
++      _GLIBCXX26_CONSTEXPR virtual void*
+       _M_get_deleter(const std::type_info&) noexcept = 0;
+ 
+       // Increment the use count (used when the count is greater than zero).
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_add_ref_copy()
+-      { _S_chk(__gnu_cxx::__exchange_and_add_dispatch(&_M_use_count, 1)); }
++      {
++#if __cplusplus > 202302L
++	if consteval
++	  { ++_M_use_count; return; }
++#endif
++ _S_chk(__gnu_cxx::__exchange_and_add_dispatch(&_M_use_count, 1)); }
+ 
+       // Increment the use count if it is non-zero, throw otherwise.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_add_ref_lock()
+       {
+ 	if (!_M_add_ref_lock_nothrow())
+@@ -159,11 +171,11 @@
+       }
+ 
+       // Increment the use count if it is non-zero.
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       _M_add_ref_lock_nothrow() noexcept;
+ 
+       // Decrement the use count.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_release() noexcept;
+ 
+       // Called by _M_release() when the use count reaches zero.
+@@ -198,9 +210,14 @@
+       { _M_release_last_use(); }
+ 
+       // Increment the weak count.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_weak_add_ref() noexcept
+       {
++#if __cplusplus > 202302L
++	if consteval
++	  { ++_M_weak_count; return; }
++#endif
++
+ 	// _M_weak_count can always use negative values because it cannot be
+ 	// observed by users (unlike _M_use_count). See _S_chk for details.
+ 	constexpr _Atomic_word __max = -1;
+@@ -209,9 +226,14 @@
+       }
+ 
+       // Decrement the weak count.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_weak_release() noexcept
+       {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (--_M_weak_count == 0) _M_destroy(); return; }
++#endif
++
+         // Be race-detector-friendly. For more info see bits/c++config.
+         _GLIBCXX_SYNCHRONIZATION_HAPPENS_BEFORE(&_M_weak_count);
+ 	if (__gnu_cxx::__exchange_and_add_dispatch(&_M_weak_count, -1) == 1)
+@@ -227,9 +249,14 @@
+ 	  }
+       }
+ 
+-      long
++      _GLIBCXX26_CONSTEXPR long
+       _M_get_use_count() const noexcept
+       {
++#if __cplusplus > 202302L
++	if consteval
++	  { return _M_use_count; }
++#endif
++
+ 	// No memory barrier is used here so there is no synchronization
+ 	// with other threads.
+ 	auto __count = __atomic_load_n(&_M_use_count, __ATOMIC_RELAXED);
+@@ -288,23 +315,33 @@
+   // member specializations because they use unsigned arithmetic and so avoid
+   // undefined overflow.
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_base<_S_single>::_M_add_ref_copy()
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { ++_M_use_count; return; }
++#endif
++
+       _S_chk(_M_use_count);
+       __gnu_cxx::__atomic_add_single(&_M_use_count, 1);
+     }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_base<_S_single>::_M_weak_release() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (--_M_weak_count == 0) _M_destroy(); return; }
++#endif
++
+       if (__gnu_cxx::__exchange_and_add_single(&_M_weak_count, -1) == 1)
+ 	_M_destroy();
+     }
+ 
+   template<>
+-    inline long
++    _GLIBCXX26_CONSTEXPR inline long
+     _Sp_counted_base<_S_single>::_M_get_use_count() const noexcept
+     {
+       return static_cast<_Unsigned_count_type>(_M_use_count);
+@@ -312,10 +349,15 @@
+ 
+ 
+   template<>
+-    inline bool
++    _GLIBCXX26_CONSTEXPR inline bool
+     _Sp_counted_base<_S_single>::
+     _M_add_ref_lock_nothrow() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (!_M_use_count) return false; ++_M_use_count; return true; }
++#endif
++
+       if (_M_use_count == 0)
+ 	return false;
+       _M_add_ref_copy();
+@@ -323,10 +365,15 @@
+     }
+ 
+   template<>
+-    inline bool
++    _GLIBCXX26_CONSTEXPR inline bool
+     _Sp_counted_base<_S_mutex>::
+     _M_add_ref_lock_nothrow() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (!_M_use_count) return false; ++_M_use_count; return true; }
++#endif
++
+       __gnu_cxx::__scoped_lock sentry(*this);
+       if (auto __c = __gnu_cxx::__exchange_and_add_dispatch(&_M_use_count, 1))
+ 	_S_chk(__c);
+@@ -344,10 +391,15 @@
+     }
+ 
+   template<>
+-    inline bool
++    _GLIBCXX26_CONSTEXPR inline bool
+     _Sp_counted_base<_S_atomic>::
+     _M_add_ref_lock_nothrow() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (!_M_use_count) return false; ++_M_use_count; return true; }
++#endif
++
+       // Perform lock-free add-if-not-zero operation.
+       _Atomic_word __count = _M_get_use_count();
+       do
+@@ -365,9 +417,14 @@
+     }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_base<_S_single>::_M_release() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (--_M_use_count == 0) { _M_dispose(); _M_weak_release(); } return; }
++#endif
++
+       if (__gnu_cxx::__exchange_and_add_single(&_M_use_count, -1) == 1)
+         {
+ 	  _M_dispose();
+@@ -376,9 +433,14 @@
+     }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_base<_S_mutex>::_M_release() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (--_M_use_count == 0) { _M_dispose(); _M_weak_release(); } return; }
++#endif
++
+       // Be race-detector-friendly.  For more info see bits/c++config.
+       _GLIBCXX_SYNCHRONIZATION_HAPPENS_BEFORE(&_M_use_count);
+       if (__gnu_cxx::__exchange_and_add_dispatch(&_M_use_count, -1) == 1)
+@@ -388,9 +450,14 @@
+     }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_base<_S_atomic>::_M_release() noexcept
+     {
++#if __cplusplus > 202302L
++	if consteval
++	  { if (--_M_use_count == 0) { _M_dispose(); _M_weak_release(); } return; }
++#endif
++
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wc++17-extensions" // if constexpr
+       _GLIBCXX_SYNCHRONIZATION_HAPPENS_BEFORE(&_M_use_count);
+@@ -478,19 +545,19 @@
+     class _Sp_counted_ptr final : public _Sp_counted_base<_Lp>
+     {
+     public:
+-      explicit
++      _GLIBCXX26_CONSTEXPR explicit
+       _Sp_counted_ptr(_Ptr __p) noexcept
+       : _M_ptr(__p) { }
+ 
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept
+       { delete _M_ptr; }
+ 
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       { delete this; }
+ 
+-      virtual void*
++      _GLIBCXX26_CONSTEXPR virtual void*
+       _M_get_deleter(const std::type_info&) noexcept
+       { return nullptr; }
+ 
+@@ -502,15 +569,15 @@
+     };
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_ptr<nullptr_t, _S_single>::_M_dispose() noexcept { }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_ptr<nullptr_t, _S_mutex>::_M_dispose() noexcept { }
+ 
+   template<>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     _Sp_counted_ptr<nullptr_t, _S_atomic>::_M_dispose() noexcept { }
+ 
+ #if ! __has_cpp_attribute(__no_unique_address__)
+@@ -551,25 +618,25 @@
+       using __allocator_type = __alloc_rebind<_Alloc, _Sp_counted_deleter>;
+ 
+       // __d(__p) must not throw.
+-      _Sp_counted_deleter(_Ptr __p, _Deleter __d) noexcept
++      _GLIBCXX26_CONSTEXPR _Sp_counted_deleter(_Ptr __p, _Deleter __d) noexcept
+       : _M_del{std::move(__d)}, _M_alloc{}, _M_ptr(__p) { }
+ 
+       // __d(__p) must not throw.
+-      _Sp_counted_deleter(_Ptr __p, _Deleter __d, const _Alloc& __a) noexcept
++      _GLIBCXX26_CONSTEXPR _Sp_counted_deleter(_Ptr __p, _Deleter __d, const _Alloc& __a) noexcept
+       : _M_del{std::move(__d)}, _M_alloc{__a}, _M_ptr(__p) { }
+ 
+ #pragma GCC diagnostic push // PR tree-optimization/122197
+ #pragma GCC diagnostic ignored "-Wfree-nonheap-object"
+ #pragma GCC diagnostic ignored "-Warray-bounds"
+   template<typename> class auto_ptr;
+-      ~_Sp_counted_deleter() noexcept { }
+-
+-      virtual void
++      _GLIBCXX26_CONSTEXPR ~_Sp_counted_deleter() noexcept { }
++
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept
+       { _M_del._M_obj(_M_ptr); }
+ #pragma GCC diagnostic pop
+ 
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       {
+ 	__allocator_type __a(_M_alloc._M_obj);
+@@ -577,7 +644,7 @@
+ 	this->~_Sp_counted_deleter();
+       }
+ 
+-      virtual void*
++      _GLIBCXX26_CONSTEXPR virtual void*
+       _M_get_deleter(const type_info& __ti [[__gnu__::__unused__]]) noexcept
+       {
+ #if __cpp_rtti
+@@ -631,7 +698,7 @@
+ 
+       // Alloc parameter is not a reference so doesn't alias anything in __args
+       template<typename... _Args>
+-	_Sp_counted_ptr_inplace(_Alloc __a, _Args&&... __args)
++	_GLIBCXX26_CONSTEXPR _Sp_counted_ptr_inplace(_Alloc __a, _Args&&... __args)
+ 	: _M_alloc{__a}
+ 	{
+ 	  // _GLIBCXX_RESOLVE_LIB_DEFECTS
+@@ -642,9 +709,9 @@
+ 
+ #pragma GCC diagnostic push // PR tree-optimization/122197
+ #pragma GCC diagnostic ignored "-Warray-bounds"
+-      ~_Sp_counted_ptr_inplace() noexcept { }
+-
+-      virtual void
++      _GLIBCXX26_CONSTEXPR ~_Sp_counted_ptr_inplace() noexcept { }
++
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept
+       {
+ 	allocator_traits<_Alloc>::destroy(_M_alloc._M_obj, _M_ptr());
+@@ -652,7 +719,7 @@
+ #pragma GCC diagnostic pop
+ 
+       // Override because the allocator needs to know the dynamic type
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       {
+ 	__allocator_type __a(_M_alloc._M_obj);
+@@ -665,14 +732,17 @@
+ 
+       // No longer used, but code compiled against old libstdc++ headers
+       // might still call it from __shared_ptr ctor to get the pointer out.
+-      virtual void*
++      _GLIBCXX26_CONSTEXPR virtual void*
+       _M_get_deleter(const std::type_info& __ti) noexcept override
+       {
+ 	// Check for the fake type_info first, so we don't try to access it
+ 	// as a real type_info object. Otherwise, check if it's the real
+ 	// type_info for this class. With RTTI enabled we can check directly,
+ 	// or call a library function to do it.
+-	if (&__ti == &_Sp_make_shared_tag::_S_ti()
++	#if __cplusplus > 202302L
++        if consteval { return nullptr; }
++#endif
++        if (&__ti == &_Sp_make_shared_tag::_S_ti()
+ 	    ||
+ #if __cpp_rtti
+ 	    __ti == typeid(_Sp_make_shared_tag)
+@@ -684,11 +754,15 @@
+ 	return nullptr;
+       }
+ 
+-      __remove_cv_t<_Tp>*
++      _GLIBCXX26_CONSTEXPR __remove_cv_t<_Tp>*
+       _M_ptr() noexcept { return _M_storage._M_ptr(); }
+ 
+       [[__no_unique_address__]] _Sp_ebo_helper<_Alloc> _M_alloc;
++#if __cplusplus > 202302L
++      __gnu_cxx::__cxc_node_storage<__remove_cv_t<_Tp>> _M_storage;
++#else
+       __gnu_cxx::__aligned_buffer<__remove_cv_t<_Tp>> _M_storage;
++#endif
+     };
+ 
+ #ifdef __glibcxx_smart_ptr_for_overwrite // C++ >= 20 && HOSTED
+@@ -711,27 +785,27 @@
+ 
+       friend class __shared_count<_Lp>; // To be able to call _M_ptr().
+ 
+-      auto _M_ptr() noexcept { return std::__addressof(_M_obj); }
++      _GLIBCXX26_CONSTEXPR auto _M_ptr() noexcept { return std::__addressof(_M_obj); }
+ 
+     public:
+       using __allocator_type = __alloc_rebind<_Alloc, _Sp_counted_ptr_inplace>;
+ 
+-      _Sp_counted_ptr_inplace(const _Alloc& __a)
++      _GLIBCXX26_CONSTEXPR _Sp_counted_ptr_inplace(const _Alloc& __a)
+       : _M_alloc(__a)
+       {
+ 	::new((void*)_M_ptr()) _Tp; // default-initialized, for overwrite.
+       }
+ 
+-      ~_Sp_counted_ptr_inplace() noexcept { }
+-
+-      virtual void
++      _GLIBCXX26_CONSTEXPR ~_Sp_counted_ptr_inplace() noexcept { }
++
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept
+       {
+ 	_M_obj.~_Tp();
+       }
+ 
+       // Override because the allocator needs to know the dynamic type
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       {
+ 	using pointer = typename allocator_traits<__allocator_type>::pointer;
+@@ -741,7 +815,7 @@
+ 	this->~_Sp_counted_ptr_inplace();
+       }
+ 
+-      void*
++      _GLIBCXX26_CONSTEXPR void*
+       _M_get_deleter(const std::type_info&) noexcept override
+       { return nullptr; }
+     };
+@@ -758,13 +832,13 @@
+       size_t _M_n = 0;
+       bool _M_overwrite = false;
+ 
+-      typename allocator_traits<_Alloc>::pointer
++      _GLIBCXX26_CONSTEXPR typename allocator_traits<_Alloc>::pointer
+       _M_alloc_array(size_t __tail)
+       {
+ 	return allocator_traits<_Alloc>::allocate(_M_alloc, _M_n + __tail);
+       }
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_dealloc_array(typename allocator_traits<_Alloc>::pointer __p,
+ 		       size_t __tail)
+       {
+@@ -773,7 +847,7 @@
+ 
+       // Init the array elements
+       template<typename _Init>
+-	void
++	_GLIBCXX26_CONSTEXPR void
+ 	_M_init(typename allocator_traits<_Alloc>::value_type* __p,
+ 		_Init __init)
+ 	{
+@@ -785,8 +859,16 @@
+ 	      std::uninitialized_default_construct_n(__p, _M_n);
+ 	      _M_overwrite = true;
+ 	    }
+-	  else if (__init == nullptr)
++	  else if constexpr (is_same_v<_Init, nullptr_t>)
+ 	    std::__uninitialized_default_n_a(__p, _M_n, _M_alloc);
++          else if (__init == nullptr)
++            {
++              // Pre-CXC callers can still pass null through the pointer overload.
++              if constexpr (is_default_constructible_v<_Up>)
++                std::__uninitialized_default_n_a(__p, _M_n, _M_alloc);
++              else
++                __builtin_unreachable();
++            }
+ 	  else if constexpr (!is_array_v<_Tp>)
+ 	    std::__uninitialized_fill_n_a(__p, _M_n, *__init, _M_alloc);
+ 	  else
+@@ -825,7 +907,7 @@
+ 
+     protected:
+       // Destroy the array elements
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_dispose_array(typename allocator_traits<_Alloc>::value_type* __p)
+       {
+ 	if (_M_overwrite)
+@@ -840,13 +922,69 @@
+ 
+     private:
+       template<typename _Tp>
+-	static _Tp*
++	_GLIBCXX26_CONSTEXPR static _Tp*
+ 	_S_first_elem(_Tp* __p) { return __p; }
+ 
+       template<typename _Tp, size_t _Nm>
+-	static auto
++	_GLIBCXX26_CONSTEXPR static auto
+ 	_S_first_elem(_Tp (*__p)[_Nm]) { return _S_first_elem(*__p); }
+     };
++
++#if __cplusplus > 202302L
++  // The runtime implementation packs a control block into the array tail.
++  // Constant evaluation needs two allocations with separate object types.
++  // Keep all subarrays typed, even for make_shared<T[][N]>.
++  template<typename _Alloc>
++    struct __cxc_array_init
++    {
++      _Alloc& _M_alloc;
++
++      template<typename _U>
++        constexpr void
++        _M_end(_U* __p)
++        {
++          if constexpr (is_array_v<_U>)
++            {
++              for (size_t __i = extent_v<_U>; __i; --__i)
++                _M_end(std::addressof((*__p)[__i-1]));
++            }
++          else
++            allocator_traits<_Alloc>::destroy(_M_alloc, __p);
++        }
++
++      template<typename _U>
++        constexpr void
++        _M_begin(_U* __p, type_identity_t<const _U*> __copy)
++        {
++          if constexpr (is_array_v<_U>)
++            {
++              size_t __n = 0;
++              __try
++                {
++                  for (; __n < extent_v<_U>; ++__n)
++                    _M_begin(std::addressof((*__p)[__n]),
++                             __copy ? std::addressof((*__copy)[__n]) : nullptr);
++                }
++              __catch(...)
++                {
++                  while (__n) _M_end(std::addressof((*__p)[--__n]));
++                  __throw_exception_again;
++                }
++            }
++          else if (__copy)
++            {
++              if constexpr (is_constructible_v<_U, const _U&>)
++                allocator_traits<_Alloc>::construct(_M_alloc, __p, *__copy);
++              else
++                __builtin_unreachable();
++            }
++          else if constexpr (is_default_constructible_v<_U>)
++            allocator_traits<_Alloc>::construct(_M_alloc, __p);
++          else
++            __builtin_unreachable();
++        }
++    };
++#endif
+ 
+   // Control block for make_shared<T[]>, make_shared<T[N]> etc. that will be
+   // placed into unused memory at the end of the array.
+@@ -858,19 +996,19 @@
+ 
+       pointer _M_alloc_ptr;
+ 
+-      auto _M_ptr() const noexcept { return std::to_address(_M_alloc_ptr); }
++      _GLIBCXX26_CONSTEXPR auto _M_ptr() const noexcept { return std::to_address(_M_alloc_ptr); }
+ 
+       friend class __shared_count<_Lp>; // To be able to call _M_ptr().
+ 
+     public:
+-      _Sp_counted_array(const _Sp_counted_array_base<_Alloc>& __a,
++      _GLIBCXX26_CONSTEXPR _Sp_counted_array(const _Sp_counted_array_base<_Alloc>& __a,
+ 			pointer __p) noexcept
+       : _Sp_counted_array_base<_Alloc>(__a), _M_alloc_ptr(__p)
+       { }
+ 
+-      ~_Sp_counted_array() = default;
+-
+-      virtual void
++      _GLIBCXX26_CONSTEXPR ~_Sp_counted_array() = default;
++
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_dispose() noexcept
+       {
+ 	if (this->_M_n)
+@@ -878,7 +1016,7 @@
+       }
+ 
+       // Override because the allocator needs to know the dynamic type
+-      virtual void
++      _GLIBCXX26_CONSTEXPR virtual void
+       _M_destroy() noexcept
+       {
+ 	_Sp_counted_array_base<_Alloc> __a = *this;
+@@ -905,7 +1043,7 @@
+ 	return (__bytes + sizeof(_Tp) - 1) / sizeof(_Tp);
+       }
+ 
+-      void*
++      _GLIBCXX26_CONSTEXPR void*
+       _M_get_deleter(const std::type_info&) noexcept override
+       { return nullptr; }
+     };
+@@ -915,7 +1053,7 @@
+   struct __sp_array_delete
+   {
+     template<typename _Yp>
+-      void operator()(_Yp* __p) const { delete[] __p; }
++      _GLIBCXX26_CONSTEXPR void operator()(_Yp* __p) const { delete[] __p; }
+   };
+ 
+   template<_Lock_policy _Lp>
+@@ -938,7 +1076,7 @@
+       { }
+ 
+       template<typename _Ptr>
+-        explicit
++        _GLIBCXX26_CONSTEXPR explicit
+ 	__shared_count(_Ptr __p) : _M_pi(0)
+ 	{
+ 	  __try
+@@ -953,24 +1091,24 @@
+ 	}
+ 
+       template<typename _Ptr>
+-	__shared_count(_Ptr __p, /* is_array = */ false_type)
++	_GLIBCXX26_CONSTEXPR __shared_count(_Ptr __p, /* is_array = */ false_type)
+ 	: __shared_count(__p)
+ 	{ }
+ 
+       template<typename _Ptr>
+-	__shared_count(_Ptr __p, /* is_array = */ true_type)
++	_GLIBCXX26_CONSTEXPR __shared_count(_Ptr __p, /* is_array = */ true_type)
+ 	: __shared_count(__p, __sp_array_delete{}, allocator<void>())
+ 	{ }
+ 
+       template<typename _Ptr, typename _Deleter,
+ 	       typename = typename __not_alloc_shared_tag<_Deleter>::type>
+-	__shared_count(_Ptr __p, _Deleter __d)
++	_GLIBCXX26_CONSTEXPR __shared_count(_Ptr __p, _Deleter __d)
+ 	: __shared_count(__p, std::move(__d), allocator<void>())
+ 	{ }
+ 
+       template<typename _Ptr, typename _Deleter, typename _Alloc,
+ 	       typename = typename __not_alloc_shared_tag<_Deleter>::type>
+-	__shared_count(_Ptr __p, _Deleter __d, _Alloc __a) : _M_pi(0)
++	_GLIBCXX26_CONSTEXPR __shared_count(_Ptr __p, _Deleter __d, _Alloc __a) : _M_pi(0)
+ 	{
+ 	  typedef _Sp_counted_deleter<_Ptr, _Deleter, _Alloc, _Lp> _Sp_cd_type;
+ 	  __try
+@@ -990,7 +1128,7 @@
+ 	}
+ 
+       template<typename _Tp, typename _Alloc, typename... _Args>
+-	__shared_count(_Tp*& __p, _Sp_alloc_shared_tag<_Alloc> __a,
++	_GLIBCXX26_CONSTEXPR __shared_count(_Tp*& __p, _Sp_alloc_shared_tag<_Alloc> __a,
+ 		       _Args&&... __args)
+ 	{
+ 	  using _Tp2 = __remove_cv_t<_Tp>;
+@@ -1007,12 +1145,59 @@
+ 
+ #if __glibcxx_shared_ptr_arrays >= 201707L // C++ >= 20 && HOSTED
+       template<typename _Tp, typename _Alloc, typename _Init>
+-	__shared_count(_Tp*& __p, const _Sp_counted_array_base<_Alloc>& __a,
++	_GLIBCXX26_CONSTEXPR __shared_count(_Tp*& __p, const _Sp_counted_array_base<_Alloc>& __a,
+ 		       _Init __init)
+ 	{
+ 	  using _Up = remove_all_extents_t<_Tp>;
++          _M_pi = nullptr;
+ 	  static_assert(is_same_v<_Up, typename _Alloc::value_type>);
+ 
++#if __cplusplus > 202302L
++          if consteval
++            {
++              using _Rows = __alloc_rebind<_Alloc, _Tp>;
++              using _Traits = allocator_traits<_Rows>;
++              _Rows __rows(__a._M_alloc);
++              _Alloc __al(__a._M_alloc);
++              auto __n = __a._M_n / (sizeof(_Tp) / sizeof(_Up));
++              auto __ptr = _Traits::allocate(__rows, __n);
++              __p = std::to_address(__ptr);
++              auto __release = [__al, __ptr, __rows](_Tp* __raw, size_t __m,
++                                                      size_t __size) mutable
++                {
++                  __cxc_array_init<_Alloc> __init_mem{__al};
++                  while (__m)
++                    {
++                      if constexpr (is_same_v<_Init, _Sp_overwrite_tag>)
++                        std::destroy_at(__raw + --__m);
++                      else
++                        __init_mem._M_end(__raw + --__m);
++                    }
++                  _Traits::deallocate(__rows, __ptr, __size);
++                };
++              size_t __made = 0;
++              __try
++                {
++                  for (; __made < __n; ++__made)
++                    if constexpr (is_same_v<_Init, _Sp_overwrite_tag>)
++                      ::new (static_cast<void*>(__p+__made)) _Tp;
++                    else
++                      __cxc_array_init<_Alloc>{__al}._M_begin(__p + __made,
++                                                              __init);
++                }
++              __catch (...)
++                {
++                  __release(__p, __made, __n);
++                  __throw_exception_again;
++                }
++              auto __deleter = [__n, __release](_Tp* __raw) mutable
++                { __release(__raw, __n, __n); };
++              __shared_count __tmp(__p, __deleter, __al);
++              _M_swap(__tmp);
++            }
++          else
++#endif
++          {
+ 	  using _Sp_ca_type = _Sp_counted_array<_Alloc, _Lp>;
+ 	  const size_t __tail = _Sp_ca_type::_S_tail();
+ 
+@@ -1047,6 +1232,7 @@
+ 	  __guard._M_ptr = nullptr;
+ 	  _M_pi = __pi;
+ 	  __p = reinterpret_cast<_Tp*>(__raw);
++          }
+ 	}
+ #endif
+ 
+@@ -1062,7 +1248,7 @@
+ 
+       // Special case for unique_ptr<_Tp,_Del> to provide the strong guarantee.
+       template<typename _Tp, typename _Del>
+-        explicit
++        _GLIBCXX26_CONSTEXPR explicit
+ 	__shared_count(std::unique_ptr<_Tp, _Del>&& __r) : _M_pi(0)
+ 	{
+ 	  // _GLIBCXX_RESOLVE_LIB_DEFECTS
+@@ -1089,26 +1275,26 @@
+ 	}
+ 
+       // Throw bad_weak_ptr when __r._M_get_use_count() == 0.
+-      explicit __shared_count(const __weak_count<_Lp>& __r);
++      _GLIBCXX26_CONSTEXPR explicit __shared_count(const __weak_count<_Lp>& __r);
+ 
+       // Does not throw if __r._M_get_use_count() == 0, caller must check.
+-      explicit
++      _GLIBCXX26_CONSTEXPR explicit
+       __shared_count(const __weak_count<_Lp>& __r, std::nothrow_t) noexcept;
+ 
+-      ~__shared_count() noexcept
++      _GLIBCXX26_CONSTEXPR ~__shared_count() noexcept
+       {
+ 	if (_M_pi != nullptr)
+ 	  _M_pi->_M_release();
+       }
+ 
+-      __shared_count(const __shared_count& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __shared_count(const __shared_count& __r) noexcept
+       : _M_pi(__r._M_pi)
+       {
+ 	if (_M_pi != nullptr)
+ 	  _M_pi->_M_add_ref_copy();
+       }
+ 
+-      __shared_count&
++      _GLIBCXX26_CONSTEXPR __shared_count&
+       operator=(const __shared_count& __r) noexcept
+       {
+ 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
+@@ -1123,7 +1309,7 @@
+ 	return *this;
+       }
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_swap(__shared_count& __r) noexcept
+       {
+ 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
+@@ -1131,15 +1317,15 @@
+ 	_M_pi = __tmp;
+       }
+ 
+-      long
++      _GLIBCXX26_CONSTEXPR long
+       _M_get_use_count() const noexcept
+       { return _M_pi ? _M_pi->_M_get_use_count() : 0; }
+ 
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       _M_unique() const noexcept
+       { return this->_M_get_use_count() == 1; }
+ 
+-      void*
++      _GLIBCXX26_CONSTEXPR void*
+       _M_get_deleter(const std::type_info& __ti) const noexcept
+       { return _M_pi ? _M_pi->_M_get_deleter(__ti) : nullptr; }
+ 
+@@ -1158,7 +1344,7 @@
+ #endif
+ 
+       // Friend function injected into enclosing namespace and found by ADL
+-      friend inline bool
++      _GLIBCXX26_CONSTEXPR friend inline bool
+       operator==(const __shared_count& __a, const __shared_count& __b) noexcept
+       { return __a._M_pi == __b._M_pi; }
+ 
+@@ -1182,31 +1368,31 @@
+       constexpr __weak_count() noexcept : _M_pi(nullptr)
+       { }
+ 
+-      __weak_count(const __shared_count<_Lp>& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __weak_count(const __shared_count<_Lp>& __r) noexcept
+       : _M_pi(__r._M_pi)
+       {
+ 	if (_M_pi != nullptr)
+ 	  _M_pi->_M_weak_add_ref();
+       }
+ 
+-      __weak_count(const __weak_count& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __weak_count(const __weak_count& __r) noexcept
+       : _M_pi(__r._M_pi)
+       {
+ 	if (_M_pi != nullptr)
+ 	  _M_pi->_M_weak_add_ref();
+       }
+ 
+-      __weak_count(__weak_count&& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __weak_count(__weak_count&& __r) noexcept
+       : _M_pi(__r._M_pi)
+       { __r._M_pi = nullptr; }
+ 
+-      ~__weak_count() noexcept
++      _GLIBCXX26_CONSTEXPR ~__weak_count() noexcept
+       {
+ 	if (_M_pi != nullptr)
+ 	  _M_pi->_M_weak_release();
+       }
+ 
+-      __weak_count&
++      _GLIBCXX26_CONSTEXPR __weak_count&
+       operator=(const __shared_count<_Lp>& __r) noexcept
+       {
+ 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
+@@ -1218,7 +1404,7 @@
+ 	return *this;
+       }
+ 
+-      __weak_count&
++      _GLIBCXX26_CONSTEXPR __weak_count&
+       operator=(const __weak_count& __r) noexcept
+       {
+ 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
+@@ -1230,7 +1416,7 @@
+ 	return *this;
+       }
+ 
+-      __weak_count&
++      _GLIBCXX26_CONSTEXPR __weak_count&
+       operator=(__weak_count&& __r) noexcept
+       {
+ 	if (_M_pi != nullptr)
+@@ -1240,7 +1426,7 @@
+ 	return *this;
+       }
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_swap(__weak_count& __r) noexcept
+       {
+ 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
+@@ -1248,7 +1434,7 @@
+ 	_M_pi = __tmp;
+       }
+ 
+-      long
++      _GLIBCXX26_CONSTEXPR long
+       _M_get_use_count() const noexcept
+       { return _M_pi != nullptr ? _M_pi->_M_get_use_count() : 0; }
+ 
+@@ -1267,7 +1453,7 @@
+ #endif
+ 
+       // Friend function injected into enclosing namespace and found by ADL
+-      friend inline bool
++      _GLIBCXX26_CONSTEXPR friend inline bool
+       operator==(const __weak_count& __a, const __weak_count& __b) noexcept
+       { return __a._M_pi == __b._M_pi; }
+ 
+@@ -1282,7 +1468,7 @@
+ 
+   // Now that __weak_count is defined we can define this constructor:
+   template<_Lock_policy _Lp>
+-    inline
++    _GLIBCXX26_CONSTEXPR inline
+     __shared_count<_Lp>::__shared_count(const __weak_count<_Lp>& __r)
+     : _M_pi(__r._M_pi)
+     {
+@@ -1292,7 +1478,7 @@
+ 
+   // Now that __weak_count is defined we can define this constructor:
+   template<_Lock_policy _Lp>
+-    inline
++    _GLIBCXX26_CONSTEXPR inline
+     __shared_count<_Lp>::
+     __shared_count(const __weak_count<_Lp>& __r, std::nothrow_t) noexcept
+     : _M_pi(__r._M_pi)
+@@ -1382,7 +1568,7 @@
+ 
+   template<typename _Tp>
+     [[__gnu__::__always_inline__]]
+-    inline _Tp*
++    _GLIBCXX26_CONSTEXPR inline _Tp*
+     __shared_ptr_deref(_Tp* __p)
+     {
+       __glibcxx_assert(__p != nullptr);
+@@ -1397,11 +1583,11 @@
+     public:
+       using element_type = _Tp;
+ 
+-      element_type&
++      _GLIBCXX26_CONSTEXPR element_type&
+       operator*() const noexcept
+       { return *std::__shared_ptr_deref(_M_get()); }
+ 
+-      element_type*
++      _GLIBCXX26_CONSTEXPR element_type*
+       operator->() const noexcept
+       {
+ 	_GLIBCXX_DEBUG_PEDASSERT(_M_get() != nullptr);
+@@ -1409,7 +1595,7 @@
+       }
+ 
+     private:
+-      element_type*
++      _GLIBCXX26_CONSTEXPR element_type*
+       _M_get() const noexcept
+       { return static_cast<const __shared_ptr<_Tp, _Lp>*>(this)->get(); }
+     };
+@@ -1421,7 +1607,7 @@
+     public:
+       using element_type = _Tp;
+ 
+-      element_type*
++      _GLIBCXX26_CONSTEXPR element_type*
+       operator->() const noexcept
+       {
+ 	auto __ptr = static_cast<const __shared_ptr<_Tp, _Lp>*>(this)->get();
+@@ -1454,17 +1640,18 @@
+ 
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wc++17-extensions"
+-      element_type&
++      _GLIBCXX26_CONSTEXPR element_type&
+       operator[](ptrdiff_t __i) const noexcept
+       {
++        __glibcxx_assert(__i >= 0);
+ 	if constexpr (extent<_Tp>::value)
+-	  __glibcxx_assert(__i < extent<_Tp>::value);
++	  __glibcxx_assert(static_cast<size_t>(__i) < extent<_Tp>::value);
+ 	return std::__shared_ptr_deref(_M_get())[__i];
+       }
+ #pragma GCC diagnostic pop
+ 
+     private:
+-      element_type*
++      _GLIBCXX26_CONSTEXPR element_type*
+       _M_get() const noexcept
+       { return static_cast<const __shared_ptr<_Tp, _Lp>*>(this)->get(); }
+     };
+@@ -1520,7 +1707,7 @@
+       { }
+ 
+       template<typename _Yp, typename = _SafeConv<_Yp>>
+-	explicit
++	_GLIBCXX26_CONSTEXPR explicit
+ 	__shared_ptr(_Yp* __p)
+ 	: _M_ptr(__p), _M_refcount(__p, typename is_array<_Tp>::type())
+ 	{
+@@ -1535,36 +1722,36 @@
+ 
+       template<typename _Yp, typename _Deleter, typename = _SafeConv<_Yp>,
+ 	       typename = _ValidDeleter<_Deleter, _Yp*>>
+-	__shared_ptr(_Yp* __p, _Deleter __d)
++	_GLIBCXX26_CONSTEXPR __shared_ptr(_Yp* __p, _Deleter __d)
+ 	: _M_ptr(__p), _M_refcount(__p, std::move(__d))
+ 	{ _M_enable_shared_from_this_with(__p); }
+ 
+       template<typename _Yp, typename _Deleter, typename _Alloc,
+ 	       typename = _SafeConv<_Yp>, typename = _ValidDeleter<_Deleter, _Yp*>>
+-	__shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
++	_GLIBCXX26_CONSTEXPR __shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
+ 	: _M_ptr(__p), _M_refcount(__p, std::move(__d), std::move(__a))
+ 	{ _M_enable_shared_from_this_with(__p); }
+ 
+       template<typename _Deleter>
+-	__shared_ptr(nullptr_t __p, _Deleter __d)
++	_GLIBCXX26_CONSTEXPR __shared_ptr(nullptr_t __p, _Deleter __d)
+ 	: _M_ptr(0), _M_refcount(__p, std::move(__d))
+ 	{ }
+ 
+       template<typename _Deleter, typename _Alloc>
+-        __shared_ptr(nullptr_t __p, _Deleter __d, _Alloc __a)
++        _GLIBCXX26_CONSTEXPR __shared_ptr(nullptr_t __p, _Deleter __d, _Alloc __a)
+ 	: _M_ptr(0), _M_refcount(__p, std::move(__d), std::move(__a))
+ 	{ }
+ 
+       // Aliasing constructor
+       template<typename _Yp>
+-	__shared_ptr(const __shared_ptr<_Yp, _Lp>& __r,
++	_GLIBCXX26_CONSTEXPR __shared_ptr(const __shared_ptr<_Yp, _Lp>& __r,
+ 		     element_type* __p) noexcept
+ 	: _M_ptr(__p), _M_refcount(__r._M_refcount) // never throws
+ 	{ }
+ 
+       // Aliasing constructor
+       template<typename _Yp>
+-	__shared_ptr(__shared_ptr<_Yp, _Lp>&& __r,
++	_GLIBCXX26_CONSTEXPR __shared_ptr(__shared_ptr<_Yp, _Lp>&& __r,
+ 		     element_type* __p) noexcept
+ 	: _M_ptr(__p), _M_refcount()
+ 	{
+@@ -1572,16 +1759,16 @@
+ 	  __r._M_ptr = nullptr;
+ 	}
+ 
+-      __shared_ptr(const __shared_ptr&) noexcept = default;
+-      __shared_ptr& operator=(const __shared_ptr&) noexcept = default;
+-      ~__shared_ptr() = default;
++      _GLIBCXX26_CONSTEXPR __shared_ptr(const __shared_ptr&) noexcept = default;
++      _GLIBCXX26_CONSTEXPR __shared_ptr& operator=(const __shared_ptr&) noexcept = default;
++      _GLIBCXX26_CONSTEXPR ~__shared_ptr() = default;
+ 
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	__shared_ptr(const __shared_ptr<_Yp, _Lp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR __shared_ptr(const __shared_ptr<_Yp, _Lp>& __r) noexcept
+ 	: _M_ptr(__r._M_ptr), _M_refcount(__r._M_refcount)
+ 	{ }
+ 
+-      __shared_ptr(__shared_ptr&& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __shared_ptr(__shared_ptr&& __r) noexcept
+       : _M_ptr(__r._M_ptr), _M_refcount()
+       {
+ 	_M_refcount._M_swap(__r._M_refcount);
+@@ -1589,7 +1776,7 @@
+       }
+ 
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	__shared_ptr(__shared_ptr<_Yp, _Lp>&& __r) noexcept
++	_GLIBCXX26_CONSTEXPR __shared_ptr(__shared_ptr<_Yp, _Lp>&& __r) noexcept
+ 	: _M_ptr(__r._M_ptr), _M_refcount()
+ 	{
+ 	  _M_refcount._M_swap(__r._M_refcount);
+@@ -1597,7 +1784,7 @@
+ 	}
+ 
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	explicit __shared_ptr(const __weak_ptr<_Yp, _Lp>& __r)
++	_GLIBCXX26_CONSTEXPR explicit __shared_ptr(const __weak_ptr<_Yp, _Lp>& __r)
+ 	: _M_refcount(__r._M_refcount) // may throw
+ 	{
+ 	  // It is now safe to copy __r._M_ptr, as
+@@ -1608,7 +1795,7 @@
+       // If an exception is thrown this constructor has no effect.
+       template<typename _Yp, typename _Del,
+ 	       typename = _UniqCompatible<_Yp, _Del>>
+-	__shared_ptr(unique_ptr<_Yp, _Del>&& __r)
++	_GLIBCXX26_CONSTEXPR __shared_ptr(unique_ptr<_Yp, _Del>&& __r)
+ 	: _M_ptr(__r.get()), _M_refcount()
+ 	{
+ 	  auto __raw = std::__to_address(__r.get());
+@@ -1646,7 +1833,7 @@
+       constexpr __shared_ptr(nullptr_t) noexcept : __shared_ptr() { }
+ 
+       template<typename _Yp>
+-	_Assignable<_Yp>
++	_GLIBCXX26_CONSTEXPR _Assignable<_Yp>
+ 	operator=(const __shared_ptr<_Yp, _Lp>& __r) noexcept
+ 	{
+ 	  _M_ptr = __r._M_ptr;
+@@ -1667,7 +1854,7 @@
+ #pragma GCC diagnostic pop
+ #endif
+ 
+-      __shared_ptr&
++      _GLIBCXX26_CONSTEXPR __shared_ptr&
+       operator=(__shared_ptr&& __r) noexcept
+       {
+ 	__shared_ptr(std::move(__r)).swap(*this);
+@@ -1675,7 +1862,7 @@
+       }
+ 
+       template<class _Yp>
+-	_Assignable<_Yp>
++	_GLIBCXX26_CONSTEXPR _Assignable<_Yp>
+ 	operator=(__shared_ptr<_Yp, _Lp>&& __r) noexcept
+ 	{
+ 	  __shared_ptr(std::move(__r)).swap(*this);
+@@ -1683,19 +1870,19 @@
+ 	}
+ 
+       template<typename _Yp, typename _Del>
+-	_UniqAssignable<_Yp, _Del>
++	_GLIBCXX26_CONSTEXPR _UniqAssignable<_Yp, _Del>
+ 	operator=(unique_ptr<_Yp, _Del>&& __r)
+ 	{
+ 	  __shared_ptr(std::move(__r)).swap(*this);
+ 	  return *this;
+ 	}
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       reset() noexcept
+       { __shared_ptr().swap(*this); }
+ 
+       template<typename _Yp>
+-	_SafeConv<_Yp>
++	_GLIBCXX26_CONSTEXPR _SafeConv<_Yp>
+ 	reset(_Yp* __p) // _Yp must be complete.
+ 	{
+ 	  // Catch self-reset errors.
+@@ -1704,7 +1891,7 @@
+ 	}
+ 
+       template<typename _Yp, typename _Deleter>
+-	_SafeConv<_Yp>
++	_GLIBCXX26_CONSTEXPR _SafeConv<_Yp>
+ 	reset(_Yp* __p, _Deleter __d)
+ 	{
+ 	  static_assert(__is_invocable<_Deleter&, _Yp*&>::value,
+@@ -1714,7 +1901,7 @@
+ 	}
+ 
+       template<typename _Yp, typename _Deleter, typename _Alloc>
+-	_SafeConv<_Yp>
++	_GLIBCXX26_CONSTEXPR _SafeConv<_Yp>
+ 	reset(_Yp* __p, _Deleter __d, _Alloc __a)
+ 	{
+ 	  static_assert(__is_invocable<_Deleter&, _Yp*&>::value,
+@@ -1724,26 +1911,26 @@
+ 	}
+ 
+       /// Return the stored pointer.
+-      element_type*
++      _GLIBCXX26_CONSTEXPR element_type*
+       get() const noexcept
+       { return _M_ptr; }
+ 
+       /// Return true if the stored pointer is not null.
+-      explicit operator bool() const noexcept
++      _GLIBCXX26_CONSTEXPR explicit operator bool() const noexcept
+       { return _M_ptr != nullptr; }
+ 
+       /// Return true if use_count() == 1.
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       unique() const noexcept
+       { return _M_refcount._M_unique(); }
+ 
+       /// If *this owns a pointer, return the number of owners, otherwise zero.
+-      long
++      _GLIBCXX26_CONSTEXPR long
+       use_count() const noexcept
+       { return _M_refcount._M_get_use_count(); }
+ 
+       /// Exchange both the owned pointer and the stored pointer.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       swap(__shared_ptr<_Tp, _Lp>& __other) noexcept
+       {
+ 	std::swap(_M_ptr, __other._M_ptr);
+@@ -1772,12 +1959,12 @@
+       size_t owner_hash() const noexcept { return _M_refcount._M_owner_hash(); }
+ 
+       template<typename _Tp1>
+-	bool
++	_GLIBCXX26_CONSTEXPR bool
+ 	owner_equal(__shared_ptr<_Tp1, _Lp> const& __rhs) const noexcept
+ 	{ return _M_refcount == __rhs._M_refcount; }
+ 
+       template<typename _Tp1>
+-	bool
++	_GLIBCXX26_CONSTEXPR bool
+ 	owner_equal(__weak_ptr<_Tp1, _Lp> const& __rhs) const noexcept
+ 	{ return _M_refcount == __rhs._M_refcount; }
+ #endif
+@@ -1785,19 +1972,19 @@
+     protected:
+       // This constructor is non-standard, it is used by allocate_shared.
+       template<typename _Alloc, typename... _Args>
+-	__shared_ptr(_Sp_alloc_shared_tag<_Alloc> __tag, _Args&&... __args)
++	_GLIBCXX26_CONSTEXPR __shared_ptr(_Sp_alloc_shared_tag<_Alloc> __tag, _Args&&... __args)
+ 	: _M_ptr(), _M_refcount(_M_ptr, __tag, std::forward<_Args>(__args)...)
+ 	{ _M_enable_shared_from_this_with(_M_ptr); }
+ 
+       template<typename _Tp1, _Lock_policy _Lp1, typename _Alloc,
+ 	       typename... _Args>
+-	friend __shared_ptr<_Tp1, _Lp1>
++	_GLIBCXX26_CONSTEXPR friend __shared_ptr<_Tp1, _Lp1>
+ 	__allocate_shared(const _Alloc& __a, _Args&&... __args);
+ 
+ #if __glibcxx_shared_ptr_arrays >= 201707L // C++ >= 20 && HOSTED
+       // This constructor is non-standard, it is used by allocate_shared<T[]>.
+-      template<typename _Alloc, typename _Init = const remove_extent_t<_Tp>*>
+-	__shared_ptr(const _Sp_counted_array_base<_Alloc>& __a,
++      template<typename _Alloc, typename _Init = nullptr_t>
++	_GLIBCXX26_CONSTEXPR __shared_ptr(const _Sp_counted_array_base<_Alloc>& __a,
+ 		     _Init __init = nullptr)
+ 	: _M_ptr(), _M_refcount(_M_ptr, __a, __init)
+ 	{ }
+@@ -1805,7 +1992,7 @@
+ 
+       // This constructor is used by __weak_ptr::lock() and
+       // shared_ptr::shared_ptr(const weak_ptr&, std::nothrow_t).
+-      __shared_ptr(const __weak_ptr<_Tp, _Lp>& __r, std::nothrow_t) noexcept
++      _GLIBCXX26_CONSTEXPR __shared_ptr(const __weak_ptr<_Tp, _Lp>& __r, std::nothrow_t) noexcept
+       : _M_refcount(__r._M_refcount, std::nothrow)
+       {
+ 	_M_ptr = _M_refcount._M_get_use_count() ? __r._M_ptr : nullptr;
+@@ -1830,7 +2017,7 @@
+ 	: __not_<is_array<_Tp>> { }; // No enable shared_from_this for arrays
+ 
+       template<typename _Yp, typename _Yp2 = typename remove_cv<_Yp>::type>
+-	typename enable_if<__has_esft_base<_Yp2>::value>::type
++	_GLIBCXX26_CONSTEXPR typename enable_if<__has_esft_base<_Yp2>::value>::type
+ 	_M_enable_shared_from_this_with(_Yp* __p) noexcept
+ 	{
+ 	  if (auto __base = __enable_shared_from_this_base(_M_refcount, __p))
+@@ -1838,11 +2025,11 @@
+ 	}
+ 
+       template<typename _Yp, typename _Yp2 = typename remove_cv<_Yp>::type>
+-	typename enable_if<!__has_esft_base<_Yp2>::value>::type
++	_GLIBCXX26_CONSTEXPR typename enable_if<!__has_esft_base<_Yp2>::value>::type
+ 	_M_enable_shared_from_this_with(_Yp*) noexcept
+ 	{ }
+ 
+-      void*
++      _GLIBCXX26_CONSTEXPR void*
+       _M_get_deleter(const std::type_info& __ti) const noexcept
+       { return _M_refcount._M_get_deleter(__ti); }
+ 
+@@ -1850,10 +2037,10 @@
+       template<typename _Tp1, _Lock_policy _Lp1> friend class __weak_ptr;
+ 
+       template<typename _Del, typename _Tp1, _Lock_policy _Lp1>
+-	friend _Del* get_deleter(const __shared_ptr<_Tp1, _Lp1>&) noexcept;
++	_GLIBCXX26_CONSTEXPR friend _Del* get_deleter(const __shared_ptr<_Tp1, _Lp1>&) noexcept;
+ 
+       template<typename _Del, typename _Tp1>
+-	friend _Del* get_deleter(const shared_ptr<_Tp1>&) noexcept;
++	_GLIBCXX26_CONSTEXPR friend _Del* get_deleter(const shared_ptr<_Tp1>&) noexcept;
+ 
+ #ifdef __glibcxx_atomic_shared_ptr
+       friend _Sp_atomic<shared_ptr<_Tp>>;
+@@ -1869,25 +2056,25 @@
+ 
+   // 20.7.2.2.7 shared_ptr comparisons
+   template<typename _Tp1, typename _Tp2, _Lock_policy _Lp>
+-    inline bool
++    _GLIBCXX26_CONSTEXPR inline bool
+     operator==(const __shared_ptr<_Tp1, _Lp>& __a,
+ 	       const __shared_ptr<_Tp2, _Lp>& __b) noexcept
+     { return __a.get() == __b.get(); }
+ 
+   template<typename _Tp, _Lock_policy _Lp>
+-    inline bool
++    _GLIBCXX26_CONSTEXPR inline bool
+     operator==(const __shared_ptr<_Tp, _Lp>& __a, nullptr_t) noexcept
+     { return !__a; }
+ 
+ #ifdef __cpp_lib_three_way_comparison
+   template<typename _Tp, typename _Up, _Lock_policy _Lp>
+-    inline strong_ordering
++    _GLIBCXX26_CONSTEXPR inline strong_ordering
+     operator<=>(const __shared_ptr<_Tp, _Lp>& __a,
+ 		const __shared_ptr<_Up, _Lp>& __b) noexcept
+     { return compare_three_way()(__a.get(), __b.get()); }
+ 
+   template<typename _Tp, _Lock_policy _Lp>
+-    inline strong_ordering
++    _GLIBCXX26_CONSTEXPR inline strong_ordering
+     operator<=>(const __shared_ptr<_Tp, _Lp>& __a, nullptr_t) noexcept
+     {
+       using pointer = typename __shared_ptr<_Tp, _Lp>::element_type*;
+@@ -1993,7 +2180,7 @@
+ 
+   // 20.7.2.2.8 shared_ptr specialized algorithms.
+   template<typename _Tp, _Lock_policy _Lp>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     swap(__shared_ptr<_Tp, _Lp>& __a, __shared_ptr<_Tp, _Lp>& __b) noexcept
+     { __a.swap(__b); }
+ 
+@@ -2005,7 +2192,7 @@
+   // delete the same object twice.
+   /// static_pointer_cast
+   template<typename _Tp, typename _Tp1, _Lock_policy _Lp>
+-    inline __shared_ptr<_Tp, _Lp>
++    _GLIBCXX26_CONSTEXPR inline __shared_ptr<_Tp, _Lp>
+     static_pointer_cast(const __shared_ptr<_Tp1, _Lp>& __r) noexcept
+     {
+       using _Sp = __shared_ptr<_Tp, _Lp>;
+@@ -2018,7 +2205,7 @@
+   // delete the same object twice.
+   /// const_pointer_cast
+   template<typename _Tp, typename _Tp1, _Lock_policy _Lp>
+-    inline __shared_ptr<_Tp, _Lp>
++    _GLIBCXX26_CONSTEXPR inline __shared_ptr<_Tp, _Lp>
+     const_pointer_cast(const __shared_ptr<_Tp1, _Lp>& __r) noexcept
+     {
+       using _Sp = __shared_ptr<_Tp, _Lp>;
+@@ -2031,7 +2218,7 @@
+   // delete the same object twice.
+   /// dynamic_pointer_cast
+   template<typename _Tp, typename _Tp1, _Lock_policy _Lp>
+-    inline __shared_ptr<_Tp, _Lp>
++    _GLIBCXX26_CONSTEXPR inline __shared_ptr<_Tp, _Lp>
+     dynamic_pointer_cast(const __shared_ptr<_Tp1, _Lp>& __r) noexcept
+     {
+       using _Sp = __shared_ptr<_Tp, _Lp>;
+@@ -2069,7 +2256,7 @@
+ #pragma GCC diagnostic ignored "-Wc++17-extensions" // if constexpr
+       // Helper for construction/assignment:
+       template<typename _Yp>
+-	static element_type*
++	_GLIBCXX26_CONSTEXPR static element_type*
+ 	_S_safe_upcast(const __weak_ptr<_Yp, _Lp>& __r)
+ 	{
+ 	  // We know that _Yp and _Tp are compatible, that is, either
+@@ -2107,9 +2294,9 @@
+       : _M_ptr(nullptr), _M_refcount()
+       { }
+ 
+-      __weak_ptr(const __weak_ptr&) noexcept = default;
+-
+-      ~__weak_ptr() = default;
++      _GLIBCXX26_CONSTEXPR __weak_ptr(const __weak_ptr&) noexcept = default;
++
++      _GLIBCXX26_CONSTEXPR ~__weak_ptr() = default;
+ 
+       // The "obvious" converting constructor implementation:
+       //
+@@ -2126,29 +2313,29 @@
+       // It is not possible to avoid spurious access violations since
+       // in multithreaded programs __r._M_ptr may be invalidated at any point.
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	__weak_ptr(const __weak_ptr<_Yp, _Lp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR __weak_ptr(const __weak_ptr<_Yp, _Lp>& __r) noexcept
+ 	: _M_ptr(_S_safe_upcast(__r)), _M_refcount(__r._M_refcount)
+         { }
+ 
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	__weak_ptr(const __shared_ptr<_Yp, _Lp>& __r) noexcept
++	_GLIBCXX26_CONSTEXPR __weak_ptr(const __shared_ptr<_Yp, _Lp>& __r) noexcept
+ 	: _M_ptr(__r._M_ptr), _M_refcount(__r._M_refcount)
+ 	{ }
+ 
+-      __weak_ptr(__weak_ptr&& __r) noexcept
++      _GLIBCXX26_CONSTEXPR __weak_ptr(__weak_ptr&& __r) noexcept
+       : _M_ptr(__r._M_ptr), _M_refcount(std::move(__r._M_refcount))
+       { __r._M_ptr = nullptr; }
+ 
+       template<typename _Yp, typename = _Compatible<_Yp>>
+-	__weak_ptr(__weak_ptr<_Yp, _Lp>&& __r) noexcept
++	_GLIBCXX26_CONSTEXPR __weak_ptr(__weak_ptr<_Yp, _Lp>&& __r) noexcept
+ 	: _M_ptr(_S_safe_upcast(__r)), _M_refcount(std::move(__r._M_refcount))
+         { __r._M_ptr = nullptr; }
+ 
+-      __weak_ptr&
++      _GLIBCXX26_CONSTEXPR __weak_ptr&
+       operator=(const __weak_ptr& __r) noexcept = default;
+ 
+       template<typename _Yp>
+-	_Assignable<_Yp>
++	_GLIBCXX26_CONSTEXPR _Assignable<_Yp>
+ 	operator=(const __weak_ptr<_Yp, _Lp>& __r) noexcept
+ 	{
+ 	  _M_ptr = _S_safe_upcast(__r);
+@@ -2157,7 +2344,7 @@
+ 	}
+ 
+       template<typename _Yp>
+-	_Assignable<_Yp>
++	_GLIBCXX26_CONSTEXPR _Assignable<_Yp>
+ 	operator=(const __shared_ptr<_Yp, _Lp>& __r) noexcept
+ 	{
+ 	  _M_ptr = __r._M_ptr;
+@@ -2165,7 +2352,7 @@
+ 	  return *this;
+ 	}
+ 
+-      __weak_ptr&
++      _GLIBCXX26_CONSTEXPR __weak_ptr&
+       operator=(__weak_ptr&& __r) noexcept
+       {
+ 	__weak_ptr(std::move(__r)).swap(*this);
+@@ -2173,7 +2360,7 @@
+       }
+ 
+       template<typename _Yp>
+-	_Assignable<_Yp>
++	_GLIBCXX26_CONSTEXPR _Assignable<_Yp>
+ 	operator=(__weak_ptr<_Yp, _Lp>&& __r) noexcept
+ 	{
+ 	  _M_ptr = _S_safe_upcast(__r);
+@@ -2182,15 +2369,15 @@
+ 	  return *this;
+ 	}
+ 
+-      __shared_ptr<_Tp, _Lp>
++      _GLIBCXX26_CONSTEXPR __shared_ptr<_Tp, _Lp>
+       lock() const noexcept
+       { return __shared_ptr<_Tp, _Lp>(*this, std::nothrow); }
+ 
+-      long
++      _GLIBCXX26_CONSTEXPR long
+       use_count() const noexcept
+       { return _M_refcount._M_get_use_count(); }
+ 
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       expired() const noexcept
+       { return _M_refcount._M_get_use_count() == 0; }
+ 
+@@ -2208,21 +2395,21 @@
+       size_t owner_hash() const noexcept { return _M_refcount._M_owner_hash(); }
+ 
+       template<typename _Tp1>
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       owner_equal(const __shared_ptr<_Tp1, _Lp> & __rhs) const noexcept
+       { return _M_refcount == __rhs._M_refcount; }
+ 
+       template<typename _Tp1>
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       owner_equal(const __weak_ptr<_Tp1, _Lp> & __rhs) const noexcept
+       { return _M_refcount == __rhs._M_refcount; }
+ #endif
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       reset() noexcept
+       { __weak_ptr().swap(*this); }
+ 
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       swap(__weak_ptr& __s) noexcept
+       {
+ 	std::swap(_M_ptr, __s._M_ptr);
+@@ -2231,7 +2418,7 @@
+ 
+     private:
+       // Used by __enable_shared_from_this.
+-      void
++      _GLIBCXX26_CONSTEXPR void
+       _M_assign(_Tp* __ptr, const __shared_count<_Lp>& __refcount) noexcept
+       {
+ 	if (use_count() == 0)
+@@ -2255,7 +2442,7 @@
+ 
+   // 20.7.2.3.6 weak_ptr specialized algorithms.
+   template<typename _Tp, _Lock_policy _Lp>
+-    inline void
++    _GLIBCXX26_CONSTEXPR inline void
+     swap(__weak_ptr<_Tp, _Lp>& __a, __weak_ptr<_Tp, _Lp>& __b) noexcept
+     { __a.swap(__b); }
+ 
+@@ -2264,15 +2451,15 @@
+   template<typename _Tp, typename _Tp1>
+     struct _Sp_owner_less : public binary_function<_Tp, _Tp, bool>
+     {
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       operator()(const _Tp& __lhs, const _Tp& __rhs) const noexcept
+       { return __lhs.owner_before(__rhs); }
+ 
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       operator()(const _Tp& __lhs, const _Tp1& __rhs) const noexcept
+       { return __lhs.owner_before(__rhs); }
+ 
+-      bool
++      _GLIBCXX26_CONSTEXPR bool
+       operator()(const _Tp1& __lhs, const _Tp& __rhs) const noexcept
+       { return __lhs.owner_before(__rhs); }
+     };
+@@ -2282,7 +2469,7 @@
+     struct _Sp_owner_less<void, void>
+     {
+       template<typename _Tp, typename _Up>
+-	auto
++	_GLIBCXX26_CONSTEXPR auto
+ 	operator()(const _Tp& __lhs, const _Up& __rhs) const noexcept
+ 	-> decltype(__lhs.owner_before(__rhs))
+ 	{ return __lhs.owner_before(__rhs); }
+@@ -2309,40 +2496,40 @@
+     protected:
+       constexpr __enable_shared_from_this() noexcept { }
+ 
+-      __enable_shared_from_this(const __enable_shared_from_this&) noexcept { }
+-
+-      __enable_shared_from_this&
++      _GLIBCXX26_CONSTEXPR __enable_shared_from_this(const __enable_shared_from_this&) noexcept { }
++
++      _GLIBCXX26_CONSTEXPR __enable_shared_from_this&
+       operator=(const __enable_shared_from_this&) noexcept
+       { return *this; }
+ 
+-      ~__enable_shared_from_this() { }
++      _GLIBCXX26_CONSTEXPR ~__enable_shared_from_this() { }
+ 
+     public:
+-      __shared_ptr<_Tp, _Lp>
++      _GLIBCXX26_CONSTEXPR __shared_ptr<_Tp, _Lp>
+       shared_from_this()
+       { return __shared_ptr<_Tp, _Lp>(this->_M_weak_this); }
+ 
+-      __shared_ptr<const _Tp, _Lp>
++      _GLIBCXX26_CONSTEXPR __shared_ptr<const _Tp, _Lp>
+       shared_from_this() const
+       { return __shared_ptr<const _Tp, _Lp>(this->_M_weak_this); }
+ 
+ #if __cplusplus > 201402L || !defined(__STRICT_ANSI__) // c++1z or gnu++11
+-      __weak_ptr<_Tp, _Lp>
++      _GLIBCXX26_CONSTEXPR __weak_ptr<_Tp, _Lp>
+       weak_from_this() noexcept
+       { return this->_M_weak_this; }
+ 
+-      __weak_ptr<const _Tp, _Lp>
++      _GLIBCXX26_CONSTEXPR __weak_ptr<const _Tp, _Lp>
+       weak_from_this() const noexcept
+       { return this->_M_weak_this; }
+ #endif
+ 
+     private:
+       template<typename _Tp1>
+-	void
++	_GLIBCXX26_CONSTEXPR void
+ 	_M_weak_assign(_Tp1* __p, const __shared_count<_Lp>& __n) const noexcept
+ 	{ _M_weak_this._M_assign(__p, __n); }
+ 
+-      friend const __enable_shared_from_this*
++      _GLIBCXX26_CONSTEXPR friend const __enable_shared_from_this*
+       __enable_shared_from_this_base(const __shared_count<_Lp>&,
+ 				     const __enable_shared_from_this* __p)
+       { return __p; }
+@@ -2355,7 +2542,7 @@
+ 
+   template<typename _Tp, _Lock_policy _Lp = __default_lock_policy,
+ 	   typename _Alloc, typename... _Args>
+-    inline __shared_ptr<_Tp, _Lp>
++    _GLIBCXX26_CONSTEXPR inline __shared_ptr<_Tp, _Lp>
+     __allocate_shared(const _Alloc& __a, _Args&&... __args)
+     {
+       static_assert(!is_array<_Tp>::value, "make_shared<T[]> not supported");
+@@ -2366,7 +2553,7 @@
+ 
+   template<typename _Tp, _Lock_policy _Lp = __default_lock_policy,
+ 	   typename... _Args>
+-    inline __shared_ptr<_Tp, _Lp>
++    _GLIBCXX26_CONSTEXPR inline __shared_ptr<_Tp, _Lp>
+     __make_shared(_Args&&... __args)
+     {
+       typedef typename std::remove_const<_Tp>::type _Tp_nc;
+@@ -2379,7 +2566,7 @@
+     struct hash<__shared_ptr<_Tp, _Lp>>
+     : public __hash_base<size_t, __shared_ptr<_Tp, _Lp>>
+     {
+-      size_t
++      _GLIBCXX26_CONSTEXPR size_t
+       operator()(const __shared_ptr<_Tp, _Lp>& __s) const noexcept
+       {
+ 	return hash<typename __shared_ptr<_Tp, _Lp>::element_type*>()(

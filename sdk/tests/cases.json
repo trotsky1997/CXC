@@ -1,0 +1,1046 @@
+[
+  {
+    "file": "hosted/eq.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/assign.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/spaceship.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/auto_constrained.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/postfix.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/linkage.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pack.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/virt.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/reflect.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/next.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_assign.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_eq.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_constrained.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/pf_templ.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_enum.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_friend.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_deleted.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_deleted_copy.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_noexcept.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_nontrivial.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/pf_xobj.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_pre.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_post.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ref.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_post_value.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_deleted.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/tt_lookup.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_expr.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_dependent.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_pending.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_index.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_meta.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_args.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_variadic.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_alias.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_typename.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_sig.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_nested.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/tt_sfinae.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_tt_bounds.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_tt_empty.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_tt_negative.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_tt_single.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/virt_runtime.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_pure.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_void.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_constexpr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_multi.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_once.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_cross.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_value.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_except.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_cov.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_ref.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_member.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_tmpl.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_fail_const.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/virt_preonly.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/virt_postonly.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/opt_ptr.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/slice.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/clmul.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/simdmul.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/any_basic.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/any_random.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/any_different.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/any_hint.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/base_initializers.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/concept_except.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_deallocator.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_assign_reftype.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_virt_constexpr.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ftm.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/reflection_runtime.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/hosted_containers.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/rcu_basics.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/hp_basics.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/hp_threads.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/rcu_threads.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_basic.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_statement.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_test.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_guard.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_boolean.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_nested.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_decomp.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_multiple.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_refs.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_constexpr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_predicate.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_enumerator.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_match_exhaustive.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_guard.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_types.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_arity.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/match_optional.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_expected.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_variant.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_any.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_pointer.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_poly.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_decl_ref.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_match_narrow.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_variant.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/match_if.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_while.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_for.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_if_lifetime.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/match_if_constexpr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_match_init.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_escape.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_match_private.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/pointer_acquire.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/pointer_transport.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/pointer_roundtrip.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/pointer_volatile.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/pointer_atomic_constexpr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_pointer_constexpr.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/atomic_ref_cx.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_exact.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_repr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_vol.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/tag_word.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/tag_layout.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/tag_promise.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/tag_member.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/tag_null.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_tag_value.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_tag_signed.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_tag_alignment.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/map_lookup.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/view_at.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_view_index.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/expected_has_error.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/destroy_array.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/mdspan_copy.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/mdspan_stride.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_tag_cast.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/thread_hints.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/thread_stop.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_thread_duplicate.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_thread_missing.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/chars_default.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/chars_format.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/error_format.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/error_utf8.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/error_standalone.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_error_spec.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_error_precision.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/simd_iota.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/simd_bits.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/simd_compress.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/simd_memory.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_simd_narrow.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_simd_gather_size.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_simd_signed_reverse.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_simd_mask_iota.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/hive.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/hive_exceptions.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/hive_range.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_coroutines.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_values.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_scope.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_bulk.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_stop.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/exec_order.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_exec_receiver.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_exec_return.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/linalg_dense.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_blas1.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_blas2.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_blas3.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_complex.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_stride.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/linalg_norm.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/generate_random.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/generate_random_custom.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_generate_random.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/apply_bitset.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/atomic_reduce.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_reduce_threads.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_reduce_ptr.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_reduce_fp.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/atomic_flag_const.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_atomic_store_ref_const.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_atomic_const_wait.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/atomic_mask.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/sfinae_context.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/atomic_volatile_access.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/constexpr_container_list.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/constexpr_container_forward.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/constexpr_container_tree.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/constexpr_container_hash.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_constexpr_dealloc_interior.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_constexpr_dealloc_base.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ranges_hint_views.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/ranges_hint_vector.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/ranges_hint_exception.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/cmath26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_cmath26_domain.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/shared26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/shared_arrays26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/out_ptr26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/shared_cleanup26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/heap_downcast.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/barrier26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/simd_math_signatures.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/simd_complex26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/simd_math26.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/parallel_ranges.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/parallel_signatures.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_parallel_list.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/hardened202506.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_hardened_view.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_hardened_counted.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_hardened_shared.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ttp_basic.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_param.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_requires.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_packs.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_defaults.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_var.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/ttp_forward.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_ttp_concept.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ttp_mixed.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_binary.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_chained.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_inject.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "hosted/bad_ttp_param.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_anchor.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_value.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_signature.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_arity.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_noangle.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_redecl.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ttp_cnst.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_local.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_cc.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_deduced.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_constrained.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_nested.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_ordered.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_single.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_eligible.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/bad_ttp_dependent.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_mixed.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/bad_ttp_class_req.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "hosted/ttp_refine.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_default_class.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "hosted/ttp_empty.cpp",
+    "outcome": "compile"
+  },
+  {
+    "file": "common/labels.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "common/embedding.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "common/bad_nonloop.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_unknown.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_switch.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_octal.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_empty_octal.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_embed_offset.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/bad_embed_dup.cpp",
+    "outcome": "reject"
+  },
+  {
+    "file": "common/udl.cpp",
+    "outcome": "run"
+  },
+  {
+    "file": "common/suffix.cpp",
+    "outcome": "run"
+  }
+]

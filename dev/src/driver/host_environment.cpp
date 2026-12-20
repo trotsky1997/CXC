@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
+#include "support/path_identity.h"
 #include <unistd.h>
 
 #include <algorithm>
@@ -37,19 +38,15 @@ bool select_standard_includes(const std::string& arg, StandardIncludes& includes
 // compared by device and inode.
 void prune_include_paths(PreprocessorOptions& options)
 {
-	std::vector<std::pair<dev_t, ino_t>> seen;
-	const auto identity = [](const std::string& path, std::pair<dev_t, ino_t>& id) {
-		struct stat status;
-		if (stat(path.c_str(), &status) != 0 || !S_ISDIR(status.st_mode))
-			return false;
-		id = std::make_pair(status.st_dev, status.st_ino);
-		return true;
+	std::vector<path_identity::Key> seen;
+	const auto identity = [](const std::string& path, path_identity::Key& id) {
+		return path_identity::read(path, id, true);
 	};
 	const auto first = [&](const std::string& path) {
-		std::pair<dev_t, ino_t> id;
+		path_identity::Key id;
 		if (!identity(path, id))
 			return true;
-		for (const std::pair<dev_t, ino_t>& other : seen)
+		for (const path_identity::Key& other : seen)
 		{
 			if (other == id)
 				return false;
@@ -78,7 +75,7 @@ void prune_include_paths(PreprocessorOptions& options)
 				quote.push_back(path);
 		// CPP joins the two chains, coalescing only a repeated boundary.
 		const std::vector<std::string>& angle = user.empty() ? system : user;
-		std::pair<dev_t, ino_t> before, after;
+		path_identity::Key before, after;
 		if (!quote.empty() && !angle.empty() && identity(quote.back(), before) && identity(angle.front(), after) &&
 			before == after)
 			quote.pop_back();
@@ -294,6 +291,17 @@ std::string HostMacroText(const FeatureModes& modes, bool strict)
 		}
 		line = *end == '\n' ? end + 1 : end;
 	}
+	// A host version is not a GNU compatibility level. GCC 14 and later
+	// support explicit object parameters even in C++11 mode. The native
+	// compiler does not implement that extension. Keep the actual host
+	// ABI macros, but never select an unsupported C++ library code path.
+	if (!c_source)
+		text += "#if defined(__GNUC__) && __GNUC__ >= 14\n"
+				"#undef __GNUC__\n#define __GNUC__ 13\n"
+				"#undef __GNUG__\n#define __GNUG__ 13\n"
+				"#undef __GNUC_MINOR__\n#define __GNUC_MINOR__ 0\n"
+				"#undef __GNUC_PATCHLEVEL__\n#define __GNUC_PATCHLEVEL__ 0\n"
+				"#endif\n";
 	if (modes.language >= 20)
 	{
 		// The host probes run in C++11, where char8_t has no macro.
@@ -479,6 +487,9 @@ std::string BuiltLibrary()
 // g++-<version>. "" for a g++ that is not such a link.
 std::string DefaultCompilerVersion()
 {
+#ifdef _WIN32
+	return std::string();
+#else
 	std::string path = "/usr/bin/g++";
 	for (unsigned depth = 0; depth < 8; ++depth)
 	{
@@ -492,6 +503,7 @@ std::string DefaultCompilerVersion()
 	const size_t dash = path.rfind('-');
 	const std::string version = dash == std::string::npos ? std::string() : path.substr(dash + 1);
 	return IsVersion(version) ? version : std::string();
+#endif
 }
 
 // The system's GCC installation for the build's architecture that has the

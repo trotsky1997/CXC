@@ -40,7 +40,7 @@ struct NumberLiteral
 // both GNU modes; strict C++11 tools still reject GNU literal forms.
 namespace number_syntax {
 
-enum Feature : uint8_t
+enum Feature : uint16_t
 {
 	Binary = 1 << 0,
 	Separators = 1 << 1,
@@ -50,33 +50,44 @@ enum Feature : uint8_t
 	GnuCharacter = 1 << 5,
 	QuadSuffix = 1 << 6,
 	Imaginary = 1 << 7,
+	SizeSuffix = 1 << 8,
+	ExplicitOctal = 1 << 9,
 	Hosted = ExtendedFloat | ReservedSuffix | GnuCharacter | QuadSuffix
 };
 
 } // namespace number_syntax
 
-enum class NumberDialect : uint8_t
+enum class NumberDialect : uint16_t
 {
 	Cxx11 = 0,
 	Cxx14 = number_syntax::Binary | number_syntax::Separators,
-	Cxx17 = static_cast<uint8_t>(Cxx14) | number_syntax::HexFloat,
-	Gnu = static_cast<uint8_t>(Cxx17) | number_syntax::Hosted,
-	GnuC = static_cast<uint8_t>(Gnu) | number_syntax::Imaginary,
-	GnuCBeforeC23 = static_cast<uint8_t>(GnuC) & ~number_syntax::Separators,
-	GnuStream = static_cast<uint8_t>(Gnu) & ~number_syntax::ReservedSuffix,
-	HostedCxx11 = static_cast<uint8_t>(Gnu) & ~number_syntax::Separators,
+	Cxx17 = static_cast<uint16_t>(Cxx14) | number_syntax::HexFloat,
+	Cxx23 = static_cast<uint16_t>(Cxx17) | number_syntax::SizeSuffix,
+	Cxx29 = static_cast<uint16_t>(Cxx23) | number_syntax::ExplicitOctal,
+	Gnu = static_cast<uint16_t>(Cxx17) | number_syntax::Hosted,
+	HostedCxx23 = static_cast<uint16_t>(Cxx23) | number_syntax::Hosted,
+	HostedCxx29 = static_cast<uint16_t>(Cxx29) | number_syntax::Hosted,
+	GnuC = static_cast<uint16_t>(Gnu) | number_syntax::Imaginary,
+	GnuCBeforeC23 = static_cast<uint16_t>(GnuC) & ~number_syntax::Separators,
+	GnuStream = static_cast<uint16_t>(Gnu) & ~number_syntax::ReservedSuffix,
+	HostedCxx11 = static_cast<uint16_t>(Gnu) & ~number_syntax::Separators,
 	StrictHostedCxx11 = number_syntax::Hosted,
-	StrictHostedCxx14 = static_cast<uint8_t>(Cxx14) | number_syntax::Hosted
+	StrictHostedCxx14 = static_cast<uint16_t>(Cxx14) | number_syntax::Hosted
 };
+
+inline NumberDialect HostedNumberDialect(uint8_t edition)
+{
+	return edition >= 29 ? NumberDialect::HostedCxx29 : edition >= 23 ? NumberDialect::HostedCxx23 : NumberDialect::Gnu;
+}
 
 inline bool HasNumberSyntax(NumberDialect dialect, number_syntax::Feature feature)
 {
-	return (static_cast<uint8_t>(dialect) & feature) != 0;
+	return (static_cast<uint16_t>(dialect) & feature) != 0;
 }
 
 inline NumberDialect NumberStreamDialect(NumberDialect dialect)
 {
-	return static_cast<NumberDialect>(static_cast<uint8_t>(dialect) & ~number_syntax::ReservedSuffix);
+	return static_cast<NumberDialect>(static_cast<uint16_t>(dialect) & ~number_syntax::ReservedSuffix);
 }
 
 // Classifies a pp-number spelling. An integer literal also gets its value

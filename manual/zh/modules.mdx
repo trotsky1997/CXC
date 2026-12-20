@@ -1,0 +1,33 @@
+---
+title: "编译命名模块"
+description: "先编译接口单元，再把对应的目标文件传给链接器。"
+---
+
+使用完整的宿主 SDK，在空目录中把模块接口保存为 `math.cppm`。
+
+```cpp
+export module math;
+export int twice(int n) { return 2 * n; }
+```
+
+调用方保存为 `main.cpp`。
+
+```cpp
+import math;
+int main() { return twice(21) - 42; }
+```
+
+所有命令都需要从相同目录执行。程序正常结束时退出码为零。
+
+```bash
+cxc -std=c++29 --experimental=modules -c math.cppm -o math.o
+cxc -std=c++29 --experimental=modules -c main.cpp -o main.o
+cxc -std=c++29 math.o main.o -o app
+./app
+```
+
+调用方编译时需要编译器生成的模块文件，程序链接时还需要实现所在的目标文件。各方使用的编译器修订、目标、语言模式、ABI 和编译配置需要兼容。这些输入改变时，换用新的模块缓存。
+
+## 导入标准库
+
+宿主 SDK 提供匹配的标准库模块源文件。CX 工程出现 `import std;` 时，CX 会安排标准库模块编译，并在兼容的构建之间复用。直接调用编译器时，需要先编译匹配的标准库模块源文件。其他安装目录里的预编译模块可能使用不同的内部数据格式。

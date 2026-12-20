@@ -1,0 +1,43 @@
+---
+title: "Build the SDK"
+description: "Build Linux and Windows compilers from an x86-64 Linux host."
+---
+
+## Linux
+
+Use a case-sensitive filesystem. Keep the work directory outside this repository and avoid whitespace in its path. Check the [host packages and offline inputs](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md) before starting. The build verifies the upstream archive and applies the ordered patch series.
+
+```bash
+git clone https://github.com/trotsky1997/CXC.git
+cd CXC
+work=/var/tmp/cxc-17
+JOBS=6 bash sdk/build-linux.sh "$work"
+export CXC_HOME="$work/linux/stage/opt/cxc"
+export PATH="$CXC_HOME/bin:$PATH"
+cxc --version --json
+python3 sdk/tests/run.py --cxc "$CXC_HOME/bin/cxc" --jobs 4 --opt=-O2 --json linux.json
+```
+
+The Linux CXC prefix uses host C headers, libc, assembler and linker. The source checkout alone does not contain an operating system sysroot.
+
+## Windows
+
+Continue on the same Linux host. The build prepares a cross compiler and then a Windows-native host compiler with the MinGW-w64 UCRT ABI.
+
+```bash
+JOBS=6 bash sdk/build-windows.sh "$work"
+tar -C "$work/windows/prefix" -cf "$work/windows-sdk.tar" .
+```
+
+Copy the archive to the root of a Windows checkout of the same revision. Use a native Python installation for testing.
+
+```powershell
+New-Item -ItemType Directory -Force .\sdk-win | Out-Null
+tar.exe -xf .\windows-sdk.tar -C .\sdk-win
+.\sdk-win\bin\cxc.exe --version --json
+python .\sdk\tests\run.py --cxc .\sdk-win\bin\cxc.exe --jobs 4 --opt=-O2 --json windows.json
+```
+
+## Native engine only
+
+Use `make -j4 cxc` at the repository root for a faster development build of the cppgm path. Run `dev/cxc --version --json`. This build has a smaller dialect and cannot exercise the hosted standard library.

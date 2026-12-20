@@ -1,0 +1,31 @@
+---
+title: "选择编译路径"
+description: "用同一份输入查看原生 IR，并生成宿主可执行程序。"
+---
+
+## 一份输入，两套引擎
+
+创建 `twice.cpp`。这里不引用标准库头文件，以便两套引擎都能分析。
+
+```cpp
+int twice(int value) { return value * 2; }
+int main() { return twice(21) - 42; }
+```
+
+```bash
+cxc --backend=native --emit-lowir twice.cpp -o twice.ir
+cxc --backend=gcc --print-plan --json -std=c++23 twice.cpp
+cxc --backend=gcc -O2 twice.cpp -o twice
+```
+
+在 `twice.ir` 里查找这两个函数和返回操作。宿主程序执行应返回成功。通过外部构建工具调用时，可以用 `--print-plan --json` 查阅选择结果和实际参数。
+
+## 选择规则
+
+| 参数 | 行为 |
+| --- | --- |
+| `--backend=auto` | 在编译前决定路径。完整 SDK 的一般构建走 GNU，原生路径特有的参数选择 cppgm。 |
+| `--backend=native` | 指定 cppgm 前端、语义模型、LowIR 和原生代码生成。 |
+| `--backend=gcc` | 使用链接在 CXC 内的 GNU 驱动及配套编译阶段。 |
+
+一次编译失败不会自动换编译器重试。宿主程序会启动编译、汇编和链接子进程。请保留完整的安装目录。用 `cxc -print-prog-name=cc1plus` 查找宿主前端。

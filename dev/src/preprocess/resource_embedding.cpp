@@ -13,6 +13,12 @@
 
 namespace {
 
+#ifdef _WIN32
+const int kResourceFlags = O_RDONLY | O_BINARY;
+#else
+const int kResourceFlags = O_RDONLY | O_NONBLOCK;
+#endif
+
 bool IsPunctuatorToken(const PPToken& token, TokenKind kind)
 {
 	return token.kind == PPTokenKind::PreprocessingOpOrPunc && IsPunctuator(token.punctuator, kind);
@@ -21,6 +27,7 @@ bool IsPunctuatorToken(const PPToken& token, TokenKind kind)
 enum class Parameter : uint8_t
 {
 	Limit,
+	Offset,
 	Prefix,
 	Suffix,
 	IfEmpty,
@@ -105,6 +112,8 @@ Parameter ReadParameterName(const std::vector<PPToken>& tokens, std::size_t& i, 
 	}
 	if (length == 5 && std::memcmp(name, "limit", 5) == 0)
 		return Parameter::Limit;
+	if (length == 6 && std::memcmp(name, "offset", 6) == 0)
+		return Parameter::Offset;
 	if (length == 6 && std::memcmp(name, "prefix", 6) == 0)
 		return Parameter::Prefix;
 	if (length == 6 && std::memcmp(name, "suffix", 6) == 0)
@@ -185,6 +194,8 @@ struct Preprocessor::EmbedOperand
 	std::string name;
 	std::array<TokenRange, static_cast<std::size_t>(Parameter::Count)> parameters{};
 	uint64_t limit = std::numeric_limits<uint64_t>::max();
+	uint64_t offset = 0;
+	uint64_t count(uint64_t size) const { return offset < size ? std::min(limit, size - offset) : 0; }
 	bool angle = false;
 	bool supported = true;
 
@@ -201,7 +212,7 @@ Preprocessor::EmbedOperand Preprocessor::parse_embed(const std::vector<PPToken>&
 		const Parameter parameter = ReadParameterName(tokens, i, location);
 		const bool has_arguments = i < tokens.size() && IsPunctuatorToken(tokens[i], TokenKind::OP_LPAREN);
 		const TokenRange range = ReadParameterTokens(tokens, i, location);
-		if (parameter == Parameter::Count)
+		if (parameter == Parameter::Count || (parameter == Parameter::Offset && modes_.language < 29))
 		{
 			result.supported = false;
 			continue;
@@ -213,15 +224,22 @@ Preprocessor::EmbedOperand Preprocessor::parse_embed(const std::vector<PPToken>&
 			throw PreprocessError(location, "duplicate embed parameter");
 		slot = range;
 	}
-	const TokenRange range = result.range(Parameter::Limit);
-	if (range.first != 0)
+	for (Parameter field : { Parameter::Limit, Parameter::Offset })
 	{
+		const TokenRange range = result.range(field);
+		if (range.first == 0)
+			continue;
 		LimitTokens cursor(tokens, range);
 		const auto bound = evaluator_.evaluate_embed_limit(cursor);
 		if (bound.status != ControllingExpressionStatus::Valid ||
 			(!bound.value.is_unsigned && static_cast<int64_t>(bound.value.bits) < 0))
-			throw PreprocessError(location, "embed limit requires a nonnegative integer preprocessing expression");
-		result.limit = bound.value.bits;
+			throw PreprocessError(location,
+				field == Parameter::Limit ? "embed limit requires a nonnegative integer preprocessing expression"
+										  : "embed offset requires a nonnegative integer preprocessing expression");
+		if (field == Parameter::Limit)
+			result.limit = bound.value.bits;
+		else
+			result.offset = bound.value.bits;
 	}
 	return result;
 }
@@ -261,12 +279,12 @@ unsigned Preprocessor::has_embed(const std::vector<PPToken>& tokens, uint32_t lo
 	if (!operand.supported || !find_embed(operand, path, size))
 		return 0;
 	embed_dependencies_.emplace_back(std::move(path), in_system_header(location));
-	return std::min(size, operand.limit) == 0 ? 2 : 1;
+	return operand.count(size) == 0 ? 2 : 1;
 }
 
 void Preprocessor::run_embed(const PPToken& directive)
 {
-	if (!allow_c_extension(directive.begin, CEdition::C23, "#embed is a C23 extension"))
+	if (modes_.language == 0 && !allow_c_extension(directive.begin, CEdition::C23, "#embed is a C23 extension"))
 		throw PreprocessError(directive.begin, "#embed requires C23");
 
 	source_.request_header_name();
@@ -290,7 +308,7 @@ void Preprocessor::run_embed(const PPToken& directive)
 	if (!find_embed(operand, path, size))
 		throw PreprocessError(directive.begin, "embed resource not found");
 
-	size = std::min(size, operand.limit);
+	size = operand.count(size);
 	std::vector<PPToken> prefix = CopyTokens(
 		line_tokens_, operand.range(size ? Parameter::Prefix : Parameter::IfEmpty));
 	std::vector<PPToken> suffix;
@@ -298,17 +316,22 @@ void Preprocessor::run_embed(const PPToken& directive)
 		suffix = CopyTokens(line_tokens_, operand.range(Parameter::Suffix));
 	if (size != 0 || !prefix.empty())
 		source_.embed(std::unique_ptr<EmbeddedResource>(
-			new EmbeddedResource(path, size, directive.begin, std::move(prefix), std::move(suffix))));
+			new EmbeddedResource(path, operand.offset, size, directive.begin, std::move(prefix), std::move(suffix))));
 	embed_dependencies_.emplace_back(std::move(path), in_system_header(directive.begin));
 }
 
-EmbeddedResource::EmbeddedResource(
-	const std::string& path, uint64_t size, uint32_t location, std::vector<PPToken> prefix, std::vector<PPToken> suffix)
-	: prefix_(std::move(prefix)), suffix_(std::move(suffix)),
-	  fd_(size == 0 ? -1 : open(path.c_str(), O_RDONLY | O_NONBLOCK)), unread_(size), location_(location)
+EmbeddedResource::EmbeddedResource(const std::string& path, uint64_t offset, uint64_t size, uint32_t location,
+	std::vector<PPToken> prefix, std::vector<PPToken> suffix)
+	: prefix_(std::move(prefix)), suffix_(std::move(suffix)), fd_(size == 0 ? -1 : open(path.c_str(), kResourceFlags)),
+	  unread_(size), location_(location)
 {
 	if (size != 0 && fd_ < 0)
 		throw PreprocessError(location_, "cannot open embed resource");
+	if (size != 0 && offset != 0 && lseek(fd_, static_cast<off_t>(offset), SEEK_SET) == -1)
+	{
+		close(fd_);
+		throw PreprocessError(location_, "cannot seek in embed resource");
+	}
 }
 
 EmbeddedResource::~EmbeddedResource()

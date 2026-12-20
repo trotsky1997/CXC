@@ -1,0 +1,119 @@
+[
+  {
+    "name": "mingw-w64-binutils-2.47-1-x86_64.pkg.tar.zst",
+    "sha256": "a174f1b5894674b039d356878198e146053fa9527b282d6fac3acb46309b117d",
+    "urls": [
+      "https://geo.mirror.pkgbuild.com/extra/os/x86_64/mingw-w64-binutils-2.47-1-x86_64.pkg.tar.zst",
+      "https://archive.archlinux.org/packages/m/mingw-w64-binutils/mingw-w64-binutils-2.47-1-x86_64.pkg.tar.zst"
+    ],
+    "tree": "cross"
+  },
+  {
+    "name": "mingw-w64-crt-14.0.0-1-any.pkg.tar.zst",
+    "sha256": "a809d9b6608235e5b693f1ebda97aa6c3539783c84509cb8db3306ef56ad0a4f",
+    "urls": [
+      "https://geo.mirror.pkgbuild.com/extra/os/x86_64/mingw-w64-crt-14.0.0-1-any.pkg.tar.zst",
+      "https://archive.archlinux.org/packages/m/mingw-w64-crt/mingw-w64-crt-14.0.0-1-any.pkg.tar.zst"
+    ],
+    "tree": "cross"
+  },
+  {
+    "name": "mingw-w64-gcc-16.2.0-2-x86_64.pkg.tar.zst",
+    "sha256": "9fde71b655105ed8704fb1494a39f3b94d0a138df9dface881588e6cef4886f1",
+    "urls": [
+      "https://geo.mirror.pkgbuild.com/extra/os/x86_64/mingw-w64-gcc-16.2.0-2-x86_64.pkg.tar.zst",
+      "https://archive.archlinux.org/packages/m/mingw-w64-gcc/mingw-w64-gcc-16.2.0-2-x86_64.pkg.tar.zst"
+    ],
+    "tree": "cross"
+  },
+  {
+    "name": "mingw-w64-headers-14.0.0-1-any.pkg.tar.zst",
+    "sha256": "5b8d6e83aa5c3b456d96a12a4af51518ddd71600d66048ced4b34c0b40a3fb19",
+    "urls": [
+      "https://geo.mirror.pkgbuild.com/extra/os/x86_64/mingw-w64-headers-14.0.0-1-any.pkg.tar.zst",
+      "https://archive.archlinux.org/packages/m/mingw-w64-headers/mingw-w64-headers-14.0.0-1-any.pkg.tar.zst"
+    ],
+    "tree": "cross"
+  },
+  {
+    "name": "mingw-w64-winpthreads-14.0.0-1-any.pkg.tar.zst",
+    "sha256": "21a4dd95e8a5f0b802d8585e59024f2cfbbd435cee31ed31b511159d9d10579b",
+    "urls": [
+      "https://geo.mirror.pkgbuild.com/extra/os/x86_64/mingw-w64-winpthreads-14.0.0-1-any.pkg.tar.zst",
+      "https://archive.archlinux.org/packages/m/mingw-w64-winpthreads/mingw-w64-winpthreads-14.0.0-1-any.pkg.tar.zst"
+    ],
+    "tree": "cross"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-binutils-2.47-5-any.pkg.tar.zst",
+    "sha256": "5a7d1127df76c2a06e37659cee57b18a3e4a59b2714e71469aa90049831a667d",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-binutils-2.47-5-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst",
+    "sha256": "ba693dda4ac375af76ce481ff3a6e7481286546cc7dc6d56c7021dae34084157",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gmp-6.3.0-3-any.pkg.tar.zst",
+    "sha256": "c9b9a57e997e450ce420adc8878aac8a5625b918f40eba399a38b0d2cbc5aa91",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gmp-6.3.0-3-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst",
+    "sha256": "8a45dc317a285a036bddd79e01505d67b79e44ff49fc3f6e7177a5ea98d098cf",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst",
+    "sha256": "521ff237e112e56378d0a29457e88dabdccc1d8d1718d26cd813ab22e25ea875",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-mpc-1.4.1-1-any.pkg.tar.zst",
+    "sha256": "f06556e811c711ce91609484e31d358e4f495811ba29813bf2284a3b236d82ce",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-mpc-1.4.1-1-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-mpfr-4.2.2-4-any.pkg.tar.zst",
+    "sha256": "0c7e72f1250733d66cdd6227d53a22ecd549c06b6803370d3fc7b22e3732463c",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-mpfr-4.2.2-4-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-zlib-1.4-3-any.pkg.tar.zst",
+    "sha256": "6fdf77245cf360cb487e5494178092fc6108fdc6271f8c058af84cf679be9356",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zlib-1.4-3-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-zstd-1.6.0-1-any.pkg.tar.zst",
+    "sha256": "d3595d9ea9f2f8dc40c497c7386a4a666479833d9b46cc3a4ea8b70cf524e0e5",
+    "urls": [
+      "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zstd-1.6.0-1-any.pkg.tar.zst"
+    ],
+    "tree": "native"
+  }
+]

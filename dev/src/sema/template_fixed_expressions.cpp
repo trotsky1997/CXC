@@ -130,7 +130,8 @@ FixedFacts FixedLiteral(const TokenSpelling& spelling, TypeTable& types, uint8_t
 		out.null_constant = character.code_point == 0;
 		return out;
 	}
-	const NumberLiteral number = ClassifyNumber(spelling.text, spelling.length, NumberDialect::Gnu, types.target());
+	const NumberLiteral number = ClassifyNumber(
+		spelling.text, spelling.length, HostedNumberDialect(cxx_edition), types.target());
 	FixedFacts out = Unknown();
 	if (number.kind == NumberLiteralKind::Integer)
 	{

@@ -86,6 +86,59 @@ TOOLCHAIN_STAMP = .toolchain
 RUNNER_STATE_STAMP = $(OBJDIR)/.test_runner_mode
 
 all: $(TARGETS)
+ifneq ($(wildcard cxc.cpp),)
+all: cxc
+endif
+
+CXC_OUTPUT ?= cxc
+CXC_LINK_FLAGS ?=
+CXC_RESOURCE ?=
+CXC_ENGINE_OBJS = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CXC_NATIVE_SOURCE_IDS)))
+CXC_ENTRY_OBJS = $(OBJDIR)/entry/cxc.o $(OBJDIR)/entry/cxc_native.o
+$(OBJDIR)/entry/cxc.o: cxc.cpp $(COMPILE_CONFIG_STAMP)
+	@mkdir -p $(@D) $(DEPDIR)/entry
+	$(call quiet,CXX,$@)
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc.d -o $@ $<
+
+$(OBJDIR)/entry/cxc_native.o: cppgm.cpp $(COMPILE_CONFIG_STAMP)
+	@mkdir -p $(@D) $(DEPDIR)/entry
+	$(call quiet,CXX,$@)
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) -Dmain=cxc_native_main -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc_native.d -o $@ $<
+
+cxc: $(CXC_ENTRY_OBJS) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE) $(TOOLCHAIN_STAMP)
+	$(call quiet,LINK,$(CXC_OUTPUT))
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_LINK_FLAGS) -o $(CXC_OUTPUT).tmp $(CXC_ENTRY_OBJS) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE)
+	@mv -f $(CXC_OUTPUT).tmp $(CXC_OUTPUT)
+-include $(DEPDIR)/entry/cxc.d $(DEPDIR)/entry/cxc_native.d $(DEPDIR)/entry/cxc_gnu.d
+
+# Distribution profile. Link the C++ driver from the configured GCC
+# build tree, preserving the in-process native compiler in the same binary.
+# The upstream entry is a C ABI main. It and our main need distinct names.
+CXC_GNU_BUILD ?=
+CXC_OBJCOPY ?= objcopy
+CXC_GNU_DIR = $(abspath $(CXC_GNU_BUILD))/gcc
+CXC_GNU_OBJS = $(addprefix $(CXC_GNU_DIR)/,gcc.o ggc-none.o gcc-urlifier.o options-urls.o cp/g++spec.o driver-i386.o)
+CXC_GNU_LIBS = $(addprefix $(CXC_GNU_DIR)/,libcommon-target.a libcommon.a ../libcpp/libcpp.a ../libbacktrace/.libs/libbacktrace.a ../libiberty/libiberty.a ../libdecnumber/libdecnumber.a)
+CXC_GNU_ENTRY = $(OBJDIR)/entry/cxc_gnu.o $(OBJDIR)/entry/cxc_native.o $(OBJDIR)/entry/gnu_main.o
+CXC_HOSTED_OUTPUT ?= cxc-hosted
+CXC_GNU_LDFLAGS ?= -no-pie -static-libstdc++ -static-libgcc
+CXC_GNU_EXTRA_LIBS ?=
+
+$(OBJDIR)/entry/cxc_gnu.o: cxc.cpp $(COMPILE_CONFIG_STAMP)
+	@mkdir -p $(@D) $(DEPDIR)/entry
+	$(call quiet,CXX,$@)
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) -DCXC_LINK_GNU -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc_gnu.d -o $@ $<
+
+$(OBJDIR)/entry/gnu_main.o: $(CXC_GNU_DIR)/gcc-main.o
+	@mkdir -p $(@D)
+	$(Q)$(CXC_OBJCOPY) --redefine-sym main=cxc_gnu_main $< $@
+
+.PHONY: cxc-sdk
+cxc-sdk: $(CXC_GNU_ENTRY) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE) $(CXC_GNU_OBJS) $(CXC_GNU_LIBS) $(TOOLCHAIN_STAMP)
+	$(call quiet,LINK,$(CXC_HOSTED_OUTPUT))
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_LINK_FLAGS) $(CXC_GNU_LDFLAGS) -o $(CXC_HOSTED_OUTPUT).tmp \
+		$(CXC_GNU_ENTRY) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE) $(CXC_GNU_OBJS) $(CXC_GNU_LIBS) $(CXC_GNU_EXTRA_LIBS)
+	@mv -f $(CXC_HOSTED_OUTPUT).tmp $(CXC_HOSTED_OUTPUT)
 
 cppgm-telemetry-off:
 	$(Q)$(MAKE) OBJ='$(TELEMETRY_OFF_OBJ)' CPPGM_TEST_RUNNER=0 \
@@ -161,7 +214,7 @@ $(OBJDIR)/%.o: $(SRC)/%.cpp $(COMPILE_CONFIG_STAMP)
 	@mv -f $(DEPDIR)/$*.Td $(DEPDIR)/$*.d
 
 clean:
-	-rm -f $(TARGETS) cppgm-telemetry-off $(TOOLCHAIN_STAMP)
+	-rm -f $(TARGETS) cppgm-telemetry-off cxc cxc.exe cxc-hosted cxc-hosted.exe $(TOOLCHAIN_STAMP)
 	-rm -rf $(OBJDIR)
 
 $(DEPDIR)/%.d: ;

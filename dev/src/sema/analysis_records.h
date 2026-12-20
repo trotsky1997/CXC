@@ -75,6 +75,9 @@ struct BodyContext
 	// stacks of them (6.6.4: a goto names a label of its function).
 	size_t first_label;
 	size_t first_goto;
+	// Each entry is the first statement of a chain of labels. Functions
+	// and lambdas start their own empty stack (P3568).
+	std::vector<const syntax::Stmt*> enclosing_labels;
 	// A template definition's body: its statement rules that need no types
 	// (labels, jumps, bypassed initializations) are checked; the rest wait
 	// for its instantiations.

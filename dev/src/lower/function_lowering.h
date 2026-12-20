@@ -244,6 +244,7 @@ private:
 
 	struct JumpTargets
 	{
+		const syntax::Stmt* owner;
 		lowir::BlockId break_target;
 		// kNoId inside a switch statement.
 		lowir::BlockId continue_target;
@@ -792,6 +793,7 @@ private:
 	bool float_contract() const { return (c_float_settings_ & syntax::Stmt::FloatContract) != 0; }
 	RValue statement_expression(const syntax::StatementExpr& expr, lowir::Value object);
 	void enter_label(lowir::BlockId block);
+	void enter_named_label(const Identifier* label);
 	lowir::BlockId goto_label(const Identifier* label);
 	void declaration_statement(const syntax::Decl& decl);
 	void local_variable(const syntax::InitDeclarator& init, bool bypassed_initializer = false);
@@ -2335,6 +2337,7 @@ private:
 	PointerMap switch_blocks_;
 	PointerMap label_memo_;
 	PointerMap labels_;
+	PointerMap label_definitions_;
 	struct AutoInitLocal
 	{
 		const sema::Type* type;

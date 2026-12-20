@@ -1,0 +1,31 @@
+---
+title: "Choose the compilation path"
+description: "Inspect the selected engine and compare a native IR dump with a hosted program."
+---
+
+## One input, two engines
+
+Create `twice.cpp`. Use a translation unit with no library headers so both engines can analyze it.
+
+```cpp
+int twice(int value) { return value * 2; }
+int main() { return twice(21) - 42; }
+```
+
+```bash
+cxc --backend=native --emit-lowir twice.cpp -o twice.ir
+cxc --backend=gcc --print-plan --json -std=c++23 twice.cpp
+cxc --backend=gcc -O2 twice.cpp -o twice
+```
+
+In `twice.ir` look for the two functions and the return operation. The hosted executable should exit successfully. `--print-plan` is helpful when tracing compiler selection from another build tool. Combine it with `--json` to inspect actual arguments.
+
+## Selection rules
+
+| Flag | Behavior |
+| --- | --- |
+| `--backend=auto` | Selects a backend before compilation. A normal hosted SDK build uses GNU. Native-only options select cppgm. |
+| `--backend=native` | Requests the cppgm frontend, semantic model, LowIR and native code generation. |
+| `--backend=gcc` | Uses the linked GNU driver and its versioned compiler passes. |
+
+A failed compile does not cause a retry with another compiler. The hosted executable can start additional processes for compilation, assembly and linking. Keep the full installation together. Use `cxc -print-prog-name=cc1plus` to find the hosted frontend.

@@ -1,0 +1,43 @@
+---
+title: "构建 SDK"
+description: "从 Linux x86-64 主机构建 Linux 和 Windows 编译器。"
+---
+
+## Linux
+
+使用区分大小写的文件系统。工作目录必须在仓库外面，路径中避开空格。开始前核对[宿主依赖与离线输入](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md)。构建脚本会验证上游归档，再按顺序应用补丁。
+
+```bash
+git clone https://github.com/trotsky1997/CXC.git
+cd CXC
+work=/var/tmp/cxc-17
+JOBS=6 bash sdk/build-linux.sh "$work"
+export CXC_HOME="$work/linux/stage/opt/cxc"
+export PATH="$CXC_HOME/bin:$PATH"
+cxc --version --json
+python3 sdk/tests/run.py --cxc "$CXC_HOME/bin/cxc" --jobs 4 --opt=-O2 --json linux.json
+```
+
+独立的 Linux CXC 需要宿主 C 头文件、libc、汇编器和链接器。仅下载源码不会得到操作系统的完整目标环境。
+
+## Windows
+
+在同一台 Linux 主机上继续。脚本会先构建交叉编译器，再生成使用 MinGW-w64 UCRT ABI 的 Windows 原生编译器。
+
+```bash
+JOBS=6 bash sdk/build-windows.sh "$work"
+tar -C "$work/windows/prefix" -cf "$work/windows-sdk.tar" .
+```
+
+将归档复制到 Windows 上相同版本的仓库根目录。用原生 Python 执行测试。
+
+```powershell
+New-Item -ItemType Directory -Force .\sdk-win | Out-Null
+tar.exe -xf .\windows-sdk.tar -C .\sdk-win
+.\sdk-win\bin\cxc.exe --version --json
+python .\sdk\tests\run.py --cxc .\sdk-win\bin\cxc.exe --jobs 4 --opt=-O2 --json windows.json
+```
+
+## 单独构建原生引擎
+
+只开发 cppgm 路径时，在仓库根目录运行 `make -j4 cxc`，然后执行 `dev/cxc --version --json`。此路径支持的语言子集较小，无法验证完整宿主标准库。

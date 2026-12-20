@@ -530,6 +530,21 @@ void Analyzer::handlers(const syntax::Slice<syntax::Handler>& list, Scope* scope
 void Analyzer::statement(const syntax::Stmt& first, Scope* scope)
 {
 	check_stack(first.location);
+	struct LabelScope
+	{
+		BodyContext* owner;
+		~LabelScope()
+		{
+			if (owner != nullptr)
+				owner->enclosing_labels.pop_back();
+		}
+	};
+	LabelScope labels{ nullptr };
+	if (cxx_edition_ >= 29 && body_ != nullptr && syntax::LabelBody(first) != nullptr)
+	{
+		body_->enclosing_labels.push_back(&first);
+		labels.owner = body_;
+	}
 	for (const syntax::Stmt* current = &first; current != nullptr; current = syntax::LabelBody(*current))
 	{
 		const syntax::Stmt& stmt = *current;
@@ -823,10 +838,11 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 		}
 		return;
 	case syntax::StmtKind::Labeled:
-		if (body != nullptr && body->lambda != nullptr)
+		if (cxx_edition_ < 23 && body != nullptr && body->lambda != nullptr)
 			body->constexpr_lambda_ineligible = true;
 		if (body != nullptr)
-			label_statement(static_cast<const syntax::LabeledStmt&>(stmt), scope);
+			labels_.push_back(PendingLabel{
+				static_cast<const syntax::LabeledStmt&>(stmt).label, stmt.location, scope, scope->initialized });
 		return;
 	case syntax::StmtKind::Return:
 		if (body != nullptr && body->constructor_handlers)
@@ -867,13 +883,9 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 		return scoped_statement(ambiguous.reading(), scope, body);
 	}
 	case syntax::StmtKind::Break:
-		// 6.6.1p1, 6.6.2p1.
-		if (body != nullptr && body->loops == 0 && body->switch_statement == nullptr)
-			error(stmt.location, "break outside a loop or switch statement");
-		return;
 	case syntax::StmtKind::Continue:
-		if (body != nullptr && body->loops == 0)
-			error(stmt.location, "continue outside a loop");
+		if (body != nullptr)
+			resolve_jump(static_cast<const syntax::JumpStmt&>(stmt), *body);
 		return;
 	case syntax::StmtKind::Goto:
 	{
@@ -952,10 +964,43 @@ uint8_t Analyzer::ambiguous_reading(const syntax::AmbiguousStmt& stmt, Scope* sc
 	return 0;
 }
 
-void Analyzer::label_statement(const syntax::LabeledStmt& stmt, Scope* scope)
+void Analyzer::resolve_jump(const syntax::JumpStmt& jump, const BodyContext& body)
 {
-	// 6.1p1: a label's scope is its function (checked with the gotos).
-	labels_.push_back(PendingLabel{ stmt.label, stmt.location, scope, scope->initialized });
+	using syntax::StmtKind;
+	const bool stop = jump.kind == StmtKind::Break;
+	if (jump.label == nullptr)
+	{
+		if (!stop && body.loops == 0)
+			error(jump.location, "continue outside a loop");
+		if (stop && body.loops == 0 && body.switch_statement == nullptr)
+			error(jump.location, "break outside a loop or switch statement");
+		return;
+	}
+	for (size_t i = body.enclosing_labels.size(); i-- != 0;)
+	{
+		for (const syntax::Stmt* p = body.enclosing_labels[i]; p != nullptr; p = syntax::LabelBody(*p))
+		{
+			if (p->kind != StmtKind::Labeled || static_cast<const syntax::LabeledStmt*>(p)->label != jump.label)
+				continue;
+			// First bind the innermost match. Even an unsuitable target
+			// shadows any outer statements with the same label.
+			const syntax::Stmt* target = &syntax::ChosenReading(syntax::Unlabeled(*p));
+			if (target->selection_init)
+			{
+				const syntax::CompoundItems& items = static_cast<const syntax::CompoundStmt*>(target)->items;
+				target = items[items.size - 1];
+			}
+			const StmtKind kind = target->kind;
+			const bool loop = kind == StmtKind::While || kind == StmtKind::Do || kind == StmtKind::For ||
+				kind == StmtKind::RangeFor;
+			if (!loop && !(stop && kind == StmtKind::Switch))
+				error(jump.location,
+					stop ? "break label does not name a loop or switch" : "continue label does not name a loop");
+			jump.target = target;
+			return;
+		}
+	}
+	error(jump.location, "jump label does not name an enclosing statement");
 }
 
 bool Analyzer::bypasses_initialization(const PendingGoto& jump, const PendingLabel& label)
@@ -1017,7 +1062,7 @@ void Analyzer::check_gotos(const BodyContext& body)
 			(duplicate == nullptr || label->location < duplicate->location))
 			duplicate = &*label;
 	}
-	if (duplicate != nullptr)
+	if (duplicate != nullptr && cxx_edition_ < 29)
 		error(duplicate->location, "duplicate label");
 	for (size_t g = body.first_goto; g < gotos_.size(); ++g)
 	{
@@ -1025,6 +1070,8 @@ void Analyzer::check_gotos(const BodyContext& body)
 		const auto found = std::lower_bound(first, labels_.end(), key, by_name);
 		if (found == labels_.end() || found->label != gotos_[g].label)
 			error(gotos_[g].location, "goto names no label of the function");
+		if (found + 1 != labels_.end() && (found + 1)->label == found->label)
+			error(gotos_[g].location, "ambiguous goto label");
 		if (gotos_[g].scope != nullptr && bypasses_initialization(gotos_[g], *found))
 			error(gotos_[g].location, "goto bypasses a variable's initialization");
 	}
@@ -1509,13 +1556,13 @@ namespace {
 
 // A literal without a ud-suffix: of a fundamental type or an array of one,
 // with no associated namespace or class (3.4.2p2).
-bool PlainLiteral(const syntax::LiteralExpr& literal)
+bool PlainLiteral(const syntax::LiteralExpr& literal, NumberDialect dialect, target_model::Target target)
 {
 	const TokenSpelling& spelling = literal.spelling;
 	TextLiteralParts parts;
 	if (SplitTextLiteral(spelling.text, spelling.length, parts))
 		return parts.suffix_begin == spelling.length;
-	const NumberLiteralKind kind = ClassifyNumber(spelling.text, spelling.length).kind;
+	const NumberLiteralKind kind = ClassifyNumber(spelling.text, spelling.length, dialect, target).kind;
 	return kind == NumberLiteralKind::Integer || kind == NumberLiteralKind::Floating;
 }
 
@@ -1559,7 +1606,8 @@ const Type* Analyzer::known_argument_type(const syntax::Expr& expr, Scope* scope
 	switch (e->kind)
 	{
 	case syntax::ExprKind::Literal:
-		return PlainLiteral(static_cast<const syntax::LiteralExpr&>(*e)) ? fundamental : nullptr;
+		return PlainLiteral(static_cast<const syntax::LiteralExpr&>(*e), number_dialect_, types_.target()) ? fundamental
+																										   : nullptr;
 	case syntax::ExprKind::KeywordLiteral:
 		return static_cast<const syntax::KeywordLiteralExpr&>(*e).keyword != TokenKind::KW_THIS ? fundamental : nullptr;
 	case syntax::ExprKind::Sizeof:

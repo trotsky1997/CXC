@@ -1,0 +1,24 @@
+---
+title: "阅读与修改源码"
+description: "找到负责的前端，补充回归用例，保留可复现的构建输入。"
+---
+
+## 找到修改位置
+
+- [原生编译器](https://github.com/trotsky1997/CXC/tree/main/dev/src)包含词法、语法、语义分析、降低、LowIR、优化和代码生成。用例位置见[仓库指南](https://github.com/trotsky1997/CXC/blob/main/AGENTS.md)。
+- [驱动程序](https://github.com/trotsky1997/CXC/blob/main/dev/cxc.cpp)负责路径选择、校验选项和输出编译计划。
+- [宿主补丁](https://github.com/trotsky1997/CXC/tree/main/sdk/patches)和[前端源码](https://github.com/trotsky1997/CXC/tree/main/sdk/gcc)应用于经过校验的 GNU 源码树。原始归档应当保持不变。
+
+## 验证修改
+
+新增语言功能应有能通过的例子和应该被拒绝的例子。涉及代码生成时加运行测试。涉及模块归属和链接时，需要拆成独立翻译单元。
+
+```bash
+python3 sdk/tests/run.py --cxc "$CXC_HOME/bin/cxc" \
+  --jobs 4 --opt=-O2 --match 'private-|concept-module' --json checks.json
+make test-report
+make test-debuginfo
+make test-harness
+```
+
+第一条命令只筛选部分用例。去掉 `--match` 可运行完整 SDK 测试。比较两代编译器请按[自举文档](/zh/bootstrap)操作。按[组件来源说明](https://github.com/trotsky1997/CXC/blob/main/sdk/SOURCES.md)保留许可证和对应源码。

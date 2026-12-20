@@ -40,6 +40,20 @@ bool TakeUnsignedSuffix(const char* text, uint32_t length, uint32_t& pos)
 	return false;
 }
 
+// CXC: the C++23 size suffix selects the target's size type, not the
+// compiler host's. U may precede or follow Z, but L and Z cannot mix.
+bool ParseSizeSuffix(const char* text, uint32_t length, bool& is_unsigned)
+{
+	uint32_t pos = 0;
+	is_unsigned = TakeUnsignedSuffix(text, length, pos);
+	if (pos == length || (text[pos] != 'z' && text[pos] != 'Z'))
+		return false;
+	++pos;
+	if (!is_unsigned)
+		is_unsigned = TakeUnsignedSuffix(text, length, pos);
+	return pos == length;
+}
+
 unsigned TakeLongSuffix(const char* text, uint32_t length, uint32_t& pos)
 {
 	if (pos >= length || (text[pos] != 'l' && text[pos] != 'L'))
@@ -187,12 +201,33 @@ uint32_t DigitsEnd(const char* text, uint32_t length, uint32_t begin, unsigned r
 	return end;
 }
 
+NumberLiteral SizeLiteral(uint64_t value, bool is_unsigned, bool decimal, target_model::Target target, uint32_t end)
+{
+	const bool narrow = target_model::is_i386(target);
+	const FundamentalType signed_type = narrow ? FundamentalType::Int : FundamentalType::LongInt;
+	const FundamentalType unsigned_type = narrow ? FundamentalType::UnsignedInt : FundamentalType::UnsignedLongInt;
+	if (!is_unsigned && value <= MaxIntegerValue(signed_type, target))
+		return NumberLiteral{ NumberLiteralKind::Integer, signed_type, false, end, value };
+	if ((is_unsigned || !decimal) && value <= MaxIntegerValue(unsigned_type, target))
+		return NumberLiteral{ NumberLiteralKind::Integer, unsigned_type, false, end, value };
+	return NumberLiteral{ NumberLiteralKind::Invalid, FundamentalType::Int, false, end, 0 };
+}
+
 // An integer literal whose digits are [digits_begin, digits_end); anything
 // after them must be an integer-suffix or a ud-suffix.
 NumberLiteral ClassifyInteger(const char* text, uint32_t length, uint32_t digits_begin, uint32_t digits_end,
 	unsigned radix, NumberDialect dialect, target_model::Target target)
 {
 	NumberLiteral result = { NumberLiteralKind::Invalid, FundamentalType::Int, false, length, 0 };
+	bool is_unsigned = false;
+	if (digits_end < length && HasNumberSyntax(dialect, number_syntax::SizeSuffix) &&
+		ParseSizeSuffix(text + digits_end, length - digits_end, is_unsigned))
+	{
+		uint64_t value;
+		if (!AccumulateDigits(text, digits_begin, digits_end, radix, value))
+			return result;
+		return SizeLiteral(value, is_unsigned, radix == 10, target, length);
+	}
 	IntegerSuffix suffix;
 	NumberLiteralKind kind = NumberLiteralKind::Integer;
 	if (!ParseIntegerSuffix(text + digits_end, length - digits_end, suffix))
@@ -233,15 +268,15 @@ NumberLiteral ClassifyInteger(const char* text, uint32_t length, uint32_t digits
 	return result;
 }
 
-// A binary literal (C++14's 2.14.2, a GNU extension in C++11): `0b` or `0B`
-// and binary digits, typed as octal and hexadecimal literals are.
-NumberLiteral ClassifyBinary(const char* text, uint32_t length, NumberDialect dialect, target_model::Target target)
+// Binary and C++29 explicit octal literals share non-decimal type selection.
+NumberLiteral ClassifyPrefixed(
+	const char* text, uint32_t length, NumberDialect dialect, target_model::Target target, unsigned radix)
 {
-	const uint32_t end = DigitsEnd(text, length, 2, 2, dialect);
+	const uint32_t end = DigitsEnd(text, length, 2, radix, dialect);
 	if (end == 2)
 		return NumberLiteral{ NumberLiteralKind::Invalid, FundamentalType::Int, false, length, 0 };
-	NumberLiteral result = ClassifyInteger(text, length, 2, end, 2, dialect, target);
-	result.binary = true;
+	NumberLiteral result = ClassifyInteger(text, length, 2, end, radix, dialect, target);
+	result.binary = radix == 2;
 	return result;
 }
 
@@ -410,7 +445,10 @@ NumberLiteral ClassifyNumber(const char* text, uint32_t length, NumberDialect di
 		return ClassifyHexadecimal(text, length, dialect, target);
 	if (length >= 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B') &&
 		HasNumberSyntax(dialect, number_syntax::Binary))
-		return ClassifyBinary(text, length, dialect, target);
+		return ClassifyPrefixed(text, length, dialect, target, 2);
+	if (length >= 2 && text[0] == '0' && (text[1] == 'o' || text[1] == 'O') &&
+		HasNumberSyntax(dialect, number_syntax::ExplicitOctal))
+		return ClassifyPrefixed(text, length, dialect, target, 8);
 
 	uint32_t pos = DigitsEnd(text, length, 0, 10, dialect);
 	const uint32_t integer_digits = pos;
@@ -447,6 +485,8 @@ bool UserIntegerValue(const char* spelling, uint32_t suffix_begin, uint64_t& val
 		return AccumulateDigits(spelling, 2, suffix_begin, 16, value);
 	if (suffix_begin >= 2 && spelling[0] == '0' && (spelling[1] == 'b' || spelling[1] == 'B'))
 		return AccumulateDigits(spelling, 2, suffix_begin, 2, value);
+	if (suffix_begin >= 2 && spelling[0] == '0' && (spelling[1] == 'o' || spelling[1] == 'O'))
+		return AccumulateDigits(spelling, 2, suffix_begin, 8, value);
 	return AccumulateDigits(spelling, 0, suffix_begin, spelling[0] == '0' ? 8 : 10, value);
 }
 
