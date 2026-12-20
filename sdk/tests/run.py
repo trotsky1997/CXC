@@ -94,6 +94,19 @@ class Case:
             if not reject:
                 require((self.folder / "obj.o").is_file(), "missing object")
 
+    def check_imports(self):
+        inspector = self.cx.parent / ("objdump.exe" if WINDOWS else "objdump")
+        tool = str(inspector) if inspector.is_file() else shutil.which("objdump")
+        require(bool(tool), "objdump is needed for freestanding import checks")
+        imports = subprocess.check_output([tool, "-p", EXE], cwd=self.folder, env=self.env,
+                                          timeout=15, text=True, errors="replace")
+        if WINDOWS:
+            dlls = re.findall(r"DLL Name:\s*(\S+)", imports.lower(), re.I)
+            require(dlls == ["kernel32.dll"] and "ExitProcess" in imports,
+                    "unexpected PE imports " + str(dlls))
+        else:
+            require("NEEDED" not in imports and "INTERP" not in imports, "has ELF dependencies")
+
     def special(self, task):
         for src in (ROOT / "special").iterdir():
             if src.is_file():
@@ -132,17 +145,50 @@ class Case:
                     and "-lcxc-freestanding" in plan["argv"], "freestanding runtime plan")
             self.invoke(args)
             self.invoke([], program=True)
-            inspector = self.cx.parent / ("objdump.exe" if WINDOWS else "objdump")
-            tool = str(inspector) if inspector.is_file() else shutil.which("objdump")
-            require(bool(tool), "objdump is needed for freestanding import checks")
-            imports = subprocess.check_output([tool, "-p", EXE], cwd=self.folder, env=self.env,
-                                              timeout=15, text=True, errors="replace")
-            if WINDOWS:
-                dlls = re.findall(r"DLL Name:\s*(\S+)", imports.lower(), re.I)
-                require(dlls == ["kernel32.dll"] and "ExitProcess" in imports,
-                        "unexpected PE imports " + str(dlls))
-            else:
-                require("NEEDED" not in imports and "INTERP" not in imports, "has ELF dependencies")
+            self.check_imports()
+        elif task == "extensions":
+            root = self.cx.parents[1] / "include/c++/17.0.0/cx"
+            common = ["-std=c++29", self.opt, "-pthread", "-fmodules"]
+            libs = ["-lws2_32"] if WINDOWS else []
+            objects = []
+            for name in ["async", "testing", "net", "http", "json", "process"]:
+                obj = name + ".o"
+                self.invoke([*common, "-x", "c++", "-c", str(root / (name + ".cppm")), "-o", obj])
+                objects.append(obj)
+            self.invoke([*common, "extensions.cpp", *objects, *libs, "-o", EXE])
+            self.invoke([], program=True)
+        elif task == "extension-headers":
+            libs = ["-lws2_32"] if WINDOWS else []
+            self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_USE_HEADERS", "extensions.cpp",
+                         *libs, "-o", EXE])
+            self.invoke([], program=True)
+        elif task == "cxrt-division":
+            source = ROOT.parent / "runtime/integer.cpp"
+            names = ["divti3", "modti3", "divmodti4", "udivti3", "umodti3", "udivmodti4"]
+            self.invoke([self.opt, "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-exceptions",
+                         *[f"-D__{name}=trial_{name}" for name in names],
+                         "-c", str(source), "-o", "integer.o"])
+            self.invoke([self.opt, "rt_arithmetic.cpp", "integer.o", "-o", EXE])
+            self.invoke([], program=True)
+        elif task == "cxrt-guards":
+            names = ["guard_acquire", "guard_release", "guard_abort", "atexit", "finalize",
+                     "pure_virtual", "deleted_virtual"]
+            self.invoke([self.opt, "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-exceptions",
+                         *[f"-D__cxa_{name}=trial_{name}" for name in names],
+                         "-D__dso_handle=trial_handle", "-Datexit=trial_plain", "-Dabort=trial_abort",
+                         "-D__glibcxx_assert_fail=trial_assert", "-c", str(ROOT.parent / "runtime/abi.cpp"),
+                         "-o", "abi.o"])
+            self.invoke([self.opt, "rt_guard.cpp", "abi.o", "-lcxrt", "-pthread", "-o", EXE])
+            self.invoke([], program=True)
+        elif task == "cxrt":
+            args = ["--runtime=freestanding", "-std=c++29", self.opt, "rt_main.cpp", "-o", EXE]
+            plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
+            libraries = ["-lcxc-freestanding", "-lcxabi", "-lcxrt", "-lgcc"]
+            require([arg for arg in plan["argv"] if arg in libraries] == libraries, "runtime selection")
+            self.invoke(args)
+            output = self.invoke(["a b", "", 'q"t', "tail \\", "\u96ea"], program=True)
+            require(output.splitlines() == ["cxrt", "atexit", "local", "global"], "teardown " + repr(output))
+            self.check_imports()
         elif task == "runtime":
             for flags in [[], ["-shared"], ["-c"], ["-static-libstdc++"], ["--runtime=shared"],
                           ["--runtime=static"]]:
@@ -302,7 +348,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['host-default', 'runtime', 'freestanding', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
     tests.extend(('driver/' + s, None, s) for s in special)
     tests = [t for t in tests if args.match.search(t[0])]
     require(bool(tests), "no selected tests")

@@ -89,7 +89,7 @@ def prepare_sdk(sdk, stage):
 
 
 def source_fingerprint(root):
-    groups = (["cx.toml", "sdk/packages", "sdk/runtime/memory.cpp", "dev/src",
+    groups = (["cx.toml", "sdk/packages", "sdk/runtime", "dev/src",
                "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest", "dev/cxc_platform.h"])
     files = {}
     for name in groups:
@@ -110,15 +110,14 @@ def source_fingerprint(root):
 
 def checkout(work):
     """Materialize only declared source inputs, never an old cache or generated host header."""
-    for name in ["cx.toml", "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest",
-                 "sdk/runtime/memory.cpp"]:
+    for name in ["cx.toml", "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest"]:
         target = work / name
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT / name, target)
     for header in DEV.glob("*.h"):
         if header.name != "cppgm_builtin_host_config.h":
             shutil.copyfile(header, work / "dev" / header.name)
-    for name in ["dev/src", "sdk/packages"]:
+    for name in ["dev/src", "sdk/packages", "sdk/runtime"]:
         shutil.copytree(ROOT / name, work / name,
                         ignore=shutil.ignore_patterns(".cx", "cx.lock", "gcm.cache", "*.o", "*.gch"))
 
@@ -134,7 +133,7 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
         env.pop(key, None)
     cmd = [cx, "build", "--workspace", "--compiler", "cxc", "--release", "--offline",
            "--rebuild", "--json", "-j", str(options.jobs)]
-    print(f"Building {len(inputs['sources']) + 4} units using {cx} and {compiler}", flush=True)
+    print(f"Building {len(inputs['sources']) + 10} units using {cx} and {compiler}", flush=True)
     result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
@@ -147,7 +146,9 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
           "wrong hosted driver")
     expected = {"engine": ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]],
                 "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
-                "runtime": ["sdk/runtime/memory.cpp"]}
+                "runtime": ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"],
+                "cxabi": ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"],
+                "cxrt": ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp"]}
     check(set(report["outputs"]) == set(expected), "missing CX workspace target")
     check(report["compiled"] == len(report["units"]) == sum(map(len, expected.values()))
           and report["cached"] == 0, "expected a clean compilation of every source")
@@ -164,6 +165,9 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
                         "sourceSha256": unit["sourceSha256"], "sha256": sha(unit["object"])})
     check(not any(expected.values()), "incomplete CX source set")
     links = report["links"]
+    for pkg in ("runtime", "cxabi", "cxrt"):
+        check(links[pkg][1] == "rcsD" and len(links[pkg]) == 3 + sum(
+            u["package"] == pkg for u in report["units"]), "incomplete freestanding archive " + pkg)
     for pkg in ("engine", "cxc", "cxc-native"):
         if WIN and pkg == "engine":
             tool = compiler.parent / "ar.exe"
@@ -200,9 +204,10 @@ def generation(previous, dest, inputs, options, fresh=False):
     env = runtime_env(compiler, work)
     report, proof = compile_workspace(options.cx, compiler, work, inputs, options, env)
     products = {}
-    runtime = Path("lib/gcc") / report["compiler"]["triple"] / report["compiler"]["engineVersion"] / "libcxc-freestanding.a"
+    runtime = Path("lib/gcc") / report["compiler"]["triple"] / report["compiler"]["engineVersion"]
     for alias, relative in (("cxc", Path("bin") / NAME), ("cxc-native", Path("bin") / NATIVE),
-                            ("runtime", runtime)):
+                            ("runtime", runtime / "libcxc-freestanding.a"),
+                            ("cxabi", runtime / "libcxabi.a"), ("cxrt", runtime / "libcxrt.a")):
         out = dest / relative
         product = Path(report["outputs"][alias])
         check(product.is_file() and not product.is_symlink() and
@@ -211,9 +216,20 @@ def generation(previous, dest, inputs, options, fresh=False):
         shutil.copy2(product, tmp)
         tmp.replace(out)
         products[relative.name] = sha(out)
-        if alias != "runtime":
+        if alias in ("cxc", "cxc-native"):
             cap = describe(out, work)
             check(cap["backend"] == ("gcc" if alias == "cxc" else "native"), "wrong engine")
+    inc = dest / "include/c++" / report["compiler"]["engineVersion"] / "cx"
+    inc.mkdir(parents=True, exist_ok=True)
+    public = work / "sdk/runtime/include/cx"
+    for source in sorted(public.iterdir()):
+        check(source.is_file() and source.suffix in {".cppm", ".hpp"} and not source.is_symlink(),
+              "unexpected runtime input " + str(source))
+        header = inc / source.name
+        tmp = header.with_name(header.name + ".new")
+        shutil.copyfile(source, tmp)
+        tmp.replace(header)
+        products[header.name] = sha(header)
     subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", dest], check=True)
     new = dest / "bin" / NAME
     test_env = runtime_env(new, work)

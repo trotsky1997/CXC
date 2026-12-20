@@ -34,7 +34,8 @@ The exact fixtures live in [cases.json](tests/cases.json) and the driver section
 ## Runtime boundaries
 
 - `--runtime=auto` selects static C++ runtime support for an ordinary hosted executable. `--runtime=shared` requests the shared C++ runtime. `--runtime=static` selects static C++ runtime libraries. A static C++ runtime alone does not remove dependencies on the OS or C library.
-- `--runtime=freestanding` disables default startup files and hosted libraries. It selects CXC memory routines and compiler helpers. Supply an entry point, any required OS imports and a valid calling convention. See [the executable example](tests/special/free.cpp).
+- `--runtime=freestanding` disables default startup files and hosted libraries. The CXC archives supply startup, memory and string operations, compiler helpers, allocation and object lifetime hooks. The driver includes libgcc and on Windows Kernel32. Use [ordinary main](tests/special/rt_main.cpp) or [supply a custom entry](tests/special/free.cpp). This x86-64 profile omits exceptions, RTTI and general TLS support. See the [runtime guide](../manual/runtime.mdx).
+- Hosted builds can use the bundled [C++ extension headers and named modules](runtime/include/cx). [One executable](tests/special/extensions.cpp) combines the JSON parser, tests, thread pool, process runner, TCP and cleartext HTTP/1.1 support.
 - The Windows hosted compiler produces PE x86-64 UCRT programs. A native-engine ELF produced on Windows needs a suitable execution environment. The suite checks that file's format there. Linux also executes native ELF cases.
 - Experimental interfaces, compiled modules and internal dumps can change between builds. Pin the compiler and the source record to reproduce a build.
 

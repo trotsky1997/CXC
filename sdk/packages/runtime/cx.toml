@@ -17,7 +17,7 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxc-freestanding.a"
-sources = ["sdk/runtime/memory.cpp"]
+sources = ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"]
 
 [native.common]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]

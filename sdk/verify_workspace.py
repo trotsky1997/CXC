@@ -13,7 +13,7 @@ def main():
     data = tomllib.loads((ROOT / "cx.toml").read_text(encoding="utf-8"))
     assert data["policy"] == {"default-cpp": 29, "allowed-cpp": [29]}
     members = data["workspace"]["members"]
-    assert set(members) == {"engine", "cxc", "cxc-native", "runtime"}
+    assert set(members) == {"engine", "cxc", "cxc-native", "runtime", "cxabi", "cxrt"}
     files = {}
     for key, folder in members.items():
         config = tomllib.loads((ROOT / folder / "cx.toml").read_text(encoding="utf-8"))
@@ -26,7 +26,17 @@ def main():
         for name in files[key]:
             assert (ROOT / name).resolve(strict=True).is_relative_to(ROOT)
     assert files["cxc"] == files["cxc-native"] == ["dev/cxc.cpp"]
-    assert files["runtime"] == ["sdk/runtime/memory.cpp"]
+    assert files["runtime"] == ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"]
+    assert files["cxabi"] == ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"]
+    assert files["cxrt"] == ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp"]
+    support = files["runtime"] + files["cxabi"] + files["cxrt"]
+    assert sorted(support) == sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "sdk/runtime").glob("*.cpp"))
+    headers = ROOT / "sdk/runtime/include/cx"
+    modules = {"runtime", "testing", "net", "http", "async", "process", "json"}
+    assert {p.stem for p in headers.glob("*.cppm")} == modules
+    for name in modules:
+        assert f"export module cx.{name};" in (headers / (name + ".cppm")).read_text(encoding="utf-8")
+        assert (headers / (("freestanding" if name == "runtime" else name) + ".hpp")).is_file()
     goal = "inputs:\n\t@printf '%s\\n' $(CXC_NATIVE_SOURCE_IDS)\n"
     result = subprocess.run(["make", "--no-print-directory", "-s", "-f", "frontend_source_sets.mk",
                              "-f", "-", "inputs"], cwd=ROOT / "dev", text=True, input=goal,

@@ -34,7 +34,7 @@ On Windows use native PowerShell with paths to the Windows versions of both tool
 python -I .\sdk\bootstrap.py --cx .\cx-sdk\bin\cx.exe --sdk .\cx-sdk\lib\cxc --out .\rebuilt -j 4 --test
 ```
 
-The [root workspace](../cx.toml) has four members. The shared engine links into the hosted driver and the native driver. The runtime member builds the freestanding archive. `sdk/packages/engine/cx.toml` lists the engine sources. Run `python3 -I sdk/verify_workspace.py` to compare these with the course Makefile. That comparison is independent of the release build.
+The [root workspace](../cx.toml) has six members. The shared engine links into the hosted driver and the native driver. Three archives provide memory and string functions (`runtime`), C++ startup and lifecycle hooks (`cxabi`), and arithmetic and operating system primitives (`cxrt`). The installed public headers and module sources are part of the comparison. `sdk/packages/engine/cx.toml` lists the engine sources. Run `python3 -I sdk/verify_workspace.py` to compare these with the course Makefile. That comparison is independent of the release build.
 
 For each generation CX runs `build --workspace --release --offline --rebuild --compiler cxc --json`. The script checks the compiler identity, sources, link order, C++29 dialect and experimental flags on every unit, then installs the products into a fresh SDK. Compare `bootstrap.json` and the second-generation `tests.json`. The hosted passes and GNU link inputs come from the seed in this comparison.
 

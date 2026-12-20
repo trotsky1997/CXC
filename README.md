@@ -53,7 +53,7 @@ The hosted scripts pin GCC source and Windows cross-build inputs by SHA-256. Bui
 
 ## Self-hosting
 
-The [CXC workspace](cx.toml) and [CX workspace](https://github.com/trotsky1997/CX/blob/main/cx.toml) both require the CXC C++29 preview profile. The release bootstrap uses CX for every project target. CXC compiles the native frontend, hosted and native drivers and freestanding runtime. Both the build tool and compiler change over to the first generation for the second build.
+The [CXC workspace](cx.toml) and [CX workspace](https://github.com/trotsky1997/CX/blob/main/cx.toml) both require the CXC C++29 preview profile. The release bootstrap uses CX for every project target. CXC compiles the native frontend, hosted and native drivers and [three runtime archives](manual/runtime.mdx). Both the build tool and compiler change over to the first generation for the second build.
 
 ```sh
 cd ../CX

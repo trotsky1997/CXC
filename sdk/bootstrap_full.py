@@ -27,10 +27,13 @@ def inventory(sdk):
     bins = ["bin/" + n for n in ["cxc","cxc-native","gcc","g++","cpp","gcov"]]
     passes = [f"libexec/gcc/{REL}/" + n for n in ["cc1","cc1plus","collect2","lto1","lto-wrapper"]]
     support = [f"lib/gcc/{REL}/" + n
-               for n in ["libgcc.a","libgcc_eh.a","libcxc-freestanding.a","crtbegin.o","crtend.o"]]
+               for n in ["libgcc.a","libgcc_eh.a","libcxc-freestanding.a","libcxabi.a","libcxrt.a","crtbegin.o","crtend.o"]]
     libs = ["lib64/" + n for n in ["libstdc++.a","libstdc++.so.6","libgcc_s.so.1","libatomic.a",
                                     "libgomp.a","libasan.a","libubsan.a","libtsan.a"]]
-    return {name:digest(sdk/name) for name in bins + passes + support + libs}
+    public = Path(__file__).resolve().parent / "runtime/include/cx"
+    headers = ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())
+               if p.is_file() and p.suffix in (".hpp", ".cppm")]
+    return {name:digest(sdk/name) for name in bins + passes + support + libs + headers}
 
 
 def environment(sdk,jobs):

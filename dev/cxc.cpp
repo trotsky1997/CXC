@@ -34,6 +34,7 @@ struct Request
 	bool skip_runtime = false;
 	bool compile_only = false;
 	bool static_runtime = false;
+	bool custom_entry = false;
 };
 
 bool begins(const std::string& value, const char* prefix)
@@ -173,6 +174,9 @@ void parse(Request& request, const Strings& args)
 				arg == "-fsyntax-only" || arg == "-fpreprocessed" || arg == "-fmodule-only" || arg == "--sysroot" ||
 				begins(arg, "--sysroot=") || arg == "-isysroot" || begins(arg, "-print-") || begins(arg, "-dump") ||
 				begins(arg, "-fsanitize=") || arg == "-nostartfiles";
+			request.custom_entry |= arg == "-nostartfiles" || arg == "-e" || arg == "--entry" ||
+				begins(arg, "--entry=") || begins(arg, "-Wl,-e,") || begins(arg, "-Wl,--entry=") ||
+				begins(arg, "-Wl,--entry,") || begins(arg, "-Wl,-e=");
 			request.static_runtime |= arg == "-static" || arg == "-static-libstdc++" || arg == "-static-pie";
 			if (begins(arg, "-x") && arg.size() > 2)
 			{
@@ -324,8 +328,23 @@ Strings command(const std::string& engine, Request& request)
 	}
 	if (request.runtime == "freestanding" && !request.compile_only)
 	{
+		if (!request.custom_entry)
+		{
+#ifdef _WIN32
+			args.push_back("-Wl,-u,mainCRTStartup,-e,mainCRTStartup");
+#else
+			args.push_back("-Wl,-u,_start");
+#endif
+		}
+		args.push_back("-Wl,--start-group");
 		args.push_back("-lcxc-freestanding");
+		args.push_back("-lcxabi");
+		args.push_back("-lcxrt");
 		args.push_back("-lgcc");
+#ifdef _WIN32
+		args.push_back("-lkernel32");
+#endif
+		args.push_back("-Wl,--end-group");
 	}
 	return args;
 }
@@ -378,7 +397,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
-					  "  --runtime=freestanding          no CRT or standard libraries; provide your own entry\n"
+					  "  --runtime=freestanding          cxrt + cxabi, main() or an explicit linker entry\n"
 					  "  --internal-link                 native executable with the internal linker\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";

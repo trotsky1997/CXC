@@ -18,10 +18,41 @@ cxc -std=c++23 --runtime=static answer.cpp -o answer
 | `auto` | 一般宿主可执行程序默认使用静态 C++ 运行库。 |
 | `shared` | 应用动态加载匹配的 C++ 运行库，执行机需要提供它。 |
 | `static` | 静态链接 C++ 运行库，操作系统的 C 库或其他动态库仍可能存在。 |
-| `freestanding` | 移除普通启动文件和宿主库，入口与系统接口由程序提供。 |
+| `freestanding` | 链接 CXC 随附的最小运行库。在 x86-64 上可直接编写 `main`，也可指定自己的入口。 |
 
 ## 检查最终程序
 
 在 Linux 用 `readelf -d answer` 查看动态依赖。在 Windows 用 `objdump -p answer.exe` 查看 DLL 导入项。编译器自身运行所需的库和用户程序的依赖要分开核对。
 
 [独立环境测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp)实际执行内存辅助函数、数组排序和平台退出逻辑。也可以参考其中与目标平台约定有关的入口和调用方式。
+
+## 用随附的库编写小程序
+
+将下列程序保存成 `echo.cpp`。它打印第一个参数后退出。这个头文件不需要任何系统头文件。在 [CX 工程](https://trotsky1997.github.io/CX/zh/guide/runtime/)中也可使用 `import cx.runtime;`。
+
+```cpp
+#include <cx/freestanding.hpp>
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    return cx::rt::println(argv[1]) ? 0 : 1;
+}
+```
+
+```bash
+cxc -std=c++23 --runtime=freestanding --print-plan --json echo.cpp
+cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
+./echo-app hello
+```
+
+Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调用 `main`。Windows x64 入口 `mainCRTStartup` 将命令行转换为 UTF-8。两种环境都会在正常返回时运行已注册的析构函数并传递退出状态。请显式写出返回值。指定 `-Wl,--entry=your_entry` 后由程序接管启动和退出。
+
+| 归档库 | 职责 |
+| --- | --- |
+| `libcxc-freestanding.a` | 内存操作、字符串长度、搜索和比较 |
+| `libcxabi.a` | 启动、静态局部变量初始化保护、退出回调、分配运算符和纯虚调用陷阱 |
+| `libcxrt.a` | 有符号与无符号的 128 位除法和余数、对齐分配、写出数据和退出进程 |
+
+链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。`new` 分配失败时可能终止进程。需要恢复时可用 `cx::rt::buffer`，检查其布尔值再继续。
+
+宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。

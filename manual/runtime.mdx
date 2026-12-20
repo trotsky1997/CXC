@@ -18,10 +18,41 @@ cxc -std=c++23 --runtime=static answer.cpp -o answer
 | `auto` | Normal hosted executables default to static C++ runtime support. |
 | `shared` | The application loads the matching shared C++ runtime. Provide it on the execution host. |
 | `static` | Link static C++ runtime libraries. The platform C library or other shared dependencies can remain. |
-| `freestanding` | Omit normal startup files and hosted libraries. The program supplies the entry point and operating system interface. |
+| `freestanding` | Link the bundled minimal runtime. Use `main` on x86-64 or specify your own entry point. |
 
 ## Check the final executable
 
 On Linux inspect `readelf -d answer` for required shared objects. On Windows inspect `objdump -p answer.exe` for DLL imports. Compiler host dependencies and application dependencies are separate.
 
 The [freestanding fixture](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp) exercises memory helpers, array sorting and platform exit paths. It also shows the entry point and calling convention assumptions that have to match the target.
+
+## Build a small program with the SDK
+
+Save the following as `echo.cpp`. It writes its first argument and exits. The header uses no system includes. A [CX project](https://trotsky1997.github.io/CX/guide/runtime/) can use `import cx.runtime;` instead.
+
+```cpp
+#include <cx/freestanding.hpp>
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    return cx::rt::println(argv[1]) ? 0 : 1;
+}
+```
+
+```bash
+cxc -std=c++23 --runtime=freestanding --print-plan --json echo.cpp
+cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
+./echo-app hello
+```
+
+On Linux x86-64, `_start` reads the initial stack, invokes constructors and calls `main`. On Windows x64, `mainCRTStartup` decodes the command line as UTF-8. Both paths run registered destructors on normal return and propagate the exit status. Write an explicit return. Passing `-Wl,--entry=your_entry` makes the program responsible for startup and exit.
+
+| Archive | Responsibility |
+| --- | --- |
+| `libcxc-freestanding.a` | Byte operations, string length, search and comparisons |
+| `libcxabi.a` | Startup, guarded initialization, exit registrations, allocation operators and pure virtual call traps |
+| `libcxrt.a` | Signed and unsigned 128-bit division and remainder, aligned storage, output and process exit |
+
+The linker draws members from the archives as needed. The driver also supplies libgcc for other compiler helpers. Linux uses system calls for memory, writes and exit. Windows uses Kernel32. This profile omits the ordinary hosted C and C++ libraries. It supplies no exception unwinder, RTTI, TLS runtime, stack protector or general thread library. Allocating with `new` can terminate the process on failure. Use a `cx::rt::buffer` and check its boolean value to handle allocation failure.
+
+For a hosted build, the SDK also includes [six application modules](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx). They are extensions outside the ISO standard library. See the [combined example](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp). Build with `-DCX_USE_HEADERS` for the header form. When building it directly, use `-pthread` and, on Windows, link `-lws2_32`.

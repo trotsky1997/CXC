@@ -4,6 +4,8 @@ default = "cxc"
 [workspace.members]
 engine = "sdk/packages/engine"
 runtime = "sdk/packages/runtime"
+cxabi = "sdk/packages/cxabi"
+cxrt = "sdk/packages/cxrt"
 cxc = "sdk/packages/cxc"
 cxc-native = "sdk/packages/native"
 
