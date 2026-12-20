@@ -261,7 +261,8 @@ void BodyWriter::run()
 		for (size_t begin = 0; begin < function_.assembly_directives.size();)
 		{
 			const auto end = function_.assembly_directives.find('\n', begin);
-			text_ += "\t.ascii " + quoted_assembly_string(function_.assembly_directives.substr(begin, end - begin)) + '\n';
+			text_ += "\t.ascii " + quoted_assembly_string(function_.assembly_directives.substr(begin, end - begin)) +
+				'\n';
 			begin = end + 1;
 		}
 	}

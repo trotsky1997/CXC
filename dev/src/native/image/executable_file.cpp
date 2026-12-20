@@ -1,7 +1,7 @@
 #include "native/image/executable_file.h"
 
 #include <cstdio>
-#include <sys/stat.h>
+#include "native/image/executable_mode.h"
 
 #include "native/object/elf_format.h"
 
@@ -135,7 +135,7 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 		error = "cannot write " + path;
 		return false;
 	}
-	chmod(path.c_str(), 0755);
+	chmod(path.c_str(), kExecutableMode);
 	return true;
 }
 

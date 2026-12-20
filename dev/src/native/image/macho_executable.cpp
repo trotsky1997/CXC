@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <sys/stat.h>
+#include "native/image/executable_mode.h"
 
 // The v3 Mach-O executable layout, extended to separate read-only data,
 // initialized data and zero-filled storage. No system assembler or linker
@@ -160,7 +160,7 @@ bool write_macho_executable(const std::string& path, const ExecutableLayout& lay
 	}
 	const bool written = std::fwrite(out.data(), 1, out.size(), file) == out.size();
 	const bool closed = std::fclose(file) == 0;
-	if (!written || !closed || chmod(path.c_str(), 0755) != 0)
+	if (!written || !closed || chmod(path.c_str(), kExecutableMode) != 0)
 	{
 		error = "cannot write executable " + path;
 		return false;

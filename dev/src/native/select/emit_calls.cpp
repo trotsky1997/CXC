@@ -1531,7 +1531,7 @@ void FunctionSelector::emit_va_arg_object(const Instruction& inst, uint8_t class
 		align = 8;
 	if (classes == 0)
 		classes = bytes > 16 ? lowir::OC_STATED | lowir::OC_MEMORY
-							 : static_cast<uint8_t>(lowir::OC_STATED | lowir::EB_INTEGER |
+							 : static_cast<uint8_t>(static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_INTEGER |
 								   (bytes > 8 ? lowir::EB_INTEGER << 2 : lowir::EB_NONE));
 	if (bytes > 16 || (classes & (lowir::OC_MEMORY | lowir::OC_X87 | lowir::OC_COMPLEX_X87)) != 0)
 		classes = lowir::OC_STATED | lowir::OC_MEMORY;

@@ -645,8 +645,8 @@ uint8_t ProgramLowering::soft_float_classes(SoftFloat kind) const
 	if (!object_mode_ || kind == SoftFloat::None ||
 		target_model::describe(program_.target).architecture != target_model::Architecture::X86_64)
 		return 0;
-	return static_cast<uint8_t>(
-		lowir::OC_STATED | lowir::EB_SSE | (kind == SoftFloat::Quad ? lowir::EB_SSEUP << 2 : lowir::EB_NONE));
+	return static_cast<uint8_t>(static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE |
+		(kind == SoftFloat::Quad ? lowir::EB_SSEUP << 2 : lowir::EB_NONE));
 }
 
 lowir::SymbolId ProgramLowering::soft_float_helper(SoftFloatHelper which)
@@ -672,7 +672,7 @@ lowir::SymbolId ProgramLowering::soft_float_helper(SoftFloatHelper which)
 		// Darwin's compiler-rt half-conversion entry points take/return
 		// the representation as an integer, unlike ordinary _Float16 calls.
 		parameter.classes = darwin_host_objects() && spec.parameters[i] == 'h'
-			? static_cast<uint8_t>(lowir::OC_STATED | lowir::EB_INTEGER)
+			? static_cast<uint8_t>(static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_INTEGER)
 			: soft_float_classes(SpecKind(spec.parameters[i]));
 		if (target_model::needs_aggregate_shape(program_.target) && spec.parameters[i] == 'q')
 		{
@@ -684,7 +684,7 @@ lowir::SymbolId ProgramLowering::soft_float_helper(SoftFloatHelper which)
 	signature.parameter_count = count;
 	signature.result = SpecType(spec.result, program_.target);
 	signature.boundary.result_classes = darwin_host_objects() && spec.result == 'h'
-		? static_cast<uint8_t>(lowir::OC_STATED | lowir::EB_INTEGER)
+		? static_cast<uint8_t>(static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_INTEGER)
 		: soft_float_classes(SpecKind(spec.result));
 	if (target_model::needs_aggregate_shape(program_.target) && spec.result == 'q')
 	{

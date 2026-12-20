@@ -13,9 +13,9 @@ bool valid_object_classes(Type type, uint8_t classes, target_model::Target targe
 		return target == target_model::Target::Linux && type.is_object() && type.bytes == bytes &&
 			type.align_log2 == (bytes == 32 ? 5 : 6);
 	if (type.kind() == TypeKind::I128)
-		return classes == (OC_STATED | EB_INTEGER | (EB_INTEGER << 2));
+		return classes == (static_cast<unsigned>(OC_STATED) | EB_INTEGER | (EB_INTEGER << 2));
 	if (type.kind() == TypeKind::V128)
-		return classes == (OC_STATED | EB_SSE | (EB_SSEUP << 2));
+		return classes == (static_cast<unsigned>(OC_STATED) | EB_SSE | (EB_SSEUP << 2));
 	if (!type.is_object() || (classes & OC_STATED) == 0)
 		return false;
 	if (classes == (OC_STATED | OC_MEMORY))

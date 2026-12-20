@@ -64,11 +64,12 @@ uint8_t ProgramLowering::vector_classes(const sema::Type* type)
 	if (vector->bound == 1 && sema::IsFloating(lane))
 		return lowir::OC_STATED | lowir::OC_MEMORY;
 	if (bytes <= 4)
-		return sema::IsFloating(lane) ? lowir::OC_STATED | lowir::EB_SSE : lowir::OC_STATED | lowir::EB_INTEGER;
+		return sema::IsFloating(lane) ? static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE
+									  : static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_INTEGER;
 	if (bytes == 8)
-		return lowir::OC_STATED | lowir::EB_SSE;
+		return static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE;
 	if (bytes == 16)
-		return static_cast<uint8_t>(lowir::OC_STATED | lowir::EB_SSE | (lowir::EB_SSEUP << 2));
+		return static_cast<uint8_t>(static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE | (lowir::EB_SSEUP << 2));
 	return lowir::OC_STATED | lowir::OC_MEMORY;
 }
 

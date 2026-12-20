@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <sys/stat.h>
+#include "native/image/executable_mode.h"
 
 namespace native {
 namespace {
@@ -144,7 +144,7 @@ bool write_arm64_macho(const std::string& path, const ExecutableLayout& l, const
 	if (file)
 	{
 		const bool written = std::fwrite(out.data(), 1, out.size(), file) == out.size();
-		if (std::fclose(file) == 0 && written && chmod(path.c_str(), 0755) == 0)
+		if (std::fclose(file) == 0 && written && chmod(path.c_str(), kExecutableMode) == 0)
 			return true;
 	}
 	error = "cannot write Mach-O executable " + path;

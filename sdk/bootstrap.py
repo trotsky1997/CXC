@@ -88,6 +88,26 @@ def prepare_sdk(sdk, stage):
     check(not (stage / "bin" / NAME).exists(), "copied an old compiler")
 
 
+def source_fingerprint(root):
+    groups = (["cx.toml", "sdk/packages", "sdk/runtime/memory.cpp", "dev/src",
+               "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest", "dev/cxc_platform.h"])
+    files = {}
+    for name in groups:
+        source = root / name
+        for p in sorted(source.rglob("*")) if source.is_dir() else [source]:
+            rel = p.relative_to(root)
+            if any(x in rel.parts for x in (".cx", "__pycache__", "gcm.cache", ".git")):
+                continue
+            if p.suffix not in {".cpp", ".cc", ".h", ".hpp", ".in", ".inc", ".ipp", ".manifest", ".def",
+                                ".tpp", ".cppm", ".toml", ".json", ".c", ".ixx"}:
+                continue
+            if not p.is_file() or p.is_symlink():
+                raise ValueError("invalid source input " + str(rel))
+            with p.open("rb") as stream:
+                files[rel.as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def checkout(work):
     """Materialize only declared source inputs, never an old cache or generated host header."""
     for name in ["cx.toml", "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest",
@@ -164,7 +184,9 @@ def generation(previous, dest, inputs, options, fresh=False):
     if not fresh:
         prepare_sdk(previous, dest)
     work = options.out / (dest.name + "-workspace")
+    fingerprint = source_fingerprint(ROOT)
     checkout(work)
+    check(fingerprint == source_fingerprint(work), "CXC checkout is incomplete")
     env = runtime_env(compiler, work)
     report, proof = compile_workspace(options.cx, compiler, work, inputs, options, env)
     products = {}
@@ -194,7 +216,8 @@ def generation(previous, dest, inputs, options, fresh=False):
         check((work / "test.ir").stat().st_size > 0, "empty LowIR")
         (work / "test.ir").unlink()
     print(f"{dest.name} {products}", flush=True)
-    proof.update(products=products, seconds=round(time.perf_counter() - start, 3))
+    check(fingerprint == source_fingerprint(work), "CXC inputs changed during compilation")
+    proof.update(sourceSha256=fingerprint, products=products, seconds=round(time.perf_counter() - start, 3))
     return proof
 
 
@@ -251,6 +274,7 @@ def main():
     a, b = record["stages"]
     record["differentObjects"] = [x["name"] for x, y in zip(a["objects"], b["objects"]) if x != y]
     record["identical"] = (not record["differentObjects"] and a["products"] == b["products"]
+                           and a["sourceSha256"] == b["sourceSha256"]
                            and a["products"][NAME] == b["producer"])
     save()
     check(record["identical"], f"generations differ, see {report}")

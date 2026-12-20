@@ -25,7 +25,9 @@ bool word_boundary(target_model::Target target, Type t, uint8_t classes, ir_mode
 		return word_object(t) && storage_bytes(t) <= 8 && general;
 	}
 	return word_object(t) &&
-		(classes == 0 || classes == (OC_STATED | EB_INTEGER | (storage_bytes(t) > 8 ? (EB_INTEGER << 2) : 0)));
+		(classes == 0 ||
+			classes ==
+				(static_cast<unsigned>(OC_STATED) | EB_INTEGER | (storage_bytes(t) > 8 ? (EB_INTEGER << 2) : 0)));
 }
 Type word_type(Type t)
 {
@@ -47,7 +49,7 @@ void scalarize_aggregate_boundaries(Program& program)
 			sig.result = word_type(sig.result);
 			sig.boundary.result_shape = ir_model::AggregateShape();
 			sig.boundary.result_classes = sig.result.kind() == TypeKind::I128
-				? (OC_STATED | EB_INTEGER | (EB_INTEGER << 2))
+				? (static_cast<unsigned>(OC_STATED) | EB_INTEGER | (EB_INTEGER << 2))
 				: 0;
 			changed = true;
 		}
@@ -59,7 +61,9 @@ void scalarize_aggregate_boundaries(Program& program)
 			{
 				param.type = word_type(param.type);
 				param.shape = ir_model::AggregateShape();
-				param.classes = param.type.kind() == TypeKind::I128 ? (OC_STATED | EB_INTEGER | (EB_INTEGER << 2)) : 0;
+				param.classes = param.type.kind() == TypeKind::I128
+					? (static_cast<unsigned>(OC_STATED) | EB_INTEGER | (EB_INTEGER << 2))
+					: 0;
 				changed = true;
 			}
 		}

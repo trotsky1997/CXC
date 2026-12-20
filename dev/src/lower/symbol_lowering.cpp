@@ -3087,7 +3087,7 @@ uint8_t ProgramLowering::object_classes(const sema::Type* type)
 	if (object_mode_ &&
 		((bare->kind == sema::TypeKind::MemberPointer && bare->element->kind == sema::TypeKind::Function) ||
 			(bare->kind == sema::TypeKind::BitInt && bare->bound > 64)))
-		return lowir::OC_STATED | lowir::EB_INTEGER | (lowir::EB_INTEGER << 2);
+		return static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_INTEGER | (lowir::EB_INTEGER << 2);
 	if (!type->is_reference() && SoftFloatOf(type) != SoftFloat::None)
 		return soft_float_classes(SoftFloatOf(type));
 	if (!type->is_reference() && type->unqualified->kind == sema::TypeKind::Complex)

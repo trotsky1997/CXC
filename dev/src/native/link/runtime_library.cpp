@@ -37,7 +37,8 @@ enum Member : uint8_t
 	kSupport      // + SupportMember
 };
 
-const uint32_t kMembers = kSupport + kSupportMembers;
+const uint32_t kSupportOffset = kSupport;
+const uint32_t kMembers = kSupportOffset + kSupportMembers;
 
 struct Provided
 {
@@ -93,20 +94,20 @@ const Provided kProvided[] = {
 
 // Members a member's code refers to.
 const uint32_t kDependencies[kMembers][4] = {
-	{ kMembers, kMembers, kMembers, kMembers },                    // kEntry
-	{ kMembers, kMembers, kMembers, kMembers },                    // kEhCore
-	{ kMembers, kMembers, kMembers, kMembers },                    // kSystem
-	{ kMembers, kMembers, kMembers, kMembers },                    // kTerminate
-	{ kMembers, kMembers, kMembers, kMembers },                    // kTypeVtables
-	{ kMembers, kMembers, kMembers, kMembers },                    // kBuiltins
-	{ kTypeVtables, kMembers, kMembers, kMembers },                // kFundamental
-	{ kSystem, kTerminate, kMembers, kMembers },                   // kAllocation
-	{ kSupport + kAllocation, kEntry, kMembers, kMembers },        // kExitHandlers
-	{ kSupport + kAllocation, kEhCore, kTerminate, kTypeVtables }, // kExceptions
-	{ kTypeVtables, kMembers, kMembers, kMembers },                // kDynamicCast
-	{ kSupport + kExceptions, kTypeVtables, kMembers, kMembers },  // kBadCast
-	{ kMembers, kMembers, kMembers, kMembers },                    // kWideDivision
-	{ kMembers, kMembers, kMembers, kMembers },                    // kFloatConversion
+	{ kMembers, kMembers, kMembers, kMembers },                          // kEntry
+	{ kMembers, kMembers, kMembers, kMembers },                          // kEhCore
+	{ kMembers, kMembers, kMembers, kMembers },                          // kSystem
+	{ kMembers, kMembers, kMembers, kMembers },                          // kTerminate
+	{ kMembers, kMembers, kMembers, kMembers },                          // kTypeVtables
+	{ kMembers, kMembers, kMembers, kMembers },                          // kBuiltins
+	{ kTypeVtables, kMembers, kMembers, kMembers },                      // kFundamental
+	{ kSystem, kTerminate, kMembers, kMembers },                         // kAllocation
+	{ kSupportOffset + kAllocation, kEntry, kMembers, kMembers },        // kExitHandlers
+	{ kSupportOffset + kAllocation, kEhCore, kTerminate, kTypeVtables }, // kExceptions
+	{ kTypeVtables, kMembers, kMembers, kMembers },                      // kDynamicCast
+	{ kSupportOffset + kExceptions, kTypeVtables, kMembers, kMembers },  // kBadCast
+	{ kMembers, kMembers, kMembers, kMembers },                          // kWideDivision
+	{ kMembers, kMembers, kMembers, kMembers },                          // kFloatConversion
 };
 
 // Itanium 5.1.5 builtin types the runtime describes (libsupc++'s set):
@@ -175,7 +176,7 @@ uint32_t member_of(const char* name)
 	if (runtime_type_name(name, information) != nullptr)
 		return kFundamental;
 	const SupportMember support = support_member_of(name);
-	return support == kSupportMembers ? kMembers : kSupport + support;
+	return support == kSupportMembers ? kMembers : kSupportOffset + support;
 }
 
 // The machine-level members, encoded into one image whose symbols carry
@@ -543,7 +544,7 @@ void build_core(
 	if (members[kTypeVtables])
 		emit_type_vtables(core);
 	// The exception matcher compares with void's and nullptr_t's.
-	if (members[kSupport + kExceptions])
+	if (members[kSupportOffset + kExceptions])
 	{
 		emit_runtime_type(core, "v");
 		emit_runtime_type(core, "Dn");

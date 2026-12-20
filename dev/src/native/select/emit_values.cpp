@@ -399,9 +399,10 @@ void FunctionSelector::emit_inst(uint32_t id)
 			const uint8_t classes = argument_classes(id, 0, nullptr);
 			const uint32_t bytes = value_bytes(inst.type);
 			TypeKind part = TypeKind::Void;
-			if (classes == (lowir::OC_STATED | lowir::EB_SSE) && bytes <= 8)
+			if (classes == (static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE) && bytes <= 8)
 				part = bytes <= 4 ? TypeKind::F32 : TypeKind::F64;
-			else if (classes == (lowir::OC_STATED | lowir::EB_SSE | (lowir::EB_SSEUP << 2)) && bytes == 16)
+			else if (classes == (static_cast<unsigned>(lowir::OC_STATED) | lowir::EB_SSE | (lowir::EB_SSEUP << 2)) &&
+				bytes == 16)
 				part = TypeKind::I128;
 			if (part != TypeKind::Void)
 			{
