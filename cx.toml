@@ -1,0 +1,12 @@
+[workspace]
+default = "cxc"
+
+[workspace.members]
+engine = "sdk/packages/engine"
+runtime = "sdk/packages/runtime"
+cxc = "sdk/packages/cxc"
+cxc-native = "sdk/packages/native"
+
+[policy]
+default-cpp = 29
+allowed-cpp = [29]

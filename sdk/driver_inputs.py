@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / "dev"
@@ -18,11 +19,12 @@ FILES = ("gcc/gcc.o", "gcc/ggc-none.o", "gcc/gcc-urlifier.o", "gcc/options-urls.
 
 
 def source_ids():
-    goal = "inputs:\n\t@printf '%s\\n' $(CXC_NATIVE_SOURCE_IDS)\n"
-    out = subprocess.run(["make", "--no-print-directory", "-s", "-f",
-                          "frontend_source_sets.mk", "-f", "-", "inputs"],
-                         cwd=DEV, input=goal, text=True, stdout=subprocess.PIPE, check=True)
-    ids = out.stdout.splitlines()
+    with (ROOT / "sdk/packages/engine/cx.toml").open("rb") as f:
+        sources = tomllib.load(f)["native"]["sources"]
+    if sources[:1] != ["dev/cppgm.cpp"] or not all(
+            s.startswith("dev/src/") and s.endswith(".cpp") for s in sources[1:]):
+        raise ValueError("unexpected CXC engine sources")
+    ids = [source[len("dev/src/"):-4] for source in sources[1:]]
     if not ids or len(ids) != len(set(ids)):
         raise ValueError("incorrect native source set")
     for name in ids:

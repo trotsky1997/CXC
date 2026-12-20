@@ -17,33 +17,37 @@ sha256sum obj/self-1/bin/selfhost/cppgm-self obj/self-1/bin/inception/cppgm-ince
 
 PA35 compares each rebuilt object and both linked compilers. See [the assignment ladder](../TESTING_AND_REFERENCES.md) for the supported subset and the difference between self-hosting and language tests.
 
-## Hosted driver and native frontend
+## Reproduce CXC through CX
 
-Start with a [complete SDK](BUILD.md). The same Python program works on Windows x64 and Linux x86-64. Use native Python 3.11 or newer. Select a new directory on a local executable filesystem, outside the seed. On Windows use a short work path with long paths enabled.
+Use the [joint build](https://github.com/trotsky1997/CX/blob/main/docs/bootstrap.md) to create a distribution. It builds both tools with the first pair and verifies every second-generation object and product. Run the following narrower comparison for compiler development. Use a [complete SDK](BUILD.md), native Python 3.11 or newer and an installed CX.
 
-```bash
-python3 -I sdk/bootstrap.py --sdk /var/tmp/cxc-17/linux/stage/opt/cxc \
-  --out /var/tmp/cxc-drivers -j 4 --opt=-O2 --test
+```sh
+export CX=/path/to/cx
+export CXC_HOME=/path/to/cxc
+python3 -I sdk/bootstrap.py --cx "$CX" --sdk "$CXC_HOME" \
+  --out /var/tmp/cxc-drivers -j 4 --test
 ```
+
+On Windows use native PowerShell with paths to the Windows versions of both tools.
 
 ```powershell
-python -I .\sdk\bootstrap.py --sdk .\sdk-win --out .\rebuilt -j 4 --opt=-O2 --test
+python -I .\sdk\bootstrap.py --cx .\cx-sdk\bin\cx.exe --sdk .\cx-sdk\lib\cxc --out .\rebuilt -j 4 --test
 ```
 
-The program validates the list and digests in `lib/cxc-bootstrap/inputs.json`. The seed builds the driver, the second entry point, and the native cppgm code. The first rebuilt hosted executable compiles all those sources again with an empty object directory. Both builds link a hosted compiler and a native-only compiler. They reuse the installed GNU driver objects, compiler passes, target runtime and host link tools. The runner also compiles a pattern-matching program and requests native LowIR from each driver.
+The [root workspace](../cx.toml) has four members. The shared engine links into the hosted driver and the native driver. The runtime member builds the freestanding archive. `sdk/packages/engine/cx.toml` lists the engine sources. Run `python3 -I sdk/verify_workspace.py` to compare these with the course Makefile. That comparison is independent of the release build.
 
-Inspect `bootstrap.json` for each producer digest, object record and final compiler digest. A mismatch is an error. `--test` runs the compiler suite using the second hosted executable and writes `tests.json`. The generated SDKs carry fresh `share/cxc/sdk.json` records. These are unstripped binaries, so their digests can differ from the distributed seed.
+For each generation CX runs `build --workspace --release --offline --rebuild --compiler cxc --json`. The script checks the compiler identity, sources, link order, C++29 dialect and experimental flags on every unit, then installs the products into a fresh SDK. Compare `bootstrap.json` and the second-generation `tests.json`. The hosted passes and GNU link inputs come from the seed in this comparison.
 
 ## Rebuilding the GNU passes as well
 
 The full Linux bootstrap uses CXC as the host C++ compiler and the seed GCC as the host C compiler. Each generation rebuilds the GNU C and C++ compilers, LTO, runtime libraries, the patched standard library, both CXC drivers and the native engine. The source archive is verified before use. The new compiler builds the second generation from the same patched sources with a new object directory.
 
 ```sh
-python3 -I sdk/bootstrap_full.py --sdk /var/tmp/cxc-17/linux/stage/opt/cxc \
+python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk /var/tmp/cxc-17/linux/stage/opt/cxc \
   --work /var/tmp/cxc-full --archive /var/tmp/cxc-17/distfiles/gcc-17-20261213.tar.xz \
   -j 6 --test
 ```
 
-Use `--resume` with the same paths to continue an interrupted build. The work root must be outside this repository. Both generations deliberately use the same configure location in succession because GNU embeds the configuration command. Each finished build, including objects and the staged SDK, moves to `generation-1` or `generation-2`. No objects from the first build enter the second.
+Use `--resume` with the same paths to continue an interrupted build. The work root must be outside this repository. Both generations copy their respective producers to the same stable path. GNU includes the linker command in its compiler checksums. Both generations also use the same configure location in succession because GNU embeds the configuration command. Each finished build, including objects and the staged SDK, moves to `generation-1` or `generation-2`. No objects from the first build enter the second.
 
 The report `bootstrap-full.json` names the host tools and libraries outside this comparison. Its `artifacts` maps cover the compilers, passes, selected tools, startup objects and selected libraries. Compare these files by SHA-256. The script keeps all differences, exits with a failure on a mismatch, and runs the requested tests even if artifacts differ. It does not assert byte equality for every installed file or archive. The Windows cross-build has its own [input manifest](windows-sources.json). Run the hosted bootstrap on a Windows machine to test that build.

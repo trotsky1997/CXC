@@ -3,12 +3,14 @@ title: "Reproduce the compiler"
 description: "Compare generations of the native engine, hosted drivers or the Linux compiler passes and runtime."
 ---
 
+Release builds follow the [joint CX and CXC bootstrap](https://trotsky1997.github.io/CX/guide/bootstrap/). Each repository has a `cx.toml` workspace that requires the C++29 preview with modules, reflection, contracts and pattern matching. For the independent checks below, point `CX` at the CX executable and `CXC_HOME` at a complete seed SDK.
+
 ## Choose the scope
 
 | Build | Recompiles | External inputs |
 | --- | --- | --- |
 | cppgm inception | Native frontend through executable | Host configuration, assembler and linker |
-| Hosted driver | Both CXC entry points and cppgm sources | Seed GNU driver objects, compiler passes, target runtime |
+| Hosted driver | CXC entry points, cppgm engine and freestanding runtime | Seed GNU driver objects, compiler passes, target runtime |
 | Linux full bootstrap | Hosted drivers, native engine, GNU C and C++ frontends, LTO and runtime libraries | OS, build utilities, system libraries, original seed |
 
 The [native ladder and scripts](https://github.com/trotsky1997/CXC/blob/main/sdk/BOOTSTRAP.md) describe the individual comparisons. Matching outputs establish repeatability for the measured build. They do not establish correctness of the compiler or trustworthiness of the seed.
@@ -18,8 +20,8 @@ The [native ladder and scripts](https://github.com/trotsky1997/CXC/blob/main/sdk
 Start in the repository root after [building an SDK](/setup). Use a new output directory outside the SDK. On Windows run native Python and replace both paths with local paths.
 
 ```bash
-python3 -I sdk/bootstrap.py --sdk "$CXC_HOME" \
-  --out /var/tmp/cxc-drivers -j 4 --opt=-O2 --test
+python3 -I sdk/bootstrap.py --cx "$CX" --sdk "$CXC_HOME" \
+  --out /var/tmp/cxc-drivers -j 4 --test
 ```
 
 The script validates the input manifest, builds into fresh directories twice and checks object files and both executables. Review `bootstrap.json` and the second-generation `tests.json`.
@@ -27,7 +29,7 @@ The script validates the input manifest, builds into fresh directories twice and
 ## Linux including compiler passes
 
 ```bash
-python3 -I sdk/bootstrap_full.py --sdk "$CXC_HOME" \
+python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk "$CXC_HOME" \
   --work /var/tmp/cxc-full \
   --archive /var/tmp/cxc-17/distfiles/gcc-17-20261213.tar.xz \
   -j 6 --test

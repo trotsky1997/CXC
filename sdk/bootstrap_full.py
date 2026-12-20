@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -57,18 +58,28 @@ def build(args,n,previous):
     destination = args.work/f"generation-{n}"
     current = args.work/"linux"
     producer = check_seed(previous,args.jobs)
+    # genchecksum hashes the textual linker command, including CXX. Use the
+    # same real prefix each time and keep its exact bytes for later replay.
+    host = args.work / "producer"
+    if not host.exists():
+        shutil.copytree(previous, host, symlinks=True)
+    if check_seed(host,args.jobs) != producer or digest(host/"bin/gcc") != digest(previous/"bin/gcc"):
+        raise ValueError("the private producer does not match the previous generation")
+    env = environment(host,args.jobs)
+    env["CXC_BUILD_CX"] = str(args.cx)
     start = time.monotonic()
     log = args.work/f"generation-{n}.log"
     command = ["bash",HERE/"build-linux.sh",args.work,args.archive]
     print("compiling generation",n,"with",previous/"bin/cxc","log",log,flush=True)
     with log.open("ab") as output:
-        subprocess.run(command,cwd=HERE.parent,check=True,env=environment(previous,args.jobs),
+        subprocess.run(command,cwd=HERE.parent,check=True,env=env,
                        stdout=output,stderr=subprocess.STDOUT)
     # GCC stores its configure command in the compiler. Reuse the same source and
     # build path for both clean builds. Never share objects across the generations.
     marker = (current/"build/.cxc-host").read_text()
-    if producer not in marker or str(previous/"bin/cxc") not in marker:
+    if producer not in marker or str(host/"bin/cxc") not in marker:
         raise RuntimeError("the requested producer did not build the hosted compiler")
+    host.rename(current / "producer")
     current.rename(destination)
     return describe(args,n,previous,time.monotonic()-start)
 
@@ -79,7 +90,7 @@ def describe(args,n,previous,elapsed=None):
     product = check_seed(sdk,args.jobs)
     producer = check_seed(previous,args.jobs)
     proof = dest/"build/.cxc-host"
-    if producer not in proof.read_text() or str(previous/"bin/cxc") not in proof.read_text():
+    if producer not in proof.read_text() or str(args.work/"producer/bin/cxc") not in proof.read_text():
         raise ValueError("host record differs from previous compiler")
     artifacts = inventory(sdk)
     if product != artifacts["bin/cxc"]:
@@ -87,7 +98,14 @@ def describe(args,n,previous,elapsed=None):
     src = digest(sdk/"share/cxc/gcc-source.json")
     if src != digest(args.work/"gcc/.cxc-source.json"):
         raise ValueError("GCC source identity differs from this bootstrap")
+    build_info = json.loads((dest/"engine/generation.json").read_bytes())
+    if build_info["producer"] != producer or build_info["cx"] != digest(args.cx):
+        raise ValueError("wrong compiler or CX build driver in full bootstrap")
+    if build_info["products"]["cxc"] != product or build_info["products"]["cxc-native"] != artifacts["bin/cxc-native"]:
+        raise ValueError("installed driver differs from the CX workspace product")
     return {"generation":n,"producer":producer, "producerC":digest(previous/"bin/gcc"),
+            "cx":build_info["cx"], "compiled":build_info["compiled"], "flags":build_info["flags"],
+            "objects":hashlib.sha256(json.dumps(build_info["objects"],sort_keys=True).encode()).hexdigest(),
             "artifacts":artifacts,"hostRecord":digest(proof),"source":src,
             "seconds":None if elapsed is None else round(elapsed,3)}
 
@@ -97,10 +115,11 @@ def main(args):
     args.work = args.work.resolve(strict=True)
     args.archive = args.archive.resolve()
     previous = args.sdk.resolve(strict=True)
+    args.cx = args.cx.resolve(strict=True)
     if (args.work==Path("/") or (args.work/"linux") in previous.parents or
             args.work==HERE.parent or args.work.is_relative_to(HERE.parent)):
         raise ValueError("choose an isolated work root outside the checkout and seed")
-    if not args.resume and any((args.work/d).exists() for d in ("linux","generation-1","generation-2")):
+    if not args.resume and any((args.work/d).exists() for d in ("linux","producer","generation-1","generation-2")):
         raise ValueError("choose an empty build root or use --resume")
     report = {"schema":"cxc.full-bootstrap.v1","host":sys.platform,"identical":False,"generations":[],
               "external":["assembler","linker","system C library and headers","GNU build utilities",
@@ -125,6 +144,8 @@ def main(args):
     if second["producer"] != first["artifacts"]["bin/cxc"] or second["producerC"] != first["artifacts"]["bin/gcc"]:
         raise ValueError("second generation did not use the rebuilt compiler")
     report["differences"] = [k for k,v in first["artifacts"].items() if second["artifacts"][k]!=v]
+    if first["objects"] != second["objects"]:
+        report["differences"].append("workspace objects")
     report["identical"] = not report["differences"]
     save()
     if args.test:
@@ -143,6 +164,7 @@ def main(args):
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sdk",type=Path,required=True)
+    ap.add_argument("--cx",type=Path,required=True,help="CX executable for compiler and runtime sources")
     ap.add_argument("--work",type=Path,required=True)
     ap.add_argument("--archive",type=Path,required=True)
     ap.add_argument("-j","--jobs",type=int,default=4)

@@ -3,12 +3,14 @@ title: "复现编译器"
 description: "按范围比较原生引擎、宿主驱动或含 GNU 编译阶段和运行库的两代产物。"
 ---
 
+发布版本按 [CX 和 CXC 联合自举](https://trotsky1997.github.io/CX/zh/guide/bootstrap/) 构建。两个仓库各自提供 `cx.toml` 工作区，均要求 C++29、模块、反射、契约和模式匹配。以下独立实验需要 `CX` 指向宿主 CX 可执行文件，`CXC_HOME` 指向完整种子 SDK。
+
 ## 确定比较范围
 
 | 构建 | 重新编译的内容 | 外部输入 |
 | --- | --- | --- |
 | cppgm inception | 原生前端到可执行文件 | 宿主配置、汇编器和链接器 |
-| 宿主驱动 | CXC 两个入口和 cppgm 源码 | 种子中的 GNU 驱动对象、编译阶段与目标运行库 |
+| 宿主驱动 | CXC 两个入口、cppgm 引擎、独立运行库 | 种子中的 GNU 驱动对象、编译阶段与目标运行库 |
 | Linux 完整自举 | 宿主驱动、原生引擎、GNU C 与 C++ 前端、LTO 和运行库 | 操作系统、构建工具、系统库和最初的种子 |
 
 [自举步骤](https://github.com/trotsky1997/CXC/blob/main/sdk/BOOTSTRAP.md)列出了各项比较的方法。一致的结果能说明所测构建可重复。编译器正确性与种子可信度还需要独立证据。
@@ -18,8 +20,8 @@ description: "按范围比较原生引擎、宿主驱动或含 GNU 编译阶段�
 [准备 SDK](/zh/setup) 后，从仓库根目录开始。选择位于 SDK 外的新输出目录。Windows 下使用原生 Python，将路径换成本机路径。
 
 ```bash
-python3 -I sdk/bootstrap.py --sdk "$CXC_HOME" \
-  --out /var/tmp/cxc-drivers -j 4 --opt=-O2 --test
+python3 -I sdk/bootstrap.py --cx "$CX" --sdk "$CXC_HOME" \
+  --out /var/tmp/cxc-drivers -j 4 --test
 ```
 
 脚本先验证输入清单，再用两套全新的对象目录构建两代，比较目标文件和两个可执行程序。结果见 `bootstrap.json` 及第二代的 `tests.json`。
@@ -27,7 +29,7 @@ python3 -I sdk/bootstrap.py --sdk "$CXC_HOME" \
 ## Linux 完整编译阶段
 
 ```bash
-python3 -I sdk/bootstrap_full.py --sdk "$CXC_HOME" \
+python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk "$CXC_HOME" \
   --work /var/tmp/cxc-full \
   --archive /var/tmp/cxc-17/distfiles/gcc-17-20261213.tar.xz \
   -j 6 --test

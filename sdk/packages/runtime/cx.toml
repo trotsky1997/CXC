@@ -1,0 +1,26 @@
+[package]
+name = "cxc-freestanding"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[requires]
+reflection = true
+contracts = true
+proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
+
+[native]
+modules = true
+reproducible = true
+kind = "static"
+output = "libcxc-freestanding.a"
+sources = ["sdk/runtime/memory.cpp"]
+
+[native.common]
+flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
+
+[native.release]
+flags = ["-O2", "-g0"]

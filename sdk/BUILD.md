@@ -33,7 +33,7 @@ python .\sdk\tests\run.py --cxc .\sdk-win\bin\cxc.exe --jobs 4 --opt=-O2 --json 
 
 ## Bootstrap
 
-[Rebuild CXC with itself](BOOTSTRAP.md) to compare two generations of the native engine, hosted driver or full Linux toolchain. `share/cxc/sdk.json` records the platform, CXC version and key file digests. Pass the prefix to CX's `bootstrap.sh --cxc`, `tools/build_windows.ps1 -Cxc`, `tools/package_sdk.py --cxc` or `tools/package_windows.py --cxc`.
+[Rebuild CXC with itself](BOOTSTRAP.md) to compare two generations of the native engine, hosted driver or full Linux toolchain. `share/cxc/sdk.json` records the platform, CXC version and key file digests. Use the prefix with CX's `bootstrap.sh --cxc` or `tools/build_windows.ps1 -Cxc`. Both packaging scripts require `--host` pointing to a verified [joint CX and CXC build](https://github.com/trotsky1997/CX/blob/main/docs/bootstrap.md).
 
 ## Offline inputs
 

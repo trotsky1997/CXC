@@ -1,0 +1,42 @@
+[package]
+name = "cxc"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[requires]
+reflection = true
+contracts = true
+proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
+
+[dependencies]
+engine = "workspace"
+
+[native]
+reproducible = true
+modules = true
+directory = "dev"
+kind = "app"
+output = "cxc"
+sdk-component = "cxc-driver"
+sources = ["dev/cxc.cpp"]
+link = ["-s", "-no-pie", "-static-libstdc++", "-static-libgcc"]
+
+[native.target.windows-x64-gnu]
+manifest = "dev/cxc.manifest"
+stack-size = 16777216
+link = ["-static", "-municode", "-lws2_32"]
+
+[native.common]
+includes = ["dev/src"]
+defines = ["CPPGM_TELEMETRY_ENABLED=0", "CXC_LINK_GNU"]
+flags = ["-fno-strict-aliasing"]
+
+[native.target.windows-x64-gnu.common]
+defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN", "_FILE_OFFSET_BITS=64"]
+
+[native.release]
+flags = ["-O2", "-g0"]

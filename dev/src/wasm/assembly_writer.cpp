@@ -9,7 +9,7 @@ namespace wasm {
 
 namespace {
 
-std::string quoted(const std::string& value)
+std::string quoted_assembly_string(const std::string& value)
 {
 	std::string output = "\"";
 	for (unsigned char c : value)
@@ -36,7 +36,7 @@ std::string name(const std::string& symbol)
 			std::string::npos &&
 		(symbol.front() < '0' || symbol.front() > '9'))
 		return symbol;
-	return quoted(symbol);
+	return quoted_assembly_string(symbol);
 }
 
 void type_list(std::string& text, const std::vector<ValueType>& types)
@@ -261,7 +261,7 @@ void BodyWriter::run()
 		for (size_t begin = 0; begin < function_.assembly_directives.size();)
 		{
 			const auto end = function_.assembly_directives.find('\n', begin);
-			text_ += "\t.ascii " + quoted(function_.assembly_directives.substr(begin, end - begin)) + '\n';
+			text_ += "\t.ascii " + quoted_assembly_string(function_.assembly_directives.substr(begin, end - begin)) + '\n';
 			begin = end + 1;
 		}
 	}
@@ -289,7 +289,7 @@ void data_bytes(const Object& object, const ObjectData& data, std::string& text)
 		{
 			const auto length = std::min(end - position, size_t(64));
 			std::string chunk(bytes.begin() + position, bytes.begin() + position + length);
-			text += "\t.ascii " + quoted(chunk) + '\n';
+			text += "\t.ascii " + quoted_assembly_string(chunk) + '\n';
 			position += length;
 		}
 	};
@@ -421,7 +421,7 @@ void write_assembly(const Object& object, std::string& text)
 		features.byte(feature.first);
 		features.string(feature.second);
 	}
-	text += "\t.ascii " + quoted(std::string(features.data.begin(), features.data.end())) + '\n';
+	text += "\t.ascii " + quoted_assembly_string(std::string(features.data.begin(), features.data.end())) + '\n';
 }
 
 } // namespace wasm

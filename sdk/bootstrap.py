@@ -3,7 +3,6 @@
 """Build two fresh generations of CXC and compare the driver, native engine and objects."""
 
 import argparse
-import concurrent.futures
 import hashlib
 import json
 import os
@@ -89,87 +88,114 @@ def prepare_sdk(sdk, stage):
     check(not (stage / "bin" / NAME).exists(), "copied an old compiler")
 
 
-def generation(previous, dest, inputs, options):
+def checkout(work):
+    """Materialize only declared source inputs, never an old cache or generated host header."""
+    for name in ["cx.toml", "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest",
+                 "sdk/runtime/memory.cpp"]:
+        target = work / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(ROOT / name, target)
+    for header in DEV.glob("*.h"):
+        if header.name != "cppgm_builtin_host_config.h":
+            shutil.copyfile(header, work / "dev" / header.name)
+    for name in ["dev/src", "sdk/packages"]:
+        shutil.copytree(ROOT / name, work / name,
+                        ignore=shutil.ignore_patterns(".cx", "cx.lock", "gcm.cache", "*.o", "*.gch"))
+
+
+PROFILE = ["-std=c++29", "-fmodules", "-freflection", "-fcontracts",
+           "-fcontract-evaluation-semantic=enforce", "-fpattern-matching"]
+
+
+def compile_workspace(cx, compiler, work, inputs, options, env):
+    cx_hash, cc_hash = sha(cx), sha(compiler)
+    env["CX_CXC"] = str(compiler)
+    for key in ("CX_CXX", "CX_COMPILER", "CX_CXC_BACKEND", "CX_ARTIFACT_ROOT"):
+        env.pop(key, None)
+    cmd = [cx, "build", "--workspace", "--compiler", "cxc", "--release", "--offline",
+           "--rebuild", "--json", "-j", str(options.jobs)]
+    print(f"Building {len(inputs['sources']) + 4} units using {cx} and {compiler}", flush=True)
+    result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise RuntimeError(f"cx build failed ({result.returncode})\n" +
+                           (result.stderr[-3000:] + result.stdout[-4000:]).decode(errors="replace"))
+    report = json.loads(result.stdout)
+    check(sha(cx) == cx_hash and sha(compiler) == cc_hash, "a producer changed during the build")
+    cc = report["compiler"]
+    check(cc["family"] == "cxc" and cc["engine"] == "gcc" and cc["driverSha256"] == cc_hash,
+          "wrong hosted driver")
+    expected = {"engine": ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]],
+                "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
+                "runtime": ["sdk/runtime/memory.cpp"]}
+    check(set(report["outputs"]) == set(expected), "missing CX workspace target")
+    check(report["compiled"] == len(report["units"]) == sum(map(len, expected.values()))
+          and report["cached"] == 0, "expected a clean compilation of every source")
+    objects = []
+    for unit in report["units"]:
+        pkg, source, args = unit["package"], unit["label"], unit["arguments"]
+        check(source in expected[pkg], "unexpected compilation " + source)
+        expected[pkg].remove(source)
+        check(not unit["cached"] and all(flag in args for flag in PROFILE)
+              and [f for f in args if f.startswith("-std=")] == [PROFILE[0]]
+              and "-O2" in args and Path(args[0]).samefile(compiler), "wrong dialect or compiler for " + source)
+        check(unit["sourceSha256"] == sha(work / source), "changed source " + source)
+        objects.append({"name": pkg + "/" + source, "source": source,
+                        "sourceSha256": unit["sourceSha256"], "sha256": sha(unit["object"])})
+    check(not any(expected.values()), "incomplete CX source set")
+    links = report["links"]
+    for pkg in ("engine", "cxc", "cxc-native"):
+        check(Path(links[pkg][0]).samefile(compiler), "unexpected linker driver for " + pkg)
+    check("-DCXC_LINK_GNU" in next(u["arguments"] for u in report["units"] if u["package"] == "cxc"),
+          "GNU entry point missing")
+    gnu = [Path(n).name for n in links["cxc"] if Path(n).parent.name == "cxc-bootstrap"]
+    check(gnu == [n for n in inputs["link"] if n != "manifest.o"], "GNU input order differs")
+    return report, {"cx": cx_hash, "producer": cc_hash, "backend": cc["engine"],
+                    "frontend": cc["frontendSha256"], "flags": PROFILE,
+                    "lockSha256": sha(work / "cx.lock"), "compiled": len(objects), "cached": 0,
+                    "objects": sorted(objects, key=lambda obj: obj["name"])}
+
+
+def generation(previous, dest, inputs, options, fresh=False):
     start = time.perf_counter()
     compiler = previous / "bin" / NAME
     version = describe(compiler, dest.parent)
     check(version["backend"] == "gcc", "hosted CXC seed required")
-    prepare_sdk(previous, dest)
-    obj = dest.with_name(dest.name + "-objects")
-    obj.mkdir()
-    env = runtime_env(compiler, obj)
-    libs = previous / "lib/cxc-bootstrap"
-    common = ["--backend=gcc", "-std=gnu++11", options.opt, "-g0", "-fno-strict-aliasing",
-              "-DCPPGM_TELEMETRY_ENABLED=0", "-I" + (DEV / "src").as_posix(),
-              "-I" + libs.as_posix(), "-ffile-prefix-map=" + DEV.as_posix() + "=/cxc/dev",
-              "-ffile-prefix-map=" + previous.as_posix() + "=/cxc/sdk",
-              "-ffile-prefix-map=" + obj.as_posix() + "=/cxc/obj"]
-    if WIN:
-        common.extend(["-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-D_FILE_OFFSET_BITS=64"])
-    units = [("cxc.cpp", ["-DCXC_LINK_GNU"]), ("cxc.cpp", []),
-             ("cppgm.cpp", ["-Dmain=cxc_native_main"])]
-    units += [("src/" + name + ".cpp", []) for name in inputs["sources"]]
-
-    def compile_unit(item):
-        number, (source, definitions) = item
-        output = obj / f"{number:04d}.o"
-        cmd = [compiler, *common, *definitions, "-frandom-seed=cxc-" + str(number),
-               "-c", source, "-o", output.as_posix()]
-        run(cmd, DEV, env)
-        return {"name": output.name, "source": source, "sha256": sha(output)}
-
-    print(f"{dest.name} compiling {len(units)} units with {compiler}", flush=True)
-    objects = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=options.jobs) as pool:
-        results = [pool.submit(compile_unit, job) for job in enumerate(units)]
-        try:
-            for i, result in enumerate(results, 1):
-                objects.append(result.result())
-                if i % 64 == 0:
-                    print(f"{dest.name} {i}/{len(results)}", flush=True)
-        except BaseException:
-            for result in results:
-                result.cancel()
-            raise
-
-    names = [r["name"] for r in objects]
-    gnu = list(inputs["link"])
-    check(gnu[0] == "gnu_main.o", "wrong GNU entry point")
-    resource = ["manifest.o"] if WIN else []
-    if WIN:
-        gnu.remove("manifest.o")
-    for file in inputs["link"]:
-        shutil.copyfile(libs / file, obj / file)
-    link = ["--backend=gcc", "-std=gnu++11", "-s", "-no-pie", "-static-libstdc++", "-static-libgcc"]
-    if WIN:
-        link += ["-static", "-municode", "-Wl,--stack,16777216,--no-insert-timestamp"]
+    if not fresh:
+        prepare_sdk(previous, dest)
+    work = options.out / (dest.name + "-workspace")
+    checkout(work)
+    env = runtime_env(compiler, work)
+    report, proof = compile_workspace(options.cx, compiler, work, inputs, options, env)
     products = {}
-    for driver, files in (
-        (NAME, [names[0], names[2], gnu[0]] + names[3:] + resource + gnu[1:]),
-        (NATIVE, names[1:] + resource),
-    ):
-        out = dest / "bin" / driver
-        # Relative object names keep even the full Windows link within CreateProcess bounds.
-        extra = ["-lws2_32"] if WIN and driver == NAME else []
-        run([compiler, *link, "-o", out.as_posix(), *files, *extra], obj, env)
-        cap = describe(out, obj)
-        check(cap["backend"] == ("gcc" if driver == NAME else "native"), "wrong engine")
-        products[driver] = sha(out)
+    runtime = Path("lib/gcc") / report["compiler"]["triple"] / report["compiler"]["engineVersion"] / "libcxc-freestanding.a"
+    for alias, relative in (("cxc", Path("bin") / NAME), ("cxc-native", Path("bin") / NATIVE),
+                            ("runtime", runtime)):
+        out = dest / relative
+        product = Path(report["outputs"][alias])
+        check(product.is_file() and not product.is_symlink() and
+              product.resolve().is_relative_to(work.resolve()), "product outside CX workspace")
+        tmp = out.with_name(out.name + ".new")
+        shutil.copy2(product, tmp)
+        tmp.replace(out)
+        products[relative.name] = sha(out)
+        if alias != "runtime":
+            cap = describe(out, work)
+            check(cap["backend"] == ("gcc" if alias == "cxc" else "native"), "wrong engine")
     subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", dest], check=True)
     new = dest / "bin" / NAME
-    test_env = runtime_env(new, obj)
-    run([new, "--experimental=pattern-matching", ROOT / "sdk/tests/hosted/match_basic.cpp",
-         "-o", "check" + SUFFIX], obj, test_env)
-    run([obj / ("check" + SUFFIX)], obj, test_env)
+    test_env = runtime_env(new, work)
+    run([new, *PROFILE, ROOT / "sdk/tests/hosted/match_basic.cpp",
+         "-o", "check" + SUFFIX], work, test_env)
+    run([work / ("check" + SUFFIX)], work, test_env)
     for binary in [new, dest / "bin" / NATIVE]:
         run([binary, "--backend=native", "--emit-lowir", ROOT / "sdk/tests/special/bare.cpp",
-             "-o", "test.ir"], obj, test_env)
-        check((obj / "test.ir").stat().st_size > 0, "empty LowIR")
-        (obj / "test.ir").unlink()
+             "-o", "test.ir"], work, test_env)
+        check((work / "test.ir").stat().st_size > 0, "empty LowIR")
+        (work / "test.ir").unlink()
     print(f"{dest.name} {products}", flush=True)
-    return {"producer": sha(compiler), "backend": version["backend"], "products": products,
-            "compiled": len(objects), "cached": 0, "objects": objects,
-            "seconds": round(time.perf_counter() - start, 3)}
+    proof.update(products=products, seconds=round(time.perf_counter() - start, 3))
+    return proof
 
 
 def main():
@@ -177,16 +203,35 @@ def main():
     ap.add_argument("--sdk", required=True, type=Path, help="complete CXC prefix, including lib/cxc-bootstrap")
     ap.add_argument("--out", required=True, type=Path, help="new directory outside the SDK")
     ap.add_argument("--jobs", "-j", type=int, default=4)
-    ap.add_argument("--opt", choices=("-O0", "-O1", "-O2", "-O3", "-Os"), default="-O2")
+    ap.add_argument("--cx", type=Path, required=True, help="CX executable for the C++29 workspace")
+    ap.add_argument("--single", action="store_true", help="one generation for the joint CX+CXC bootstrap")
+    ap.add_argument("--fresh-gnu", type=Path, help="new GNU install in a full Linux bootstrap")
     ap.add_argument("--test", action="store_true", help="run the CXC suite after comparing generations")
     opts = ap.parse_args()
+    opts.cx = opts.cx.resolve(strict=True)
     sdk = opts.sdk.resolve(strict=True)
     out = opts.out.resolve()
     if sdk in out.parents or out == sdk or out.exists() or not 1 <= opts.jobs <= 256:
         ap.error("choose a new output outside the SDK and a positive job limit up to 256")
+    opts.out = out
+    if opts.fresh_gnu:
+        target = opts.fresh_gnu.resolve(strict=True)
+        # Full bootstrap makes a private copy of the producer. Never rewrite an installed SDK.
+        check(not WIN and sdk == out.parent.parent / "producer"
+              and target == out.parent / "stage/opt/cxc"
+              and not (target / "bin" / NAME).exists(), "unexpected full-bootstrap layout")
+        inputs = validate_inputs(target)
+        out.mkdir(parents=True)
+        supplied = sdk / "lib/cxc-bootstrap"
+        supplied.rename(out / "previous-gnu")
+        shutil.copytree(target / "lib/cxc-bootstrap", supplied)
+        subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", sdk], check=True)
+        stage = generation(sdk, target, inputs, opts, fresh=True)
+        (out / "generation.json").write_text(json.dumps(stage, indent=2) + "\n", encoding="utf-8")
+        return
     data = validate_inputs(sdk)
     out.mkdir(parents=True)
-    record = {"schema": "cxc.bootstrap.v1", "host": sys.platform, "opt": opts.opt,
+    record = {"schema": "cxc.bootstrap.v2", "host": sys.platform, "opt": "-O2", "cpp": 29,
               "seed": sha(sdk / "bin" / NAME), "inputs": sha(sdk / "lib/cxc-bootstrap/inputs.json"),
               "reused": ["hosted GCC passes", "GNU driver link inputs", "target system libraries"],
               "stages": [], "identical": False}
@@ -196,11 +241,13 @@ def main():
         report.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     save()
     previous = sdk
-    for i in (1, 2):
+    for i in ((1,) if opts.single else (1, 2)):
         stage = out / f"stage{i}"
         record["stages"].append(generation(previous, stage, data, opts))
         save()
         previous = stage
+    if opts.single:
+        return
     a, b = record["stages"]
     record["differentObjects"] = [x["name"] for x, y in zip(a["objects"], b["objects"]) if x != y]
     record["identical"] = (not record["differentObjects"] and a["products"] == b["products"]
@@ -209,7 +256,7 @@ def main():
     check(record["identical"], f"generations differ, see {report}")
     if opts.test:
         subprocess.run([sys.executable, "-I", ROOT / "sdk/tests/run.py", "--cxc",
-                        previous / "bin" / NAME, "--jobs", str(opts.jobs), "--opt=" + opts.opt,
+                        previous / "bin" / NAME, "--jobs", str(opts.jobs), "--opt=-O2",
                         "--json", out / "tests.json"], check=True)
         record["tests"] = sha(out / "tests.json")
         save()

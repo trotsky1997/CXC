@@ -53,6 +53,15 @@ The hosted scripts pin GCC source and Windows cross-build inputs by SHA-256. Bui
 
 ## Self-hosting
 
+The [CXC workspace](cx.toml) and [CX workspace](https://github.com/trotsky1997/CX/blob/main/cx.toml) both require the CXC C++29 preview profile. The release bootstrap uses CX for every project target. CXC compiles the native frontend, hosted and native drivers and freestanding runtime. Both the build tool and compiler change over to the first generation for the second build.
+
+```sh
+cd ../CX
+python3 -I tools/self_host.py --cx "$CX" --cxc "$CXC_HOME/bin/cxc" \
+  --cxc-source ../CXC --out build/pair --test -j 4
+python3 -I ../CXC/sdk/release.py --cx-source . --host build/pair --out ../cxc-release
+```
+
 [Bootstrap instructions](sdk/BOOTSTRAP.md) cover native cppgm inception, Windows and Linux hosted driver rebuilds, and the complete Linux build of GNU passes and runtime libraries. The checks preserve the identities of external inputs and require both generations to produce matching outputs.
 
 ## Lineage and source

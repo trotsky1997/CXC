@@ -54,3 +54,8 @@ dev/obj-clang-libcxx/
 /dev/libcppgm_lowir.dylib
 
 /dev/.lowir-library-toolchain
+
+# Local CX workspace state.
+/.cx/
+/cx.lock
+/dev/gcm.cache/
