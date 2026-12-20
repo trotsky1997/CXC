@@ -48,16 +48,47 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 </tr>
 <tr>
 <td><code>freestanding</code></td>
-<td>移除普通启动文件和宿主库，入口与系统接口由程序提供。</td>
+<td>链接 CXC 随附的最小运行库。在 x86-64 上可直接编写 <code>main</code>，也可指定自己的入口。</td>
 </tr>
 </tbody></table></div>
 <h2 id="检查最终程序">检查最终程序<a href="#检查最终程序" class="anchor" aria-label="链接到该标题">#</a></h2><p>在 Linux 用 <code>readelf -d answer</code> 查看动态依赖。在 Windows 用 <code>objdump -p answer.exe</code> 查看 DLL 导入项。编译器自身运行所需的库和用户程序的依赖要分开核对。</p>
 <p><a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp">独立环境测试</a>实际执行内存辅助函数、数组排序和平台退出逻辑。也可以参考其中与目标平台约定有关的入口和调用方式。</p>
+<h2 id="用随附的库编写小程序">用随附的库编写小程序<a href="#用随附的库编写小程序" class="anchor" aria-label="链接到该标题">#</a></h2><p>将下列程序保存成 <code>echo.cpp</code>。它打印第一个参数后退出。这个头文件不需要任何系统头文件。在 <a href="https://trotsky1997.github.io/CX/zh/guide/runtime/">CX 工程</a>中也可使用 <code>import cx.runtime;</code>。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cx/freestanding.hpp&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">(<span class="hljs-type">int</span> argc, <span class="hljs-type">char</span>** argv)</span> </span>{
+    <span class="hljs-keyword">if</span> (argc &lt; <span class="hljs-number">2</span>) <span class="hljs-keyword">return</span> <span class="hljs-number">2</span>;
+    <span class="hljs-keyword">return</span> cx::rt::<span class="hljs-built_in">println</span>(argv[<span class="hljs-number">1</span>]) ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;
+}</code></pre></div><div class="code"><div class="file"><span>bash</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime</span>=freestanding <span class="hljs-attr">--print-plan</span> <span class="hljs-attr">--json</span> echo.cpp
+cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime</span>=freestanding echo.cpp <span class="hljs-attr">-o</span> echo-app
+./echo-app hello</code></pre></div><p>Linux x86-64 入口 <code>_start</code> 从初始栈读取参数，执行构造函数再调用 <code>main</code>。Windows x64 入口 <code>mainCRTStartup</code> 将命令行转换为 UTF-8。两种环境都会在正常返回时运行已注册的析构函数并传递退出状态。请显式写出返回值。指定 <code>-Wl,--entry=your_entry</code> 后由程序接管启动和退出。</p>
+<div class="hscroll"><table>
+<thead>
+<tr>
+<th>归档库</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>libcxc-freestanding.a</code></td>
+<td>内存操作、字符串长度、搜索和比较</td>
+</tr>
+<tr>
+<td><code>libcxabi.a</code></td>
+<td>启动、静态局部变量初始化保护、退出回调、分配运算符和纯虚调用陷阱</td>
+</tr>
+<tr>
+<td><code>libcxrt.a</code></td>
+<td>有符号与无符号的 128 位除法和余数、对齐分配、写出数据和退出进程</td>
+</tr>
+</tbody></table></div>
+<p>链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。<code>new</code> 分配失败时可能终止进程。需要恢复时可用 <code>cx::rt::buffer</code>，检查其布尔值再继续。</p>
+<p>宿主环境中还提供<a href="https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx">六个应用模块</a>，与 ISO 标准库分开维护。可以参考<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp">联合示例</a>。选择头文件形式时传入 <code>-DCX_USE_HEADERS</code>。直接调用编译器构建该示例需要 <code>-pthread</code>，Windows 还要链接 <code>-lws2_32</code>。</p>
 
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/safety/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>严格 C++ 子集</a><a rel="next" href="../../../zh/guide/bootstrap/">复现编译器<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/runtime.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a></aside>
+      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a><a href="#用随附的库编写小程序">用随附的库编写小程序</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
     <a href="../../../zh/guide/">文档</a>
