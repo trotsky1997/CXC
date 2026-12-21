@@ -1,0 +1,288 @@
+--- a/gcc/c-family/c.opt
++++ b/gcc/c-family/c.opt
+@@ -2003,6 +2003,10 @@
+ C++ ObjC++ Ignore
+ Does nothing.  Preserved for backward compatibility.
+
++fcx-diagnostic-facts=
++C++ Joined RejectNegative NoDWARFRecord Var(cxc_diagnostic_facts)
++-fcx-diagnostic-facts=<path>	Write accepted C++ diagnostics and typed context as JSON lines.
++
+ fdiagnostics-show-template-tree
+ C++ ObjC++ Var(flag_diagnostics_show_template_tree) Init(0)
+ Print hierarchical comparisons when template types are mismatched.
+--- a/gcc/common.opt
++++ b/gcc/common.opt
+@@ -1519,7 +1519,7 @@
+ -fdiagnostics-format=[text|sarif-stderr|sarif-file]	Select output format.
+
+ fdiagnostics-add-output=
+-Common Joined RejectNegative
++Common Joined RejectNegative NoDWARFRecord
+ Add output format.
+
+ fdiagnostics-set-output=
+--- a/gcc/lto-opts.cc
++++ b/gcc/lto-opts.cc
+@@ -147,6 +147,8 @@
+ 	case OPT_SPECIAL_input_file:
+ 	case OPT_dumpdir:
+ 	case OPT_fresolution_:
++	/* A diagnostic side file belongs to the producer of this unit.  */
++	case OPT_fdiagnostics_add_output_:
+ 	case OPT_fdebug_prefix_map_:
+ 	case OPT_ffile_prefix_map_:
+ 	case OPT_fmacro_prefix_map_:
+--- a/gcc/diagnostics/context.cc
++++ b/gcc/diagnostics/context.cc
+@@ -69,6 +69,11 @@
+ #endif
+
+ static void real_abort (void) ATTRIBUTE_NORETURN;
++
++#include "cp/cxc-diagnostic-sink.inc"
++
++diagnostics::cxc_event::reporter diagnostics::cxc_event::report;
++diagnostics::cxc_event *diagnostics::cxc_event::active;
+
+ /* Name of program invoked, sans directories.  */
+
+@@ -1506,6 +1511,13 @@
+     }
+   m_diagnostic_groups.m_emission_count++;
+
++  // Observe an accepted diagnostic just once, even with several sinks.
++  // A speculative buffer may be discarded without producing any output.
++  cxc_event event { diagnostic, nullptr, false };
++  bool observe = cxc_event::report && !m_diagnostic_buffer;
++  if (observe)
++    cxc_event::active = &event;
++
+   va_list *orig_args = diagnostic->m_message.m_args_ptr;
+   for (auto sink_ : m_sinks)
+     {
+@@ -1533,6 +1545,14 @@
+       /* Call vfunc in the diagnostic sink.  This is responsible for
+ 	 phase 3 of formatting, and for printing the result.  */
+       sink_->on_report_diagnostic (*diagnostic, orig_diag_kind);
++    }
++
++  if (observe)
++    {
++      cxc_event::active = nullptr;
++      cxc_event::report (*this, *diagnostic, orig_diag_kind,
++                         m_diagnostic_groups.m_emission_count, event);
++      free (event.message);
+     }
+
+   const int tabstop = get_column_options ().m_tabstop;
+--- a/gcc/diagnostics/text-sink.cc
++++ b/gcc/diagnostics/text-sink.cc
+@@ -43,6 +43,8 @@
+ #  pragma GCC diagnostic ignored "-Wformat-diag"
+ #endif
+
++#include "cp/cxc-diagnostic-sink.inc"
++
+ namespace diagnostics {
+
+ /* Concrete buffering implementation subclass for text output.  */
+@@ -214,7 +216,10 @@
+
+   (*text_starter (&m_context)) (*this, &diagnostic);
+
++  size_t cxc_start = cxc_event::active ? cxc_event::size (pp) : 0;
+   pp_output_formatted_text (pp, m_context.get_urlifier ());
++  if (cxc_event::active)
++    cxc_event::active->capture (diagnostic, pp, cxc_start, false);
+
+   if (m_context.m_show_cwe)
+     print_any_cwe (diagnostic);
+--- a/gcc/diagnostics/sarif-sink.cc
++++ b/gcc/diagnostics/sarif-sink.cc
+@@ -71,6 +71,8 @@
+ #include "backtrace.h"
+ #include "xml.h"
+ #include "intl.h"
++
++#include "cp/cxc-diagnostic-sink.inc"
+
+ namespace diagnostics {
+
+@@ -1888,7 +1890,10 @@
+ 				     enum kind orig_diag_kind,
+ 				     sarif_sink_buffer *buffer)
+ {
++  size_t cxc_start = cxc_event::active ? cxc_event::size (m_printer) : 0;
+   pp_output_formatted_text (m_printer, m_context.get_urlifier ());
++  if (cxc_event::active)
++    cxc_event::active->capture (diagnostic, m_printer, cxc_start, true);
+
+   if (diagnostic.m_kind == kind::ice || diagnostic.m_kind == kind::ice_nobt)
+     {
+--- a/gcc/cp/lex.cc
++++ b/gcc/cp/lex.cc
+@@ -33,6 +33,7 @@
+ #include "gcc-rich-location.h"
+ #include "cp-name-hint.h"
+ #include "langhooks.h"
++#include "cxc-diagnostic-api.inc"
+
+ static int interface_strcmp (const char *);
+ static void init_cp_traits (void);
+@@ -83,6 +84,8 @@
+   if (flag_cxc_safety || cxc_safety_report)
+     cxc_safety_finish ();
+   c_common_finish ();
++  if (cxc_diagnostic_facts)
++    cxc_facts::finish ();
+ }
+
+ ovl_op_info_t ovl_op_info[2][OVL_OP_MAX] =
+@@ -342,6 +345,8 @@
+ bool
+ cxx_init (void)
+ {
++  if (cxc_diagnostic_facts)
++    cxc_facts::init ();
+   if (flag_cxc_safety || cxc_safety_report)
+     cxc_safety_init ();
+   location_t saved_loc;
+--- a/gcc/cp/decl2.cc
++++ b/gcc/cp/decl2.cc
+@@ -56,6 +56,7 @@
+ #include "gcc-rich-location.h"
+ #include "tree-pretty-print-markup.h"
+ #include "contracts.h"
++#include "cxc-diagnostic-api.inc"
+
+ /* Id for dumping the raw trees.  */
+ int raw_dump_id;
+@@ -6725,6 +6726,7 @@
+ 	  else if (complain & tf_error)
+ 	    {
+ 	      auto_diagnostic_group d;
++	      cxc_facts::witness fact (cxc_facts::issue::deleted, decl);
+ 	      if (DECL_INITIAL (decl)
+ 		  && TREE_CODE (DECL_INITIAL (decl)) == STRING_CST)
+ 		{
+--- a/gcc/cp/typeck.cc
++++ b/gcc/cp/typeck.cc
+@@ -42,6 +42,7 @@
+ #include "attribs.h"
+ #include "asan.h"
+ #include "gimplify.h"
++#include "cxc-diagnostic-api.inc"
+
+ static tree cp_build_addr_expr_strict (tree, tsubst_flags_t);
+ static tree cp_build_function_call (tree, tree, tsubst_flags_t);
+@@ -11088,6 +11089,8 @@
+ 					     fndecl, parmnum);
+ 	      else
+ 		{
++		  cxc_facts::witness fact (cxc_facts::issue::conversion,
++                                           NULL_TREE, rhstype, type);
+ 		  range_label_for_type_mismatch label (rhstype, type);
+ 		  gcc_rich_location richloc
+ 		    (rhs_loc,
+--- a/gcc/cp/call.cc
++++ b/gcc/cp/call.cc
+@@ -46,6 +46,7 @@
+ #include "tristate.h"
+ #include "tree-pretty-print-markup.h"
+ #include "contracts.h" // maybe_contract_wrap_call
++#include "cxc-diagnostic-api.inc"
+
+ /* The various kinds of conversion.  */
+
+@@ -8882,6 +8883,8 @@
+ 	}
+       if (!complained && stub_object_p)
+ 	{
++	  cxc_facts::witness fact (cxc_facts::issue::conversion, fn,
++                                   TREE_TYPE (expr), totype);
+ 	  /* An error diagnosed within a trait, don't give extra labels.  */
+ 	  error_at (loc, "invalid conversion from %qH to %qI",
+ 		    TREE_TYPE (expr), totype);
+@@ -8889,6 +8892,8 @@
+ 	}
+       else if (!complained && expr != error_mark_node)
+ 	{
++	  cxc_facts::witness fact (cxc_facts::issue::conversion, fn,
++                                   TREE_TYPE (expr), totype);
+ 	  range_label_for_type_mismatch label (TREE_TYPE (expr), totype);
+ 	  gcc_rich_location richloc (loc, &label, highlight_colors::percent_h);
+ 	  complained = permerror (&richloc,
+@@ -11094,6 +11099,9 @@
+
+   gcc_assert (!force_elide);
+
++  if (cxc_diagnostic_facts && (complain & tf_error))
++    cxc_facts::remember (fn, args, input_location);
++
+   if (!already_used
+       && !mark_used (fn, complain))
+     return error_mark_node;
+@@ -11990,6 +11998,8 @@
+ 			     tree fndecl, int parmnum)
+ {
+   auto_diagnostic_group d;
++  cxc_facts::witness fact (cxc_facts::issue::conversion, fndecl,
++                           from_type, to_type);
+   range_label_for_type_mismatch rhs_label (from_type, to_type);
+   range_label *label = &rhs_label;
+   if (arg_loc == UNKNOWN_LOCATION)
+--- a/gcc/cp/constraint.cc
++++ b/gcc/cp/constraint.cc
+@@ -46,6 +46,7 @@
+ #include "decl.h"
+ #include "toplev.h"
+ #include "type-utils.h"
++#include "cxc-diagnostic-api.inc"
+
+ static tree satisfaction_value (tree t);
+
+@@ -1443,6 +1444,8 @@
+
+   if (info.diagnose_unsatisfaction_p ())
+     {
++      cxc_facts::witness fact (cxc_facts::issue::invalid_requirement, info.in_decl,
++                              NULL_TREE, NULL_TREE, t, args);
+       location_t loc = cp_expr_loc_or_input_loc (t);
+       if (diagnosing_failed_constraint::replay_errors_p ())
+ 	{
+@@ -3580,6 +3583,8 @@
+ 	      t, TREE_TYPE (substituted));
+   else
+     {
++      cxc_facts::witness fact (cxc_facts::issue::failed_atom, info.in_decl,
++                              NULL_TREE, NULL_TREE, t, args);
+       inform (loc, "the expression %qE evaluated to %<false%>", t);
+       if (TREE_CODE (expr) == TRAIT_EXPR)
+ 	diagnose_trait_expr (loc, expr, args);
+@@ -3635,6 +3640,8 @@
+ void
+ diagnose_constraints (location_t loc, tree t, tree args)
+ {
++  cxc_facts::witness fact (cxc_facts::issue::constraint, t,
++                           NULL_TREE, NULL_TREE, NULL_TREE, args);
+   inform (loc, "constraints not satisfied");
+
+   if (concepts_diagnostics_max_depth == 0)
+--- a/gcc/cp/error.cc
++++ b/gcc/cp/error.cc
+@@ -17,6 +17,8 @@
+ along with GCC; see the file COPYING3.  If not see
+ <http://www.gnu.org/licenses/>.  */
+
++#define INCLUDE_MAP
++#define INCLUDE_STRING
+ #define INCLUDE_VECTOR
+ #include "config.h"
+ /* For use with name_hint.  */
+@@ -5359,3 +5361,5 @@
+      free them.  */
+   return label_text::borrow (result);
+ }
++
++#include "cxc-diagnostic-facts.inc"

@@ -407,6 +407,35 @@ std::string quoted(const std::string& value)
 	return result + '"';
 }
 
+// During bootstrapping the same driver source may be linked to a previous
+// generation of GCC. Advertise optional output only for a matching frontend.
+// The distribution already pins the source and the installed compiler files.
+bool diagnostic_facts(const std::string& self)
+{
+	if (!hosted())
+		return false;
+	const size_t slash = self.find_last_of("/\\");
+	const std::string dir = slash == std::string::npos ? "." : self.substr(0, slash);
+	for (const char* layout : { "/../share/cxc/gcc-source.json", "/../lib/cxc/gcc/share/cxc/gcc-source.json" })
+	{
+		const std::string path = dir + layout;
+#ifdef _WIN32
+		FILE* raw = _wfopen(wide(path).c_str(), L"rb");
+#else
+		FILE* raw = std::fopen(path.c_str(), "rb");
+#endif
+		if (!raw)
+			continue;
+		char buffer[16384];
+		const size_t n = std::fread(buffer, 1, sizeof buffer, raw);
+		std::fclose(raw);
+		std::string manifest(buffer, n);
+		return manifest.find("\"gcc/cxc-diagnostic-facts.inc\"") != std::string::npos &&
+			   manifest.find("\"patches/11-gcc17-diagnostic-facts.patch\"") != std::string::npos;
+	}
+	return false;
+}
+
 void describe(const Request& request, const Strings& argv, const std::string& self)
 {
 	std::cout << "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":" << quoted(kVersion)
@@ -416,6 +445,8 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
 			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
+			  << ",\"diagnosticFacts\":" << (request.engine == "gcc" && diagnostic_facts(self)
+											  ? "\"cxc.diagnostic-facts.v1\"" : "null")
 #ifdef CXC_CROSS_MINGW
 			  << ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true"
 #endif
