@@ -36,3 +36,9 @@ python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk "$CXC_HOME" \
 ```
 
 构建使用 CXC 编译 C++，用配套的 GCC 编译 C。第二代使用相同的配置位置和全新的对象文件。查看 `bootstrap-full.json` 中的 `producer`、`producerC`、比较清单和差异。仅在输入完全相同时使用 `--resume`。
+
+## 种子版本过旧时
+
+联合自举会将 `share/cxc/gcc-source.json` 与 `sdk/gcc.lock.json`、所有 `sdk/patches/*.patch` 和 `sdk/gcc/*.inc` 逐项比对。它还会将 `share/cxc/library.json` 与生成脚本、上游源码树、自有标准库头文件和生成结果比对。驱动的链接输入与编译器前端分别计算摘要。两代报告的 `hosted` 字段都记录这四个摘要。
+
+修改前端或标准库适配层后，需要从相同版本的源码重新构建宿主 SDK。完整自举会隔离旧种子，让它编译新一代 GNU 组件。手工更改清单无法更新编译器或库。摘要用于发现受信任输入和构建结果之间的变化，不能证明种子发布者的身份。

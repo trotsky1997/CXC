@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -64,16 +65,45 @@ def describe(exe, cwd):
     return v
 
 
+def hosted_inputs(sdk, verify_index=True):
+    """Check the hosted half against this checkout before consuming a seed."""
+    expected = runpy.run_path(str(ROOT / "sdk/prepare.py"))["generation"]()
+    marker = sdk / "share/cxc/gcc-source.json"
+    check(not marker.is_symlink() and json.loads(marker.read_bytes()) == expected,
+          "CXC frontend sources changed. Rebuild the hosted SDK from this checkout.")
+    triple = "x86_64-w64-mingw32" if WIN else "x86_64-pc-linux-gnu"
+    frontend = f"libexec/gcc/{triple}/17.0.0/cc1plus{SUFFIX}"
+    runpy.run_path(str(ROOT / "sdk/install_support.py"))["verify_installed"](sdk)
+    names = {"librarySha256": "share/cxc/library.json",
+             "gccSourceSha256": "share/cxc/gcc-source.json",
+             "driverInputsSha256": "lib/cxc-bootstrap/inputs.json",
+             "frontendSha256": frontend}
+    for name in names.values():
+        check((sdk / name).is_file() and not (sdk / name).is_symlink()
+              and (sdk / name).resolve().is_relative_to(sdk.resolve()), "invalid hosted input " + name)
+    hashes = {key: sha(sdk / name) for key, name in names.items()}
+    if verify_index:
+        index = json.loads((sdk / "share/cxc/sdk.json").read_bytes())
+        check(index["schema"] == "cxc.sdk.v1" and index["host"] == TARGET
+              and index["triple"] == triple and index["frontend"] == frontend,
+              "unexpected hosted compiler layout")
+        for key, name in names.items():
+            check(index["files"].get(name) == hashes[key], "changed hosted input " + name)
+    return hashes
+
+
 def validate_inputs(sdk):
     src = sdk / "lib/cxc-bootstrap"
     inputs = json.loads((src / "inputs.json").read_bytes())
-    check(inputs["schema"] == "cxc.bootstrap.inputs.v1" and inputs["target"] == TARGET,
+    check(inputs.get("schema") == "cxc.bootstrap.inputs.v1" and inputs.get("target") == TARGET,
           "wrong bootstrap data for this system")
     check(len(set(inputs["sources"])) == len(inputs["sources"]) > 0, "invalid native source list")
     check(set(inputs["sha256"]) == set(inputs["link"]) | {"cppgm_builtin_host_config.h"},
           "missing or extra bootstrap inputs")
     for file, expected in inputs["sha256"].items():
-        check(Path(file).name == file and sha(src / file) == expected, "changed input " + file)
+        check(Path(file).name == file and (src / file).is_file() and not (src / file).is_symlink()
+              and (src / file).resolve().is_relative_to(sdk.resolve()) and sha(src / file) == expected,
+              "changed input " + file)
     for name in inputs["sources"]:
         path = Path(name + ".cpp")
         check(not path.is_absolute() and ".." not in path.parts and
@@ -195,6 +225,7 @@ def generation(previous, dest, inputs, options, fresh=False):
     compiler = previous / "bin" / NAME
     version = describe(compiler, dest.parent)
     check(version["backend"] == "gcc", "hosted CXC seed required")
+    hosted = hosted_inputs(dest, False) if fresh else hosted_inputs(previous)
     if not fresh:
         prepare_sdk(previous, dest)
     work = options.out / (dest.name + "-workspace")
@@ -251,7 +282,11 @@ def generation(previous, dest, inputs, options, fresh=False):
               not (work / "invalid.o").exists(), "native diagnostic did not unwind correctly")
     print(f"{dest.name} {products}", flush=True)
     check(fingerprint == source_fingerprint(work), "CXC inputs changed during compilation")
-    proof.update(sourceSha256=fingerprint, products=products, seconds=round(time.perf_counter() - start, 3))
+    check(hosted == hosted_inputs(dest), "hosted compiler inputs changed while building CXC")
+    check(fresh or proof["frontend"] == hosted["frontendSha256"],
+          "CXC used a different hosted frontend")
+    proof.update(sourceSha256=fingerprint, hosted=hosted, products=products,
+                 seconds=round(time.perf_counter() - start, 3))
     return proof
 
 
@@ -308,7 +343,7 @@ def main():
     a, b = record["stages"]
     record["differentObjects"] = [x["name"] for x, y in zip(a["objects"], b["objects"]) if x != y]
     record["identical"] = (not record["differentObjects"] and a["products"] == b["products"]
-                           and a["sourceSha256"] == b["sourceSha256"]
+                           and a["sourceSha256"] == b["sourceSha256"] and a["hosted"] == b["hosted"]
                            and a["products"][NAME] == b["producer"])
     save()
     check(record["identical"], f"generations differ, see {report}")

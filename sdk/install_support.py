@@ -241,6 +241,37 @@ def add_linalg(include):
 """ + src + '\n#include <bits/cxc/linalg_compat.h>\n#endif\n')
 
 
+def manifest(prefix):
+    """Tie every generated adapter and local standard header to its pinned sources."""
+    include = prefix / "include/c++/17.0.0"
+    overlays = [p for p in (ROOT / "libstdcxx").rglob("*") if p.is_file()]
+    sources = [ROOT / "install_support.py", VENDOR / "sources.json", *overlays]
+    outputs = [prefix / "share/cxc/licenses/sources.json",
+               include / "bits/std.cc", include / "hive", include / "linalg",
+               *(include / p.relative_to(ROOT / "libstdcxx") for p in overlays),
+               *(p for p in (include / "bits/cxc").rglob("*") if p.is_file())]
+
+    def inventory(base, paths):
+        result = {}
+        for path in paths:
+            if (not path.is_file() or path.is_symlink() or
+                    not path.resolve().is_relative_to(base.resolve())):
+                raise ValueError("invalid library input " + str(path))
+            result[path.relative_to(base).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return result
+
+    return {"schema": "cxc.library.v1", "sources": inventory(ROOT, sources),
+            "files": inventory(prefix, outputs)}
+
+
+def verify_installed(prefix):
+    verify()
+    marker = prefix / "share/cxc/library.json"
+    if (marker.is_symlink() or not marker.resolve().is_relative_to(prefix.resolve()) or
+            json.loads(marker.read_bytes()) != manifest(prefix)):
+        raise ValueError("CXC library headers or generators changed. Rebuild the hosted SDK.")
+
+
 def install(prefix, packages):
     include = prefix / "include/c++/17.0.0"
     if not (include / "bits/version.h").is_file():
@@ -256,6 +287,7 @@ def install(prefix, packages):
     add_hive(include)
     add_execution(include)
     add_linalg(include)
+    put(prefix / "share/cxc/library.json", json.dumps(manifest(prefix), sort_keys=True, indent=2) + "\n")
 
 
 if __name__ == "__main__":

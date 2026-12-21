@@ -51,3 +51,9 @@ python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk /var/tmp/cxc-17/linux/stage/op
 Use `--resume` with the same paths to continue an interrupted build. The work root must be outside this repository. Both generations copy their respective producers to the same stable path. GNU includes the linker command in its compiler checksums. Both generations also use the same configure location in succession because GNU embeds the configuration command. Each finished build, including objects and the staged SDK, moves to `generation-1` or `generation-2`. No objects from the first build enter the second.
 
 The report `bootstrap-full.json` names the host tools and libraries outside this comparison. Its `artifacts` maps cover the compilers, passes, selected tools, startup objects and selected libraries. Compare these files by SHA-256. The script keeps all differences, exits with a failure on a mismatch, and runs the requested tests even if artifacts differ. It does not assert byte equality for every installed file or archive. The Windows cross-build has its own [input manifest](windows-sources.json). Run the hosted bootstrap on a Windows machine to test that build.
+
+## When a seed is out of date
+
+The joint build checks `share/cxc/gcc-source.json` against `sdk/gcc.lock.json` and every `sdk/patches/*.patch` and `sdk/gcc/*.inc`. It also checks `share/cxc/library.json` against the header generator, the pinned vendor trees, local standard library headers and generated outputs. The driver link inputs and actual compiler pass are hashed separately. Each generation records the same four digests under `hosted`.
+
+If a compiler pass or an installed adapter changes, rebuild the hosted SDK from the matching checkout. An older seed can build a new GNU generation in an isolated full bootstrap. Editing an inventory cannot regenerate its compiler or headers. The digests detect drift between trusted inputs and outputs. They do not authenticate the publisher of a seed.

@@ -27,6 +27,9 @@ def describe(prefix):
     frontend = "libexec/gcc/" + triple + "/17.0.0/cc1plus" + suffix
     components = ["bin/cxc"+suffix,"bin/cxc-native"+suffix,frontend,
                   "share/cxc/gcc-source.json","lib/cxc-bootstrap/inputs.json"]
+    # A full rebuild may still use an older, separately isolated producer.
+    if (prefix / "share/cxc/library.json").is_file():
+        components.append("share/cxc/library.json")
     components += [f"lib/gcc/{triple}/17.0.0/lib{name}.a" for name in ("cxc-freestanding", "cxrt", "cxabi")]
     public = Path(__file__).resolve().parent / "runtime/include/cx"
     components += ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())

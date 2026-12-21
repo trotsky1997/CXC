@@ -12,10 +12,9 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-SNAPSHOT = "17-20261213"
+PIN = json.loads((HERE / "gcc.lock.json").read_bytes())
+SNAPSHOT, SHA, URL = PIN["snapshot"], PIN["sha256"], PIN["url"]
 TAR = "gcc-" + SNAPSHOT + ".tar.xz"
-SHA = "ac3fcd81d22070cd870548d6b9cac088bd7b535378b0433c5c9abf18b4eb9bce"
-URL = f"https://gcc.gnu.org/pub/gcc/snapshots/{SNAPSHOT}/{TAR}"
 PATCHES = sorted((HERE / "patches").glob("*.patch"))
 EXTENSIONS = sorted((HERE / "gcc").glob("*.inc"))
 EPOCH = 1797120000  # Date of the snapshot, UTC. Stable GCC module version.
@@ -48,18 +47,29 @@ def fetch(dest):
 
 
 def generation():
+    if not PATCHES or not EXTENSIONS or any(p.is_symlink() for p in PATCHES + EXTENSIONS):
+        raise ValueError("missing or indirect CXC sources")
     return {"schema": "cxc.source.v1", "snapshot": SNAPSHOT, "sha256": SHA,
             "url": URL, "patches": {p.relative_to(HERE).as_posix(): digest(p)
                                      for p in PATCHES + EXTENSIONS}}
 
 
+def verify_sources(root):
+    marker = root / ".cxc-source.json"
+    if marker.is_symlink() or json.loads(marker.read_bytes()) != generation():
+        raise ValueError("hosted source generation does not match the CXC checkout")
+    for source in EXTENSIONS:
+        copy = root / "gcc/cp" / source.name
+        if copy.is_symlink() or digest(copy) != digest(source):
+            raise ValueError(f"prepared frontend input changed: {copy}")
+
+
 def apply(archive, dest):
-    if not PATCHES or not EXTENSIONS:
-        raise ValueError("CXC sources are incomplete")
     fetch(archive)
     marker = dest / ".cxc-source.json"
     stamp = generation()
-    if marker.is_file() and json.loads(marker.read_text()) == stamp:
+    if marker.is_file():
+        verify_sources(dest)
         return
     if dest.exists():
         raise ValueError(f"refusing to replace {dest}, use a new --work for different inputs")
@@ -83,6 +93,7 @@ def apply(archive, dest):
 
 def install_headers(src, prefix):
     """Overlay all patched public files, including generated module sources."""
+    verify_sources(src)
     include = prefix / "include/c++/17.0.0"
     if not (include / "bits/version.h").is_file():
         raise ValueError(f"not a GCC 17 prefix: {prefix}")

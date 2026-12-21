@@ -36,3 +36,9 @@ python3 -I sdk/bootstrap_full.py --cx "$CX" --sdk "$CXC_HOME" \
 ```
 
 The build uses CXC for C++ and the corresponding GCC for C. It rebuilds the second generation in the same configure location with fresh objects. Check `bootstrap-full.json` for `producer`, `producerC`, the set of compared artifacts and any differences. Use `--resume` only with the same inputs.
+
+## When a seed is out of date
+
+The joint build checks `share/cxc/gcc-source.json` against `sdk/gcc.lock.json` and every `sdk/patches/*.patch` and `sdk/gcc/*.inc`. It also checks `share/cxc/library.json` against the header generator, the pinned vendor trees, local standard library headers and generated outputs. The driver link inputs and actual compiler pass are hashed separately. Each generation records the same four digests under `hosted`.
+
+If a compiler pass or an installed adapter changes, rebuild the hosted SDK from the matching checkout. An older seed can build a new GNU generation in an isolated full bootstrap. Editing an inventory cannot regenerate its compiler or headers. The digests detect drift between trusted inputs and outputs. They do not authenticate the publisher of a seed.
