@@ -273,6 +273,7 @@ def manifest(prefix):
     sources = [ROOT / "install_support.py", VENDOR / "sources.json", *overlays]
     outputs = [prefix / "share/cxc/licenses/sources.json",
                include / "bits/std.cc", include / "hive", include / "linalg",
+               include / "ranges",
                *(include / p.relative_to(ROOT / "libstdcxx") for p in overlays),
                *(p for p in (include / "bits/cxc").rglob("*") if p.is_file())]
 
