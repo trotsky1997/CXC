@@ -1,0 +1,116 @@
+---
+title: "CXC 内建的 Cpp2 前端"
+description: "通过 CXC SDK 内建的前端与支持文件，使用 CX 自主定义的 Cpp2 语言。"
+---
+
+## 随 CXC 一起提供
+
+Cpp2 属于 CXC 工程和完整宿主 SDK。实现源码、支持头文件、许可证及固定输入
+清单位于 CXC 源码树的 `sdk/frontends/cpp2`。`cx.cpp2/1` 的语言规则由 CX
+自主定义，CX 从选定的 CXC 工具链定位前端。用户安装、升级的是完整工具链，
+无需单独安装前端，也没有可选的 Cpp2 扩展包。
+
+CX 把 `.cpp2` 和 `.h2` 翻译为标准 C++，再由 CXC Strict 检查并编译。链接与
+运行继续使用目标的普通 C++ ABI、链接器和运行库；声明、类型与目标一致时，
+Cpp2 和普通 C++ 可以共享声明、模块及链接产物。这是一条翻译流程，`cxc`
+不会直接从 Cpp2 语法生成机器码。
+
+Strict 检查覆盖生成的程序。对于接收者或效果不明确的调用，它可以保守拒绝；
+一次编译成功不能证明任意 C++ 程序的全部生命周期或未定义行为问题都已排除。
+具体边界见 [CXC 安全模式](/zh/safety)。
+
+## 用 CX 开发
+
+以下命令以完整且匹配的 CX/CXC 安装为前提：
+
+```sh
+cx cppfront info --json
+cx new greeting --cpp2 --cpp 29
+cd greeting
+cx build --offline --json
+cx run --offline
+```
+
+查询结果包含 `provider: "cxc"`、`builtin: true`、`cx.cpp2/1`、
+`minimumSafety: "strict"` 和选定的 `cxcVersion`，同时报告
+`cxcSdkManifest`、`componentManifest` 与 `componentFiles`。CX 在调用私有
+前端之前核对这些绑定；PATH 中的另一个程序和旧 `CX_CPPFRONT*` 环境变量
+不能改选前端。
+
+独立文件也可用 `cx check hello.cpp2` 或 `cx run hello.cpp2` 检查和运行：
+
+```cpp
+#include <iostream>
+
+main: () = {
+    std::cout << "Hello from Cpp2!\n";
+}
+```
+
+CX 保留原始与生成源码的身份，翻译包含的 `.h2` 文件，并在存在已核对映射时
+把生成行关联回源文件。[CX Cpp2 手册](https://trotsky1997.github.io/CX/zh/guide/cppfront/)
+说明混合 C++ 声明、模块、项目配置、诊断及身份固定方法。
+
+## SDK 内部布局与两层清单
+
+以下路径属于宿主 CXC SDK 的内部布局：
+
+```text
+cxc-sdk/
+  bin/cxc                     # Windows 下为 cxc.exe
+  libexec/cxc/cppfront         # Windows 下为 cppfront.exe
+  include/cxc/cpp2/
+    cpp2ad_stack.h
+    cpp2regex.h
+    cpp2regex.h2
+    cpp2taylor.h
+    cpp2taylor.h2
+    cpp2util.h
+  share/cxc/
+    sdk.json
+    cpp2.json
+    licenses/cppfront-LICENSE
+```
+
+`share/cxc/cpp2.json` 使用 `cxc.cpp2.v1`，记录语言、导入修订、主 CXC 版本、
+程序和 include 的相对路径、源码摘要及规范化的源码/目标构建配方。文件摘要
+覆盖程序、六个支持文件和许可证。`share/cxc/sdk.json` 再把组件清单及全部
+组件文件与编译器 SDK 一起固定。CX 同时检查两层清单，把另一版本的程序
+复制进目录不能满足这个约定。缺少组件的编译器前缀属于中间种子状态，
+不构成当前完整 SDK。
+
+前端在宿主上执行；跨编译先翻译，再交给选定的目标后端。Windows PE 前端
+不能作为 Linux 宿主翻译器。目标与后端的能力仍需分别检查。
+
+## 构建工程内部目标
+
+维护者通过 CXC 根目录的 CX 工作区构建 `cxc-cpp2`：
+
+```sh
+CX_CXC=/absolute/path/to/private-sdk/bin/cxc cx build \
+  --package cxc-cpp2 --compiler cxc --release --offline --rebuild --json -j1
+```
+
+正常 `sdk/bootstrap.py` 代际构建会与驱动、原生引擎及运行库一起，用工作区
+声明的 C++29 实验配置构建此目标，在最终清单写入前安装，并保留构建收据。
+C++ 种子不依赖旧 Cpp2 翻译器；Linux 和 Windows 的零阶段 SDK 构建也从
+固定的本地源码生成该组件。
+
+实际生产者身份、完整命令以及源码/目标文件/产物摘要保存在 SDK 之外的
+`cxc.cpp2.build-receipt.v1` 收据中，在封存前核对。安装清单保留规范化配方，
+让不同真实生产者得到的完整 SDK 目录可以逐字节比较。
+[源码工作流](https://github.com/trotsky1997/CXC/blob/main/sdk/CPP2.md)
+列出构建、清单核对及转发规则回归的具体命令。
+
+## 已有验收及范围
+
+2026 年 12 月 22 日记录的本地 Linux 规范 SDK 检查通过 22/22 项：两个不同的
+冻结 CX 生产者得到相同的程序、组件清单和主清单字节；整个目录的 2,299 项
+没有排除任何元数据路径，比较结果全部一致。两份真实构建收据保存在载荷
+之外；修改生产者、目标文件或产物的证据会被拒绝。该 SDK 清单摘要前缀为
+`802bfd0b8c93`，Cpp2 清单摘要前缀为 `dccdd3a15049`。
+
+这些结论覆盖记录中的编译器 SDK 快照。最新的 CX/CXC 联合代际、Linux 和
+Windows 完整宿主 core 包，以及安装后普通 C++ 和 C++29 Cpp2 离线首建，
+仍待最终验收。组件验收不表示已经发布了可下载的完整包或完成安装器发行；
+C++29 工作配置也不等于完整实现了尚在演进的标准草案。

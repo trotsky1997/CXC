@@ -4,6 +4,8 @@
 
 CXC is the compiler shipped with [CX](https://github.com/trotsky1997/CX). It builds C++23 projects by default. A project can select C++26 or the C++29 working profile and opt into individual experiments.
 
+Cpp2 is built into the CXC project and complete SDK. CX locates the private frontend and its support files in the selected CXC toolchain, translates to standard C++, then uses CXC Strict. Read [the built-in Cpp2 guide](manual/cpp2.mdx) or [中文说明](manual/zh/cpp2.mdx); no separate frontend installation is required.
+
 ## Run a small program
 
 Use `bin/cxc` from a hosted SDK. On Windows use `bin\cxc.exe`.

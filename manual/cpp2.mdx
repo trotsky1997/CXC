@@ -1,0 +1,131 @@
+---
+title: "CXC's built-in Cpp2 frontend"
+description: "Use the CX-owned Cpp2 dialect through the frontend and support files included in the CXC SDK."
+---
+
+## One CXC toolchain
+
+Cpp2 is part of the CXC project and its complete host SDK. The implementation,
+support headers, license and pinned source live in `sdk/frontends/cpp2` in the
+CXC source tree. CX owns the `cx.cpp2/1` language rules and locates this frontend
+in the selected CXC toolchain. Users obtain and upgrade the complete toolchain;
+there is no separate frontend installation or optional Cpp2 package.
+
+CX translates `.cpp2` and `.h2` into standard C++, then sends the generated C++
+to CXC Strict. The target's ordinary C++ ABI, linker and runtime remain in use.
+Cpp2 and standard C++ can therefore share declarations, modules and linked
+objects when their types and target agree. This is a translation workflow;
+`cxc` does not directly generate machine code from Cpp2 syntax.
+
+Strict checking applies to the generated program. It can reject uncertain
+receivers or effects; a successful compilation does not establish a complete
+lifetime or undefined-behavior proof for arbitrary C++ code. See
+[CXC safety modes](/safety) for the compiler's current scope.
+
+## Use it through CX
+
+These commands assume a complete, matching CX/CXC installation:
+
+```sh
+cx cppfront info --json
+cx new greeting --cpp2 --cpp 29
+cd greeting
+cx build --offline --json
+cx run --offline
+```
+
+The inspection result identifies `provider: "cxc"`, `builtin: true`, the
+`cx.cpp2/1` language, `minimumSafety: "strict"` and the selected `cxcVersion`.
+It also reports `cxcSdkManifest`, `componentManifest` and `componentFiles`.
+CX validates those bindings before invoking the private frontend. A program
+found through PATH or an old `CX_CPPFRONT*` variable does not select another
+frontend.
+
+A standalone `hello.cpp2` also works with `cx check hello.cpp2` or
+`cx run hello.cpp2`. For example:
+
+```cpp
+#include <iostream>
+
+main: () = {
+    std::cout << "Hello from Cpp2!\n";
+}
+```
+
+CX retains original and generated source identities, translates included `.h2`
+files, and maps generated lines back to source where a checked mapping exists.
+The [CX Cpp2 guide](https://trotsky1997.github.io/CX/guide/cppfront/) covers mixed
+C++ declarations, modules, project configuration, diagnostics and identity pins.
+
+## Installed layout and inventories
+
+These paths are internal to the host CXC SDK:
+
+```text
+cxc-sdk/
+  bin/cxc                     # cxc.exe on Windows
+  libexec/cxc/cppfront         # cppfront.exe on Windows
+  include/cxc/cpp2/
+    cpp2ad_stack.h
+    cpp2regex.h
+    cpp2regex.h2
+    cpp2taylor.h
+    cpp2taylor.h2
+    cpp2util.h
+  share/cxc/
+    sdk.json
+    cpp2.json
+    licenses/cppfront-LICENSE
+```
+
+`share/cxc/cpp2.json` uses `cxc.cpp2.v1`. It records the language, imported
+revision, main CXC version, relative program/include paths, source hashes and
+canonical source/target recipe. Its file digests cover the program, six support
+files and license. `share/cxc/sdk.json` seals that component manifest and all
+of its files together with the compiler SDK. CX checks both inventories; moving
+a program from another version into the directory does not satisfy the contract.
+A compiler prefix missing this component is an intermediate seed, not a complete
+current SDK.
+
+The frontend runs on the host. A cross build translates first and then invokes
+the selected target backend. In particular, a Windows PE frontend cannot serve
+as the Linux host translator. Target/backend support is checked independently.
+
+## Rebuild the internal target
+
+Maintainers use the root CXC CX workspace target `cxc-cpp2`:
+
+```sh
+CX_CXC=/absolute/path/to/private-sdk/bin/cxc cx build \
+  --package cxc-cpp2 --compiler cxc --release --offline --rebuild --json -j1
+```
+
+Normal `sdk/bootstrap.py` generations build this target alongside the drivers,
+native engine and runtime with the workspace's C++29 experimental profile,
+install it before writing the final inventory, and preserve the build receipt.
+The C++-only seed does not require an older Cpp2 translator. Stage-zero Linux
+and Windows SDK builds also produce the component from the pinned local source.
+
+Producer identities, effective commands and source/object/product hashes belong
+in an external `cxc.cpp2.build-receipt.v1` receipt. They are checked before sealing
+and kept outside the SDK payload. The installed manifest retains a canonical
+recipe so complete SDK trees can compare byte for byte across genuine producers.
+See [the source workflow](https://github.com/trotsky1997/CXC/blob/main/sdk/CPP2.md)
+for rebuilding, inventory verification and the forwarding regressions.
+
+## What has been checked
+
+The local canonical Linux SDK check recorded on 22 December 2026 passed
+22 of 22 checks. Two different frozen CX producers yielded identical program,
+component-manifest and main-manifest bytes; all 2,299 tree entries matched
+without excluded metadata paths. Both real build receipts stayed outside the
+payload, and deliberately changed producer/object/product evidence was rejected.
+The checked SDK manifest begins `802bfd0b8c93`; its Cpp2 manifest begins
+`dccdd3a15049`.
+
+Those observations cover the recorded compiler SDK snapshots. Final acceptance
+of the latest joint CX/CXC generations, complete Linux and Windows host core
+packages, and their ordinary/C++29-Cpp2 offline first-project installation is
+still pending. No public download or finished installer release is implied by
+this component verification. The C++29 working profile also does not imply
+complete draft-standard conformance.
