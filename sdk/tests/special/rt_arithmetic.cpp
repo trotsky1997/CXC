@@ -42,12 +42,22 @@ U next()
 int main()
 {
 	constexpr U hi = U(1) << 127;
-	constexpr U edge[]{0, 1, 2, 3, 7, 10, U(1) << 63, (U(1) << 64) - 1, U(1) << 64,
-	                   hi - 1, hi, hi + 1, ~U(1), ~U(0)};
+	constexpr U digit = U(1) << 32, word = U(1) << 64;
+	// word / (digit + 1) needs a 65-bit last numerator if a 32-bit
+	// digit loop mistakenly accepts a 33-bit divisor.
+	constexpr U edge[]{0, 1, 2, 3, 7, 10, digit - 1, digit, digit + 1, U(1) << 63,
+	                   word - 1, word, word + 1, hi - 1, hi, hi + 1, ~U(1), ~U(0)};
 	for (U x : edge)
 		for (U y : edge)
 			if (!check(x, y))
 				return 1;
+	for (unsigned k = 0; k < 128; ++k)
+	{
+		const U bit = U(1) << k;
+		if (!check(~U(0), bit) || !check(~U(0), bit - 1) || !check(~U(0), bit + 1) ||
+		    !check(hi, bit) || !check(hi + 1, -bit))
+			return 3;
+	}
 	for (unsigned n = 0; n < 100000; ++n)
 	{
 		const U a = next();

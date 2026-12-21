@@ -1,0 +1,10 @@
+name = "cxrt-division"
+version = "0.1.0"
+defaultTargets = ["Division"]
+
+[leanOptions]
+autoImplicit = false
+warningAsError = true
+
+[[lean_lib]]
+name = "Division"

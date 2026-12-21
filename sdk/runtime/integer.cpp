@@ -6,6 +6,10 @@ using I = __int128;
 
 namespace
 {
+using W = unsigned long long;
+static_assert(sizeof(U) * __CHAR_BIT__ == 128 && sizeof(W) * __CHAR_BIT__ == 64 &&
+              sizeof(unsigned) * __CHAR_BIT__ == 32);
+
 U divide(U a, U b, U* remainder)
 {
 	if (!b)
@@ -13,22 +17,68 @@ U divide(U a, U b, U* remainder)
 	U q = 0;
 	if (a >= b)
 	{
-		U bit = 1;
-		while (b <= (a >> 1))
+		// Handle short quotients before normalization. Comparing against
+		// shifted a avoids overflow when b has its top bit set.
+		if (b > (a >> 1))
 		{
-			b <<= 1;
-			bit <<= 1;
+			q = 1;
+			a -= b;
 		}
-		do
+		else if (b > (a >> 2))
 		{
+			a -= b << 1;
+			q = 2;
 			if (a >= b)
 			{
+				++q;
 				a -= b;
-				q |= bit;
 			}
-			b >>= 1;
-			bit >>= 1;
-		} while (bit);
+		}
+		else if ((a >> 64) == 0)
+		{
+			q = W(a) / W(b);
+			a = W(a) % W(b);
+		}
+		else if ((b & (b - 1)) == 0)
+		{
+			q = a >> (127 - __builtin_clzg(b));
+			a &= b - 1;
+		}
+		else if ((b >> 32) == 0)
+		{
+			// Start with the high word, then append two base-2^32 digits.
+			// The previous remainder is less than b, so every numerator
+			// fits a word and every appended quotient digit fits 32 bits.
+			const W d = W(b);
+			W x = W(a >> 64);
+			q = x / d;
+			auto append = [&](unsigned digit) {
+				x = ((x % d) << 32) + digit;
+				q = (q << 32) + x / d;
+			};
+			append(unsigned(a >> 32));
+			append(unsigned(a));
+			a = x % d;
+		}
+		else
+		{
+			// Both inputs are nonzero. Alignment may produce one leading
+			// zero in q, but the shifted divisor cannot overflow. Build q
+			// from left to right without a second shifting 128-bit mask.
+			const int shift = __builtin_clzg(b) - __builtin_clzg(a);
+			b <<= shift;
+			int remaining = shift + 1;
+			do
+			{
+				q <<= 1;
+				if (a >= b)
+				{
+					a -= b;
+					++q;
+				}
+				b >>= 1;
+			} while (--remaining);
+		}
 	}
 	if (remainder)
 		*remainder = a;
