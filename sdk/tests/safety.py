@@ -216,6 +216,21 @@ example("transfer forward list payload", "CX2002", move_types + "#include <forwa
 example("transfer deque front", "CX2002", move_types + "#include <deque>\n" +
         "int f(){S x; std::deque<S> v; v.push_front(std::move(x)); return x.empty();}")
 
+# cx::json::value takes its object payload by value. Constructing the
+# argument consumes the map once. Reading the map again is a separate use.
+json_object = "#include <cx/json.hpp>\n#include <utility>\nusing namespace cx::json; object make();"
+example("json object return","",json_object+
+        'value schema(){auto doc=make();doc["$schema"]="doc";return doc;}')
+example("json object explicit","",json_object+
+        'value schema(){auto doc=make();doc["$schema"]="doc";return value(std::move(doc));}')
+example("json object assign","",json_object+
+        'void fill(object& obj){object properties;obj["properties"]=std::move(properties);}')
+example("json object read after construction","CX2002",json_object+
+        'bool schema(){auto doc=make();value out(std::move(doc));return doc.empty();}')
+example("json object read after assignment","CX2002",json_object+
+        'bool fill(object& obj){object properties;obj["properties"]=std::move(properties);'
+        'return properties.empty();}')
+
 example("dangling view","CX2004","#include <string>\n#include <string_view>\nstd::string_view f(){std::string x=\"hi\";return x;}")
 example("optional","CX2005","#include <optional>\nint f(std::optional<int> a){return *a;}")
 example("guarded optional","","#include <optional>\nint f(std::optional<int> a){if(!a)return 0;return *a;}")
