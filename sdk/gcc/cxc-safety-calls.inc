@@ -272,6 +272,40 @@ graph::consume_argument (tree x, location_t loc)
   push (action::nop, NULL_TREE, loc);
 }
 
+// Only a direct address of an object can be used as evidence of a full
+// write. In particular subject (&object.field) is not a proof for object.
+static tree
+output_address (tree t)
+{
+  while (t && (TREE_CODE (t) == NOP_EXPR || TREE_CODE (t) == CONVERT_EXPR
+               || TREE_CODE (t) == NON_LVALUE_EXPR || TREE_CODE (t) == PAREN_EXPR))
+    t = TREE_OPERAND (t, 0);
+  if (!t || TREE_CODE (t) != ADDR_EXPR)
+    return NULL_TREE;
+  tree object = TREE_OPERAND (t, 0);
+  if (!storage (object) || TYPE_REF_P (TREE_TYPE (object)))
+    return NULL_TREE;
+  return object;
+}
+
+static tree
+output_object (tree t)
+{
+  t = strip (t);
+  if (t && TREE_CODE (t) == TARGET_EXPR)
+    t = strip (TARGET_EXPR_INITIAL (t));
+  tree ctor = call_p (t) ? callee (t) : NULL_TREE;
+  if (!ctor || !DECL_CONSTRUCTOR_P (ctor) || arg_count (t) != 2
+      || cpp2_wrapper (object_type (ctor)) != wrapper::output)
+    return NULL_TREE;
+  tree dst = output_address (arg (t, 1));
+  tree type = parameter_type (ctor, 1);
+  if (!dst || !type || !TYPE_PTR_P (type)
+      || !same_type_ignoring_top_level_qualifiers_p (TREE_TYPE (type), value_type (dst)))
+    return NULL_TREE;
+  return dst;
+}
+
 void
 graph::visit_call (tree x, location_t loc)
 {
@@ -338,6 +372,10 @@ graph::visit_call (tree x, location_t loc)
     {
       tree a = arg (x, i);
       tree src = subject (a);
+      // Binding an output slot takes the address of its destination. The
+      // payload is not read by the adapter constructor.
+      if (ctor && wrapper_kind == wrapper::output && i == 1 && output_address (a))
+        continue;
       if (spawns && (captured.count (src) || captures_reference (value_type (a))
                      || (src && source_alias (src)) || view_type (value_type (a))))
         require (loc, "concurrency", 1015,
@@ -372,8 +410,16 @@ graph::visit_call (tree x, location_t loc)
           continue;
         }
       visit (a, loc);
-      if (src && !cast_only)
+      // A by-value class parameter can already have consumed its source
+      // in the constructor visited above. The outer call owns the temporary.
+      tree supplied = strip (a);
+      bool temporary = supplied && (TREE_CODE (supplied) == TARGET_EXPR
+                                    || TREE_CODE (supplied) == AGGR_INIT_EXPR);
+      if (src && !cast_only && !temporary)
         emit (action::read, src, loc);
+      if (sink && assignment && i == 1 && src && receiver == src && !temporary)
+        reject (loc, 2002, "a move assignment must not consume its own destination",
+                DECL_SOURCE_LOCATION (src));
       if ((sink && i == 1) || (standard && insertion_sink (target, a, i, n)))
         consume_argument (a, loc);
     }
@@ -393,12 +439,17 @@ graph::visit_call (tree x, location_t loc)
           tree formal = TREE_VALUE (p);
           if (!formal || TYPE_REF_P (formal) || cpp2_wrapper (formal) != wrapper::output)
             continue;
-          tree dst = subject (arg (x, i));
-          if (!storage (dst) || cpp2_wrapper (value_type (dst)) == wrapper::ordinary)
+          tree dst = output_object (arg (x, i));
+          if (!dst)
             continue;
           if (!results.insert (dst).second)
             reject (loc, 2001, "overlapping output arguments", DECL_SOURCE_LOCATION (dst));
-          emit (action::prove_value, dst, loc);
+          // A verified output writes the entire direct object, or starts
+          // the payload lifetime of a deferred or forwarded output slot.
+          if (cpp2_wrapper (value_type (dst)) == wrapper::ordinary)
+            emit (action::assign, dst, loc);
+          else
+            emit (action::prove_value, dst, loc);
         }
     }
   if (ctor || assignment)

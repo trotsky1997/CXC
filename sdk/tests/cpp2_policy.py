@@ -38,7 +38,30 @@ using D = cpp2::impl::deferred_init<int>;
 using Out = cpp2::impl::out<int>;
 """
 FILL = "void fill(Out v) { v.construct(42); }\n"
+OWNER = """
+struct Owner {
+  Owner(int = 0) {}
+  Owner(Owner&&) {}
+  Owner& operator=(Owner&&) { return *this; }
+  int use() const { return 1; }
+};
+void take(Owner item) {}
+using Slot = cpp2::impl::out<Owner>;
+void reset(Slot x) { x.construct(1); }
+"""
+TRANSFER = OWNER + "int f(){Owner x;take(static_cast<Owner&&>(x));"
 CASES = {
+    "sink": (TRANSFER + "return 1;}", None),
+    "sink-use": (TRANSFER + "return x.use();}", 2002),
+    "sink-reassign": (TRANSFER + "x=Owner();return x.use();}", None),
+    "twice": (TRANSFER + "take(static_cast<Owner&&>(x));return 1;}", 2002),
+    "out-restore": (TRANSFER + "reset(Slot(&x));return x.use();}", None),
+    "out-other": (TRANSFER + "Owner y;reset(Slot(&y));return x.use();}", 2002),
+    "out-unknown": (TRANSFER + "void ext(Slot);ext(Slot(&x));return x.use();}", 2002),
+    "out-conditional": (TRANSFER + "if(x.use())reset(Slot(&x));return x.use();}", 2002),
+    "out-two-owners": (OWNER + "void two(Slot a,Slot b){a.construct(1);b.construct(2);}"
+                       "void f(){Owner x;two(Slot(&x),Slot(&x));}", 2001),
+    "self-move": (OWNER + "int f(){Owner x;x=static_cast<Owner&&>(x);return x.use();}", 2002),
     "local": ("void f(){D d; d.construct(1); d.value()+=3;}", None),
     "read-before": ("void f(){D d; (void)d.value();}", 2007),
     "local-self": ("void f(){D d; d.construct(d.value()+1);}", 2007),
