@@ -458,6 +458,18 @@ conversion. Explicit weak declarations, weak references and reinterpretation
 are excluded. All other cases fall through to GCC. The patch leaves compiler
 flags unchanged and retains the lifetime check on a bound local object.
 
+[Address.lean](../formal/Strict/Address.lean) represents an absent weak
+symbol as a null value and a failed evaluation as a separate outcome.
+`sound` proves that every additional fold agrees with either link outcome
+for every modeled world. `fallback` and `failed_operand` preserve delegation
+to the original evaluator outside the policy and on invalid inputs.
+`weak_counterexample` rules out a single answer for a weak symbol under
+both possible links. The explorer tries both operators on all pairs of
+five operand kinds under 16 combinations of flags. The guarded rule folds
+four of 800 comparisons. Assuming weak targets are always present gives
+four wrong answers. Classifying the compiler's typed operands, checking
+conversions and implementing the hosted ABI remain assumptions.
+
 Run the focused suite against a matching pre-patch SDK to compare generated
 runtime assembly at two optimization levels and diagnostics outside the
 policy. Omit `--baseline` to run only the individual compile and execution

@@ -4,6 +4,7 @@ import Strict.Range
 import Strict.Effects
 import Strict.Storage
 import Strict.Transport
+import Strict.Address
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -135,7 +136,37 @@ private def transferChecks : IO Unit := do
     throw (IO.userError "incomplete callback coverage")
   IO.println s!"Late source lookup makes {badApprovals} unsafe approvals and {unnecessary} false rejections in {attempts} cases"
 
+-- Compare the guarded rule to a shortcut treating weak declarations as
+-- always present. A missing target suffices to refute that shortcut.
+private def addressChecks : IO Unit := do
+  let operands : List Address.Operand := [.null, .strong 2, .weak 2, .unknown 2, .failed]
+  let assumePresent : Address.Operand → Address.Operand
+    | .weak k => .strong k
+    | x => x
+  let missing : Address.World := ⟨id, fun _ => none, fun _ => .null⟩
+  let found : Address.World := ⟨id, some, .location⟩
+  let mut attempts := 0
+  let mut approved := 0
+  let mut unsound := 0
+  for bits in List.range 16 do
+    let s : Address.Site := ⟨bits.testBit 0, bits.testBit 1, bits.testBit 2, bits.testBit 3⟩
+    for a in operands do
+      for b in operands do
+        for eq in [true, false] do
+          attempts := attempts + 1
+          if let some out := Address.fold s eq a b then
+            unless bits == 15 && Address.compareAt missing eq a b == some out &&
+                Address.compareAt found eq a b == some out do
+              throw (IO.userError "unsound constant address comparison")
+            approved := approved + 1
+          if let some out := Address.fold s eq (assumePresent a) (assumePresent b) then
+            if Address.compareAt missing eq a b != some out then unsound := unsound + 1
+  unless attempts == 800 && approved == 4 && unsound == 4 do
+    throw (IO.userError "incomplete constant address coverage")
+  IO.println s!"Constant addresses fold in {approved}/{attempts} cases, assuming weak presence misfolds {unsound}"
+
 def main : IO Unit := do
+  addressChecks
   transferChecks
   storageChecks
   cleanupChecks

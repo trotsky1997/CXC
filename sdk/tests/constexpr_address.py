@@ -74,6 +74,9 @@ NEGATIVE = [
     ("strong cannot be null", "int work();static_assert(&work == nullptr);"),
     ("actual null", "constexpr int* p=nullptr;static_assert(p != nullptr);"),
     ("runtime pointer", "int work();int(*p)()=&work;static_assert(p!=nullptr);"),
+    ("unresolved reference", "extern int& ref;static_assert(&ref!=nullptr);"),
+    ("weak bound through reference", "extern const int value __attribute__((weak));"
+     "constexpr auto& ref=value;static_assert(&ref!=nullptr);"),
     ("integer cast", "constexpr auto p=reinterpret_cast<int*>(1);static_assert(p!=nullptr);"),
     ("invalid read", "constexpr int n=*static_cast<int*>(nullptr);static_assert(n!=0);"),
     ("ordinary weak function", WEAK + "static_assert(&maybe != nullptr);"),
@@ -127,6 +130,8 @@ def check(options, folder):
         compile_case(name, text, strict, False, EVALUATION_ERRORS)
 
     if os.name == "posix":
+        compile_case("weak pragma", '#pragma weak w\nextern "C" int w();static_assert(&w!=nullptr);',
+                     strict, False, EVALUATION_ERRORS)
         compile_case("unresolved weak alias", 'static int maybe() __attribute__((weakref("absent")));'
                      'static_assert(&maybe != nullptr);', strict, False, EVALUATION_ERRORS)
         compile_case("unresolved weak runtime", WEAK + 'int main(){return &maybe==nullptr ? 0 : 1;}',

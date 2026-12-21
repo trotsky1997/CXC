@@ -10,6 +10,8 @@ run_cmd do
     ``Strict.Numeric.check_iff, ``Strict.endpoints, ``Strict.allows_iff, ``Strict.preserves,
     ``Strict.live_loan_blocks_invalidation, ``Strict.consumed_unreadable,
     ``Strict.raw_requires_grant, ``Strict.actual_index_safe, ``Strict.sound,
+    ``Strict.Address.sound, ``Strict.Address.fallback, ``Strict.Address.failed_operand,
+    ``Strict.Address.weak_counterexample, ``Strict.Address.weak_delegates,
     ``Strict.Transport.widen, ``Strict.Transport.combine, ``Strict.Transport.captures,
     ``Strict.Transport.sound, ``Strict.Transport.authorized, ``Strict.Transport.cleared_source,
     ``Strict.Storage.binding_lifetime, ``Strict.Storage.local_target,
