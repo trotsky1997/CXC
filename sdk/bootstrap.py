@@ -42,8 +42,16 @@ def runtime_env(compiler, work):
     for key in ("LIBRARY_PATH", "CPLUS_INCLUDE_PATH", "CPATH", "C_INCLUDE_PATH",
                 "COMPILER_PATH", "GCC_EXEC_PREFIX", "DEPENDENCIES_OUTPUT", "GCC_COLORS"):
         env.pop(key, None)
+    # Compiler temporaries must not mutate the observed source namespace.
+    # Keep them in CX's ignored artifact tree, before CX captures that tree.
+    temporary = work / ".cx" / "tmp"
+    check(not temporary.parent.is_symlink() and not temporary.is_symlink(),
+          "indirect compiler temporary directory")
+    temporary.mkdir(parents=True, exist_ok=True)
+    check(temporary.resolve().is_relative_to(work.resolve()),
+          "compiler temporary directory escaped the workspace")
     env.update(TZ="UTC", LC_ALL="C", LANG="C", SOURCE_DATE_EPOCH="1797120000",
-               TEMP=str(work), TMP=str(work), TMPDIR=str(work))
+               TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary))
     env["PATH"] = str(compiler.parent) + os.pathsep + env.get("PATH", "")
     if not WIN:
         env["LD_LIBRARY_PATH"] = str(compiler.parent.parent / "lib64")
