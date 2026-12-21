@@ -51,6 +51,24 @@ inline std::string narrow(const wchar_t* text)
 	return value;
 }
 
+// Windows searches the child's own executable directory for DLLs. Frontend
+// executables live in libexec while the packaged dependencies are in bin.
+// Update both the CRT and the inherited environment for this invocation.
+inline bool install_driver_path(const std::string& engine)
+{
+	const auto end = engine.find_last_of("/\\");
+	if (end == std::string::npos)
+		return false;
+	const auto bin = wide(engine.substr(0, end));
+	if (bin.empty() || bin.find(L';') != std::wstring::npos)
+		return false;
+	const wchar_t* inherited = _wgetenv(L"PATH");
+	const std::wstring path(inherited ? inherited : L"");
+	if (path == bin || path.compare(0, bin.size() + 1, bin + L";") == 0)
+		return true;
+	const auto next = path.empty() ? bin : bin + L";" + path;
+	return _wputenv_s(L"PATH", next.c_str()) == 0;
+}
 #endif
 
 inline std::string program_path(const std::string& fallback)

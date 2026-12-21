@@ -31,13 +31,11 @@ extern "C" void __cxa_guard_abort(guard* state)
 	__atomic_store_n(state, guard(0), __ATOMIC_RELEASE);
 }
 
-extern "C"
-{
+extern "C" {
 void* __dso_handle = &__dso_handle;
 }
 
-namespace
-{
+namespace {
 struct ExitAction
 {
 	void (*destroy)(void*);
@@ -76,12 +74,12 @@ int append(ExitAction action)
 
 extern "C" int __cxa_atexit(void (*fn)(void*), void* arg, void* dso)
 {
-	return append({fn, nullptr, arg, dso, nullptr});
+	return append({ fn, nullptr, arg, dso, nullptr });
 }
 
 extern "C" int atexit(void (*fn)())
 {
-	return append({nullptr, fn, nullptr, __dso_handle, nullptr});
+	return append({ nullptr, fn, nullptr, __dso_handle, nullptr });
 }
 
 extern "C" void __cxa_finalize(void* dso)
@@ -127,10 +125,43 @@ extern "C" [[noreturn]] void abort()
 
 // libstdc++ freestanding debug and hardened headers retain precondition
 // checks at -O0 and with _GLIBCXX_ASSERTIONS. Never compile those checks out.
-namespace std
-{
+namespace std {
 [[noreturn, gnu::cold]] void __glibcxx_assert_fail(const char*, int, const char*, const char*) noexcept
 {
 	__builtin_trap();
+}
+}
+
+namespace std {
+using terminate_handler = void (*)();
+
+namespace {
+[[noreturn]] void trap()
+{
+	__builtin_trap();
+}
+constinit terminate_handler terminate_action = trap;
+}
+
+terminate_handler set_terminate(terminate_handler action) noexcept
+{
+	return __atomic_exchange_n(&terminate_action, action ? action : trap, __ATOMIC_ACQ_REL);
+}
+
+terminate_handler get_terminate() noexcept
+{
+	return __atomic_load_n(&terminate_action, __ATOMIC_ACQUIRE);
+}
+
+[[noreturn, gnu::cold]] void terminate() noexcept
+{
+	get_terminate()();
+	trap();
+}
+
+// This runtime is built without an exception unwinder.
+int uncaught_exceptions() noexcept
+{
+	return 0;
 }
 }

@@ -67,3 +67,57 @@ extern "C" void* memchr(const void* ptr, int c, usize count)
 			return const_cast<byte*>(s + i);
 	return nullptr;
 }
+
+// wchar_t is 16 bits on Windows and 32 bits on the Linux target. Counts
+// are always in code units and ordering uses the target's wchar_t type.
+extern "C" usize wcslen(const wchar_t* s)
+{
+	usize n = 0;
+	while (s[n])
+		++n;
+	return n;
+}
+
+extern "C" wchar_t* wmemcpy(wchar_t* dst, const wchar_t* src, usize n)
+{
+	for (usize i = 0; i < n; ++i)
+		dst[i] = src[i];
+	return dst;
+}
+
+extern "C" wchar_t* wmemmove(wchar_t* dst, const wchar_t* src, usize n)
+{
+	if (reinterpret_cast<__UINTPTR_TYPE__>(dst) > reinterpret_cast<__UINTPTR_TYPE__>(src))
+		while (n)
+		{
+			--n;
+			dst[n] = src[n];
+		}
+	else
+		for (usize i = 0; i < n; ++i)
+			dst[i] = src[i];
+	return dst;
+}
+
+extern "C" wchar_t* wmemset(wchar_t* dst, wchar_t value, usize n)
+{
+	for (usize i = 0; i < n; ++i)
+		dst[i] = value;
+	return dst;
+}
+
+extern "C" int wmemcmp(const wchar_t* a, const wchar_t* b, usize n)
+{
+	for (usize i = 0; i < n; ++i)
+		if (a[i] != b[i])
+			return a[i] < b[i] ? -1 : 1;
+	return 0;
+}
+
+extern "C" wchar_t* wmemchr(const wchar_t* s, wchar_t value, usize n)
+{
+	for (usize i = 0; i < n; ++i)
+		if (s[i] == value)
+			return const_cast<wchar_t*>(s + i);
+	return nullptr;
+}

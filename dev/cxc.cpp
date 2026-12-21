@@ -33,6 +33,7 @@ struct Request
 	bool json = false;
 	bool c_input = false;
 	bool no_defaults = false;
+	bool no_cxx_headers = false;
 	bool skip_runtime = false;
 	bool compile_only = false;
 	bool static_runtime = false;
@@ -168,6 +169,7 @@ void parse(Request& request, const Strings& args)
 			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "--internal-link" ||
 				arg == "-fno-lowir-passes" || arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
+			request.no_cxx_headers |= arg == "-nostdinc" || arg == "-nostdinc++";
 			request.compile_only |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-M" || arg == "-MM" ||
 				arg == "-fsyntax-only" || arg == "-fmodule-only" || arg == "-r" || begins(arg, "-print-") ||
 				begins(arg, "-dump");
@@ -308,6 +310,15 @@ Strings command(const std::string& engine, Request& request)
 		{
 			args.push_back("-fno-exceptions");
 			args.push_back("-fno-rtti");
+			if (!native && !request.no_cxx_headers)
+			{
+				// Resolve the standard header overlay relative to the selected
+				// engine. Hosted compilation never sees these replacements.
+				const auto slash = engine.find_last_of("/\\");
+				const auto bin = slash == std::string::npos ? "." : engine.substr(0, slash);
+				args.push_back("-isystem");
+				args.push_back(bin + "/../include/c++/17.0.0/cxlib");
+			}
 		}
 #if !defined(_WIN32) && !defined(CXC_CROSS_MINGW)
 		if (!request.compile_only && !request.static_runtime)
@@ -411,7 +422,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
-					  "  --runtime=freestanding          cxrt + cxabi, main() or an explicit linker entry\n"
+					  "  --runtime=freestanding          cxlib++ + cxrt + cxabi, main() or custom entry\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 
@@ -451,7 +462,16 @@ int run(const Strings& args)
 		argv.push_back(nullptr);
 #ifdef CXC_LINK_GNU
 		if (request.engine == "gcc")
+		{
+#ifdef _WIN32
+			if (!install_driver_path(selected))
+			{
+				std::cerr << "cxc: unable to prepare the SDK binary search path\n";
+				return 2;
+			}
+#endif
 			return cxc_gnu_main(static_cast<int>(cmd.size()), argv.data());
+		}
 #endif
 #ifndef CXC_CROSS_MINGW
 		return cxc_native_main(static_cast<int>(cmd.size()), argv.data());

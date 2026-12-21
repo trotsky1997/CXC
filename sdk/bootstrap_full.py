@@ -33,6 +33,7 @@ def inventory(sdk):
     public = Path(__file__).resolve().parent / "runtime/include/cx"
     headers = ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())
                if p.is_file() and p.suffix in (".hpp", ".cppm")]
+    headers += ["include/c++/17.0.0/cxlib/" + n for n in ("memory", "vector", "string", "format", "print")]
     return {name:digest(sdk/name) for name in bins + passes + support + libs + headers}
 
 

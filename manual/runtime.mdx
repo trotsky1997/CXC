@@ -58,3 +58,35 @@ On Linux x86-64, `_start` reads the initial stack, invokes constructors and call
 The linker draws members from the archives as needed. The driver also supplies libgcc for other compiler helpers. Linux uses system calls for memory, writes and exit. Windows uses Kernel32. This profile omits the ordinary hosted C and C++ libraries. It supplies no exception unwinder, RTTI, TLS runtime, stack protector or general thread library. Allocating with `new` can terminate the process on failure. Use a `cx::rt::buffer` and check its boolean value to handle allocation failure.
 
 For a hosted build, the SDK also includes [six application modules](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx). They are extensions outside the ISO standard library. See the [combined example](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp). Build with `-DCX_USE_HEADERS` for the header form. When building it directly, use `-pthread` and, on Windows, link `-lws2_32`.
+
+## Import a freestanding standard module
+
+Save this as `hello.cpp`. On Linux x86-64 and Windows x64, the `cxlib++/1` profile provides a subset of module `std`. Its `std::println` implementation writes through the CX runtime without a system C++ library.
+
+```cpp
+import std;
+
+int main() {
+    std::vector<int> values{1, 2, 3};
+    std::println("Hello, {}!", std::string("cx"));
+    for (auto n : values)
+        std::println("{}", n);
+    return 0;
+}
+```
+
+Start in a clean build directory. Replace `PREFIX` with the directory containing `bin/cxc`. Build the interface and consumer with the same compiler, dialect and runtime.
+
+```bash
+cxc -std=c++23 -fmodules --runtime=freestanding -x c++ -c PREFIX/include/c++/17.0.0/cx/std.cppm -o std.o
+cxc -std=c++23 -fmodules --runtime=freestanding hello.cpp std.o -o hello
+```
+
+Alternatively run `cx run hello.cpp --runtime freestanding --release`. CX handles the dependency order and cache.
+
+### Scope
+
+- Use C++23 or later. The `<memory>`, `<vector>`, `<string>`, `<format>` and `<print>` headers expose the corresponding interfaces. Both `-nostdinc` and `-nostdinc++` suppress this header path.
+- CX implements the default allocator, `make_unique`, dynamic arrays, basic strings, format string checking and output. The SDK uses freestanding GNU library headers for `array`, `span`, `unique_ptr`, `optional`, `expected` and selected algorithms. See the [module interface](https://github.com/trotsky1997/CXC/blob/main/sdk/runtime/include/cx/std.cppm) for the exports.
+- `print`, `println`, `format` and `format_to` accept narrow text, `char`, booleans and integers up to 64 bits. Format strings support escaped braces, positional fields, integer bases, signs and zero padding such as `"{0:#06x}"`. Invalid literals fail at compile time.
+- This subset omits floating-point formatting, user formatters, `vector<bool>`, custom allocators and hosted streams. Out-of-range vector access, unrecoverable allocation failure and output failure terminate the process. Select the default runtime for the full hosted library or exceptions.

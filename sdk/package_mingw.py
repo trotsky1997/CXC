@@ -126,7 +126,7 @@ def install(work, driver, root):
         copy(source, config / source.name)
     parts = [cxc, root / PASS / "cc1plus", config / "library.json", config / "gcc-source.json",
              config / "cross-driver.json", *(root / INC / "cx").iterdir(),
-             *(root / LIB).glob("libcx*.a")]
+             *(root / INC / "cxlib").iterdir(), *(root / LIB).glob("libcx*.a")]
     save(config / "sdk.json", {"schema": "cxc.sdk.v1", "host": "linux", "triple": TARGET,
          "cross": True, "version": info["version"], "frontend": (PASS / "cc1plus").as_posix(),
          "files": {p.relative_to(root).as_posix(): digest(p) for p in parts}})

@@ -157,6 +157,62 @@ class Case:
             self.invoke(args)
             self.invoke([], program=True)
             self.check_imports()
+        elif task == "cxlib-standard-headers":
+            args = ["-std=c++23", "--runtime=freestanding", self.opt, "-Werror"]
+            plan = json.loads(self.invoke(["--print-plan", "--json", *args, "cxlib_headers.cpp"]))
+            def overlay(info):
+                return any(arg.replace("\\", "/").endswith("/cxlib") for arg in info["argv"])
+            require(overlay(plan), "missing standard header overlay")
+            for flag in ("-nostdinc", "-nostdinc++"):
+                info = json.loads(self.invoke(["--print-plan", "--json", *args, flag, "cxlib_headers.cpp"]))
+                require(not overlay(info), flag + " should also suppress the cxlib++ header path")
+            hosted = json.loads(self.invoke(["--print-plan", "--json", "cxlib_headers.cpp"]))
+            require(not overlay(hosted), "hosted header path changed")
+            if WINDOWS:
+                # The driver must find binutils and frontend DLLs by location.
+                # Do not put the CXC binary directory on PATH for this process.
+                self.env["PATH"] = os.path.join(os.environ["SystemRoot"], "System32")
+            self.invoke([*args, "cxlib_headers.cpp", "-o", EXE])
+            require(self.invoke([], program=True) == "Hello, cx! 0x2a 4\n", "standard headers")
+            self.check_imports()
+        elif task in ("cxlib-23", "cxlib-29", "cxlib-headers"):
+            inc = self.cx.parents[1] / "include/c++/17.0.0/cx"
+            common = ["--runtime=freestanding", self.opt, "-Werror"]
+            if task == "cxlib-headers":
+                self.invoke([*common, "-std=c++23", "-DCX_USE_HEADERS", "cxlib.cpp", "-o", EXE])
+            else:
+                common += ["-fmodules", "-std=c++" + task[-2:]]
+                self.invoke([*common, "-x", "c++", "-c", str(inc / "std.cppm"), "-o", "std.o"])
+                self.invoke([*common, "cxlib.cpp", "std.o", "-o", EXE])
+            expected = ("Hello, cx!\n! +2 0X000F 120 -9223372036854775808 18446744073709551615\n"
+                        + "x" * 1027 + "\n")
+            output = self.invoke([], program=True)
+            require(output == expected, f"formatting mismatch {output[:100]!r}")
+            self.check_imports()
+            if task == "cxlib-23":
+                for bad in ['"{"', '"}"', '"{}"', '"{0} {}", 3', '"{:s}", 3', '"{:q}", 3',
+                            '"{1}", 3', '"{0:08x}", "text"', '"{:99999999999999}", 3']:
+                    src = "import std;\nint main(){ std::println(" + bad + "); return 0; }\n"
+                    (self.folder / "bad.cpp").write_text(src, encoding="utf-8")
+                    self.invoke([*common, "-c", "bad.cpp"], rejected=True,
+                                pattern="constant expression|constant evaluation")
+        elif task == "cxlib-guards":
+            args = ["-std=c++23", "--runtime=freestanding", self.opt]
+            for body in (
+                "return *v.end();",
+                "return *(v.begin()-1);",
+                "return v[3];",
+                "auto i=v.begin(); v.reserve(32); return *i;",
+                "auto i=v.begin()+1; v.erase(v.begin()); return *i;",
+                "auto i=v.end(); v.push_back(4); return *i;",
+                "auto i=v.begin(); v.clear(); return *i;",
+                "auto i=v.begin(); {auto tmp=std::move(v);} return *i;",
+            ):
+                source = ("#include <cx/std.hpp>\nconstexpr int f(){std::vector<int> v{1,2,3};"
+                          + body + "}\nconstexpr int result=f();\n")
+                (self.folder / "guard.cpp").write_text(source, encoding="utf-8")
+                self.invoke([*args, "-fsyntax-only", "guard.cpp"], rejected=True,
+                            pattern="constant expression|constant evaluation")
         elif task == "extensions":
             root = self.cx.parents[1] / "include/c++/17.0.0/cx"
             common = ["-std=c++29", self.opt, "-pthread", "-fmodules"]
@@ -187,6 +243,8 @@ class Case:
             self.invoke([self.opt, "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-exceptions",
                          *[f"-D__cxa_{name}=trial_{name}" for name in names],
                          "-D__dso_handle=trial_handle", "-Datexit=trial_plain", "-Dabort=trial_abort",
+                         *[f"-D{name}=trial_{name}" for name in
+                           ("terminate", "get_terminate", "set_terminate", "uncaught_exceptions")],
                          "-D__glibcxx_assert_fail=trial_assert", "-c", str(ROOT.parent / "runtime/abi.cpp"),
                          "-o", "abi.o"])
             self.invoke([self.opt, "rt_guard.cpp", "abi.o", "-lcxrt", "-pthread", "-o", EXE])
@@ -359,7 +417,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
     tests.extend(('driver/' + s, None, s) for s in special)
     tests = [t for t in tests if args.match.search(t[0])]
     require(bool(tests), "no selected tests")

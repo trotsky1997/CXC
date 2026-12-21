@@ -58,3 +58,35 @@ Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调
 链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。`new` 分配失败时可能终止进程。需要恢复时可用 `cx::rt::buffer`，检查其布尔值再继续。
 
 宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。
+
+## 在无宿主环境使用标准模块
+
+将下列代码保存为 `hello.cpp`。在 Linux x86-64 和 Windows x64 上，`cxlib++/1` 提供 `std` 模块的一个子集。使用 `std::println` 无需安装系统 C++ 标准库。
+
+```cpp
+import std;
+
+int main() {
+    std::vector<int> values{1, 2, 3};
+    std::println("Hello, {}!", std::string("cx"));
+    for (auto n : values)
+        std::println("{}", n);
+    return 0;
+}
+```
+
+从空的构建目录执行以下命令。把 `PREFIX` 替换为包含 `bin/cxc` 的目录。生产模块接口与使用它的源文件应采用同一编译器、语言模式和运行时。
+
+```bash
+cxc -std=c++23 -fmodules --runtime=freestanding -x c++ -c PREFIX/include/c++/17.0.0/cx/std.cppm -o std.o
+cxc -std=c++23 -fmodules --runtime=freestanding hello.cpp std.o -o hello
+```
+
+也可直接执行 `cx run hello.cpp --runtime freestanding --release`。CX 自动处理编译顺序和缓存。
+
+### 支持范围
+
+- 需要 C++23 或更高版本。也可以通过 `<memory>`、`<vector>`、`<string>`、`<format>` 和 `<print>` 使用相应的接口。`-nostdinc` 和 `-nostdinc++` 都会关闭这组头文件的自动查找。
+- CX 实现了默认分配器、`make_unique`、动态数组、基础字符串、格式串检查和输出。`array`、`span`、`unique_ptr`、`optional`、`expected` 和部分算法使用随附的 GNU 标准库头文件。具体导出项见[模块接口](https://github.com/trotsky1997/CXC/blob/main/sdk/runtime/include/cx/std.cppm)。
+- `print`、`println`、`format` 和 `format_to` 支持窄字符串、`char`、布尔和最多 64 位的整数。格式串支持大括号转义、位置参数、整数进制、符号和补零，例如 `"{0:#06x}"`。无效字面量会在编译期报错。
+- 该子集未提供浮点格式化、自定义格式化器、`vector<bool>`、自定义分配器或宿主流。`vector` 的下标越界、分配失败且无法恢复、输出失败会终止程序。需要完整标准库或异常时选择默认运行环境。

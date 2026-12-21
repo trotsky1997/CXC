@@ -34,6 +34,7 @@ def describe(prefix):
     public = Path(__file__).resolve().parent / "runtime/include/cx"
     components += ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())
                    if p.is_file() and p.suffix in (".hpp", ".cppm")]
+    components += ["include/c++/17.0.0/cxlib/" + n for n in ("memory", "vector", "string", "format", "print")]
     doc = {"schema":"cxc.sdk.v1","version":version.group(1),"host":host,"triple":triple,
            "frontend":frontend, "files":{name:sha(prefix / name) for name in components}}
     # Break potential hard links to the seed when recording a generation.
