@@ -1,0 +1,94 @@
+--- a/libstdc++-v3/include/std/ranges
++++ b/libstdc++-v3/include/std/ranges
+@@ -11102,9 +11102,25 @@
+     class any_view : public view_interface<any_view<_Element, _Opts, _Ref, _Move, _Diff>>
+     {
+       using _Opt = any_view_options;
++      static consteval bool _S_has(_Opt __f) { return (_Opts & __f) == __f; }
++
++      // [range.any.general] applies to the specialization itself, even
++      // for a default-constructed object with no source range.
++      static_assert(is_object_v<_Element>, "any_view requires an object element type");
++      static_assert(_S_has(_Opt::input), "any_view requires input traversal");
++      static_assert(common_reference_with<_Ref&&, remove_cv_t<_Element>&>,
++                    "any_view has an incompatible reference type");
++      static_assert(common_reference_with<_Move&&, const remove_cv_t<_Element>&>,
++                    "any_view has an incompatible rvalue reference type");
++      static_assert(__detail::__is_signed_integer_like<_Diff>
++                    && same_as<_Diff, remove_cv_t<_Diff>>,
++                    "any_view requires an unqualified signed difference type");
++      static_assert(!_S_has(_Opt::contiguous)
++                    || (same_as<_Ref, _Element&> && same_as<_Move, _Element&&>),
++                    "contiguous any_view requires exact element reference types");
++
+       using _Size = __detail::__make_unsigned_like_t<_Diff>;
+       using _Ptr = add_pointer_t<_Ref>;
+-      static consteval bool _S_has(_Opt __f) { return (_Opts & __f) == __f; }
+       static constexpr bool _S_fwd = _S_has(_Opt::forward);
+       static constexpr bool _S_bidi = _S_has(_Opt::bidirectional);
+       static constexpr bool _S_random = _S_has(_Opt::random_access);
+@@ -11279,7 +11295,11 @@
+         struct _Storage final : _Target
+         {
+           _View _M_base;
+-          constexpr explicit _Storage(_View __v) : _M_base(std::move(__v)) { }
++          // A copy from an lvalue must not pass through an extra move
++          // of the target view, which can throw independently.
++          template<class _Range>
++            constexpr explicit _Storage(_Range&& __v)
++            : _M_base(std::forward<_Range>(__v)) { }
+           constexpr _Target* _M_copy() const override
+           {
+             if constexpr (_S_copy) return new _Storage(_M_base);
+@@ -11304,7 +11324,7 @@
+       template<class _Range>
+         static consteval bool _S_compatible()
+         {
+-          if constexpr (!viewable_range<_Range> || !input_range<_Range>)
++          if constexpr (!input_range<_Range>)
+             return false;
+           else
+             {
+@@ -11321,8 +11341,8 @@
+                 && (!_S_approx || approximately_sized_range<_Range>)
+                 && (!_S_borrow || (borrowed_range<_Range>
+                                      && (!enable_view<_R> || borrowed_range<_R>)))
+-                && (!_S_copy || copyable<views::all_t<_Range>>)
+-                && sizeof(range_difference_t<_Range>) <= sizeof(_Diff)
++                && (numeric_limits<range_difference_t<_Range>>::digits
++                    <= numeric_limits<_Diff>::digits)
+                 && is_convertible_v<_RR, _Ref> && is_convertible_v<_RM, _Move>
+                 && !reference_converts_from_temporary_v<_Ref, _RR>
+                 && !reference_converts_from_temporary_v<_Move, _RM>;
+@@ -11335,8 +11355,20 @@
+         requires (!same_as<remove_cvref_t<_Range>, any_view>)
+               && (_S_compatible<_Range>())
+         constexpr any_view(_Range&& __r)
+-        : _M_view(new _Storage<views::all_t<_Range>>(
+-            views::all(std::forward<_Range>(__r)))) { }
++        {
++          // [range.any.ctor] separates constructor mandates from overload
++          // constraints. Only form all_t after checking viewable_range.
++          if constexpr (!viewable_range<_Range>)
++            static_assert(viewable_range<_Range>, "any_view requires a viewable range");
++          else
++            {
++              using _View = views::all_t<_Range>;
++              if constexpr (_S_copy && !copyable<_View>)
++                static_assert(copyable<_View>, "copyable any_view requires a copyable target");
++              else
++                _M_view.reset(new _Storage<_View>(std::forward<_Range>(__r)));
++            }
++        }
+
+       constexpr any_view(any_view&&) noexcept = default;
+       constexpr any_view& operator=(any_view&&) noexcept = default;
+@@ -11344,7 +11376,7 @@
+       : _M_view(__v._M_view ? __v._M_view->_M_copy() : nullptr) { }
+       constexpr any_view& operator=(const any_view& __v) requires _S_copy
+       {
+-        if (this != &__v) any_view(__v).swap(*this);
++        any_view(__v).swap(*this);
+         return *this;
+       }
+       constexpr ~any_view() = default;
