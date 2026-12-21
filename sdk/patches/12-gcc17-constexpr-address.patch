@@ -1,0 +1,52 @@
+--- a/gcc/cp/constexpr.cc
++++ b/gcc/cp/constexpr.cc
+@@ -5990,6 +5990,31 @@
+   return build1_loc (EXPR_LOCATION (t), ADDR_EXPR, TREE_TYPE (op0), r);
+ }
+
++/* CXC retains runtime null checks, including in optimized builds.
++   During a required constant evaluation in hosted C++, use the symbol
++   table's declaration rule for direct strong addresses. Do not infer
++   anything about values read through an indirection or a weak symbol.  */
++static bool
++cxc_constant_symbol_address (tree t)
++{
++  /* GCC represents the address of a member function and the first
++     element of a promoted array with a pointer-to-pointer NOP_EXPR.  */
++  if (TREE_CODE (t) == NOP_EXPR && !REINTERPRET_CAST_P (t)
++      && POINTER_TYPE_P (TREE_TYPE (TREE_OPERAND (t, 0)))
++      && TYPE_MODE (TREE_TYPE (t)) == TYPE_MODE (TREE_TYPE (TREE_OPERAND (t, 0))))
++    t = TREE_OPERAND (t, 0);
++  if (TREE_CODE (t) != ADDR_EXPR)
++    return false;
++  tree decl = TREE_OPERAND (t, 0);
++  if (!VAR_OR_FUNCTION_DECL_P (decl) || !decl_in_symtab_p (decl)
++      || (DECL_WEAK (decl) && !DECL_COMDAT (decl))
++      || lookup_attribute ("weak", DECL_ATTRIBUTES (decl))
++      || lookup_attribute ("weakref", DECL_ATTRIBUTES (decl)))
++    return false;
++  symtab_node *sym = symtab_node::get_create (decl);
++  return !sym->weakref && sym->nonzero_address (true);
++}
++
+ /* Subroutine of cxx_eval_constant_expression.
+    Like cxx_eval_unary_expression, except for binary expressions.  */
+
+@@ -6060,8 +6085,15 @@
+     {
+       bool is_code_eq = (code == EQ_EXPR);
+
+-      if (TREE_CODE (lhs) == PTRMEM_CST
+-	  && TREE_CODE (rhs) == PTRMEM_CST)
++      if (flag_cxc_safety && flag_hosted && !flag_delete_null_pointer_checks
++	  && ctx->manifestly_const_eval == mce_true
++	  && POINTER_TYPE_P (TREE_TYPE (lhs))
++	  && POINTER_TYPE_P (TREE_TYPE (rhs))
++	  && ((integer_zerop (rhs) && cxc_constant_symbol_address (lhs))
++	      || (integer_zerop (lhs) && cxc_constant_symbol_address (rhs))))
++	r = constant_boolean_node (!is_code_eq, type);
++      else if (TREE_CODE (lhs) == PTRMEM_CST
++	       && TREE_CODE (rhs) == PTRMEM_CST)
+ 	{
+ 	  tree lmem = PTRMEM_CST_MEMBER (lhs);
+ 	  tree rmem = PTRMEM_CST_MEMBER (rhs);

@@ -437,6 +437,37 @@ python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 26 \
     --filter 'callable view ' --json /tmp/callable-views.json
 ```
 
+## Constant addresses and runtime null checks
+
+A strict hosted build keeps GCC's
+[null pointer check deletion](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-fdelete-null-pointer-checks)
+disabled. GCC 17 also uses this optimizer setting to fold comparisons in
+the C++ constant evaluator. That can reject `static_assert(&work != nullptr)`
+and the equivalent check inside `std::function_ref` for a constant target.
+
+[Patch 12](../sdk/patches/12-gcc17-constexpr-address.patch) handles
+[pointer equality](https://eel.is/c++draft/expr.eq) after the C++ evaluator
+has processed both operands. It requires the CXC safety policy, hosted
+execution, null check deletion disabled and a
+[manifestly constant-evaluated](https://eel.is/c++draft/expr.const) context.
+For a null pointer and a direct function or object address in either order,
+the symbol table must confirm a nonzero address under the hosted ABI. This
+includes compiler-generated inline COMDAT definitions. GCC can represent a
+member function or promoted array address with a single same-mode pointer
+conversion. Explicit weak declarations, weak references and reinterpretation
+are excluded. All other cases fall through to GCC. The patch leaves compiler
+flags unchanged and retains the lifetime check on a bound local object.
+
+Run the focused suite against a matching pre-patch SDK to compare generated
+runtime assembly at two optimization levels and diagnostics outside the
+policy. Omit `--baseline` to run only the individual compile and execution
+checks. Unresolved ELF weak references are tested on Linux.
+
+```sh
+python3 sdk/tests/constexpr_address.py --cxc "$CXC_HOME/bin/cxc" \
+  --baseline "$OLD_CXC_HOME/bin/cxc" --json /tmp/constexpr-address.json
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

@@ -647,14 +647,14 @@ promotion("bound","","#include <vector>\n"
           "static_assert(f().size()==2);")
 promotion("string","","#include <string>\n"
           "consteval auto f(){return std::define_static_string(std::string(\"abc\"));}"
-          "constexpr auto result=f();")
+          "constexpr auto result=f();static_assert(result!=nullptr);")
 promotion("local string","","#include <string>\n"
           "consteval auto f(){std::string s=\"abc\";return std::define_static_string(s);}"
-          "constexpr auto result=f();")
+          "constexpr auto result=f();static_assert(result!=nullptr);")
 promotion("object","","struct Item{int v;};consteval auto f(){return std::define_static_object(Item{2});}"
-          "constexpr auto result=f();")
+          "constexpr auto result=f();static_assert(result!=nullptr);")
 promotion("local object","","struct Item{int v;};consteval auto f(){Item i{7};return std::define_static_object(i);}"
-          "constexpr auto result=f();")
+          "constexpr auto result=f();static_assert(result!=nullptr);")
 promotion("same name","CX2004","#include <span>\n#include <array>\n"
           "namespace local{template<class R> consteval auto define_static_array(R&& r){"
           "return std::span<const int>(r);}}"
@@ -868,6 +868,11 @@ fn_view = "#include <functional>\n#include <utility>\nusing F=std::function_ref<
 def callable_test(name, code, source):
     example("callable view "+name, code, fn_view+source)
 
+example("constant address function","",
+        "int target();inline int work(){return 3;}struct Job{int get()const{return 1;}};"
+        "static_assert(nullptr!=&target && &work!=nullptr && &Job::get!=nullptr);")
+example("constant address reference","","extern int value;constexpr auto& alias=value;"
+        "static_assert(&alias!=nullptr);static_assert(static_cast<int*>(nullptr)==nullptr);")
 callable_test("function","","int work(){return 4;}F f(){return work;}")
 callable_test("named function pointer","","int work(){return 4;}F f(){auto p=&work;return p;}")
 callable_test("reference input","","F f(F input){return input;}")
@@ -884,6 +889,12 @@ callable_test("local object","CX2004",fn_object+"F f(int n){Task t{n};return t;}
 callable_test("object parameter","CX2004",fn_object+"F f(Task t){return t;}")
 fn_constant = fn_object+"struct Read{int operator()(const Task& t)const{return t.n;}" \
               "int operator()(Task*)const{return 2;}};"
+callable_test("free function constant","",
+              "int work(){return 3;}F f(){return F(std::cw<&work>);}")
+callable_test("member pointer constant","",fn_object+
+              "F f(Task& t){return F(std::cw<&Task::get>,t);}")
+callable_test("member pointer local","CX2004",fn_object+
+              "F f(){Task t{4};return F(std::cw<&Task::get>,t);}")
 callable_test("constant function","","struct Fixed{int operator()()const{return 3;}};"
               "F f(){return F(std::cw<Fixed{}>);}")
 callable_test("constant caller object","",fn_constant+"F f(Task& t){return F(std::cw<Read{}>,t);}")
