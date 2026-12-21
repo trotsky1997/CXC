@@ -58,6 +58,26 @@ def check_seed(sdk,jobs):
     return digest(sdk/"bin/cxc")
 
 
+def preserve_interrupted(current, host):
+    """Keep the GNU build while separating all previously staged inputs."""
+    # A failed attempt after staging starts can leave the private producer
+    # bound to replacement link objects and the SDK only partly installed.
+    if current.is_symlink() or host.is_symlink():
+        raise ValueError("unexpected link in the private bootstrap tree")
+    if not (current / "engine").exists():
+        return
+    items = (current / "engine", current / "stage", host)
+    for item in items:
+        if item.is_symlink() or (item.exists() and
+                                 (not item.is_dir() or item.resolve() != item)):
+            raise ValueError("unexpected bootstrap tree " + str(item))
+    interrupted = current / ("interrupted-" + str(time.time_ns()))
+    interrupted.mkdir()
+    for item in items:
+        if item.exists():
+            item.rename(interrupted / item.name)
+
+
 def build(args,n,previous):
     destination = args.work/f"generation-{n}"
     current = args.work/"linux"
@@ -65,6 +85,8 @@ def build(args,n,previous):
     # genchecksum hashes the textual linker command, including CXX. Use the
     # same real prefix each time and keep its exact bytes for later replay.
     host = args.work / "producer"
+    if args.resume:
+        preserve_interrupted(current, host)
     if not host.exists():
         shutil.copytree(previous, host, symlinks=True)
     if check_seed(host,args.jobs) != producer or digest(host/"bin/gcc") != digest(previous/"bin/gcc"):

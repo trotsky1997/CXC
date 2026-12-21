@@ -92,6 +92,47 @@ def hosted_inputs(sdk, verify_index=True):
     return hashes
 
 
+def rebind_producer(sdk, target, backup):
+    """Update only the link inputs in a private, possibly older, seed."""
+    manifest = sdk / "share/cxc/sdk.json"
+    check(manifest.is_file() and not manifest.is_symlink() and
+          manifest.resolve().is_relative_to(sdk), "invalid producer inventory")
+    inventory = json.loads(manifest.read_bytes())
+    files = inventory["files"]
+    key = "lib/cxc-bootstrap/inputs.json"
+    triple = "x86_64-pc-linux-gnu"
+    frontend = "libexec/gcc/" + triple + "/17.0.0/cc1plus"
+    required = {key, "bin/" + NAME, "bin/" + NATIVE, frontend, "share/cxc/gcc-source.json"}
+    check(TARGET == "linux" and inventory.get("schema") == "cxc.sdk.v1"
+          and inventory.get("host") == TARGET and inventory.get("triple") == triple
+          and inventory.get("frontend") == frontend
+          and isinstance(files, dict) and required <= files.keys(), "unexpected producer inventory")
+    for name, digest in files.items():
+        f = sdk / name
+        check(not Path(name).is_absolute() and ".." not in Path(name).parts
+              and Path(name).as_posix() == name and not f.is_symlink() and f.is_file()
+              and f.resolve() == f and f.resolve().is_relative_to(sdk)
+              and sha(f) == digest, "changed producer input " + name)
+    supplied = sdk / "lib/cxc-bootstrap"
+    check(not supplied.is_symlink() and supplied.resolve() == supplied,
+          "expected private bootstrap directory")
+    stage = backup.with_name("new-gnu")
+    shutil.copytree(target / "lib/cxc-bootstrap", stage, symlinks=True)
+    check(not any(entry.is_symlink() for entry in stage.rglob("*")),
+          "unexpected link in staged GNU link inputs")
+    supplied.rename(backup)
+    stage.rename(supplied)
+    files[key] = sha(sdk / key)
+    check(files[key] == sha(target / key), "private GNU link inputs changed")
+    # Preserve the producer's release, headers and frontend identity. New
+    # public headers will first be installed by generation() in the target.
+    tmp = manifest.with_suffix(".json.tmp")
+    with tmp.open("x", encoding="utf-8", newline="\n") as out:
+        json.dump(inventory, out, sort_keys=True, indent=2)
+        out.write("\n")
+    tmp.replace(manifest)
+
+
 def validate_inputs(sdk):
     src = sdk / "lib/cxc-bootstrap"
     inputs = json.loads((src / "inputs.json").read_bytes())
@@ -314,10 +355,7 @@ def main():
               and not (target / "bin" / NAME).exists(), "unexpected full-bootstrap layout")
         inputs = validate_inputs(target)
         out.mkdir(parents=True)
-        supplied = sdk / "lib/cxc-bootstrap"
-        supplied.rename(out / "previous-gnu")
-        shutil.copytree(target / "lib/cxc-bootstrap", supplied)
-        subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", sdk], check=True)
+        rebind_producer(sdk, target, out / "previous-gnu")
         stage = generation(sdk, target, inputs, opts, fresh=True)
         (out / "generation.json").write_text(json.dumps(stage, indent=2) + "\n", encoding="utf-8")
         return
