@@ -2,6 +2,7 @@
 // enters the cppgm compiler in-process, including all --emit-* requests.
 #include "cxc_platform.h"
 #include <algorithm>
+#include <memory>
 #ifdef CXC_LINK_GNU
 extern "C" int cxc_gnu_main(int argc, char** argv);
 #endif
@@ -33,6 +34,10 @@ struct Request
 	bool help = false;
 	bool plan = false;
 	bool json = false;
+	std::vector<size_t> json_positions;
+	size_t inputs = 0;
+	bool external_facts = false;
+	bool end_options = false;
 	bool c_input = false;
 	bool no_defaults = false;
 	bool no_cxx_headers = false;
@@ -60,7 +65,15 @@ bool takes_value(const std::string& arg)
 {
 	const char* options[] = { "-o", "-D", "-U", "-I", "-L", "-l", "-isystem", "-iquote", "-include", "-imacros",
 		"-isysroot", "--sysroot", "-MF", "-MT", "-MQ", "-B", "-Xclang", "-Xlinker", "-Xassembler", "-Xpreprocessor",
-		"-x", "--target", "-target", "-fmodule-mapper", "-idirafter", "-iprefix", "-include-pch", "-resource-dir" };
+		"-x", "--target", "-target", "-fmodule-mapper", "-idirafter", "-iprefix", "-include-pch", "-resource-dir", "-A",
+		"-F", "-e", "-R", "-T", "-Tbss", "-Tdata", "-Ttext", "-u", "-z", "-aux-info", "-dumpbase", "-dumpbase-ext",
+		"-dumpdir", "-imultiarch", "-imultilib", "-iwithprefix", "-iwithprefixbefore", "-specs", "-wrapper", "--assert",
+		"--define-macro", "--dump", "--dumpbase", "--dumpbase-ext", "--dumpdir", "--embed-directory", "--entry",
+		"--for-assembler", "--for-linker", "--force-link", "--imacros", "--include", "--include-directory",
+		"--include-directory-after", "--include-prefix", "--include-with-prefix", "--include-with-prefix-after",
+		"--include-with-prefix-before", "--language", "--library-directory", "--output", "--prefix",
+		"--print-file-name", "--print-prog-name", "--specs", "--undefine-macro", "--write-dependencies",
+		"--write-user-dependencies" };
 	for (const char* flag : options)
 		if (arg == flag)
 			return true;
@@ -109,6 +122,7 @@ void parse(Request& request, const Strings& args)
 		const std::string& arg = args[i];
 		if (arg == "--")
 		{
+			request.end_options = true;
 			request.rest.insert(request.rest.end(), args.begin() + i, args.end());
 			break;
 		}
@@ -125,7 +139,10 @@ void parse(Request& request, const Strings& args)
 		else if (arg == "--print-plan" || arg == "--print-config")
 			request.plan = true;
 		else if (arg == "--json")
+		{
 			request.json = true;
+			request.json_positions.push_back(i);
+		}
 		else if (arg == "--linker=cxclinker" || arg == "--internal-link")
 		{
 			if (!request.internal_link)
@@ -178,6 +195,7 @@ void parse(Request& request, const Strings& args)
 		{
 			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
+			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
 			request.no_cxx_headers |= arg == "-nostdinc" || arg == "-nostdinc++";
 			request.compile_only |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-M" || arg == "-MM" ||
@@ -200,6 +218,7 @@ void parse(Request& request, const Strings& args)
 			}
 			else if (arg == "-" || (!arg.empty() && arg[0] != '-'))
 			{
+				++request.inputs;
 				const bool automatic = language.empty() || language == "none";
 				if (header_language(language) || (automatic && header_name(arg)))
 					header = true;
@@ -266,8 +285,6 @@ void parse(Request& request, const Strings& args)
 				begins(f, "-U_GLIBCXX_ASSERTIONS"))
 				request.error = "incompatible safety override: " + f;
 	}
-	if (request.json && !(request.plan || request.help || request.version))
-		request.error = "use --json with --print-plan, --version or --help";
 }
 
 // The linked GCC driver locates its libexec, specs and libraries relative
@@ -387,12 +404,180 @@ Strings command(const std::string& engine, Request& request)
 	return args;
 }
 
+// Return the length of one Unicode scalar value, rejecting overlong forms,
+// surrogate code points and incomplete sequences.
+size_t utf8_length(const std::string& value, size_t i)
+{
+	unsigned char c = value[i];
+	if (c < 0x80)
+		return 1;
+	if (c < 0xc2 || c > 0xf4)
+		return 0;
+	size_t n = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+	if (n > value.size() - i)
+		return 0;
+	unsigned char next = value[i + 1];
+	if ((c == 0xe0 && next < 0xa0) || (c == 0xed && next >= 0xa0) || (c == 0xf0 && next < 0x90) ||
+		(c == 0xf4 && next >= 0x90))
+		return 0;
+	for (size_t k = 1; k < n; ++k)
+		if ((value[i + k] & 0xc0) != 0x80)
+			return 0;
+	return n;
+}
+
+bool text_bytes(const std::string& value)
+{
+	for (size_t i = 0; i < value.size();)
+	{
+		size_t n = utf8_length(value, i);
+		if (!n || !value[i])
+			return false;
+		i += n;
+	}
+	return true;
+}
+
+std::string base64(const std::string& value)
+{
+	static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string result;
+	for (size_t i = 0; i < value.size(); i += 3)
+	{
+		const size_t left = value.size() - i;
+		unsigned bits = static_cast<unsigned char>(value[i]) << 16;
+		if (left > 1)
+			bits |= static_cast<unsigned char>(value[i + 1]) << 8;
+		if (left > 2)
+			bits |= static_cast<unsigned char>(value[i + 2]);
+		result += alphabet[bits >> 18];
+		result += alphabet[(bits >> 12) & 63];
+		result += left > 1 ? alphabet[(bits >> 6) & 63] : '=';
+		result += left > 2 ? alphabet[bits & 63] : '=';
+	}
+	return result;
+}
+
+// Validate the compact record grammar emitted by the pinned C++ frontend
+// before embedding anything in the driver's one JSON document. A partial
+// record after an interrupted compiler must not invalidate the envelope.
+class FactRecords
+{
+	const std::string& bytes;
+	size_t pos;
+
+	bool take(char c)
+	{
+		while (pos < bytes.size() && (bytes[pos] == ' ' || bytes[pos] == '\t'))
+			++pos;
+		if (pos == bytes.size() || bytes[pos] != c)
+			return false;
+		++pos;
+		return true;
+	}
+
+	bool token(const char* expected)
+	{
+		const size_t n = std::strlen(expected);
+		if (bytes.compare(pos, n, expected) != 0)
+			return false;
+		pos += n;
+		return true;
+	}
+
+	bool string_body()
+	{
+		while (pos < bytes.size())
+		{
+			unsigned char c = bytes[pos++];
+			if (c == '"')
+				return true;
+			if (c < 32)
+				return false;
+			if (c != '\\')
+				continue;
+			if (pos == bytes.size())
+				return false;
+			char escape = bytes[pos++];
+			if (escape == 'u')
+			{
+				for (int n = 0; n < 4; ++n)
+					if (pos == bytes.size() || !std::strchr("0123456789abcdefABCDEF", bytes[pos++]))
+						return false;
+			}
+			else if (!std::strchr("\"\\/bfnrt", escape))
+				return false;
+		}
+		return false;
+	}
+
+	bool value(unsigned depth)
+	{
+		if (depth > 32)
+			return false;
+		if (take('"'))
+			return string_body();
+		bool object = take('{');
+		if (object || take('['))
+		{
+			char end = object ? '}' : ']';
+			if (take(end))
+				return true;
+			do
+			{
+				if (object && (!take('"') || !string_body() || !take(':')))
+					return false;
+				if (!value(depth + 1))
+					return false;
+			} while (take(','));
+			return take(end);
+		}
+		if (token("true") || token("false") || token("null"))
+			return true;
+		if (pos < bytes.size() && bytes[pos] == '-')
+			++pos;
+		if (pos == bytes.size() || bytes[pos] < '0' || bytes[pos] > '9')
+			return false;
+		if (bytes[pos++] != '0')
+			while (pos < bytes.size() && bytes[pos] >= '0' && bytes[pos] <= '9')
+				++pos;
+		return true;
+	}
+
+public:
+	explicit FactRecords(const std::string& input) : bytes(input), pos(0) {}
+
+	bool valid()
+	{
+		if (!text_bytes(bytes))
+			return false;
+		const char prefix[] = "{\"schema\": \"cxc.diagnostic-facts.v1\", \"kind\": \"diagnostic\",";
+		while (pos < bytes.size())
+			if (bytes.compare(pos, sizeof(prefix) - 1, prefix) || !value(0) || !take('\n'))
+				return false;
+		return true;
+	}
+};
+
 std::string quoted(const std::string& value)
 {
 	static const char hex[] = "0123456789abcdef";
 	std::string result = "\"";
-	for (unsigned char c : value)
+	for (size_t i = 0; i < value.size(); ++i)
 	{
+		unsigned char c = value[i];
+		if (c >= 0x80)
+		{
+			size_t n = utf8_length(value, i);
+			if (n)
+			{
+				result.append(value, i, n);
+				i += n - 1;
+			}
+			else
+				result += "\\ufffd";
+			continue;
+		}
 		if (c == '"' || c == '\\')
 			result += '\\';
 		if (c < 32)
@@ -431,10 +616,192 @@ bool diagnostic_facts(const std::string& self)
 		std::fclose(raw);
 		std::string manifest(buffer, n);
 		return manifest.find("\"gcc/cxc-diagnostic-facts.inc\"") != std::string::npos &&
-			   manifest.find("\"patches/11-gcc17-diagnostic-facts.patch\"") != std::string::npos;
+			manifest.find("\"patches/11-gcc17-diagnostic-facts.patch\"") != std::string::npos;
 	}
 	return false;
 }
+
+bool read_bytes(FILE* file, std::string& data)
+{
+	if (std::fseek(file, 0, SEEK_SET))
+		return false;
+	char buffer[32768];
+	while (size_t n = std::fread(buffer, 1, sizeof(buffer), file))
+		data.append(buffer, n);
+	return std::feof(file) && !std::ferror(file);
+}
+
+void print_stream(const char* name, const std::string& data)
+{
+	const bool plain = text_bytes(data);
+	std::cout << ",\"" << name << "Bytes\":" << data.size() << ",\"" << name << "Encoding\":\""
+			  << (plain ? "utf-8" : "base64") << "\",\"" << name << "\":";
+	if (plain)
+		std::cout << quoted(data);
+	else
+		std::cout << '"' << base64(data) << '"';
+}
+
+struct Compilation
+{
+	Request request;
+	Capture capture;
+	unsigned long exit_code;
+	const char* skip;
+	std::string out, err, diagnostics, error;
+	const char* facts_status;
+	bool capability;
+
+	Compilation(const Request& request, const std::string& self)
+		: request(request), exit_code(2), skip(nullptr), error(request.error), facts_status("driver-error"),
+		  capability(request.engine == "gcc" && diagnostic_facts(self))
+	{}
+
+	const char* skip_facts(const Request& request) const
+	{
+		if (request.engine != "gcc")
+			return "native";
+		if (request.external_facts)
+			return "external";
+		if (!capability)
+			return "unavailable";
+		if (request.no_defaults)
+			return "response-file";
+		if (request.c_input)
+			return "non-cxx";
+		if (request.end_options)
+			return "end-of-options";
+		if (request.inputs != 1)
+			return request.inputs ? "multiple-inputs" : "no-input";
+		return nullptr;
+	}
+
+	void collect(const Capture& capture)
+	{
+		FILE* file = Capture::file(capture.facts_path(), false);
+		if (!file)
+		{
+			facts_status = "not-produced";
+			return;
+		}
+		bool read = read_bytes(file, diagnostics);
+		std::fclose(file);
+		if (!read || !FactRecords(diagnostics).valid())
+		{
+			diagnostics.clear();
+			facts_status = "invalid";
+			return;
+		}
+		facts_status = "captured";
+		if (!diagnostics.empty())
+		{
+			diagnostics.pop_back();
+			std::replace(diagnostics.begin(), diagnostics.end(), '\n', ',');
+		}
+	}
+
+	bool prepare(const Strings& args)
+	{
+		if (!error.empty())
+			return false;
+		if (args.size() == 1 + request.json_positions.size())
+		{
+			error = "no input files";
+			return false;
+		}
+		if (!capture.prepare())
+		{
+			error = "cannot create private compiler output files";
+			return false;
+		}
+		skip = skip_facts(request);
+		return true;
+	}
+
+	void finish()
+	{
+		if (!read_bytes(capture.out, out) || !read_bytes(capture.err, err))
+			error = "cannot read the captured compiler output";
+		else if (skip)
+			facts_status = skip;
+		else
+			collect(capture);
+	}
+
+#ifdef _WIN32
+	void execute(const Strings& args, const std::string& self)
+	{
+		if (!absolute_program(self))
+		{
+			error = "cannot resolve the current compiler executable";
+			return;
+		}
+		Strings child(1, self);
+		if (!skip)
+			child.push_back("-fcx-diagnostic-facts=" + capture.facts_path());
+		// Only drop driver switches. A value of -o or -Xlinker can
+		// legitimately be spelled --json. Keep the original ordering.
+		size_t next = 0;
+		for (size_t i = 1; i < args.size(); ++i)
+			if (next < request.json_positions.size() && request.json_positions[next] == i)
+				++next;
+			else
+				child.push_back(args[i]);
+		if (!run_child(child, capture, exit_code))
+		{
+			error = "cannot launch or wait for the compiler";
+			return;
+		}
+		finish();
+	}
+#elif defined(__GLIBC__)
+	Redirect redirect;
+
+	// glibc supplies the actual exit status on both return from main and
+	// GNU driver's early exit calls (e.g. -dumpmachine). This callback owns
+	// the complete state. It never re-enters exit or references run's stack.
+	static void complete(int code, void* user)
+	{
+		std::unique_ptr<Compilation> result(static_cast<Compilation*>(user));
+		result->exit_code = static_cast<unsigned char>(code);
+		if (result->redirect.restore())
+			result->finish();
+		else
+			result->error = "cannot restore the compiler output streams";
+		result->report();
+		std::cout.flush();
+	}
+
+	bool arm(Strings& cmd)
+	{
+		if (!skip)
+			cmd.insert(cmd.begin() + 1, "-fcx-diagnostic-facts=" + capture.facts_path());
+		if (redirect.start(capture) && !on_exit(complete, this))
+			return true;
+		redirect.restore();
+		error = "cannot register compiler output capture";
+		return false;
+	}
+#endif
+
+	int report()
+	{
+		// Close and unlink private files before the consumer can close
+		// its pipe while reading a large result.
+		capture.cleanup();
+		std::cout << "{\"schema\":\"cxc.compile.v1\",\"ok\":" << (exit_code || !error.empty() ? "false" : "true")
+				  << ",\"exitCode\":" << exit_code << ",\"backend\":" << quoted(request.engine)
+				  << ",\"standard\":" << quoted(request.standard) << ",\"runtime\":" << quoted(request.runtime)
+				  << ",\"diagnosticFacts\":" << (capability ? "\"cxc.diagnostic-facts.v1\"" : "null")
+				  << ",\"factsStatus\":" << quoted(facts_status) << ",\"diagnostics\":[" << diagnostics << ']';
+		if (!error.empty())
+			std::cout << ",\"error\":" << quoted(error);
+		print_stream("stdout", out);
+		print_stream("stderr", err);
+		std::cout << "}\n";
+		return static_cast<int>(exit_code);
+	}
+};
 
 void describe(const Request& request, const Strings& argv, const std::string& self)
 {
@@ -445,8 +812,8 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
 			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
-			  << ",\"diagnosticFacts\":" << (request.engine == "gcc" && diagnostic_facts(self)
-											  ? "\"cxc.diagnostic-facts.v1\"" : "null")
+			  << ",\"diagnosticFacts\":"
+			  << (request.engine == "gcc" && diagnostic_facts(self) ? "\"cxc.diagnostic-facts.v1\"" : "null")
 #ifdef CXC_CROSS_MINGW
 			  << ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true"
 #endif
@@ -490,6 +857,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
 					  "  --runtime=freestanding          cxlibc, cxlibcpp, cxcabi, cxcrt, cxcunwind\n"
+					  "  --json                          compile and report one cxc.compile.v1 result\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 
@@ -499,7 +867,26 @@ int run(const Strings& args)
 	parse(request, args);
 	const std::string self = program_path(args[0]);
 	const std::string selected = choose(self, request);
-	const Strings cmd = command(selected, request);
+	Strings cmd = command(selected, request);
+	if (request.json && !request.plan && !request.help && !request.version)
+	{
+		std::unique_ptr<Compilation> result(new Compilation(request, self));
+		if (!result->prepare(args))
+			return result->report();
+#ifdef _WIN32
+		result->execute(args, program_path(""));
+		return result->report();
+#elif defined(__GLIBC__)
+		if (!result->arm(cmd))
+			return result->report();
+		// There is exactly one reporting path from here, the on_exit hook.
+		result.release();
+		request.json = false;
+#else
+		result->error = "compilation JSON requires GNU/Linux or Windows";
+		return result->report();
+#endif
+	}
 	if (!request.error.empty())
 	{
 		if (request.json)

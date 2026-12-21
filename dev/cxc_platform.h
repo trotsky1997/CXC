@@ -16,7 +16,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <io.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -97,4 +99,257 @@ inline bool executable(const std::string& path)
 	return stat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode) && access(path.c_str(), X_OK) == 0;
 #endif
 }
+
+// Separate temporary files prevent a long preprocessor output from
+// blocking diagnostic output on the other stream.
+struct Capture
+{
+	std::string directory;
+	FILE* out;
+	FILE* err;
+	Capture() : out(nullptr), err(nullptr) {}
+	Capture(const Capture&) = delete;
+	Capture& operator=(const Capture&) = delete;
+
+	static FILE* file(const std::string& path, bool create)
+	{
+#ifdef _WIN32
+		return _wfopen(wide(path).c_str(), create ? L"w+bN" : L"rbN");
+#else
+		if (!create)
+			return std::fopen(path.c_str(), "rb");
+		int fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+		if (fd < 0)
+			return nullptr;
+		if (fd < 3)
+		{
+			int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+			close(fd);
+			if (copy < 0)
+				return nullptr;
+			fd = copy;
+		}
+		FILE* stream = fdopen(fd, "w+b");
+		if (!stream)
+			close(fd);
+		return stream;
+#endif
+	}
+
+	bool prepare()
+	{
+#ifdef _WIN32
+		std::vector<wchar_t> buffer(32768);
+		DWORD n = GetTempPathW(static_cast<DWORD>(buffer.size()), buffer.data());
+		if (!n || n >= buffer.size())
+			return false;
+		std::string prefix = narrow(buffer.data()) + "cxc-json-" + std::to_string(GetCurrentProcessId()) + "-";
+		for (unsigned i = 0; i < 128; ++i)
+		{
+			const std::string candidate = prefix + std::to_string(i);
+			if (CreateDirectoryW(wide(candidate).c_str(), nullptr))
+			{
+				directory = candidate;
+				break;
+			}
+			if (GetLastError() != ERROR_ALREADY_EXISTS)
+				return false;
+		}
+		if (directory.empty())
+			return false;
+#else
+		std::string path = std::string(P_tmpdir) + "/cxc-json-XXXXXX";
+		if (!mkdtemp(&path[0]))
+			return false;
+		directory = path;
+#endif
+		out = file(directory + "/out", true);
+		err = file(directory + "/err", true);
+		return out && err;
+	}
+
+	std::string facts_path() const { return directory + "/facts.jsonl"; }
+
+	~Capture() { cleanup(); }
+
+	void cleanup()
+	{
+		if (out)
+			std::fclose(out);
+		if (err)
+			std::fclose(err);
+		out = err = nullptr;
+		if (directory.empty())
+			return;
+#ifdef _WIN32
+		DeleteFileW(wide(directory + "/out").c_str());
+		DeleteFileW(wide(directory + "/err").c_str());
+		DeleteFileW(wide(facts_path()).c_str());
+		RemoveDirectoryW(wide(directory).c_str());
+#else
+		unlink((directory + "/out").c_str());
+		unlink((directory + "/err").c_str());
+		unlink(facts_path().c_str());
+		rmdir(directory.c_str());
+#endif
+		directory.clear();
+	}
+};
+
+#ifdef _WIN32
+inline bool absolute_program(const std::string& path)
+{
+	return path.compare(0, 2, "\\\\") == 0 ||
+		(path.size() > 2 && path[1] == ':' && (path[2] == '\\' || path[2] == '/'));
+}
+
+// Invert the Microsoft CRT argv parser. The executable is supplied
+// separately to CreateProcessW. No shell expands any of these characters.
+inline std::wstring child_arguments(const Strings& args)
+{
+	std::wstring result;
+	for (const auto& arg : args)
+	{
+		if (!result.empty())
+			result += L' ';
+		result += L'"';
+		size_t slashes = 0;
+		for (wchar_t c : wide(arg))
+		{
+			if (c == L'\\')
+			{
+				++slashes;
+				continue;
+			}
+			result.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
+			result += c;
+			slashes = 0;
+		}
+		result.append(2 * slashes, L'\\');
+		result += L'"';
+	}
+	return result;
+}
+
+struct ChildHandles
+{
+	HANDLE streams[3];
+	ChildHandles() : streams{} {}
+	~ChildHandles()
+	{
+		for (HANDLE h : streams)
+			if (h && h != INVALID_HANDLE_VALUE)
+				CloseHandle(h);
+	}
+
+	bool inherit(Capture& capture)
+	{
+		HANDLE parent = GetCurrentProcess();
+		HANDLE sources[] = { GetStdHandle(STD_INPUT_HANDLE), (HANDLE)_get_osfhandle(_fileno(capture.out)),
+			(HANDLE)_get_osfhandle(_fileno(capture.err)) };
+		for (int i = 0; i < 3; ++i)
+		{
+			if (sources[i] && sources[i] != INVALID_HANDLE_VALUE &&
+				DuplicateHandle(parent, sources[i], parent, &streams[i], 0, TRUE, DUPLICATE_SAME_ACCESS))
+				continue;
+			if (i != 0)
+				return false;
+			SECURITY_ATTRIBUTES attributes = { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
+			streams[0] = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes,
+				OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (streams[0] == INVALID_HANDLE_VALUE)
+				return false;
+		}
+		return true;
+	}
+};
+
+inline bool run_child(const Strings& args, Capture& capture, unsigned long& exit_code)
+{
+	ChildHandles handles;
+	if (!handles.inherit(capture))
+		return false;
+	STARTUPINFOEXW start = {};
+	start.StartupInfo.cb = sizeof(start);
+	start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	start.StartupInfo.hStdInput = handles.streams[0];
+	start.StartupInfo.hStdOutput = handles.streams[1];
+	start.StartupInfo.hStdError = handles.streams[2];
+	SIZE_T size = 0;
+	InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+	std::vector<unsigned char> data(size);
+	start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(data.data());
+	if (!InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size))
+		return false;
+	PROCESS_INFORMATION child = {};
+	std::wstring line = child_arguments(args);
+	bool created = UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+					   handles.streams, sizeof(handles.streams), nullptr, nullptr) &&
+		CreateProcessW(wide(args.front()).c_str(), &line[0], nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+			nullptr, nullptr, &start.StartupInfo, &child);
+	DeleteProcThreadAttributeList(start.lpAttributeList);
+	if (!created)
+		return false;
+	CloseHandle(child.hThread);
+	bool ok = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+		GetExitCodeProcess(child.hProcess, &exit_code);
+	CloseHandle(child.hProcess);
+	return ok;
+}
+#else
+// Keep the linked compiler in this process. The saved descriptors must not
+// be inherited by compiler tools as extra writers on the JSON output pipe.
+struct Redirect
+{
+	int original[2];
+	Redirect() : original{ -1, -1 } {}
+	Redirect(const Redirect&) = delete;
+	Redirect& operator=(const Redirect&) = delete;
+
+	static bool replace(int from, int to)
+	{
+		while (dup2(from, to) < 0)
+			if (errno != EINTR)
+				return false;
+		return true;
+	}
+
+	static void flush()
+	{
+		std::cout.flush();
+		std::cerr.flush();
+		std::fflush(nullptr);
+	}
+
+	bool restore()
+	{
+		flush();
+		bool ok = true;
+		for (int i = 0; i != 2; ++i)
+			if (original[i] != -1)
+			{
+				if (!replace(original[i], i + 1))
+					ok = false;
+				close(original[i]);
+				original[i] = -1;
+			}
+		return ok;
+	}
+
+	bool start(const Capture& files)
+	{
+		flush();
+		original[0] = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+		original[1] = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+		return original[0] >= 0 && original[1] >= 0 && replace(fileno(files.out), STDOUT_FILENO) &&
+			replace(fileno(files.err), STDERR_FILENO);
+	}
+
+	~Redirect()
+	{
+		if (original[0] != -1 || original[1] != -1)
+			restore();
+	}
+};
+#endif
 } // namespace cxc
