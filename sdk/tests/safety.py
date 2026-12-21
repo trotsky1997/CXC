@@ -995,6 +995,57 @@ for name, code, body in [
         ("temporary slot", "", "int& f(int& n){return R{}.emplace(n);}")]:
     optional_ref_case(name,code,body)
 
+# Typed summaries only replace the old set for a single proven write.
+for name, code, setter, call, result in [
+        ("set local", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "R r(n);put(r,x);", "r"),
+        ("set caller", "", "void put(R& d,int& s){d.emplace(s);}", "R r(x);put(r,n);", "r"),
+        ("set alias", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "R r(n);R& a=r;put(a,x);", "r"),
+        ("set alias caller", "", "void put(R& d,int& s){d.emplace(s);}", "R r(x);R& a=r;put(a,n);", "r"),
+        ("before overwrite", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "R r(x);R old=r;put(r,n);", "old"),
+        ("after overwrite", "", "void put(R& d,int& s){d.emplace(s);}", "R r(n);R old=r;put(r,x);", "old"),
+        ("reverse local", "CX2004", "void put(int& s,R& d){d.emplace(s);}", "R r(n);put(x,r);", "r"),
+        ("reverse caller", "", "void put(int& s,R& d){d.emplace(s);}", "R r(x);put(n,r);", "r"),
+        ("set field", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "struct H{R a;};H h{n};put(h.a,x);", "h.a"),
+        ("set sibling", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "struct H{R a,b;};H h{n,x};put(h.a,n);", "h.b"),
+        ("set reset", "", "void put(R& d){d.reset();}", "R r(x);put(r);", "r"),
+        ("set nullopt", "", "void put(R& d){d=std::nullopt;}", "R r(x);put(r);", "r"),
+        ("assign local", "CX2004", "void put(R& d,int& s){d=s;}", "R r(n);put(r,x);", "r"),
+        ("assign caller", "", "void put(R& d,int& s){d=s;}", "R r(x);put(r,n);", "r"),
+        ("copy local", "CX2004", "void put(R& d,const R& s){d=s;}", "R r(n),q(x);put(r,q);", "r"),
+        ("copy caller", "", "void put(R& d,const R& s){d=s;}", "R r(x),q(n);put(r,q);", "r"),
+        ("conditional old", "CX2004", "void put(R& d,int& s,bool b){if(b)d.emplace(s);}", "R r(x);put(r,n,b);", "r"),
+        ("conditional new", "CX2004", "void put(R& d,int& s,bool b){if(b)d.emplace(s);}", "R r(n);put(r,x,b);", "r"),
+        ("conditional caller", "", "void put(R& d,int& s,bool b){if(b)d.emplace(s);}", "R r(n);put(r,m,b);", "r"),
+        ("conditional conflict", "CX2008", "void put(R& d,int& s,bool b){if(b)d.emplace(s);}", "R r(n);put(r,n,b);", "r"),
+        ("unknown old", "CX2004", "void put(R&,int&);", "R r(x);put(r,n);", "r"),
+        ("unknown new", "CX2004", "void put(R&,int&);", "R r(n);put(r,x);", "r"),
+        ("unknown caller", "", "void put(R&,int&);", "R r(n);put(r,m);", "r"),
+        ("unknown conflict", "CX2008", "void put(R&,int&);", "R r(n);put(r,n);", "r"),
+        ("unknown scalar", "", "void put(R&,int);", "R r(n);put(r,x);", "r"),
+        ("unknown replaced", "", "void put(R&,int&);", "R r(n);put(r,x);r.emplace(n);", "r"),
+        ("unknown conditional alias", "CX2011", "void put(R&,int&);", "R r(n),s(n);put(b?r:s,x);", "r"),
+        ("multi write", "CX2004", "void put(R& d,int& s,int& t){d.emplace(t);d.emplace(s);}", "R r(n);put(r,x,n);", "r"),
+        ("member", "CX2004", "struct H{void put(R& d,int& s){d.emplace(s);}};", "R r(n);H h;h.put(r,x);", "r"),
+        ("member caller", "", "struct H{void put(R& d,int& s){d.emplace(s);}};", "R r(x);H h;h.put(r,n);", "r"),
+        ("forward escaped", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "R r(n);{int z=1;put(r,z);}", "r")]:
+    optional_ref_case("call "+name,code,setter+"R f(int& n,int& m,bool b){int x=1;"+call+"return "+result+";}")
+
+for name, code, body in [
+        ("external output", "CX2004", "void put(R& d,int& s){d.emplace(s);}void f(R& r){int x=1;put(r,x);}"),
+        ("empty checked", "CX2005", "void put(R& d){d.reset();}int f(R& r){if(r){put(r);return *r;}return 0;}"),
+        ("engaged", "", "void put(R& d,int& s){d.emplace(s);}int f(int& n){R r;put(r,n);return *r;}"),
+        ("temporary argument", "CX2004", "using C=std::optional<const int&>;void put(C& d,const int& s){"
+                                        "d.emplace(s);}C f(){C r;put(r,1);return r;}"),
+        ("conditional member", "CX2011", "R f(int& n,bool b){int x=1;R r(n),s(n);(b?r:s).emplace(x);return r;}"),
+        ("conditional assignment", "CX2004", "R f(int& n,bool b){int x=1;R r(n),s(n);(b?r:s)=x;return r;}"),
+        ("conditional swap", "CX2011", "R f(int& n,bool b){int x=1;R r(n),s(n),t(x);std::swap(b?r:s,t);return r;}"),
+        ("conditional exchange", "CX2011", "R f(int& n,bool b){int x=1;R r(n),s(n);std::exchange(b?r:s,x);return r;}"),
+        ("nullopt with effect", "CX2004", "std::nullopt_t set(R& r,int& x){r.emplace(x);return std::nullopt;}"
+                                        "void put(R& dst,R& other,int& x){dst=set(other,x);}"
+                                        "R f(int& n){int x=1;R dst(n),other;put(dst,other,x);return other;}"),
+        ("sibling null", "CX2004", "R f(int& n){struct H{R a,b;};int x=1;H h{n,x};h.a=std::nullopt;return h.b;}")]:
+    optional_ref_case("call "+name,code,body)
+
 # Field updates keep the other origins of the enclosing aggregate.
 for name, code, body in [
         ("field member swap", "CX2004", "H h{n};R r(x);h.a.swap(r);return h.a;"),

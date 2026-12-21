@@ -110,6 +110,15 @@ binding, and `swap` exchanges both bindings. Neither operation extends
 the lifetime of an object. In the C++29 profile a pointer previously
 obtained with `get_ptr()` still needs its original object to remain alive.
 
+For a helper such as `void put(R& out, int& x) { out.emplace(x); }`,
+where `R` is `std::optional<int&>`, CXC can carry the new binding back
+to the caller when the direct definition has already been checked.
+Passing a local variable to `put` and then returning `out` by value can
+therefore trigger `CX2004`. When the write is conditional or the callee
+is opaque, CXC can keep both the old and the possible new sources and
+require a fresh presence check. A computed destination can trigger
+`CX2011` when CXC cannot identify the slot.
+
 ## Track a view and its iterator
 
 ```cpp

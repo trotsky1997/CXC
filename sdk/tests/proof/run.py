@@ -135,7 +135,7 @@ def main():
         parser.error("--jobs must be positive")
     rows = model()
     matrices = [(args.storage, "Storage", 33), (args.transport, "Transport", 24),
-                (args.address, "Address", 20), (args.optional_ref, "OptionalRef", 38)]
+                (args.address, "Address", 20), (args.optional_ref, "OptionalRef", 50)]
     for option, module, count in matrices:
         if not option:
             continue

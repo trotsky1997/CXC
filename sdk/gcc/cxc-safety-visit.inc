@@ -443,6 +443,12 @@ graph::visit (tree t, location_t loc)
                 return;
               }
           }
+        if (TREE_CODE (t) == MODIFY_EXPR && reference_optional (TREE_TYPE (lhs))
+            && v && TREE_CODE (v) == COND_EXPR)
+          {
+            reject (loc, 2011, "unable to resolve the optional reference slot");
+            return;
+          }
         if (TREE_CODE (t) == MODIFY_EXPR && TREE_CODE (lhs) == COMPONENT_REF
             && reference_optional (TREE_TYPE (lhs)))
           {

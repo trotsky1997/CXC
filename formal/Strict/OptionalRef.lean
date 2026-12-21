@@ -198,4 +198,55 @@ theorem forgotten_sibling :
     let fresh := [some outside.depth]
     mayStore 0 fresh = true ∧ mayStore 0 (old ++ fresh) = false := by decide
 
+/-!
+Call effects take a set of eligible inputs after argument evaluation.
+A verified setter uses the selected argument only. An opaque write can
+leave the binding unchanged, clear it, or retain one of its inputs.
+The frontend must supply every candidate, including reachable owners of
+borrowed arguments. The model rules out unrepresented external storage.
+-/
+inductive Effect where
+  | clear
+  | replace
+  | unknown
+  deriving Repr, DecidableEq
+
+inductive Call : Effect → Option Owner → List (Option Owner) → Option Owner → Prop where
+  | clear {old args} : Call .clear old args none
+  | replace {old args v} : v ∈ args → Call .replace old args v
+  | preserve {old args} : Call .unknown old args old
+  | reset {old args} : Call .unknown old args none
+  | retain {old args v} : v ∈ args → Call .unknown old args v
+
+def afterCall (effect : Effect) (old args : List (Option Nat)) : List (Option Nat) :=
+  match effect with
+  | .clear => [none]
+  | .replace => args
+  | .unknown => none :: old ++ args
+
+theorem call_covers (l : Layout) {m : State} {h : Summary} (i : Slot)
+    {kind : Effect} {arguments : List (Option Owner)} {newValue : Option Owner}
+    {roots : List (Option Nat)}
+    (exec : Call kind (m i) arguments newValue)
+    (input : Covers (expand l h) m)
+    (visible : ∀ v ∈ arguments, v.map Owner.depth ∈ roots) :
+    Covers (expand l (update l h i (afterCall kind (expand l h i) roots)))
+      (fun j => if j = i then newValue else m j) := by
+  refine update_covers l i newValue input ?_
+  cases exec with
+  | clear => simp [afterCall]
+  | replace arg => exact visible _ arg
+  | preserve => simp [afterCall, input i]
+  | reset => simp [afterCall]
+  | retain arg => simp [afterCall, visible _ arg]
+
+theorem unknown_call_needs_both :
+    let localRoot := [some inside.depth]
+    let remote := [some outside.depth]
+    mayStore 0 (afterCall .unknown localRoot remote) = false ∧
+    mayStore 0 (afterCall .unknown remote localRoot) = false ∧
+    mayStore 0 (afterCall .replace localRoot remote) = true ∧
+    mayStore 0 (afterCall .clear localRoot localRoot) = true ∧
+    mayRead (afterCall .unknown remote remote) = false := by decide
+
 end Strict.OptionalRef
