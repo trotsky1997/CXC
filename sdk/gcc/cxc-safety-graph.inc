@@ -209,8 +209,9 @@ optional_exchange (tree call)
       || !in_system_header_at (DECL_SOURCE_LOCATION (fn))
       || !reference_optional (TREE_TYPE (TREE_TYPE (fn))))
     return NULL_TREE;
-  tree dest = strip (arg (call, 0));
-  return reference_optional (value_type (dest)) ? dest : NULL_TREE;
+  // The selected exchange<T, U> fixes T. Its first argument may have
+  // been lowered to a conditional pointer instead of a named slot.
+  return strip (arg (call, 0));
 }
 
 static bool
@@ -770,6 +771,8 @@ struct graph {
   tree exchange_slot (tree x) const
   {
     tree v = wrapper_slot (x);
+    if (!reference_optional (value_type (v)))
+      return NULL_TREE;
     if (storage (v))
       return local_storage (v) && TYPE_REF_P (TREE_TYPE (v)) ? NULL_TREE : v;
     if (!v || TREE_CODE (v) != COMPONENT_REF || TREE_OPERAND (v, 2))

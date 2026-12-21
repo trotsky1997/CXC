@@ -50,6 +50,11 @@ carries_mutable_owner (tree type)
 struct checked_effect {
   set<unsigned> resets;
   int identity = -1;
+  // A verified single write. With a destination, a missing source means
+  // reset. An emplace or assignment from the referent proves engagement.
+  int optional_output = -1;
+  int optional_input = -1;
+  bool engaged = false;
 };
 static map<unsigned, checked_effect> simple_effects;
 
@@ -70,7 +75,7 @@ static bool
 observer (tree fn)
 {
   const auto *effects = effect_of (fn);
-  return effects && effects->resets.empty ();
+  return effects && effects->resets.empty () && effects->optional_output < 0;
 }
 
 // Recognize a small expression language that cannot replace the designated
@@ -178,6 +183,110 @@ struct effect_check {
   }
 };
 
+// Infer only a single unconditional write to a reference parameter.
+// Statement lists, conversions and cleanup wrappers are transparent only
+// when there is no other statement, local, destructor or conversion call.
+static bool
+optional_setter (tree fn, checked_effect &effect)
+{
+  if (!VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))) || DECL_CONSTRUCTOR_P (fn)
+      || DECL_DESTRUCTOR_P (fn))
+    return false;
+  tree expr = DECL_SAVED_TREE (fn);
+  for (unsigned depth = 0; expr && depth < 32; ++depth)
+    {
+      if (TREE_CODE (expr) == STATEMENT_LIST)
+        {
+          tree_stmt_iterator it = tsi_start (expr);
+          if (tsi_end_p (it))
+            return false;
+          expr = tsi_stmt (it);
+          tsi_next (&it);
+          if (!tsi_end_p (it))
+            return false;
+        }
+      else if (TREE_CODE (expr) == BIND_EXPR && !BIND_EXPR_VARS (expr))
+        expr = BIND_EXPR_BODY (expr);
+      else if (TREE_CODE (expr) == EXPR_STMT || TREE_CODE (expr) == CLEANUP_POINT_EXPR
+               || TREE_CODE (expr) == MUST_NOT_THROW_EXPR || TREE_CODE (expr) == CONVERT_EXPR
+               || TREE_CODE (expr) == NOP_EXPR)
+        expr = TREE_OPERAND (expr, 0);
+      else
+        break;
+    }
+  if (!expr)
+    return false;
+  tree dest = NULL_TREE, source = NULL_TREE;
+  bool present = false;
+  if (TREE_CODE (expr) == CALL_EXPR)
+    {
+      tree target = callee (expr);
+      if (!target || !std_object (target) || !reference_optional (object_type (target))
+          || !in_system_header_at (DECL_SOURCE_LOCATION (target)))
+        return false;
+      dest = strip (arg (expr, 0));
+      if (arg_count (expr) == 2 && !strcmp (name_of (target), "emplace"))
+        {
+          source = strip (arg (expr, 1));
+          present = true;
+        }
+      else if (arg_count (expr) == 2 && DECL_ASSIGNMENT_OPERATOR_P (target))
+        {
+          tree input = strip (arg (expr, 1));
+          // A by-value nullopt_t can be lowered to (nullopt, empty).
+          // A call in the left operand can write a second output.
+          if (input && TREE_CODE (input) == COMPOUND_EXPR && !TREE_SIDE_EFFECTS (input)
+              && TREE_CODE (TREE_OPERAND (input, 1)) == EMPTY_CLASS_EXPR)
+            input = strip (TREE_OPERAND (input, 0));
+          tree input_type = value_type (input);
+          if (!class_in_std (input_type) || strcmp (type_name (input_type), "nullopt_t")
+              || (TREE_CODE (input) != EMPTY_CLASS_EXPR
+                  && (!VAR_P (input) || !decl_in_std_namespace_p (input)
+                      || strcmp (name_of (input), "nullopt"))))
+            return false;
+        }
+      else if (arg_count (expr) != 1 || strcmp (name_of (target), "reset"))
+        return false;
+    }
+  else if (TREE_CODE (expr) == MODIFY_EXPR)
+    {
+      dest = strip (TREE_OPERAND (expr, 0));
+      source = strip (TREE_OPERAND (expr, 1));
+      if (source && TREE_CODE (source) == TARGET_EXPR)
+        {
+          tree init = TARGET_EXPR_INITIAL (source);
+          tree ctor = call_p (init) ? callee (init) : NULL_TREE;
+          if (!ctor || !DECL_CONSTRUCTOR_P (ctor) || arg_count (init) != 2
+              || !in_system_header_at (DECL_SOURCE_LOCATION (ctor))
+              || !reference_optional (DECL_CONTEXT (ctor)))
+            return false;
+          source = strip (arg (init, 1));
+          present = true;
+        }
+      if (!source)
+        return false;
+    }
+  else
+    return false;
+  tree item = reference_optional (value_type (dest));
+  if (!item || TREE_CODE (dest) != PARM_DECL || !mutable_owner_reference (TREE_TYPE (dest)))
+    return false;
+  if (source && (TREE_CODE (source) != PARM_DECL || !TYPE_REF_P (TREE_TYPE (source))
+                 || !same_type_ignoring_top_level_qualifiers_p (
+                      value_type (source), present ? item : value_type (dest))))
+    return false;
+  int index = 0;
+  for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p), ++index)
+    {
+      if (p == dest)
+        effect.optional_output = index;
+      if (p == source)
+        effect.optional_input = index;
+    }
+  effect.engaged = present;
+  return effect.optional_output >= 0 && (!source || effect.optional_input >= 0);
+}
+
 static void
 record_effect (tree fn)
 {
@@ -190,7 +299,12 @@ record_effect (tree fn)
       return;
   effect_check check;
   if (!check.inspect (DECL_SAVED_TREE (fn)))
-    return;
+    {
+      checked_effect setter;
+      if (optional_setter (fn, setter))
+        simple_effects.emplace (DECL_UID (fn), std::move (setter));
+      return;
+    }
   if (check.returned)
     {
       int index = 0;

@@ -106,9 +106,44 @@ private def groupedRow (next : Owner) (sibling : Bool) : IO Unit := do
     ("grants", toJson ([] : List String)), ("source", toJson source)]
   IO.println data.compress
 
+private def callRow (old next : Owner) (kind : Effect) (externalCall : Bool) : IO Unit := do
+  let roots := afterCall kind [some old.depth] [some next.depth]
+  let pass := mayStore 0 roots
+  let expected := match kind with
+    | .clear => true
+    | .replace => next.depth == 0
+    | .unknown => old.depth == 0 && next.depth == 0
+  let name := "optional-call-" ++ (if externalCall then "opaque" else reprStr kind) ++
+    "-" ++ toString old.depth ++ "-" ++ toString next.depth
+  unless pass == expected do
+    throw (IO.userError ("unexpected setter decision for " ++ name))
+  let first := if old.depth == 0 then "a" else "local"
+  let second := if next.depth == 0 then "b" else "local"
+  let (helper, site) := match kind with
+    | .clear => ("void put(R& out) { out.reset(); }", "put(r);")
+    | .replace => ("void put(int& src, R& out) { out.emplace(src); }",
+                   "put(" ++ second ++ ", r);")
+    | .unknown => if externalCall then ("void put(R&, int&);", "put(r, " ++ second ++ ");")
+      else ("void put(R& out, int& src, bool test) { if (test) out.emplace(src); }",
+            "put(r, " ++ second ++ ", branch);")
+  let source := "#include <optional>\nusing R=std::optional<int&>;\n" ++ helper ++
+    "\nR run(int& a, int& b, bool branch) {\n  int local=7; R r(" ++ first ++ "); " ++
+    site ++ " return r;\n}\n"
+  let data := Json.mkObj [
+    ("name", toJson name), ("model", toJson "Strict.OptionalRef"), ("edition", toJson 26),
+    ("term", toJson ("afterCall " ++ reprStr kind)), ("depths", toJson roots),
+    ("accept", toJson pass), ("mode", toJson "strict"), ("portable", toJson false),
+    ("code", toJson (if pass then "" else "CX2004")), ("grants", toJson ([] : List String)),
+    ("source", toJson source)]
+  IO.println data.compress
+
 def main : IO Unit := do
   for (a, b) in [(inside, outside), (outside, inside)] do
     for p in probes b (b.depth == 0) do
       row a b p
     groupedRow b true
     groupedRow b false
+  for (old, next) in [(inside, outside), (outside, inside), (outside, outside)] do
+    for kind in [Effect.clear, .replace, .unknown] do
+      callRow old next kind false
+    callRow old next .unknown true

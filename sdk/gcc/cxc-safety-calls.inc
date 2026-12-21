@@ -473,8 +473,13 @@ graph::visit_call (tree x, location_t loc)
                       && !decl_in_std_namespace_p (target) && !in_ranges (target)
                       && wrapper_kind == wrapper::ordinary;
   bool observes = project_call && observer (target);
+  auto setter = project_call ? effect_of (target) : nullptr;
+  if (setter && (setter->optional_output < 0 || setter->optional_output >= n
+                 || setter->optional_input >= n))
+    setter = nullptr;
+  vector<int> possible_writes;
   live_set writes;
-  if (project_call && !observes && member && !ctor && carries_mutable_owner (type))
+  if (project_call && !observes && !setter && member && !ctor && carries_mutable_owner (type))
     receiver_effect (target, arg (x, 0), loc, writes);
   for (int i = member ? 1 : 0; i < n; ++i)
     {
@@ -506,10 +511,14 @@ graph::visit_call (tree x, location_t loc)
       if (formal && (mutable_owner_reference (formal)
                      || carries_mutable_owner (non_reference (formal))))
         {
-          if (!observes)
-            collect_effect (a, loc, writes);
+          if (!observes && !setter)
+            {
+              if (mutable_owner_reference (formal) && reference_optional (TREE_TYPE (formal)))
+                possible_writes.push_back (i);
+              collect_effect (a, loc, writes);
+            }
         }
-      else if (src && !member && !cast_only && !decl_in_std_namespace_p (target)
+      else if (src && !member && !cast_only && !setter && !decl_in_std_namespace_p (target)
                && !in_ranges (target) && mutable_argument (target, i))
         {
           tree actual = value_type (src);
@@ -535,7 +544,7 @@ graph::visit_call (tree x, location_t loc)
       tree supplied = strip (a);
       bool temporary = supplied && (TREE_CODE (supplied) == TARGET_EXPR
                                     || TREE_CODE (supplied) == AGGR_INIT_EXPR);
-      if (src && !cast_only && !temporary)
+      if (src && !cast_only && !temporary && (!setter || setter->optional_output != i))
         emit (action::read, src, loc);
       if (sink && assignment && i == 1 && src && receiver == src && !temporary)
         reject (loc, 2002, "a move assignment must not consume its own destination",
@@ -558,7 +567,58 @@ graph::visit_call (tree x, location_t loc)
     push (action::forget_indices, NULL_TREE, loc);
   // The callee can write only after its arguments have been evaluated.
   for (tree v : writes)
-    emit (action::revoke, v, loc);
+    emit (action::revoke, wrapper_slot (v), loc);
+  if (setter)
+    {
+      tree object = strip (arg (x, setter->optional_output));
+      tree dest = exchange_slot (object);
+      if (!dest)
+        {
+          reject (loc, 2011, "unable to resolve the optional output of a call");
+          return;
+        }
+      tree input = setter->optional_input < 0 ? NULL_TREE : arg (x, setter->optional_input);
+      bool field = !storage (object);
+      if (!input && !field)
+        clear_reference (dest, loc);
+      else
+        {
+          if (input)
+            {
+              tree source = strip (input);
+              if (setter->engaged && source && TREE_CODE (source) == TARGET_EXPR)
+                reject (loc, 2004, "an optional binding would outlive a temporary argument");
+              bind (dest, input, loc, field);
+            }
+          if (field || !input || setter->engaged)
+            {
+              HOST_WIDE_INT part = field ? tested_slot (object, dest) : direct_slot;
+              tag (!input ? action::prove_empty
+                   : setter->engaged ? action::prove_value : action::forget_value,
+                   dest, loc, part);
+            }
+        }
+      return;
+    }
+  // No checked write summary. The old binding can survive, and any
+  // borrowed input can be retained. By-value scalars cannot supply
+  // persistent storage. Keep every candidate until a definite overwrite.
+  for (int output : possible_writes)
+    {
+      tree dest = exchange_slot (strip (arg (x, output)));
+      if (!dest)
+        {
+          reject (loc, 2011, "unable to resolve the optional output of a call");
+          continue;
+        }
+      for (int i = 0; i < n; ++i)
+        if (i != output)
+          {
+            tree input = parameter_type (target, i);
+            if (!input || TYPE_REF_P (input) || borrow_parameter (input))
+              bind (dest, arg (x, i), loc, true);
+          }
+    }
   if (!ctor && !assignment && wrapper_kind != wrapper::ordinary
       && !strcmp (name, "construct"))
     {
@@ -622,18 +682,23 @@ graph::visit_call (tree x, location_t loc)
   // A partial update of an aggregate cannot replace the bindings of
   // sibling fields. Keep all possible origins for the enclosing object.
   if (standard && !ctor && !optional_slot && reference_optional (type)
-      && source_alias (receiver) && !strcmp (name, "emplace") && n == 2
+      && (assignment || !strcmp (name, "emplace")) && n == 2
       && in_system_header_at (DECL_SOURCE_LOCATION (target)))
     {
-      if (slot >= 0 && !TYPE_REF_P (TREE_TYPE (receiver)))
+      tree object = strip (arg (x, 0));
+      if (slot >= 0 && source_alias (receiver) && !TYPE_REF_P (TREE_TYPE (receiver)))
         {
-          bind (receiver, arg (x, 1), loc, true);
-          tag (action::prove_value, receiver, loc, slot);
+          tree input = value_type (arg (x, 1));
+          bool empty = assignment && class_in_std (input)
+                       && !strcmp (type_name (input), "nullopt_t");
+          if (!empty)
+            bind (receiver, arg (x, 1), loc, true);
+          tag (empty ? action::prove_empty : assignment ? action::forget_value
+                                                       : action::prove_value,
+               receiver, loc, slot);
         }
-      else if (storage (strip (arg (x, 0))))
+      else if (!object || TREE_CODE (object) != TARGET_EXPR)
         reject (loc, 2011, "unable to resolve the optional reference slot");
-      else
-        tag (action::revoke, receiver, loc, slot);
       return;
     }
   // [optional.ref.assign] updates only the pointer in the destination.
@@ -708,9 +773,13 @@ graph::visit_call (tree x, location_t loc)
     {
       tree left = strip (arg (x, n - 2));
       tree right = strip (arg (x, n - 1));
-      tree item = reference_optional (value_type (left));
-      if (item && reference_optional (value_type (right))
-          && same_type_ignoring_top_level_qualifiers_p (value_type (left), value_type (right)))
+      tree first = parameter_type (target, n - 2);
+      tree left_type = member && !ranges_swap ? type
+                       : first && TYPE_REF_P (first) ? TREE_TYPE (first) : NULL_TREE;
+      tree second = parameter_type (target, n - 1);
+      tree item = reference_optional (left_type);
+      if (item && second && TYPE_REF_P (second)
+          && same_type_ignoring_top_level_qualifiers_p (left_type, TREE_TYPE (second)))
         {
           tree a = exchange_slot (left);
           tree b = exchange_slot (right);

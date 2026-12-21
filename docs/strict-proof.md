@@ -562,7 +562,51 @@ unchanged path. The proof assumes those lowering obligations and does
 not establish arbitrary alias resolution, exception effects or the
 correctness of GCC's trees.
 
-The optional proof switch adds 38 generated C++26 translation units. Use
+An update can occur inside an ordinary function.
+
+```cpp
+#include <optional>
+using R = std::optional<int&>;
+void put(R& out, int& source) { out.emplace(source); }
+
+R select(int& input) {
+    int temporary = 1;
+    R result(input);
+    put(result, temporary);
+    return result;
+}
+```
+
+The caller sees a completed write after the arguments have been
+evaluated. The old source alone would wrongly validate this return.
+CXC stores a parameter-to-parameter summary for an already checked,
+nonvirtual definition consisting of one direct write to a mutable
+reference parameter. The supported bodies rebind through `emplace` or
+an assignment from a reference parameter, copy a reference optional,
+or clear it through `reset` or `std::nullopt`. Reversing the parameter
+order preserves their distinct roles. A temporary passed through a
+reference parameter cannot back the resulting binding.
+
+For a conditional or opaque write, the summary conservatively includes
+the old binding and eligible borrowed inputs. A scalar parameter passed
+by value cannot supply a long-lived referent. The verifier separately
+checks conflicting mutable access and drops the prior presence proof.
+A computed output without an identifiable slot can trigger `CX2011`.
+These checks assume callers supply live inputs and callees respect
+their borrow contracts. Storage reachable only through unmodeled globals,
+opaque pointers or arbitrary external code is outside the proof.
+An unknown call can be rejected even when one particular implementation
+would safely clear the binding.
+
+`Call` describes possible results of a completed write. `call_covers`
+proves coverage for the selected input, clearing, and conditional
+writes to either a whole slot or a field. The input summary must cover
+every actual source that can be retained. `unknown_call_needs_both`
+checks the two counterexamples to keeping only the old or only the
+incoming input. Establishing that an analyzed body has the claimed
+effect is a frontend obligation.
+
+The optional proof switch adds 50 generated C++26 translation units. Use
 an independent compiler and standard library that implement `optional<T&>`.
 The C++29 safety group additionally tests `map::lookup` and `get_ptr`.
 The versioned [SDK probes](../sdk/PROFILE.md) test the standard library
