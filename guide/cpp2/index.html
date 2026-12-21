@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en" data-brand="CXC" data-base="../../"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXC's built-in Cpp2 frontend · CXC</title><meta name="description" content="Use the CX-owned Cpp2 dialect through the frontend and support files included in the CXC SDK.">
+<meta property="og:title" content="CXC's built-in Cpp2 frontend · CXC"><meta property="og:type" content="website">
+<meta property="og:description" content="Use the CX-owned Cpp2 dialect through the frontend and support files included in the CXC SDK."><meta property="og:url" content="https://trotsky1997.github.io/CXC/guide/cpp2/">
+<link rel="canonical" href="https://trotsky1997.github.io/CXC/guide/cpp2/"><link rel="alternate" hreflang="zh-CN" href="https://trotsky1997.github.io/CXC/zh/guide/cpp2/">
+<link rel="alternate" hreflang="en" href="https://trotsky1997.github.io/CXC/guide/cpp2/">
+<link rel="icon" href="../../brand.svg" type="image/svg+xml">
+<link rel="preload" href="../../assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../style.css"><script defer src="../../app.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="wrap bar">
+    <a class="logo" aria-label="CXC home" href="../../"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a>
+    <nav id="navigation">
+      <a href="../../" >Overview</a>
+      <a href="../../guide/" aria-current="page">Documentation</a>
+      <a href="../../guide/bootstrap/">Self-hosting</a>
+      <a href="https://trotsky1997.github.io/CX/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    </nav>
+    <div class="tools"><button class="searchBtn" data-open-search aria-label="Search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><span>Search docs</span><kbd>/</kbd></button>
+    <a class="language" href="../../zh/guide/cpp2/" lang="zh-CN" hreflang="zh-CN"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M2 12h20M12 2c-5 5-5 15 0 20 5-5 5-15 0-20Z"/></svg>中文</a>
+    <a class="git" href="https://github.com/trotsky1997/CXC" aria-label="CXC on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1a11 11 0 0 0-3.48 21.43c.55.1.75-.24.75-.53v-2.09c-3.07.67-3.71-1.29-3.71-1.29-.5-1.28-1.22-1.61-1.22-1.61-1-.69.07-.67.07-.67 1.1.08 1.68 1.14 1.68 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.47-2.45-.28-5.03-1.23-5.03-5.45 0-1.2.43-2.18 1.14-2.96-.11-.28-.49-1.4.11-2.92 0 0 .92-.3 3.02 1.13a10.37 10.37 0 0 1 5.51 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.52.23 2.64.11 2.92.71.78 1.14 1.76 1.14 2.96 0 4.23-2.58 5.16-5.04 5.44.4.34.75 1.01.75 2.04v3.04c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg></a>
+    <button class="menu" aria-label="Menu" aria-controls="navigation" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></div>
+  </div></header><main id="main"><div class="manual wrap">
+      <aside class="chapters" aria-label="Manual"><details><summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 3 6 3 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 2v14"/></svg>All chapters</summary><section><strong>Start here</strong><a  href="../../guide/">Compile your first file</a><a  href="../../guide/setup/">Build the SDK</a><a  href="../../guide/driver/">Choose the compilation path</a></section><section><strong>Language</strong><a  href="../../guide/experiments/">C++29 working profile</a><a aria-current="page" href="../../guide/cpp2/">CXC's built-in Cpp2 frontend</a><a  href="../../guide/modules/">Build a named module</a><a  href="../../guide/safety/">The strict C++ subset</a><a  href="../../guide/runtime/">Select a runtime</a></section><section><strong>Toolchain</strong><a  href="../../guide/bootstrap/">Reproduce the compiler</a><a  href="../../guide/contribute/">Navigate the source</a></section></details><div class="desktopchapters"><section><strong>Start here</strong><a  href="../../guide/">Compile your first file</a><a  href="../../guide/setup/">Build the SDK</a><a  href="../../guide/driver/">Choose the compilation path</a></section><section><strong>Language</strong><a  href="../../guide/experiments/">C++29 working profile</a><a aria-current="page" href="../../guide/cpp2/">CXC's built-in Cpp2 frontend</a><a  href="../../guide/modules/">Build a named module</a><a  href="../../guide/safety/">The strict C++ subset</a><a  href="../../guide/runtime/">Select a runtime</a></section><section><strong>Toolchain</strong><a  href="../../guide/bootstrap/">Reproduce the compiler</a><a  href="../../guide/contribute/">Navigate the source</a></section></div></aside>
+      <article><div class="crumb"><a href="../../">CXC</a> / Language</div>
+        <h1>CXC's built-in Cpp2 frontend</h1><p class="intro">Use the CX-owned Cpp2 dialect through the frontend and support files included in the CXC SDK.</p><h2 id="one-cxc-toolchain">One CXC toolchain<a href="#one-cxc-toolchain" class="anchor" aria-label="Link to this heading">#</a></h2><p>Cpp2 is part of the CXC project and its complete host SDK. The implementation,
+support headers, license and pinned source live in <code>sdk/frontends/cpp2</code> in the
+CXC source tree. CX owns the <code>cx.cpp2/1</code> language rules and locates this frontend
+in the selected CXC toolchain. Users obtain and upgrade the complete toolchain;
+there is no separate frontend installation or optional Cpp2 package.</p>
+<p>CX translates <code>.cpp2</code> and <code>.h2</code> into standard C++, then sends the generated C++
+to CXC Strict. The target&#39;s ordinary C++ ABI, linker and runtime remain in use.
+Cpp2 and standard C++ can therefore share declarations, modules and linked
+objects when their types and target agree. This is a translation workflow;
+<code>cxc</code> does not directly generate machine code from Cpp2 syntax.</p>
+<p>Strict checking applies to the generated program. It can reject uncertain
+receivers or effects; a successful compilation does not establish a complete
+lifetime or undefined-behavior proof for arbitrary C++ code. See
+<a href="../../guide/safety/">CXC safety modes</a> for the compiler&#39;s current scope.</p>
+<h2 id="use-it-through-cx">Use it through CX<a href="#use-it-through-cx" class="anchor" aria-label="Link to this heading">#</a></h2><p>These commands assume a complete, matching CX/CXC installation:</p>
+<div class="code"><div class="file"><span>sh</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cx cppfront info <span class="hljs-attr">--json</span>
+cx new greeting <span class="hljs-attr">--cpp2</span> <span class="hljs-attr">--cpp</span> 29
+<span class="hljs-built_in">cd</span> greeting
+cx build <span class="hljs-attr">--offline</span> <span class="hljs-attr">--json</span>
+cx run <span class="hljs-attr">--offline</span></code></pre></div><p>The inspection result identifies <code>provider: &quot;cxc&quot;</code>, <code>builtin: true</code>, the
+<code>cx.cpp2/1</code> language, <code>minimumSafety: &quot;strict&quot;</code> and the selected <code>cxcVersion</code>.
+It also reports <code>cxcSdkManifest</code>, <code>componentManifest</code> and <code>componentFiles</code>.
+CX validates those bindings before invoking the private frontend. A program
+found through PATH or an old <code>CX_CPPFRONT*</code> variable does not select another
+frontend.</p>
+<p>A standalone <code>hello.cpp2</code> also works with <code>cx check hello.cpp2</code> or
+<code>cx run hello.cpp2</code>. For example:</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+
+main: () = {
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Hello from Cpp2!\n&quot;</span>;
+}</code></pre></div><p>CX retains original and generated source identities, translates included <code>.h2</code>
+files, and maps generated lines back to source where a checked mapping exists.
+The <a href="https://trotsky1997.github.io/CX/guide/cppfront/">CX Cpp2 guide</a> covers mixed
+C++ declarations, modules, project configuration, diagnostics and identity pins.</p>
+<h2 id="installed-layout-and-inventories">Installed layout and inventories<a href="#installed-layout-and-inventories" class="anchor" aria-label="Link to this heading">#</a></h2><p>These paths are internal to the host CXC SDK:</p>
+<div class="code"><div class="file"><span>text</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc-sdk/
+  bin/cxc                     # cxc.exe on Windows
+  libexec/cxc/cppfront         # cppfront.exe on Windows
+  include/cxc/cpp2/
+    cpp2ad_stack.h
+    cpp2regex.h
+    cpp2regex.h2
+    cpp2taylor.h
+    cpp2taylor.h2
+    cpp2util.h
+  share/cxc/
+    sdk.json
+    cpp2.json
+    licenses/cppfront-LICENSE</code></pre></div><p><code>share/cxc/cpp2.json</code> uses <code>cxc.cpp2.v1</code>. It records the language, imported
+revision, main CXC version, relative program/include paths, source hashes and
+canonical source/target recipe. Its file digests cover the program, six support
+files and license. <code>share/cxc/sdk.json</code> seals that component manifest and all
+of its files together with the compiler SDK. CX checks both inventories; moving
+a program from another version into the directory does not satisfy the contract.
+A compiler prefix missing this component is an intermediate seed, not a complete
+current SDK.</p>
+<p>The frontend runs on the host. A cross build translates first and then invokes
+the selected target backend. In particular, a Windows PE frontend cannot serve
+as the Linux host translator. Target/backend support is checked independently.</p>
+<h2 id="rebuild-the-internal-target">Rebuild the internal target<a href="#rebuild-the-internal-target" class="anchor" aria-label="Link to this heading">#</a></h2><p>Maintainers use the root CXC CX workspace target <code>cxc-cpp2</code>:</p>
+<div class="code"><div class="file"><span>sh</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>CX_CXC=/absolute/path/to/private-sdk/bin/cxc cx build \
+  <span class="hljs-attr">--package</span> cxc-cpp2 <span class="hljs-attr">--compiler</span> cxc <span class="hljs-attr">--release</span> <span class="hljs-attr">--offline</span> <span class="hljs-attr">--rebuild</span> <span class="hljs-attr">--json</span> <span class="hljs-attr">-j1</span></code></pre></div><p>Normal <code>sdk/bootstrap.py</code> generations build this target alongside the drivers,
+native engine and runtime with the workspace&#39;s C++29 experimental profile,
+install it before writing the final inventory, and preserve the build receipt.
+The C++-only seed does not require an older Cpp2 translator. Stage-zero Linux
+and Windows SDK builds also produce the component from the pinned local source.</p>
+<p>Producer identities, effective commands and source/object/product hashes belong
+in an external <code>cxc.cpp2.build-receipt.v1</code> receipt. They are checked before sealing
+and kept outside the SDK payload. The installed manifest retains a canonical
+recipe so complete SDK trees can compare byte for byte across genuine producers.
+See <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/CPP2.md">the source workflow</a>
+for rebuilding, inventory verification and the forwarding regressions.</p>
+<h2 id="what-has-been-checked">What has been checked<a href="#what-has-been-checked" class="anchor" aria-label="Link to this heading">#</a></h2><p>The local canonical Linux SDK check recorded on 22 December 2026 passed
+22 of 22 checks. Two different frozen CX producers yielded identical program,
+component-manifest and main-manifest bytes; all 2,299 tree entries matched
+without excluded metadata paths. Both real build receipts stayed outside the
+payload, and deliberately changed producer/object/product evidence was rejected.
+The checked SDK manifest begins <code>802bfd0b8c93</code>; its Cpp2 manifest begins
+<code>dccdd3a15049</code>.</p>
+<p>Those observations cover the recorded compiler SDK snapshots. Final acceptance
+of the latest joint CX/CXC generations, complete Linux and Windows host core
+packages, and their ordinary/C++29-Cpp2 offline first-project installation is
+still pending. No public download or finished installer release is implied by
+this component verification. The C++29 working profile also does not imply
+complete draft-standard conformance.</p>
+
+        <div class="doclinks"><a rel="prev" href="../../guide/experiments/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>C++29 working profile</a><a rel="next" href="../../guide/modules/">Build a named module<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+        <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/cpp2.mdx">View this page on GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+      </article>
+      <aside class="contents"><strong>On this page</strong><a href="#one-cxc-toolchain">One CXC toolchain</a><a href="#use-it-through-cx">Use it through CX</a><a href="#installed-layout-and-inventories">Installed layout and inventories</a><a href="#rebuild-the-internal-target">Rebuild the internal target</a><a href="#what-has-been-checked">What has been checked</a></aside>
+    </div></main><footer><div class="wrap">
+    <a class="logo" href="../../"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>The compiler for CX</span>
+    <a href="../../guide/">Documentation</a>
+    <a href="https://github.com/trotsky1997/CXC">GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    <a href="https://trotsky1997.github.io/CX/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </div></footer><dialog aria-label="Search the manual">
+    <div class="searchField"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><input type="search" autocomplete="off" placeholder="Search the manual" aria-label="Search"><form method="dialog"><button type="submit" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></form></div>
+    <div class="matches" aria-live="polite"></div></dialog><div id="toast" role="status"></div></body></html>

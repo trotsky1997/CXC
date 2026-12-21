@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN" data-brand="CXC" data-base="../../../"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXC 内建的 Cpp2 前端 · CXC</title><meta name="description" content="通过 CXC SDK 内建的前端与支持文件，使用 CX 自主定义的 Cpp2 语言。">
+<meta property="og:title" content="CXC 内建的 Cpp2 前端 · CXC"><meta property="og:type" content="website">
+<meta property="og:description" content="通过 CXC SDK 内建的前端与支持文件，使用 CX 自主定义的 Cpp2 语言。"><meta property="og:url" content="https://trotsky1997.github.io/CXC/zh/guide/cpp2/">
+<link rel="canonical" href="https://trotsky1997.github.io/CXC/zh/guide/cpp2/"><link rel="alternate" hreflang="zh-CN" href="https://trotsky1997.github.io/CXC/zh/guide/cpp2/">
+<link rel="alternate" hreflang="en" href="https://trotsky1997.github.io/CXC/guide/cpp2/">
+<link rel="icon" href="../../../brand.svg" type="image/svg+xml">
+<link rel="preload" href="../../../assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../../style.css"><script defer src="../../../app.js"></script></head>
+<body><a class="skip" href="#main">跳至正文</a><header><div class="wrap bar">
+    <a class="logo" aria-label="CXC 主页" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a>
+    <nav id="navigation">
+      <a href="../../../zh/" >概览</a>
+      <a href="../../../zh/guide/" aria-current="page">文档</a>
+      <a href="../../../zh/guide/bootstrap/">自举</a>
+      <a href="https://trotsky1997.github.io/CX/zh/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    </nav>
+    <div class="tools"><button class="searchBtn" data-open-search aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><span>搜索文档</span><kbd>/</kbd></button>
+    <a class="language" href="../../../guide/cpp2/" lang="en" hreflang="en"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M2 12h20M12 2c-5 5-5 15 0 20 5-5 5-15 0-20Z"/></svg>EN</a>
+    <a class="git" href="https://github.com/trotsky1997/CXC" aria-label="CXC on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1a11 11 0 0 0-3.48 21.43c.55.1.75-.24.75-.53v-2.09c-3.07.67-3.71-1.29-3.71-1.29-.5-1.28-1.22-1.61-1.22-1.61-1-.69.07-.67.07-.67 1.1.08 1.68 1.14 1.68 1.14.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.47-2.45-.28-5.03-1.23-5.03-5.45 0-1.2.43-2.18 1.14-2.96-.11-.28-.49-1.4.11-2.92 0 0 .92-.3 3.02 1.13a10.37 10.37 0 0 1 5.51 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.52.23 2.64.11 2.92.71.78 1.14 1.76 1.14 2.96 0 4.23-2.58 5.16-5.04 5.44.4.34.75 1.01.75 2.04v3.04c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg></a>
+    <button class="menu" aria-label="菜单" aria-controls="navigation" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></div>
+  </div></header><main id="main"><div class="manual wrap">
+      <aside class="chapters" aria-label="文档"><details><summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 3 6 3 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 2v14"/></svg>所有章节</summary><section><strong>入门</strong><a  href="../../../zh/guide/">编译第一个文件</a><a  href="../../../zh/guide/setup/">构建 SDK</a><a  href="../../../zh/guide/driver/">选择编译路径</a></section><section><strong>语言</strong><a  href="../../../zh/guide/experiments/">C++29 工作配置</a><a aria-current="page" href="../../../zh/guide/cpp2/">CXC 内建的 Cpp2 前端</a><a  href="../../../zh/guide/modules/">编译命名模块</a><a  href="../../../zh/guide/safety/">严格 C++ 子集</a><a  href="../../../zh/guide/runtime/">选择运行时</a></section><section><strong>编译器工程</strong><a  href="../../../zh/guide/bootstrap/">复现编译器</a><a  href="../../../zh/guide/contribute/">阅读与修改源码</a></section></details><div class="desktopchapters"><section><strong>入门</strong><a  href="../../../zh/guide/">编译第一个文件</a><a  href="../../../zh/guide/setup/">构建 SDK</a><a  href="../../../zh/guide/driver/">选择编译路径</a></section><section><strong>语言</strong><a  href="../../../zh/guide/experiments/">C++29 工作配置</a><a aria-current="page" href="../../../zh/guide/cpp2/">CXC 内建的 Cpp2 前端</a><a  href="../../../zh/guide/modules/">编译命名模块</a><a  href="../../../zh/guide/safety/">严格 C++ 子集</a><a  href="../../../zh/guide/runtime/">选择运行时</a></section><section><strong>编译器工程</strong><a  href="../../../zh/guide/bootstrap/">复现编译器</a><a  href="../../../zh/guide/contribute/">阅读与修改源码</a></section></div></aside>
+      <article><div class="crumb"><a href="../../../zh/">CXC</a> / 语言</div>
+        <h1>CXC 内建的 Cpp2 前端</h1><p class="intro">通过 CXC SDK 内建的前端与支持文件，使用 CX 自主定义的 Cpp2 语言。</p><h2 id="随-cxc-一起提供">随 CXC 一起提供<a href="#随-cxc-一起提供" class="anchor" aria-label="链接到该标题">#</a></h2><p>Cpp2 属于 CXC 工程和完整宿主 SDK。实现源码、支持头文件、许可证及固定输入
+清单位于 CXC 源码树的 <code>sdk/frontends/cpp2</code>。<code>cx.cpp2/1</code> 的语言规则由 CX
+自主定义，CX 从选定的 CXC 工具链定位前端。用户安装、升级的是完整工具链，
+无需单独安装前端，也没有可选的 Cpp2 扩展包。</p>
+<p>CX 把 <code>.cpp2</code> 和 <code>.h2</code> 翻译为标准 C++，再由 CXC Strict 检查并编译。链接与
+运行继续使用目标的普通 C++ ABI、链接器和运行库；声明、类型与目标一致时，
+Cpp2 和普通 C++ 可以共享声明、模块及链接产物。这是一条翻译流程，<code>cxc</code>
+不会直接从 Cpp2 语法生成机器码。</p>
+<p>Strict 检查覆盖生成的程序。对于接收者或效果不明确的调用，它可以保守拒绝；
+一次编译成功不能证明任意 C++ 程序的全部生命周期或未定义行为问题都已排除。
+具体边界见 <a href="../../../zh/guide/safety/">CXC 安全模式</a>。</p>
+<h2 id="用-cx-开发">用 CX 开发<a href="#用-cx-开发" class="anchor" aria-label="链接到该标题">#</a></h2><p>以下命令以完整且匹配的 CX/CXC 安装为前提：</p>
+<div class="code"><div class="file"><span>sh</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cx cppfront info <span class="hljs-attr">--json</span>
+cx new greeting <span class="hljs-attr">--cpp2</span> <span class="hljs-attr">--cpp</span> 29
+<span class="hljs-built_in">cd</span> greeting
+cx build <span class="hljs-attr">--offline</span> <span class="hljs-attr">--json</span>
+cx run <span class="hljs-attr">--offline</span></code></pre></div><p>查询结果包含 <code>provider: &quot;cxc&quot;</code>、<code>builtin: true</code>、<code>cx.cpp2/1</code>、
+<code>minimumSafety: &quot;strict&quot;</code> 和选定的 <code>cxcVersion</code>，同时报告
+<code>cxcSdkManifest</code>、<code>componentManifest</code> 与 <code>componentFiles</code>。CX 在调用私有
+前端之前核对这些绑定；PATH 中的另一个程序和旧 <code>CX_CPPFRONT*</code> 环境变量
+不能改选前端。</p>
+<p>独立文件也可用 <code>cx check hello.cpp2</code> 或 <code>cx run hello.cpp2</code> 检查和运行：</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+
+main: () = {
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Hello from Cpp2!\n&quot;</span>;
+}</code></pre></div><p>CX 保留原始与生成源码的身份，翻译包含的 <code>.h2</code> 文件，并在存在已核对映射时
+把生成行关联回源文件。<a href="https://trotsky1997.github.io/CX/zh/guide/cppfront/">CX Cpp2 手册</a>
+说明混合 C++ 声明、模块、项目配置、诊断及身份固定方法。</p>
+<h2 id="sdk-内部布局与两层清单">SDK 内部布局与两层清单<a href="#sdk-内部布局与两层清单" class="anchor" aria-label="链接到该标题">#</a></h2><p>以下路径属于宿主 CXC SDK 的内部布局：</p>
+<div class="code"><div class="file"><span>text</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc-sdk/
+  bin/cxc                     # Windows 下为 cxc.exe
+  libexec/cxc/cppfront         # Windows 下为 cppfront.exe
+  include/cxc/cpp2/
+    cpp2ad_stack.h
+    cpp2regex.h
+    cpp2regex.h2
+    cpp2taylor.h
+    cpp2taylor.h2
+    cpp2util.h
+  share/cxc/
+    sdk.json
+    cpp2.json
+    licenses/cppfront-LICENSE</code></pre></div><p><code>share/cxc/cpp2.json</code> 使用 <code>cxc.cpp2.v1</code>，记录语言、导入修订、主 CXC 版本、
+程序和 include 的相对路径、源码摘要及规范化的源码/目标构建配方。文件摘要
+覆盖程序、六个支持文件和许可证。<code>share/cxc/sdk.json</code> 再把组件清单及全部
+组件文件与编译器 SDK 一起固定。CX 同时检查两层清单，把另一版本的程序
+复制进目录不能满足这个约定。缺少组件的编译器前缀属于中间种子状态，
+不构成当前完整 SDK。</p>
+<p>前端在宿主上执行；跨编译先翻译，再交给选定的目标后端。Windows PE 前端
+不能作为 Linux 宿主翻译器。目标与后端的能力仍需分别检查。</p>
+<h2 id="构建工程内部目标">构建工程内部目标<a href="#构建工程内部目标" class="anchor" aria-label="链接到该标题">#</a></h2><p>维护者通过 CXC 根目录的 CX 工作区构建 <code>cxc-cpp2</code>：</p>
+<div class="code"><div class="file"><span>sh</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>CX_CXC=/absolute/path/to/private-sdk/bin/cxc cx build \
+  <span class="hljs-attr">--package</span> cxc-cpp2 <span class="hljs-attr">--compiler</span> cxc <span class="hljs-attr">--release</span> <span class="hljs-attr">--offline</span> <span class="hljs-attr">--rebuild</span> <span class="hljs-attr">--json</span> <span class="hljs-attr">-j1</span></code></pre></div><p>正常 <code>sdk/bootstrap.py</code> 代际构建会与驱动、原生引擎及运行库一起，用工作区
+声明的 C++29 实验配置构建此目标，在最终清单写入前安装，并保留构建收据。
+C++ 种子不依赖旧 Cpp2 翻译器；Linux 和 Windows 的零阶段 SDK 构建也从
+固定的本地源码生成该组件。</p>
+<p>实际生产者身份、完整命令以及源码/目标文件/产物摘要保存在 SDK 之外的
+<code>cxc.cpp2.build-receipt.v1</code> 收据中，在封存前核对。安装清单保留规范化配方，
+让不同真实生产者得到的完整 SDK 目录可以逐字节比较。
+<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/CPP2.md">源码工作流</a>
+列出构建、清单核对及转发规则回归的具体命令。</p>
+<h2 id="已有验收及范围">已有验收及范围<a href="#已有验收及范围" class="anchor" aria-label="链接到该标题">#</a></h2><p>2026 年 12 月 22 日记录的本地 Linux 规范 SDK 检查通过 22/22 项：两个不同的
+冻结 CX 生产者得到相同的程序、组件清单和主清单字节；整个目录的 2,299 项
+没有排除任何元数据路径，比较结果全部一致。两份真实构建收据保存在载荷
+之外；修改生产者、目标文件或产物的证据会被拒绝。该 SDK 清单摘要前缀为
+<code>802bfd0b8c93</code>，Cpp2 清单摘要前缀为 <code>dccdd3a15049</code>。</p>
+<p>这些结论覆盖记录中的编译器 SDK 快照。最新的 CX/CXC 联合代际、Linux 和
+Windows 完整宿主 core 包，以及安装后普通 C++ 和 C++29 Cpp2 离线首建，
+仍待最终验收。组件验收不表示已经发布了可下载的完整包或完成安装器发行；
+C++29 工作配置也不等于完整实现了尚在演进的标准草案。</p>
+
+        <div class="doclinks"><a rel="prev" href="../../../zh/guide/experiments/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>C++29 工作配置</a><a rel="next" href="../../../zh/guide/modules/">编译命名模块<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+        <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/cpp2.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+      </article>
+      <aside class="contents"><strong>本页内容</strong><a href="#随-cxc-一起提供">随 CXC 一起提供</a><a href="#用-cx-开发">用 CX 开发</a><a href="#sdk-内部布局与两层清单">SDK 内部布局与两层清单</a><a href="#构建工程内部目标">构建工程内部目标</a><a href="#已有验收及范围">已有验收及范围</a></aside>
+    </div></main><footer><div class="wrap">
+    <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
+    <a href="../../../zh/guide/">文档</a>
+    <a href="https://github.com/trotsky1997/CXC">GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    <a href="https://trotsky1997.github.io/CX/zh/">CX<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </div></footer><dialog aria-label="搜索文档">
+    <div class="searchField"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0"/></svg><input type="search" autocomplete="off" placeholder="搜索文档" aria-label="搜索"><form method="dialog"><button type="submit" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></svg></button></form></div>
+    <div class="matches" aria-live="polite"></div></dialog><div id="toast" role="status"></div></body></html>
