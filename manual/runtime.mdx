@@ -20,6 +20,8 @@ cxc -std=c++23 --runtime=static answer.cpp -o answer
 | `static` | Link static C++ runtime libraries. The platform C library or other shared dependencies can remain. |
 | `freestanding` | Link the bundled minimal runtime. Use `main` on x86-64 or specify your own entry point. |
 
+On Windows x64, to create a file exclusively pass a `std::filesystem::path` to `std::ofstream` with `std::ios::noreplace` (C++23). CXC carries the exclusive-create flag through the wide-character UCRT path. Check the stream state before writing. Another writer may already have created the file.
+
 ## Check the final executable
 
 On Linux inspect `readelf -d answer` for required shared objects. On Windows inspect `objdump -p answer.exe` for DLL imports. Compiler host dependencies and application dependencies are separate.

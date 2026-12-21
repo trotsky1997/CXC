@@ -1,0 +1,16 @@
+--- a/libstdc++-v3/config/io/basic_file_stdio.cc
++++ b/libstdc++-v3/config/io/basic_file_stdio.cc
+@@ -275,5 +275,6 @@
+     if (__c_mode && !this->is_open())
+       {
+-	wchar_t __wc_mode[4] = { };
++	// C++23 noreplace adds x, as in w+bx followed by a null.
++	wchar_t __wc_mode[5] = { };
+ 	int __i = 0;
+ 	do
+@@ -284,4 +285,5 @@
+ 	    case 'r': __wc_mode[__i] = L'r'; break;
+ 	    case 'w': __wc_mode[__i] = L'w'; break;
++	    case 'x': __wc_mode[__i] = L'x'; break;
+ 	    case '+': __wc_mode[__i] = L'+'; break;
+ 	    default: return __ret;

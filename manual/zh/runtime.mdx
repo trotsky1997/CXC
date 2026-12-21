@@ -20,6 +20,8 @@ cxc -std=c++23 --runtime=static answer.cpp -o answer
 | `static` | 静态链接 C++ 运行库，操作系统的 C 库或其他动态库仍可能存在。 |
 | `freestanding` | 链接 CXC 随附的最小运行库。在 x86-64 上可直接编写 `main`，也可指定自己的入口。 |
 
+在 Windows x64 上，C++23 的 `std::ofstream` 接受 `std::filesystem::path` 和 `std::ios::noreplace`。CXC 会把独占创建标志传给 UCRT 的宽字符接口。如果已有同名文件，打开操作会失败。写入前应先检查流的状态。
+
 ## 检查最终程序
 
 在 Linux 用 `readelf -d answer` 查看动态依赖。在 Windows 用 `objdump -p answer.exe` 查看 DLL 导入项。编译器自身运行所需的库和用户程序的依赖要分开核对。

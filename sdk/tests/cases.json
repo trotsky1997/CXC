@@ -1,5 +1,9 @@
 [
   {
+    "file": "hosted/path_noreplace.cpp",
+    "outcome": "run"
+  },
+  {
     "file": "hosted/eq.cpp",
     "outcome": "compile"
   },
