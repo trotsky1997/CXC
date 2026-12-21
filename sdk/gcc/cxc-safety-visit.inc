@@ -24,6 +24,15 @@ track_parts (tree type)
   if (TREE_CODE (type) != RECORD_TYPE || !CLASS_TYPE_P (type)
       || !TYPE_HAS_TRIVIAL_DFLT (type))
     return 0;
+  if (class_in_std (type) && !strcmp (type_name (type), "array"))
+    {
+      tree args = specialization_args (type);
+      bound count = fixed_extent (type);
+      if (args && count > 0 && count <= HOST_WIDE_INT_MAX
+          && SCALAR_TYPE_P (TREE_VEC_ELT (args, 0)))
+        return (unsigned HOST_WIDE_INT) count;
+      return 0;
+    }
   unsigned count = 0;
   for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
     if (TREE_CODE (f) == FIELD_DECL && DECL_NAME (f) && !DECL_ARTIFICIAL (f)
@@ -44,6 +53,8 @@ graph::projection (tree x, location_t loc, bool write)
   tree part = TREE_OPERAND (x, 1);
   if (TREE_CODE (x) == ARRAY_REF)
     {
+      if (write)
+        observe (x);
       visit (part, loc);
       if (!const_integer (part, &key))
         key = -1;
@@ -100,6 +111,7 @@ graph::visit (tree t, location_t loc)
       return;
     }
   loc = place (t, loc);
+  observe (t);
   if (storage (t))
     {
       if (VAR_P (t) && (TREE_STATIC (t) || DECL_EXTERNAL (t)) && !const_object (t)
@@ -147,7 +159,7 @@ graph::visit (tree t, location_t loc)
         if (init)
           {
             visit (init, where);
-            emit (action::assign, v, where);
+            emit (action::assign, v, where, init);
             bind (v, init, where);
             if (TYPE_PTR_P (TREE_TYPE (v)) && integer_zerop (init))
               emit (action::abandon, v, where);
@@ -244,6 +256,8 @@ graph::visit (tree t, location_t loc)
         if (can_throw)
           throwing ();
         visit_call (t, loc);
+        if (flag_cxc_portable && !preserves_size (target))
+          push (action::unknown_sizes, NULL_TREE, loc);
         // A callee can modify an argument and then throw. Keep both
         // states at the exceptional merge when the effects are unknown.
         if (can_throw)
@@ -293,13 +307,16 @@ graph::visit (tree t, location_t loc)
           }
         if (projection (lhs, loc, true))
           return;
+        if (TREE_CODE (lhs) == INDIRECT_REF && call_p (v)
+            && array_slot (v, subject (arg (v, 0)), true, place (v, loc)))
+          return;
         if (storage (v) && (TREE_CODE (lhs) != INDIRECT_REF || !TYPE_PTR_P (TREE_TYPE (v))))
           {
             if (TREE_CODE (t) == MODIFY_EXPR && TYPE_REF_P (TREE_TYPE (v)))
               emit (action::store, v, loc);
             else
               {
-                emit (action::assign, v, loc);
+                emit (action::assign, v, loc, rhs);
                 if (source_alias (v) || erased_callable (value_type (v)))
                   bind (v, rhs, loc);
               }
@@ -321,7 +338,7 @@ graph::visit (tree t, location_t loc)
     case PREINCREMENT_EXPR: case POSTINCREMENT_EXPR:
     case PREDECREMENT_EXPR: case POSTDECREMENT_EXPR:
       visit (TREE_OPERAND (t, 0), loc);
-      emit (action::mutate, subject (TREE_OPERAND (t, 0)), loc);
+      emit (action::mutate, subject (TREE_OPERAND (t, 0)), loc, t);
       return;
     case ARRAY_REF:
       if (projection (t, loc, false))

@@ -74,6 +74,15 @@ Every patch is applied in filename order with fuzzy matching disabled. A source 
 
 ## Checking a build
 
+Run the safety and integer decision suites against a hosted compiler. Use a new file name for each report.
+
+```bash
+python3 -I sdk/tests/safety.py --cxc /path/to/cxc --cpp 29 --json safety.json
+python3 -I sdk/tests/portable.py --cxc /path/to/cxc --cpp 29 --json intervals.json
+```
+
+The second suite generates guards over 32-bit integer ranges and checks each result against exact integer calculations. It also checks that CXC counts accepted expressions and excludes rejected ones in the portable report.
+
 - `python3 sdk/tests/run.py --cxc dev/cxc --native-only --opt=-O2` runs only native cases.
 - `--match 'private-|concept-module'` selects tests by a regular expression. Each case has a private working directory and timeout. Reports include the executable digest, expected outcome, status and elapsed time.
 - `make test-report`, `make test-debuginfo` and `make test-harness` exercise the upstream compiler. See [upstream testing](../TESTING_AND_REFERENCES.md).

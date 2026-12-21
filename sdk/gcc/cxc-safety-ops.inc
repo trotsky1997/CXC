@@ -104,7 +104,8 @@ indexed (location_t loc, tree base, tree subscript)
   else if (!sized)
     require (loc, "unchecked_index", 3002, "unbounded array access requires unsafe(unchecked_index)");
   else if (flag_cxc_portable)
-    reject (loc, 3003, "portable mode needs a statically bounded array index or checked access");
+    prove_later (loc, ARRAY_REF, 3003, "portable mode needs a proven array index or checked access",
+                 subscript);
 }
 
 static void
@@ -266,7 +267,7 @@ cxc_check_binary (location_t loc, tree_code op, tree lhs, tree rhs)
         reject (loc, 3004, "constant integer divisor is zero");
       else if (flag_cxc_portable && (!const_integer (rhs, &b)
                || (b == -1 && !TYPE_UNSIGNED (t) && !const_integer (lhs, &a))))
-        reject (loc, 3005, "portable division requires a proven divisor or a checked operation");
+        prove_later (loc, op, 3005, "portable division requires a proven divisor or a checked operation");
     }
   else if (op == LSHIFT_EXPR || op == RSHIFT_EXPR)
     {
@@ -276,13 +277,13 @@ cxc_check_binary (location_t loc, tree_code op, tree lhs, tree rhs)
             reject (loc, 3006, "invalid shift count");
         }
       else if (flag_cxc_portable)
-        reject (loc, 3007, "portable shift requires a proven count");
+        prove_later (loc, op, 3007, "portable shift requires a proven count");
     }
   else if (flag_cxc_portable && (step ? !TYPE_UNSIGNED (t) : signed_result)
            && (op == PLUS_EXPR || op == MINUS_EXPR || op == MULT_EXPR
                || op == NEGATE_EXPR || step)
            && (step || !const_integer (lhs, &a) || (rhs && !const_integer (rhs, &b))))
-    reject (loc, 3008, "use checked arithmetic for unproven signed operations in portable mode");
+    prove_later (loc, op, 3008, "use checked arithmetic for unproven signed operations in portable mode");
 }
 
 void

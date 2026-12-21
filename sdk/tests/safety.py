@@ -514,6 +514,145 @@ example("parents escape outer", "CX2006", "#include <functional>\n"
 example("parents safe local lambda", "", "#include <functional>\n"
         "int f(){int n=1;std::function<int()> a=[&]{return n;};return a();}")
 
+# Portable mode cannot rely on traps inserted by the hosted engine.
+# Static facts must dominate the operation on every reachable path.
+def bounded(name, code, body):
+    example("bounded " + name, code, body, "--portable")
+
+bounded("unsigned array", "", "int f(unsigned i){int a[10]={};if(i<10)return a[i];return 0;}")
+bounded("unsigned wrong array", "CX3003", "int f(unsigned i){int a[10]={};if(i<=10)return a[i];return 0;}")
+bounded("missing lower", "CX3003", "int f(int i){int a[10]={};if(i<10)return a[i];return 0;}")
+bounded("signed and", "", "int f(int i){int a[10]={};if(i>=0 && i<10)return a[i];return 0;}")
+bounded("signed or early", "", "int f(int i){int a[10]={};if(i<0 || i>=10)return 0;return a[i];}")
+bounded("negation", "", "int f(int i){int a[10]={};if(!(i>=0 && i<10))return 0;return a[i];}")
+bounded("assignment", "", "int f(int i){int a[10]={};i=2;return a[i];}")
+bounded("join", "", "int f(bool flag){int a[10]={};int i;if(flag)i=3;else i=8;return a[i];}")
+bounded("join escaped", "CX3003", "int f(bool b,int i){int a[10]={};if(b)i=2;return a[i];}")
+bounded("both edges reused", "CX3003", "int f(unsigned i){int a[10]={};if(i<10) a[i]=1;return a[i];}")
+bounded("write index", "", "void f(unsigned i,int(&a)[10]){if(i<10)a[i]=4;}")
+bounded("changed after check", "CX3003", "int f(unsigned i){int a[10]={};if(i>=10)return 0;++i;return a[i];}")
+bounded("stale call", "CX3003", "void alter(unsigned&);int f(unsigned i){int a[10]={};if(i>=10)return 0;alter(i);return a[i];}")
+bounded("stale through alias", "CX3003", "int f(unsigned i){int a[10]={};if(i>=10)return 0;auto& r=i;r=10;return a[i];}")
+bounded("volatile", "CX3003", "int f(){volatile unsigned i=2;int a[10]={};if(i<10)return a[i];return 0;}")
+bounded("arithmetic index", "", "int f(int i){int a[200]={};if(i<0||i>=100)return 0;return a[2*i+1];}")
+bounded("arithmetic edge", "CX3003", "int f(int i){int a[199]={};if(i<0||i>=100)return 0;return a[2*i+1];}")
+bounded("unsigned wrap", "CX3003", "int f(unsigned i){int a[5]={};if(i<5)return a[i-1];return 0;}")
+bounded("narrow guard", "CX3003", "int f(unsigned i){int a[5]={};if(static_cast<unsigned char>(i)<5)return a[i];return 0;}")
+bounded("guard zero unsigned", "", "unsigned f(unsigned x,unsigned y){if(y==0)return 0;return x/y;}")
+bounded("guard zero signed", "CX3005", "int f(int x,int y){if(y==0)return 0;return x/y;}")
+bounded("guard minus one", "", "int f(int x,int y){if(y!=0 && y!=-1)return x%y;return 0;}")
+bounded("guard dividend", "", "int f(int x,int y){if(x>=0 && y!=0)return x/y;return 0;}")
+bounded("guard positive divisor", "", "int f(int x,int y){if(1<=y)return x/y;return 0;}")
+bounded("denominator changed", "CX3005", "int f(int x,int y){if(y<=0)return 0;y=0;return x/y;}")
+bounded("shift", "", "unsigned f(unsigned x,int n){if(n>=0&&n<32)return x<<n;return 0;}")
+bounded("bad shift", "CX3007", "unsigned f(unsigned x,int n){if(n<32)return x>>n;return 0;}")
+bounded("negative shift", "CX3007", "int f(int x,int n){if(n<0)return x<<n;return 0;}")
+bounded("add", "", "int f(int x){if(x<__INT_MAX__)return x+1;return x;}")
+bounded("negate", "", "int f(int x){if(x>=-__INT_MAX__)return -x;return x;}")
+bounded("negative minimum", "CX3008", "int f(int x){if(x<=0)return -x;return x;}")
+bounded("multiply", "", "int f(int x){if(-1000<=x&&x<=1000)return x*x;return 0;}")
+bounded("multiply too far", "CX3008", "int f(int x){if(-100000<=x&&x<=100000)return x*x;return 0;}")
+bounded("both operand bounds", "", "int f(int x,int y){if(x<0||y<0||x>4||y>3)return 0;return x+y*2;}")
+bounded("unbounded right", "CX3008", "int f(int x,int y){if(x>=0&&x<10)return y+x;return 0;}")
+bounded("disjoint path", "CX3008", "int f(bool b,int x){if(b&&x<10)return 2;return x+1;}")
+bounded("loop", "", "void f(int(&a)[10]){for(int i=0;i<10;++i)a[i]=i;}")
+bounded("loop off by one", "CX3003", "void f(int(&a)[10]){for(int i=0;i<=10;++i)a[i]=i;}")
+bounded("loop increment overflow", "CX3008", "void f(int i,int n){for(;i<=n;++i){}}")
+bounded("modify", "", "int f(int x){if(x>=0&&x<100){x+=10;return x*5;}return 0;}")
+bounded("macro", "", "#define GET(a,i) a[i]\nint f(unsigned i){int a[4]={};if(i<4)return GET(a,i);return 0;}")
+bounded("template", "", "template<unsigned N>int g(unsigned i){int a[N]={};if(i<N)return a[i];return 0;}int f(unsigned n){return g<8>(n);}")
+bounded("template bad", "CX3003", "template<unsigned N>int g(unsigned i){int a[N]={};if(i<=N)return a[i];return 0;}int f(unsigned n){return g<8>(n);}")
+bounded("indirect return", "", "int f(short x,short y){return x-y;}")
+bounded("residual operations", "CX3008", "int f(int x){if(x<0||x>100)return 0;return x*100+__INT_MAX__;}")
+
+# A proof about a container stays valid only while its size is stable.
+# Matching the receiver and the index matters for branch joins.
+arrays = "#include <array>\n#include <span>\nusing A=std::array<int,5>;using S=std::span<int,5>;"
+vectors = "#include <vector>\nusing V=std::vector<int>;"
+example("extent constant array", "CX3001", arrays + "int f(A& a){return a[5];}")
+example("extent fixed span", "CX3001", arrays + "int f(S a){return a[7];}")
+example("extent empty front", "CX3001",arrays + "int f(){std::array<int,0> a{};return a.front();}")
+example("extent constant unsafe", "CX3001", arrays + "int f(A& a){[[cx::unsafe]]{return a[5];}}")
+bounded("extent constant ok", "", arrays + "int f(A& a){return a[4];}")
+bounded("extent static span", "", arrays + "int f(S a,unsigned i){if(i<5)return a[i];return 0;}")
+bounded("extent fixed loop", "", arrays + "void f(A& a){for(unsigned i=0;i<5;++i)a[i]=1;}")
+bounded("extent static wrong", "CX3003", arrays + "int f(A& a,unsigned i){if(i<6)return a[i];return 0;}")
+bounded("extent dynamic span", "", arrays + "int f(std::span<int> v,unsigned i){if(i<v.size())return v[i];return 0;}")
+bounded("extent dynamic unknown", "CX3003", arrays + "int f(std::span<int> v,unsigned i){if(i<5)return v[i];return 0;}")
+bounded("extent size", "", vectors + "int f(V& v,unsigned i){if(i<v.size())return v[i];return 0;}")
+bounded("extent size inverse", "", vectors + "int f(const V& v,unsigned i){if(v.size()<=i)return 0;return v[i];}")
+bounded("extent size equal edge", "CX3003", vectors + "int f(V& v,unsigned i){if(i<=v.size())return v[i];return 0;}")
+bounded("extent constant witness", "", vectors + "int f(V& v){if(v.size()>2)return v[2];return 0;}")
+bounded("extent front proof", "", vectors + "int f(V& v){if(v.empty())return 0;return v.front();}")
+bounded("extent back proof", "", vectors + "int f(V& v){if(!v.empty())return v.back();return 0;}")
+bounded("extent unguarded front", "CX3003", vectors + "int f(V& v){return v.front();}")
+bounded("extent pop once", "", vectors + "void f(V& v){if(!v.empty())v.pop_back();}")
+bounded("extent pop twice", "CX3003", vectors + "void f(V& v){if(!v.empty()){v.pop_back();v.pop_back();}}")
+bounded("extent mixed", "", vectors +
+        "int f(V& a,unsigned i){if(i<100 && a.size()>=200)return a[2*i+1];return 0;}")
+bounded("extent mixed span", "", arrays +
+        "int f(std::span<int> a,unsigned i){if(i<100&&a.size()>=200)return a[2*i+1];return 0;}")
+bounded("extent mixed span mismatch", "CX3003", arrays +
+        "int f(std::span<int> a,unsigned i){if(i<100&&a.size()>=199)return a[2*i+1];return 0;}")
+bounded("extent different receiver", "CX3003", vectors +
+        "int f(V& a,V& b,unsigned i){if(i<a.size())return b[i];return 0;}")
+bounded("extent receiver member mismatch", "CX3003", vectors +
+        "struct W{V a,b;};int f(W& w,unsigned i){if(i<w.a.size())return w.b[i];return 0;}")
+bounded("extent different index", "CX3003", vectors +
+        "int f(V& a,unsigned i,unsigned j){if(i<a.size())return a[j];return 0;}")
+bounded("extent stale increment", "CX3003", vectors +
+        "int f(V& a,unsigned i){if(i>=a.size())return 0;++i;return a[i];}")
+bounded("extent stale change", "CX3003", vectors +
+        "int f(V& a,unsigned i){if(i>=a.size())return 0;a.clear();return a[i];}")
+bounded("extent stale call", "CX3003", vectors +
+        "void touch(V&);int f(V& a,unsigned i){if(i>=a.size())return 0;touch(a);return a[i];}")
+bounded("extent stale alias", "CX3003", vectors +
+        "int f(V& a,unsigned i){auto& r=a;if(i>=a.size())return 0;r.clear();return a[i];}")
+bounded("extent stale effect", "CX3003", vectors +
+        "void unknown();int f(V& a,unsigned i){if(i>=a.size())return 0;unknown();return a[i];}")
+bounded("extent stale return helper", "CX3003", vectors +
+        "V& mix(V& v);int f(V& a,unsigned i){if(i>=a.size())return 0;return mix(a)[i];}")
+bounded("extent stale branch", "CX3003", vectors +
+        "int f(V& a,unsigned i,bool b){if(i>=a.size())return 0;if(b)a.clear();return a[i];}")
+bounded("extent common lower bound", "",vectors +
+        "int f(V& a,bool b){if(b){if(a.size()<2)return 0;}else if(a.size()<4)return 0;return a[1];}")
+bounded("extent stale short circuit", "CX3003", vectors +
+        "int f(V& a,unsigned i,bool b){if(i<a.size()||b)return a[i];return 0;}")
+bounded("extent indexed loop", "", vectors +
+        "void f(V& a){for(unsigned i=0;i<a.size();++i)a[i]=1;}")
+bounded("extent escape hatch", "", vectors +
+        'int f(V& a,unsigned i){[[cx::unsafe("unchecked_index")]]{return a[i];}}')
+
+example("slots uninitialized std array","CX2007",arrays+"int f(){A a;return a[2];}")
+example("slots initialized std array","",arrays+"int f(){A a{};return a[2];}")
+example("slots partial success","",arrays+"int f(){A a;a[1]=3;return a[1];}")
+example("slots partial failure","CX2007",arrays+"int f(){A a;a[1]=3;return a[0];}")
+example("slots assigned full","",arrays+"int f(){A a;for(int i=0;i<1;++i){} a={1,2,3,4,5};return a[1];}")
+example("slots branches","CX2007",arrays+"int f(bool b){A a;if(b)a.at(0)=1;return a.front();}")
+example("slots all branches","",arrays+"int f(bool b){A a;if(b)a.at(0)=1;else a[0]=2;return a.front();}")
+example("slots back","CX2007",arrays+"int f(){A a;a.front()=4;return a.back();}")
+example("slots back ok","",arrays+"int f(){A a;a.back()=2;return a.at(4);}")
+example("slots read before store","CX2007",arrays+"int f(){A a;a[2]=a[2]+2;return a.at(2);}")
+example("slots increment","CX2007",arrays+"int f(){A a;++a[2];return a.at(2);}")
+example("slots unknown element","CX2007",arrays+"int f(unsigned i){A a;a[2]=1;return a.at(i);}")
+example("slots copied early","CX2007",arrays+"int f(){A a;a[1]=3;auto b=a;return b[1];}")
+example("slots copied full","",arrays+"int f(){std::array<int,2> a;a[0]=3;a[1]=5;auto b=a;return b[1];}")
+example("slots size needs no initialization","",arrays+"bool f(){A a;return a.size()==5;}")
+example("slots fill","",arrays+"int f(){A a;a.fill(4);return a[2];}")
+example("slots invalid constant at","CX3001",arrays+"int f(){A a;a[6]=4;return 0;}")
+bounded("slots dangling destructor","CX3003",vectors+
+        "struct D{V& a;~D(){a.clear();}};int f(V& a,unsigned i){if(i>=a.size())return 0;{D d{a};}return a[i];}")
+bounded("slots before destructor","",vectors+
+        "struct D{V& a;~D(){a.clear();}};int f(V& a,unsigned i){D d{a};if(i>=a.size())return 0;return a[i];}")
+bounded("slots mutable alias invalid","CX3003",arrays+
+        "void resize(std::span<int>& v);int f(std::span<int> v,unsigned i){if(i>=v.size())return 0;resize(v);return v[i];}")
+bounded("slots mixed dynamic","",vectors+
+        "int f(V& a,unsigned i){if(i>=a.size())return 0;int x=a[i];return x;}")
+bounded("slots unchecked still fails","CX3003",vectors+
+        'int f(V& a,unsigned i){[[cx::unsafe("pointer_deref")]]{return a[i];}}')
+bounded("slots backedge invalidation","CX3003",vectors+
+        'int f(V& a,unsigned i,bool b){if(i>=a.size())return 0;while(b){int x=a[i];a.clear();b=x==0;}return 0;}')
+
 def evaluate(i,case,opt,tmp):
     name,expect,source,extra,run = case
     path=tmp/str(i)

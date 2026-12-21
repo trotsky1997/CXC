@@ -25,6 +25,10 @@ std_object (tree f)
   return t && CLASS_TYPE_P (t) && std_type (t);
 }
 
+} // namespace cx_check
+#include "cxc-safety-extent.inc"
+namespace cx_check {
+
 static bool
 nullable (tree type)
 {
@@ -233,6 +237,8 @@ graph::visit_call (tree x, location_t loc)
 
   if (member && !ctor && !assignment)
     {
+      if (array_slot (x, receiver, false, loc))
+        return;
       emit (action::read, receiver, loc);
       if (!receiver)
         visit (arg (x, 0), loc);
@@ -319,6 +325,8 @@ graph::visit_call (tree x, location_t loc)
           }
       return;
     }
+  if (sequence_method (target) && element_access (target))
+    check_element (x, target, loc);
   if (standard && receiver)
     {
       if (one_of (name, {"push_back", "push_front", "emplace", "emplace_back", "emplace_front",
@@ -339,9 +347,6 @@ graph::visit_call (tree x, location_t loc)
             emit (!strcmp (name, "emplace") ? action::prove_value : action::forget_value,
                   receiver, loc);
         }
-      if (flag_cxc_portable && DECL_OVERLOADED_OPERATOR_IS (target, ARRAY_REF)
-          && one_of (klass, {"vector", "array", "span", "basic_string", "basic_string_view", "deque"}))
-        require (loc, "unchecked_index", 3003, "portable indexing requires checked access");
     }
   else if (member && !DECL_ARTIFICIAL (target) && !DECL_CONST_MEMFUNC_P (target))
     emit (action::mutate, receiver, loc);
@@ -375,6 +380,26 @@ graph::predicate (tree test, location_t loc)
   visit (test, loc);
   if (!simple || TREE_CODE (simple) == INTEGER_CST)
     return simple && integer_zerop (simple) ? paths{{}, tail} : paths{tail, {}};
+  extent_fact bigger, smaller;
+  if (flag_cxc_portable && size_test (simple, bigger, smaller))
+    {
+      auto incoming = tail;
+      assume_size (bigger, loc);
+      auto yes = std::move (tail);
+      tail = std::move (incoming);
+      assume_size (smaller, loc);
+      return {std::move (yes), tail};
+    }
+  assumption yes_fact, no_fact;
+  if (flag_cxc_portable && test_fact (simple, yes_fact, no_fact))
+    {
+      auto incoming = tail;
+      assume (yes_fact, loc);
+      auto yes = std::move (tail);
+      tail = std::move (incoming);
+      assume (no_fact, loc);
+      return {std::move (yes), tail};
+    }
   tree checked = NULL_TREE;
   bool positive = true;
   if (!boolean_check (test, &checked, &positive))

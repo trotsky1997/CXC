@@ -8,13 +8,16 @@ enum class action {
   nop, start_uninit, read, assign, mutate, lend, consume, destroy, release,
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
-  callback_save, callback_return, callback_send
+  callback_save, callback_return, callback_send, prove_math, refine,
+  guard_size, element, unknown_sizes
 };
 struct event {
   action what;
   tree value;
   location_t loc;
   HOST_WIDE_INT part = -1;
+  tree expression = NULL_TREE;
+  bool failed = false;
 };
 using live_set = set<tree>;
 struct loan {
@@ -37,6 +40,8 @@ struct state {
   map<tree, loan> loans;
   map<tree, stamp> invalid;
   map<tree, int> callbacks;
+  facts known;
+  extents sizes;
   live_set present, empty;
   map<tree, set<HOST_WIDE_INT> > initialized;
 };
@@ -440,8 +445,54 @@ struct graph {
   bool reachable = true;
   unsigned fuel = 200000;
 
+  obligations checks;
+  vector<numeric_check> arithmetic;
+  vector<assumption> conditions;
+  vector<extent_fact> size_facts;
+  vector<element_check> accesses;
+  void check_element (tree call, tree f, location_t loc);
+
+  void assume_size (extent_fact fact, location_t loc)
+  {
+    if (fact.object)
+      {
+        unsigned at = push (action::guard_size, fact.object, loc);
+        code[at].operation.part = size_facts.size ();
+        size_facts.push_back (fact);
+      }
+  }
+
+  void observe (tree t)
+  {
+    if (checks.empty () || !EXPR_P (t))
+      return;
+    tree_code op = TREE_CODE (t);
+    location_t loc = op == ARRAY_REF ? index_anchor (TREE_OPERAND (t, 1))
+                                     : anchor (EXPR_LOCATION (t));
+    auto found = checks.find ({loc, (unsigned)op});
+    if (found == checks.end ())
+      return;
+    ++found->second.recorded;
+    unsigned site = push (action::prove_math, NULL_TREE, found->second.loc);
+    code[site].operation.part = arithmetic.size ();
+    arithmetic.push_back ({t, &found->second});
+  }
+
+  void assume (assumption fact, location_t loc)
+  {
+    unsigned site = push (action::refine, fact.variable, loc);
+    code[site].operation.part = conditions.size ();
+    conditions.push_back (fact);
+  }
+
   graph (tree f) : fn (f)
   {
+    auto pending = pending_proofs.find (DECL_UID (fn));
+    if (pending != pending_proofs.end ())
+      {
+        checks.swap (pending->second);
+        pending_proofs.erase (pending);
+      }
     tree ret = TREE_TYPE (TREE_TYPE (fn));
     borrow_result = ret && (view_type (ret) || TYPE_PTR_P (ret));
     declared_sources = contract (f);
@@ -475,10 +526,13 @@ struct graph {
     return index;
   }
 
-  void emit (action op, tree v, location_t loc)
+  void emit (action op, tree v, location_t loc, tree expression = NULL_TREE)
   {
     if (storage (v))
-      push (op, v, loc);
+      {
+        unsigned site = push (op, v, loc);
+        code[site].operation.expression = expression;
+      }
   }
 
   void throwing ()
@@ -526,6 +580,7 @@ struct graph {
   }
 
   bool projection (tree x, location_t loc, bool write);
+  bool array_slot (tree call, tree receiver, bool write, location_t loc);
   void returning (tree expr, location_t loc);
   void returned_source (tree source, location_t loc);
   void visit_call (tree x, location_t loc);
@@ -535,7 +590,7 @@ struct graph {
   void branch (tree test, tree yes, tree no, location_t loc);
   void loop (tree test, tree body, tree inc, bool after, location_t loc);
   void analyze ();
-  void transfer (const event &, state &, const live_set &);
+  void transfer (event &, state &, const live_set &);
 };
 
 } // namespace cx_check

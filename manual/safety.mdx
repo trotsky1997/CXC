@@ -86,6 +86,48 @@ CXC can infer argument sources from visible function bodies and combines the pos
 
 On short-circuit paths such as `if (a && b)`, CXC tracks each optional separately. A reset through an alias clears the check. A throw carries prior effects to the handlers, so a catch can observe a moved value or an invalidated borrow. Catch clauses are analyzed as alternatives. Incomplete knowledge of which exception a call throws may cause conservative rejections.
 
+## Track a view and its iterator
+
+```cpp
+#include <ranges>
+#include <vector>
+
+auto selected(std::vector<int>& v) {
+    auto positives = v | std::views::filter([](int n) { return n > 0; });
+    return positives.begin();
+}
+```
+
+The caller can keep `v` alive and still receive a dangling iterator. Incrementing the iterator may invoke its predicate through the destroyed `positives` object. CXC reports `CX2004` on the return. Return the view by value and keep both the view and `v` alive while iterating. `views::all(v)` borrows an existing vector, while a view created with `views::all` from a temporary vector can own it.
+
+The analysis follows loans through selected view adaptors, tuples, aggregates and closures. Storing a reference-capturing closure in `std::function` retains the obligation. If any reachable branch can leave that borrow in the callback, returning it triggers `CX2006`. Passing it to a thread also requires review. For an uninitialized `std::array` of scalars, writing one element establishes initialization only for that slot.
+
+## Prove bounds in portable mode
+
+Save this example as `sample.cpp`.
+
+```cpp
+#include <vector>
+int sample(const std::vector<int>& v, unsigned i, int x, int y) {
+    if (i < 100 && v.size() >= 200 && y > 0 && y < 32) {
+        int s = v[2*i+1];
+        return (s / y) ^ (x >> y) ^ (y*2);
+    }
+    return 0;
+}
+int main(){return 0;}
+```
+
+```bash
+cxc -std=c++23 --strict --portable -fsyntax-only --safety-report=checks.jsonl sample.cpp
+```
+
+Here `i` reaches at most 99, so `2*i+1` reaches at most 199. This path requires at least 200 elements. The interval from 1 through 31 for `y` satisfies the preconditions for division, shift and multiplication. Change `>= 200` to `>= 199` and the last possible index no longer fits the proven extent. Expect `CX3003`.
+
+CXC tracks intervals for built-in integers up to 64 bits and can exclude zero and minus one. Branches retain only facts supported by all reachable predecessors. Loop back edges use widening. The analysis can relate an index to the size of a particular container. Modifying the index or the container, or making a call with unknown effects, can invalidate that relation. Prefer a checked operation when a proof is unavailable.
+
+The `summary` record of `checks.jsonl` includes `portableChecks` for bounds, division, shift and signed arithmetic. Each translation unit retains up to 32 example locations. Immediately folded constants and expressions accepted by explicit grants are excluded. A rejected file can also contain successful checks at other locations. Always inspect the compiler exit status.
+
 ## Understand the limits
 
 The verifier is experimental. It has no whole-program proof for arbitrary aliases, hidden mutations, custom allocators, all exceptional exits, arbitrary coroutines or concurrent protocols. Unsupported libraries and native calls can violate the assumptions of the checked code. Tests cannot establish soundness. Keep independent review, sanitizers and isolation where appropriate.

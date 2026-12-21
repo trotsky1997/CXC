@@ -26,8 +26,10 @@ in_ranges (tree decl)
 static bool
 class_in_std (tree type)
 {
-  return type && CLASS_TYPE_P (type) && TYPE_NAME (type)
-         && TREE_CODE (TYPE_NAME (type)) == TYPE_DECL
+  if (!type || !CLASS_TYPE_P (type))
+    return false;
+  type = TYPE_MAIN_VARIANT (type);
+  return TYPE_NAME (type) && TREE_CODE (TYPE_NAME (type)) == TYPE_DECL
          && decl_in_std_namespace_p (TYPE_NAME (type));
 }
 
@@ -45,7 +47,7 @@ specialization_args (tree type)
 static bool
 range_class (tree t)
 {
-  return t && TYPE_P (t) && CLASS_TYPE_P (t) && in_ranges (TYPE_NAME (t));
+  return t && TYPE_P (t) && CLASS_TYPE_P (t) && in_ranges (TYPE_NAME (TYPE_MAIN_VARIANT (t)));
 }
 
 static bool

@@ -151,7 +151,9 @@ reject (location_t loc, unsigned code, const char *message,
   if (!diagnosed.insert ({code, point (loc)}).second)
     return;
   ++findings;
-  error_at (loc, "[CX%u] %s", code, message);
+  char id[24];
+  snprintf (id, sizeof id, "[CX%u]", code);
+  error_at (loc, "%s %s", id, message);
   if (origin)
     inform (origin, "value or borrow originates here");
   if (cause)
@@ -271,6 +273,8 @@ static const attribute_spec specs[] = {
 
 } // namespace cx_check
 
+#include "cxc-safety-integer.inc"
+
 extern const scoped_attribute_specs cxc_attribute_table = {
   "cx", {cx_check::specs}
 };
@@ -314,7 +318,7 @@ cxc_safety_init ()
         fatal_error (UNKNOWN_LOCATION, "cannot read CXC dependency policy");
       fclose (fp);
       if (flag_cxc_safety >= 2 && !legacy_roots.empty ())
-        error ("[CX1104] verified code cannot include legacy dependencies");
+        error ("%s verified code cannot include legacy dependencies", "[CX1104]");
     }
   /* Enable the same lowering in syntax, debug and optimized builds.  These
      trap checks run before the optimizer makes use of UB assumptions.  */
@@ -334,6 +338,7 @@ cxc_safety_finish ()
   using namespace cx_check;
   if (!flag_cxc_safety)
     return;
+  finish_proofs ();
   /* A source coordinate reported as a different file can change its trust
      domain or attach a grant to the wrong source.  Verify original inputs. */
   if (line_table->seen_line_directive)
@@ -349,8 +354,10 @@ cxc_safety_finish ()
     }
   if (report)
     {
-      fprintf (report, "{\"kind\":\"summary\",\"functions\":%u,\"unsafe\":%u,\"errors\":%u}\n",
+      fprintf (report, "{\"kind\":\"summary\",\"functions\":%u,\"unsafe\":%u,\"errors\":%u",
                functions, grants, findings);
+      proof_summary ();
+      fputs ("}\n", report);
       if (ferror (report) || fclose (report))
         error ("could not complete CXC safety report");
       report = nullptr;

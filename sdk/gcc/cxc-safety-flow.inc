@@ -22,9 +22,10 @@ reason (unsigned code)
 }
 
 static bool
-merge (state &to, const state &from)
+merge (state &to, const state &from, bool back_edge)
 {
-  bool changed = false;
+  bool changed = join_facts (to.known, from.known, back_edge);
+  changed |= to.sizes.join (from.sizes);
   // Reference provenance is a may fact. At a join every source on
   // either predecessor remains possible until the next assignment.
   for (auto &p : to.loans)
@@ -107,13 +108,64 @@ overlaps (const live_set &left, const live_set &right)
 }
 
 void
-graph::transfer (const event &op, state &s, const live_set &live)
+graph::transfer (event &op, state &s, const live_set &live)
 {
   action what = op.what;
   tree v = op.value;
   location_t loc = op.loc;
+  if (what == action::unknown_sizes)
+    {
+      s.sizes = {};
+      return;
+    }
+  if (what == action::guard_size)
+    {
+      size_facts.at (op.part).apply (s.sizes);
+      return;
+    }
+  if (what == action::element)
+    {
+      if (!accesses.at (op.part).valid (s.sizes, s.known))
+        {
+          op.failed = true;
+          reject (loc, 3003, "portable access requires a proven bound or checked access");
+        }
+      return;
+    }
+  if (what == action::prove_math)
+    {
+      auto &check = arithmetic.at (op.part);
+      if (!check.valid (s.known))
+        {
+          op.failed = true;
+          reject (loc, check.rule->code, check.rule->message);
+        }
+      return;
+    }
   if (what == action::nop || !v)
     return;
+  if (what == action::refine)
+    {
+      constrain (s.known, conditions.at (op.part));
+      return;
+    }
+  if (flag_cxc_portable)
+    {
+      if (what == action::assign || what == action::mutate || what == action::invalidate
+          || what == action::store || what == action::consume || what == action::destroy
+          || what == action::start_uninit)
+        s.sizes.forget (v);
+      if (what == action::destroy && CLASS_TYPE_P (TREE_TYPE (v))
+          && TYPE_HAS_NONTRIVIAL_DESTRUCTOR (TREE_TYPE (v)))
+        s.sizes = {};
+      if (what == action::assign)
+        assign_fact (s.known, v, op.expression);
+      if (what == action::mutate)
+        step_fact (s.known, v, op.expression);
+      if (what == action::destroy || what == action::start_uninit
+          || what == action::consume || what == action::invalidate)
+        s.known.erase (v);
+    }
   if (what == action::callback_save)
     {
       const auto &input = erased.at (op.part);
@@ -396,7 +448,7 @@ graph::analyze ()
       // Move state through straight-line code, and keep the flattened
       // roots of a borrower even after the last use of its source alias.
       state out = code[j].predecessors.size () > 1 ? entry[j] : std::move (entry[j]);
-      const event &op = code[j].operation;
+      event &op = code[j].operation;
       transfer (op, out, after[j]);
       if (!out.loans.empty ())
         {
@@ -413,7 +465,7 @@ graph::analyze ()
           unsigned next = targets[i];
           if (reached[next] && code[next].predecessors.size () > 1)
             {
-              if (!merge (entry[next], out))
+              if (!merge (entry[next], out, next <= j))
                 continue;
             }
           else
@@ -431,6 +483,17 @@ graph::analyze ()
             }
         }
     }
+  if (report && flag_cxc_portable)
+    for (unsigned j = 0; j < count; ++j)
+      {
+        const auto &op = code[j].operation;
+        if (!reached[j] || op.failed)
+          continue;
+        if (op.what == action::prove_math)
+          proved (arithmetic.at (op.part).rule->code, op.loc);
+        else if (op.what == action::element)
+          proved (3003, op.loc);
+      }
   // Use the actual reachable exits, including both sides of conditional
   // returns. Fallthrough in main and in constructors has special semantics.
   if (!VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))) && !DECL_MAIN_P (fn)
@@ -463,6 +526,7 @@ cxc_verify_body (tree fn)
   ++functions;
   graph g (fn);
   g.visit (DECL_SAVED_TREE (fn), DECL_SOURCE_LOCATION (fn));
+  unmatched (g.checks);
   if (g.fuel)
     g.analyze ();
 }
