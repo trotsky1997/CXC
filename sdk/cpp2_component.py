@@ -85,7 +85,7 @@ def payload_recipe():
     receipt, not here. source.json itself pins all frontend/support inputs.
     """
     return dict(schema="cxc.cpp2.recipe.v1", sourceSha256=sha(SOURCE / "source.json"),
-                recipeSha256=sha(ROOT / "sdk/packages/cpp2/cx.toml"), flags=PROFILE)
+                recipeSha256=sha(ROOT / "sdk/packages/cpp2/cx.toml"), flags=list(PROFILE))
 
 
 def pin(path):

@@ -126,6 +126,10 @@ def main():
     primary.write_bytes(original_primary)
     check("frozen input SDK unchanged", tree(prefix) == frozen)
     check("both SDK trees still identical after negative cases", tree(snapshots[0]) == tree(snapshots[1]))
+    expected_profile = tuple(api["PROFILE"])
+    detached = api["payload_recipe"]()
+    detached["flags"].clear()
+    check("caller mutation cannot change the canonical recipe", tuple(api["payload_recipe"]()["flags"]) == expected_profile)
     result = dict(schema="cxc.cpp2.reproducible.tests.v1", arena=str(arena), checks=checks,
                   passed=sum(c["ok"] for c in checks), total=len(checks), receipts=receipts,
                   snapshots=list(map(str, snapshots)), treeEntries=len(a), differences=differences,
