@@ -314,6 +314,27 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-std=" + request.standard);
 	args.push_back("-D__CXC__=100");
 	args.push_back(native ? "-D__CXC_NATIVE__=1" : "-D__CXC_HOSTED__=1");
+#if defined(__linux__) && !defined(CXC_CROSS_MINGW)
+	// In the namespace launcher this prefix is mounted on /usr. A directly
+	// executed application distribution has its own relocated /usr instead.
+	// Infer it from the real driver path, never from PATH or the project.
+	const std::string nested = "/sdk/usr/lib/cx/lib/cxc/bin/g++";
+	if (!native && engine.size() >= nested.size() &&
+		engine.compare(engine.size() - nested.size(), nested.size(), nested) == 0)
+	{
+		const std::string root = engine.substr(0, engine.size() - nested.size()) + "/sdk";
+		const bool foreign = std::any_of(request.rest.begin(), request.rest.end(), [](const std::string& arg) {
+			return arg == "--sysroot" || begins(arg, "--sysroot=") || begins(arg, "-isysroot");
+		});
+		if (!foreign)
+		{
+			if (access((root + "/usr/include/stdint.h").c_str(), R_OK) ||
+				access((root + "/usr/lib/Scrt1.o").c_str(), R_OK))
+				request.error = "incomplete CX application sysroot";
+			args.push_back("--sysroot=" + root);
+		}
+	}
+#endif
 	// A relocatable SDK can provide newer ABI symbols than the system loader.
 	// Avoid embedding an absolute build-machine RUNPATH into ordinary programs.
 	if (!native && !request.compile_only && !request.static_runtime && !request.c_input &&

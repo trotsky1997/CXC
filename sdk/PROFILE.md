@@ -1,5 +1,7 @@
 # CXC language and runtime profile
 
+A Linux application distribution can run inside the CX namespace or explicitly request a compatible host glibc. For the latter, the hosted driver derives the target sysroot from its installed `sdk/usr/lib/cx/lib/cxc/bin` path. `cxc --print-plan --json file.cpp` reports that choice. An explicit sysroot wins. A missing packaged C header or startup object stops the automatic selection. This path does not change the native frontend or grant sandbox access.
+
 CXC ties its experimental dialect to a source snapshot, a patch series and runnable fixtures. C++29 remains a working designation. Wording, feature-test values, ABI and syntax can change. A probe, a passing regression suite or a feature-test macro alone cannot establish conformance to a future published standard.
 
 ## Selecting a profile

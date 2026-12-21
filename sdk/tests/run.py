@@ -136,6 +136,28 @@ class Case:
             for invalid in ["--backend=missing", "--experimental=absent", "-std=", "--runtime=typo"]:
                 err = json.loads(self.invoke([invalid, "--print-plan", "--json"], rejected=True))
                 require(err["schema"] == "cxc.error.v1" and err["error"], "missing driver diagnostic")
+        elif task == "relocated-sysroot":
+            # Exercise the installed driver path independently of CX and the working directory.
+            root = self.folder / "private tree" / "sdk"
+            driver = root / "usr/lib/cx/lib/cxc/bin/cxc"
+            driver.parent.mkdir(parents=True)
+            shutil.copy2(self.cx, driver)
+            self.cx = driver
+            cmd = ["--print-plan", "--json", "bare.cpp"]
+            bad = json.loads(self.invoke(cmd, rejected=True))
+            require("incomplete CX application sysroot" in bad["error"], "unbounded system search")
+            for name in ("usr/include/stdint.h", "usr/lib/Scrt1.o"):
+                p = root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.touch()
+            for flags, expected in (([], ["--sysroot=" + str(root)]),
+                                    (["--sysroot=/other"], ["--sysroot=/other"]),
+                                    (["--backend=native"], [])):
+                plan = json.loads(self.invoke([*flags, *cmd]))
+                require([x for x in plan["argv"] if x.startswith("--sysroot=")] == expected,
+                        "wrong system include and link root")
+                if not flags:
+                    require("-static-libstdc++" in plan["argv"], "relocation lost the default C++ runtime")
         elif task == 'views':
             for mode in ["ast", "semantics", "types", "lowir"]:
                 args = ["--emit-" + mode, "-std=c++29", "bare.cpp", "-o", mode + ".txt"]
@@ -516,6 +538,8 @@ def main():
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29"])
         special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
+        if sys.platform == "linux":
+            special.append("relocated-sysroot")
     tests.extend(('driver/' + s, None, s) for s in special)
     tests = [t for t in tests if args.match.search(t[0])]
     require(bool(tests), "no selected tests")
