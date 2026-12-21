@@ -80,6 +80,13 @@ CASES = {
     "exception-edge": ("void may(Out x,bool b){if(b)throw 1; x.construct(1);}"
                        "int f(bool b){D x;try{may(Out(&x),b);}catch(...){return x.value();}"
                        "return x.value();}", 2007),
+    "same-inout": ("void pair(int& a,int& b){a=1;b=2;}void f(int x){pair(x,x);}", 2001),
+    "mutable-then-borrow": ("void pair(int&,const int&);void f(int x){pair(x,x);}", 2001),
+    "same-read": ("void pair(const int&,const int&);void f(int x){pair(x,x);}", None),
+    "combined-out": ("void pair(Out a,int& b){a.construct(1);b=2;}"
+                     "void f(int x){pair(Out(&x),x);}", 2001),
+    "combined-disjoint": ("void pair(Out a,int& b){a.construct(1);b=2;}"
+                          "void f(int x,int y){pair(Out(&x),y);}", None),
     "same-out": ("void pair(Out a,Out b){a.construct(1);b.construct(2);}"
                  "void f(){D x; pair(Out(&x),Out(&x));}", 2001),
     "unnamed": ("void f(Out){}", 2007),

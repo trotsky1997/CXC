@@ -9,7 +9,7 @@ enum class action {
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
   callback_save, callback_return, callback_send, prove_math, refine,
-  guard_size, element, unknown_sizes, require_payload, require_vacant
+  guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans
 };
 struct event {
   action what;
@@ -24,6 +24,14 @@ struct loan {
   live_set sources;
   location_t loc = UNKNOWN_LOCATION;
   bool writable = false;
+};
+// A call holds these lvalue references concurrently until it returns.
+// Only explicit arguments participate. Retain their source sites for notes.
+struct call_loan {
+  tree value;
+  tree field;
+  location_t loc;
+  bool writable;
 };
 struct step {
   event operation;
@@ -457,6 +465,7 @@ struct graph {
   tree fn;
   vector<step> code;
   vector<loan> bindings;
+  vector<vector<call_loan> > call_arguments;
   vector<callback> erased;
   vector<unsigned> tail;
   vector<vector<unsigned> > breaks, continues, exceptions;

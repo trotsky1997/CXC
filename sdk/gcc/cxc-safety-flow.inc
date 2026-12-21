@@ -113,6 +113,54 @@ graph::transfer (event &op, state &s, const live_set &live)
   action what = op.what;
   tree v = op.value;
   location_t loc = op.loc;
+  if (what == action::call_loans)
+    {
+      // Parameter references have overlapping lifetimes during a call.
+      // Resolve aliases at this point, after evaluating the arguments.
+      // Two fields of the same aggregate remain distinct.
+      struct usage {
+        location_t first = UNKNOWN_LOCATION, writer = UNKNOWN_LOCATION;
+      };
+      struct object_uses {
+        usage whole, any;
+        map<tree, usage> fields;
+      };
+      map<tree, object_uses> seen;
+      for (const call_loan &a : call_arguments.at (op.part))
+        {
+          live_set roots;
+          if (TYPE_REF_P (TREE_TYPE (a.value)))
+            add_owners (roots, s, a.value);
+          else
+            roots.insert (a.value);
+          for (tree v : roots)
+            {
+              auto &object = seen[v];
+              const auto conflict = [&] (const usage &u) {
+                return a.writable ? u.first : u.writer;
+              };
+              const auto record = [&] (usage &u) {
+                if (u.first == UNKNOWN_LOCATION)
+                  u.first = a.loc;
+                if (a.writable)
+                  u.writer = a.loc;
+              };
+              auto &part = a.field ? object.fields[a.field] : object.whole;
+              location_t first = conflict (a.field ? object.whole : object.any);
+              if (first == UNKNOWN_LOCATION)
+                first = conflict (part);
+              if (first != UNKNOWN_LOCATION)
+                {
+                  reject (loc, 2001, "a mutable call argument overlaps another borrow",
+                          first);
+                  return;
+                }
+              record (part);
+              record (object.any);
+            }
+        }
+      return;
+    }
   if (what == action::unknown_sizes)
     {
       s.sizes = {};
@@ -457,6 +505,10 @@ graph::analyze ()
         for (tree source : bindings.at (op.part).sources)
           if (source_alias (source))
             incoming.insert (source);
+      if (op.what == action::call_loans)
+        for (const auto &a : call_arguments.at (op.part))
+          if (source_alias (a.value))
+            incoming.insert (a.value);
       if (incoming != before[j])
         {
           before[j].swap (incoming);
@@ -492,6 +544,10 @@ graph::analyze ()
               if (!after[j].count (source))
                 out.loans.erase (source);
         }
+      if (op.what == action::call_loans)
+        for (const auto &a : call_arguments.at (op.part))
+          if (!after[j].count (a.value))
+            out.loans.erase (a.value);
       const auto &targets = code[j].successors;
       for (size_t i = 0; i < targets.size (); ++i)
         {

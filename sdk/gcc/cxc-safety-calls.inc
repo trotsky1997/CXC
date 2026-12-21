@@ -306,6 +306,51 @@ output_object (tree t)
   return dst;
 }
 
+// Only compare identifiable lvalues. subject() also returns the base of
+// two different fields, arbitrary calls and array subscripts. None of
+// those imply that the selected references denote the same object.
+static void
+collect_call_loans (vector<call_loan> &loans, tree x, tree fn, int n,
+                    bool member, location_t loc)
+{
+  if (n - member < 2 || decl_in_std_namespace_p (fn) || in_ranges (fn)
+      || DECL_ARTIFICIAL (fn))
+    return;
+  tree p = TYPE_ARG_TYPES (TREE_TYPE (fn));
+  for (int i = 0; i < n && p; ++i, p = TREE_CHAIN (p))
+    {
+      if (member && !i)
+        continue;
+      tree formal = TREE_VALUE (p);
+      tree a = arg (x, i);
+      if (!formal || !a)
+        continue;
+      if (!TYPE_REF_P (formal))
+        {
+          if (cpp2_wrapper (formal) == wrapper::output)
+            if (tree dst = output_object (a))
+              loans.push_back ({dst, NULL_TREE, place (a, loc), true});
+          continue;
+        }
+      if (TYPE_REF_IS_RVALUE (formal))
+        continue;
+      tree t = strip (a);
+      tree field = NULL_TREE;
+      if (t && TREE_CODE (t) == COMPONENT_REF)
+        {
+          field = TREE_OPERAND (t, 1);
+          if (!field || TREE_CODE (field) != FIELD_DECL)
+            continue;
+          t = strip (TREE_OPERAND (t, 0));
+        }
+      if (!storage (t) || !same_type_ignoring_top_level_qualifiers_p (
+            TREE_TYPE (formal), field ? TREE_TYPE (field) : value_type (t)))
+        continue;
+      loans.push_back ({t, field, place (a, DECL_SOURCE_LOCATION (t)),
+                        !CP_TYPE_CONST_P (TREE_TYPE (formal))});
+    }
+}
+
 void
 graph::visit_call (tree x, location_t loc)
 {
@@ -423,6 +468,16 @@ graph::visit_call (tree x, location_t loc)
       if ((sink && i == 1) || (standard && insertion_sink (target, a, i, n)))
         consume_argument (a, loc);
     }
+  vector<call_loan> simultaneous;
+  collect_call_loans (simultaneous, x, target, n, member, loc);
+  if (simultaneous.size () > 1
+      && std::any_of (simultaneous.begin (), simultaneous.end (),
+                      [] (const call_loan &a) { return a.writable; }))
+    {
+      unsigned site = push (action::call_loans, NULL_TREE, loc);
+      code[site].operation.part = call_arguments.size ();
+      call_arguments.push_back (std::move (simultaneous));
+    }
   if (!ctor && !assignment && wrapper_kind != wrapper::ordinary
       && !strcmp (name, "construct"))
     {
@@ -433,7 +488,6 @@ graph::visit_call (tree x, location_t loc)
   if (!ctor && n && checked_outputs.count (DECL_UID (target)))
     {
       tree p = TYPE_ARG_TYPES (TREE_TYPE (target));
-      live_set results;
       for (int i = 0; i < n && p; ++i, p = TREE_CHAIN (p))
         {
           tree formal = TREE_VALUE (p);
@@ -442,8 +496,6 @@ graph::visit_call (tree x, location_t loc)
           tree dst = output_object (arg (x, i));
           if (!dst)
             continue;
-          if (!results.insert (dst).second)
-            reject (loc, 2001, "overlapping output arguments", DECL_SOURCE_LOCATION (dst));
           // A verified output writes the entire direct object, or starts
           // the payload lifetime of a deferred or forwarded output slot.
           if (cpp2_wrapper (value_type (dst)) == wrapper::ordinary)
