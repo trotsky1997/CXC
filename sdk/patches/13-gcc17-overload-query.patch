@@ -1,0 +1,93 @@
+--- a/gcc/c-family/c.opt
++++ b/gcc/c-family/c.opt
+@@ -2007,6 +2007,10 @@
+ C++ Joined RejectNegative NoDWARFRecord Var(cxc_diagnostic_facts)
+ -fcx-diagnostic-facts=<path>	Write accepted C++ diagnostics and typed context as JSON lines.
+
++fcx-overload-report=
++C++ Joined RejectNegative NoDWARFRecord Var(cxc_overload_report)
++-fcx-overload-report=<path>	Write observed C++ overload decisions as JSON lines.
++
+ fdiagnostics-show-template-tree
+ C++ ObjC++ Var(flag_diagnostics_show_template_tree) Init(0)
+ Print hierarchical comparisons when template types are mismatched.
+--- a/gcc/cp/lex.cc
++++ b/gcc/cp/lex.cc
+@@ -85,7 +85,7 @@
+   if (flag_cxc_safety || cxc_safety_report)
+     cxc_safety_finish ();
+   c_common_finish ();
+-  if (cxc_diagnostic_facts)
++  if (cxc_diagnostic_facts || cxc_overload_report)
+     cxc_facts::finish ();
+ }
+
+@@ -347,7 +347,7 @@
+ bool
+ cxx_init (void)
+ {
+-  if (cxc_diagnostic_facts)
++  if (cxc_diagnostic_facts || cxc_overload_report)
+     cxc_facts::init ();
+   if (flag_cxc_safety || cxc_safety_report)
+     cxc_safety_init ();
+--- a/gcc/cp/call.cc
++++ b/gcc/cp/call.cc
+@@ -543,6 +543,8 @@
+   bool rewritten () const { return (flags & LOOKUP_REWRITTEN); }
+   bool reversed () const { return (flags & LOOKUP_REVERSED); }
+ };
++
++#include "cxc-overload.inc"
+
+ /* Returns true iff T is a null pointer constant in the sense of
+    [conv.ptr].  */
+@@ -5301,6 +5303,8 @@
+
+   cand = perform_overload_resolution (fn, *args, &candidates, &any_viable_p,
+ 				      complain);
++  if (cxc_overload_report)
++    cxc_overload::observe (candidates, cand, any_viable_p, false, complain);
+
+   if (!cand)
+     {
+@@ -12310,6 +12314,8 @@
+ 	      return cp_build_init_expr (instance, ctor);
+ 	    }
+ 	}
++      if (cxc_overload_report)
++	cxc_overload::observe (candidates, nullptr, false, true, complain);
+       if (complain & tf_error)
+ 	complain_about_no_candidates_for_method_call (instance, candidates,
+ 						      explicit_targs, basetype,
+@@ -12321,6 +12327,8 @@
+   else
+     {
+       cand = tourney (candidates, complain);
++      if (cxc_overload_report)
++	cxc_overload::observe (candidates, cand, true, true, complain);
+       if (cand == 0)
+ 	{
+ 	  char *pretty_name;
+--- a/gcc/cp/name-lookup.cc
++++ b/gcc/cp/name-lookup.cc
+@@ -34,6 +34,7 @@
+ #include "c-family/name-hint.h"
+ #include "c-family/known-headers.h"
+ #include "c-family/c-spellcheck.h"
++#include "cxc-diagnostic-api.inc"
+ #include "bitmap.h"
+
+ static cxx_binding *cxx_binding_make (tree value, tree type);
+@@ -1823,7 +1824,10 @@
+   auto_cond_timevar tv (TV_NAME_LOOKUP);
+   name_lookup lookup (name);
+   lookup.tentative = tentative;
+-  return lookup.search_adl (fns, args);
++  tree found = lookup.search_adl (fns, args);
++  if (cxc_overload_report && !tentative)
++    cxc_facts::adl (name, fns, found, lookup.scopes);
++  return found;
+ }
+
+ /* FNS is an overload set of conversion functions.  Return the

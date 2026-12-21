@@ -616,10 +616,16 @@ std::string quoted(const std::string& value)
 // During bootstrapping the same driver source may be linked to a previous
 // generation of GCC. Advertise optional output only for a matching frontend.
 // The distribution already pins the source and the installed compiler files.
-bool diagnostic_facts(const std::string& self)
+struct FrontendReports
+{
+	bool diagnostics = false;
+	bool overloads = false;
+};
+
+FrontendReports frontend_reports(const std::string& self)
 {
 	if (!hosted())
-		return false;
+		return {};
 	const size_t slash = self.find_last_of("/\\");
 	const std::string dir = slash == std::string::npos ? "." : self.substr(0, slash);
 	for (const char* layout : { "/../share/cxc/gcc-source.json", "/../lib/cxc/gcc/share/cxc/gcc-source.json" })
@@ -636,10 +642,14 @@ bool diagnostic_facts(const std::string& self)
 		const size_t n = std::fread(buffer, 1, sizeof buffer, raw);
 		std::fclose(raw);
 		std::string manifest(buffer, n);
-		return manifest.find("\"gcc/cxc-diagnostic-facts.inc\"") != std::string::npos &&
+		FrontendReports result;
+		result.diagnostics = manifest.find("\"gcc/cxc-diagnostic-facts.inc\"") != std::string::npos &&
 			manifest.find("\"patches/11-gcc17-diagnostic-facts.patch\"") != std::string::npos;
+		result.overloads = result.diagnostics && manifest.find("\"gcc/cxc-overload.inc\"") != std::string::npos &&
+			manifest.find("\"patches/13-gcc17-overload-query.patch\"") != std::string::npos;
+		return result;
 	}
-	return false;
+	return {};
 }
 
 bool read_bytes(FILE* file, std::string& data)
@@ -675,7 +685,7 @@ struct Compilation
 
 	Compilation(const Request& request, const std::string& self)
 		: request(request), exit_code(2), skip(nullptr), error(request.error), facts_status("driver-error"),
-		  capability(request.engine == "gcc" && diagnostic_facts(self))
+		  capability(request.engine == "gcc" && frontend_reports(self).diagnostics)
 	{}
 
 	const char* skip_facts(const Request& request) const
@@ -826,6 +836,7 @@ struct Compilation
 
 void describe(const Request& request, const Strings& argv, const std::string& self)
 {
+	const auto reports = request.engine == "gcc" ? frontend_reports(self) : FrontendReports{};
 	std::cout << "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":" << quoted(kVersion)
 			  << ",\"upstream\":" << quoted(kUpstream) << ",\"backend\":" << quoted(request.engine)
 			  << ",\"inProcess\":true,\"gnuDriver\":" << (hosted() ? "\"17-20261213\"" : "null")
@@ -833,8 +844,8 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
 			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
-			  << ",\"diagnosticFacts\":"
-			  << (request.engine == "gcc" && diagnostic_facts(self) ? "\"cxc.diagnostic-facts.v1\"" : "null")
+			  << ",\"diagnosticFacts\":" << (reports.diagnostics ? "\"cxc.diagnostic-facts.v1\"" : "null")
+			  << ",\"overloadReport\":" << (reports.overloads ? "\"cxc.overload.v1\"" : "null")
 #ifdef CXC_CROSS_MINGW
 			  << ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true"
 #endif
@@ -879,6 +890,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
 					  "  --runtime=freestanding          cxlibc, cxlibcpp, cxcabi, cxcrt, cxcunwind\n"
 					  "  --json                          compile and report one cxc.compile.v1 result\n"
+					  "  -fcx-overload-report=FILE       record C++ lookup and ranking decisions for one input\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 

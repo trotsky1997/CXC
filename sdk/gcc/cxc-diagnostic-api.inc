@@ -9,6 +9,7 @@ namespace cxc_facts {
 void init ();
 void finish ();
 void remember (tree, const vec<tree, va_gc> *, location_t);
+void adl (tree, tree, tree, const vec<tree, va_heap, vl_embed> *);
 
 enum class issue { deleted, conversion, constraint, failed_atom, invalid_requirement };
 

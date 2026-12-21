@@ -13,6 +13,9 @@ witness *witness::active;
 static FILE *output;
 static unsigned ordinal;
 static bool failed;
+static FILE *decisions;
+static unsigned decision_id;
+static bool decision_failed;
 
 static json::value *
 point (location_t loc)
@@ -388,8 +391,8 @@ severity (diagnostics::kind level)
 // ESC, unquoted. Escape them here without touching the live text sink.
 // A host file name containing an invalid UTF-8 byte must not invalidate
 // every other field of the JSON record. Substitute U+FFFD for such bytes.
-static void
-write_event (const json::object &item)
+static bool
+write_event (FILE *stream, const json::object &item)
 {
   pretty_printer pp;
   item.print (&pp, false);
@@ -409,15 +412,15 @@ write_event (const json::object &item)
               continue;
             }
         }
-      fwrite (start, 1, p - start, output);
+      fwrite (start, 1, p - start, stream);
       if (c < 0x20)
-        fprintf (output, "\\u%04x", (unsigned) c);
+        fprintf (stream, "\\u%04x", (unsigned) c);
       else
-        fputs ("\\ufffd", output);
+        fputs ("\\ufffd", stream);
       start = p + 1;
     }
-  fwrite (start, 1, end - start, output);
-  failed = fputc ('\n', output) == EOF || fflush (output) || ferror (output);
+  fwrite (start, 1, end - start, stream);
+  return fputc ('\n', stream) == EOF || fflush (stream) || ferror (stream);
 }
 
 static void
@@ -464,13 +467,150 @@ observe (const diagnostics::context &dc, const diagnostics::diagnostic_info &d,
     }
   item.set ("instantiations", frames ());
   item.set ("facts", facts (loc, d.m_kind));
-  write_event (item);
+  failed = write_event (output, item);
+  errno = saved;
+}
+
+// The lookup and the ranking records are different compiler events. Do
+// not join them by spelling alone (a line can contain multiple calls).
+static bool recording_decision;
+
+bool
+capture_decision (location_t loc)
+{
+  if (!decisions || decision_failed || recording_decision
+      || loc <= BUILTINS_LOCATION || processing_template_decl
+      || in_system_header_at (expansion_point_location (loc)))
+    return false;
+  recording_decision = true;
+  return true;
+}
+
+void
+describe_candidate (json::object &item, tree decl)
+{
+  if (!decl || decl == error_mark_node || !DECL_P (decl))
+    return;
+  tree fn = subject (decl);
+  if (!fn || !DECL_P (fn))
+    return;
+  item.set ("declaration", point (DECL_SOURCE_LOCATION (fn)));
+  tree id = DECL_NAME (fn);
+  if (TREE_CODE (fn) == FUNCTION_DECL && DECL_CONSTRUCTOR_P (fn)
+      && typed (DECL_CONTEXT (fn)) && TYPE_NAME (DECL_CONTEXT (fn))
+      && TREE_CODE (TYPE_NAME (DECL_CONTEXT (fn))) == TYPE_DECL)
+    id = DECL_NAME (TYPE_NAME (DECL_CONTEXT (fn)));
+  if (id && TREE_CODE (id) == IDENTIFIER_NODE)
+    item.set_string ("name", IDENTIFIER_POINTER (id));
+  if (TREE_CODE (fn) != FUNCTION_DECL || !typed (TREE_TYPE (fn)))
+    return;
+  spell (item, "signature", fn);
+  item.set_bool ("template", TREE_CODE (decl) == TEMPLATE_DECL
+                 || (DECL_LANG_SPECIFIC (fn) && DECL_TEMPLATE_INFO (fn)));
+  item.set_bool ("deleted", DECL_DELETED_FN (fn));
+}
+
+void
+describe_conversion (json::object &item, tree from, tree to, location_t loc)
+{
+  if (from && !TYPE_P (from) && EXPR_P (from))
+    from = TREE_TYPE (from);
+  if (typed (from))
+    spell (item, "actualType", from);
+  if (typed (to))
+    spell (item, "expectedType", to);
+  item.set ("argumentLocation", point (loc));
+}
+
+void
+decision (json::object &item, location_t loc)
+{
+  item.set_string ("schema", "cxc.overload.v1");
+  item.set_integer ("event", ++decision_id);
+  item.set ("location", point (loc));
+  item.set ("instantiations", frames ());
+  if (current_function_decl && TREE_CODE (current_function_decl) == FUNCTION_DECL)
+    spell (item, "inFunction", current_function_decl);
+  decision_failed = write_event (decisions, item);
+  recording_decision = false;
+}
+
+static json::array *
+lookup_results (tree fns)
+{
+  auto result = new json::array;
+  if (fns && OVL_P (fns))
+    for (lkp_iterator it (fns); it; ++it)
+      {
+        auto candidate = new json::object;
+        describe_candidate (*candidate, *it);
+        result->append (candidate);
+      }
+  return result;
+}
+
+void
+adl (tree name, tree ordinary, tree found,
+     const vec<tree, va_heap, vl_embed> *scopes)
+{
+  location_t loc = input_location;
+  if (!name || TREE_CODE (name) != IDENTIFIER_NODE || !capture_decision (loc))
+    return;
+  const int saved = errno;
+  json::object item;
+  item.set_string ("kind", "lookup");
+  item.set_string ("name", IDENTIFIER_POINTER (name));
+  item.set ("ordinary", lookup_results (ordinary));
+  item.set ("combined", lookup_results (found));
+  // A searched namespace matters even when it contributed no candidate.
+  // Never force module loading to re-query it for a negative result.
+  auto searched = new json::array;
+  for (unsigned n = scopes ? scopes->length () : 0; n--;)
+    {
+      tree scope = (*scopes)[n];
+      if (TREE_CODE (scope) != NAMESPACE_DECL && !RECORD_OR_UNION_TYPE_P (scope))
+        continue;
+      auto entry = new json::object;
+      if (TREE_CODE (scope) == NAMESPACE_DECL)
+        {
+          entry->set_string ("kind", "namespace");
+          if (scope == global_namespace)
+            entry->set_string ("name", "::");
+          else
+            spell (*entry, "name", scope);
+        }
+      else
+        {
+          entry->set_string ("kind", "class");
+          spell (*entry, "name", scope);
+          scope = TYPE_NAME (scope);
+        }
+      if (scope && DECL_P (scope))
+        entry->set ("declaration", point (DECL_SOURCE_LOCATION (scope)));
+      searched->append (entry);
+    }
+  item.set ("searched", searched);
+  decision (item, loc);
   errno = saved;
 }
 
 void
 init ()
 {
+  if (cxc_overload_report)
+    {
+      if (cxc_diagnostic_facts
+          && !filename_cmp (cxc_overload_report, cxc_diagnostic_facts))
+        fatal_error (UNKNOWN_LOCATION, "CXC reports need distinct output paths");
+      decisions = fopen (cxc_overload_report, "wb");
+      if (!decisions)
+        fatal_error (UNKNOWN_LOCATION, "cannot open CXC overload report %qs: %m",
+                     cxc_overload_report);
+      decision_id = 0;
+      decision_failed = false;
+    }
+  if (!cxc_diagnostic_facts)
+    return;
   output = fopen (cxc_diagnostic_facts, "wb");
   if (!output)
     fatal_error (UNKNOWN_LOCATION, "cannot open CXC diagnostic facts %qs: %m",
@@ -484,6 +624,22 @@ init ()
 void
 finish ()
 {
+  // Even a translation unit with no named calls must be distinguishable
+  // from a missing, truncated or unsupported report.
+  if (decisions && !decision_failed)
+    {
+      json::object end;
+      end.set_string ("schema", "cxc.overload.v1");
+      end.set_string ("kind", "end");
+      end.set_integer ("events", decision_id);
+      decision_failed = write_event (decisions, end);
+    }
+  if (decisions && (fclose (decisions) || decision_failed))
+    fatal_error (UNKNOWN_LOCATION, "cannot write CXC overload report %qs",
+                 cxc_overload_report);
+  decisions = nullptr;
+  if (!cxc_diagnostic_facts)
+    return;
   diagnostics::cxc_event::report = nullptr;
   delete sites;
   sites = nullptr;
