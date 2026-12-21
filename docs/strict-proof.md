@@ -169,6 +169,68 @@ argument to a multi-argument constructor can be treated as possibly consumed
 when the final constructor's effects are unknown. These cases need projection
 identities and richer constructor summaries for greater precision.
 
+## Range-based loops
+
+A [range-based loop](https://eel.is/c++draft/stmt.ranged) tests its
+hidden cursor against an end value before it dereferences the cursor and
+later advances it. For example, this function needs no raw-pointer grant
+in Strict or Verified mode.
+
+```cpp
+#include <initializer_list>
+
+int count_true() {
+    int count = 0;
+    for (bool flag : {false, true})
+        if (flag) ++count;
+    return count;
+}
+```
+
+The [operation checker](../sdk/gcc/cxc-safety-ops.inc) recognizes the
+actual artificial begin declaration of the active GCC loop. It checks the
+scope and function of all three generated declarations, the immediately
+nested block, matching pointer types and element type. Its exception covers
+only the generated `*begin` and `++begin`. The source must be a fixed-bound
+built-in array or an SDK instantiation of
+[`std::initializer_list`](https://eel.is/c++draft/support.initlist.access) or
+[`std::array`](https://eel.is/c++draft/array.overview) with pointer iterators.
+The latter's iterator type is implementation-defined.
+
+No capability is added to the surrounding scope. Explicit operations such
+as `*p` in a loop over a list of pointers, `++p` in the same macro expansion,
+or `*a.begin()` on a standard array retain their own checks. Portable mode
+still diagnoses the signed increment of `count` above with `CX3008`. A
+custom raw-pointer range keeps both `CX1003` and `CX1004` because the
+checker lacks an endpoint guarantee. This is a conservative policy decision.
+
+[Range.lean](../formal/Strict/Range.lean) models those observations separately
+from the execution of the traversal. `complete` proves that a full traversal
+can perform the generated reads and advances and has exactly the prescribed
+number of reads, including zero for an empty range. It assumes a valid
+range at entry, a common live sequence for nonempty ranges, the specified
+library endpoints and a body that preserves cursor validity and completes
+each iteration. It does not prove that a reference or initializer list
+has live backing storage, that its elements are initialized, or that arbitrary
+user code preserves those properties. The GCC evidence extraction and SDK
+headers are trusted inputs to this model.
+
+`weak_counterexample` shows why recognizing a generated begin declaration
+alone is insufficient. A custom range can report different endpoints when
+there are zero live elements. The first read then has no legal step.
+`Explore.lean` enumerates 768 combinations of five evidence checks, four
+origins and six operators. The corrected rule approves six combinations.
+Omitting the source guard admits two further operations on custom ranges.
+
+The model-only command above runs the enumeration and proof audit. Run the
+compiler regressions separately to check the exact diagnostic and grant
+sets for the generated and handwritten operations.
+
+```sh
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 29 \
+    --filter 'range cursor' --json /tmp/range-tests.json
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

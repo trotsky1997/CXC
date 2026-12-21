@@ -77,6 +77,70 @@ untrusted_pointer (tree p)
   return p != current_class_ptr && !REFERENCE_REF_P (p);
 }
 
+// GCC lowers a range-for to three hidden declarations in sk_for. While it
+// builds ++begin and *begin, the active scope is the immediately nested
+// block. User expressions at the same location (including macro expansions)
+// must never inherit an exemption from the generated cursor.
+static bool
+generated_range_cursor (tree cursor)
+{
+  if (processing_template_decl || !cursor || !VAR_P (cursor)
+      || !DECL_ARTIFICIAL (cursor) || DECL_NAME (cursor) != for_begin__identifier
+      || !raw_pointer (cursor))
+    return false;
+  cxx_binding *begin = IDENTIFIER_BINDING (for_begin__identifier);
+  cxx_binding *end = IDENTIFIER_BINDING (for_end__identifier);
+  cxx_binding *range = IDENTIFIER_BINDING (for_range__identifier);
+  if (!begin || !end || !range || begin->value != cursor || !begin->scope
+      || begin->scope->kind != sk_for || end->scope != begin->scope
+      || range->scope != begin->scope || !current_binding_level
+      || current_binding_level->kind != sk_block
+      || current_binding_level->level_chain != begin->scope)
+    return false;
+  tree limit = end->value, source = range->value;
+  if (!source || !VAR_P (source) || !DECL_ARTIFICIAL (source)
+      || !limit || !VAR_P (limit) || !DECL_ARTIFICIAL (limit)
+      || DECL_CONTEXT (cursor) != current_function_decl
+      || DECL_CONTEXT (limit) != current_function_decl
+      || DECL_CONTEXT (source) != current_function_decl
+      || !value_type (limit) || !same_type_p (TREE_TYPE (cursor), TREE_TYPE (limit)))
+    return false;
+  tree type = value_type (source), element = TREE_TYPE (TREE_TYPE (cursor));
+  if (!type || !element || element == error_mark_node)
+    return false;
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    {
+      tree domain = TYPE_DOMAIN (type);
+      return domain && TYPE_MAX_VALUE (domain)
+             && TREE_CODE (TYPE_MAX_VALUE (domain)) == INTEGER_CST
+             && same_type_p (element, TREE_TYPE (type));
+    }
+
+  // Arbitrary user begin/end implementations can return unrelated raw
+  // pointers. Require the SDK's primary library template and element type.
+  type = TYPE_MAIN_VARIANT (type);
+  if (!CLASS_TYPE_P (type) || !CLASSTYPE_TEMPLATE_INSTANTIATION (type)
+      || !CLASSTYPE_TEMPLATE_INFO (type) || CP_TYPE_CONTEXT (type) != std_node
+      || !in_system_header_at (DECL_SOURCE_LOCATION (TYPE_MAIN_DECL (type))))
+    return false;
+  tree primary = CLASSTYPE_TI_TEMPLATE (type);
+  if (!primary || TREE_CODE (primary) != TEMPLATE_DECL || !PRIMARY_TEMPLATE_P (primary)
+      || !in_system_header_at (DECL_SOURCE_LOCATION (primary)))
+    return false;
+  tree args = CLASSTYPE_TI_ARGS (type);
+  if (!args || TREE_CODE (args) != TREE_VEC || TREE_VEC_LENGTH (args) < 1)
+    return false;
+  tree item = TREE_VEC_ELT (args, 0);
+  if (!item || !TYPE_P (item)
+      || !same_type_ignoring_top_level_qualifiers_p (element, item))
+    return false;
+  if (is_std_init_list (type))
+    return TREE_VEC_LENGTH (args) == 1 && CP_TYPE_CONST_P (element);
+  return DECL_NAME (primary) == get_identifier ("array")
+         && TREE_VEC_LENGTH (args) == 2 && TREE_VEC_ELT (args, 1)
+         && TREE_CODE (TREE_VEC_ELT (args, 1)) == INTEGER_CST;
+}
+
 static void
 indexed (location_t loc, tree base, tree subscript)
 {
@@ -179,7 +243,8 @@ cxc_check_operation (location_t loc, cxc_operation op, tree value, tree other)
     case CX_STAR:
     case CX_ARROW:
       if (value && (!processing_template_decl || !type_dependent_expression_p (value))
-          && untrusted_pointer (value))
+          && untrusted_pointer (value)
+          && !(op == CX_STAR && generated_range_cursor (value)))
         require (loc, "pointer_deref", 1003, "raw pointer access requires unsafe(pointer_deref)");
       break;
     case CX_INDEX:
@@ -224,6 +289,8 @@ cxc_check_binary (location_t loc, tree_code op, tree lhs, tree rhs)
       && (raw_pointer (lhs) || raw_pointer (rhs) || TREE_CODE (t) == ARRAY_TYPE
           || (value_type (rhs) && TREE_CODE (value_type (rhs)) == ARRAY_TYPE)))
     {
+      if (op == PREINCREMENT_EXPR && !rhs && generated_range_cursor (lhs))
+        return;
       cxc_check_operation (loc, CX_POINTER_ARITHMETIC, lhs);
       return;
     }

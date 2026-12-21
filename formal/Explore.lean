@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Strict.Counterexamples
+import Strict.Range
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -18,7 +19,34 @@ private def alphabet : List (String × Cmd) := [
 private def initial : List (String × World) :=
   [("empty", empty), ("live", owned), ("zero-size", [.owned 0])]
 
+-- The IDs are observable only through equality. For each source family
+-- and operator, enumerate both answers to all five evidence checks.
+private def rangeChecks : IO Unit := do
+  let origins : List Range.Origin := [.builtinArray, .initList, .stdArray, .custom]
+  let ops : List Range.Operation :=
+    [.dereference, .preincrement, .postincrement, .decrement, .offset, .arrow]
+  let mut attempts := 0
+  let mut approved := 0
+  let mut weakOnly := 0
+  for source in origins do
+    for bits in List.range 32 do
+      let operand := if bits.testBit 0 then 7 else 8
+      let e : Range.Evidence := ⟨source, operand, 7, bits.testBit 1,
+        bits.testBit 2, bits.testBit 3, bits.testBit 4⟩
+      for op in ops do
+        attempts := attempts + 1
+        let cursorOp := op == .dereference || op == .preincrement
+        let accepted := Range.allow e op
+        if accepted != (bits == 31 && source != .custom && cursorOp) then
+          throw (IO.userError s!"unexpected range decision {repr e} {repr op}")
+        if accepted then approved := approved + 1
+        if Range.weak e && cursorOp && !accepted then weakOnly := weakOnly + 1
+  unless attempts == 768 && approved == 6 && weakOnly == 2 do
+    throw (IO.userError "incomplete range coverage")
+  IO.println s!"Range cursor approvals {approved}/{attempts}, weak-only approvals {weakOnly}"
+
 def main : IO Unit := do
+  rangeChecks
   let mut joins := 0
   let mut loops := 0
   let mut joinTests := 0

@@ -33,6 +33,65 @@ example("placement", "CX1001", "#include <new>\nint* f(void*x){return new (x) in
 example("release", "CX1002", "void f(int*p){delete p;}")
 example("pointer offset", "CX1004", "int* f(int*p){return p+1;}")
 example("pointer increment", "CX1004", "void f(int*p){++p;}")
+
+# The compiler owns the hidden cursor of a bounded language or SDK range.
+# These checks also exercise explicit pointer operations at the very same
+# macro expansion point and inside nested range scopes.
+ilist = "#include <initializer_list>\n"
+array_header = "#include <array>\n"
+example("range cursor braced list", "", ilist +
+        "int f(){int n=0; for(bool b:{false,true}){if(b) ++n;} return n;}")
+example("range cursor portable list", "", ilist +
+        "void f(){for(bool b:{false,true}){(void)b;}}", "--portable")
+example("range cursor portable user arithmetic", "CX3008", ilist +
+        "int f(){int n=0; for(bool b:{false,true}){if(b) ++n;} return n;}", "--portable")
+example("range cursor fixed array", "", "void f(){int a[]={1,2};for(auto& v:a){v=7;}}")
+example("range cursor literal", "", 'void f(){for(char c:"abc"){(void)c;}}')
+example("range cursor const reference", "",
+        "void f(const int (&a)[2]){for(const auto& v:a){(void)v;}}", "--portable")
+example("range cursor multidimensional", "",
+        "void f(){int a[2][2]={{1,2},{3,4}};for(auto& row:a)for(int x:row){(void)x;}}")
+example("range cursor nested binding", "", ilist +
+        "void f(){for(int v:{1,2}){int a[]={v};for(auto x:a){(void)x;}}}")
+example("range cursor template", "",
+        "template<class T>void f(T&& a){for(auto x:a){(void)x;}}void g(){int a[]={1};f(a);}")
+example("range cursor named list", "", ilist +
+        "void f(std::initializer_list<int> a){for(auto x:a){(void)x;}}", "--verified")
+example("range cursor std array", "", array_header +
+        "void f(){std::array<int,2> a{1,2};for(auto& v:a){v=8;}}")
+example("range cursor const std array", "", array_header +
+        "void f(const std::array<int,2>& a){for(auto v:a){(void)v;}}")
+example("range cursor empty std array", "", array_header +
+        "void f(){std::array<int,0> a{};for(int n:a){(void)n;}}")
+example("range cursor explicit pointer", "CX1004",
+        "void f(int* for_begin){int a[]={1};for(int x:a){(void)x;++for_begin;}}")
+example("range cursor pointer elements", "CX1003", ilist +
+        "void f(){int i=3;for(auto p:{&i}){(void)*p;}}")
+example("range cursor explicit expression", "CX1003",
+        "void f(int (*p)[2]){for(int n:*p){(void)n;}}")
+example("range cursor macro dereference", "CX1003", ilist +
+        "#define EACH(p) for(int n:{1}){(void)n;(void)*(p);}\nvoid f(int* p){EACH(p)}")
+example("range cursor macro increment", "CX1004", ilist +
+        "#define EACH(p) for(int n:{1}){(void)n;++(p);}\nvoid f(int* p){EACH(p)}")
+example("range cursor manual library dereference", "CX1003", array_header +
+        "int f(std::array<int,2>& a){return *a.begin();}")
+example("range cursor raw member iterator", "CX1004",
+        "struct R{int* begin();int* end();}; void f(R& a){for(int n:a){(void)n;}}")
+example("range cursor raw ADL iterator", "CX1003",
+        "struct R{};int* begin(R&);int* end(R&);void f(R& a){for(int n:a){(void)n;}}")
+example("range cursor unrelated template", "CX1004",
+        "namespace local{template<class T>struct array{T* begin();T* end();};}"
+        "void f(local::array<int>& a){for(auto x:a){(void)x;}}")
+example("range cursor custom iterator body", "CX1003",
+        "struct Iter{int* p;int operator*(){return *p;}Iter& operator++();bool operator!=(Iter);};"
+        "struct R{Iter begin(); Iter end();};void f(R& a){for(auto x:a){(void)x;}}")
+example("range cursor visible iterator step", "CX1004",
+        "struct Iter{int* p;int operator*();Iter& operator++(){++p;return *this;}bool operator!=(Iter);};"
+        "struct R{Iter begin(); Iter end();};void f(R& a){for(auto x:a){(void)x;}}")
+example("range cursor separate grant", "CX1004",
+        "void f(int* p){int a[]={1};for(int n:a){(void)n;[[cx::unsafe(\"pointer_deref\")]]"
+        "{(void)*p;}++p;}}", "-fcx-unsafe-categories")
+
 example("pointer subscript", "CX1004", "int f(int*p){return p[0];}")
 example("cast", "CX1005", "int *f(char*p){return reinterpret_cast<int*>(p);}")
 example("qualifier", "CX1005", "int *f(const int*p){return const_cast<int*>(p);}")
@@ -734,6 +793,17 @@ def evaluate(i,case,opt,tmp):
         ok=bool(status and "incompatible safety override" in error)
     if name=="multiple UB diagnostics":
         ok=ok and {"CX3001","CX3004"}<=codes
+    if name.startswith("range cursor "):
+        # A diagnostic on the hidden cursor must never satisfy a negative
+        # test for a handwritten operation in the same macro expansion.
+        if name in ("range cursor raw member iterator", "range cursor raw ADL iterator",
+                    "range cursor unrelated template"):
+            expected_codes={"CX1003", "CX1004"}
+        else:
+            expected_codes={expect} if expect else set()
+        categories=[e.get("category") for e in events if e.get("kind")=="block"]
+        expected_grants=["pointer_deref"] if name=="range cursor separate grant" else []
+        ok=ok and codes==expected_codes and categories==expected_grants
     if bad: ok=False
     execution=None
     if run is not None and ok:

@@ -10,6 +10,8 @@ run_cmd do
     ``Strict.Numeric.check_iff, ``Strict.endpoints, ``Strict.allows_iff, ``Strict.preserves,
     ``Strict.live_loan_blocks_invalidation, ``Strict.consumed_unreadable,
     ``Strict.raw_requires_grant, ``Strict.actual_index_safe, ``Strict.sound,
+    ``Strict.Range.allow_iff, ``Strict.Range.no_user_access, ``Strict.Range.walk_exists,
+    ``Strict.Range.walk_count, ``Strict.Range.complete, ``Strict.Range.weak_counterexample,
     ``Strict.Movement.consumes_iff, ``Strict.Movement.selected_path,
     ``Strict.Movement.may_consume_rejects_read, ``Strict.Movement.copy_preserves,
     ``Strict.Movement.restore_unique, ``Strict.wellFormed_iff, ``Strict.validated, ``Strict.validated_verified,
