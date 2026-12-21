@@ -1,0 +1,29 @@
+-- SPDX-License-Identifier: Apache-2.0
+import Strict
+import Lean
+
+open Lean Elab Command
+
+-- Check the transitive proof dependencies, including imported library lemmas.
+run_cmd do
+  let audited := #[
+    ``Strict.Numeric.check_iff, ``Strict.endpoints, ``Strict.allows_iff, ``Strict.preserves,
+    ``Strict.live_loan_blocks_invalidation, ``Strict.consumed_unreadable,
+    ``Strict.raw_requires_grant, ``Strict.actual_index_safe, ``Strict.sound,
+    ``Strict.wellFormed_iff, ``Strict.validated, ``Strict.validated_verified,
+    ``Strict.ended_share_unreadable, ``Strict.ended_claim_unreadable,
+    ``Strict.Safe.authorized, ``Strict.verified_closed, ``Strict.reject_bad_path,
+    ``Strict.Protocol.exactly_once, ``Strict.Parallel.two_tasks,
+    ``Strict.Examples.leak_is_additional_policy,
+    ``Strict.Counterexamples.weak_join_accepts,
+    ``Strict.Counterexamples.corrected_join_rejects,
+    ``Strict.Counterexamples.weak_one_iteration_accepts,
+    ``Strict.Counterexamples.corrected_loop_rejects,
+    ``Strict.Counterexamples.weak_index_counterexample,
+    ``Strict.Counterexamples.weak_grant_counterexample]
+  for decl in audited do
+    let deps ← collectAxioms decl
+    for dep in deps do
+      unless #[``propext, ``Quot.sound].contains dep do
+        throwError "unexpected dependency {dep} in {decl}"
+  IO.println s!"Audited {audited.size} theorems"

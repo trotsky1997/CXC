@@ -1,0 +1,171 @@
+# Checking the CXC Strict rules with Lean 4
+
+The developer-only [Lean project](../formal) checks a small typed effect
+language. Its central result is [`Strict.validated`](../formal/Strict/Validator.lean).
+If the public checker accepts, **every finite path** has a legal execution
+that preserves the ownership and loan invariant. This includes either arm
+of every branch, nested grants and any finite number of loop iterations.
+The theorem is about the supplied effects. Translating C++ into complete and
+accurate effects remains a compiler obligation.
+
+The design borrows the separation of syntax checks, initialization analysis,
+live loans and runtime preconditions from [Safe C++ D3390, sections 2.1, 2.2
+and 4](https://safecpp.org/draft.html). CXC retains ISO C++ syntax. Callers
+select the policy with compiler options and use
+`[[cx::unsafe("pointer_deref")]]` or `[[cx::unsafe("ffi")]]` on a compound
+statement. The syntax follows [C++ scoped attributes](https://eel.is/c++draft/dcl.attr.grammar).
+An implementation that ignores an attribute provides no corresponding
+enforcement. See the [CXC handbook](../manual/safety.mdx) for the shipped policy.
+
+## Reproduce the checks
+
+The project pins **Lean 4.32.2** and uses only libraries from that toolchain.
+It needs no Mathlib checkout. The SDK, driver and programs compiled by CXC
+have no Lean dependency. With that Lean toolchain, Lake and Python 3 on the
+path, run these commands from the repository root.
+
+```sh
+python3 sdk/tests/proof/run.py --model-only
+python3 sdk/tests/proof/run.py --cxc "$CXC_HOME/bin/cxc" --iso-cxx g++ --json /tmp/proof.json
+```
+
+Use a hosted CXC SDK with its library search path set as for a normal CXC
+build. Substitute `clang++` for `g++` to check the same sources with Clang.
+The runner performs syntax checks only. It never executes a negative sample.
+The optional JSON contains each input, emitted C++ source, expected decision,
+compiler status and CXC events.
+
+[Fixtures.lean](../formal/Strict/Fixtures.lean) prints ISO C++23 from the
+same command trees used by the Lean checker. The printer fails on unsupported
+shapes. The runner first checks each model decision against an explicit
+expectation and replays every serialized input with the standalone checker.
+It then requires a successful reference compilation with
+`-std=c++23 -pedantic-errors -fsyntax-only -Wno-attributes`. CXC runs on the
+identical source with `--strict` or `--verified`, `-fcx-unsafe-categories` and,
+for the bounds and arithmetic cases, `--portable`. The runner compares exit
+status, policy, scoped grant categories, diagnostics and summary. A
+`-Werror=conversion` failure can leave the CXC safety error count at zero.
+Always check the process status as well.
+
+The initial corpus has 66 samples, 28 accepted and 38 rejected. The command
+printer and compiler are outside the proof. Agreement on a corpus gives
+regression evidence for those programs only.
+
+## Replay a typed input
+
+`Check.lean` takes newline-delimited JSON from a file or standard input.
+The following input asks to read an initialized owner. Changing its phase
+to `empty` should give a negative decision.
+
+```sh
+cd formal
+lake build
+lake env lean --run Check.lean - <<'JSON'
+{"mode":"strict","initial":[{"phase":"live","extent":1,"readers":[],"writer":null}],"program":{"step":{"root":0,"op":"read"}}}
+JSON
+```
+
+The checker exits with 0 for all accepted, 1 if any query is rejected, or 2
+for a malformed or empty stream. The typed format follows
+[Wire.lean](../formal/Strict/Wire.lean). For examples of every generated
+shape, run `lake env lean --run Cases.lean` and inspect each row's `query`.
+The decoder rejects missing or unrecognized fields on round-trip. Input
+grants cannot be supplied by the caller. The checker starts with none.
+Use this format for offline regression tests on small trusted fixtures.
+It is an internal interchange format, with no new C++ grammar or production
+compiler stage.
+
+## What the proof covers
+
+| File | Checked property | Assumptions or limits |
+| --- | --- | --- |
+| [Core](../formal/Strict/Core.lean) | `allows_iff` relates executable guards to declarative `Legal`. `preserves` maintains unique reader slots, writer exclusivity and live ownership. | Each storage root is canonical. Overlapping locations must share a root. |
+| [Validator](../formal/Strict/Validator.lean) | `wellFormed_iff` checks the entry invariant. Ended loan slots cannot immediately be read. | A slot may be reused only after all references to its previous binding are dead. |
+| [Analysis](../formal/Strict/Analysis.lean) | `sound` relates the checker to independent `Path` and `Safe` relations. Every path reaches a state in the computed output set. | A loop certificate is checked for entry and closure. Missing or overly broad certificates can cause conservative rejection. |
+| [Boundaries](../formal/Strict/Boundaries.lean) | `reject_bad_path` rules out acceptance if one path has no legal run. `Safe.authorized` requires a matching local grant for each raw action. Verified mode rejects even unused grants. | Raw actions model audited reads with no hidden changes to tracked state. They transfer responsibility for pointer validity and foreign preconditions to the reviewer. |
+| [Numeric](../formal/Strict/Numeric.lean) | `Numeric.check_iff` proves endpoint tests equivalent to obligations for every represented value. It covers sums, lossless narrowing, shift counts, zero divisors and signed minimum divided or reduced modulo minus one. | Supply sound inclusive operand intervals, promoted types, target extrema and width. Intervals must be nonempty. No inference about unmodeled conversions or floating point follows. |
+| [Protocol](../formal/Strict/Protocol.lean) | `exactly_once` proves one successful acquisition and one close on every finite exit for a designated handle under `checkClosed`. Only acquisition, read and close may operate on that root. | An additional candidate policy. Include cleanup edges and distinguish failed acquisition. There is no termination or liveness guarantee. |
+| [Parallel](../formal/Strict/Parallel.lean) | `two_tasks` proves both independent runs legal and excludes every same-root access pair involving a possible write. Opaque operations fail this check even with a grant. | An additional sufficient rule for two tasks. It requires complete effects, shared root identities and disjoint storage for distinct roots. It does not model a scheduler, atomics, lock protocols or the full [C++ memory model](https://eel.is/c++draft/intro.races). |
+
+A cell can be empty, live, spent or retired. A consuming call moves a live
+owner to spent. Assignment restores a spent owner. Scope exit retires a root.
+The model tracks the source of a move to a sink. A cast to an xvalue alone
+has no consuming effect. Borrow slots are qualified by their root. A shared
+loan excludes writers. A mutable loan excludes both other loans and direct
+owner reads. A potential reallocation, consuming call or lifetime end
+requires all loans to have ended. An index with range `[lo, hi]` needs
+`0 ≤ lo ≤ hi < extent`. The theorem `actual_index_safe` then applies to any
+runtime index inside the supplied interval.
+
+The checker keeps both possible worlds at a branch and checks the continuation
+for **all** of them. A loop provides a finite set of possible header worlds.
+Entry must belong to it and every body result from every member must stay
+inside it. `Path` ignores the certificate and permits arbitrary finite loop
+unrollings. The proof proceeds by induction on those paths. This reference
+algorithm can grow exponentially at joins. It is suitable for small models.
+
+## Find counterexamples before changing the compiler
+
+Run `lake env lean --run Explore.lean` inside `formal`. The bounded search
+uses three initial worlds and thirteen actions, including an empty step.
+With this alphabet the permissive join differs from the checked join on
+714 of 6,591 triples. A body passes once and fails on the second iteration
+in 59 of 507 two-action cases. These are counts for the model only.
+
+[Counterexamples.lean](../formal/Strict/Counterexamples.lean) includes
+machine-checked witnesses and the repairs.
+
+| Candidate | Witness | Repair |
+| --- | --- | --- |
+| Accept if one predecessor permits the continuation | `int x; if (flag) x = 9; return x;` | Require initialization on every predecessor. The path that skips assignment independently prohibits acceptance. |
+| Check only the first iteration | A loop repeatedly moves from the same string into a local sink. | Require closure at the loop header. The two-consumption path rules out **every** proposed header. |
+| Allow an upper bound equal to the extent | Read element `n` of an array of length `n`. | Use a strict upper bound and check the lower bound before any unsigned conversion. |
+| Accept a raw operation under any grant | A pointer read inside an `ffi` grant. | Check the exact capability. Nested blocks restore the outer set on exit. |
+
+Run `lake env lean Audit.lean` to inspect the transitive dependencies of the
+principal results. The audit allows only Lean's built-in `propext` and
+`Quot.sound`. The project treats Lean warnings as errors.
+[Examples.lean](../formal/Strict/Examples.lean) also checks malformed accesses,
+multi-root isolation, release, resource leaks, task conflicts and loop closure.
+
+## Keep the diagnostic categories distinct
+
+* **Undefined when evaluated** includes a read through a built-in subscript
+  one past the end, a zero integer divisor, an unrepresentable signed quotient
+  and a negative or too-large shift count. See [subscripting](https://eel.is/c++draft/expr.sub),
+  [indirection](https://eel.is/c++draft/expr.unary.op),
+  [division](https://eel.is/c++draft/expr.mul) and
+  [shifts](https://eel.is/c++draft/expr.shift).
+* **A possible violation** includes conditional initialization, a range that
+  includes an invalid index, or a borrow across a call that might invalidate
+  its storage. The frontend can reject or require a checked operation when it
+  lacks sufficient evidence. A rejection alone does not prove a bad execution.
+* **Additional policy** includes overlapping mutable borrows without an actual
+  conflicting C++ access, observing a moved-from string with `empty()`, an
+  implicit conversion from an unrestricted `int` to `unsigned char`, and a
+  missed application-level close. A [moved-from library object](https://eel.is/c++draft/lib.types.movedfrom)
+  can remain valid and [integral conversion](https://eel.is/c++draft/conv.integral)
+  can have defined, lossy semantics. These diagnostics enforce a stronger
+  contract. A grant is an audit boundary and cannot make undefined C++ valid.
+
+## Frontend obligations
+
+1. Consume resolved declarations and typed conversions after instantiation.
+   Use the target layout. Distinguish a selected move constructor or
+   consuming call from a cast, a copy and a non-consuming reference binding.
+2. Track canonical storage and all possible origins through aliases, views,
+   aggregate fields and returned borrows. Compute last reachable use backward.
+   Include destructors, exceptional exits and loop back edges before ending a loan.
+3. In a compact implementation intersect definite facts and union possible
+   origins and invalidations at joins. Invalidate bounds on mutation of the
+   index, receiver or a possible alias. Treat unknown effects conservatively.
+4. Apply lexical grants to their exact categories. Keep dataflow checks
+   active inside grants and check calls into separately compiled code under
+   an explicit contract. Lower hidden effects before certifying a summary.
+5. Preserve the compiler's single typed pipeline. Use JSON only for testing.
+   [The compiler architecture](../spec.md) rules out reparsing source or
+   diagnostic output to recover semantic facts.
+
+The proof does not cover arbitrary C++ aliasing, complete lifetime inference,
+unmodeled exceptional exits, dependency contracts, ABI lowering, optimizations,
+generated machine code or the implementations of foreign operations.
