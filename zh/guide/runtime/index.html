@@ -80,10 +80,10 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 </tr>
 <tr>
 <td><code>libcxrt.a</code></td>
-<td>有符号与无符号的 128 位除法和余数、对齐分配、写出数据和退出进程</td>
+<td>有符号与无符号的 128 位除法和余数、对齐分配、写出数据、原子等待与唤醒、退出进程</td>
 </tr>
 </tbody></table></div>
-<p>链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。<code>new</code> 分配失败时可能终止进程。需要恢复时可用 <code>cx::rt::buffer</code>，检查其布尔值再继续。</p>
+<p>链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。智能指针原子等待使用 Linux 的 futex 或 Windows 的 WaitOnAddress。链接到等待实现的 Windows 程序需要系统同步接口。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。<code>new</code> 分配失败时可能终止进程。需要恢复时可用 <code>cx::rt::buffer</code>，检查其布尔值再继续。</p>
 <p>宿主环境中还提供<a href="https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx">六个应用模块</a>，与 ISO 标准库分开维护。可以参考<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp">联合示例</a>。选择头文件形式时传入 <code>-DCX_USE_HEADERS</code>。直接调用编译器构建该示例需要 <code>-pthread</code>，Windows 还要链接 <code>-lws2_32</code>。</p>
 <h2 id="在无宿主环境使用标准模块">在无宿主环境使用标准模块<a href="#在无宿主环境使用标准模块" class="anchor" aria-label="链接到该标题">#</a></h2><p>将下列代码保存为 <code>hello.cpp</code>。在 Linux x86-64 和 Windows x64 上，<code>cxlib++/1</code> 提供 <code>std</code> 模块的一个子集。使用 <code>std::println</code> 无需安装系统 C++ 标准库。</p>
 <div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-keyword">import</span> std;
@@ -98,16 +98,27 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 <div class="code"><div class="file"><span>bash</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">-fmodules</span> <span class="hljs-attr">--runtime</span>=freestanding <span class="hljs-attr">-x</span> c++ <span class="hljs-attr">-c</span> PREFIX/include/c++/17.0.0/cx/std.cppm <span class="hljs-attr">-o</span> std.o
 cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">-fmodules</span> <span class="hljs-attr">--runtime</span>=freestanding hello.cpp std.o <span class="hljs-attr">-o</span> hello</code></pre></div><p>也可直接执行 <code>cx run hello.cpp --runtime freestanding --release</code>。CX 自动处理编译顺序和缓存。</p>
 <h3 id="支持范围">支持范围<a href="#支持范围" class="anchor" aria-label="链接到该标题">#</a></h3><ul>
-<li>需要 C++23 或更高版本。也可以通过 <code>&lt;memory&gt;</code>、<code>&lt;vector&gt;</code>、<code>&lt;string&gt;</code>、<code>&lt;format&gt;</code> 和 <code>&lt;print&gt;</code> 使用相应的接口。<code>-nostdinc</code> 和 <code>-nostdinc++</code> 都会关闭这组头文件的自动查找。</li>
+<li>需要 C++23 或更高版本。也可以通过 <code>&lt;charconv&gt;</code>、<code>&lt;memory&gt;</code>、<code>&lt;vector&gt;</code>、<code>&lt;string&gt;</code>、<code>&lt;format&gt;</code> 和 <code>&lt;print&gt;</code> 使用相应的接口。<code>-nostdinc</code> 和 <code>-nostdinc++</code> 都会关闭这组头文件的自动查找。</li>
 <li>CX 实现了默认分配器、<code>make_unique</code>、动态数组、基础字符串、格式串检查和输出。<code>array</code>、<code>span</code>、<code>unique_ptr</code>、<code>optional</code>、<code>expected</code> 和部分算法使用随附的 GNU 标准库头文件。具体导出项见<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/runtime/include/cx/std.cppm">模块接口</a>。</li>
-<li><code>print</code>、<code>println</code>、<code>format</code> 和 <code>format_to</code> 支持窄字符串、<code>char</code>、布尔和最多 64 位的整数。格式串支持大括号转义、位置参数、整数进制、符号和补零，例如 <code>&quot;{0:#06x}&quot;</code>。无效字面量会在编译期报错。</li>
-<li>该子集未提供浮点格式化、自定义格式化器、<code>vector&lt;bool&gt;</code>、自定义分配器或宿主流。<code>vector</code> 的下标越界、分配失败且无法恢复、输出失败会终止程序。需要完整标准库或异常时选择默认运行环境。</li>
+<li><code>print</code>、<code>println</code>、<code>format</code>、<code>format_to</code>、<code>format_to_n</code> 和 <code>formatted_size</code> 支持窄字符串、字符、布尔、最多 64 位的整数，以及 <code>float</code> 和 <code>double</code>。支持位置参数、对齐、补零和动态宽度、精度。无效的格式串字面量在编译期报错。</li>
+<li><code>to_chars</code> 和 <code>from_chars</code> 支持整数和上述两种浮点类型。可以指定十六进制、定点或科学计数形式。省略格式时，部分浮点值的最短写法随语言模式变化。固定文本协议应显式指定格式和精度。</li>
+<li><code>make_shared</code>、<code>weak_ptr</code> 和 <code>enable_shared_from_this</code> 用于共享所有权。<code>atomic&lt;shared_ptr&lt;T&gt;&gt;</code> 与 <code>atomic&lt;weak_ptr&lt;T&gt;&gt;</code> 支持等待和通知，内部使用锁。共享所有权本身无法防止所指对象上的数据竞争。</li>
+<li>需要 <code>long double</code> 文本转换、区域设置、自定义格式化器、<code>vector&lt;bool&gt;</code>、宿主流或异常时，请选默认运行环境。文本宽度按常见 Unicode 字符估算，组合字符的显示宽度可能有差异。<code>vector</code> 下标越界、无法恢复的分配失败和输出失败会终止进程。</li>
 </ul>
+<h3 id="用范围计算平均值">用范围计算平均值<a href="#用范围计算平均值" class="anchor" aria-label="链接到该标题">#</a></h3><p>以下程序将范围转换为动态数组，并输出 <code>mean = 2.00</code>。直接用它替换上面的 <code>hello.cpp</code> 即可。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-keyword">import</span> std;
 
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span> values = std::views::<span class="hljs-built_in">iota</span>(<span class="hljs-number">1</span>, <span class="hljs-number">4</span>) | std::ranges::<span class="hljs-built_in">to</span>&lt;std::vector&gt;();
+    <span class="hljs-keyword">auto</span> total = std::<span class="hljs-built_in">make_shared</span>&lt;<span class="hljs-type">int</span>&gt;(<span class="hljs-number">0</span>);
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> value : values)
+        *total += value;
+    std::<span class="hljs-built_in">println</span>(<span class="hljs-string">&quot;mean = {:.2f}&quot;</span>, <span class="hljs-built_in">double</span>(*total) / <span class="hljs-built_in">double</span>(values.<span class="hljs-built_in">size</span>()));
+}</code></pre></div>
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/safety/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>严格 C++ 子集</a><a rel="next" href="../../../zh/guide/bootstrap/">复现编译器<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/runtime.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a><a href="#用随附的库编写小程序">用随附的库编写小程序</a><a href="#在无宿主环境使用标准模块">在无宿主环境使用标准模块</a><a href="#支持范围">支持范围</a></aside>
+      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a><a href="#用随附的库编写小程序">用随附的库编写小程序</a><a href="#在无宿主环境使用标准模块">在无宿主环境使用标准模块</a><a href="#支持范围">支持范围</a><a href="#用范围计算平均值">用范围计算平均值</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
     <a href="../../../zh/guide/">文档</a>
