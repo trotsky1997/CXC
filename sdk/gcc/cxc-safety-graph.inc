@@ -9,7 +9,7 @@ enum class action {
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
   callback_save, callback_return, callback_send, prove_math, refine,
-  guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans
+  guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans, attach, revoke, forget_indices
 };
 struct event {
   action what;
@@ -42,6 +42,65 @@ struct stamp {
   unsigned code;
   location_t cause;
 };
+// A presence witness identifies both the owner and the tested subobject.
+// A path is interned inside one function and never becomes an ABI value.
+constexpr HOST_WIDE_INT direct_slot = -1;
+constexpr HOST_WIDE_INT unknown_slot = -2;
+struct discriminants {
+  map<pair<tree, HOST_WIDE_INT>, bool> known;
+
+  bool holds (tree v, HOST_WIDE_INT slot, bool present) const
+  {
+    auto it = known.find ({v, slot});
+    return it != known.end () && it->second == present;
+  }
+
+  void prove (tree v, HOST_WIDE_INT slot, bool value)
+  {
+    if (slot != unknown_slot)
+      known[{v, slot}] = value;
+  }
+
+  void forget (tree v)
+  {
+    auto it = known.lower_bound ({v, direct_slot});
+    while (it != known.end () && it->first.first == v)
+      it = known.erase (it);
+  }
+
+  void change_parts (tree v, HOST_WIDE_INT slot, const set<HOST_WIDE_INT> &fields)
+  {
+    // Distinct non-reference fields of a record cannot alias. Unknown
+    // indices or reference fields require dropping all projected facts.
+    auto it = known.lower_bound ({v, 0});
+    while (it != known.end () && it->first.first == v)
+      if (slot != it->first.second && fields.count (slot) && fields.count (it->first.second))
+        ++it;
+      else
+        it = known.erase (it);
+  }
+
+  void forget_indices ()
+  {
+    for (auto it = known.begin (); it != known.end ();)
+      if (it->first.second > 0 && (it->first.second & 1))
+        it = known.erase (it);
+      else
+        ++it;
+  }
+
+  bool join (const discriminants &incoming)
+  {
+    auto was = known.size ();
+    for (auto it = known.begin (); it != known.end ();)
+      if (!incoming.holds (it->first.first, it->first.second, it->second))
+        it = known.erase (it);
+      else
+        ++it;
+    return known.size () != was;
+  }
+};
+
 struct state {
   // Flatten a binding at the point where it is evaluated. Later changes
   // to an intermediate view must leave copies of that view untouched.
@@ -50,7 +109,7 @@ struct state {
   map<tree, int> callbacks;
   facts known;
   extents sizes;
-  live_set present, empty;
+  discriminants tags;
   map<tree, set<HOST_WIDE_INT> > initialized;
 };
 
@@ -468,6 +527,31 @@ struct graph {
   vector<vector<call_loan> > call_arguments;
   vector<callback> erased;
   vector<unsigned> tail;
+  vector<unsigned> cleanup_returns;
+  map<tree, map<unsigned, live_set> > held_fields;
+  map<vector<pair<unsigned, HOST_WIDE_INT> >, HOST_WIDE_INT> slots_tested;
+  bool dynamic_tests = false;
+  HOST_WIDE_INT tested_slot (tree x, tree &root);
+  void tag (action op, tree root, location_t loc, HOST_WIDE_INT slot)
+  {
+    if (storage (root))
+      {
+        unsigned index = push (op, root, loc);
+        code[index].operation.part = slot;
+      }
+  }
+  set<HOST_WIDE_INT> independent_fields;
+  unsigned active_cleanups = 0, expression_depth = 0;
+  struct cleanup_edge {
+    size_t thrown, broken, continued, returned;
+    location_t loc;
+    bool eh_only, can_throw;
+    live_set writes;
+  };
+  vector<cleanup_edge> temporaries;
+  cleanup_edge cleanup_at (tree call, location_t loc, bool eh_only);
+  void finish_cleanup (const cleanup_edge &guard);
+  void defer_temporary (tree value, location_t loc);
   vector<vector<unsigned> > breaks, continues, exceptions;
   struct dispatch { vector<unsigned> entry; bool has_default; };
   vector<dispatch> switches;
@@ -596,7 +680,11 @@ struct graph {
 
   void handlers (tree block, location_t loc);
 
-  void bind (tree v, tree x, location_t loc)
+  void cleanup (tree stmt, location_t loc);
+
+  void receiver_effect (tree target, tree object, location_t loc, live_set &writes);
+
+  void bind (tree v, tree x, location_t loc, bool attach = false, tree field = NULL_TREE)
   {
     if (!storage (v) || !x)
       return;
@@ -618,8 +706,13 @@ struct graph {
           reject (loc, 2004, "borrow would outlive a temporary owner");
         if (info.extended)
           info.values.insert (v);
+        if (field)
+          {
+            auto &sources = held_fields[v][DECL_UID (field)];
+            sources.insert (info.values.begin (), info.values.end ());
+          }
         bool write = writable_loan (type);
-        unsigned site = push (action::lend, v, loc);
+        unsigned site = push (attach ? action::attach : action::lend, v, loc);
         code[site].operation.part = bindings.size ();
         bindings.push_back ({std::move (info.values), loc, write});
       }

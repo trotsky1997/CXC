@@ -231,6 +231,86 @@ python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 29 \
     --filter 'range cursor' --json /tmp/range-tests.json
 ```
 
+## Calls, discriminants and destruction
+
+A check on one optional or expected object cannot authorize another
+object's access. A call can change the checked object through a reference
+held inside its receiver, even if the member function itself is `const`.
+The following return has a stale presence check.
+
+```cpp
+#include <optional>
+
+struct Reset {
+    std::optional<int>& slot;
+    ~Reset() { slot.reset(); }
+};
+
+int read(std::optional<int>& slot) {
+    if (!slot) return 0;
+    try {
+        Reset guard{slot};
+        throw 1;
+    } catch (...) {
+        return *slot;  // CX2005
+    }
+}
+```
+
+[Stack unwinding](https://eel.is/c++draft/except.ctor) destroys the
+constructed guard before entering the handler. A return by value that
+evaluates `*slot` **inside** the guarded scope can still succeed. The
+[graph builder](../sdk/gcc/cxc-safety-visit.inc) follows GCC's cleanup
+scopes, including [jumps out of blocks](https://eel.is/c++draft/stmt.jump),
+and defers temporary cleanup until the full expression ends. It separates
+normal, exceptional, break, continue and return edges. An inner catch that
+leaves the guard alive does not run its destructor. A potentially throwing
+destructor on an ordinary exit also contributes to the exceptional route.
+A failed [optional emplacement](https://eel.is/c++draft/optional.assign)
+can destroy the previous value without constructing its replacement.
+
+The [call analysis](../sdk/gcc/cxc-safety-effects.inc) uses selected
+declarations, formal reference types and possible borrow origins. It drops
+facts and invalidates dependent borrows when selected standard owners can
+be replaced, including through project reference members and
+`std::reference_wrapper`. A mutable argument of type `int&` bound to a
+vector element does not on its own resize the vector. The element access
+still requires its own checks. A small whitelist of typed expression forms
+can establish that a visible nonvirtual body merely inspects its inputs.
+An opaque call receiving a mutable owner remains conservative.
+
+Presence evidence distinguishes named objects, direct fields, nested
+payloads, literal indices and selected stable integer indices. Assignment,
+unknown effects and index mutation invalidate dependent evidence. Only a
+checked reference forwarding body can establish the identity of a returned
+argument. A return-origin annotation alone describes possible sources.
+Opaque selectors, unstable expressions, constant-folded library constructors
+and unrecognized observer bodies may require a fresh explicit check.
+
+[Effects.lean](../formal/Strict/Effects.lean) gives independent execution
+rules and an executable path analysis for finite compositions of calls,
+scopes, branches, abrupt exits and handlers. `authorized` proves that an
+approved tag or generation test holds on **every** execution reaching the
+requested exit. `join_valid` checks intersection of facts at a join.
+`cleanup_counterexample` witnesses the stale lease admitted by skipping
+cleanup on a throw. The bounded exploration checks 80 combinations and
+finds 20 that would preserve stale facts under a fallthrough-only rule.
+
+The proof assumes canonical slot identities, a write set covering every
+effect on each path and a generation change on every invalidation. A lease
+generation cannot be recycled while the lease survives. The compiler uses
+invalidation events instead of runtime generation counters. The proof does
+not certify GCC's extraction of those inputs, hidden aliases across foreign
+code, arbitrary constructor or destructor effects, nonlocal jumps or
+concurrency. No runtime metadata, new C++ grammar or ABI change is involved.
+
+```sh
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 29 \
+    --filter 'effects ' --json /tmp/effect-tests.json
+python3 sdk/tests/cpp2_policy.py --cxc "$CXC_HOME/bin/cxc" --std 29 \
+    --work /tmp/cpp2-policy --include "$CPP2_INCLUDE"
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

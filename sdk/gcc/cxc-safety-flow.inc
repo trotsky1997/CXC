@@ -73,18 +73,7 @@ merge (state &to, const state &from, bool back_edge)
               ++it;
         }
     }
-  auto intersect = [&] (live_set &current, const live_set &incoming) {
-    for (auto it = current.begin (); it != current.end ();)
-      if (!incoming.count (*it))
-        {
-          it = current.erase (it);
-          changed = true;
-        }
-      else
-        ++it;
-  };
-  intersect (to.present, from.present);
-  intersect (to.empty, from.empty);
+  changed |= to.tags.join (from.tags);
   return changed;
 }
 
@@ -159,6 +148,11 @@ graph::transfer (event &op, state &s, const live_set &live)
               record (object.any);
             }
         }
+      return;
+    }
+  if (what == action::forget_indices)
+    {
+      s.tags.forget_indices ();
       return;
     }
   if (what == action::unknown_sizes)
@@ -251,7 +245,7 @@ graph::transfer (event &op, state &s, const live_set &live)
       return;
     }
   auto &loans = s.loans;
-  if (what == action::lend)
+  if (what == action::lend || what == action::attach)
     {
       const auto &binding = bindings.at (op.part);
       live_set roots;
@@ -267,13 +261,63 @@ graph::transfer (event &op, state &s, const live_set &live)
         if (depth_of.count (v) && depth_of.count (source)
             && depth_of[v] < depth_of[source] && local_storage (source))
           reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (source));
+      if (what == action::attach && loans.count (v))
+        roots.insert (loans.at (v).sources.begin (), loans.at (v).sources.end ());
       loans[v] = {std::move (roots), loc, binding.writable};
+      if (what == action::attach)
+        return;
     }
   live_set owners;
-  if (what == action::escape || what == action::throw_alias || loans.count (v))
+  if (what == action::escape || what == action::throw_alias
+      || what == action::revoke || loans.count (v))
     add_owners (owners, s, v);
   else if (!loans.empty () || what == action::release)
     owners.insert (v);
+  if (what == action::invalidate || what == action::mutate || what == action::revoke
+      || what == action::store || what == action::assign || what == action::consume
+      || what == action::destroy || what == action::start_uninit)
+    {
+      if (dynamic_tests)
+        s.tags.forget_indices ();
+      if (!slots_tested.empty ())
+        {
+          HOST_WIDE_INT part = (what == action::invalidate || what == action::revoke)
+                               ? op.part : unknown_slot;
+          s.tags.change_parts (v, part, independent_fields);
+          for (tree source : owners)
+            if (source != v)
+              s.tags.change_parts (source, part, independent_fields);
+        }
+    }
+  if (what == action::revoke)
+    {
+      // A call through a mutable reference can replace the contents but
+      // does not end the lifetime of the owner itself. Keep references
+      // to the whole owner usable for a new check after the call.
+      for (tree source : owners)
+        {
+          if (source != v || op.part < 0)
+            s.tags.forget (source);
+          if (flag_cxc_portable)
+            s.sizes.forget (source);
+        }
+      for (const auto &l : loans)
+        {
+          tree a = l.first;
+          if (a == v || !overlaps (l.second.sources, owners))
+            continue;
+          s.tags.forget (a);
+          bool whole = TYPE_REF_P (TREE_TYPE (a)) && effect_owner (value_type (a))
+                       && std::all_of (l.second.sources.begin (), l.second.sources.end (),
+                         [a] (tree root) {
+                           return same_type_ignoring_top_level_qualifiers_p (
+                                   value_type (root), value_type (a));
+                         });
+          if (!whole && !carries_mutable_owner (value_type (a)))
+            s.invalid[a] = {2003, loc};
+        }
+      return;
+    }
   if (what == action::escape)
     {
       if (range_instance (value_type (v)) && !TYPE_REF_P (TREE_TYPE (v))
@@ -354,15 +398,15 @@ graph::transfer (event &op, state &s, const live_set &live)
               reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (owner), st.cause);
           }
     }
-  if (what == action::require_payload && !s.present.count (subject_value))
+  if (what == action::require_payload && !s.tags.holds (subject_value, op.part, true))
     reject (loc, 2007, "a Cpp2 payload must be initialized on every reachable path",
             DECL_SOURCE_LOCATION (v));
-  if (what == action::require_vacant && !s.empty.count (subject_value))
+  if (what == action::require_vacant && !s.tags.holds (subject_value, op.part, false))
     reject (loc, 2007, "a Cpp2 deferred object must be vacant before construction",
             DECL_SOURCE_LOCATION (v));
-  if (what == action::require_error && !s.empty.count (subject_value))
+  if (what == action::require_error && !s.tags.holds (subject_value, op.part, false))
     require (loc, "unchecked_optional", 2005, "expected::error requires a dominating error check");
-  if (what == action::require_value && !s.present.count (subject_value))
+  if (what == action::require_value && !s.tags.holds (subject_value, op.part, true))
     require (loc, "unchecked_optional", 2005, "the nullable value has no dominating presence check");
 
   if (what == action::lend && view_type (TREE_TYPE (v)))
@@ -397,8 +441,7 @@ graph::transfer (event &op, state &s, const live_set &live)
     {
       s.invalid.erase (v);
       s.initialized.erase (v);
-      s.present.erase (v);
-      s.empty.erase (v);
+      s.tags.forget (v);
     }
   switch (what)
     {
@@ -420,8 +463,7 @@ graph::transfer (event &op, state &s, const live_set &live)
         }
       for (tree source : owners)
         {
-          s.present.erase (source);
-          s.empty.erase (source);
+          s.tags.forget (source);
         }
       break;
     case action::start_uninit:
@@ -435,15 +477,13 @@ graph::transfer (event &op, state &s, const live_set &live)
         // itself stays bound and can be used to reinitialize a unique root.
         // A multi-source binding may consume any of its possible owners.
         bool resolved = false;
-        s.present.erase (v);
-        s.empty.erase (v);
+        s.tags.forget (v);
         if (TYPE_REF_P (TREE_TYPE (v)))
           for (tree owner : owners)
             if (same_type_ignoring_top_level_qualifiers_p (value_type (v), value_type (owner)))
               {
                 s.invalid[owner] = {2002, loc};
-                s.present.erase (owner);
-                s.empty.erase (owner);
+                s.tags.forget (owner);
                 if (flag_cxc_portable)
                   s.sizes.forget (owner);
                 resolved = true;
@@ -463,16 +503,16 @@ graph::transfer (event &op, state &s, const live_set &live)
       s.invalid[v] = {2009, loc};
       break;
     case action::abandon: s.invalid[v] = {2010, loc}; break;
-    case action::prove_value: s.empty.erase (subject_value); s.present.insert (subject_value); break;
-    case action::prove_empty: s.present.erase (subject_value); s.empty.insert (subject_value); break;
+    case action::prove_value: s.tags.prove (subject_value, op.part, true); break;
+    case action::prove_empty: s.tags.prove (subject_value, op.part, false); break;
     case action::forget_value:
-      s.present.erase (v);
-      s.empty.erase (v);
+      if (op.part < 0)
+        s.tags.forget (v);
+      else
+        s.tags.change_parts (v, op.part, independent_fields);
       for (tree source : owners)
-        {
-          s.present.erase (source);
-          s.empty.erase (source);
-        }
+        if (source != v)
+          s.tags.forget (source);
       break;
     default: break;
     }
@@ -501,7 +541,7 @@ graph::analyze ()
         incoming.erase (op.value);
       else if (source_alias (op.value))
         incoming.insert (op.value);
-      if (op.what == action::lend)
+      if (op.what == action::lend || op.what == action::attach)
         for (tree source : bindings.at (op.part).sources)
           if (source_alias (source))
             incoming.insert (source);
@@ -539,7 +579,7 @@ graph::analyze ()
         {
           if (op.value && !after[j].count (op.value))
             out.loans.erase (op.value);
-          if (op.what == action::lend)
+          if (op.what == action::lend || op.what == action::attach)
             for (tree source : bindings.at (op.part).sources)
               if (!after[j].count (source))
                 out.loans.erase (source);
@@ -620,6 +660,8 @@ cxc_verify_body (tree fn)
   if (g.fuel)
     {
       g.analyze ();
+      if (!errorcount && !sorrycount)
+        record_effect (fn);
       if (!g.output_parameters.empty () && !errorcount && !sorrycount)
         checked_outputs.insert (DECL_UID (fn));
     }

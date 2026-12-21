@@ -467,6 +467,147 @@ example("facts view escapes throw", "CX2004", views + 'void f(){std::string s="a
 example("facts pointer escapes throw", "CX2004","void f(){int n=1;throw &n;}")
 example("facts safe throw", "", views + 'void f(){std::string s="abc";throw s;}')
 
+# Every call below is ordinary ISO C++. Each invalidating operation has
+# a read-only control. The same receiver can be held by a const carrier.
+for label,header,owner,change,observe,guard,use,diagnostic in (
+    ("optional","#include <optional>\nusing O=std::optional<int>;","O",
+     "a.reset();","a.has_value()","if(!a)return 0;","*a","CX2005"),
+    ("expected value","#include <expected>\nusing E=std::expected<int,int>;","E",
+     "a=std::unexpected(1);","a.has_value()","if(!a)return 0;","*a","CX2005"),
+    ("expected error","#include <expected>\nusing E=std::expected<int,int>;","E",
+     "a.emplace(1);","a.has_value()","if(a)return 0;","a.error()","CX2005"),
+    ("element","#include <vector>\nusing V=std::vector<int>;","V",
+     "a.clear();","a.empty()","if(a.empty())return 0;const int& x=a.front();","x","CX2003"),
+):
+    def effect(name,definition,operation,expected="",suffix=""):
+        source=(header+definition+"int f("+owner+"& a){"+guard+operation+"return "+use+";"+suffix+"}")
+        example("effects "+label+" "+name,expected,source)
+
+    effect("member","struct R{void update("+owner+"& a)const{"+change+"}};",
+           "R r;r.update(a);",diagnostic)
+    effect("const input","struct R{void observe(const "+owner+"&);};","R r;r.observe(a);")
+    effect("read only","bool inspect("+owner+"& a){return "+observe+";}","(void)inspect(a);")
+    effect("constructor","struct R{explicit R("+owner+"& a){"+change+"}};","R r{a};",diagnostic)
+    effect("callee exception","struct R{void update("+owner+"& a){"+change+"throw 1;}};",
+           "try{R r;r.update(a);}catch(...){",diagnostic,"}return 0;")
+    effect("internal reference","struct R{"+owner+"& a;void update()const{"+change+"}};",
+           "const R r{a};r.update();",diagnostic)
+    holder="struct R{"+owner+"& a;~R(){"+change+"}};"
+    effect("scope exit",holder,"{R r{a};}",diagnostic)
+    effect("exception exit",holder,"try{R r{a};throw 1;}catch(...){",diagnostic,"}return 0;")
+    effect("before cleanup",holder,"R r{a};")
+    effect("observing cleanup","struct R{"+owner+"& a;~R(){(void)"+observe+";}};","{R r{a};}")
+
+guard_type = optional + "struct G{Opt& a;~G(){a.reset();}};"
+for label,body,code in (
+    ("break","while(true){G g{a};break;}return *a;","CX2005"),
+    ("continue","do{G g{a};continue;}while(false);return *a;","CX2005"),
+    ("before break","while(true){if(c)break;G g{a};return 2;}return *a;",""),
+    ("before continue","do{if(c)continue;G g{a};return 0;}while(false);return *a;",""),
+    ("inner break","G g{a};while(c){break;}return *a;",""),
+    ("inner catch","G g{a};try{throw 1;}catch(...){return *a;}return 0;",""),
+    ("prior throw","try{if(c)throw 1;G g{a};return 2;}catch(...){return *a;}",""),
+    ("rethrow","try{G g{a};try{throw 1;}catch(...){throw;}}catch(...){return *a;}return 0;","CX2005"),
+    ("fresh test","{G g{a};}if(a)return *a;return 0;",""),
+    ("other owner","{G g{b};}return *a;",""),
+    ("discarded guard","G{a};return *a;","CX2005"),
+    ("join","if(c){G g{a};}return *a;","CX2005"),
+):
+    example("effects "+label,code,guard_type+"int f(Opt& a,Opt& b,bool c){if(!a)return 0;"+body+"}")
+
+example("effects opaque member","CX2005",optional+
+        "struct R{void write(Opt&);};int f(Opt& a,R& r){if(!a)return 0;r.write(a);return *a;}")
+example("effects argument order","",optional+
+        "struct R{void write(Opt&,int);};void f(Opt& a,R& r){if(a)r.write(a,*a);}")
+example("effects reference wrapper","CX2005","#include <functional>\n"+optional+
+        "void write(std::reference_wrapper<Opt> r){r.get().reset();}"
+        "int f(Opt& a){if(!a)return 0;write(std::ref(a));return *a;}")
+example("effects carrier const reference","CX2005",optional+
+        "struct R{Opt& x;};void update(const R& r){r.x.reset();}"
+        "int f(Opt& a){if(!a)return 0;R r{a};update(r);return *a;}")
+example("effects throw on return","CX2005",optional+
+        "struct R{Opt& a;~R()noexcept(false){a.reset();throw 1;}};"
+        "int f(Opt& a){if(!a)return 0;try{R r{a};return *a;}catch(...){return *a;}}")
+example("effects second field","CX2005",optional+
+        "struct R{Opt& x;Opt& y;~R(){y.reset();}};"
+        "int f(Opt& a,Opt& b){if(!a)return 0;{R r{b,a};}return *a;}")
+example("effects untouched field","",optional+
+        "struct R{Opt& x;Opt& y;~R(){y.reset();}};"
+        "int f(Opt& a,Opt& b){if(!a)return 0;{R r{a,b};}return *a;}")
+example("effects check argument","CX2005",optional+"void set(int&);void f(Opt a){set(*a);}")
+example("effects write payload","",optional+
+        "void set(int&);int f(Opt& a){if(!a)return 0;set(*a);return *a;}")
+example("effects write element","","#include <vector>\n"
+        "void set(int& x){x=42;}int f(std::vector<int>& v){if(v.size()<2)return 0;"
+        "const int& x=v[0];set(v[1]);return x;}")
+example("effects throwing emplace","CX2005","#include <optional>\n"
+        "struct T{T(int){throw 1;}};int f(std::optional<T>& a){if(!a)return 0;"
+        "try{a.emplace(2);}catch(...){(void)*a;return 1;}return 0;}")
+example("effects checked error assignment","","#include <expected>\n"
+        "int f(std::expected<int,int> a){a=std::unexpected(1);return a.error();}")
+example("effects error replacement","CX2005","#include <expected>\n"
+        "int f(std::expected<int,int> a){a=std::unexpected(1);return *a;}")
+example("effects wrong field","CX2005",optional+
+        "struct R{Opt x,y;};int f(R& r){if(r.x)return *r.y;return 0;}")
+example("effects both fields","",optional+
+        "struct R{Opt x,y;};int f(R& r){if(r.x&&r.y)return *r.x+*r.y;return 0;}")
+example("effects wrong error field","CX2005","#include <expected>\n"
+        "struct R{std::expected<int,int> x,y;};int f(R& r){if(!r.x)return r.y.error();return 0;}")
+example("effects wrong index","CX2005",array_header+optional+
+        "int f(std::array<Opt,2>& a){if(a[0])return *a[1];return 0;}")
+example("effects same index","",array_header+optional+
+        "int f(std::array<Opt,2>& a){if(a[0])return *a[0];return 0;}")
+example("effects stable index","",array_header+optional+
+        "int f(std::array<Opt,2>& a,unsigned i){if(i<2&&a[i])return *a[i];return 0;}")
+example("effects changed index","CX2005",array_header+optional+
+        "int f(std::array<Opt,2>& a,unsigned i){if(i<1&&a[i]){++i;return *a[i];}return 0;}")
+identity = optional + "Opt& pick(Opt& x,Opt& y){return y;}"
+example("effects selected argument","",identity+"int f(Opt a,Opt b){if(pick(a,b))return *b;return 0;}")
+example("effects other argument","CX2005",identity+"int f(Opt a,Opt b){if(pick(a,b))return *a;return 0;}")
+example("effects conditional result","CX2005",optional+
+        "Opt& pick(Opt& x,Opt& y,bool c){return c?x:y;}"
+        "int f(Opt a,Opt b,bool c){if(pick(a,b,c))return *a;return 0;}")
+
+example("effects alias through receiver","CX2005",optional+
+        "struct R{Opt& a;void drop()const{a.reset();}};"
+        "int f(Opt& a){const R r{a};if(!r.a)return 0;r.drop();return *r.a;}")
+example("effects changed index by const call","CX2005",array_header+optional+
+        "struct R{void inc(unsigned& i)const{++i;}};"
+        "int f(unsigned i,const R& r,std::array<Opt,2>& a){if(i==0&&a[i]){r.inc(i);return *a[i];}return 0;}")
+example("effects discarded via comma","CX2005",guard_type+
+        "int f(Opt& a){if(!a)return 0;(G{a},0);return *a;}")
+example("effects temporary argument","CX2005",guard_type+
+        "void observe(const G& g){(void)g.a.has_value();}"
+        "int f(Opt& a){if(!a)return 0;observe(G{a});return *a;}")
+example("effects before temporary cleanup","",guard_type+
+        "int f(Opt& a){if(!a)return 0;return (G{a},*a);}")
+example("effects constructor stored second","CX2005",optional+
+        "struct R{Opt& ref;R(int,Opt& a):ref(a){}~R(){ref.reset();}};"
+        "int f(Opt& a){if(!a)return 0;{R r(2,a);}return *a;}")
+example("effects retained sibling","",optional+
+        "struct S{Opt a,b;};int f(S& s){if(!s.a)return 0;s.b.emplace(1);return *s.a;}")
+example("effects nested unchecked","CX2005",optional+
+        "int f(std::optional<Opt> a){if(a)return **a;return 0;}")
+example("effects nested checked","",optional+
+        "int f(std::optional<Opt> a){if(a&&*a)return **a;return 0;}")
+example("effects nested emplacement","",optional+
+        "int f(std::optional<Opt> a){if(!a)return 0;a->emplace(2);return **a;}")
+example("effects forwarded write","CX2005",optional+
+        "Opt& pick(const Opt&,Opt& a){return a;}void change(Opt& a){a.reset();}"
+        "int f(Opt& a,Opt& b){if(!a)return 0;change(pick(b,a));return *a;}")
+example("effects access mutator","CX2005",optional+
+        "Opt& pick(Opt& a){a.reset();return a;}int f(Opt& a){if(a)return *pick(a);return 0;}")
+example("effects regained alias","",optional+
+        "void change(Opt&);int f(Opt& a){auto& alias=a;if(!alias)return 0;"
+        "change(alias);if(alias)return *alias;return 0;}")
+example("effects getter and transform","","#include <expected>\n"
+        "int f(std::expected<int,int> a){if(!a)return a.error();"
+        "auto x=a.transform([](int i){return i;});if(x)return *x;return x.error();}")
+example("effects nested error assignment","","#include <expected>\n"
+        "struct R{std::expected<int,int> a;};int f(R& r){r.a=std::unexpected(1);return r.a.error();}")
+example("effects unique pointer","CX2005","#include <memory>\nusing P=std::unique_ptr<int>;"
+        "struct R{void reset(P& a){a.reset();}};int f(P& a){if(!a)return 0;R r;r.reset(a);return *a;}")
+
 # Borrowed standard views must retain their owners as they pass through
 # adaptors and iterators. A view that owns its input has no such loan.
 adaptors = "#include <ranges>\n#include <vector>\nusing V=std::vector<int>;"

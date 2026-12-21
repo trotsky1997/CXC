@@ -100,6 +100,89 @@ graph::handlers (tree block, location_t loc)
   tail = std::move (success);
 }
 
+// Capture just the transfer edges added while this guard is alive. A
+// break in an inner loop, a throw handled inside the scope or an earlier
+// exceptional exit must not run the cleanup.
+graph::cleanup_edge
+graph::cleanup_at (tree call, location_t loc, bool eh_only)
+{
+  return {exceptions.empty () ? 0 : exceptions.back ().size (),
+          breaks.empty () ? 0 : breaks.back ().size (),
+          continues.empty () ? 0 : continues.back ().size (),
+          cleanup_returns.size (), place (call, loc), eh_only,
+          !TREE_NOTHROW (call) && !TREE_NOTHROW (callee (call)), {}};
+}
+
+void
+graph::finish_cleanup (const cleanup_edge &guard)
+{
+  auto fallthrough = std::move (tail);
+  // Keep the exit kinds separate. A throwing destructor on an ordinary
+  // exit can reach the enclosing handler after modifying an owner.
+  auto apply = [&] (vector<unsigned> &exits, size_t start, bool unwinding) {
+    if (exits.size () <= start)
+      return;
+    tail.assign (exits.begin () + start, exits.end ());
+    exits.resize (start);
+    for (tree source : guard.writes)
+      emit (action::revoke, source, guard.loc);
+    if (!unwinding && guard.can_throw)
+      throwing ();
+    exits.insert (exits.end (), tail.begin (), tail.end ());
+  };
+  if (!exceptions.empty ())
+    apply (exceptions.back (), guard.thrown, true);
+  if (!guard.eh_only)
+    {
+      if (!breaks.empty ())
+        apply (breaks.back (), guard.broken, false);
+      if (!continues.empty ())
+        apply (continues.back (), guard.continued, false);
+      apply (cleanup_returns, guard.returned, false);
+      apply (fallthrough, 0, false);
+    }
+  tail = std::move (fallthrough);
+}
+
+void
+graph::cleanup (tree stmt, location_t loc)
+{
+  // GCC encloses precisely the statements following successful local
+  // construction in CLEANUP_STMT.
+  tree object = CLEANUP_DECL (stmt);
+  tree call = strip (CLEANUP_EXPR (stmt));
+  tree target = call_p (call) ? callee (call) : NULL_TREE;
+  if (!local_storage (object) || !target || !DECL_DESTRUCTOR_P (target)
+      || !carries_mutable_owner (value_type (object)) || observer (target))
+    {
+      visit (CLEANUP_BODY (stmt), loc);
+      return;
+    }
+  auto guard = cleanup_at (call, loc, CLEANUP_EH_ONLY (stmt));
+  receiver_effect (target, object, loc, guard.writes);
+  ++active_cleanups;
+  visit (CLEANUP_BODY (stmt), loc);
+  finish_cleanup (guard);
+  if (!--active_cleanups)
+    cleanup_returns.clear ();
+}
+
+void
+graph::defer_temporary (tree value, location_t loc)
+{
+  tree call = strip (TARGET_EXPR_CLEANUP (value));
+  tree target = call_p (call) ? callee (call) : NULL_TREE;
+  if (!target || !DECL_DESTRUCTOR_P (target) || observer (target)
+      || !carries_mutable_owner (value_type (value)))
+    return;
+  auto guard = cleanup_at (call, loc, CLEANUP_EH_ONLY (value));
+  collect_effect (TARGET_EXPR_INITIAL (value), loc, guard.writes);
+  if (expression_depth)
+    temporaries.push_back (std::move (guard));
+  else
+    finish_cleanup (guard);
+}
+
 void
 graph::visit (tree t, location_t loc)
 {
@@ -135,8 +218,26 @@ graph::visit (tree t, location_t loc)
           emit (action::destroy, v, loc);
       --scope;
       return;
+    case CLEANUP_POINT_EXPR:
+      {
+        // Temporary guards end at the full-expression boundary in
+        // reverse order. The value computation precedes their destruction.
+        size_t start = temporaries.size ();
+        ++expression_depth;
+        ++active_cleanups;
+        visit (TREE_OPERAND (t, 0), loc);
+        while (temporaries.size () > start)
+          {
+            finish_cleanup (temporaries.back ());
+            temporaries.pop_back ();
+          }
+        --expression_depth;
+        if (!--active_cleanups)
+          cleanup_returns.clear ();
+        return;
+      }
     case CLEANUP_STMT:
-      visit (CLEANUP_BODY (t), loc);
+      cleanup (t, loc);
       return;
     case DECL_EXPR:
       {
@@ -175,6 +276,8 @@ graph::visit (tree t, location_t loc)
         visit (x, loc);
         returning (x, loc);
         normal_return (loc);
+        if (active_cleanups)
+          cleanup_returns.insert (cleanup_returns.end (), tail.begin (), tail.end ());
         tail.clear ();
         return;
       }
@@ -278,6 +381,8 @@ graph::visit (tree t, location_t loc)
             exception_slots.insert (TARGET_EXPR_SLOT (t));
         }
       visit (TARGET_EXPR_INITIAL (t), loc);
+      if (TARGET_EXPR_CLEANUP (t))
+        defer_temporary (t, loc);
       return;
     case SAVE_EXPR:
       if (visited.insert (t).second)
@@ -308,6 +413,18 @@ graph::visit (tree t, location_t loc)
               reject (loc, 2004, "exception would outlive its borrowed storage");
             for (tree source : info.values)
               emit (action::throw_alias, source, loc);
+          }
+        // Aggregate initialization of a reference member can be split
+        // into a separate INIT_EXPR rather than a CONSTRUCTOR on the local.
+        if (TREE_CODE (t) == INIT_EXPR && TREE_CODE (lhs) == COMPONENT_REF
+            && mutable_owner_reference (TREE_TYPE (lhs)))
+          {
+            tree carrier = strip (TREE_OPERAND (lhs, 0));
+            if (local_storage (carrier) && carries_mutable_owner (value_type (carrier)))
+              {
+                bind (carrier, rhs, loc, true, TREE_OPERAND (lhs, 1));
+                return;
+              }
           }
         if (projection (lhs, loc, true))
           return;

@@ -59,7 +59,7 @@ boolean_check (tree test, tree *value, bool *positive)
     return false;
   if (!DECL_CONV_FN_P (f) && strcmp (name_of (f), "has_value") != 0)
     return false;
-  *value = subject (arg (test, 0));
+  *value = arg (test, 0);
   return *value != NULL_TREE;
 }
 
@@ -178,6 +178,8 @@ mutable_argument (tree callee_decl, int index)
     return false;
   return !CP_TYPE_CONST_P (TREE_TYPE (TREE_VALUE (p)));
 }
+
+#include "cxc-safety-effects.inc"
 
 static bool
 known_owner_factory (tree x)
@@ -377,6 +379,9 @@ graph::visit_call (tree x, location_t loc)
   bool assignment = DECL_ASSIGNMENT_OPERATOR_P (target);
   bool standard = std_object (target);
   tree receiver = member ? subject (arg (x, 0)) : NULL_TREE;
+  HOST_WIDE_INT slot = direct_slot;
+  if (member && !ctor && nullable (type))
+    slot = tested_slot (arg (x, 0), receiver);
   const char *klass = type_name (type);
   const char *name = name_of (target);
   bool releases = one_of (name, {"free", "__builtin_free"})
@@ -398,9 +403,11 @@ graph::visit_call (tree x, location_t loc)
     {
       if (array_slot (x, receiver, false, loc))
         return;
-      emit (action::read, receiver, loc);
-      if (!receiver)
+      // A nested call can itself change a checked owner, even when
+      // subject() finds a declaration inside its argument list.
+      if (!receiver || (nullable (type) && !storage (strip (arg (x, 0)))))
         visit (arg (x, 0), loc);
+      emit (action::read, receiver, loc);
     }
   // Evaluate the receiver and all arguments (including nested value()
   // reads) before committing a construction or a verified out call.
@@ -413,6 +420,13 @@ graph::visit_call (tree x, location_t loc)
         reject (loc, 2007, "cannot establish the lifetime of this Cpp2 payload");
     }
   bool resets = standard && one_of (name, {"emplace", "reset"});
+  bool project_call = !standard && !cast_only && !DECL_ARTIFICIAL (target)
+                      && !decl_in_std_namespace_p (target) && !in_ranges (target)
+                      && wrapper_kind == wrapper::ordinary;
+  bool observes = project_call && observer (target);
+  live_set writes;
+  if (project_call && !observes && member && !ctor && carries_mutable_owner (type))
+    receiver_effect (target, arg (x, 0), loc, writes);
   for (int i = member ? 1 : 0; i < n; ++i)
     {
       tree a = arg (x, i);
@@ -440,19 +454,32 @@ graph::visit_call (tree x, location_t loc)
           emit (action::release, src, loc);
           continue;
         }
-      if (src && !member && !cast_only && !decl_in_std_namespace_p (target)
-          && !in_ranges (target) && mutable_argument (target, i))
+      tree formal = project_call ? parameter_type (target, i) : NULL_TREE;
+      if (formal && (mutable_owner_reference (formal)
+                     || carries_mutable_owner (non_reference (formal))))
+        {
+          if (!observes)
+            collect_effect (a, loc, writes);
+        }
+      else if (src && !member && !cast_only && !decl_in_std_namespace_p (target)
+               && !in_ranges (target) && mutable_argument (target, i))
         {
           tree actual = value_type (src);
-          if (std_type (actual))
+          if (!std_type (actual))
+            {
+              emit (action::mutate, src, loc);
+              continue;
+            }
+          // A parameter of type int& can bind to a vector element or an
+          // optional payload. Evaluate the access before classifying it.
+          if (!effect_owner (actual) || !formal
+              || same_type_ignoring_top_level_qualifiers_p (actual, non_reference (formal)))
             {
               emit (action::invalidate, src, loc);
               if (nullable (actual))
                 emit (action::forget_value, src, loc);
+              continue;
             }
-          else
-            emit (action::mutate, src, loc);
-          continue;
         }
       visit (a, loc);
       // A by-value class parameter can already have consumed its source
@@ -478,6 +505,12 @@ graph::visit_call (tree x, location_t loc)
       code[site].operation.part = call_arguments.size ();
       call_arguments.push_back (std::move (simultaneous));
     }
+  // A nested const call can still change the index through an alias.
+  if (dynamic_tests && project_call && !observes)
+    push (action::forget_indices, NULL_TREE, loc);
+  // The callee can write only after its arguments have been evaluated.
+  for (tree v : writes)
+    emit (action::revoke, v, loc);
   if (!ctor && !assignment && wrapper_kind != wrapper::ordinary
       && !strcmp (name, "construct"))
     {
@@ -508,11 +541,22 @@ graph::visit_call (tree x, location_t loc)
     {
       if (receiver)
         {
+          // A write through a field, this pointer or reference_wrapper
+          // cannot replace the enclosing object with the payload argument.
+          bool part = assignment && nullable (type) && !view_type (type)
+                      && !same_type_ignoring_top_level_qualifiers_p (type, value_type (receiver));
+          if (part)
+            tag (action::revoke, receiver, loc, slot);
           bool through_reference = assignment && TYPE_REF_P (TREE_TYPE (receiver));
-          emit (through_reference ? action::store : action::assign, receiver, loc);
-          if (!through_reference && n > 1
+          if (!part)
+            emit (through_reference ? action::store : action::assign, receiver, loc);
+          if (!part && !through_reference && n > 1
               && (source_alias (receiver) || erased_callable (type)))
             bind (receiver, ctor && tuple_like_wrapper (type) ? x : arg (x, 1), loc);
+          if (ctor && n > 2 && carries_mutable_owner (type))
+            for (int i = 2; i < n; ++i)
+              if (mutable_owner_reference (parameter_type (target, i)))
+                bind (receiver, arg (x, i), loc, true);
           if (ctor && wrapper_kind == wrapper::deferred)
             emit (action::prove_empty, receiver, loc);
           if (nullable (type))
@@ -521,7 +565,10 @@ graph::visit_call (tree x, location_t loc)
               bool always = input && !nullable (input) && !TYPE_PTR_P (input)
                             && TREE_CODE (input) != NULLPTR_TYPE
                             && !one_of (type_name (input), {"nullopt_t", "unexpected"});
-              emit (always ? action::prove_value : action::forget_value, receiver, loc);
+              bool error = !strcmp (klass, "expected") && class_in_std (input)
+                           && one_of (type_name (input), {"unexpected", "unexpect_t"});
+              tag (error ? action::prove_empty : always ? action::prove_value
+                                                        : action::forget_value, receiver, loc, slot);
             }
         }
       return;
@@ -552,17 +599,25 @@ graph::visit_call (tree x, location_t loc)
                          "append", "replace", "remove", "remove_if", "rehash",
                          "append_range", "prepend_range", "assign_range", "insert_range",
                          "insert_range_after", "replace_with_range", "resize_and_overwrite"}))
-        emit (action::invalidate, receiver, loc);
+        tag (action::invalidate, receiver, loc, slot);
       if (nullable (type))
         {
           if (DECL_OVERLOADED_OPERATOR_IS (target, INDIRECT_REF)
               || DECL_OVERLOADED_OPERATOR_IS (target, COMPONENT_REF))
-            emit (action::require_value, receiver, loc);
+            tag (action::require_value, receiver, loc, slot);
           if (!strcmp (klass, "expected") && !strcmp (name, "error"))
-            emit (action::require_error, receiver, loc);
+            tag (action::require_error, receiver, loc, slot);
+          // optional::emplace destroys the old value before constructing
+          // its replacement. An exception can leave neither value live.
+          if (!strcmp (klass, "optional") && !strcmp (name, "emplace")
+              && !exceptions.empty () && !TREE_NOTHROW (x) && !TREE_NOTHROW (target))
+            {
+              emit (action::forget_value, receiver, loc);
+              throwing ();
+            }
           if (resets || !strcmp (name, "release"))
-            emit (!strcmp (name, "emplace") ? action::prove_value : action::forget_value,
-                  receiver, loc);
+            tag (!strcmp (name, "emplace") ? action::prove_value : action::forget_value,
+                 receiver, loc, slot);
         }
     }
   else if (member && !DECL_ARTIFICIAL (target) && !DECL_CONST_MEMFUNC_P (target))
@@ -621,11 +676,13 @@ graph::predicate (tree test, location_t loc)
   bool positive = true;
   if (!boolean_check (test, &checked, &positive))
     return {tail, tail};
+  tree root = subject (checked);
+  HOST_WIDE_INT slot = tested_slot (checked, root);
   auto incoming = tail;
-  emit (positive ? action::prove_value : action::prove_empty, checked, loc);
+  tag (positive ? action::prove_value : action::prove_empty, root, loc, slot);
   auto yes = std::move (tail);
   tail = std::move (incoming);
-  emit (positive ? action::prove_empty : action::prove_value, checked, loc);
+  tag (positive ? action::prove_empty : action::prove_value, root, loc, slot);
   return {std::move (yes), tail};
 }
 

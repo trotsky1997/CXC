@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Strict.Counterexamples
 import Strict.Range
+import Strict.Effects
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -45,7 +46,40 @@ private def rangeChecks : IO Unit := do
     throw (IO.userError "incomplete range coverage")
   IO.println s!"Range cursor approvals {approved}/{attempts}, weak-only approvals {weakOnly}"
 
+-- The candidate runs cleanup only on fallthrough. Compare all exit
+-- kinds, ordinary versus EH-only cleanup, throwing destructors and four
+-- possible write summaries for the first two roots.
+private def cleanupChecks : IO Unit := do
+  let exits : List Effects.Exit := [.normal, .leaveLoop, .continueLoop, .returning, .raised]
+  let summaries : List (List Effects.Root) := [[], [0], [1], [0,1]]
+  let mut attempts := 0
+  let mut weakOnly := 0
+  for k in exits do
+    for eh in [false, true] do
+      for canThrow in [false, true] do
+        for writes in summaries do
+          attempts := attempts + 1
+          let active := !eh || k == .raised
+          let p := Effects.Program.scope (.exit k) writes eh canThrow
+          let paths := Effects.analyze p Effects.checked
+          let extra := active && canThrow && k != .raised
+          unless paths.length == (if extra then 2 else 1) do
+            throw (IO.userError "wrong cleanup exit count")
+          for r in [0,1] do
+            let keep := !(active && writes.contains r)
+            let lease := Effects.Claim.lease 7
+            let tag := Effects.Claim.tag true
+            unless Effects.permits paths k r lease == keep &&
+                Effects.permits paths k r tag == keep &&
+                (!extra || Effects.permits paths .raised r lease == keep) do
+              throw (IO.userError "wrong cleanup witness")
+            if r == 0 && k != .normal && !keep then weakOnly := weakOnly + 1
+  unless attempts == 80 && weakOnly == 20 do
+    throw (IO.userError "incomplete cleanup coverage")
+  IO.println s!"Fallthrough-only cleanup preserves stale facts in {weakOnly}/{attempts} cases"
+
 def main : IO Unit := do
+  cleanupChecks
   rangeChecks
   let mut joins := 0
   let mut loops := 0
