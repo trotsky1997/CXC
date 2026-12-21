@@ -71,20 +71,95 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 </tr>
 </thead>
 <tbody><tr>
-<td><code>libcxc-freestanding.a</code></td>
-<td>Byte operations, string length, search and comparisons</td>
+<td><code>libcxlibc.a</code></td>
+<td>Memory and string operations, allocation and program termination</td>
 </tr>
 <tr>
-<td><code>libcxabi.a</code></td>
-<td>Startup, guarded initialization, exit registrations, allocation operators and pure virtual call traps</td>
+<td><code>libcxlibcpp.a</code></td>
+<td>C++ allocation operators, the new handler and condition variable queues</td>
 </tr>
 <tr>
-<td><code>libcxrt.a</code></td>
-<td>Signed and unsigned 128-bit division and remainder, aligned storage, output, atomic wait and wake operations, and process exit</td>
+<td><code>libcxcabi.a</code></td>
+<td>Static initialization guards, termination handlers, object destruction and thread-exit callbacks</td>
+</tr>
+<tr>
+<td><code>libcxcrt.a</code></td>
+<td>Startup, platform services, integer helpers, TLS storage, threads and atomic waits</td>
+</tr>
+<tr>
+<td><code>libcxcunwind.a</code></td>
+<td>Local stack capture for diagnostics</td>
 </tr>
 </tbody></table></div>
-<p>The linker draws members from the archives as needed. The driver also supplies libgcc for other compiler helpers. Linux uses system calls for memory, writes and exit. Windows uses Kernel32. Atomic smart pointer waits use Linux futexes or Windows WaitOnAddress. Windows programs that pull in these operations also import the system synchronization API. This profile omits the ordinary hosted C and C++ libraries. It supplies no exception unwinder, RTTI, TLS runtime, stack protector or general thread library. Allocating with <code>new</code> can terminate the process on failure. Use a <code>cx::rt::buffer</code> and check its boolean value to handle allocation failure.</p>
+<p>The linker takes archive members on demand. The driver also supplies libgcc for compiler helpers. Linux x86-64 uses system calls. Windows x64 uses Kernel32 and imports the system synchronization API when waits are needed. The standalone profile supports <code>thread_local</code> objects in the executable, including the main thread and threads started by this runtime. It omits dynamically loaded TLS, hosted C and C++ libraries, exception unwinding, RTTI and stack protection. Allocation with <code>new</code> can terminate the process on failure. For recoverable allocation, check the boolean value of a <code>cx::rt::buffer</code>.</p>
+<h3 id="wait-for-a-result-from-a-worker">Wait for a result from a worker<a href="#wait-for-a-result-from-a-worker" class="anchor" aria-label="Link to this heading">#</a></h3><p>Save this example as <code>ready.cpp</code> and build with <code>cxc -std=c++23 --runtime=freestanding ready.cpp -o ready</code>. The executable returns zero on success. The same program can use <code>import std;</code> in place of the headers when built with the module instructions below.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;condition_variable&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;memory&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;mutex&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">Result</span> {
+    std::mutex m;
+    std::condition_variable changed;
+    <span class="hljs-type">int</span> value = <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span> state = std::<span class="hljs-built_in">make_shared</span>&lt;Result&gt;();
+    <span class="hljs-function">std::unique_lock <span class="hljs-title">lock</span><span class="hljs-params">(state-&gt;m)</span></span>;
+    <span class="hljs-function">std::thread <span class="hljs-title">worker</span><span class="hljs-params">([state] {
+        std::unique_lock held(state-&gt;m);
+        state-&gt;value = <span class="hljs-number">42</span>;
+        held.unlock();
+        state-&gt;changed.notify_one();
+    })</span></span>;
+    state-&gt;changed.<span class="hljs-built_in">wait</span>(lock, [&amp;] { <span class="hljs-keyword">return</span> state-&gt;value != <span class="hljs-number">0</span>; });
+    lock.<span class="hljs-built_in">unlock</span>();
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> state-&gt;value == <span class="hljs-number">42</span> ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;
+}</code></pre></div><p>Protect the predicate with the same mutex as the data. A notification has no stored credit. A predicate also protects against a wake when the condition is still false. The caller must hold the lock on entry and owns it again on return. Use <code>notify_one()</code> for a single waiting consumer or <code>notify_all()</code> when all current waiters should recheck their predicates. <code>condition_variable_any</code> also accepts a lock with user-defined <code>lock()</code> and <code>unlock()</code>.</p>
+<p><code>std::notify_all_at_thread_exit(state-&gt;changed, std::move(held))</code> transfers the owned lock to the runtime. It unlocks and notifies after the thread&#39;s TLS destructors have finished, including destructors registered during teardown. Keep the mutex and condition variable alive through the notification. Avoid work that requires the transferred mutex in a destructor on that thread.</p>
+<p>The <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp">thread tests</a> exercise both headers and the module. In this profile, simultaneous waiters on one <code>condition_variable</code> must use the same mutex. The <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp">lock checks</a> exercise termination on an empty lock and a mismatched mutex. The profile currently omits absolute <code>wait_until</code> and stop-token waits.</p>
+<h3 id="bound-the-time-spent-waiting">Bound the time spent waiting<a href="#bound-the-time-spent-waiting" class="anchor" aria-label="Link to this heading">#</a></h3><p>For either condition variable, use <a href="https://eel.is/c%2B%2Bdraft/thread.condition.condvar"><code>wait_for</code></a> to bound the relative wait. Add <code>#include &lt;chrono&gt;</code> to <code>ready.cpp</code> and replace the wait, unlock, join and return lines with this block.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>    <span class="hljs-type">bool</span> ready = state-&gt;changed.<span class="hljs-built_in">wait_for</span>(lock, std::chrono::<span class="hljs-built_in">milliseconds</span>(<span class="hljs-number">50</span>),
+                                        [&amp;] { <span class="hljs-keyword">return</span> state-&gt;value != <span class="hljs-number">0</span>; });
+    lock.<span class="hljs-built_in">unlock</span>();
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> ready &amp;&amp; state-&gt;value == <span class="hljs-number">42</span> ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;</code></pre></div><p>The predicate runs with the lock held, including its final check after a timeout. Repeated notifications share one deadline. Without a predicate, test the result against <code>std::cv_status::timeout</code> and check the shared state yourself. Scheduling, reacquiring the lock and joining the worker can add time after the deadline. A timed wait does not cancel the worker.</p>
+<p>The <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_time.cpp">timing tests</a> cover early wakes, contention and overflow. Nonpositive durations expire immediately. Positive durations round up to whole nanoseconds. The monotonic deadline saturates at the maximum signed 64-bit nanosecond count. Linux uses <a href="https://man7.org/linux/man-pages/man2/FUTEX_WAIT_BITSET.2const.html">an absolute futex timeout</a>. Windows measures elapsed time with <a href="https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps">the performance counter</a> and rounds each <a href="https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress">address wait</a> up to whole milliseconds. Ordinary waits do not link the timer.</p>
 <p>For a hosted build, the SDK also includes <a href="https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx">six application modules</a>. They are extensions outside the ISO standard library. See the <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp">combined example</a>. Build with <code>-DCX_USE_HEADERS</code> for the header form. When building it directly, use <code>-pthread</code> and, on Windows, link <code>-lws2_32</code>.</p>
+<h3 id="coordinate-several-phases">Coordinate several phases<a href="#coordinate-several-phases" class="anchor" aria-label="Link to this heading">#</a></h3><p>Save this as <code>batch.cpp</code>. A <a href="https://eel.is/c%2B%2Bdraft/thread.latch.class">latch</a> lets the reader wait for the first value. A <a href="https://eel.is/c%2B%2Bdraft/thread.barrier.class">barrier</a> keeps the worker from changing it until the reader has inspected it. The reader waits for the second phase to finish before checking the doubled value.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;barrier&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;latch&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;memory&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">Batch</span> {
+    std::latch ready{<span class="hljs-number">1</span>};
+    std::barrier&lt;&gt; stage{<span class="hljs-number">2</span>};
+    <span class="hljs-type">int</span> value = <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span> batch = std::<span class="hljs-built_in">make_shared</span>&lt;Batch&gt;();
+    <span class="hljs-function">std::thread <span class="hljs-title">worker</span><span class="hljs-params">([batch] {
+        batch-&gt;value = <span class="hljs-number">21</span>;
+        batch-&gt;ready.count_down();
+        batch-&gt;stage.arrive_and_wait();
+        batch-&gt;value *= <span class="hljs-number">2</span>;
+        batch-&gt;stage.arrive_and_drop();
+    })</span></span>;
+    batch-&gt;ready.<span class="hljs-built_in">wait</span>();
+    <span class="hljs-type">bool</span> ok = batch-&gt;value == <span class="hljs-number">21</span>;
+    batch-&gt;stage.<span class="hljs-built_in">arrive_and_wait</span>();
+    batch-&gt;stage.<span class="hljs-built_in">arrive_and_wait</span>();
+    ok = ok &amp;&amp; batch-&gt;value == <span class="hljs-number">42</span>;
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> ok ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;
+}</code></pre></div><div class="code"><div class="file"><span>bash</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc <span class="hljs-attr">--strict</span> <span class="hljs-attr">--runtime</span>=freestanding <span class="hljs-attr">-std</span>=c++29 <span class="hljs-attr">-O2</span> batch.cpp <span class="hljs-attr">-o</span> batch
+./batch</code></pre></div><p>On Windows, pass <code>-o batch.exe</code> and run <code>.\batch.exe</code>. The program exits with code 0 when both values match. The same types are available through <code>import std;</code> in the C++23 and C++29 profiles.</p>
+<p>A latch opens once. Its count can start at zero. Use <code>arrive_and_wait(n)</code> to contribute several arrivals and then wait. A barrier resets its count after each completion. Each <code>arrive_and_drop()</code> contributes one arrival and removes one participant from future phases. An empty barrier has no participants and cannot be reused.</p>
+<p>CXC runs a nonthrowing completion on the last arrival even when no thread waits. When splitting arrival from waiting, pass the returned token to the same barrier as <code>gate.wait(std::move(token))</code> during that phase or the following one. The standalone implementation terminates on invalid counts, foreign tokens and tokens that have already been moved or consumed. Keep both objects alive until all users finish. See the <a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/coordination.cpp">coordination tests</a>.</p>
 <h2 id="import-a-freestanding-standard-module">Import a freestanding standard module<a href="#import-a-freestanding-standard-module" class="anchor" aria-label="Link to this heading">#</a></h2><p>Save this as <code>hello.cpp</code>. On Linux x86-64 and Windows x64, the <code>cxlib++/1</code> profile provides a subset of module <code>std</code>. Its <code>std::println</code> implementation writes through the CX runtime without a system C++ library.</p>
 <div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-keyword">import</span> std;
 
@@ -118,7 +193,7 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">-fmodules<
         <div class="doclinks"><a rel="prev" href="../../guide/safety/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>The strict C++ subset</a><a rel="next" href="../../guide/bootstrap/">Reproduce the compiler<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/runtime.mdx">View this page on GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>On this page</strong><a href="#compare-two-plans">Compare two plans</a><a href="#check-the-final-executable">Check the final executable</a><a href="#build-a-small-program-with-the-sdk">Build a small program with the SDK</a><a href="#import-a-freestanding-standard-module">Import a freestanding standard module</a><a href="#scope">Scope</a><a href="#compute-the-mean-of-a-range">Compute the mean of a range</a></aside>
+      <aside class="contents"><strong>On this page</strong><a href="#compare-two-plans">Compare two plans</a><a href="#check-the-final-executable">Check the final executable</a><a href="#build-a-small-program-with-the-sdk">Build a small program with the SDK</a><a href="#wait-for-a-result-from-a-worker">Wait for a result from a worker</a><a href="#bound-the-time-spent-waiting">Bound the time spent waiting</a><a href="#coordinate-several-phases">Coordinate several phases</a><a href="#import-a-freestanding-standard-module">Import a freestanding standard module</a><a href="#scope">Scope</a><a href="#compute-the-mean-of-a-range">Compute the mean of a range</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>The compiler for CX</span>
     <a href="../../guide/">Documentation</a>

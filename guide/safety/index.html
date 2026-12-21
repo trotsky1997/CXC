@@ -62,7 +62,7 @@
 <td>Diagnose invalid constants. In native mode use trap checks on supported dynamic operations, including optimized builds.</td>
 </tr>
 <tr>
-<td>Reference captures across threads</td>
+<td>Borrowed task arguments and captures</td>
 <td>Reject recognized borrowed transfers into asynchronous work.</td>
 </tr>
 </tbody></table></div>
@@ -97,6 +97,30 @@
 }</code></pre></div><p>CXC accepts <code>left.clear()</code>. The reference comes from <code>right</code> and one reachable branch clears that vector. The last line therefore fails with <code>CX2003</code>. Save a copy with <code>int value = second(...)</code> when the value must survive a mutation.</p>
 <p>CXC can infer argument sources from visible function bodies and combines the possible owners at a branch or loop join. Rebinding a view updates its sources on that path. Copies keep the sources they had at the time of the copy. An unannotated external function returning a borrow can conservatively tie it to multiple inputs.</p>
 <p>On short-circuit paths such as <code>if (a &amp;&amp; b)</code>, CXC tracks each optional separately. A reset through an alias clears the check. A throw carries prior effects to the handlers, so a catch can observe a moved value or an invalidated borrow. Catch clauses are analyzed as alternatives. Incomplete knowledge of which exception a call throws may cause conservative rejections.</p>
+<h3 id="replace-a-reference-optional">Replace a reference optional<a href="#replace-a-reference-optional" class="anchor" aria-label="Link to this heading">#</a></h3><p>In C++26, <code>std::optional&lt;T&amp;&gt;</code> remembers which object it refers to.
+<code>emplace</code> changes that binding. Returning a binding to a local variable
+triggers <code>CX2004</code>, even if the original binding came from the caller.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;optional&gt;</span></span>
+<span class="hljs-function">std::optional&lt;<span class="hljs-type">int</span>&amp;&gt; <span class="hljs-title">original</span><span class="hljs-params">(<span class="hljs-type">int</span>&amp; input)</span> </span>{
+    <span class="hljs-type">int</span> scratch = <span class="hljs-number">1</span>;
+    <span class="hljs-function">std::optional&lt;<span class="hljs-type">int</span>&amp;&gt; <span class="hljs-title">binding</span><span class="hljs-params">(input)</span></span>;
+    <span class="hljs-keyword">auto</span> saved = binding;
+    binding.<span class="hljs-built_in">emplace</span>(scratch);
+    <span class="hljs-keyword">return</span> saved; <span class="hljs-comment">// The copy still refers to input.</span>
+}</code></pre></div><p><code>reset()</code> and assignment from <code>std::nullopt</code> leave the wrapper empty.
+Use a new presence check before reading an uncertain binding. A reference
+alias of the wrapper follows its updates. <code>std::exchange</code> returns the old
+binding, and <code>swap</code> exchanges both bindings. Neither operation extends
+the lifetime of an object. In the C++29 profile a pointer previously
+obtained with <code>get_ptr()</code> still needs its original object to remain alive.</p>
+<p>For a helper such as <code>void put(R&amp; out, int&amp; x) { out.emplace(x); }</code>,
+where <code>R</code> is <code>std::optional&lt;int&amp;&gt;</code>, CXC can carry the new binding back
+to the caller when the direct definition has already been checked.
+Passing a local variable to <code>put</code> and then returning <code>out</code> by value can
+therefore trigger <code>CX2004</code>. When the write is conditional or the callee
+is opaque, CXC can keep both the old and the possible new sources and
+require a fresh presence check. A computed destination can trigger
+<code>CX2011</code> when CXC cannot identify the slot.</p>
 <h2 id="track-a-view-and-its-iterator">Track a view and its iterator<a href="#track-a-view-and-its-iterator" class="anchor" aria-label="Link to this heading">#</a></h2><div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;ranges&gt;</span></span>
 <span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;vector&gt;</span></span>
 
@@ -105,6 +129,29 @@
     <span class="hljs-keyword">return</span> positives.<span class="hljs-built_in">begin</span>();
 }</code></pre></div><p>The caller can keep <code>v</code> alive and still receive a dangling iterator. Incrementing the iterator may invoke its predicate through the destroyed <code>positives</code> object. CXC reports <code>CX2004</code> on the return. Return the view by value and keep both the view and <code>v</code> alive while iterating. <code>views::all(v)</code> borrows an existing vector, while a view created with <code>views::all</code> from a temporary vector can own it.</p>
 <p>The analysis follows loans through selected view adaptors, tuples, aggregates and closures. Storing a reference-capturing closure in <code>std::function</code> retains the obligation. If any reachable branch can leave that borrow in the callback, returning it triggers <code>CX2006</code>. Passing it to a thread also requires review. For an uninitialized <code>std::array</code> of scalars, writing one element establishes initialization only for that slot.</p>
+<p>In C++26, <code>std::function_ref</code> borrows its callable object. A local closure dies when its scope ends, even if it captured all data by value. For example, returning a <code>std::function_ref&lt;int()&gt;</code> bound to a local <code>[n] { return n; }</code> closure triggers <code>CX2004</code>. Return the closure by value when the caller needs to own it. A view of an ordinary function or a caller-owned callable can retain a valid target.</p>
+<h2 id="pass-values-to-a-task">Pass values to a task<a href="#pass-values-to-a-task" class="anchor" aria-label="Link to this heading">#</a></h2><p>A thread can copy a callback that still borrows a local variable. Replacing the original callback leaves the earlier copy unchanged.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;functional&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">run_task</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> n = <span class="hljs-number">0</span>;
+    std::function&lt;<span class="hljs-type">void</span>()&gt; next = [&amp;] { ++n; };
+    <span class="hljs-keyword">auto</span> copy = [next] { <span class="hljs-built_in">next</span>(); };
+    next = [] {};
+    <span class="hljs-function">std::thread <span class="hljs-title">worker</span><span class="hljs-params">(copy)</span></span>;
+    worker.<span class="hljs-built_in">join</span>();
+}</code></pre></div><p>CXC reports <code>CX1015</code> at the transfer to <code>worker</code>. Returning <code>copy</code> would trigger <code>CX2006</code>. Give the task its own value when possible. A thread can copy an integer argument through a reference, while passing <code>&amp;n</code> or <code>std::ref(n)</code> still shares the original storage. Copying a vector of string views preserves the obligation to keep the underlying strings alive.</p>
+<p>When the task must update the original value, review the lifetime and synchronization together. In this example the worker is the only thread accessing <code>n</code> during the task. The <code>std::jthread</code> destructor joins it before the caller reads <code>n</code>.</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">run_joined</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> n = <span class="hljs-number">0</span>;
+    [[cx::<span class="hljs-built_in">unsafe</span>(<span class="hljs-string">&quot;concurrency&quot;</span>)]] {
+        <span class="hljs-function">std::jthread <span class="hljs-title">worker</span><span class="hljs-params">([&amp;] { ++n; })</span></span>;
+    }
+    <span class="hljs-keyword">return</span> n;
+}</code></pre></div><p>The grant authorizes the transfer at that site. It leaves pointer, move and lifetime checks active. Strict treats selected <code>std::thread</code>, <code>std::jthread</code> and <code>std::async</code> calls conservatively, even when code later joins the worker. The current analysis cannot establish race freedom for arbitrary shared objects, custom schedulers or opaque callbacks.</p>
 <h2 id="prove-bounds-in-portable-mode">Prove bounds in portable mode<a href="#prove-bounds-in-portable-mode" class="anchor" aria-label="Link to this heading">#</a></h2><p>Save this example as <code>sample.cpp</code>.</p>
 <div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;vector&gt;</span></span>
 <span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">sample</span><span class="hljs-params">(<span class="hljs-type">const</span> std::vector&lt;<span class="hljs-type">int</span>&gt;&amp; v, <span class="hljs-type">unsigned</span> i, <span class="hljs-type">int</span> x, <span class="hljs-type">int</span> y)</span> </span>{
@@ -123,7 +170,7 @@
         <div class="doclinks"><a rel="prev" href="../../guide/modules/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Build a named module</a><a rel="next" href="../../guide/runtime/">Select a runtime<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/safety.mdx">View this page on GitHub<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>On this page</strong><a href="#compile-a-small-example">Compile a small example</a><a href="#how-the-checks-work">How the checks work</a><a href="#declare-only-the-required-capability">Declare only the required capability</a><a href="#follow-the-original-storage">Follow the original storage</a><a href="#track-a-view-and-its-iterator">Track a view and its iterator</a><a href="#prove-bounds-in-portable-mode">Prove bounds in portable mode</a><a href="#understand-the-limits">Understand the limits</a></aside>
+      <aside class="contents"><strong>On this page</strong><a href="#compile-a-small-example">Compile a small example</a><a href="#how-the-checks-work">How the checks work</a><a href="#declare-only-the-required-capability">Declare only the required capability</a><a href="#follow-the-original-storage">Follow the original storage</a><a href="#replace-a-reference-optional">Replace a reference optional</a><a href="#track-a-view-and-its-iterator">Track a view and its iterator</a><a href="#pass-values-to-a-task">Pass values to a task</a><a href="#prove-bounds-in-portable-mode">Prove bounds in portable mode</a><a href="#understand-the-limits">Understand the limits</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>The compiler for CX</span>
     <a href="../../guide/">Documentation</a>

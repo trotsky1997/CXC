@@ -71,20 +71,95 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 </tr>
 </thead>
 <tbody><tr>
-<td><code>libcxc-freestanding.a</code></td>
-<td>内存操作、字符串长度、搜索和比较</td>
+<td><code>libcxlibc.a</code></td>
+<td>内存和字符串操作、分配以及终止程序</td>
 </tr>
 <tr>
-<td><code>libcxabi.a</code></td>
-<td>启动、静态局部变量初始化保护、退出回调、分配运算符和纯虚调用陷阱</td>
+<td><code>libcxlibcpp.a</code></td>
+<td>C++ 分配运算符、分配失败处理器和条件变量等待队列</td>
 </tr>
 <tr>
-<td><code>libcxrt.a</code></td>
-<td>有符号与无符号的 128 位除法和余数、对齐分配、写出数据、原子等待与唤醒、退出进程</td>
+<td><code>libcxcabi.a</code></td>
+<td>静态初始化保护、终止处理器、对象析构和线程退出回调</td>
+</tr>
+<tr>
+<td><code>libcxcrt.a</code></td>
+<td>启动、平台服务、整数辅助函数、TLS 存储、线程与原子等待</td>
+</tr>
+<tr>
+<td><code>libcxcunwind.a</code></td>
+<td>用于诊断的本地调用栈采集</td>
 </tr>
 </tbody></table></div>
-<p>链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。智能指针原子等待使用 Linux 的 futex 或 Windows 的 WaitOnAddress。链接到等待实现的 Windows 程序需要系统同步接口。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。<code>new</code> 分配失败时可能终止进程。需要恢复时可用 <code>cx::rt::buffer</code>，检查其布尔值再继续。</p>
+<p>链接器按需提取归档中的目标文件。驱动还提供 libgcc 的编译辅助函数。Linux x86-64 使用系统调用，Windows x64 使用 Kernel32，需要等待时还会引入系统同步接口。独立环境支持可执行文件里的 <code>thread_local</code> 对象，包括主线程和本运行库启动的线程。目前没有动态加载的 TLS、宿主 C 和 C++ 库、异常展开、RTTI 或栈保护。用 <code>new</code> 分配失败时可能终止进程。如需恢复，可以检查 <code>cx::rt::buffer</code> 的布尔值。</p>
+<h3 id="等待工作线程交付结果">等待工作线程交付结果<a href="#等待工作线程交付结果" class="anchor" aria-label="链接到该标题">#</a></h3><p>将示例保存为 <code>ready.cpp</code>，用 <code>cxc -std=c++23 --runtime=freestanding ready.cpp -o ready</code> 编译。程序成功时返回零。按下文的模块编译步骤操作时，也可以把头文件替换为 <code>import std;</code>。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;condition_variable&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;memory&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;mutex&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">Result</span> {
+    std::mutex m;
+    std::condition_variable changed;
+    <span class="hljs-type">int</span> value = <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span> state = std::<span class="hljs-built_in">make_shared</span>&lt;Result&gt;();
+    <span class="hljs-function">std::unique_lock <span class="hljs-title">lock</span><span class="hljs-params">(state-&gt;m)</span></span>;
+    <span class="hljs-function">std::thread <span class="hljs-title">worker</span><span class="hljs-params">([state] {
+        std::unique_lock held(state-&gt;m);
+        state-&gt;value = <span class="hljs-number">42</span>;
+        held.unlock();
+        state-&gt;changed.notify_one();
+    })</span></span>;
+    state-&gt;changed.<span class="hljs-built_in">wait</span>(lock, [&amp;] { <span class="hljs-keyword">return</span> state-&gt;value != <span class="hljs-number">0</span>; });
+    lock.<span class="hljs-built_in">unlock</span>();
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> state-&gt;value == <span class="hljs-number">42</span> ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;
+}</code></pre></div><p>数据和等待条件由同一把互斥量保护。通知不会留给将来才开始等待的线程。带谓词的等待会在条件仍不成立时继续等待。调用前持有锁，返回时重新持有锁。需要唤醒单个消费者时用 <code>notify_one()</code>，需要让所有当前等待者重新检查条件时用 <code>notify_all()</code>。<code>condition_variable_any</code> 还接受自定义的锁类型，要求它提供 <code>lock()</code> 和 <code>unlock()</code>。</p>
+<p>调用 <code>std::notify_all_at_thread_exit(state-&gt;changed, std::move(held))</code> 会把已持有的锁转交给运行库。当前线程的 TLS 析构全部结束后，运行库释放锁并通知所有等待者。析构期间新注册的析构函数也在通知前执行。互斥量和条件变量必须存活到通知结束。避免在该线程的析构函数中执行还需要这把锁的操作。</p>
+<p><a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp">线程测试</a> 同时覆盖头文件和模块。并发等待同一个 <code>condition_variable</code> 时必须使用同一把互斥量。<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp">边界测试</a> 检验空锁和互斥量不匹配时的终止行为。此子集暂不包含绝对时间 <code>wait_until</code> 和停止令牌重载。</p>
+<h3 id="限制等待时间">限制等待时间<a href="#限制等待时间" class="anchor" aria-label="链接到该标题">#</a></h3><p>两种条件变量都可以用 <a href="https://eel.is/c%2B%2Bdraft/thread.condition.condvar"><code>wait_for</code></a> 设置相对等待时长。在 <code>ready.cpp</code> 中加入 <code>#include &lt;chrono&gt;</code>，然后把等待、解锁、回收线程和返回结果这几行替换成以下代码。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>    <span class="hljs-type">bool</span> ready = state-&gt;changed.<span class="hljs-built_in">wait_for</span>(lock, std::chrono::<span class="hljs-built_in">milliseconds</span>(<span class="hljs-number">50</span>),
+                                        [&amp;] { <span class="hljs-keyword">return</span> state-&gt;value != <span class="hljs-number">0</span>; });
+    lock.<span class="hljs-built_in">unlock</span>();
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> ready &amp;&amp; state-&gt;value == <span class="hljs-number">42</span> ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;</code></pre></div><p>检查谓词时总是持有锁，包括超时后的最后一次检查。多次通知复用同一个截止时间。省略谓词时，可以把返回值与 <code>std::cv_status::timeout</code> 比较，并自行检查共享状态。调度、重新加锁和回收线程都可能在截止后继续耗时。超时不会取消工作线程。</p>
+<p><a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_time.cpp">定时测试</a> 覆盖提前唤醒、竞争和溢出。非正时长立即到期。正时长向上取整到整纳秒。基于单调时钟的截止时间最大为有符号 64 位整数可表示的纳秒数。Linux 使用 <a href="https://man7.org/linux/man-pages/man2/FUTEX_WAIT_BITSET.2const.html">futex 绝对超时</a>。Windows 使用<a href="https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps">性能计数器</a>测量经过时间，每次<a href="https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress">按地址等待</a>向上取整到整毫秒。普通等待不链接计时组件。</p>
 <p>宿主环境中还提供<a href="https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx">六个应用模块</a>，与 ISO 标准库分开维护。可以参考<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp">联合示例</a>。选择头文件形式时传入 <code>-DCX_USE_HEADERS</code>。直接调用编译器构建该示例需要 <code>-pthread</code>，Windows 还要链接 <code>-lws2_32</code>。</p>
+<h3 id="协调多个线程的工作阶段">协调多个线程的工作阶段<a href="#协调多个线程的工作阶段" class="anchor" aria-label="链接到该标题">#</a></h3><p>将以下代码保存为 <code>batch.cpp</code>。<a href="https://eel.is/c%2B%2Bdraft/thread.latch.class">单次计数器</a>让读取线程等到第一个值就绪。<a href="https://eel.is/c%2B%2Bdraft/thread.barrier.class">屏障</a>确保工作线程等待读取线程检查完这个值再进行修改。读取线程等到第二个阶段结束，再检查翻倍后的值。</p>
+<div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;barrier&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;latch&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;memory&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;thread&gt;</span></span>
+
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">Batch</span> {
+    std::latch ready{<span class="hljs-number">1</span>};
+    std::barrier&lt;&gt; stage{<span class="hljs-number">2</span>};
+    <span class="hljs-type">int</span> value = <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span> batch = std::<span class="hljs-built_in">make_shared</span>&lt;Batch&gt;();
+    <span class="hljs-function">std::thread <span class="hljs-title">worker</span><span class="hljs-params">([batch] {
+        batch-&gt;value = <span class="hljs-number">21</span>;
+        batch-&gt;ready.count_down();
+        batch-&gt;stage.arrive_and_wait();
+        batch-&gt;value *= <span class="hljs-number">2</span>;
+        batch-&gt;stage.arrive_and_drop();
+    })</span></span>;
+    batch-&gt;ready.<span class="hljs-built_in">wait</span>();
+    <span class="hljs-type">bool</span> ok = batch-&gt;value == <span class="hljs-number">21</span>;
+    batch-&gt;stage.<span class="hljs-built_in">arrive_and_wait</span>();
+    batch-&gt;stage.<span class="hljs-built_in">arrive_and_wait</span>();
+    ok = ok &amp;&amp; batch-&gt;value == <span class="hljs-number">42</span>;
+    worker.<span class="hljs-built_in">join</span>();
+    <span class="hljs-keyword">return</span> ok ? <span class="hljs-number">0</span> : <span class="hljs-number">1</span>;
+}</code></pre></div><div class="code"><div class="file"><span>bash</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code>cxc <span class="hljs-attr">--strict</span> <span class="hljs-attr">--runtime</span>=freestanding <span class="hljs-attr">-std</span>=c++29 <span class="hljs-attr">-O2</span> batch.cpp <span class="hljs-attr">-o</span> batch
+./batch</code></pre></div><p>Windows 下使用 <code>-o batch.exe</code>，运行 <code>.\batch.exe</code>。两个值都符合预期时，程序以 0 退出。C++23 和 C++29 配置都可通过 <code>import std;</code> 使用这些类型。</p>
+<p><code>std::latch</code> 只在计数降到零时开放一次，也可以从零开始。使用 <code>arrive_and_wait(n)</code> 可一次贡献多个计数并等待。<code>std::barrier</code> 每个阶段结束时重置计数。每次 <code>arrive_and_drop()</code> 都会计入当前阶段，并使后续各阶段的参与者减少一人。参与人数已为零的屏障不能继续使用。</p>
+<p>在 CXC 中，最后到达的线程执行不会抛出异常的完成回调，即使没有线程等待也会执行。若分开调用到达和等待，必须在当前或紧接着的下一阶段，将返回的令牌传给同一屏障的 <code>gate.wait(std::move(token))</code>。独立运行库遇到无效计数、其他屏障的令牌或已被移动或消费的令牌时会终止程序。所有参与者结束操作前须保持两个同步对象存活。详见<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/coordination.cpp">协作测试</a>。</p>
 <h2 id="在无宿主环境使用标准模块">在无宿主环境使用标准模块<a href="#在无宿主环境使用标准模块" class="anchor" aria-label="链接到该标题">#</a></h2><p>将下列代码保存为 <code>hello.cpp</code>。在 Linux x86-64 和 Windows x64 上，<code>cxlib++/1</code> 提供 <code>std</code> 模块的一个子集。使用 <code>std::println</code> 无需安装系统 C++ 标准库。</p>
 <div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-keyword">import</span> std;
 
@@ -118,7 +193,7 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">-fmodules<
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/safety/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>严格 C++ 子集</a><a rel="next" href="../../../zh/guide/bootstrap/">复现编译器<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/runtime.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a><a href="#用随附的库编写小程序">用随附的库编写小程序</a><a href="#在无宿主环境使用标准模块">在无宿主环境使用标准模块</a><a href="#支持范围">支持范围</a><a href="#用范围计算平均值">用范围计算平均值</a></aside>
+      <aside class="contents"><strong>本页内容</strong><a href="#比较两份计划">比较两份计划</a><a href="#检查最终程序">检查最终程序</a><a href="#用随附的库编写小程序">用随附的库编写小程序</a><a href="#等待工作线程交付结果">等待工作线程交付结果</a><a href="#限制等待时间">限制等待时间</a><a href="#协调多个线程的工作阶段">协调多个线程的工作阶段</a><a href="#在无宿主环境使用标准模块">在无宿主环境使用标准模块</a><a href="#支持范围">支持范围</a><a href="#用范围计算平均值">用范围计算平均值</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
     <a href="../../../zh/guide/">文档</a>
