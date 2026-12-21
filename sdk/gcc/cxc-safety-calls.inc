@@ -192,6 +192,86 @@ known_owner_factory (tree x)
                                   "make_optional"});
 }
 
+// A position or iterator is not the transferred element. Consult the
+// selected overload, including forwarding-reference collapse. An xvalue
+// can still bind a copy overload or transfer a scalar without consuming it.
+static bool
+insertion_sink (tree target, tree actual, int i, int n)
+{
+  const char *name = name_of (target);
+  if (!one_of (name, {"push_back", "push_front", "emplace_back", "emplace_front",
+                      "insert", "emplace", "insert_after", "emplace_after"}))
+    return false;
+  tree param = parameter_type (target, i);
+  if (!param || !TYPE_REF_P (param) || !TYPE_REF_IS_RVALUE (param))
+    return false;
+  tree type = TREE_TYPE (param);
+  if (CP_TYPE_CONST_P (type) || !CLASS_TYPE_P (type) || !COMPLETE_TYPE_P (type)
+      || !TYPE_HAS_COMPLEX_MOVE_CTOR (type))
+    return false;
+
+  tree container = object_type (target);
+  if (one_of (type_name (container), {"vector", "deque", "list", "forward_list"}))
+    {
+      bool positioned = one_of (name, {"insert", "emplace", "insert_after", "emplace_after"});
+      int payload = positioned ? 2 : 1;
+      if (i < payload)
+        return false;
+      if (n == payload + 1)
+        {
+          tree args = specialization_args (container);
+          if (args && TREE_VEC_LENGTH (args) && TYPE_P (TREE_VEC_ELT (args, 0))
+              && same_type_ignoring_top_level_qualifiers_p (TREE_VEC_ELT (args, 0), type))
+            return CLASSTYPE_LAZY_MOVE_CTOR (type) || classtype_has_non_deleted_move_ctor (type);
+        }
+      // A forwarding constructor can also consume non-element arguments.
+      return is_move_cast (actual);
+    }
+  return i == 1 && is_move_cast (actual);
+}
+
+// Conditional glvalues and returned references can denote several storage
+// roots. Reuse the declared or inferred return contract. Fork only the
+// effect of the consuming call. The argument itself was already evaluated.
+void
+graph::consume_argument (tree x, location_t loc)
+{
+  x = strip (x);
+  while (is_move_cast (x))
+    x = strip (arg (x, 0));
+  if (!x || TREE_CODE (x) == TARGET_EXPR)
+    return;
+  tree fn = call_p (x) ? callee (x) : NULL_TREE;
+  if (TREE_CODE (x) != COND_EXPR && !(fn && TYPE_REF_P (TREE_TYPE (TREE_TYPE (fn)))))
+    {
+      emit (action::consume, subject (x), loc);
+      return;
+    }
+  provenance inputs;
+  inputs.collect (x);
+  if (inputs.exhausted)
+    {
+      reject (loc, 2099, "unable to resolve the sources of a consuming argument");
+      return;
+    }
+  if (inputs.values.empty ())
+    return;
+  if (inputs.values.size () == 1)
+    {
+      emit (action::consume, *inputs.values.begin (), loc);
+      return;
+    }
+  auto incoming = tail;
+  vector<unsigned> exits;
+  for (tree source : inputs.values)
+    {
+      tail = incoming;
+      exits.push_back (push (action::consume, source, loc));
+    }
+  tail = std::move (exits);
+  push (action::nop, NULL_TREE, loc);
+}
+
 void
 graph::visit_call (tree x, location_t loc)
 {
@@ -294,10 +374,8 @@ graph::visit_call (tree x, location_t loc)
       visit (a, loc);
       if (src && !cast_only)
         emit (action::read, src, loc);
-      if ((sink && i == 1)
-          || (standard && i == 1 && is_move_cast (a)
-              && one_of (name, {"insert", "emplace", "push_back", "emplace_back"})))
-        emit (action::consume, src, loc);
+      if ((sink && i == 1) || (standard && insertion_sink (target, a, i, n)))
+        consume_argument (a, loc);
     }
   if (!ctor && !assignment && wrapper_kind != wrapper::ordinary
       && !strcmp (name, "construct"))

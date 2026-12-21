@@ -47,9 +47,11 @@ status, policy, scoped grant categories, diagnostics and summary. A
 `-Werror=conversion` failure can leave the CXC safety error count at zero.
 Always check the process status as well.
 
-The initial corpus has 66 samples, 28 accepted and 38 rejected. The command
-printer and compiler are outside the proof. Agreement on a corpus gives
-regression evidence for those programs only.
+The corpus has 95 samples, 42 accepted and 53 rejected. The additional
+[29 transfer cases](../formal/Strict/MovementCases.lean) generate a typed
+query and C++ from one description of the call, source and subsequent use.
+The printers and compiler are outside the proof. Agreement on a corpus
+gives regression evidence for those programs only.
 
 ## Replay a typed input
 
@@ -84,6 +86,7 @@ compiler stage.
 | [Analysis](../formal/Strict/Analysis.lean) | `sound` relates the checker to independent `Path` and `Safe` relations. Every path reaches a state in the computed output set. | A loop certificate is checked for entry and closure. Missing or overly broad certificates can cause conservative rejection. |
 | [Boundaries](../formal/Strict/Boundaries.lean) | `reject_bad_path` rules out acceptance if one path has no legal run. `Safe.authorized` requires a matching local grant for each raw action. Verified mode rejects even unused grants. | Raw actions model audited reads with no hidden changes to tracked state. They transfer responsibility for pointer validity and foreign preconditions to the reviewer. |
 | [Numeric](../formal/Strict/Numeric.lean) | `Numeric.check_iff` proves endpoint tests equivalent to obligations for every represented value. It covers sums, lossless narrowing, shift counts, zero divisors and signed minimum divided or reduced modulo minus one. | Supply sound inclusive operand intervals, promoted types, target extrema and width. Intervals must be nonempty. No inference about unmodeled conversions or floating point follows. |
+| [Movement](../formal/Strict/Movement.lean) | `may_consume_rejects_read` rejects immediate reads of every possible source of a consuming operation. `copy_preserves` and `restore_unique` prove state preservation on copies and restoration by full assignment. | The selected formal, payload slot, move characteristics and source roots are frontend inputs. A reference used to transfer a whole object names its canonical source. |
 | [Protocol](../formal/Strict/Protocol.lean) | `exactly_once` proves one successful acquisition and one close on every finite exit for a designated handle under `checkClosed`. Only acquisition, read and close may operate on that root. | An additional candidate policy. Include cleanup edges and distinguish failed acquisition. There is no termination or liveness guarantee. |
 | [Parallel](../formal/Strict/Parallel.lean) | `two_tasks` proves both independent runs legal and excludes every same-root access pair involving a possible write. Opaque operations fail this check even with a grant. | An additional sufficient rule for two tasks. It requires complete effects, shared root identities and disjoint storage for distinct roots. It does not model a scheduler, atomics, lock protocols or the full [C++ memory model](https://eel.is/c++draft/intro.races). |
 
@@ -127,6 +130,44 @@ principal results. The audit allows only Lean's built-in `propext` and
 `Quot.sound`. The project treats Lean warnings as errors.
 [Examples.lean](../formal/Strict/Examples.lean) also checks malformed accesses,
 multi-root isolation, release, resource leaks, task conflicts and loop closure.
+
+## Moving through names and standard containers
+
+The [hosted call checker](../sdk/gcc/cxc-safety-calls.inc) uses resolved
+parameters to distinguish a consuming move from an observation, a copy,
+a scalar transfer and a trivial transfer. [`std::move` and `std::forward`](https://eel.is/c++draft/forward)
+are casts. For example, [vector insertion](https://eel.is/c++draft/vector.modifiers)
+has separate rvalue and copying overloads. In a positioned insertion the
+first explicit parameter is the position and the next one is the payload.
+The single-value classification covers vector, deque, list and forward_list.
+The model takes the resolved overload as evidence. It does not prove overload
+resolution or arbitrary behavior inside an allocator.
+
+```cpp
+#include <string>
+#include <utility>
+
+bool saved(bool choose) {
+    std::string a = "a", b = "b";
+    std::string out = std::move(choose ? a : b);
+    return a.empty();
+}
+```
+
+CXC Strict diagnoses `CX2002` because the first object may have been
+consumed. The checker forks only the consuming effect. It evaluates the
+argument once and reuses declared or inferred return origins for helpers
+that return a reference. The [flow step](../sdk/gcc/cxc-safety-flow.inc)
+marks every possible same-type underlying owner as consumed when moving
+through a reference. A full assignment through the same unique reference
+restores the owner. Restoring only one of several possible owners proves
+nothing about the others.
+
+The analysis conservatively tracks whole roots. Moving one member or vector
+element can also prevent access to a different part of that root. A forwarded
+argument to a multi-argument constructor can be treated as possibly consumed
+when the final constructor's effects are unknown. These cases need projection
+identities and richer constructor summaries for greater precision.
 
 ## Keep the diagnostic categories distinct
 

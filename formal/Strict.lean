@@ -2,3 +2,4 @@
 import Strict.Examples
 import Strict.Fixtures
 import Strict.Wire
+import Strict.MovementCases

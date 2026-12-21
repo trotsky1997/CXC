@@ -103,6 +103,48 @@ example("moved string","CX2002","#include <string>\nint f(){std::string a=\"a\";
 example("moved branch","CX2002","#include <string>\nint f(bool flag){std::string a=\"a\";if(flag){auto b=std::move(a);}return a.empty();}")
 example("move cast","","#include <string>\nint f(){std::string a=\"a\";static_cast<void>(std::move(a));return a.empty();}")
 example("reinitialize","","#include <string>\nint f(){std::string a=\"a\";auto b=std::move(a);a=\"b\";return a.empty();}")
+# The selected call consumes storage, not the spelling of a reference.
+# All observations of moved-from strings here are defined ISO C++.
+move_types = "#include <string>\n#include <utility>\nusing S=std::string;\n"
+move_vector = move_types + "#include <vector>\nusing V=std::vector<S>;\n"
+example("transfer reference source", "CX2002", move_types +
+        "int f(){S x; S& r=x; S out=std::move(r); return x.empty();}")
+example("transfer chained source", "CX2002", move_types +
+        "int f(){S x; S& a=x; S& b=a; S out; out=std::move(b); return x.empty();}")
+example("transfer guarded alias", "CX2002", move_types +
+        "int f(bool b){S x; S& a=x; if(b){S out=std::move(a);} return x.empty();}")
+example("transfer alias restores", "", move_types +
+        'int f(){S x; S& a=x; S out=std::move(a); a="restored"; return x.empty();}')
+example("transfer parameter restores", "", move_types +
+        'int f(S& x){S out=std::move(x); x="restored"; return x.empty();}')
+example("transfer rvalue parameter restores", "", move_types +
+        'int f(S&& x){S out=std::move(x); x="restored"; return x.empty();}')
+example("transfer alternative", "CX2002", move_types +
+        "int f(bool b){S x,y; S out=std::move(b?x:y); return y.empty();}")
+example("transfer alternative restores", "", move_types +
+        'int f(bool b){S x,y; S out=b?std::move(x):std::move(y); x="x"; y="y"; return x.empty();}')
+move_contract = move_types + "[[cx::returns_borrowed_from(2)]] S& pick(S&,S& y){return y;}"
+example("transfer contract source", "CX2002", move_contract +
+        "int f(){S x,y; S out=std::move(pick(x,y)); return y.empty();}")
+example("transfer contract unaffected", "", move_contract +
+        "int f(){S x,y; S out=std::move(pick(x,y)); return x.empty();}")
+example("transfer copy overload", "", move_vector +
+        "int f(){V v; const S x; v.push_back(std::move(x)); return x.empty();}")
+example("transfer scalar unchanged", "", move_vector +
+        "int f(){std::vector<int> v; int n=4; v.push_back(std::move(n)); return n;}")
+example("transfer insert payload", "CX2002", move_vector +
+        "int f(){S x; V v; v.insert(v.end(),std::move(x)); return x.empty();}")
+example("transfer emplace payload", "CX2002", move_vector +
+        "int f(){S x; V v; v.emplace(v.end(),std::move(x)); return x.empty();}")
+example("transfer constructed temporary", "", move_vector +
+        "int f(){S x; V v; v.push_back(S(x)); return x.empty();}")
+example("transfer lvalue forward", "", move_vector +
+        "int f(){S x; V v; v.push_back(std::forward<S&>(x)); return x.empty();}")
+example("transfer forward list payload", "CX2002", move_types + "#include <forward_list>\n" +
+        "int f(){S x; std::forward_list<S> v; v.insert_after(v.before_begin(),std::move(x)); return x.empty();}")
+example("transfer deque front", "CX2002", move_types + "#include <deque>\n" +
+        "int f(){S x; std::deque<S> v; v.push_front(std::move(x)); return x.empty();}")
+
 example("dangling view","CX2004","#include <string>\n#include <string_view>\nstd::string_view f(){std::string x=\"hi\";return x;}")
 example("optional","CX2005","#include <optional>\nint f(std::optional<int> a){return *a;}")
 example("guarded optional","","#include <optional>\nint f(std::optional<int> a){if(!a)return 0;return *a;}")

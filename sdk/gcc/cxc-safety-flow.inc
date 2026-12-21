@@ -355,10 +355,15 @@ graph::transfer (event &op, state &s, const live_set &live)
   switch (what)
     {
     case action::store:
-      if (s.invalid.count (v) && s.invalid.at (v).code != 2007)
+      // A reference parameter may be the root itself. Assignment restores
+      // a moved-from object but cannot restore an expired or invalid loan.
+      if (s.invalid.count (v))
         {
           const stamp &st = s.invalid.at (v);
-          reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (v), st.cause);
+          if (st.code == 2002 && TREE_CODE (v) == PARM_DECL && !loans.count (v))
+            s.invalid.erase (v);
+          else if (st.code != 2007)
+            reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (v), st.cause);
         }
       if (subject_value != v)
         {
@@ -376,7 +381,29 @@ graph::transfer (event &op, state &s, const live_set &live)
       s.initialized.erase (v);
       s.invalid[v] = {2007, loc};
       break;
-    case action::consume: s.invalid[v] = {2002, loc}; break;
+    case action::consume:
+      {
+        // Moving through a reference consumes the object. The reference
+        // itself stays bound and can be used to reinitialize a unique root.
+        // A multi-source binding may consume any of its possible owners.
+        bool resolved = false;
+        s.present.erase (v);
+        s.empty.erase (v);
+        if (TYPE_REF_P (TREE_TYPE (v)))
+          for (tree owner : owners)
+            if (same_type_ignoring_top_level_qualifiers_p (value_type (v), value_type (owner)))
+              {
+                s.invalid[owner] = {2002, loc};
+                s.present.erase (owner);
+                s.empty.erase (owner);
+                if (flag_cxc_portable)
+                  s.sizes.forget (owner);
+                resolved = true;
+              }
+        if (!resolved)
+          s.invalid[v] = {2002, loc};
+        break;
+      }
     case action::destroy:
       s.callbacks.erase (v);
       loans.erase (v);

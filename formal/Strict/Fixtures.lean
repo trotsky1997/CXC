@@ -129,9 +129,6 @@ def Sample.source (s : Sample) : Except String String := do
     "  int result = 0;\n  " ++ s.kind.decl ++ "\n" ++
     (← emit s.kind "  " s.program) ++ "  return result;\n}\n"
 
-def Sample.accepted (s : Sample) : Bool :=
-  validate s.program s.mode s.kind.input
-
 private def act : Op → Cmd := .step 0
 private def actions (ops : List Op) : Cmd := (ops.map act).foldr .seq .skip
 private def sample (name : String) (kind : Kind) (p : Cmd) (code := "") (m := Mode.strict) : Sample :=

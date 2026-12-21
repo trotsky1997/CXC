@@ -627,6 +627,7 @@ struct graph {
   bool array_slot (tree call, tree receiver, bool write, location_t loc);
   void returning (tree expr, location_t loc);
   void returned_source (tree source, location_t loc);
+  void consume_argument (tree x, location_t loc);
   void visit_call (tree x, location_t loc);
   void visit (tree t, location_t loc);
   struct paths { vector<unsigned> yes, no; };
