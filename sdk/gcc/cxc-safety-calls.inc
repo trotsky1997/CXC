@@ -104,6 +104,16 @@ graph::returning (tree x, location_t loc)
       }
   if (!borrow_result)
     return;
+  if ((TYPE_REF_P (returned_type) || TYPE_PTR_P (returned_type))
+      && reference_optional (TREE_TYPE (returned_type)))
+    {
+      tree slot = wrapper_slot (owner);
+      if (storage (slot) && !TYPE_REF_P (TREE_TYPE (slot))
+          && reference_optional (value_type (slot))
+          && (local_storage (slot) || TREE_CODE (slot) == PARM_DECL))
+        reject (loc, 2004, "returning a borrow of a local optional wrapper",
+                DECL_SOURCE_LOCATION (slot));
+    }
   provenance info;
   info.needs_parent = retains_parent (returned_type);
   info.collect (x);
@@ -111,8 +121,13 @@ graph::returning (tree x, location_t loc)
     reject (loc, 2011, "unable to resolve return provenance");
   if (info.temporary || info.extended)
     reject (loc, 2004, "returning a borrow of a temporary object");
+  tree item = reference_optional (returned_type);
   for (tree v : info.values)
-    emit (action::escape, v, loc, info.target (v));
+    {
+      tree slot = wrapper_slot (v);
+      emit (action::escape, slot, loc,
+            local_optional_target (item, slot) ? slot : info.target (v));
+    }
 }
 
 // Evaluate escapes only after the control-flow graph has resolved all
@@ -414,6 +429,13 @@ graph::visit_call (tree x, location_t loc)
                   || (DECL_LANG_SPECIFIC (target) && DECL_NAME (target)
                       && (DECL_OVERLOADED_OPERATOR_IS (target, DELETE_EXPR)
                           || DECL_OVERLOADED_OPERATOR_IS (target, VEC_DELETE_EXPR)));
+  bool optional_slot = standard && !ctor && receiver == wrapper_slot (strip (arg (x, 0)))
+                       && storage (receiver) && reference_optional (type)
+                       && reference_optional (value_type (receiver))
+                       && (!TYPE_REF_P (TREE_TYPE (receiver)) || TREE_CODE (receiver) == PARM_DECL)
+                       && in_system_header_at (DECL_SOURCE_LOCATION (target));
+  bool rebind = optional_slot && n == 2 && !strcmp (name, "emplace");
+  bool clear_ref = optional_slot && n == 1 && !strcmp (name, "reset");
   bool sink = (ctor || assignment) && move_fn_p (target);
   bool cast_only = is_move_cast (x);
   bool spawns = standard && one_of (klass, {"thread", "jthread"}) && ctor;
@@ -433,7 +455,8 @@ graph::visit_call (tree x, location_t loc)
       // subject() finds a declaration inside its argument list.
       if (!receiver || (nullable (type) && !storage (strip (arg (x, 0)))))
         visit (arg (x, 0), loc);
-      emit (action::read, receiver, loc);
+      if (!rebind && !clear_ref)
+        emit (action::read, receiver, loc);
     }
   // Evaluate the receiver and all arguments (including nested value()
   // reads) before committing a construction or a verified out call.
@@ -562,6 +585,80 @@ graph::visit_call (tree x, location_t loc)
             emit (action::prove_value, dst, loc);
         }
     }
+  if (tree original = optional_exchange (x))
+    {
+      tree dest = exchange_slot (original);
+      if (!dest)
+        {
+          reject (loc, 2011, "unable to resolve the optional reference slot");
+          return;
+        }
+      unsigned site = push (action::lend, x, loc);
+      code[site].operation.part = bindings.size ();
+      if (storage (original))
+        code[site].operation.expression = dest;
+      bindings.push_back ({{dest}, {}, false});
+      tree rhs = arg (x, 1);
+      tree input = value_type (rhs);
+      bool empty = class_in_std (input) && !strcmp (type_name (input), "nullopt_t");
+      if (!storage (original))
+        {
+          if (!empty)
+            bind (dest, rhs, loc, true);
+          HOST_WIDE_INT part = tested_slot (original, dest);
+          tag (empty ? action::prove_empty : action::forget_value, dest, loc, part);
+        }
+      else if (empty)
+        clear_reference (dest, loc);
+      else
+        {
+          bind (dest, rhs, loc);
+          tree item = reference_optional (value_type (dest));
+          if (item && input && same_type_ignoring_top_level_qualifiers_p (input, item))
+            tag (action::prove_value, dest, loc, direct_slot);
+        }
+      return;
+    }
+  // A partial update of an aggregate cannot replace the bindings of
+  // sibling fields. Keep all possible origins for the enclosing object.
+  if (standard && !ctor && !optional_slot && reference_optional (type)
+      && source_alias (receiver) && !strcmp (name, "emplace") && n == 2
+      && in_system_header_at (DECL_SOURCE_LOCATION (target)))
+    {
+      if (slot >= 0 && !TYPE_REF_P (TREE_TYPE (receiver)))
+        {
+          bind (receiver, arg (x, 1), loc, true);
+          tag (action::prove_value, receiver, loc, slot);
+        }
+      else if (storage (strip (arg (x, 0))))
+        reject (loc, 2011, "unable to resolve the optional reference slot");
+      else
+        tag (action::revoke, receiver, loc, slot);
+      return;
+    }
+  // [optional.ref.assign] updates only the pointer in the destination.
+  // Keep copies of its old value alive, and commit only after evaluating
+  // the argument. The owning optional's emplacement path remains below.
+  if (rebind)
+    {
+      bind (receiver, arg (x, 1), loc);
+      tag (action::prove_value, receiver, loc, direct_slot);
+      return;
+    }
+  if (clear_ref)
+    {
+      clear_reference (receiver, loc);
+      return;
+    }
+  if (optional_slot && assignment && n == 2)
+    {
+      tree input = value_type (arg (x, 1));
+      if (class_in_std (input) && !strcmp (type_name (input), "nullopt_t"))
+        clear_reference (receiver, loc);
+      else
+        bind (receiver, arg (x, 1), loc);
+      return;
+    }
   if (ctor || assignment)
     {
       if (receiver)
@@ -602,7 +699,32 @@ graph::visit_call (tree x, location_t loc)
   if (n >= 1 && !member && decl_in_std_namespace_p (target)
       && one_of (name, {"erase", "erase_if"}))
     emit (action::invalidate, subject (arg (x, 0)), loc);
-  if (!strcmp (name, "swap") && (standard || (!member && decl_in_std_namespace_p (target))))
+  bool swap = !strcmp (name, "swap") && (standard || (!member && decl_in_std_namespace_p (target)));
+  bool ranges_swap = n == 3 && member && !strcmp (klass, "_Swap")
+                     && in_ranges (target) && DECL_OVERLOADED_OPERATOR_IS (target, CALL_EXPR);
+  // [optional.ref.swap] exchanges two pointers, retaining all
+  // independent loans. Capture both incoming values before writing.
+  if (((n == 2 && swap) || ranges_swap) && in_system_header_at (DECL_SOURCE_LOCATION (target)))
+    {
+      tree left = strip (arg (x, n - 2));
+      tree right = strip (arg (x, n - 1));
+      tree item = reference_optional (value_type (left));
+      if (item && reference_optional (value_type (right))
+          && same_type_ignoring_top_level_qualifiers_p (value_type (left), value_type (right)))
+        {
+          tree a = exchange_slot (left);
+          tree b = exchange_slot (right);
+          // Ranges may dispatch to a user overload found by ADL.
+          if (!a || !b || (ranges_swap && !ARITHMETIC_TYPE_P (item)))
+            reject (loc, 2011, "unable to establish the optional reference exchange");
+          else if (a != b)
+            emit (action::exchange_refs, a, loc, b);
+          else if (!storage (left) || !storage (right))
+            emit (action::forget_value, a, loc);
+          return;
+        }
+    }
+  if (swap)
     {
       // Both arguments can lose their referents. A successful presence
       // test before the swap says nothing about either new value.

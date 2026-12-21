@@ -240,8 +240,23 @@
     "outcome": "run"
   },
   {
+    "file": "hosted/optional_ref_rebind.cpp",
+    "outcome": "run",
+    "paper": "P2988R12"
+  },
+  {
+    "file": "hosted/bad_optional_ref_temporary.cpp",
+    "outcome": "reject",
+    "paper": "P2988R12",
+    "diagnostics": [
+      "deleted",
+      "optional"
+    ]
+  },
+  {
     "file": "hosted/opt_ptr.cpp",
-    "outcome": "compile"
+    "outcome": "compile",
+    "paper": "P4189R0"
   },
   {
     "file": "hosted/slice.cpp",
@@ -525,7 +540,8 @@
   },
   {
     "file": "hosted/map_lookup.cpp",
-    "outcome": "run"
+    "outcome": "run",
+    "paper": "P3091R6"
   },
   {
     "file": "hosted/view_at.cpp",

@@ -5,6 +5,7 @@ import Strict.Effects
 import Strict.Storage
 import Strict.Transport
 import Strict.Address
+import Strict.OptionalRef
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -165,7 +166,44 @@ private def addressChecks : IO Unit := do
     throw (IO.userError "incomplete constant address coverage")
   IO.println s!"Constant addresses fold in {approved}/{attempts} cases, assuming weak presence misfolds {unsound}"
 
+-- Keeping the constructor-time origin after rebinding is incorrect.
+-- Include disengagement, exchange's previous value and an optional join.
+private def optionalChecks : IO Unit := do
+  let roots : List (Option OptionalRef.Owner) := [none, some OptionalRef.outside, some OptionalRef.inside]
+  let mut total := 0
+  let mut missed := 0
+  let mut rejected := 0
+  for a in roots do
+    for b in roots do
+      let h : OptionalRef.Summary := fun i => [(if i == 0 then a else b).map OptionalRef.Owner.depth]
+      let cases : List (OptionalRef.Program × List (Option OptionalRef.Owner) ×
+          List (Option OptionalRef.Owner) × Option OptionalRef.Owner) := [
+        (.set 0 b, [b], [b], b),
+        (.set 0 none, [none], [b], b),
+        (.swap 0 1, [b], [a], b),
+        (.copy 1 0, [a], [a], a),
+        (OptionalRef.exchange 1 0 b, [b], [a], a),
+        (.choice .skip (.set 0 b), [a,b], [b,b], b),
+        (.choice (.set 0 none) (.set 0 b), [none,b], [b,b], b),
+        (.seq (.copy 1 0) (.set 0 b), [b], [a], a)]
+      for (p, u, v, previous) in cases do
+        for (slot, expected, old) in [(0,u,a), (1,v,previous)] do
+          let summary := OptionalRef.analyze p h slot
+          let pass := OptionalRef.mayStore 0 summary
+          unless summary == expected.map (·.map OptionalRef.Owner.depth) &&
+              pass == !expected.contains (some OptionalRef.inside) &&
+              OptionalRef.mayRead summary == !expected.contains none do
+            throw (IO.userError s!"incorrect optional reference state {repr p} {slot} {repr summary}")
+          total := total + 1
+          let weak := old != some OptionalRef.inside
+          if pass && !weak then rejected := rejected + 1
+          if !pass && weak then missed := missed + 1
+  unless total == 144 && missed == 14 && rejected == 15 do
+    throw (IO.userError "incomplete optional coverage")
+  IO.println s!"Stale optional bindings make {missed} unsafe approvals and {rejected} false rejections in {total} cases"
+
 def main : IO Unit := do
+  optionalChecks
   addressChecks
   transferChecks
   storageChecks

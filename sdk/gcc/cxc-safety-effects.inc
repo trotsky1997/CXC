@@ -255,7 +255,7 @@ graph::tested_slot (tree x, tree &root)
         break;
       if (storage (x))
         {
-          root = x;
+          root = wrapper_slot (x);
           if (path.empty ())
             return nullable (value_type (x)) ? direct_slot : unknown_slot;
           auto key = slots_tested.emplace (path, 2 * slots_tested.size () + dynamic);

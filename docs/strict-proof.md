@@ -494,6 +494,87 @@ python3 sdk/tests/constexpr_address.py --cxc "$CXC_HOME/bin/cxc" \
   --baseline "$OLD_CXC_HOME/bin/cxc" --json /tmp/constexpr-address.json
 ```
 
+## Reference optionals and replacement
+
+A C++26 `std::optional<T&>` stores a binding. [P2988R12](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2988r12.pdf)
+describes the specialization. Its [assignment](https://eel.is/c++draft/optional.ref.assign),
+[modifiers](https://eel.is/c++draft/optional.ref.mod) and
+[swap](https://eel.is/c++draft/optional.ref.swap) can change the selected
+object without writing to the previous one. For example, consider this
+valid translation unit.
+
+```cpp
+#include <optional>
+std::optional<int&> select(int& input) {
+    int local = 1;
+    std::optional<int&> binding(input);
+    auto saved = binding;
+    binding.emplace(local);
+    return binding;
+}
+```
+
+The return would leave a dangling binding. Strict rejects it with
+`CX2004`. Returning `saved` instead preserves the caller's object.
+Changing the constructor to use `local` and the replacement to use `input`
+makes the final binding safe to return. Checking only the constructor
+both misses an escape and rejects a safe replacement.
+
+[Strict.OptionalRef](../formal/Strict/OptionalRef.lean) defines a concrete
+relation `Run` on optional object identities and an abstract interpreter
+whose entries list possible lifetimes or emptiness. Depth zero means
+storage eligible to escape to the caller. The model assumes nested
+lifetimes, live incoming targets and a covering input summary. `sound`
+proves coverage after each finite program, including branch joins and
+simultaneous swaps with either argument order or self-aliasing. `lifetime`
+bounds the depth of any stored target. `engaged` excludes an empty result
+after a successful presence check. `exchange_snapshot` requires a fresh
+result slot so [std::exchange](https://eel.is/c++draft/utility.exchange)
+can retain the old value. `stale_origin` exhibits the escaping local above.
+`Explore.lean` compares retaining the old source against 144 combinations
+of inputs and actions. Those counts describe the simplified candidate
+rule, separate from the compiler tests below.
+
+For a record with several reference optionals, the lifetime summary
+may group its fields under one owner. A proof that `h.a` now refers
+to the caller says nothing about a local still bound to `h.b`.
+`update_covers` allows replacement only for an independent slot and
+includes the old origins on a field write. `swap_groups_covers`
+uses both incoming summaries, including the case where the operands
+belong to the same owner. `forgotten_sibling` shows why a full replacement
+can admit a dangling field. Engagement can still use separate field
+identities. A swap with unresolved field state drops the corresponding
+presence witnesses.
+
+The frontend must identify a real reference specialization, canonicalize
+aliases and lower the operation to the right slots. CXC follows direct
+bindings and direct local reference aliases. `reset()` and assignment from
+`std::nullopt` clear the slot. Rebinding preserves independent copies
+and pointers obtained earlier. A reference to a view or pointer also
+requires the view or pointer object itself to remain alive. The checks
+for owner mutation apply independently. Aggregate updates may retain
+prior sources from sibling fields. Unknown aliases and customized calls
+can cause conservative diagnostics. In particular the modeled
+`std::ranges::swap` path requires arithmetic referents because argument
+dependent lookup can select a user swap. Successful conversions appear
+as writes. A failure that preserves the old binding needs a separate
+unchanged path. The proof assumes those lowering obligations and does
+not establish arbitrary alias resolution, exception effects or the
+correctness of GCC's trees.
+
+The optional proof switch adds 38 generated C++26 translation units. Use
+an independent compiler and standard library that implement `optional<T&>`.
+The C++29 safety group additionally tests `map::lookup` and `get_ptr`.
+The versioned [SDK probes](../sdk/PROFILE.md) test the standard library
+interfaces separately from Strict's lifetime policy.
+
+```sh
+python3 sdk/tests/proof/run.py --cxc "$CXC_HOME/bin/cxc" --iso-cxx g++ \
+    --optional-ref --json /tmp/optional-ref-proof.json
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 29 \
+    --filter 'optional reference ' --json /tmp/optional-ref-safety.json
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

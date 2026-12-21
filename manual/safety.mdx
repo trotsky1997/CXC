@@ -86,6 +86,30 @@ CXC can infer argument sources from visible function bodies and combines the pos
 
 On short-circuit paths such as `if (a && b)`, CXC tracks each optional separately. A reset through an alias clears the check. A throw carries prior effects to the handlers, so a catch can observe a moved value or an invalidated borrow. Catch clauses are analyzed as alternatives. Incomplete knowledge of which exception a call throws may cause conservative rejections.
 
+### Replace a reference optional
+
+In C++26, `std::optional<T&>` remembers which object it refers to.
+`emplace` changes that binding. Returning a binding to a local variable
+triggers `CX2004`, even if the original binding came from the caller.
+
+```cpp
+#include <optional>
+std::optional<int&> original(int& input) {
+    int scratch = 1;
+    std::optional<int&> binding(input);
+    auto saved = binding;
+    binding.emplace(scratch);
+    return saved; // The copy still refers to input.
+}
+```
+
+`reset()` and assignment from `std::nullopt` leave the wrapper empty.
+Use a new presence check before reading an uncertain binding. A reference
+alias of the wrapper follows its updates. `std::exchange` returns the old
+binding, and `swap` exchanges both bindings. Neither operation extends
+the lifetime of an object. In the C++29 profile a pointer previously
+obtained with `get_ptr()` still needs its original object to remain alive.
+
 ## Track a view and its iterator
 
 ```cpp

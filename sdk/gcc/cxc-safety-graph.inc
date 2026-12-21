@@ -8,7 +8,7 @@ enum class action {
   nop, start_uninit, read, assign, mutate, lend, consume, destroy, release,
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
-  callback_save, callback_attach, callback_return, callback_send, prove_math, refine,
+  callback_save, callback_attach, callback_return, callback_send, exchange_refs, prove_math, refine,
   guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans, attach, revoke, forget_indices
 };
 struct event {
@@ -30,6 +30,7 @@ struct loan_input {
   live_set sources;
   vector<tree> targets;
   bool writable;
+  bool wrapper_alias = false;
 };
 // A call holds these lvalue references concurrently until it returns.
 // Only explicit arguments participate. Retain their source sites for notes.
@@ -197,10 +198,44 @@ std_type (tree type)
          && decl_in_std_namespace_p (TYPE_NAME (type));
 }
 
+// An exchange result is a distinct value. Use the typed call node as
+// its identity so the old binding survives the following overwrite.
+static tree
+optional_exchange (tree call)
+{
+  tree fn = call_p (call) ? callee (call) : NULL_TREE;
+  if (!fn || arg_count (call) != 2 || !decl_in_std_namespace_p (fn)
+      || strcmp (name_of (fn), "exchange")
+      || !in_system_header_at (DECL_SOURCE_LOCATION (fn))
+      || !reference_optional (TREE_TYPE (TREE_TYPE (fn))))
+    return NULL_TREE;
+  tree dest = strip (arg (call, 0));
+  return reference_optional (value_type (dest)) ? dest : NULL_TREE;
+}
+
 static bool
 source_alias (tree t)
 {
   return storage (t) && (view_type (TREE_TYPE (t)) || TYPE_PTR_P (TREE_TYPE (t)));
+}
+
+// An optional bound to a local view or pointer borrows the storage of
+// that view or pointer as well as the objects reached through it.
+static bool
+local_optional_target (tree item, tree v)
+{
+  if (!item || !source_alias (v) || TYPE_REF_P (TREE_TYPE (v))
+      || (!local_storage (v) && TREE_CODE (v) != PARM_DECL))
+    return false;
+  tree type = value_type (v);
+  if (same_type_ignoring_top_level_qualifiers_p (type, item))
+    return true;
+  if (!class_in_std (type) || strcmp (type_name (type), "optional"))
+    return false;
+  tree args = specialization_args (type);
+  tree payload = args && TREE_VEC_LENGTH (args) == 1 ? TREE_VEC_ELT (args, 0) : NULL_TREE;
+  return payload && TYPE_P (payload) && !TYPE_REF_P (payload)
+         && same_type_ignoring_top_level_qualifiers_p (payload, item);
 }
 
 // A materialized prvalue is sometimes represented as (TARGET_EXPR, slot)
@@ -481,6 +516,20 @@ struct provenance {
                 }
               break;
             }
+          if (optional_exchange (x))
+            {
+              values.insert (x);
+              break;
+            }
+          // The result of optional<T&>::emplace designates the new
+          // referent. In particular the wrapper can be a temporary.
+          if (f && DECL_IOBJ_MEMBER_FUNCTION_P (f) && arg_count (x) == 2
+              && !strcmp (name_of (f), "emplace") && reference_optional (DECL_CONTEXT (f))
+              && in_system_header_at (DECL_SOURCE_LOCATION (f)))
+            {
+              collect (arg (x, 1), depth + 1);
+              break;
+            }
           auto indexes = call_sources (f);
           tree product = f && DECL_CONSTRUCTOR_P (f) ? DECL_CONTEXT (f) :
                          f ? non_reference (TREE_TYPE (TREE_TYPE (f))) : NULL_TREE;
@@ -707,6 +756,31 @@ struct graph {
   vector<unsigned> tail;
   vector<unsigned> cleanup_returns;
   map<tree, map<unsigned, live_set> > held_fields;
+  map<tree, tree> optional_aliases;
+
+  tree wrapper_slot (tree v) const
+  {
+    auto it = optional_aliases.find (v);
+    return it == optional_aliases.end () ? v : it->second;
+  }
+
+  // A direct field has a separate engagement bit but shares the enclosing
+  // aggregate's conservative set of sources. An indirect, reference or
+  // computed field cannot identify a unique destination for an exchange.
+  tree exchange_slot (tree x) const
+  {
+    tree v = wrapper_slot (x);
+    if (storage (v))
+      return local_storage (v) && TYPE_REF_P (TREE_TYPE (v)) ? NULL_TREE : v;
+    if (!v || TREE_CODE (v) != COMPONENT_REF || TREE_OPERAND (v, 2))
+      return NULL_TREE;
+    tree field = TREE_OPERAND (v, 1);
+    tree root = strip (TREE_OPERAND (v, 0));
+    return field && TREE_CODE (field) == FIELD_DECL && !TYPE_REF_P (TREE_TYPE (field))
+           && local_storage (root) && !TYPE_REF_P (TREE_TYPE (root))
+           && source_alias (root) && !class_in_std (value_type (root)) ? root : NULL_TREE;
+  }
+
   map<vector<pair<unsigned, HOST_WIDE_INT> >, HOST_WIDE_INT> slots_tested;
   bool dynamic_tests = false;
   HOST_WIDE_INT tested_slot (tree x, tree &root);
@@ -843,7 +917,10 @@ struct graph {
 
   void emit (action op, tree v, location_t loc, tree expression = NULL_TREE)
   {
-    if (storage (v))
+    if (op == action::escape || op == action::throw_alias)
+      v = wrapper_slot (v);
+    if (storage (v) || ((op == action::escape || op == action::throw_alias)
+                        && optional_exchange (v)))
       {
         unsigned site = push (op, v, loc);
         code[site].operation.expression = expression;
@@ -861,6 +938,16 @@ struct graph {
   void cleanup (tree stmt, location_t loc);
 
   void receiver_effect (tree target, tree object, location_t loc, live_set &writes);
+
+  // An empty optional contains no loan. Preserve this as a binding so
+  // a return of the wrapper cannot be mistaken for a borrow of its slot.
+  void clear_reference (tree v, location_t loc)
+  {
+    unsigned site = push (action::lend, v, loc);
+    code[site].operation.part = bindings.size ();
+    bindings.push_back ({{}, {}, false});
+    tag (action::prove_empty, v, loc, direct_slot);
+  }
 
   void bind (tree v, tree x, location_t loc, bool attach = false, tree field = NULL_TREE)
   {
@@ -889,10 +976,58 @@ struct graph {
             auto &sources = held_fields[v][DECL_UID (field)];
             sources.insert (info.values.begin (), info.values.end ());
           }
+        // An alias of the wrapper follows later rebindings, while a
+        // copy of its value retains a snapshot of the current referent.
+        bool wrapper_alias = false;
+        if (!optional_aliases.empty ())
+          {
+            live_set normalized;
+            for (tree source : info.values)
+              normalized.insert (wrapper_slot (source));
+            info.values.swap (normalized);
+          }
+        if (!attach && local_storage (v) && TYPE_REF_P (type)
+            && reference_optional (value_type (v)) && storage (strip (x)))
+          {
+            tree source = wrapper_slot (strip (x));
+            if (reference_optional (value_type (source)) && source != v)
+              {
+                optional_aliases[v] = source;
+                wrapper_alias = true;
+              }
+          }
+        if (tree item = reference_optional (value_type (v)))
+          for (tree source : info.values)
+            if (local_optional_target (item, source))
+              info.targets.push_back (source);
         bool write = writable_loan (type);
         unsigned site = push (attach ? action::attach : action::lend, v, loc);
         code[site].operation.part = bindings.size ();
-        bindings.push_back ({std::move (info.values), std::move (info.targets), write});
+        bindings.push_back ({std::move (info.values), std::move (info.targets),
+                             write, wrapper_alias});
+        if (!attach && !wrapper_alias && reference_optional (value_type (v)))
+          {
+            // Copy a presence proof only for a whole optional of exactly
+            // the same type. A nested optional can itself be the target.
+            tree source = strip (x);
+            if (source && TREE_CODE (source) == TARGET_EXPR)
+              source = strip (TARGET_EXPR_INITIAL (source));
+            tree ctor = call_p (source) ? callee (source) : NULL_TREE;
+            if ((storage (source) || optional_exchange (source))
+                && value_type (source)
+                && same_type_ignoring_top_level_qualifiers_p (value_type (source), value_type (v)))
+              code[site].operation.expression = wrapper_slot (source);
+            else if (ctor && DECL_CONSTRUCTOR_P (ctor) && arg_count (source) == 2
+                     && in_system_header_at (DECL_SOURCE_LOCATION (ctor))
+                     && same_type_ignoring_top_level_qualifiers_p (DECL_CONTEXT (ctor),
+                                                                  value_type (v)))
+              {
+                tree input = value_type (arg (source, 1));
+                tree item = reference_optional (value_type (v));
+                if (input && same_type_ignoring_top_level_qualifiers_p (input, item))
+                  tag (action::prove_value, v, loc, direct_slot);
+              }
+          }
       }
     if (LAMBDA_TYPE_P (value_type (v)) && captures_reference (value_type (v)))
       captured.insert (v);
@@ -905,6 +1040,7 @@ struct graph {
 
   bool projection (tree x, location_t loc, bool write);
   bool array_slot (tree call, tree receiver, bool write, location_t loc);
+  void check_destination (tree v, const live_set &roots, location_t loc);
   void returning (tree expr, location_t loc);
   void returned_source (tree source, location_t loc);
   void consume_argument (tree x, location_t loc);

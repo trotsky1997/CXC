@@ -106,6 +106,19 @@ range_instance (tree type)
          && !retains_parent (type);
 }
 
+// optional<T&> holds a reference independently of its own engagement.
+// Rebinding the wrapper does not end the referred object's lifetime.
+static tree
+reference_optional (tree type)
+{
+  if (!class_in_std (type) || strcmp (type_name (type), "optional"))
+    return NULL_TREE;
+  tree args = specialization_args (type);
+  tree item = args && TREE_VEC_LENGTH (args) == 1 ? TREE_VEC_ELT (args, 0) : NULL_TREE;
+  return item && TYPE_P (item) && TYPE_REF_P (item) && !TYPE_REF_IS_RVALUE (item)
+         ? TREE_TYPE (item) : NULL_TREE;
+}
+
 static bool
 callable_view (tree type)
 {

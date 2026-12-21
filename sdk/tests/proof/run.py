@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build the Lean rules, audit proofs, and compare generated C++23 with CXC."""
+"""Build the Lean rules, audit proofs, and compare generated ISO C++ with CXC."""
 import argparse
 import concurrent.futures as cf
 import json
@@ -88,9 +88,10 @@ def evaluate(index, case, folder, args):
     directory.mkdir()
     name = directory / "case.cpp"
     name.write_text(case["source"], encoding="utf-8")
-    iso = command([args.iso_cxx, "-std=c++23", "-pedantic-errors", "-Wno-attributes",
+    standard = "-std=c++" + str(case.get("edition", 23))
+    iso = command([args.iso_cxx, standard, "-pedantic-errors", "-Wno-attributes",
                    "-fsyntax-only", name.name], directory)
-    flags = [args.cxc, "-std=c++23", "--" + case["mode"], "-fcx-unsafe-categories",
+    flags = [args.cxc, standard, "--" + case["mode"], "-fcx-unsafe-categories",
              "-fdiagnostics-color=never", "-fsyntax-only", "--safety-report=events.jsonl"]
     if case["portable"]:
         flags.append("--portable")
@@ -124,6 +125,8 @@ def main():
                         help="also compare C++23 callback snapshots and task transfers")
     parser.add_argument("--address", action="store_true",
                         help="also compare C++23 constant address probes")
+    parser.add_argument("--optional-ref", action="store_true",
+                        help="also compare C++26 reference optional operations")
     parser.add_argument("--iso-cxx", default="g++", help="GCC or Clang for ISO syntax checking")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--json", type=Path, help="save decisions, C++ sources and reports")
@@ -132,7 +135,7 @@ def main():
         parser.error("--jobs must be positive")
     rows = model()
     matrices = [(args.storage, "Storage", 33), (args.transport, "Transport", 24),
-                (args.address, "Address", 20)]
+                (args.address, "Address", 20), (args.optional_ref, "OptionalRef", 38)]
     for option, module, count in matrices:
         if not option:
             continue

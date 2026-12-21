@@ -103,6 +103,23 @@ overlaps (const live_set &left, const live_set &right)
 }
 
 void
+graph::check_destination (tree v, const live_set &roots, location_t loc)
+{
+  bool external = (TREE_CODE (v) == PARM_DECL && TYPE_REF_P (TREE_TYPE (v)))
+                  || (VAR_P (v) && !local_storage (v));
+  for (tree source : roots)
+    {
+      bool expires = depth_of.count (v) && depth_of.count (source)
+                     && depth_of[v] < depth_of[source] && local_storage (source);
+      if (external && reference_optional (value_type (v)))
+        expires |= local_storage (source)
+                   || (TREE_CODE (source) == PARM_DECL && !source_alias (source));
+      if (expires)
+        reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (source));
+    }
+}
+
+void
 graph::transfer (event &op, state &s, const live_set &live)
 {
   action what = op.what;
@@ -256,6 +273,47 @@ graph::transfer (event &op, state &s, const live_set &live)
       return;
     }
   auto &loans = s.loans;
+  if (what == action::exchange_refs)
+    {
+      tree other = op.expression;
+      auto snapshot = [&] (tree source) {
+        auto it = loans.find (source);
+        if (it != loans.end ())
+          return it->second;
+        loan result;
+        result.loc = loc;
+        if (!local_storage (source))
+          result.sources.insert (source);
+        return result;
+      };
+      auto left = snapshot (v), right = snapshot (other);
+      auto exchange = [&] (tree dest, loan replacement, bool present, bool empty) {
+        check_destination (dest, replacement.sources, loc);
+        if (!reference_optional (value_type (dest)))
+          {
+            // Only one field changes. The old roots can belong to a
+            // sibling, so replacing the whole record would lose a loan.
+            auto old = loans.find (dest);
+            if (old != loans.end ())
+              {
+                replacement.sources.insert (old->second.sources.begin (), old->second.sources.end ());
+                replacement.local_target |= old->second.local_target;
+                replacement.writable |= old->second.writable;
+              }
+            present = empty = false;
+          }
+        loans[dest] = std::move (replacement);
+        s.tags.forget (dest);
+        if (present || empty)
+          s.tags.prove (dest, direct_slot, present);
+      };
+      bool value = s.tags.holds (v, direct_slot, true);
+      bool empty = s.tags.holds (v, direct_slot, false);
+      exchange (v, std::move (right), s.tags.holds (other, direct_slot, true),
+                s.tags.holds (other, direct_slot, false));
+      exchange (other, std::move (left), value, empty);
+      return;
+    }
   if (what == action::lend || what == action::attach)
     {
       const auto &binding = bindings.at (op.part);
@@ -264,15 +322,15 @@ graph::transfer (event &op, state &s, const live_set &live)
       bool keep_parent = retains_parent (TREE_TYPE (v)) || TYPE_REF_P (TREE_TYPE (v));
       for (tree arg : binding.sources)
         {
-          local_target |= add_owners (roots, s, arg);
+          if (binding.wrapper_alias)
+            roots.insert (arg);
+          else
+            local_target |= add_owners (roots, s, arg);
           if (keep_parent && range_instance (value_type (arg))
               && !TYPE_REF_P (TREE_TYPE (arg)))
             roots.insert (arg);
         }
-      for (tree source : roots)
-        if (depth_of.count (v) && depth_of.count (source)
-            && depth_of[v] < depth_of[source] && local_storage (source))
-          reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (source));
+      check_destination (v, roots, loc);
       if (what == action::attach && loans.count (v))
         local_target |= add_owners (roots, s, v);
       loans[v] = {std::move (roots), loc, binding.writable, local_target};
@@ -334,7 +392,7 @@ graph::transfer (event &op, state &s, const live_set &live)
   if ((what == action::escape || what == action::throw_alias)
       && (local_target || op.expression == v))
     {
-      reject (loc, 2004, "a callable view would outlive its target",
+      reject (loc, 2004, "a borrow would outlive its target object",
               local_target ? loans.at (v).loc : DECL_SOURCE_LOCATION (v));
       return;
     }
@@ -461,7 +519,12 @@ graph::transfer (event &op, state &s, const live_set &live)
     {
       s.invalid.erase (v);
       s.initialized.erase (v);
+      tree copied = what == action::lend ? op.expression : NULL_TREE;
+      bool present = copied && s.tags.holds (copied, direct_slot, true);
+      bool empty = copied && s.tags.holds (copied, direct_slot, false);
       s.tags.forget (v);
+      if (present || empty)
+        s.tags.prove (v, direct_slot, present);
     }
   switch (what)
     {
@@ -572,11 +635,13 @@ graph::analyze ()
           if (!reads_prior)
             incoming.erase (op.value);
         }
-      else if (source_alias (op.value))
+      else if (source_alias (op.value) || optional_exchange (op.value))
         incoming.insert (op.value);
+      if (op.what == action::exchange_refs)
+        incoming.insert (op.expression);
       if (op.what == action::lend || op.what == action::attach)
         for (tree source : bindings.at (op.part).sources)
-          if (source_alias (source))
+          if (source_alias (source) || optional_exchange (source))
             incoming.insert (source);
       if (op.what == action::call_loans)
         for (const auto &a : call_arguments.at (op.part))
@@ -612,6 +677,8 @@ graph::analyze ()
         {
           if (op.value && !after[j].count (op.value))
             out.loans.erase (op.value);
+          if (op.what == action::exchange_refs && !after[j].count (op.expression))
+            out.loans.erase (op.expression);
           if (op.what == action::lend || op.what == action::attach)
             for (tree source : bindings.at (op.part).sources)
               if (!after[j].count (source))

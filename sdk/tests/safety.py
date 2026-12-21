@@ -914,6 +914,142 @@ callable_test("borrowed branch","CX2004",fn_borrowed+
 callable_test("borrowed copied","CX2004",fn_borrowed+"F f(Task t){F first=t;F second=first;return second;}")
 callable_test("borrowed exception","CX2004",fn_borrowed+"void f(Task t){F next=t;throw next;}")
 
+# [optional.ref.assign] and [optional.ref.swap] replace bindings. A copy
+# retains the previous value, and a reference names the original slot.
+ref_header = "#include <optional>\n#include <utility>\nusing R=std::optional<int&>;\n"
+def optional_ref_case(name, code, source, header=""):
+    example("optional reference "+name, code, header+ref_header+source)
+
+for name, code, body in [
+        ("emplace local", "CX2004", "R r(n);r.emplace(x);return r;"),
+        ("emplace caller", "", "R r(x);r.emplace(n);return r;"),
+        ("copy retained", "", "R r(n);R old=r;r.emplace(x);return old;"),
+        ("copy local", "CX2004", "R r(x);R old=r;r.emplace(n);return old;"),
+        ("alias writes", "CX2004", "R r(n);R& a=r;a.emplace(x);return r;"),
+        ("alias repaired", "", "R r(x);R& a=r;a.emplace(n);return r;"),
+        ("alias reads", "CX2004", "R r(n);R& a=r;r.emplace(x);return a;"),
+        ("alias copied", "", "R r(x);R& a=r;r.emplace(n);R other=a;return other;"),
+        ("alias assigned", "CX2004", "R r(n);R& a=r;a=x;return r;"),
+        ("alias assignment repairs", "", "R r(x);R& a=r;a=n;return r;"),
+        ("alias cleared", "", "R r(x);R& a=r;a.reset();return r;"),
+        ("empty", "", "R r(x);r.reset();return r;"),
+        ("null assignment", "", "R r(x);r=std::nullopt;return r;"),
+        ("null alias", "", "R r(x);R& a=r;a=std::nullopt;return r;"),
+        ("exchange old local", "CX2004", "R r(x);return std::exchange(r,n);"),
+        ("exchange old caller", "", "R r(n);return std::exchange(r,x);"),
+        ("exchange named local", "CX2004", "R r(x);auto old=std::exchange(r,n);return old;"),
+        ("exchange named caller", "", "R r(n);auto old=std::exchange(r,x);return old;"),
+        ("exchange new local", "CX2004", "R r(n);std::exchange(r,x);return r;"),
+        ("exchange new caller", "", "R r(x);std::exchange(r,n);return r;"),
+        ("exchange saved null", "CX2004", "R r(x);return std::exchange(r,std::nullopt);"),
+        ("exchange now empty", "", "R r(x);std::exchange(r,std::nullopt);return r;"),
+        ("exchange restore", "CX2004", "R r(x);r=std::exchange(r,std::nullopt);return r;"),
+        ("exchange restores caller", "", "R r(n);r=std::exchange(r,x);return r;"),
+        ("exchange alias", "CX2004", "R r(n);R& a=r;std::exchange(a,x);return r;"),
+        ("exchange alias repaired", "", "R r(x);R& a=r;std::exchange(a,n);return r;"),
+        ("swap empty", "", "R r(x);R s;r.swap(s);return r;"),
+        ("swap to empty", "CX2004", "R r(x);R s;r.swap(s);return s;"),
+        ("field", "CX2004", "struct H{R a;};H h{n};h.a.emplace(x);return h.a;"),
+        ("field sibling", "CX2004", "struct H{R a,b;};H h{n,x};h.a.emplace(n);return h.b;"),
+        ("self", "CX2004", "R r(x);if(r)r.emplace(*r);return r;")]:
+    optional_ref_case(name,code,"R f(int& n){int x=1;"+body+"}")
+
+for name, action in [("member", "r.swap(s);"), ("reverse member", "s.swap(r);"),
+                     ("free", "std::swap(r,s);"), ("reverse free", "std::swap(s,r);"),
+                     ("ranges", "std::ranges::swap(r,s);")]:
+    optional_ref_case(name+" local","CX2004","R f(int& n){int x=1;R r(n),s(x);"+action+"return r;}")
+    optional_ref_case(name+" caller","","R f(int& n){int x=1;R r(x),s(n);"+action+"return r;}")
+
+for name, code, body in [
+        ("nested local", "CX2004", "auto f(int& n){R r(n);return std::optional<R&>(r);}"),
+        ("nested input", "", "auto f(R& r){return std::optional<R&>(r);}"),
+        ("nested alias", "CX2004", "auto f(int& n){R r(n);R& a=r;return std::optional<R&>(a);}"),
+        ("nested slot", "CX2004", "auto f(int& n){R r(n);std::optional<R&> q(r);return q;}"),
+        ("nested new local", "CX2004", "auto f(int& n,R& input){R r(n);std::optional<R&> q(input);"
+                                         "q.emplace(r);return q;}"),
+        ("nested restored", "", "auto f(int& n,R& input){R r(n);std::optional<R&> q(r);"
+                                 "q.emplace(input);return q;}"),
+        ("record target", "CX2004", "auto f(int& n){struct T{int& x;};T v{n};return std::optional<T&>(v);}"),
+        ("pointer slot", "CX2004", "auto f(int& n){int* p=&n;return std::optional<int*&>(p);}"),
+        ("pointer input", "", "auto f(int*& p){return std::optional<int*&>(p);}"),
+        ("assigned field", "CX2004", "R f(int& n){struct H{R a;};int x=1;H h{n};h.a=x;return h.a;}"),
+        ("conditional alias", "CX2011", "R f(int& n,bool b){int x=1;R r(n);R s(n);R& a=b?r:s;"
+                                        "a.emplace(x);return r;}"),
+        ("scope", "CX2004", "R f(int& n){R r(n);{int x=1;r.emplace(x);}return r;}"),
+        ("parameter", "CX2004", "void f(R& r){int x=1;r.emplace(x);}"),
+        ("parameter by value", "CX2004", "void f(R& r,int x){r.emplace(x);}"),
+        ("parameter caller", "", "void f(R& r,int& x){r.emplace(x);}"),
+        ("parameter assigned", "CX2004", "void f(R& r){int x=1;r=x;}"),
+        ("parameter copy", "CX2004", "void f(R& r){int x=1;R q(x);r=q;}"),
+        ("parameter exchange", "CX2004", "void f(R& r){int x=1;std::exchange(r,x);}"),
+        ("parameter swap", "CX2004", "void f(R& r){int x=1;R local(x);std::swap(r,local);}"),
+        ("wrapper alias local", "CX2004", "R& f(int& x){R r(x);R& a=r;return a;}"),
+        ("wrapper alias input", "", "R& f(R& r){R& a=r;return a;}"),
+        ("rebind read", "", "int f(int& n){R r;r.emplace(n);return *r;}"),
+        ("exchange read", "", "int f(int& n){R r;std::exchange(r,n);return *r;}"),
+        ("reset read", "CX2005", "int f(int& n){R r(n);r.reset();return *r;}"),
+        ("swap present", "", "int f(int& n){R r(n);R s;if(!r)return 0;r.swap(s);return *s;}"),
+        ("swap empty read", "CX2005", "int f(int& n){R r(n);R s;if(!r)return 0;r.swap(s);return *r;}"),
+        ("both branches", "", "R f(int& n,bool b){int x=1;R r(x);if(b)r.emplace(n);else r.reset();return r;}"),
+        ("one branch", "CX2004", "R f(int& n,bool b){int x=1;R r(n);if(b)r.emplace(x);return r;}"),
+        ("temporary slot", "", "int& f(int& n){return R{}.emplace(n);}")]:
+    optional_ref_case(name,code,body)
+
+# Field updates keep the other origins of the enclosing aggregate.
+for name, code, body in [
+        ("field member swap", "CX2004", "H h{n};R r(x);h.a.swap(r);return h.a;"),
+        ("field free swap", "CX2004", "H h{n};R r(x);std::swap(h.a,r);return h.a;"),
+        ("field reverse swap", "CX2004", "H h{n};R r(x);std::swap(r,h.a);return h.a;"),
+        ("field source", "CX2004", "H h{x};R r(n);std::swap(h.a,r);return r;"),
+        ("field caller", "", "H h{n};R r(n);h.a.swap(r);return h.a;"),
+        ("field between", "CX2004", "H h{n},v{x};h.a.swap(v.a);return h.a;"),
+        ("field exchange", "CX2004", "H h{n};std::exchange(h.a,x);return h.a;"),
+        ("field exchange caller", "", "H h{n};std::exchange(h.a,n);return h.a;"),
+        ("field snapshot local", "CX2004", "H h{x};return std::exchange(h.a,n);"),
+        ("field snapshot caller", "", "H h{n};return std::exchange(h.a,x);")]:
+    optional_ref_case(name,code,"R f(int& n){struct H{R a;};int x=1;"+body+"}")
+
+for name, code, body in [
+        ("field sibling swap", "CX2004", "R f(int& n){struct H{R a,b;};int x=1;H h{n,x};"
+                                        "R r(n);std::swap(h.a,r);return h.b;}"),
+        ("field pair empty", "CX2005", "int f(int& n){struct H{R a,b;};H h{n,std::nullopt};"
+                                       "if(h.a){std::swap(h.a,h.b);return *h.a;}return 0;}"),
+        ("field exchange empty", "CX2005", "int f(int& n){struct H{R a;};H h{n};if(h.a){"
+                                           "std::exchange(h.a,std::nullopt);return *h.a;}return 0;}"),
+        ("copy present", "", "int f(int& n){R r;r.emplace(n);R q=r;return *q;}"),
+        ("copy absent", "CX2005", "int f(int& n){R r(n);R old;old.reset();r=old;return *r;}"),
+        ("assigned present", "", "int f(int& n){R r;r=n;return *r;}"),
+        ("assigned alias", "", "int f(int& n){R r;R& a=r;a=n;return *r;}"),
+        ("assigned copy", "", "int f(int& n){R r;R q;q.emplace(n);r=q;return *r;}"),
+        ("exchanged present", "", "int f(int& n){R r(n);if(r){auto old=std::exchange(r,std::nullopt);"
+                                   "return *old;}return 2;}"),
+        ("exchanged empty", "CX2005", "int f(int& n){R r;r.reset();auto old=std::exchange(r,n);return *old;}"),
+        ("exchange copy", "", "int f(int& n){R r;r.emplace(n);R q;std::exchange(q,r);return *q;}"),
+        ("exception local", "CX2004", "void f(int& n){int x=1;R r(n);r.emplace(x);throw r;}"),
+        ("exception repaired", "", "void f(int& n){int x=1;R r(x);r.emplace(n);throw r;}"),
+        ("throwing conversion", "CX2004", "R f(int& n){struct C{int& a;operator int&()const{throw 1;}};"
+                                          "int x=1;R r(x);try{r.emplace(C{n});}catch(...){return r;}return r;}"),
+        ("custom ranges", "CX2011", "struct T{};void swap(std::optional<T&>&,std::optional<T&>&){}"
+                                    "void f(T& x){std::optional<T&> a(x),b;std::ranges::swap(a,b);}")]:
+    optional_ref_case(name,code,body)
+
+for name, code, body in [
+        ("local pointer", "CX2004", "int* f(int& n){int x=1;R r(n);r.emplace(x);return r.get_ptr();}"),
+        ("caller pointer", "", "int* f(int& n){int x=1;R r(x);r.emplace(n);return r.get_ptr();}"),
+        ("preserved pointer", "", "int* f(int& n){int x=1;R r(n);auto p=r.get_ptr();r.emplace(x);return p;}"),
+        ("pointer alias", "CX2004", "int* f(int& n){int x=1;R r(n);R& a=r;a.emplace(x);return a.get_ptr();}")]:
+    optional_ref_case("C++29 "+name,code,body)
+
+for name, code, body in [
+        ("local lookup", "CX2004", "R f(){M m{{1,2}};return m.lookup(1);}"),
+        ("caller lookup", "", "R f(M& m){int key=1;return m.lookup(key);}"),
+        ("clear", "CX2003", "int f(M& m){auto r=m.lookup(1);if(!r)return 0;m.clear();return *r;}"),
+        ("read before clear", "", "int f(M& m){auto r=m.lookup(1);if(!r)return 0;int n=*r;m.clear();return n;}"),
+        ("retarget", "", "R f(M& m,int& n){auto r=m.lookup(1);r.emplace(n);m.clear();return r;}"),
+        ("copy still bound", "CX2003", "int f(M& m,int& n){auto r=m.lookup(1);R s=r;r.emplace(n);"
+                                      "m.clear();if(!s)return 0;return *s;}")]:
+    optional_ref_case("C++29 "+name,code,"using M=std::map<int,int>;"+body,"#include <map>\n")
+
 # Cross-thread borrows are classified on the decayed task payload. A
 # lexical concurrency grant cannot also authorize a pointer dereference.
 thread_header = "#include <thread>\n#include <functional>\n"
@@ -1301,9 +1437,11 @@ def main():
         import ctypes
         ctypes.windll.kernel32.SetErrorMode(3)
     selected=[(i,c) for i,c in enumerate(cases) if opt.filter in c[0]
-              and (opt.cpp == 29 or c[0] != "generated unreachable")
+              and (opt.cpp == 29 or not c[0].startswith(
+                  ("generated unreachable", "optional reference C++29 ")))
               and (opt.cpp >= 26 or not c[0].startswith(
-                  ("static promotion ", "thread payload extra C++26 ", "callable view ")))]
+                  ("static promotion ", "thread payload extra C++26 ", "callable view ",
+                   "optional reference ")))]
     if not selected or opt.jobs<1: parser.error("empty test selection")
     opt.json.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=opt.json.parent,prefix="CX safety ") as td:

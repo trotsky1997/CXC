@@ -57,6 +57,21 @@ Each positive program in this CX probe group must run and return zero. The eleve
 
 For lexical cases select `--match 'common|iso-identifiers'`. Both CXC frontends use Unicode 18.0.0 for the tested C++23 and later modes. CXC keeps GNU extension policy separate. The independent [Unicode check](tests/unicode18.cpp) covers normalization, identifier properties and character names. The pointer and sender probes exercise particular observable operations. They cannot establish correctness for every allocation history, optimization, interleaving or domain customization.
 
+### Reference optional probes
+
+Use `--match 'optional_ref_|opt_ptr|map_lookup'` with the hosted runner
+above. The C++29 profile also includes the C++26
+[P2988R12](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2988r12.pdf)
+specialization `std::optional<T&>`. The positive probe checks rebinding,
+independent copies, swap, exchange and reset in constant evaluation and
+at runtime. Constructing `std::optional<const int&>` from a temporary
+integer must select a deleted constructor. The C++29 working draft
+probes cover [P3091R6](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3091r6.html)
+associative lookup and [P4189R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4189r0.html)
+pointer access. Each result names the paper that supplied the API.
+The [Strict checks](../docs/strict-proof.md#reference-optionals-and-replacement)
+apply an additional CXC lifetime policy to valid C++ programs.
+
 ## Runtime boundaries
 
 - `--runtime=auto` selects static C++ runtime support for an ordinary hosted executable. `--runtime=shared` requests the shared C++ runtime. `--runtime=static` selects static C++ runtime libraries. A static C++ runtime alone does not remove dependencies on the OS or C library.

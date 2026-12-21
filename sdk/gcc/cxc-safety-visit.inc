@@ -411,8 +411,13 @@ graph::visit (tree t, location_t loc)
             info.collect (rhs);
             if (info.temporary || info.extended || info.exhausted)
               reject (loc, 2004, "exception would outlive its borrowed storage");
+            tree item = reference_optional (TREE_TYPE (lhs));
             for (tree source : info.values)
-              emit (action::throw_alias, source, loc, info.target (source));
+              {
+                tree slot = wrapper_slot (source);
+                emit (action::throw_alias, slot, loc,
+                      local_optional_target (item, slot) ? slot : info.target (source));
+              }
           }
         if (TREE_CODE (t) == INIT_EXPR && TREE_CODE (lhs) == COMPONENT_REF
             && callback_carrier (TREE_TYPE (lhs)))
@@ -438,6 +443,19 @@ graph::visit (tree t, location_t loc)
                 return;
               }
           }
+        if (TREE_CODE (t) == MODIFY_EXPR && TREE_CODE (lhs) == COMPONENT_REF
+            && reference_optional (TREE_TYPE (lhs)))
+          {
+            tree carrier = subject (lhs);
+            if (local_storage (carrier) && source_alias (carrier)
+                && !class_in_std (value_type (carrier)))
+              {
+                bind (carrier, rhs, loc, true);
+                HOST_WIDE_INT slot = tested_slot (lhs, carrier);
+                tag (action::forget_value, carrier, loc, slot);
+                return;
+              }
+          }
         if (projection (lhs, loc, true))
           return;
         if (TREE_CODE (lhs) == INDIRECT_REF && call_p (v)
@@ -445,7 +463,17 @@ graph::visit (tree t, location_t loc)
           return;
         if (storage (v) && (TREE_CODE (lhs) != INDIRECT_REF || !TYPE_PTR_P (TREE_TYPE (v))))
           {
-            if (TREE_CODE (t) == MODIFY_EXPR && TYPE_REF_P (TREE_TYPE (v)))
+            if (TREE_CODE (t) == MODIFY_EXPR && TYPE_REF_P (TREE_TYPE (v))
+                && reference_optional (value_type (v))
+                && reference_optional (value_type (lhs)))
+              {
+                tree dest = wrapper_slot (v);
+                if (dest == v && local_storage (v))
+                  reject (loc, 2011, "unable to resolve the optional reference slot");
+                else
+                  bind (dest, rhs, loc);
+              }
+            else if (TREE_CODE (t) == MODIFY_EXPR && TYPE_REF_P (TREE_TYPE (v)))
               emit (action::store, v, loc);
             else
               {
