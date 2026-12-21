@@ -414,13 +414,15 @@ graph::visit (tree t, location_t loc)
             for (tree source : info.values)
               emit (action::throw_alias, source, loc);
           }
-        // Aggregate initialization of a reference member can be split
-        // into a separate INIT_EXPR rather than a CONSTRUCTOR on the local.
+        // GCC can split the initialization of a reference or view field
+        // from the constant portion of a project aggregate's CONSTRUCTOR.
         if (TREE_CODE (t) == INIT_EXPR && TREE_CODE (lhs) == COMPONENT_REF
-            && mutable_owner_reference (TREE_TYPE (lhs)))
+            && borrowed_element (TREE_TYPE (lhs)))
           {
             tree carrier = strip (TREE_OPERAND (lhs, 0));
-            if (local_storage (carrier) && carries_mutable_owner (value_type (carrier)))
+            if (local_storage (carrier) && source_alias (carrier)
+                && !class_in_std (value_type (carrier))
+                && cpp2_wrapper (value_type (carrier)) == wrapper::ordinary)
               {
                 bind (carrier, rhs, loc, true, TREE_OPERAND (lhs, 1));
                 return;

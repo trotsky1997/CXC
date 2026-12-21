@@ -340,6 +340,35 @@ parameter_type (tree f, unsigned index)
   return parameters ? TREE_VALUE (parameters) : NULL_TREE;
 }
 
+// [meta.define.static] promotes the selected result to static storage.
+// Only the SDK's immediate function templates have this contract. A
+// project function with the same name or return type is an ordinary call.
+static bool
+static_promotion (tree fn)
+{
+  if (!fn || !DECL_IMMEDIATE_FUNCTION_P (fn) || !DECL_TEMPLATE_INFO (fn)
+      || !DECL_TEMPLATE_INSTANTIATION (fn) || CP_DECL_CONTEXT (fn) != std_node
+      || !in_system_header_at (DECL_SOURCE_LOCATION (fn)))
+    return false;
+  tree primary = DECL_TI_TEMPLATE (fn);
+  if (!primary || TREE_CODE (primary) != TEMPLATE_DECL || !PRIMARY_TEMPLATE_P (primary)
+      || CP_DECL_CONTEXT (primary) != std_node
+      || !in_system_header_at (DECL_SOURCE_LOCATION (primary)))
+    return false;
+  tree param = parameter_type (fn, 0);
+  tree result = TREE_TYPE (TREE_TYPE (fn));
+  if (!param || !TYPE_REF_P (param) || !result || result == error_mark_node)
+    return false;
+  if (one_of (name_of (fn), {"define_static_string", "define_static_object"}))
+    return TYPE_PTR_P (result) && CP_TYPE_CONST_P (TREE_TYPE (result));
+  if (strcmp (name_of (fn), "define_static_array") || !class_in_std (result)
+      || strcmp (type_name (result), "span") || !CLASSTYPE_TEMPLATE_INSTANTIATION (result))
+    return false;
+  tree args = specialization_args (result);
+  tree item = args && TREE_VEC_LENGTH (args) == 2 ? TREE_VEC_ELT (args, 0) : NULL_TREE;
+  return item && TYPE_P (item) && CP_TYPE_CONST_P (item);
+}
+
 struct provenance {
   live_set values;
   bool temporary = false;
@@ -409,6 +438,10 @@ struct provenance {
       case CALL_EXPR: case AGGR_INIT_EXPR:
         {
           tree f = callee (x);
+          // Stop return provenance only. visit_call still analyzes the
+          // input expressions and enforces their independent obligations.
+          if (arg_count (x) == 1 && static_promotion (f))
+            break;
           auto indexes = call_sources (f);
           tree product = f && DECL_CONSTRUCTOR_P (f) ? DECL_CONTEXT (f) :
                          f ? non_reference (TREE_TYPE (TREE_TYPE (f))) : NULL_TREE;
@@ -467,11 +500,17 @@ struct provenance {
                    && (!decl_in_std_namespace_p (f)
                        || one_of (name_of (f), {"min", "max", "clamp"})))
             {
-              // When the definition is elsewhere, an unannotated result
-              // may depend on every borrowed input, including the object.
+              // A captureless lambda has no implicit object storage
+              // accessible to the body. Its explicit arguments (including
+              // any explicit object parameter) still carry their lifetimes.
+              tree closure = DECL_IOBJ_MEMBER_FUNCTION_P (f) && LAMBDA_FUNCTION_P (f)
+                             ? CLASSTYPE_LAMBDA_EXPR (CP_DECL_CONTEXT (f)) : NULL_TREE;
+              bool stateless = closure && TREE_CODE (closure) == LAMBDA_EXPR
+                               && LAMBDA_EXPR_DEFAULT_CAPTURE_MODE (closure) == CPLD_NONE
+                               && !LAMBDA_EXPR_CAPTURE_LIST (closure);
               tree params = TYPE_ARG_TYPES (TREE_TYPE (f));
               for (int i = 0; params && i < arg_count (x); ++i, params = TREE_CHAIN (params))
-                if (borrow_parameter (TREE_VALUE (params)))
+                if ((i || !stateless) && borrow_parameter (TREE_VALUE (params)))
                   collect (arg (x, i), depth + 1);
             }
           else

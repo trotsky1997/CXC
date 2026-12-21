@@ -311,6 +311,41 @@ python3 sdk/tests/cpp2_policy.py --cxc "$CXC_HOME/bin/cxc" --std 29 \
     --work /tmp/cpp2-policy --include "$CPP2_INCLUDE"
 ```
 
+## Static storage and reassigning views
+
+The [C++ draft storage contract](https://eel.is/c++draft/meta.define.static)
+applies to the result of `std::define_static_array`, `std::define_static_string`
+and `std::define_static_object`. CXC recognizes the SDK's immediate function
+template instantiation in `std` with the expected parameter and result shape.
+It stops tracing the result back to the input storage. A local vector can
+therefore supply reflected annotations. The normal frontend still checks
+constant evaluation and Strict still checks the input expressions and later
+pointer accesses. Project functions with similar names and other immediate
+functions keep their ordinary borrow rules. This relies on trusted SDK
+headers and on the C++ constant evaluator rejecting an invalid promoted value.
+
+A view assignment such as `v = v.substr(1)` needs the old origins of `v`
+until the right side has been evaluated. In backward liveness, CXC retains
+them across an assignment with one immediate binding successor for the
+same slot when that binding reads the slot. A binding to an unrelated
+view replaces the previous origins. When GCC initializes a borrowed field
+separately from a constant aggregate prefix, the field contributes its
+origins to the containing local. A captureless lambda with an implicit
+object parameter has no capture storage to borrow. Its explicit arguments
+still contribute their origins. Capturing closures and explicit object
+parameters retain the conservative call rule.
+
+The regression suite uses C++26 and later for the reflection library tests.
+It also checks the view and closure rules under C++23. The implementation
+does not add any runtime checks or change the ABI.
+
+```sh
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 26 \
+    --filter 'static promotion ' --json /tmp/promotion-tests.json
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 23 \
+    --filter 'rebinding ' --json /tmp/rebinding-tests.json
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

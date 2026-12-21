@@ -538,7 +538,20 @@ graph::analyze ()
       live_set incoming = after[j];
       if (op.what == action::assign || op.what == action::lend || op.what == action::destroy
           || op.what == action::start_uninit)
-        incoming.erase (op.value);
+        {
+          // An assignment followed by binding its RHS is one transfer.
+          // For v = v.substr(...), the RHS still needs v's old loan.
+          // Preserve it only across the adjacent rebinding of this slot.
+          bool reads_prior = false;
+          if (op.what == action::assign && code[j].successors.size () == 1)
+            {
+              const event &next = code[code[j].successors.front ()].operation;
+              reads_prior = next.what == action::lend && next.value == op.value
+                            && bindings.at (next.part).sources.count (op.value);
+            }
+          if (!reads_prior)
+            incoming.erase (op.value);
+        }
       else if (source_alias (op.value))
         incoming.insert (op.value);
       if (op.what == action::lend || op.what == action::attach)

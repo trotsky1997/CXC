@@ -623,6 +623,85 @@ example("effects nested error assignment","","#include <expected>\n"
 example("effects unique pointer","CX2005","#include <memory>\nusing P=std::unique_ptr<int>;"
         "struct R{void reset(P& a){a.reset();}};int f(P& a){if(!a)return 0;R r;r.reset(a);return *a;}")
 
+# The standard library promotes storage. A similar user declaration does not.
+meta = "#include <meta>\n"
+def promotion(name,code,body):
+    example("static promotion "+name,code,meta+body,"-freflection")
+
+promotion("annotations","",
+          "struct Tag{int v;};struct Holder{[[=Tag{4}]] int field;};"
+          "template<auto M,class T> consteval auto annotations(){"
+          "return std::define_static_array(std::meta::annotations_of_with_type(M,^^T));}"
+          "constexpr auto values=annotations<^^Holder::field,Tag>();static_assert(values.size()==1);")
+promotion("fixed array","","#include <array>\n"
+          "consteval auto f(){return std::define_static_array(std::array{2,5});}"
+          "static_assert(f().size()==2);")
+promotion("empty array","","#include <array>\n"
+          "consteval auto f(){return std::define_static_array(std::array<int,0>{});}"
+          "static_assert(f().empty());")
+promotion("vector","","#include <vector>\n"
+          "consteval auto f(){std::vector<int> v{1,2};return std::define_static_array(v);}"
+          "static_assert(f().size()==2);")
+promotion("bound","","#include <vector>\n"
+          "consteval auto f(){auto r=std::define_static_array(std::vector<int>{1,2});return r;}"
+          "static_assert(f().size()==2);")
+promotion("string","","#include <string>\n"
+          "consteval auto f(){return std::define_static_string(std::string(\"abc\"));}"
+          "constexpr auto result=f();")
+promotion("local string","","#include <string>\n"
+          "consteval auto f(){std::string s=\"abc\";return std::define_static_string(s);}"
+          "constexpr auto result=f();")
+promotion("object","","struct Item{int v;};consteval auto f(){return std::define_static_object(Item{2});}"
+          "constexpr auto result=f();")
+promotion("local object","","struct Item{int v;};consteval auto f(){Item i{7};return std::define_static_object(i);}"
+          "constexpr auto result=f();")
+promotion("same name","CX2004","#include <span>\n#include <array>\n"
+          "namespace local{template<class R> consteval auto define_static_array(R&& r){"
+          "return std::span<const int>(r);}}"
+          "consteval auto f(){return local::define_static_array(std::array{1,2});}")
+promotion("ordinary temporary","CX2004","#include <span>\n#include <array>\n"
+          "consteval auto f(){return std::span<const int>(std::array{1,2});}")
+promotion("ordinary local","CX2004","#include <span>\n#include <array>\n"
+          "consteval auto f(){std::array<int,2> a{};return std::span<const int>(a);}")
+promotion("unchecked input","CX1003","#include <array>\n"
+          "consteval auto f(const int* p){return std::define_static_array(std::array{*p});}")
+promotion("unchecked result","CX1003","int f(){auto p=std::define_static_object(1);return *p;}")
+promotion("alternative local","CX2004","#include <span>\n#include <vector>\n"
+          "consteval auto f(bool c){std::vector<int> a{1,2};if(c)return std::define_static_array(a);"
+          "return std::span<const int>(a);}")
+
+# A self-derived rebind reads the old slot before replacing its loan.
+slice_view = "#include <string_view>\n#include <string>\nusing Text=std::string_view;"
+example("rebinding static slice","",slice_view+'Text f(){Text v="abc";v=v.substr(1);return v;}')
+example("rebinding external slice","",slice_view+
+        'Text f(Text text){Text v=text;v=v.substr(1);return v;}')
+example("rebinding local slice","CX2004",slice_view+
+        'Text f(){std::string s="abc";Text v=s;v=v.substr(1);return v;}')
+example("rebinding branch local","CX2004",slice_view+
+        'Text f(bool b,Text other){std::string s="abc";Text v=other;if(b)v=s;v=v.substr(1);return v;}')
+example("rebinding replacement","",slice_view+
+        'Text f(Text other){std::string s="abc";Text v=s;v=other;return v;}')
+example("rebinding struct","",slice_view+
+        'struct D{Text key;int n;constexpr D count(int x)const{auto f=*this;f.n=x;return f;}};'
+        'consteval D f(){D d{"name",0};d=d.count(3);return d;}static_assert(f().n==3);')
+example("rebinding struct local","CX2004",slice_view+
+        'struct D{Text key;int n;D count(int x)const{auto f=*this;f.n=x;return f;}};'
+        'D f(){std::string s="abc";D d{s,0};d=d.count(3);return d;}')
+example("rebinding reference storage","CX2004",slice_view+
+        'const Text& f(){Text v="abc";v=v.substr(1);return v;}')
+example("rebinding split field","CX2004",slice_view+
+        'struct D{Text key;int n;};D f(){std::string s="abc";D d{s,0};return d;}')
+example("rebinding captureless","",slice_view+
+        'Text f(){return [](){return Text("abc");}();}')
+example("rebinding generic captureless","",slice_view+
+        'struct D{Text key;int n;};D f(){return []<int N=3>(){return D{"abc",N};}();}')
+example("rebinding closure argument","CX2004",slice_view+
+        'Text f(){return [](Text x){return x;}(std::string("abc"));}')
+example("rebinding closure storage","CX2004",slice_view+
+        'Text f(){return [s=std::string("abc")](){return Text(s);}();}')
+example("rebinding captured local","CX2004",slice_view+
+        'Text f(){std::string s="abc";return [&](){return Text(s);}();}')
+
 # Borrowed standard views must retain their owners as they pass through
 # adaptors and iterators. A view that owns its input has no such loan.
 adaptors = "#include <ranges>\n#include <vector>\nusing V=std::vector<int>;"
@@ -996,7 +1075,8 @@ def main():
         import ctypes
         ctypes.windll.kernel32.SetErrorMode(3)
     selected=[(i,c) for i,c in enumerate(cases) if opt.filter in c[0]
-              and (opt.cpp == 29 or c[0] != "generated unreachable")]
+              and (opt.cpp == 29 or c[0] != "generated unreachable")
+              and (opt.cpp >= 26 or not c[0].startswith("static promotion "))]
     if not selected or opt.jobs<1: parser.error("empty test selection")
     opt.json.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=opt.json.parent,prefix="CX safety ") as td:
