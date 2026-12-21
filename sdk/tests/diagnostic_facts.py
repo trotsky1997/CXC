@@ -296,14 +296,20 @@ def object_matrix(opt, directory):
                 result = invoke([*cli, "-c", "unit.cpp", "-o", obj.name], directory)
                 require(result.returncode == 0, result.stderr.decode("utf-8", "replace")[:300])
                 if facts:
-                    require((directory / (label + ".jsonl")).read_bytes() == b"", "dirty stream")
+                    raw = (directory / (label + ".jsonl")).read_bytes()
+                    rows = [json.loads(line) for line in raw.splitlines()]
+                    verify_stream(rows)
+                    # PE targets can issue a real note for this ELF-only option.
+                    require(all(row["severity"] == "note" and "-frecord-gcc-switches" in flags
+                                and "-frecord-gcc-switches" in row.get("message", "") for row in rows),
+                            "unexpected diagnostic while compiling the object")
                 if sarif:
                     require(json.loads((directory / (label + ".sarif")).read_bytes())["runs"],
                             "missing SARIF")
                 data = obj.read_bytes()
                 if baseline is None:
                     baseline = data
-                    if os.name != "nt" and "-frecord-gcc-switches" in flags:
+                    if "-frecord-gcc-switches" in flags and b"-frecord-gcc-switches" not in result.stderr:
                         require(b"-fno-inline" in data, "unrelated switch not recorded")
                 require(data == baseline, f"{label} changed the object")
             entry.update(ok=True, objects=4)
