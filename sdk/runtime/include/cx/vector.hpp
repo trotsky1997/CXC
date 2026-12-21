@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include "ranges.hpp"
 #include "memory.hpp"
 #include <utility>
 
@@ -142,8 +143,7 @@ class vector
 		constexpr cursor(const vector* v, size_t i)
 		{
 			state().index = i;
-			if (v->data_)
-				v->attach(link());
+			v->attach(link());
 		}
 		constexpr void check() const noexcept
 		{
@@ -192,7 +192,7 @@ class vector
 		constexpr pointer operator->() const noexcept
 		{
 			check();
-			return state().owner ? state().owner->data_ + state().index : nullptr;
+			return state().owner && state().owner->data_ ? state().owner->data_ + state().index : nullptr;
 		}
 		constexpr reference operator*() const noexcept
 		{
@@ -304,6 +304,95 @@ class vector
 	{
 		replace(capacity, size_, [](T*) {});
 	}
+	// Make the gap in place when there is room. Move backward so a live
+	// element is never overwritten before its value has been transferred.
+	// The caller must stabilize aliased arguments before that first move.
+	template<class Fill>
+	constexpr void insert_gap(size_t at, size_t count, Fill fill)
+	{
+		if (at > size_ || count > max_size() - size_)
+			__builtin_trap();
+		if (!count)
+			return;
+		if (count > capacity_ - size_)
+		{
+			auto capacity = growth(count);
+			auto* dest = Allocator().allocate(capacity);
+			// Construct the insertion before touching any of the old values.
+			for (size_t j = 0; j < count; ++j)
+				fill(dest + at + j);
+			for (size_t i = 0; i < size_; ++i)
+				std::construct_at(dest + (i < at ? i : i + count), std::move_if_noexcept(data_[i]));
+			auto next = size_ + count;
+			release();
+			data_ = dest;
+			capacity_ = capacity;
+			size_ = next;
+			return;
+		}
+		invalidate(at);
+		for (size_t i = size_; i != at;)
+		{
+			--i;
+			if (i + count >= size_)
+				std::construct_at(data_ + i + count, std::move_if_noexcept(data_[i]));
+			else
+				data_[i + count] = std::move(data_[i]);
+		}
+		for (size_t i = 0; i < count; ++i)
+		{
+			if (at + i < size_)
+				std::destroy_at(data_ + at + i);
+			fill(data_ + at + i);
+		}
+		size_ += count;
+	}
+
+	template<input_iterator It, sentinel_for<It> End>
+	static constexpr size_t range_length(It& first, End last)
+		requires(forward_iterator<It> || sized_sentinel_for<End, It>)
+	{
+		if constexpr (sized_sentinel_for<End, It>)
+			return static_cast<size_t>(last - first);
+		else
+			return static_cast<size_t>(std::ranges::distance(first, last));
+	}
+
+	template<input_iterator It, sentinel_for<It> End>
+	constexpr void take(It first, End last)
+	{
+		if constexpr (forward_iterator<It> || sized_sentinel_for<End, It>)
+			if (first != last)
+				reserve(range_length(first, last));
+		for (; first != last; ++first)
+			emplace_back(*first);
+	}
+
+	template<input_iterator It, sentinel_for<It> End>
+	constexpr void insert_sequence(size_t at, It first, End last)
+	{
+		if constexpr (forward_iterator<It> || sized_sentinel_for<End, It>)
+		{
+			if (first == last)
+				return;
+			auto n = range_length(first, last);
+			insert_gap(at, n, [&](T* dest) {
+				std::construct_at(dest, *first);
+				++first;
+			});
+		}
+		else
+		{
+			// Consume a single-pass, unsized source once. The destination
+			// still moves its suffix just once.
+			vector staged;
+			staged.take(std::move(first), last);
+			size_t i = 0;
+			insert_gap(at, staged.size(),
+					   [&](T* dest) { std::construct_at(dest, std::move_if_noexcept(staged[i++])); });
+		}
+	}
+
 	template<class... Args>
 	constexpr void change_size(size_t n, const Args&... args)
 	{
@@ -337,16 +426,20 @@ public:
 	template<input_iterator It>
 	constexpr vector(It first, It last, const Allocator& = Allocator())
 	{
-		if constexpr (forward_iterator<It>)
-			if (first != last)
-				reserve(size_t(std::distance(first, last)));
-		for (; first != last; ++first)
-			emplace_back(*first);
+		take(std::move(first), std::move(last));
+	}
+	template<ranges::input_range Range>
+		requires convertible_to<ranges::range_reference_t<Range>, T>
+	constexpr vector(from_range_t, Range&& values, const Allocator& = Allocator())
+	{
+		take(ranges::begin(values), ranges::end(values));
 	}
 	constexpr vector(initializer_list<T> init, const Allocator& a = Allocator()) : vector(init.begin(), init.end(), a)
 	{}
 	constexpr vector(const vector& other) : vector(other.begin(), other.end()) {}
 	constexpr vector(vector&& other) noexcept { swap(other); }
+	constexpr vector(const vector& other, const Allocator&) : vector(other) {}
+	constexpr vector(vector&& other, const Allocator&) noexcept : vector(std::move(other)) {}
 	constexpr ~vector() { release(); }
 	constexpr vector& operator=(const vector& other)
 	{
@@ -363,6 +456,19 @@ public:
 	{
 		vector(init).swap(*this);
 		return *this;
+	}
+	constexpr void assign(size_t n, const T& value) { vector(n, value).swap(*this); }
+	template<input_iterator It>
+	constexpr void assign(It first, It last)
+	{
+		vector(std::move(first), std::move(last)).swap(*this);
+	}
+	constexpr void assign(initializer_list<T> init) { assign(init.begin(), init.end()); }
+	template<ranges::input_range Range>
+		requires convertible_to<ranges::range_reference_t<Range>, T>
+	constexpr void assign_range(Range&& values)
+	{
+		vector(from_range, std::forward<Range>(values)).swap(*this);
 	}
 	constexpr allocator_type get_allocator() const noexcept { return {}; }
 	constexpr void swap(vector& other) noexcept
@@ -444,9 +550,65 @@ public:
 			__builtin_trap();
 		truncate(size_ - 1);
 	}
-	constexpr void clear() noexcept { truncate(0); }
+	constexpr void clear() noexcept
+	{
+		invalidate(0);
+		truncate(0);
+	}
 	constexpr void resize(size_t n) { change_size(n); }
 	constexpr void resize(size_t n, const T& value) { change_size(n, value); }
+	template<class... Args>
+	constexpr iterator emplace(const_iterator pos, Args&&... args)
+	{
+		const auto at = size_t(pos - cbegin());
+		if (at == size_)
+			emplace_back(std::forward<Args>(args)...);
+		else if (size_ == capacity_)
+			insert_gap(at, 1, [&](T* dest) { std::construct_at(dest, std::forward<Args>(args)...); });
+		else
+		{
+			T value(std::forward<Args>(args)...);
+			insert_gap(at, 1, [&](T* dest) { std::construct_at(dest, std::move_if_noexcept(value)); });
+		}
+		return iterator(this, at);
+	}
+	constexpr iterator insert(const_iterator pos, const T& value) { return emplace(pos, value); }
+	constexpr iterator insert(const_iterator pos, T&& value) { return emplace(pos, std::move(value)); }
+	constexpr iterator insert(const_iterator pos, size_t n, const T& value)
+	{
+		const auto at = size_t(pos - cbegin());
+		if (n)
+		{
+			T copy(value);
+			insert_gap(at, n, [&](T* dest) { std::construct_at(dest, static_cast<const T&>(copy)); });
+		}
+		return iterator(this, at);
+	}
+	template<input_iterator It>
+	constexpr iterator insert(const_iterator pos, It first, It last)
+	{
+		const auto at = size_t(pos - cbegin());
+		insert_sequence(at, std::move(first), std::move(last));
+		return iterator(this, at);
+	}
+	constexpr iterator insert(const_iterator pos, initializer_list<T> values)
+	{
+		return insert(pos, values.begin(), values.end());
+	}
+	template<ranges::input_range Range>
+		requires convertible_to<ranges::range_reference_t<Range>, T>
+	constexpr iterator insert_range(const_iterator pos, Range&& values)
+	{
+		const auto at = size_t(pos - cbegin());
+		insert_sequence(at, ranges::begin(values), ranges::end(values));
+		return iterator(this, at);
+	}
+	template<ranges::input_range Range>
+		requires convertible_to<ranges::range_reference_t<Range>, T>
+	constexpr void append_range(Range&& values)
+	{
+		insert_sequence(size_, ranges::begin(values), ranges::end(values));
+	}
 	constexpr iterator erase(const_iterator first, const_iterator last)
 	{
 		const auto index = size_t(first - begin());
@@ -472,7 +634,36 @@ public:
 	{
 		return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
 	}
+	friend constexpr auto operator<=>(const vector& a, const vector& b)
+	{
+		return std::lexicographical_compare_three_way(
+			a.begin(), a.end(), b.begin(), b.end(), [](const T& x, const T& y) {
+				if constexpr (three_way_comparable<T>)
+					return x <=> y;
+				else
+					return x < y ? weak_ordering::less : y < x ? weak_ordering::greater : weak_ordering::equivalent;
+			});
+	}
 };
-template<input_iterator It>
-vector(It, It) -> vector<iter_value_t<It>>;
+template<input_iterator It, class Alloc = allocator<iter_value_t<It>>>
+vector(It, It, Alloc = Alloc()) -> vector<iter_value_t<It>, Alloc>;
+template<ranges::input_range Range, class Alloc = allocator<ranges::range_value_t<Range>>>
+vector(from_range_t, Range&&, Alloc = Alloc()) -> vector<ranges::range_value_t<Range>, Alloc>;
+
+template<class T, class A, class U = T>
+constexpr size_t erase(vector<T, A>& values, const U& value)
+{
+	auto first = std::remove(values.begin(), values.end(), value);
+	auto n = size_t(values.end() - first);
+	values.erase(first, values.end());
+	return n;
+}
+template<class T, class A, class Predicate>
+constexpr size_t erase_if(vector<T, A>& values, Predicate pred)
+{
+	auto first = std::remove_if(values.begin(), values.end(), pred);
+	auto n = size_t(values.end() - first);
+	values.erase(first, values.end());
+	return n;
+}
 }

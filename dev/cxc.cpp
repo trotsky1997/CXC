@@ -327,6 +327,13 @@ Strings command(const std::string& engine, Request& request)
 	}
 	args.insert(args.end(), request.features.begin(), request.features.end());
 	args.insert(args.end(), request.rest.begin(), request.rest.end());
+	// Resolve the hosted extensions after user objects. MinGW C++23 print
+	// references the terminal helpers here. The linker extracts only needed
+	// objects. Keep partial links, foreign sysroots and freestanding links bare.
+	if (!native && !request.c_input && !request.compile_only && !request.no_defaults && !request.skip_runtime &&
+		request.runtime != "freestanding" && !request.rest.empty() &&
+		std::find(request.rest.begin(), request.rest.end(), "-lstdc++exp") == request.rest.end())
+		args.push_back("-lstdc++exp");
 	if (!request.safety.empty() && request.safety != "legacy")
 	{
 		args.push_back("-fcx-safety=" + request.safety);
@@ -359,6 +366,7 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-lcxrt");
 		args.push_back("-lgcc");
 #if defined(_WIN32) || defined(CXC_CROSS_MINGW)
+		args.push_back("-lsynchronization");
 		args.push_back("-lkernel32");
 #endif
 		args.push_back("-Wl,--end-group");

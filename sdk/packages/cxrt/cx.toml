@@ -17,7 +17,7 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxrt.a"
-sources = ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp"]
+sources = ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]
 
 [native.common]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]

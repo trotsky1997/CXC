@@ -43,7 +43,7 @@ def copy(src, dst, native=False):
 def runtime(root, cxc, env):
     # Same translation units and options as the installed Windows bootstrap.
     libraries = {"cxc-freestanding": ("memory", "string"), "cxabi": ("abi", "new", "startup"),
-                 "cxrt": ("integer", "host")}
+                 "cxrt": ("integer", "host", "sync")}
     with tempfile.TemporaryDirectory() as scratch:
         for name, members in libraries.items():
             for member in members:

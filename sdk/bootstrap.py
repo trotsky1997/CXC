@@ -163,7 +163,7 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
         env.pop(key, None)
     cmd = [cx, "build", "--workspace", "--compiler", "cxc", "--release", "--offline",
            "--rebuild", "--json", "-j", str(options.jobs)]
-    print(f"Building {len(inputs['sources']) + 10} units using {cx} and {compiler}", flush=True)
+    print(f"Building {len(inputs['sources']) + 11} units using {cx} and {compiler}", flush=True)
     result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
@@ -178,7 +178,7 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
                 "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
                 "runtime": ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"],
                 "cxabi": ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"],
-                "cxrt": ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp"]}
+                "cxrt": ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]}
     check(set(report["outputs"]) == set(expected), "missing CX workspace target")
     check(report["compiled"] == len(report["units"]) == sum(map(len, expected.values()))
           and report["cached"] == 0, "expected a clean compilation of every source")

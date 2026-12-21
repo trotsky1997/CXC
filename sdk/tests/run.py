@@ -105,7 +105,7 @@ class Case:
             if not reject:
                 require((self.folder / "obj.o").is_file(), "missing object")
 
-    def check_imports(self):
+    def check_imports(self, *, sync=False):
         inspector = self.cx.parent / ("objdump.exe" if WINDOWS else "objdump")
         tool = str(inspector) if inspector.is_file() else shutil.which("objdump")
         require(bool(tool), "objdump is needed for freestanding import checks")
@@ -113,7 +113,12 @@ class Case:
                                           timeout=15, text=True, errors="replace")
         if WINDOWS:
             dlls = re.findall(r"DLL Name:\s*(\S+)", imports.lower(), re.I)
-            require(dlls == ["kernel32.dll"] and "ExitProcess" in imports,
+            expected = ["kernel32.dll"]
+            if sync:
+                expected.append("api-ms-win-core-synch-l1-2-0.dll")
+                require("WaitOnAddress" in imports and "WakeByAddressSingle" in imports,
+                        "missing native wait/notify")
+            require(sorted(dlls) == sorted(expected) and "ExitProcess" in imports,
                     "unexpected PE imports " + str(dlls))
         else:
             require("NEEDED" not in imports and "INTERP" not in imports, "has ELF dependencies")
@@ -144,6 +149,14 @@ class Case:
             plan = json.loads(self.invoke(["--experimental", "--print-plan", "--json", "bare.cpp"]))
             require(plan["backend"] == "gcc" and plan["standard"] == "c++29", "draft defaults")
             require("-freflection" in plan["argv"] and "-fcontracts" in plan["argv"], "feature flags")
+        elif task == "host-extension-plan":
+            for flags, count in [([], 1), (["-lstdc++exp"], 1), (["-c"], 0), (["-nodefaultlibs"], 0),
+                                 (["-nostdlib"], 0), (["--runtime=freestanding"], 0),
+                                 (["-x", "c"], 0), (["-r"], 0), (["--sysroot=somewhere"], 0)]:
+                plan = json.loads(self.invoke(["--print-plan", "--json", *flags, "strict.cpp"]))
+                require(plan["argv"].count("-lstdc++exp") == count, f"bad extension link for {flags}")
+            plan = json.loads(self.invoke(["--print-plan", "--json", "strict.cpp"]))
+            require(plan["argv"].index("-lstdc++exp") > plan["argv"].index("strict.cpp"), "wrong library order")
         elif task == "freestanding":
             self.invoke(["-std=c++29", self.opt, "free.cpp", "-o", EXE])
             self.invoke([], program=True)
@@ -157,6 +170,18 @@ class Case:
             self.invoke(args)
             self.invoke([], program=True)
             self.check_imports()
+        elif task.startswith("cxlib-charconv-"):
+            args = ["-std=c++" + task[-2:], self.opt, "-Wall", "-Wextra", "-Werror", "charconv.cpp", "-o", EXE]
+            self.invoke(args)
+            reference = self.invoke([], program=True)
+            self.invoke(["--runtime=freestanding", *args])
+            actual = self.invoke([], program=True)
+            self.check_imports()
+            require(len(actual.splitlines()) == 1066, "truncated floating-point output")
+            if actual != reference:
+                for i, (x, y) in enumerate(zip(reference.splitlines(), actual.splitlines()), 1):
+                    require(x == y, f"charconv row {i}: {x[:160]!r} vs {y[:160]!r}")
+                raise RuntimeError("charconv output length or line ending mismatch")
         elif task == "cxlib-standard-headers":
             args = ["-std=c++23", "--runtime=freestanding", self.opt, "-Werror"]
             plan = json.loads(self.invoke(["--print-plan", "--json", *args, "cxlib_headers.cpp"]))
@@ -191,7 +216,10 @@ class Case:
             self.check_imports()
             if task == "cxlib-23":
                 for bad in ['"{"', '"}"', '"{}"', '"{0} {}", 3', '"{:s}", 3', '"{:q}", 3',
-                            '"{1}", 3', '"{0:08x}", "text"', '"{:99999999999999}", 3']:
+                            '"{1}", 3', '"{0:08x}", "text"', '"{:99999999999999}", 3',
+                            '"{:.}", 3.0', '"{:.3d}", 3', '"{:f}", "cx"', '"{:x}", 3.0',
+                            '"{0:{}}", 3, 5', '"{:{1}}", 3, 5', '"{:{}}", 3, true', '"{:.{}}", 3.0, "x"',
+                            '"{:.{2}}", 3.0, 1', '"{:.99999999999999}", 3.0', '"{:p}", 42']:
                     src = "import std;\nint main(){ std::println(" + bad + "); return 0; }\n"
                     (self.folder / "bad.cpp").write_text(src, encoding="utf-8")
                     self.invoke([*common, "-c", "bad.cpp"], rejected=True,
@@ -207,6 +235,19 @@ class Case:
                 "auto i=v.end(); v.push_back(4); return *i;",
                 "auto i=v.begin(); v.clear(); return *i;",
                 "auto i=v.begin(); {auto tmp=std::move(v);} return *i;",
+                "auto i=v.begin(); v.insert(v.end(), 8, 1); return *i;",
+                "v.reserve(8); auto i=v.begin()+1; v.insert(i, 2); return *i;",
+                "v.reserve(8); auto i=v.begin()+2; v.emplace(v.begin()+1, 2); return *i;",
+                "auto i=v.begin(); v.assign({1,2,3}); return *i;",
+                "auto i=v.begin(); v=std::vector<int>{4}; return *i;",
+                "std::vector<int> a,b; a.insert(b.end(),2); return a.back();",
+                "auto i=v.end(); v.insert(v.begin(), 3); return i==v.end();",
+                "std::shared_ptr<int> p; return *p;",
+                "auto p=std::make_shared<int[]>(2); return p[2];",
+                "std::weak_ptr<int> w; auto p=std::shared_ptr<int>(w); return *p;",
+                "std::string s; return s.at(0);",
+                "std::string s; s.erase(s.end()); return 0;",
+                "std::string s; s.resize_and_overwrite(1,[](char*,auto){return 2;}); return 0;",
             ):
                 source = ("#include <cx/std.hpp>\nconstexpr int f(){std::vector<int> v{1,2,3};"
                           + body + "}\nconstexpr int result=f();\n")
@@ -229,6 +270,19 @@ class Case:
             self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_USE_HEADERS", "extensions.cpp",
                          *libs, "-o", EXE])
             self.invoke([], program=True)
+        elif task == "cxlib-owners-thread":
+            common = ["--runtime=freestanding", "-std=c++29", self.opt, "-Wall", "-Wextra", "-Werror"]
+            if WINDOWS:
+                self.invoke([*common, "owners_thread.cpp", "-o", EXE])
+                self.check_imports(sync=True)
+            else:
+                # Test freestanding headers and cxrt with a POSIX thread runner.
+                # Hosted startup already defines __dso_handle. In debug builds,
+                # libcxabi's assert handler would pull in a second definition.
+                self.invoke([*common, "-c", "owners_thread.cpp", "-o", "owners.o"])
+                self.invoke(["owners.o", "-lcxrt", "-pthread", "-o", EXE])
+            for _ in range(4):
+                self.invoke([], program=True)
         elif task == "cxrt-division":
             source = ROOT.parent / "runtime/integer.cpp"
             names = ["divti3", "modti3", "divmodti4", "udivti3", "umodti3", "udivmodti4"]
@@ -418,6 +472,8 @@ def main():
     special = ['version', 'invalid', 'views']
     if not args.native_only:
         special += ['host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special.extend(["host-extension-plan", "cxlib-owners-thread"])
+        special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
     tests.extend(('driver/' + s, None, s) for s in special)
     tests = [t for t in tests if args.match.search(t[0])]
     require(bool(tests), "no selected tests")

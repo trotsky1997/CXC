@@ -28,17 +28,17 @@ def main():
     assert files["cxc"] == files["cxc-native"] == ["dev/cxc.cpp"]
     assert files["runtime"] == ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"]
     assert files["cxabi"] == ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"]
-    assert files["cxrt"] == ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp"]
+    assert files["cxrt"] == ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]
     support = files["runtime"] + files["cxabi"] + files["cxrt"]
     assert sorted(support) == sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "sdk/runtime").glob("*.cpp"))
     headers = ROOT / "sdk/runtime/include/cx"
     modules = {"runtime", "testing", "net", "http", "async", "process", "json"}
     assert {p.stem for p in headers.glob("*.cppm")} == modules | {"std"}
     assert "export module std;" in (headers / "std.cppm").read_text(encoding="utf-8")
-    for header in ("std.hpp", "memory.hpp", "string.hpp", "vector.hpp", "print.hpp"):
+    for header in ("std.hpp", "memory.hpp", "string.hpp", "vector.hpp", "ranges.hpp", "decimal.hpp", "print.hpp"):
         assert (headers / header).is_file()
     interface = ROOT / "sdk/libstdcxx/cxlib"
-    assert {p.name for p in interface.iterdir()} == {"memory", "vector", "string", "format", "print"}
+    assert {p.name for p in interface.iterdir()} == {"memory", "vector", "string", "format", "print", "charconv"}
     for name in modules:
         assert f"export module cx.{name};" in (headers / (name + ".cppm")).read_text(encoding="utf-8")
         assert (headers / (("freestanding" if name == "runtime" else name) + ".hpp")).is_file()

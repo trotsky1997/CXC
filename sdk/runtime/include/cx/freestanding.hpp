@@ -5,6 +5,8 @@
 extern "C" bool cxrt_write(int, const char*, __SIZE_TYPE__) noexcept;
 extern "C" void* cxrt_allocate(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
 extern "C" void cxrt_deallocate(void*) noexcept;
+extern "C" void cxrt_wait32(const unsigned*, unsigned) noexcept;
+extern "C" void cxrt_wake32(const unsigned*, bool) noexcept;
 extern "C" [[noreturn]] void cxrt_exit(int) noexcept;
 
 namespace cx::rt

@@ -53,9 +53,9 @@ Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调
 | --- | --- |
 | `libcxc-freestanding.a` | 内存操作、字符串长度、搜索和比较 |
 | `libcxabi.a` | 启动、静态局部变量初始化保护、退出回调、分配运算符和纯虚调用陷阱 |
-| `libcxrt.a` | 有符号与无符号的 128 位除法和余数、对齐分配、写出数据和退出进程 |
+| `libcxrt.a` | 有符号与无符号的 128 位除法和余数、对齐分配、写出数据、原子等待与唤醒、退出进程 |
 
-链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。`new` 分配失败时可能终止进程。需要恢复时可用 `cx::rt::buffer`，检查其布尔值再继续。
+链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。智能指针原子等待使用 Linux 的 futex 或 Windows 的 WaitOnAddress。链接到等待实现的 Windows 程序需要系统同步接口。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。`new` 分配失败时可能终止进程。需要恢复时可用 `cx::rt::buffer`，检查其布尔值再继续。
 
 宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。
 
@@ -86,7 +86,25 @@ cxc -std=c++23 -fmodules --runtime=freestanding hello.cpp std.o -o hello
 
 ### 支持范围
 
-- 需要 C++23 或更高版本。也可以通过 `<memory>`、`<vector>`、`<string>`、`<format>` 和 `<print>` 使用相应的接口。`-nostdinc` 和 `-nostdinc++` 都会关闭这组头文件的自动查找。
+- 需要 C++23 或更高版本。也可以通过 `<charconv>`、`<memory>`、`<vector>`、`<string>`、`<format>` 和 `<print>` 使用相应的接口。`-nostdinc` 和 `-nostdinc++` 都会关闭这组头文件的自动查找。
 - CX 实现了默认分配器、`make_unique`、动态数组、基础字符串、格式串检查和输出。`array`、`span`、`unique_ptr`、`optional`、`expected` 和部分算法使用随附的 GNU 标准库头文件。具体导出项见[模块接口](https://github.com/trotsky1997/CXC/blob/main/sdk/runtime/include/cx/std.cppm)。
-- `print`、`println`、`format` 和 `format_to` 支持窄字符串、`char`、布尔和最多 64 位的整数。格式串支持大括号转义、位置参数、整数进制、符号和补零，例如 `"{0:#06x}"`。无效字面量会在编译期报错。
-- 该子集未提供浮点格式化、自定义格式化器、`vector<bool>`、自定义分配器或宿主流。`vector` 的下标越界、分配失败且无法恢复、输出失败会终止程序。需要完整标准库或异常时选择默认运行环境。
+- `print`、`println`、`format`、`format_to`、`format_to_n` 和 `formatted_size` 支持窄字符串、字符、布尔、最多 64 位的整数，以及 `float` 和 `double`。支持位置参数、对齐、补零和动态宽度、精度。无效的格式串字面量在编译期报错。
+- `to_chars` 和 `from_chars` 支持整数和上述两种浮点类型。可以指定十六进制、定点或科学计数形式。省略格式时，部分浮点值的最短写法随语言模式变化。固定文本协议应显式指定格式和精度。
+- `make_shared`、`weak_ptr` 和 `enable_shared_from_this` 用于共享所有权。`atomic<shared_ptr<T>>` 与 `atomic<weak_ptr<T>>` 支持等待和通知，内部使用锁。共享所有权本身无法防止所指对象上的数据竞争。
+- 需要 `long double` 文本转换、区域设置、自定义格式化器、`vector<bool>`、宿主流或异常时，请选默认运行环境。文本宽度按常见 Unicode 字符估算，组合字符的显示宽度可能有差异。`vector` 下标越界、无法恢复的分配失败和输出失败会终止进程。
+
+### 用范围计算平均值
+
+以下程序将范围转换为动态数组，并输出 `mean = 2.00`。直接用它替换上面的 `hello.cpp` 即可。
+
+```cpp
+import std;
+
+int main() {
+    auto values = std::views::iota(1, 4) | std::ranges::to<std::vector>();
+    auto total = std::make_shared<int>(0);
+    for (auto value : values)
+        *total += value;
+    std::println("mean = {:.2f}", double(*total) / double(values.size()));
+}
+```

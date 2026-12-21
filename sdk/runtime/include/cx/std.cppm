@@ -28,8 +28,13 @@ export namespace std
 	using std::new_handler, std::terminate_handler, std::get_terminate, std::set_terminate, std::terminate;
 	using std::uncaught_exceptions, std::construct_at, std::destroy_at, std::addressof, std::to_address;
 	using std::launder, std::unique_ptr, std::default_delete, std::make_unique, std::allocator;
+	using std::make_unique_for_overwrite, std::make_shared_for_overwrite, std::allocator_traits, std::pointer_traits;
+	using std::allocation_result, std::make_shared, std::allocate_shared, std::shared_ptr, std::weak_ptr;
+	using std::enable_shared_from_this, std::get_deleter, std::owner_less, std::owner_equal, std::owner_hash;
+	using std::static_pointer_cast, std::const_pointer_cast, std::reinterpret_pointer_cast;
 
 	// containers
+	using std::from_range_t, std::from_range, std::erase, std::erase_if;
 	using std::array, std::get, std::to_array, std::span, std::dynamic_extent, std::as_bytes;
 	using std::as_writable_bytes, std::vector, std::basic_string, std::string, std::wstring, std::u8string;
 	using std::u16string, std::u32string, std::basic_string_view, std::string_view, std::wstring_view;
@@ -40,7 +45,9 @@ export namespace std
 	using std::get_if;
 
 	// formatting
+	using std::to_chars, std::to_chars_result, std::from_chars, std::from_chars_result, std::chars_format, std::errc;
 	using std::basic_format_string, std::format_string, std::format, std::format_to, std::print, std::println;
+	using std::format_to_n, std::format_to_n_result, std::formatted_size;
 
 	// utility
 	using std::pair, std::make_pair, std::tuple, std::make_tuple, std::forward_as_tuple, std::apply;
@@ -63,7 +70,11 @@ export namespace std
 	using std::next, std::prev, std::advance, std::distance, std::iterator_traits, std::iter_value_t;
 	using std::iter_reference_t, std::iter_difference_t, std::contiguous_iterator, std::random_access_iterator;
 	using std::bidirectional_iterator, std::forward_iterator, std::input_iterator, std::output_iterator;
-	using std::sentinel_for;
+	using std::sentinel_for, std::sized_sentinel_for, std::default_sentinel_t, std::default_sentinel;
+	using std::unreachable_sentinel_t, std::unreachable_sentinel, std::counted_iterator, std::move_sentinel;
+	using std::iter_rvalue_reference_t, std::input_iterator_tag, std::output_iterator_tag;
+	using std::forward_iterator_tag, std::bidirectional_iterator_tag, std::random_access_iterator_tag;
+	using std::contiguous_iterator_tag;
 
 	// algorithms
 	using std::copy, std::copy_n, std::copy_if, std::copy_backward, std::move_backward, std::fill, std::fill_n;
@@ -116,10 +127,16 @@ export namespace std
 
 	namespace ranges
 	{
+		using std::ranges::to, std::ranges::ref_view, std::ranges::owning_view, std::ranges::range_adaptor_closure;
+		using std::ranges::range_difference_t, std::ranges::range_size_t, std::ranges::range_rvalue_reference_t;
 		using std::ranges::begin, std::ranges::end, std::ranges::cbegin, std::ranges::cend, std::ranges::data;
 		using std::ranges::size, std::ranges::ssize, std::ranges::empty, std::ranges::distance;
 		using std::ranges::advance, std::ranges::next, std::ranges::prev, std::ranges::range;
 		using std::ranges::iterator_t, std::ranges::range_value_t, std::ranges::range_reference_t;
+		using std::ranges::forward_range, std::ranges::bidirectional_range, std::ranges::common_range;
+		using std::ranges::sentinel_t, std::ranges::subrange, std::ranges::subrange_kind;
+		// Keep iterator CPOs separate from the hidden friends introduced by views.
+		inline namespace _Cpo { using std::ranges::_Cpo::iter_move, std::ranges::_Cpo::iter_swap; }
 		using std::ranges::input_range, std::ranges::random_access_range, std::ranges::contiguous_range;
 		using std::ranges::sized_range, std::ranges::view, std::ranges::borrowed_range, std::ranges::all_of;
 		using std::ranges::any_of, std::ranges::none_of, std::ranges::find, std::ranges::find_if;
@@ -133,6 +150,9 @@ export namespace std
 
 	namespace ranges::views
 	{
+		using std::ranges::views::as_rvalue, std::ranges::views::as_const, std::ranges::views::common;
+		using std::ranges::views::join, std::ranges::views::split, std::ranges::views::zip;
+		using std::ranges::views::enumerate, std::ranges::views::take_while, std::ranges::views::drop_while;
 		using std::ranges::views::all, std::ranges::views::filter, std::ranges::views::transform;
 		using std::ranges::views::iota, std::ranges::views::take, std::ranges::views::drop;
 		using std::ranges::views::reverse, std::ranges::views::single, std::ranges::views::empty;
