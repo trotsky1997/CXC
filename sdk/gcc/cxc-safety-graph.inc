@@ -8,7 +8,7 @@ enum class action {
   nop, start_uninit, read, assign, mutate, lend, consume, destroy, release,
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
-  callback_save, callback_return, callback_send, prove_math, refine,
+  callback_save, callback_attach, callback_return, callback_send, prove_math, refine,
   guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans, attach, revoke, forget_indices
 };
 struct event {
@@ -24,6 +24,12 @@ struct loan {
   live_set sources;
   location_t loc = UNKNOWN_LOCATION;
   bool writable = false;
+  bool local_target = false;
+};
+struct loan_input {
+  live_set sources;
+  vector<tree> targets;
+  bool writable;
 };
 // A call holds these lvalue references concurrently until it returns.
 // Only explicit arguments participate. Retain their source sites for notes.
@@ -371,6 +377,15 @@ static_promotion (tree fn)
 
 struct provenance {
   live_set values;
+  vector<tree> targets;
+
+  // A callable with borrowed fields also has storage of its own.
+  // Copying its fields' origins alone would lose that lifetime.
+  tree target (tree v) const
+  {
+    return std::find (targets.begin (), targets.end (), v) == targets.end () ? NULL_TREE : v;
+  }
+
   bool temporary = false;
   bool extended = false;
   bool needs_parent = false;
@@ -442,6 +457,30 @@ struct provenance {
           // input expressions and enforces their independent obligations.
           if (arg_count (x) == 1 && static_promotion (f))
             break;
+          // [func.wrap.ref.ctor] copies a function pointer or a lone
+          // constant wrapper. Object binding borrows the last argument,
+          // including the two-operand constant-wrapper constructors.
+          if (f && DECL_CONSTRUCTOR_P (f) && callable_view (DECL_CONTEXT (f)))
+            {
+              int last = arg_count (x) - 1;
+              tree param = last > 0 ? parameter_type (f, last) : NULL_TREE;
+              if (!param || last > 2)
+                exhausted = true;
+              else if (last == 2 || TYPE_REF_P (param))
+                {
+                  tree input = strip (arg (x, last));
+                  tree type = value_type (input);
+                  if (input && TREE_CODE (input) == TARGET_EXPR && type
+                      && !TYPE_PTR_P (type) && !callable_view (type))
+                    temporary = true;
+                  if (storage (input) && !TYPE_REF_P (TREE_TYPE (input))
+                      && !TYPE_PTR_P (type) && !callable_view (type)
+                      && (local_storage (input) || TREE_CODE (input) == PARM_DECL))
+                    targets.push_back (input);
+                  collect (arg (x, last), depth + 1);
+                }
+              break;
+            }
           auto indexes = call_sources (f);
           tree product = f && DECL_CONSTRUCTOR_P (f) ? DECL_CONTEXT (f) :
                          f ? non_reference (TREE_TYPE (TREE_TYPE (f))) : NULL_TREE;
@@ -535,36 +574,136 @@ struct callback {
   int level = 0;
 };
 
-static callback
-callback_input (tree x, int level)
+// A lambda can copy an erased callback or another closure carrying it.
+// Only by-value fields need this extra state. Reference fields are already
+// subject to the direct capture rule.
+static bool
+callback_carrier (tree type)
 {
-  for (unsigned depth = 0; x && depth < 48; ++depth)
+  if (erased_callable (type))
+    return true;
+  if (!type || !CLASS_TYPE_P (type) || !LAMBDA_TYPE_P (type))
+    return false;
+  for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
+    if (TREE_CODE (f) == FIELD_DECL)
+      {
+        tree part = TREE_TYPE (f);
+        if (erased_callable (part) || (CLASS_TYPE_P (part) && LAMBDA_TYPE_P (part)))
+          return true;
+      }
+  return false;
+}
+
+// Creating a closure in a nested branch does not shorten the life of
+// an enclosing variable. For plain reference captures, use the actual
+// declarations. Keep the lexical fallback for computed or mixed captures.
+static bool
+reference_captures (tree type, int level, vector<callback> &out, unsigned &budget)
+{
+  if (!LAMBDA_TYPE_P (type))
+    return false;
+  tree closure = CLASSTYPE_LAMBDA_EXPR (type);
+  if (!closure || TREE_CODE (closure) != LAMBDA_EXPR)
+    return false;
+  tree first = LAMBDA_EXPR_CAPTURE_LIST (closure);
+  for (tree c = first; c; c = TREE_CHAIN (c))
     {
+      if (!budget)
+        return false;
+      --budget;
+      tree field = TREE_PURPOSE (c);
+      tree v = strip (TREE_VALUE (c));
+      if (!field || TREE_CODE (field) != FIELD_DECL || !TYPE_REF_P (TREE_TYPE (field))
+          || !storage (v) || TYPE_REF_P (TREE_TYPE (v))
+          || (!local_storage (v) && TREE_CODE (v) != PARM_DECL)
+          || !same_type_ignoring_top_level_qualifiers_p (value_type (v),
+                                                         TREE_TYPE (TREE_TYPE (field))))
+        return false;
+    }
+  for (tree c = first; c; c = TREE_CHAIN (c))
+    {
+      tree v = strip (TREE_VALUE (c));
+      out.push_back ({v, true, TREE_CODE (v) == PARM_DECL ? 1 : level});
+    }
+  return first != NULL_TREE;
+}
+
+static void
+callback_sources (tree x, int level, vector<callback> &out, unsigned &budget)
+{
+  while (x)
+    {
+      if (!budget)
+        {
+          out.push_back ({NULL_TREE, true, level});
+          return;
+        }
+      --budget;
       x = strip (x);
       if (!x)
         break;
       tree type = value_type (x);
-      if (captures_loan (type) || borrowed_object (type))
-        return {subject (x), true, level};
+      if (type && CLASS_TYPE_P (type) && payload_borrows (type))
+        {
+          if (!reference_captures (type, level, out, budget))
+            out.push_back ({subject (x), true, level});
+          return;
+        }
       if (TREE_CODE (x) == TARGET_EXPR)
         x = TARGET_EXPR_INITIAL (x);
       else if (TREE_CODE (x) == COMPOUND_EXPR)
         x = result_expression (x);
+      else if (TREE_CODE (x) == COND_EXPR)
+        {
+          callback_sources (TREE_OPERAND (x, 1), level, out, budget);
+          x = TREE_OPERAND (x, 2);
+        }
+      else if (TREE_CODE (x) == CONSTRUCTOR && callback_carrier (type))
+        {
+          unsigned HOST_WIDE_INT index;
+          tree field, value;
+          FOR_EACH_CONSTRUCTOR_ELT (CONSTRUCTOR_ELTS (x), index, field, value)
+            if (field && TREE_CODE (field) == FIELD_DECL && callback_carrier (TREE_TYPE (field)))
+              {
+                callback_sources (value, level, out, budget);
+                if (!budget)
+                  {
+                    out.push_back ({NULL_TREE, true, level});
+                    break;
+                  }
+              }
+          return;
+        }
       else if (call_p (x) && callee (x) && DECL_CONSTRUCTOR_P (callee (x))
-               && erased_callable (DECL_CONTEXT (callee (x))))
+               && callback_carrier (DECL_CONTEXT (callee (x))))
         x = arg (x, 1);
+      else if (call_p (x) && callee (x) && decl_in_std_namespace_p (callee (x))
+               && one_of (name_of (callee (x)), {"move", "forward", "as_const"}))
+        x = arg (x, 0);
       else
-        return {subject (x), false, level};
+        {
+          if (tree source = subject (x))
+            out.push_back ({source, false, level});
+          return;
+        }
     }
-  return {NULL_TREE, !!x, level};
+}
+
+static vector<callback>
+callback_inputs (tree x, int level)
+{
+  vector<callback> inputs;
+  unsigned budget = 128;
+  callback_sources (x, level, inputs, budget);
+  return inputs;
 }
 
 struct graph {
   tree fn;
   vector<step> code;
-  vector<loan> bindings;
+  vector<loan_input> bindings;
   vector<vector<call_loan> > call_arguments;
-  vector<callback> erased;
+  vector<vector<callback> > erased;
   vector<unsigned> tail;
   vector<unsigned> cleanup_returns;
   map<tree, map<unsigned, live_set> > held_fields;
@@ -728,11 +867,11 @@ struct graph {
     if (!storage (v) || !x)
       return;
     tree type = TREE_TYPE (v);
-    if (erased_callable (value_type (v)))
+    if (callback_carrier (value_type (v)))
       {
-        unsigned site = push (action::callback_save, v, loc);
+        unsigned site = push (attach ? action::callback_attach : action::callback_save, v, loc);
         code[site].operation.part = erased.size ();
-        erased.push_back (callback_input (x, scope));
+        erased.push_back (callback_inputs (x, scope));
       }
     if (source_alias (v))
       {
@@ -753,7 +892,7 @@ struct graph {
         bool write = writable_loan (type);
         unsigned site = push (attach ? action::attach : action::lend, v, loc);
         code[site].operation.part = bindings.size ();
-        bindings.push_back ({std::move (info.values), loc, write});
+        bindings.push_back ({std::move (info.values), std::move (info.targets), write});
       }
     if (LAMBDA_TYPE_P (value_type (v)) && captures_reference (value_type (v)))
       captured.insert (v);

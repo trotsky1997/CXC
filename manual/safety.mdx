@@ -35,7 +35,7 @@ The parser tracks explicit grants. The type checker validates built-in operation
 | Returning a borrow of a local object | Reject known escapes and check declared return origins. |
 | Optional access | Require a recognized nonempty guard or a checked access. |
 | Arithmetic and bounds | Diagnose invalid constants. In native mode use trap checks on supported dynamic operations, including optimized builds. |
-| Reference captures across threads | Reject recognized borrowed transfers into asynchronous work. |
+| Borrowed task arguments and captures | Reject recognized borrowed transfers into asynchronous work. |
 
 Native instrumentation covers signed overflow, division, shift counts, certain array indices, floating conversion, null, alignment and selected invalid value representations. `--portable` adds static restrictions when an operation would depend on native instrumentation. Code may need explicit checked arithmetic. A successful portable check still depends on equivalent source, preprocessing and dependency behavior.
 
@@ -101,6 +101,44 @@ auto selected(std::vector<int>& v) {
 The caller can keep `v` alive and still receive a dangling iterator. Incrementing the iterator may invoke its predicate through the destroyed `positives` object. CXC reports `CX2004` on the return. Return the view by value and keep both the view and `v` alive while iterating. `views::all(v)` borrows an existing vector, while a view created with `views::all` from a temporary vector can own it.
 
 The analysis follows loans through selected view adaptors, tuples, aggregates and closures. Storing a reference-capturing closure in `std::function` retains the obligation. If any reachable branch can leave that borrow in the callback, returning it triggers `CX2006`. Passing it to a thread also requires review. For an uninitialized `std::array` of scalars, writing one element establishes initialization only for that slot.
+
+In C++26, `std::function_ref` borrows its callable object. A local closure dies when its scope ends, even if it captured all data by value. For example, returning a `std::function_ref<int()>` bound to a local `[n] { return n; }` closure triggers `CX2004`. Return the closure by value when the caller needs to own it. A view of an ordinary function or a caller-owned callable can retain a valid target.
+
+## Pass values to a task
+
+A thread can copy a callback that still borrows a local variable. Replacing the original callback leaves the earlier copy unchanged.
+
+```cpp
+#include <functional>
+#include <thread>
+
+void run_task() {
+    int n = 0;
+    std::function<void()> next = [&] { ++n; };
+    auto copy = [next] { next(); };
+    next = [] {};
+    std::thread worker(copy);
+    worker.join();
+}
+```
+
+CXC reports `CX1015` at the transfer to `worker`. Returning `copy` would trigger `CX2006`. Give the task its own value when possible. A thread can copy an integer argument through a reference, while passing `&n` or `std::ref(n)` still shares the original storage. Copying a vector of string views preserves the obligation to keep the underlying strings alive.
+
+When the task must update the original value, review the lifetime and synchronization together. In this example the worker is the only thread accessing `n` during the task. The `std::jthread` destructor joins it before the caller reads `n`.
+
+```cpp
+#include <thread>
+
+int run_joined() {
+    int n = 0;
+    [[cx::unsafe("concurrency")]] {
+        std::jthread worker([&] { ++n; });
+    }
+    return n;
+}
+```
+
+The grant authorizes the transfer at that site. It leaves pointer, move and lifetime checks active. Strict treats selected `std::thread`, `std::jthread` and `std::async` calls conservatively, even when code later joins the worker. The current analysis cannot establish race freedom for arbitrary shared objects, custom schedulers or opaque callbacks.
 
 ## Prove bounds in portable mode
 

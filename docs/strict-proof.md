@@ -366,6 +366,77 @@ python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 23 \
     --filter 'rebinding ' --json /tmp/rebinding-tests.json
 ```
 
+## Task arguments and erased callbacks
+
+The C++ rules for [thread construction](https://eel.is/c++draft/thread.thread.constr),
+[joining threads](https://eel.is/c++draft/thread.jthread.cons) and
+[async](https://eel.is/c++draft/futures.async) use decayed argument types.
+The checker examines the resolved task arguments. A scalar reference
+copied into a task contributes no loan. An address expression can transfer
+a data pointer directly, and a local array can decay to a pointer.
+Function pointers, literal strings and recognized null arguments have
+no such storage obligation. The transfer check includes reference wrappers,
+view elements, visible fields, captured closures and the template arguments
+of selected standard containers and smart pointers. A comparator or
+deleter can itself borrow. A visited-type set handles recursive element
+types and exhausted traversal budgets cause conservative rejection.
+
+A [C++26 function reference](https://eel.is/c++draft/func.wrap.ref.ctor)
+can store a function pointer or bind an object. In the latter case the
+object's own lifetime remains relevant even when every field borrows
+longer-lived storage. A two-argument constant-wrapper constructor binds
+its second argument. A free function pointer or a constant wrapper alone
+adds no object loan. `Storage.binding_lifetime` proves that both the
+target storage and its projected fields must qualify for return.
+`Storage.local_target` witnesses an expired target with a caller-owned
+field. Transfers of these non-owning wrappers remain conservative.
+
+A [copied function wrapper](https://eel.is/c++draft/func.wrap.func.con)
+can still refer to the original captured object. CXC tracks the deepest
+possible borrowed scope through local erased callbacks and by-value
+closure fields. It resolves a copy at its initialization point. A separate
+field initialization augments the same closure. At a branch, either source
+can reach the continuation. Resetting a source after making a copy cannot
+discharge the copy's obligation. For a plain list of local reference
+captures, the checker uses the depths of the declarations, so a closure
+created in a branch can be stored alongside its captured variables.
+Mixed or computed captures can require a conservative lexical bound.
+
+[Transport.lean](../formal/Strict/Transport.lean) models a concrete list
+of borrowed scope depths per slot and an independent upper bound with zero
+reserved for an empty list. `captures` relates concrete payloads to their
+summaries. `sound` propagates that relation across assignment, attachment,
+branching and sequencing. `authorized` proves that each checked destination
+meets its lifetime rule. An ungranted task transfer or a return requires an
+empty captured list. A concurrency grant applies only to the task destination.
+`cleared_source` shows the original can be empty while its copy keeps a loan.
+Enumerating 128 combinations of two input depths, replacement and update
+kind finds 27 false approvals and 15 false rejections under late source lookup.
+
+The theorem assumes correctly classified payloads, complete copies,
+canonical slots, a nested lexical scope stack and valid input loans.
+Its result concerns storage obligations. It does not establish complete
+Send or Sync traits, synchronization of a mutable shared pointee, effects
+of arbitrary library code, indirect aliases, cross-function callback
+summaries or data-race freedom. The compiler conservatively checks
+`std::async` even if execution could be deferred. The separate
+[parallel model](../formal/Strict/Parallel.lean) requires explicit access
+summaries to show the absence of overlapping writes.
+
+[TransportCases.lean](../formal/TransportCases.lean) generates 24 typed
+C++23 cases from the original callback, its replacement and the destination.
+Run the following commands to compare Lean, an ISO compiler and CXC, then
+exercise the larger SDK suite including C++26 function wrappers.
+
+```sh
+python3 sdk/tests/proof/run.py --cxc "$CXC_HOME/bin/cxc" --iso-cxx g++ \
+    --storage --transport --json /tmp/strict-transfers.json
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 29 \
+    --filter 'thread payload ' --json /tmp/task-payloads.json
+python3 sdk/tests/safety.py --cxc "$CXC_HOME/bin/cxc" --cpp 26 \
+    --filter 'callable view ' --json /tmp/callable-views.json
+```
+
 ## Keep the diagnostic categories distinct
 
 * **Undefined when evaluated** includes a read through a built-in subscript

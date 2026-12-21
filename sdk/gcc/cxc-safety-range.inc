@@ -107,6 +107,12 @@ range_instance (tree type)
 }
 
 static bool
+callable_view (tree type)
+{
+  return class_in_std (type) && !strcmp (type_name (type), "function_ref");
+}
+
+static bool
 erased_callable (tree type)
 {
   return type && class_in_std (type)
@@ -128,6 +134,9 @@ tuple_like_wrapper (tree type)
 struct borrow_query {
   bool captures_only;
   unsigned budget = 2048;
+  // An asynchronous transfer also inspects the payloads of selected
+  // owning SDK containers. Preserve ordinary borrow queries elsewhere.
+  set<tree> *transferred = nullptr;
   bool inspect (tree type, unsigned depth, bool inside = false)
   {
     if (!type || type == error_mark_node)
@@ -156,14 +165,22 @@ struct borrow_query {
     if (!CLASS_TYPE_P (type))
       return false;
     const char *name = type_name (type);
+    if (transferred && !transferred->insert (type).second)
+      return false;
     if (LAMBDA_TYPE_P (type))
       {
-        if (!captures_only)
+        if (!captures_only && !transferred)
           return false;
         for (tree field = TYPE_FIELDS (type); field; field = DECL_CHAIN (field))
           if (TREE_CODE (field) == FIELD_DECL)
             {
               tree field_type = TREE_TYPE (field);
+              if (transferred)
+                {
+                  if (inspect (field_type, depth + 1, true))
+                    return true;
+                  continue;
+                }
               bool save = captures_only;
               captures_only = false;
               bool borrowed = inspect (field_type, depth + 1, true);
@@ -177,9 +194,24 @@ struct borrow_query {
       return inspect (specialization_args (type), depth + 1);
     if (!strcmp (name, "__normal_iterator"))
       return !captures_only;
+    if (transferred && class_in_std (type))
+      {
+        if (!strcmp (name, "initializer_list"))
+          return true;
+        // Owning a container does not extend the lifetime of storage
+        // borrowed by an element, comparator or custom deleter.
+        if (one_of (name, {"vector", "deque", "list", "forward_list", "set", "multiset",
+                           "map", "multimap", "unordered_set", "unordered_multiset",
+                           "unordered_map", "unordered_multimap", "queue", "priority_queue",
+                           "stack", "unique_ptr", "shared_ptr", "weak_ptr"}))
+          {
+            tree args = specialization_args (type);
+            return !args || inspect (args, depth + 1);
+          }
+      }
     if (class_in_std (type))
       return !captures_only
-             && one_of (name, {"basic_string_view", "span", "reference_wrapper",
+             && one_of (name, {"basic_string_view", "span", "reference_wrapper", "function_ref",
                                "reverse_iterator", "move_iterator", "counted_iterator",
                                "common_iterator", "move_sentinel", "_List_iterator",
                                "_List_const_iterator", "_Deque_iterator",
@@ -189,9 +221,10 @@ struct borrow_query {
       {
         if (one_of (name, {"ref_view", "subrange", "basic_istream_view"}))
           return !captures_only;
-        if (one_of (name, {"owning_view", "iota_view", "single_view", "empty_view",
-                           "repeat_view"}))
+        if (!strcmp (name, "empty_view"))
           return false;
+        if (one_of (name, {"owning_view", "iota_view", "single_view", "repeat_view"}))
+          return transferred && inspect (specialization_args (type), depth + 1);
         if (one_of (name, {"_Iterator", "_Sentinel", "iterator", "sentinel"}))
           return !captures_only && !iota_iterator (type);
         // zip_view and cartesian_product_view store their bases in a pack.
@@ -209,6 +242,15 @@ struct borrow_query {
     return false;
   }
 };
+
+static bool
+payload_borrows (tree type)
+{
+  set<tree> seen;
+  borrow_query payload{false};
+  payload.transferred = &seen;
+  return payload.inspect (type, 0, true);
+}
 
 static bool
 borrowed_object (tree type)

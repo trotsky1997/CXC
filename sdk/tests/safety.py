@@ -862,6 +862,215 @@ example("parents escape outer", "CX2006", "#include <functional>\n"
 example("parents safe local lambda", "", "#include <functional>\n"
         "int f(){int n=1;std::function<int()> a=[&]{return n;};return a();}")
 
+# A function_ref stores a reference to its callable object. Copying
+# the captures into a local closure does not extend the closure's life.
+fn_view = "#include <functional>\n#include <utility>\nusing F=std::function_ref<int()>;"
+def callable_test(name, code, source):
+    example("callable view "+name, code, fn_view+source)
+
+callable_test("function","","int work(){return 4;}F f(){return work;}")
+callable_test("named function pointer","","int work(){return 4;}F f(){auto p=&work;return p;}")
+callable_test("reference input","","F f(F input){return input;}")
+callable_test("copied input","","F f(F input){F next=input;return next;}")
+callable_test("local invocation","",
+              "int f(){int n=2;auto task=[n]{return n;};F next=task;return next();}")
+callable_test("local closure","CX2004","F f(int n){auto task=[n]{return n;};return task;}")
+callable_test("saved closure","CX2004","F f(int n){auto task=[n]{return n;};F next=task;return next;}")
+callable_test("temporary closure","CX2004","F f(int n){return [n]{return n;};}")
+callable_test("saved temporary closure","CX2004","int f(int n){F task=[n]{return n;};return task();}")
+fn_object = "struct Task{int n;int operator()()const{return n;}int get()const{return n;}};"
+callable_test("caller object","",fn_object+"F f(Task& input){return input;}")
+callable_test("local object","CX2004",fn_object+"F f(int n){Task t{n};return t;}")
+callable_test("object parameter","CX2004",fn_object+"F f(Task t){return t;}")
+fn_constant = fn_object+"struct Read{int operator()(const Task& t)const{return t.n;}" \
+              "int operator()(Task*)const{return 2;}};"
+callable_test("constant function","","struct Fixed{int operator()()const{return 3;}};"
+              "F f(){return F(std::cw<Fixed{}>);}")
+callable_test("constant caller object","",fn_constant+"F f(Task& t){return F(std::cw<Read{}>,t);}")
+callable_test("constant local object","CX2004",fn_constant+"F f(){Task t{4};return F(std::cw<Read{}>,t);}")
+callable_test("constant local pointer","CX2004",fn_constant+"F f(){Task t{4};return F(std::cw<Read{}>,&t);}")
+callable_test("constant saved object","CX2004",fn_constant+"F f(){Task t{4};F r(std::cw<Read{}>,t);return r;}")
+fn_borrowed = "struct Task{int& n;int operator()()const{return n;}};"
+callable_test("borrowed local","CX2004",fn_borrowed+"F f(int& n){Task t{n};return t;}")
+callable_test("borrowed saved","CX2004",fn_borrowed+"F f(int& n){Task t{n};F next=t;return next;}")
+callable_test("borrowed object parameter","CX2004",fn_borrowed+"F f(Task t){F next=t;return next;}")
+callable_test("borrowed caller","",fn_borrowed+"F f(Task& t){return t;}")
+callable_test("borrowed temporary","CX2004",fn_borrowed+"F f(int& n){return Task{n};}")
+
+callable_test("borrowed replacement","",fn_borrowed+"F f(Task t,F source){F next=t;next=source;return next;}")
+callable_test("borrowed branch","CX2004",fn_borrowed+
+              "F f(Task t,F source,bool b){F next=source;if(b)next=F(t);return next;}")
+callable_test("borrowed copied","CX2004",fn_borrowed+"F f(Task t){F first=t;F second=first;return second;}")
+callable_test("borrowed exception","CX2004",fn_borrowed+"void f(Task t){F next=t;throw next;}")
+
+# Cross-thread borrows are classified on the decayed task payload. A
+# lexical concurrency grant cannot also authorize a pointer dereference.
+thread_header = "#include <thread>\n#include <functional>\n"
+def thread_example(name, code, source, extra="", *flags):
+    example("thread payload "+name, code, thread_header+extra+source, *flags)
+
+thread_example("temporary address","CX1015",
+               "void work(int*){} void f(){int x=2;std::thread t(work,&x);t.join();}")
+thread_example("addressof","CX1015",
+               "void f(){int x=2;std::jthread t([](int*){},std::addressof(x));}","#include <memory>\n")
+thread_example("local array","CX1015","void f(){int a[2]{};std::thread t([](int*){},a);t.join();}")
+thread_example("array reference","CX1015",
+               "void f(int (&a)[2]){std::thread t([](int*){},a);t.join();}")
+thread_example("pointer result","CX1015",
+               "int* address(int&);void f(){int n=0;std::thread t([](int*){},address(n));t.join();}")
+thread_example("null literal","","void f(){std::thread t([](int*){},nullptr);t.join();}")
+thread_example("typed null","","void f(){std::thread t([](int*){},static_cast<int*>(nullptr));t.join();}")
+thread_example("string literal","","void f(){std::thread t([](const char*){},\"abc\");t.join();}")
+thread_example("function pointer","","void work(){} void f(){auto cb=&work;std::thread t(cb);t.join();}")
+thread_example("scalar reference copy","",
+               "void f(){int x=2;int& a=x;std::thread t([](int){},a);t.join();}")
+thread_example("container reference copy","",
+               "void f(const std::vector<int>& v){std::thread t([](std::vector<int>){},v);t.join();}",
+               "#include <vector>\n")
+thread_example("borrow carried by reference","CX1015",
+               "void f(std::string_view& v){std::thread t([](std::string_view){},v);t.join();}",
+               "#include <string_view>\n")
+thread_example("init list","CX1015",
+               "void f(){auto a={1,2};std::thread t([a]{(void)a;});t.join();}")
+thread_example("recursive owner","","struct N{std::vector<N> a;};"
+               "void f(){N n;std::thread t([n]{(void)n;});t.join();}","#include <vector>\n")
+thread_example("recursive borrowed","CX1015",
+               "struct N{std::vector<N> a;std::string_view b;};"
+               "void f(N n){std::thread t([n]{(void)n;});t.join();}","#include <vector>\n#include <string_view>\n")
+thread_example("async pointer","CX1015",
+               "void f(){int n=0;auto t=std::async(std::launch::async,[](int*){},&n);t.get();}",
+               "#include <future>\n")
+thread_example("thread move","","void f(){std::thread t([]{});std::thread u(std::move(t));u.join();}")
+thread_example("address grant","","void f(){int n=0;"
+               '[[cx::unsafe("concurrency")]]{std::thread t([](int*){},&n);t.join();}}',"",
+               "-fcx-unsafe-categories")
+thread_example("different grant","CX1015","void f(){int n=0;"
+               '[[cx::unsafe("pointer_deref")]]{std::thread t([](int*){},&n);t.join();}}')
+thread_example("grant still checks dereference","CX1003",
+               'int f(int* p){[[cx::unsafe("concurrency")]]{return *p;}}')
+
+# Container arguments can carry loans through their elements and policy objects.
+for name, header, kind, borrowed in [
+        ("view elements","vector","std::vector<View>",True),
+        ("owned elements","vector","std::vector<std::string>",False),
+        ("pointers","vector","std::vector<int*>",True),
+        ("owned records","vector","std::vector<Owner>",False),
+        ("borrowed records","vector","std::vector<Item>",True),
+        ("reference wrappers","list","std::list<std::reference_wrapper<int>>",True),
+        ("nested views","deque","std::deque<std::pair<int, View>>",True),
+        ("mapped view","map","std::map<int,View>",True),
+        ("view keys","unordered_map","std::unordered_map<View,int>",True),
+        ("owned map","map","std::map<int,std::string>",False),
+        ("pointer set","set","std::set<const int*>",True),
+        ("owned pointer","memory","std::unique_ptr<int>",False),
+        ("borrowed pointee","memory","std::unique_ptr<View>",True),
+        ("shared view","memory","std::shared_ptr<View>",True),
+        ("shared const","memory","std::shared_ptr<const int>",False),
+        ("expected view","expected","std::expected<int,View>",True),
+        ("expected owner","expected","std::expected<int,std::string>",False)]:
+    thread_example(name,"CX1015" if borrowed else "",
+                   "using View=std::string_view;struct Item{View data;};struct Owner{int data;};"
+                   "void f("+kind+" item){std::thread t([item=std::move(item)]{(void)item;});t.join();}",
+                   "#include <"+header+">\n#include <string>\n#include <string_view>\n")
+thread_example("borrowed element value","CX1015",
+               'void f(){std::string s="abc";std::vector<std::string_view> v{s};'
+               'std::thread t([](auto){},std::move(v));t.join();}',"#include <vector>\n#include <string>\n")
+thread_example("erased view element","CX1015",
+               'void f(){std::string s="a";std::vector<std::string_view> v{s};'
+               'std::function<void()> a=[v]{(void)v;};std::thread t(a);t.join();}',
+               "#include <vector>\n#include <string>\n")
+
+thread_example("extra deleter reference","CX1015",
+               "struct Del{void operator()(int*)const{}};void f(std::unique_ptr<int,Del&> p){"
+               "std::thread t([p=std::move(p)]{(void)p;});t.join();}","#include <memory>\n")
+thread_example("extra deleter owned","",
+               "struct Del{void operator()(int*)const{}};void f(std::unique_ptr<int,Del> p){"
+               "std::thread t([p=std::move(p)]{(void)p;});t.join();}","#include <memory>\n")
+thread_example("extra comparator","CX1015",
+               "struct By{bool& rev;bool operator()(int x,int y)const{return rev?x>y:x<y;}};"
+               "void f(std::map<int,int,By> m){std::thread t([m]{(void)m;});t.join();}","#include <map>\n")
+thread_example("extra view owner","CX1015",
+               "void f(std::vector<std::string_view> v){auto a=std::views::all(std::move(v));"
+               "std::thread t([a=std::move(a)]{(void)a;});t.join();}",
+               "#include <ranges>\n#include <vector>\n#include <string_view>\n")
+thread_example("extra owner of values","",
+               "void f(std::vector<int> v){auto a=std::views::all(std::move(v));"
+               "std::thread t([a=std::move(a)]{(void)a;});t.join();}",
+               "#include <ranges>\n#include <vector>\n")
+thread_example("extra single view","CX1015",
+               "void f(std::string_view v){auto a=std::views::single(v);"
+               "std::thread t([a]{(void)a;});t.join();}","#include <ranges>\n#include <string_view>\n")
+thread_example("extra erased functor","CX1015",
+               "struct Task{std::vector<std::string_view> values;void operator()()const{}};"
+               "void f(Task task){std::function<void()> a=task;std::thread t(a);t.join();}",
+               "#include <vector>\n#include <string_view>\n")
+thread_example("extra owned functor","",
+               "struct Task{std::vector<int> values;void operator()()const{}};"
+               "void f(Task task){std::function<void()> a=task;std::thread t(a);t.join();}",
+               "#include <vector>\n")
+thread_example("extra C++26 function reference","CX1015",
+               "void f(){int n=0;auto cb=[&]{++n;};std::function_ref<void()> a=cb;"
+               "std::thread t(a);t.join();}")
+thread_example("extra C++26 copyable function","CX1015",
+               "void f(){int n=0;std::copyable_function<void()> a=[&]{++n;};"
+               "std::thread t([a]()mutable{a();});t.join();}")
+
+# A captured std::function may itself contain a borrowed closure.
+erased_task = "using F=std::function<void()>;void f(bool pick){int n=1;F a=[&]{++n;};"
+for name, body, borrowed in [
+        ("temporary","std::thread t([a]{a();});",True),
+        ("saved","auto c=[a]{a();};std::thread t(c);",True),
+        ("saved cleared","auto c=[a]{a();};a=[]{};std::thread t(c);",True),
+        ("saved late borrow","a=[]{};auto c=[a]{a();};a=[&]{++n;};std::thread t(c);",False),
+        ("copied","auto c=[a]{a();};auto d=c;a=[]{};std::thread t(d);",True),
+        ("nested","auto c=[a]{a();};std::thread t([c]{c();});",True),
+        ("moved","auto c=[b=std::move(a)]{b();};std::thread t(std::move(c));",True),
+        ("multi","F b=[]{};std::thread t([b,a]{b();a();});",True),
+        ("multi saved","F b=[]{};auto c=[a,b]{a();b();};std::thread t(c);",True),
+        ("branch","if(pick)a=[]{};std::thread t([a]{a();});",True),
+        ("overwritten","a=[]{};std::thread t([a]{a();});",False),
+        ("owned","F b=[n]{(void)n;};auto c=[b]{b();};std::thread t(c);",False),
+        ("owned nested","a=[]{};auto c=[a]{a();};std::thread t([c]{c();});",False),
+        ("owned overwritten","if(pick)a=[]{};else a=[n]{(void)n;};std::thread t([a]{a();});",False)]:
+    thread_example("erased "+name,"CX1015" if borrowed else "",erased_task+body+"t.join();}")
+thread_example("erased async","CX1015",erased_task+"auto t=std::async([a]{a();});t.get();}",
+               "#include <future>\n")
+thread_example("erased grant","",erased_task+
+               'auto c=[a]{a();};[[cx::unsafe("concurrency")]]{std::thread t(c);t.join();}}',"",
+               "-fcx-unsafe-categories")
+thread_example("erased callable jthread","CX1015",erased_task+"std::jthread t([a]{a();});}")
+thread_example("erased move only","CX1015",
+               "void f(){int n=0;std::move_only_function<void()> a=[&]{++n;};"
+               "std::thread t([b=std::move(a)]()mutable{b();});t.join();}")
+
+for name, body, borrowed in [
+        ("inline","return [a]{a();};",True),
+        ("saved","auto c=[a]{a();};return c;",True),
+        ("reassigned","auto c=[a]{a();};a=[]{};return c;",True),
+        ("reboxed","F c=[a]{a();};return c;",True),
+        ("reset","a=[]{};return [a]{a();};",False),
+        ("owned","F b=[n]{(void)n;};return [b]{b();};",False),
+        ("local use","auto c=[a]{a();};c();return n;",False)]:
+    thread_example("escape "+name,"CX2006" if borrowed else "",
+                   "using F=std::function<void()>;auto f(){int n=0;F a=[&]{++n;};"+body+"}")
+thread_example("escape outer","CX2006","using F=std::function<void()>;"
+               "void f(){F b;{int n=0;F a=[&]{++n;};b=[a]{a();};}b();}")
+
+# A branch creating a closure can be shorter than the declarations it captures.
+callback_entry = "using F=std::function<void()>;void f(bool pick,int n){F a=[]{};"
+thread_example("scope local","",callback_entry+
+               "int x=0;if(pick)a=[&]{++x;};a();}")
+thread_example("scope parameter","",callback_entry+
+               "if(pick)a=[&]{++n;};a();}")
+thread_example("scope both outer","",callback_entry+
+               "int x=0;if(pick)a=[&]{++x;++n;};a();}")
+thread_example("scope one inner","CX2006",callback_entry+
+               "if(pick){int x=0;a=[&]{++n;++x;};}a();}")
+thread_example("scope branch send","CX1015",callback_entry+
+               "if(pick)a=[&]{++n;};std::thread t([a]{a();});t.join();}")
+thread_example("scope reset and send","",callback_entry+
+               "if(pick)a=[&]{++n;};a=[]{};std::thread t([a]{a();});t.join();}")
+
 # Portable mode cannot rely on traps inserted by the hosted engine.
 # Static facts must dominate the operation on every reachable path.
 def bounded(name, code, body):
@@ -1028,6 +1237,12 @@ def evaluate(i,case,opt,tmp):
         ok=bool(status and "incompatible safety override" in error)
     if name=="multiple UB diagnostics":
         ok=ok and {"CX3001","CX3004"}<=codes
+    if name.startswith("thread payload "):
+        categories=[e.get("category") for e in events if e.get("kind")=="block"]
+        grants={"address grant":"concurrency","erased grant":"concurrency",
+                "different grant":"pointer_deref","grant still checks dereference":"concurrency"}
+        grant=grants.get(name[len("thread payload "):])
+        ok=ok and categories==([grant] if grant else []) and codes==({expect} if expect else set())
     if name.startswith("range cursor "):
         # A diagnostic on the hidden cursor must never satisfy a negative
         # test for a handwritten operation in the same macro expansion.
@@ -1076,7 +1291,8 @@ def main():
         ctypes.windll.kernel32.SetErrorMode(3)
     selected=[(i,c) for i,c in enumerate(cases) if opt.filter in c[0]
               and (opt.cpp == 29 or c[0] != "generated unreachable")
-              and (opt.cpp >= 26 or not c[0].startswith("static promotion "))]
+              and (opt.cpp >= 26 or not c[0].startswith(
+                  ("static promotion ", "thread payload extra C++26 ", "callable view ")))]
     if not selected or opt.jobs<1: parser.error("empty test selection")
     opt.json.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=opt.json.parent,prefix="CX safety ") as td:

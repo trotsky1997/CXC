@@ -95,13 +95,13 @@ graph::returning (tree x, location_t loc)
   if (captured.count (owner) || captures_reference (value_type (x))
       || captures_reference (returned_type))
     reject (loc, 2006, "returning a lambda with borrowed captures");
-  if (erased_callable (returned_type))
-    {
-      callback cb = callback_input (x, scope);
-      if (cb.borrowed)
-        reject (loc, 2006, "returning a callable with borrowed captures");
-      emit (action::callback_return, cb.source, loc);
-    }
+  if (callback_carrier (returned_type))
+    for (const auto &cb : callback_inputs (x, scope))
+      {
+        if (cb.borrowed)
+          reject (loc, 2006, "returning a callable with borrowed captures");
+        emit (action::callback_return, cb.source, loc);
+      }
   if (!borrow_result)
     return;
   provenance info;
@@ -112,7 +112,7 @@ graph::returning (tree x, location_t loc)
   if (info.temporary || info.extended)
     reject (loc, 2004, "returning a borrow of a temporary object");
   for (tree v : info.values)
-    emit (action::escape, v, loc);
+    emit (action::escape, v, loc, info.target (v));
 }
 
 // Evaluate escapes only after the control-flow graph has resolved all
@@ -353,6 +353,32 @@ collect_call_loans (vector<call_loan> &loans, tree x, tree fn, int n,
     }
 }
 
+// The SDK stores decayed values. A forwarding reference to a scalar
+// copies the scalar. An array decays to a data pointer, and the address
+// of an object can be passed without first naming a pointer variable.
+static bool
+sends_borrow (tree argument)
+{
+  tree type = value_type (argument);
+  if (!type)
+    return true;
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    {
+      tree base = strip (argument);
+      return !base || TREE_CODE (base) != STRING_CST;
+    }
+  if (TYPE_PTR_P (type))
+    {
+      if (TYPE_PTRFN_P (type))
+        return false;
+      tree value = strip (argument);
+      if (value && TREE_CODE (value) == TARGET_EXPR)
+        value = TARGET_EXPR_INITIAL (value);
+      return !value || !integer_zerop (value);
+    }
+  return payload_borrows (type);
+}
+
 void
 graph::visit_call (tree x, location_t loc)
 {
@@ -435,18 +461,17 @@ graph::visit_call (tree x, location_t loc)
       // payload is not read by the adapter constructor.
       if (ctor && wrapper_kind == wrapper::output && i == 1 && output_address (a))
         continue;
-      if (spawns && (captured.count (src) || captures_reference (value_type (a))
-                     || (src && source_alias (src)) || view_type (value_type (a))))
+      if (spawns && sends_borrow (a))
         require (loc, "concurrency", 1015,
                  "transferring a borrow to an asynchronous task requires unsafe(concurrency)");
-      if (spawns && erased_callable (value_type (a)))
-        {
-          callback cb = callback_input (a, scope);
-          if (cb.borrowed)
-            require (loc, "concurrency", 1015,
-                     "transferring a borrowed callable requires unsafe(concurrency)");
-          emit (action::callback_send, cb.source, loc);
-        }
+      else if (spawns && callback_carrier (value_type (a)))
+        for (const auto &cb : callback_inputs (a, scope))
+          {
+            if (cb.borrowed)
+              require (loc, "concurrency", 1015,
+                       "transferring a borrowed callable requires unsafe(concurrency)");
+            emit (action::callback_send, cb.source, loc);
+          }
       if (releases && !i)
         {
           if (!src && slots.count (strip (a)))
@@ -551,8 +576,9 @@ graph::visit_call (tree x, location_t loc)
           if (!part)
             emit (through_reference ? action::store : action::assign, receiver, loc);
           if (!part && !through_reference && n > 1
-              && (source_alias (receiver) || erased_callable (type)))
-            bind (receiver, ctor && tuple_like_wrapper (type) ? x : arg (x, 1), loc);
+              && (source_alias (receiver) || callback_carrier (type)))
+            bind (receiver, ctor && (tuple_like_wrapper (type) || callable_view (type))
+                            ? x : arg (x, 1), loc);
           if (ctor && n > 2 && carries_mutable_owner (type))
             for (int i = 2; i < n; ++i)
               if (mutable_owner_reference (parameter_type (target, i)))

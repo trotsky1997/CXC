@@ -3,6 +3,7 @@ import Strict.Counterexamples
 import Strict.Range
 import Strict.Effects
 import Strict.Storage
+import Strict.Transport
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -106,7 +107,36 @@ private def storageChecks : IO Unit := do
     throw (IO.userError "incomplete storage coverage")
   IO.println s!"Ignoring a field misses {skippedFields}/16, skipping promotion input misses {skippedChecks}/8"
 
+-- Compare a snapshot with the incorrect rule that consults its source
+-- at send time. Include both separate capture fields and replacement.
+private def transferChecks : IO Unit := do
+  let mut attempts := 0
+  let mut badApprovals := 0
+  let mut unnecessary := 0
+  for old in List.range 4 do
+    for captured in List.range 4 do
+      for replacement in List.range 4 do
+        for attach in [false, true] do
+          attempts := attempts + 1
+          let initial : Transport.Bounds := fun i => if i == 0 then captured else old
+          let next := if replacement == 0 then Transport.Payload.owned else .loan (replacement - 1)
+          let p := Transport.Program.seq (.save 1 attach (.copy 0)) (.save 0 false next)
+          let b := Transport.analyze p initial
+          let correct := Transport.allow (b 1) (.task false)
+          let weak := Transport.allow (b 0) (.task false)
+          let expected := if attach then max old captured else captured
+          unless b 1 == expected && b 0 == replacement &&
+              correct == (expected == 0) && Transport.allow (b 1) (.task true) &&
+              Transport.allow (b 1) .caller == correct do
+            throw (IO.userError "incorrect callback snapshot")
+          if weak && !correct then badApprovals := badApprovals + 1
+          if correct && !weak then unnecessary := unnecessary + 1
+  unless attempts == 128 && badApprovals == 27 && unnecessary == 15 do
+    throw (IO.userError "incomplete callback coverage")
+  IO.println s!"Late source lookup makes {badApprovals} unsafe approvals and {unnecessary} false rejections in {attempts} cases"
+
 def main : IO Unit := do
+  transferChecks
   storageChecks
   cleanupChecks
   rangeChecks

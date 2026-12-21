@@ -144,10 +144,26 @@ theorem self_rebind (old : List Origin) :
 theorem replace (old : List Origin) (r : Origin) :
     analyze (.letView (.root r) .current) old = ⟨[r], true⟩ := rfl
 
+/-- A non-owning callable refers to an object as well as any storage
+borrowed by its fields. Either can be the source needed by an invocation. -/
+def boundView (target : Origin) (payload : Expr) : Expr := .fields (.root target) payload
+
+theorem binding_lifetime (target : Origin) (payload : Expr) (old : List Origin) :
+    permit (analyze (boundView target payload) old) =
+      (outlives target && permit (analyze payload old)) := by
+  cases known : (analyze payload old).checked <;> simp [boundView, permit, analyze, union, known]
+
+/-- A safe capture does not extend the lifetime of the closure itself. -/
+theorem local_target :
+    permit (analyze (.root .caller) [.caller]) = true ∧
+    Eval (boundView (.owned 0) (.root .caller)) .caller (.owned 0) [] ∧
+    permit (analyze (boundView (.owned 0) (.root .caller)) [.caller]) = false :=
+  ⟨rfl, .fields .root .root (.inl rfl), rfl⟩
+
 def splitField : Expr := .fields (.root .fixed) (.root (.owned 0))
 
 /-- A candidate that ignores the split field of a folded initializer can
-admit a projection whose storage dies at the return. -/
+allow a projection whose storage dies at the return. -/
 def firstOnly (x : Expr) (old : List Origin) : Summary :=
   match x with
   | .fields first _ => analyze first old

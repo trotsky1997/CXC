@@ -412,7 +412,17 @@ graph::visit (tree t, location_t loc)
             if (info.temporary || info.extended || info.exhausted)
               reject (loc, 2004, "exception would outlive its borrowed storage");
             for (tree source : info.values)
-              emit (action::throw_alias, source, loc);
+              emit (action::throw_alias, source, loc, info.target (source));
+          }
+        if (TREE_CODE (t) == INIT_EXPR && TREE_CODE (lhs) == COMPONENT_REF
+            && callback_carrier (TREE_TYPE (lhs)))
+          {
+            tree carrier = strip (TREE_OPERAND (lhs, 0));
+            if (local_storage (carrier) && callback_carrier (value_type (carrier)))
+              {
+                bind (carrier, rhs, loc, true);
+                return;
+              }
           }
         // GCC can split the initialization of a reference or view field
         // from the constant portion of a project aggregate's CONSTRUCTOR.
@@ -440,7 +450,7 @@ graph::visit (tree t, location_t loc)
             else
               {
                 emit (action::assign, v, loc, rhs);
-                if (source_alias (v) || erased_callable (value_type (v)))
+                if (source_alias (v) || callback_carrier (value_type (v)))
                   bind (v, rhs, loc);
               }
             if (TYPE_PTR_P (TREE_TYPE (v)) && integer_zerop (rhs))

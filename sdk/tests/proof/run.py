@@ -120,6 +120,8 @@ def main():
     mode.add_argument("--model-only", action="store_true", help="skip both C++ frontends")
     parser.add_argument("--storage", action="store_true",
                         help="also compare C++23 view origins and field projections")
+    parser.add_argument("--transport", action="store_true",
+                        help="also compare C++23 callback snapshots and task transfers")
     parser.add_argument("--iso-cxx", default="g++", help="GCC or Clang for ISO syntax checking")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--json", type=Path, help="save decisions, C++ sources and reports")
@@ -127,12 +129,14 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     rows = model()
-    if args.storage:
-        cases = command(["lake", "env", "lean", "--run", "StorageCases.lean"], FORMAL, check=True)
-        storage = [json.loads(line) for line in cases.stdout.splitlines()]
-        if len(storage) != 33 or len({row["name"] for row in storage}) != 33:
-            raise ValueError("incomplete storage test matrix")
-        rows.extend(storage)
+    for option, module, count in [(args.storage, "Storage", 33), (args.transport, "Transport", 24)]:
+        if not option:
+            continue
+        cases = command(["lake", "env", "lean", "--run", module+"Cases.lean"], FORMAL, check=True)
+        extra = [json.loads(line) for line in cases.stdout.splitlines()]
+        if len(extra) != count or len({row["name"] for row in extra}) != count:
+            raise ValueError("incomplete " + module + " test matrix")
+        rows.extend(extra)
     if args.cxc:
         args.iso_cxx = executable(args.iso_cxx)
         with tempfile.TemporaryDirectory(prefix="CXC proofs ") as tmp:

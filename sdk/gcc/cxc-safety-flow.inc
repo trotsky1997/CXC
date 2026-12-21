@@ -35,6 +35,11 @@ merge (state &to, const state &from, bool back_edge)
     {
       auto added = to.loans.insert (p);
       auto &sources = added.first->second.sources;
+      if (p.second.local_target && !added.first->second.local_target)
+        {
+          added.first->second.local_target = true;
+          changed = true;
+        }
       if (added.second)
         {
           changed = true;
@@ -77,7 +82,7 @@ merge (state &to, const state &from, bool back_edge)
   return changed;
 }
 
-static void
+static bool
 add_owners (live_set &owners, const state &s, tree v)
 {
   auto bound = s.loans.find (v);
@@ -85,6 +90,7 @@ add_owners (live_set &owners, const state &s, tree v)
     owners.insert (v);
   else
     owners.insert (bound->second.sources.begin (), bound->second.sources.end ());
+  return bound != s.loans.end () && bound->second.local_target;
 }
 
 static bool
@@ -208,14 +214,19 @@ graph::transfer (event &op, state &s, const live_set &live)
           || what == action::consume || what == action::invalidate)
         s.known.erase (v);
     }
-  if (what == action::callback_save)
+  if (what == action::callback_save || what == action::callback_attach)
     {
-      const auto &input = erased.at (op.part);
-      int level = input.borrowed ? input.level : 0;
-      if (input.source)
+      // Resolve copies here. Replacing the original after closure
+      // creation leaves the copy unchanged. Separate field initializers
+      // can add captures without erasing earlier ones.
+      int level = 0;
+      if (what == action::callback_attach && s.callbacks.count (v))
+        level = s.callbacks.at (v);
+      for (const auto &input : erased.at (op.part))
         {
-          if (input.borrowed && depth_of.count (input.source))
-            level = depth_of.at (input.source);
+          if (input.borrowed)
+            level = MAX (level, depth_of.count (input.source)
+                                ? depth_of.at (input.source) : input.level);
           auto old = s.callbacks.find (input.source);
           if (old != s.callbacks.end ())
             level = MAX (level, old->second);
@@ -248,11 +259,12 @@ graph::transfer (event &op, state &s, const live_set &live)
   if (what == action::lend || what == action::attach)
     {
       const auto &binding = bindings.at (op.part);
-      live_set roots;
+      live_set roots (binding.targets.begin (), binding.targets.end ());
+      bool local_target = !binding.targets.empty ();
       bool keep_parent = retains_parent (TREE_TYPE (v)) || TYPE_REF_P (TREE_TYPE (v));
       for (tree arg : binding.sources)
         {
-          add_owners (roots, s, arg);
+          local_target |= add_owners (roots, s, arg);
           if (keep_parent && range_instance (value_type (arg))
               && !TYPE_REF_P (TREE_TYPE (arg)))
             roots.insert (arg);
@@ -262,15 +274,16 @@ graph::transfer (event &op, state &s, const live_set &live)
             && depth_of[v] < depth_of[source] && local_storage (source))
           reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (source));
       if (what == action::attach && loans.count (v))
-        roots.insert (loans.at (v).sources.begin (), loans.at (v).sources.end ());
-      loans[v] = {std::move (roots), loc, binding.writable};
+        local_target |= add_owners (roots, s, v);
+      loans[v] = {std::move (roots), loc, binding.writable, local_target};
       if (what == action::attach)
         return;
     }
   live_set owners;
+  bool local_target = false;
   if (what == action::escape || what == action::throw_alias
       || what == action::revoke || loans.count (v))
-    add_owners (owners, s, v);
+    local_target = add_owners (owners, s, v);
   else if (!loans.empty () || what == action::release)
     owners.insert (v);
   if (what == action::invalidate || what == action::mutate || what == action::revoke
@@ -316,6 +329,13 @@ graph::transfer (event &op, state &s, const live_set &live)
           if (!whole && !carries_mutable_owner (value_type (a)))
             s.invalid[a] = {2003, loc};
         }
+      return;
+    }
+  if ((what == action::escape || what == action::throw_alias)
+      && (local_target || op.expression == v))
+    {
+      reject (loc, 2004, "a callable view would outlive its target",
+              local_target ? loans.at (v).loc : DECL_SOURCE_LOCATION (v));
       return;
     }
   if (what == action::escape)
