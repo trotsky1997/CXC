@@ -32,7 +32,16 @@ python3 -I sdk/tests/cpp2_forwarding.py --cxc /path/to/private-sdk/bin/cxc --jso
 
 The installed contract is `share/cxc/cpp2.json` (`cxc.cpp2.v1`): language,
 revision, main CXC version, relative executable and include paths, input hashes,
-source-manifest hash and build provenance. The executable is
+source-manifest hash and a canonical source/target recipe with mandatory flags.
+Producer identities, complete effective commands, source/object/product hashes
+are stored in the external `cxc.cpp2.build-receipt.v1` receipt, never in the SDK
+payload. The installer checks the live receipt against the successful CX target
+and real files before sealing. Bootstrap preserves it in each generation proof;
+stage zero keeps it and the observed object in a new directory beside the SDK
+(or writes a new explicit `--json` receipt outside the SDK). This retains both
+producers while allowing complete SDK trees to compare byte for byte.
+
+The executable is
 `libexec/cxc/cppfront` (`cppfront.exe` on Windows); support files are under
 `include/cxc/cpp2`; the license is `share/cxc/licenses/cppfront-LICENSE`.
 `share/cxc/sdk.json` must seal the component manifest and all its files. A
@@ -45,3 +54,20 @@ known single-write summaries and empty generic UFCS lambdas. Runtime-conditional
 writes, captures, effectful closure factories and unresolved receivers stay
 conservative. A deferred void-template summary can still require a narrower
 helper; this change does not claim a complete lifetime proof for all C++.
+
+For a maintainer reproducibility check, retain two genuine successful CX build
+capture records (`command`, `cwd`, `exitCode`, `stdout`, `cxBefore`, `cxAfter`)
+from different frozen CX producers. Use fixed `SOURCE_DATE_EPOCH=1797120000`,
+`TZ=UTC`, `LC_ALL=C`, `LANG=C`, as the official bootstrap does. Then run:
+
+```sh
+python3 -I sdk/tests/cpp2_reproducible.py --build-a a.json --build-b b.json \
+  --prefix /path/to/frozen-sdk --work /path/to/new-work --json comparison.json
+```
+
+The check creates two new SDK snapshots, preserves both complete receipts,
+compares every tree entry without excluded metadata paths, verifies main SDK
+and component bytes, and rejects forged tool/object/product evidence. It also
+checks that the input SDK remains unchanged. Windows reproducible link options
+are supplied by CX's `native.reproducible` handling; the target does not duplicate
+restricted driver flags in its public `link` list.

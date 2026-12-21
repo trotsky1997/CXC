@@ -291,7 +291,7 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
           "GNU entry point missing")
     gnu = [Path(n).name for n in links["cxc"] if Path(n).parent.name == "cxc-bootstrap"]
     check(gnu == [n for n in inputs["link"] if n != "manifest.o"], "GNU input order differs")
-    return report, {"cx": cx_hash, "producer": cc_hash, "backend": cc["engine"],
+    return report, {"command": list(map(str, cmd)), "cx": cx_hash, "producer": cc_hash, "backend": cc["engine"],
                     "frontend": cc["frontendSha256"], "flags": PROFILE,
                     "lockSha256": sha(work / "cx.lock"), "compiled": len(objects), "cached": 0,
                     "objects": sorted(objects, key=lambda obj: obj["name"])}
@@ -344,11 +344,9 @@ def generation(previous, dest, inputs, options, fresh=False):
     frontend = Path(report["outputs"]["cxc-cpp2"])
     check(frontend.is_file() and not frontend.is_symlink()
           and frontend.resolve().is_relative_to(work.resolve()), "Cpp2 product outside workspace")
-    component = CPP2["install"](dest, frontend, TARGET, {
-        "recipe": "cxc.cpp2.cx-workspace.v1", "compilerSha256": proof["producer"],
-        "frontendSha256": proof["frontend"], "flags": PROFILE,
-        "sourceSha256": fingerprint,
-        "recipeSha256": sha(work / "sdk/packages/cpp2/cx.toml")})
+    proof["cpp2"] = CPP2["workspace_receipt"](report, options.cx, compiler, work,
+                                                   proof["cx"], proof["command"])
+    component = CPP2["install"](dest, frontend, TARGET, proof["cpp2"])
     products["cppfront" + SUFFIX] = component["files"][CPP2["executable"](TARGET)]
     subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", dest], check=True)
     new = dest / "bin" / NAME

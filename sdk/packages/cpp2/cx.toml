@@ -24,7 +24,7 @@ link = ["-s", "-static-libstdc++", "-static-libgcc"]
 
 [native.target.windows-x64-gnu]
 stack-size = 16777216
-link = ["-static", "-Wl,--no-insert-timestamp"]
+link = ["-static"]
 
 [native.common]
 flags = ["-fno-strict-aliasing"]
