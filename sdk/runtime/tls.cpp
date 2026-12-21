@@ -14,6 +14,17 @@ struct Record
 	Record* next;
 };
 constinit thread_local Record* top;
+
+// Thread-exit notifications must run after all destructors, including TLS
+// objects first constructed while another destructor was running.
+struct Completion
+{
+	void (*run)(void*, void*) noexcept;
+	void* first;
+	void* second;
+	Completion* next;
+};
+constinit thread_local Completion* pending;
 }
 
 extern "C" int __cxa_thread_atexit(void (*destroy)(void*), void* value, void*) noexcept
@@ -28,13 +39,33 @@ extern "C" int __cxa_thread_atexit(void (*destroy)(void*), void* value, void*) n
 	return 0;
 }
 
+extern "C" void cxcabi_after_tls(void (*run)(void*, void*) noexcept, void* a, void* b) noexcept
+{
+	auto* c = static_cast<Completion*>(cxcrt_allocate(sizeof(Completion), alignof(Completion)));
+	if (!c || !run)
+		__builtin_trap();
+	Completion entry{run, a, b, pending};
+	__builtin_memcpy(c, &entry, sizeof(entry));
+	pending = c;
+}
+
 extern "C" void cxcabi_finish_tls() noexcept
 {
-	while (top)
+	while (top || pending)
 	{
-		auto r = *top;
-		cxcrt_deallocate(top);
-		top = r.next;
-		r.destroy(r.value);
+		while (top)
+		{
+			auto r = *top;
+			cxcrt_deallocate(top);
+			top = r.next;
+			r.destroy(r.value);
+		}
+		if (pending)
+		{
+			auto c = *pending;
+			cxcrt_deallocate(pending);
+			pending = c.next;
+			c.run(c.first, c.second);
+		}
 	}
 }

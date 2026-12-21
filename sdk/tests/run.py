@@ -33,6 +33,7 @@ class Case:
         self.cx = options.cxc
         self.opt = options.opt
         self.commands = []
+        self.observations = {}
         self.env = os.environ.copy()
         self.env.update(LC_ALL="C", LANG="C", GCC_COLORS="",
                         TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
@@ -305,13 +306,29 @@ class Case:
             self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_USE_HEADERS", "extensions.cpp",
                          *libs, "-o", EXE])
             self.invoke([], program=True)
+        elif task == "cxlib-condition-guards":
+            self.invoke(["--runtime=freestanding", "-std=c++23", self.opt, "-Werror",
+                         "condition_guards.cpp", "-o", EXE])
+            self.check_imports(sync=True)
+            for operation in ("wait", "exit", "mismatch"):
+                require(self.invoke([operation], program=True).strip() == "rejected",
+                        f"condition variable accepted invalid lock on {operation}")
         elif task in ("cxlib-owners-thread", "cxcrt-thread-tls", "cxlib-thread-api",
-                      "cxlib-thread-module-23", "cxlib-thread-module-29"):
-            std = task[-2:] if "module" in task else "29"
+                      "cxlib-thread-module-23", "cxlib-thread-module-29",
+                      "cxlib-condition-23", "cxlib-condition-29",
+                      "cxlib-condition-module-23", "cxlib-condition-module-29"):
+            std = task[-2:] if task[-2:].isdigit() else "29"
             common = ["--runtime=freestanding", "-std=c++" + std, self.opt, "-Werror"]
             files = {"cxlib-owners-thread": ["owners_thread.cpp"],
                      "cxcrt-thread-tls": ["thread_tls.cpp", "thread_tls_other.cpp"]}
-            sources = files.get(task, ["thread_api.cpp"])
+            sources = files.get(task, ["condition_variable.cpp" if "condition" in task else "thread_api.cpp"])
+            if task == "cxlib-condition-23":
+                self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_HOSTED_REFERENCE", *sources, "-o", EXE])
+                sample = self.invoke([], program=True).strip()
+                require(re.fullmatch(r"[0-9]+ [0-9]+", sample), "missing hosted TLS observation")
+                resumed, joined = map(int, sample.split())
+                require(sorted(str(joined)) == ["1", "2", "3"], "missing hosted TLS destructor")
+                self.observations["hostedThreadExit"] = {"resumed": resumed, "joined": joined}
             if "module" in task:
                 inc = self.cx.parents[1] / "include/c++/17.0.0/cx"
                 common += ["-fmodules"]
@@ -536,7 +553,9 @@ def main():
     if not args.native_only:
         special += ['iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
-                        "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29"])
+                        "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
+                        "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",
+                        "cxlib-condition-module-23", "cxlib-condition-module-29"])
         special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
         if sys.platform == "linux":
             special.append("relocated-sysroot")
@@ -561,6 +580,8 @@ def main():
                     case.fixture(row, mode)
                 else:
                     case.special(mode)
+                if case.observations:
+                    result['observations'] = case.observations
                 result['passed'] = True
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as err:
                 result['message'] = str(err)

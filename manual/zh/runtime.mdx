@@ -51,11 +51,51 @@ Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调
 
 | 归档库 | 职责 |
 | --- | --- |
-| `libcxc-freestanding.a` | 内存操作、字符串长度、搜索和比较 |
-| `libcxabi.a` | 启动、静态局部变量初始化保护、退出回调、分配运算符和纯虚调用陷阱 |
-| `libcxrt.a` | 有符号与无符号的 128 位除法和余数、对齐分配、写出数据、原子等待与唤醒、退出进程 |
+| `libcxlibc.a` | 内存和字符串操作、分配以及终止程序 |
+| `libcxlibcpp.a` | C++ 分配运算符、分配失败处理器和条件变量等待队列 |
+| `libcxcabi.a` | 静态初始化保护、终止处理器、对象析构和线程退出回调 |
+| `libcxcrt.a` | 启动、平台服务、整数辅助函数、TLS 存储、线程与原子等待 |
+| `libcxcunwind.a` | 用于诊断的本地调用栈采集 |
 
-链接器按需从归档库中提取目标文件。驱动还提供 libgcc，用于其他编译器辅助函数。Linux 通过系统调用完成分配、写入和退出，Windows 使用 Kernel32。智能指针原子等待使用 Linux 的 futex 或 Windows 的 WaitOnAddress。链接到等待实现的 Windows 程序需要系统同步接口。此配置没有宿主 C 与 C++ 标准库、异常展开、RTTI、TLS 运行时、栈保护器或完整线程库。`new` 分配失败时可能终止进程。需要恢复时可用 `cx::rt::buffer`，检查其布尔值再继续。
+链接器按需提取归档中的目标文件。驱动还提供 libgcc 的编译辅助函数。Linux x86-64 使用系统调用，Windows x64 使用 Kernel32，需要等待时还会引入系统同步接口。独立环境支持可执行文件里的 `thread_local` 对象，包括主线程和本运行库启动的线程。目前没有动态加载的 TLS、宿主 C 和 C++ 库、异常展开、RTTI 或栈保护。用 `new` 分配失败时可能终止进程。如需恢复，可以检查 `cx::rt::buffer` 的布尔值。
+
+### 等待工作线程交付结果
+
+将示例保存为 `ready.cpp`，用 `cxc -std=c++23 --runtime=freestanding ready.cpp -o ready` 编译。程序成功时返回零。按下文的模块编译步骤操作时，也可以把头文件替换为 `import std;`。
+
+```cpp
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+struct Result {
+    std::mutex m;
+    std::condition_variable changed;
+    int value = 0;
+};
+
+int main() {
+    auto state = std::make_shared<Result>();
+    std::unique_lock lock(state->m);
+    std::thread worker([state] {
+        std::unique_lock held(state->m);
+        state->value = 42;
+        held.unlock();
+        state->changed.notify_one();
+    });
+    state->changed.wait(lock, [&] { return state->value != 0; });
+    lock.unlock();
+    worker.join();
+    return state->value == 42 ? 0 : 1;
+}
+```
+
+数据和等待条件由同一把互斥量保护。通知不会留给将来才开始等待的线程。带谓词的等待会在条件仍不成立时继续等待。调用前持有锁，返回时重新持有锁。需要唤醒单个消费者时用 `notify_one()`，需要让所有当前等待者重新检查条件时用 `notify_all()`。`condition_variable_any` 还接受自定义的锁类型，要求它提供 `lock()` 和 `unlock()`。
+
+调用 `std::notify_all_at_thread_exit(state->changed, std::move(held))` 会把已持有的锁转交给运行库。当前线程的 TLS 析构全部结束后，运行库释放锁并通知所有等待者。析构期间新注册的析构函数也在通知前执行。互斥量和条件变量必须存活到通知结束。避免在该线程的析构函数中执行还需要这把锁的操作。
+
+[线程测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) 同时覆盖头文件和模块。并发等待同一个 `condition_variable` 时必须使用同一把互斥量。[边界测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) 检验空锁和互斥量不匹配时的终止行为。此子集暂不包含定时等待和停止令牌重载。
 
 宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。
 

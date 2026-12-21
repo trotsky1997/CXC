@@ -89,6 +89,7 @@ export namespace std
 	using std::inner_product, std::partial_sum;
 
 	// threads
+	using std::condition_variable, std::condition_variable_any, std::notify_all_at_thread_exit;
 	using std::thread, std::mutex, std::lock_guard, std::unique_lock, std::once_flag, std::call_once;
 	using std::defer_lock, std::defer_lock_t, std::adopt_lock, std::adopt_lock_t, std::try_to_lock, std::try_to_lock_t;
 	namespace this_thread

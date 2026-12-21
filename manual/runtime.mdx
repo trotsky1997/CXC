@@ -51,11 +51,51 @@ On Linux x86-64, `_start` reads the initial stack, invokes constructors and call
 
 | Archive | Responsibility |
 | --- | --- |
-| `libcxc-freestanding.a` | Byte operations, string length, search and comparisons |
-| `libcxabi.a` | Startup, guarded initialization, exit registrations, allocation operators and pure virtual call traps |
-| `libcxrt.a` | Signed and unsigned 128-bit division and remainder, aligned storage, output, atomic wait and wake operations, and process exit |
+| `libcxlibc.a` | Memory and string operations, allocation and program termination |
+| `libcxlibcpp.a` | C++ allocation operators, the new handler and condition variable queues |
+| `libcxcabi.a` | Static initialization guards, termination handlers, object destruction and thread-exit callbacks |
+| `libcxcrt.a` | Startup, platform services, integer helpers, TLS storage, threads and atomic waits |
+| `libcxcunwind.a` | Local stack capture for diagnostics |
 
-The linker draws members from the archives as needed. The driver also supplies libgcc for other compiler helpers. Linux uses system calls for memory, writes and exit. Windows uses Kernel32. Atomic smart pointer waits use Linux futexes or Windows WaitOnAddress. Windows programs that pull in these operations also import the system synchronization API. This profile omits the ordinary hosted C and C++ libraries. It supplies no exception unwinder, RTTI, TLS runtime, stack protector or general thread library. Allocating with `new` can terminate the process on failure. Use a `cx::rt::buffer` and check its boolean value to handle allocation failure.
+The linker takes archive members on demand. The driver also supplies libgcc for compiler helpers. Linux x86-64 uses system calls. Windows x64 uses Kernel32 and imports the system synchronization API when waits are needed. The standalone profile supports `thread_local` objects in the executable, including the main thread and threads started by this runtime. It omits dynamically loaded TLS, hosted C and C++ libraries, exception unwinding, RTTI and stack protection. Allocation with `new` can terminate the process on failure. For recoverable allocation, check the boolean value of a `cx::rt::buffer`.
+
+### Wait for a result from a worker
+
+Save this example as `ready.cpp` and build with `cxc -std=c++23 --runtime=freestanding ready.cpp -o ready`. The executable returns zero on success. The same program can use `import std;` in place of the headers when built with the module instructions below.
+
+```cpp
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+struct Result {
+    std::mutex m;
+    std::condition_variable changed;
+    int value = 0;
+};
+
+int main() {
+    auto state = std::make_shared<Result>();
+    std::unique_lock lock(state->m);
+    std::thread worker([state] {
+        std::unique_lock held(state->m);
+        state->value = 42;
+        held.unlock();
+        state->changed.notify_one();
+    });
+    state->changed.wait(lock, [&] { return state->value != 0; });
+    lock.unlock();
+    worker.join();
+    return state->value == 42 ? 0 : 1;
+}
+```
+
+Protect the predicate with the same mutex as the data. A notification has no stored credit. A predicate also protects against a wake when the condition is still false. The caller must hold the lock on entry and owns it again on return. Use `notify_one()` for a single waiting consumer or `notify_all()` when all current waiters should recheck their predicates. `condition_variable_any` also accepts a lock with user-defined `lock()` and `unlock()`.
+
+`std::notify_all_at_thread_exit(state->changed, std::move(held))` transfers the owned lock to the runtime. It unlocks and notifies after the thread's TLS destructors have finished, including destructors registered during teardown. Keep the mutex and condition variable alive through the notification. Avoid work that requires the transferred mutex in a destructor on that thread.
+
+The [thread tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) exercise both headers and the module. In this profile, simultaneous waiters on one `condition_variable` must use the same mutex. The [lock checks](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) exercise termination on an empty lock and a mismatched mutex. Timed and stop-token waits are outside this subset.
 
 For a hosted build, the SDK also includes [six application modules](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx). They are extensions outside the ISO standard library. See the [combined example](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp). Build with `-DCX_USE_HEADERS` for the header form. When building it directly, use `-pthread` and, on Windows, link `-lws2_32`.
 
