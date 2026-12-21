@@ -88,7 +88,29 @@ export namespace std
 	using std::includes, std::accumulate, std::iota, std::reduce, std::gcd, std::lcm, std::midpoint;
 	using std::inner_product, std::partial_sum;
 
+	// relative time
+	using std::ratio, std::pico, std::nano, std::micro, std::milli, std::centi, std::deci;
+	namespace chrono
+	{
+		using std::chrono::duration, std::chrono::duration_cast, std::chrono::nanoseconds;
+		using std::chrono::microseconds, std::chrono::milliseconds, std::chrono::seconds;
+		using std::chrono::minutes, std::chrono::hours;
+		using std::chrono::floor, std::chrono::ceil, std::chrono::round, std::chrono::abs;
+		using std::chrono::operator==, std::chrono::operator<=>, std::chrono::operator+;
+		using std::chrono::operator-, std::chrono::operator*, std::chrono::operator/, std::chrono::operator%;
+	}
+	inline namespace literals
+	{
+		inline namespace chrono_literals
+		{
+			using std::chrono_literals::operator""h, std::chrono_literals::operator""min;
+			using std::chrono_literals::operator""s, std::chrono_literals::operator""ms;
+			using std::chrono_literals::operator""us, std::chrono_literals::operator""ns;
+		}
+	}
+
 	// threads
+	using std::cv_status;
 	using std::condition_variable, std::condition_variable_any, std::notify_all_at_thread_exit;
 	using std::thread, std::mutex, std::lock_guard, std::unique_lock, std::once_flag, std::call_once;
 	using std::defer_lock, std::defer_lock_t, std::adopt_lock, std::adopt_lock_t, std::try_to_lock, std::try_to_lock_t;

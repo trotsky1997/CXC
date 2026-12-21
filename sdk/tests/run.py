@@ -310,7 +310,7 @@ class Case:
             self.invoke(["--runtime=freestanding", "-std=c++23", self.opt, "-Werror",
                          "condition_guards.cpp", "-o", EXE])
             self.check_imports(sync=True)
-            for operation in ("wait", "exit", "mismatch"):
+            for operation in ("wait", "exit", "mismatch", "timed"):
                 require(self.invoke([operation], program=True).strip() == "rejected",
                         f"condition variable accepted invalid lock on {operation}")
         elif task in ("cxlib-owners-thread", "cxcrt-thread-tls", "cxlib-thread-api",
@@ -334,10 +334,14 @@ class Case:
                 common += ["-fmodules"]
                 self.invoke([*common, "-x", "c++", "-c", str(inc / "std.cppm"), "-o", "std.o"])
                 sources += ["-DAS_MODULE", "std.o"]
-            self.invoke([*common, "-Wall", "-Wextra", *sources, "-o", EXE])
-            self.check_imports(sync=True)
-            for _ in range(4):
-                self.invoke([], program=True)
+            programs = [sources]
+            if "condition" in task:
+                programs.append(["condition_time.cpp", *sources[1:]])
+            for program in programs:
+                self.invoke([*common, "-Wall", "-Wextra", *program, "-o", EXE])
+                self.check_imports(sync=True)
+                for _ in range(4):
+                    self.invoke([], program=True)
         elif task == "cxlibc-alloc":
             self.invoke(["--runtime=freestanding", "-std=c++23", self.opt, "-Werror", "c_alloc.cpp", "-o", EXE])
             self.check_imports()

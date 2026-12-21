@@ -95,7 +95,23 @@ Protect the predicate with the same mutex as the data. A notification has no sto
 
 `std::notify_all_at_thread_exit(state->changed, std::move(held))` transfers the owned lock to the runtime. It unlocks and notifies after the thread's TLS destructors have finished, including destructors registered during teardown. Keep the mutex and condition variable alive through the notification. Avoid work that requires the transferred mutex in a destructor on that thread.
 
-The [thread tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) exercise both headers and the module. In this profile, simultaneous waiters on one `condition_variable` must use the same mutex. The [lock checks](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) exercise termination on an empty lock and a mismatched mutex. Timed and stop-token waits are outside this subset.
+The [thread tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) exercise both headers and the module. In this profile, simultaneous waiters on one `condition_variable` must use the same mutex. The [lock checks](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) exercise termination on an empty lock and a mismatched mutex. The profile currently omits absolute `wait_until` and stop-token waits.
+
+### Bound the time spent waiting
+
+For either condition variable, use [`wait_for`](https://eel.is/c%2B%2Bdraft/thread.condition.condvar) to bound the relative wait. Add `#include <chrono>` to `ready.cpp` and replace the wait, unlock, join and return lines with this block.
+
+```cpp
+    bool ready = state->changed.wait_for(lock, std::chrono::milliseconds(50),
+                                        [&] { return state->value != 0; });
+    lock.unlock();
+    worker.join();
+    return ready && state->value == 42 ? 0 : 1;
+```
+
+The predicate runs with the lock held, including its final check after a timeout. Repeated notifications share one deadline. Without a predicate, test the result against `std::cv_status::timeout` and check the shared state yourself. Scheduling, reacquiring the lock and joining the worker can add time after the deadline. A timed wait does not cancel the worker.
+
+The [timing tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_time.cpp) cover early wakes, contention and overflow. Nonpositive durations expire immediately. Positive durations round up to whole nanoseconds. The monotonic deadline saturates at the maximum signed 64-bit nanosecond count. Linux uses [an absolute futex timeout](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_BITSET.2const.html). Windows measures elapsed time with [the performance counter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) and rounds each [address wait](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress) up to whole milliseconds. Ordinary waits do not link the timer.
 
 For a hosted build, the SDK also includes [six application modules](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx). They are extensions outside the ISO standard library. See the [combined example](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp). Build with `-DCX_USE_HEADERS` for the header form. When building it directly, use `-pthread` and, on Windows, link `-lws2_32`.
 

@@ -95,7 +95,23 @@ int main() {
 
 调用 `std::notify_all_at_thread_exit(state->changed, std::move(held))` 会把已持有的锁转交给运行库。当前线程的 TLS 析构全部结束后，运行库释放锁并通知所有等待者。析构期间新注册的析构函数也在通知前执行。互斥量和条件变量必须存活到通知结束。避免在该线程的析构函数中执行还需要这把锁的操作。
 
-[线程测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) 同时覆盖头文件和模块。并发等待同一个 `condition_variable` 时必须使用同一把互斥量。[边界测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) 检验空锁和互斥量不匹配时的终止行为。此子集暂不包含定时等待和停止令牌重载。
+[线程测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_variable.cpp) 同时覆盖头文件和模块。并发等待同一个 `condition_variable` 时必须使用同一把互斥量。[边界测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_guards.cpp) 检验空锁和互斥量不匹配时的终止行为。此子集暂不包含绝对时间 `wait_until` 和停止令牌重载。
+
+### 限制等待时间
+
+两种条件变量都可以用 [`wait_for`](https://eel.is/c%2B%2Bdraft/thread.condition.condvar) 设置相对等待时长。在 `ready.cpp` 中加入 `#include <chrono>`，然后把等待、解锁、回收线程和返回结果这几行替换成以下代码。
+
+```cpp
+    bool ready = state->changed.wait_for(lock, std::chrono::milliseconds(50),
+                                        [&] { return state->value != 0; });
+    lock.unlock();
+    worker.join();
+    return ready && state->value == 42 ? 0 : 1;
+```
+
+检查谓词时总是持有锁，包括超时后的最后一次检查。多次通知复用同一个截止时间。省略谓词时，可以把返回值与 `std::cv_status::timeout` 比较，并自行检查共享状态。调度、重新加锁和回收线程都可能在截止后继续耗时。超时不会取消工作线程。
+
+[定时测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/condition_time.cpp) 覆盖提前唤醒、竞争和溢出。非正时长立即到期。正时长向上取整到整纳秒。基于单调时钟的截止时间最大为有符号 64 位整数可表示的纳秒数。Linux 使用 [futex 绝对超时](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_BITSET.2const.html)。Windows 使用[性能计数器](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)测量经过时间，每次[按地址等待](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress)向上取整到整毫秒。普通等待不链接计时组件。
 
 宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。
 

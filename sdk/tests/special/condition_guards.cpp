@@ -41,6 +41,8 @@ int main(int argc, char** argv)
 	std::set_terminate(rejected);
 	if (argv[1][0] == 'w')
 		changed.wait(empty);
+	else if (argv[1][0] == 't')
+		changed.wait_for(empty, std::chrono::seconds(0), [] { return true; });
 	else if (argv[1][0] == 'e')
 		std::notify_all_at_thread_exit(changed, std::move(empty));
 	return 3;

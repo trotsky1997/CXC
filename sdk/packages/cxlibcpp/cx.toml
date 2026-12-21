@@ -17,7 +17,7 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxlibcpp.a"
-sources = ["sdk/runtime/new.cpp", "sdk/runtime/condition.cpp"]
+sources = ["sdk/runtime/new.cpp", "sdk/runtime/condition.cpp", "sdk/runtime/condition_time.cpp"]
 
 [native.common]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
