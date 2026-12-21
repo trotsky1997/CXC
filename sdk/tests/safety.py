@@ -995,6 +995,49 @@ for name, code, body in [
         ("temporary slot", "", "int& f(int& n){return R{}.emplace(n);}")]:
     optional_ref_case(name,code,body)
 
+# Cpp2 UFCS emits ordinary standard forwarding functions and empty generic
+# lambdas. Compose only already checked, unconditional single-write summaries;
+# preserve conservative handling of side effects and ambiguous receivers.
+for name, code, body in [
+        ('forwarding std forward receiver', '',
+         'void put(R& d,int& s){std::forward<R&>(d).emplace(s);}'),
+        ('forwarding std move receiver', '',
+         'void put(R& d,int& s){std::move(d).emplace(s);}'),
+        ('forwarding std forward local', 'CX2004',
+         'void put(R& d){int x=1;std::forward<R&>(d).emplace(x);}'),
+        ('forwarding generic body', '',
+         'template<class T>void put(T&& d,int& s){std::forward<T>(d).emplace(s);}void use(R&d,int&s){put(d,s);}'),
+        ('forwarding return helper caller', '',
+         'int& inner(R& d,int& s){return d.emplace(s);} void put(R& d,int& s){inner(d,s);}R f(int& n){int x=1;R r(x);put(r,n);return r;}'),
+        ('forwarding return helper local', 'CX2004',
+         'int& inner(R& d,int& s){return d.emplace(s);} void put(R& d,int& s){inner(d,s);}R f(int& n){int x=1;R r(n);put(r,x);return r;}'),
+        ('forwarding lambda caller', '',
+         'void put(R&d,int&s){[]<class T,class U>(T&& a,U&& b)->decltype(auto){return std::forward<T>(a).emplace(std::forward<U>(b));}(d,s);}R f(int&n){int x=1;R r(x);put(r,n);return r;}'),
+        ('forwarding lambda local', 'CX2004',
+         'void put(R&d,int&s){[]<class T,class U>(T&& a,U&& b)->decltype(auto){return std::forward<T>(a).emplace(std::forward<U>(b));}(d,s);}R f(int&n){int x=1;R r(n);put(r,x);return r;}'),
+        ('forwarding constexpr lambda caller', '',
+         'void put(R&d,int&s){[]<class T,class U>(T&& a,U&& b) noexcept ->decltype(auto){if constexpr(requires{std::forward<T>(a).emplace(std::forward<U>(b));})return std::forward<T>(a).emplace(std::forward<U>(b));else return a;}(d,s);}R f(int&n){int x=1;R r(x);put(r,n);return r;}'),
+        ('forwarding constexpr lambda local', 'CX2004',
+         'void put(R&d,int&s){[]<class T,class U>(T&& a,U&& b) noexcept ->decltype(auto){if constexpr(requires{std::forward<T>(a).emplace(std::forward<U>(b));})return std::forward<T>(a).emplace(std::forward<U>(b));else return a;}(d,s);}R f(int&n){int x=1;R r(n);put(r,x);return r;}'),
+        ('forwarding conditional receiver', 'CX2011',
+         'void put(R&a,R&b,int&s,bool c){std::forward<R&>(c?a:b).emplace(s);}'),
+        ('forwarding user std overload', 'CX2011',
+         'namespace std{R& forward(R& d){return d;}}void put(R&d,int&s){std::forward(d).emplace(s);}'),
+        ('forwarding runtime branch', 'CX2004',
+         'void put(R&d,int&s,bool b){if(b)d.emplace(s);}R f(int&n,bool b){int x=1;R r(x);put(r,n,b);return r;}'),
+        ('forwarding conditional double write', 'CX2004',
+         'void put(R&d,int&s,int&t,bool b){d.emplace(s);if(b)d.emplace(t);}R f(int&n,bool b){int x=1;R r(n);put(r,n,x,b);return r;}'),
+        ('forwarding captured closure', 'CX2004',
+         'void put(R&d,int&s){int z=0;[z](R&a,int&b)->int&{return a.emplace(b);}(d,s);}R f(int&n){int x=1;R r(x);put(r,n);return r;}'),
+        ('forwarding effectful closure factory', 'CX2004',
+         'using E=decltype([]{});E make(R&d){d.reset();return{};}int& inner(E,R&d,int&s){return d.emplace(s);}void put(R&d,int&s){inner(make(d),d,s);}R f(int&n){int x=1;R r(x);put(r,n);return r;}'),
+        ('forwarding sequential reset', 'CX2005',
+         'void put(R&d,int&s){[]<class T,class U>(T&& a,U&& b)->decltype(auto){return std::forward<T>(a).emplace(std::forward<U>(b));}(d,s);d.reset();}int f(int&n){R r(n);put(r,n);return *r;}'),
+        ('forwarding return before replacement', 'CX2004',
+         'int& put(R&d,int&s){return d.emplace(s);}R f(int&n){int x=1;R r(x);R old=r;put(r,n);return old;}'),
+]:
+    optional_ref_case(name,code,body)
+
 # Typed summaries only replace the old set for a single proven write.
 for name, code, setter, call, result in [
         ("set local", "CX2004", "void put(R& d,int& s){d.emplace(s);}", "R r(n);put(r,x);", "r"),

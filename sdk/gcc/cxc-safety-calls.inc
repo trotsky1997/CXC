@@ -10,6 +10,26 @@ is_move_cast (tree t)
   return d && decl_in_std_namespace_p (d) && one_of (name_of (d), {"move", "forward"});
 }
 
+// Canonicalize only the standard identity-preserving value-category casts.
+// Do not follow arbitrary borrowed-return contracts, which can name a set
+// of sources rather than the exact optional object or input parameter.
+static tree
+forwarding_source (tree x)
+{
+  for (unsigned depth = 0; x && depth < 32; ++depth)
+    {
+      x = strip (x);
+      tree fn = call_p (x) ? callee (x) : NULL_TREE;
+      if (!fn || DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+          || !is_move_cast (x) || arg_count (x) != 1
+          || !in_system_header_at (DECL_SOURCE_LOCATION (fn))
+          || !TYPE_REF_P (TREE_TYPE (TREE_TYPE (fn))))
+        break;
+      x = arg (x, 0);
+    }
+  return strip (x);
+}
+
 static tree
 object_type (tree f)
 {
@@ -429,7 +449,8 @@ graph::visit_call (tree x, location_t loc)
                   || (DECL_LANG_SPECIFIC (target) && DECL_NAME (target)
                       && (DECL_OVERLOADED_OPERATOR_IS (target, DELETE_EXPR)
                           || DECL_OVERLOADED_OPERATOR_IS (target, VEC_DELETE_EXPR)));
-  bool optional_slot = standard && !ctor && receiver == wrapper_slot (strip (arg (x, 0)))
+  bool optional_slot = standard && !ctor && slot == direct_slot
+                       && receiver == wrapper_slot (forwarding_source (arg (x, 0)))
                        && storage (receiver) && reference_optional (type)
                        && reference_optional (value_type (receiver))
                        && (!TYPE_REF_P (TREE_TYPE (receiver)) || TREE_CODE (receiver) == PARM_DECL)

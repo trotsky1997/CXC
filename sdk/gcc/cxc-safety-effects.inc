@@ -183,37 +183,104 @@ struct effect_check {
   }
 };
 
-// Infer only a single unconditional write to a reference parameter.
-// Statement lists, conversions and cleanup wrappers are transparent only
-// when there is no other statement, local, destructor or conversion call.
+// Lambda closure type declarations do not execute an initializer.
+// Keep variables and unrelated class declarations outside this subset.
 static bool
-optional_setter (tree fn, checked_effect &effect)
+setter_type_decl (tree decl)
 {
-  if (!VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))) || DECL_CONSTRUCTOR_P (fn)
-      || DECL_DESTRUCTOR_P (fn))
-    return false;
-  tree expr = DECL_SAVED_TREE (fn);
-  for (unsigned depth = 0; expr && depth < 32; ++depth)
+  return decl && TREE_CODE (decl) == TYPE_DECL && LAMBDA_TYPE_P (TREE_TYPE (decl));
+}
+
+static tree
+setter_statement (tree expr, bool returns_reference, bool &returned)
+{
+  for (unsigned depth = 0; expr && depth < 64; ++depth)
     {
       if (TREE_CODE (expr) == STATEMENT_LIST)
         {
-          tree_stmt_iterator it = tsi_start (expr);
-          if (tsi_end_p (it))
-            return false;
-          expr = tsi_stmt (it);
-          tsi_next (&it);
-          if (!tsi_end_p (it))
-            return false;
+          tree only = NULL_TREE;
+          bool tail = false;
+          for (tree_stmt_iterator it = tsi_start (expr); !tsi_end_p (it); tsi_next (&it))
+            {
+              tree item = tsi_stmt (it);
+              if (TREE_CODE (item) == DECL_EXPR && setter_type_decl (DECL_EXPR_DECL (item)))
+                continue;
+              if (!only)
+                only = item;
+              else
+                {
+                  tree last = strip (item);
+                  tree fn = call_p (last) ? callee (last) : NULL_TREE;
+                  bool finish = returns_reference
+                    ? fn && fndecl_built_in_p (fn, BUILT_IN_UNREACHABLE_TRAP)
+                    : TREE_CODE (item) == RETURN_EXPR && !TREE_OPERAND (item, 0);
+                  if (tail || !finish)
+                    return NULL_TREE;
+                  tail = true;
+                }
+            }
+          expr = only;
         }
-      else if (TREE_CODE (expr) == BIND_EXPR && !BIND_EXPR_VARS (expr))
-        expr = BIND_EXPR_BODY (expr);
+      else if (TREE_CODE (expr) == BIND_EXPR)
+        {
+          for (tree decl = BIND_EXPR_VARS (expr); decl; decl = DECL_CHAIN (decl))
+            if (!setter_type_decl (decl))
+              return NULL_TREE;
+          expr = BIND_EXPR_BODY (expr);
+        }
+      else if (TREE_CODE (expr) == IF_STMT && IF_STMT_CONSTEXPR_P (expr)
+               && IF_COND (expr) && TREE_CODE (IF_COND (expr)) == INTEGER_CST)
+        expr = integer_zerop (IF_COND (expr)) ? ELSE_CLAUSE (expr) : THEN_CLAUSE (expr);
+      else if (TREE_CODE (expr) == RETURN_EXPR)
+        {
+          returned = true;
+          expr = TREE_OPERAND (expr, 0);
+          if (expr && (TREE_CODE (expr) == INIT_EXPR || TREE_CODE (expr) == MODIFY_EXPR)
+              && TREE_CODE (TREE_OPERAND (expr, 0)) == RESULT_DECL)
+            expr = TREE_OPERAND (expr, 1);
+        }
       else if (TREE_CODE (expr) == EXPR_STMT || TREE_CODE (expr) == CLEANUP_POINT_EXPR
                || TREE_CODE (expr) == MUST_NOT_THROW_EXPR || TREE_CODE (expr) == CONVERT_EXPR
-               || TREE_CODE (expr) == NOP_EXPR)
+               || TREE_CODE (expr) == NOP_EXPR || TREE_CODE (expr) == VIEW_CONVERT_EXPR
+               || TREE_CODE (expr) == PAREN_EXPR || TREE_CODE (expr) == NON_LVALUE_EXPR)
         expr = TREE_OPERAND (expr, 0);
       else
-        break;
+        return expr;
     }
+  return NULL_TREE;
+}
+
+// A literal, empty closure has no capture initialization or destructor call.
+// In particular, a factory returning that same closure type is not accepted.
+static bool
+setter_argument (tree value)
+{
+  value = strip (value);
+  if (!value)
+    return false;
+  if (TREE_CODE (value) == PARM_DECL || CONSTANT_CLASS_P (value))
+    return true;
+  if (TREE_CODE (value) != TARGET_EXPR)
+    return false;
+  tree type = TREE_TYPE (value), init = TARGET_EXPR_INITIAL (value);
+  return type && LAMBDA_TYPE_P (type) && !TYPE_HAS_NONTRIVIAL_DESTRUCTOR (type)
+         && !LAMBDA_EXPR_CAPTURE_LIST (CLASSTYPE_LAMBDA_EXPR (type))
+         && init && TREE_CODE (init) == CONSTRUCTOR && CONSTRUCTOR_NELTS (init) == 0;
+}
+
+// Infer one unconditional optional-reference write. Forwarding a previously
+// checked write composes parameter identities; every other argument must be
+// a parameter, constant, or literal empty closure. Runtime locals, extra
+// writes, effectful factories and unresolved control flow remain opaque.
+static bool
+optional_setter (tree fn, checked_effect &effect)
+{
+  tree result_type = TREE_TYPE (TREE_TYPE (fn));
+  bool returns_reference = TYPE_REF_P (result_type), returned = false;
+  if ((!VOID_TYPE_P (result_type) && !returns_reference) || DECL_CONSTRUCTOR_P (fn)
+      || DECL_DESTRUCTOR_P (fn))
+    return false;
+  tree expr = setter_statement (DECL_SAVED_TREE (fn), returns_reference, returned);
   if (!expr)
     return false;
   tree dest = NULL_TREE, source = NULL_TREE;
@@ -221,32 +288,51 @@ optional_setter (tree fn, checked_effect &effect)
   if (TREE_CODE (expr) == CALL_EXPR)
     {
       tree target = callee (expr);
-      if (!target || !std_object (target) || !reference_optional (object_type (target))
-          || !in_system_header_at (DECL_SOURCE_LOCATION (target)))
+      if (!target)
         return false;
-      dest = strip (arg (expr, 0));
-      if (arg_count (expr) == 2 && !strcmp (name_of (target), "emplace"))
+      if (!std_object (target) || !reference_optional (object_type (target))
+          || !in_system_header_at (DECL_SOURCE_LOCATION (target)))
         {
-          source = strip (arg (expr, 1));
-          present = true;
+          const auto *summary = effect_of (target);
+          int count = arg_count (expr);
+          if (!summary || !summary->resets.empty () || summary->optional_output < 0
+              || summary->optional_output >= count || summary->optional_input >= count)
+            return false;
+          for (int i = 0; i < count; ++i)
+            if (i != summary->optional_output && i != summary->optional_input
+                && !setter_argument (arg (expr, i)))
+              return false;
+          dest = forwarding_source (arg (expr, summary->optional_output));
+          source = summary->optional_input < 0 ? NULL_TREE
+                   : forwarding_source (arg (expr, summary->optional_input));
+          present = summary->engaged;
         }
-      else if (arg_count (expr) == 2 && DECL_ASSIGNMENT_OPERATOR_P (target))
+      else
         {
-          tree input = strip (arg (expr, 1));
-          // A by-value nullopt_t can be lowered to (nullopt, empty).
-          // A call in the left operand can write a second output.
-          if (input && TREE_CODE (input) == COMPOUND_EXPR && !TREE_SIDE_EFFECTS (input)
-              && TREE_CODE (TREE_OPERAND (input, 1)) == EMPTY_CLASS_EXPR)
-            input = strip (TREE_OPERAND (input, 0));
-          tree input_type = value_type (input);
-          if (!class_in_std (input_type) || strcmp (type_name (input_type), "nullopt_t")
-              || (TREE_CODE (input) != EMPTY_CLASS_EXPR
-                  && (!VAR_P (input) || !decl_in_std_namespace_p (input)
-                      || strcmp (name_of (input), "nullopt"))))
+          dest = forwarding_source (arg (expr, 0));
+          if (arg_count (expr) == 2 && !strcmp (name_of (target), "emplace"))
+            {
+              source = forwarding_source (arg (expr, 1));
+              present = true;
+            }
+          else if (arg_count (expr) == 2 && DECL_ASSIGNMENT_OPERATOR_P (target))
+            {
+              tree input = strip (arg (expr, 1));
+              // A by-value nullopt_t can be lowered to (nullopt, empty).
+              // A call in the left operand can write a second output.
+              if (input && TREE_CODE (input) == COMPOUND_EXPR && !TREE_SIDE_EFFECTS (input)
+                  && TREE_CODE (TREE_OPERAND (input, 1)) == EMPTY_CLASS_EXPR)
+                input = strip (TREE_OPERAND (input, 0));
+              tree input_type = value_type (input);
+              if (!class_in_std (input_type) || strcmp (type_name (input_type), "nullopt_t")
+                  || (TREE_CODE (input) != EMPTY_CLASS_EXPR
+                      && (!VAR_P (input) || !decl_in_std_namespace_p (input)
+                          || strcmp (name_of (input), "nullopt"))))
+                return false;
+            }
+          else if (arg_count (expr) != 1 || strcmp (name_of (target), "reset"))
             return false;
         }
-      else if (arg_count (expr) != 1 || strcmp (name_of (target), "reset"))
-        return false;
     }
   else if (TREE_CODE (expr) == MODIFY_EXPR)
     {
@@ -268,7 +354,13 @@ optional_setter (tree fn, checked_effect &effect)
     }
   else
     return false;
+  dest = forwarding_source (dest);
+  source = forwarding_source (source);
   tree item = reference_optional (value_type (dest));
+  if (returns_reference
+      && (!item || !returned || !present || !source
+          || !same_type_ignoring_top_level_qualifiers_p (non_reference (result_type), item)))
+    return false;
   if (!item || TREE_CODE (dest) != PARM_DECL || !mutable_owner_reference (TREE_TYPE (dest)))
     return false;
   if (source && (TREE_CODE (source) != PARM_DECL || !TYPE_REF_P (TREE_TYPE (source))
