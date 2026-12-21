@@ -1000,6 +1000,140 @@
     "outcome": "compile"
   },
   {
+    "file": "hosted/draft_compound_noexcept.cpp",
+    "outcome": "run",
+    "paper": "P3822R2"
+  },
+  {
+    "file": "hosted/draft_coroutine_dual_return.cpp",
+    "outcome": "run",
+    "paper": "P3950R1"
+  },
+  {
+    "file": "hosted/draft_transparent_using_reflection.cpp",
+    "outcome": "run",
+    "paper": "P4466R2"
+  },
+  {
+    "file": "hosted/draft_bad_transparent_using_reflection.cpp",
+    "outcome": "reject",
+    "paper": "P4466R2",
+    "diagnostics": [
+      "using-declaration",
+      "cannot be applied"
+    ]
+  },
+  {
+    "file": "hosted/draft_consteval_only_values.cpp",
+    "outcome": "run",
+    "paper": "P4101R1"
+  },
+  {
+    "file": "hosted/draft_bad_consteval_only_values.cpp",
+    "outcome": "reject",
+    "paper": "P4101R1",
+    "diagnostics": [
+      "consteval-only value"
+    ]
+  },
+  {
+    "file": "hosted/draft_library_structural_types.cpp",
+    "outcome": "run",
+    "paper": "P3861R1"
+  },
+  {
+    "file": "hosted/draft_lambda_lexical_order.cpp",
+    "outcome": "run",
+    "paper": "P3847R1"
+  },
+  {
+    "file": "hosted/draft_defaulted_assignment_signature.cpp",
+    "outcome": "run",
+    "paper": "P2953R5"
+  },
+  {
+    "file": "hosted/draft_bad_defaulted_assignment_signature.cpp",
+    "outcome": "reject",
+    "paper": "P2953R5",
+    "diagnostics": [
+      "defaulted",
+      "expected signature"
+    ]
+  },
+  {
+    "file": "hosted/draft_nothrow_deallocation.cpp",
+    "outcome": "run",
+    "paper": "P3424R2"
+  },
+  {
+    "file": "hosted/draft_bad_nothrow_deallocation.cpp",
+    "outcome": "reject",
+    "paper": "P3424R2",
+    "diagnostics": [
+      "deallocation function",
+      "possibly throwing"
+    ]
+  },
+  {
+    "file": "hosted/draft_enforced_contract_label.cpp",
+    "outcome": "run",
+    "paper": "P4451R2",
+    "options": [
+      "-fcontract-evaluation-semantic=ignore"
+    ]
+  },
+  {
+    "file": "hosted/draft_required_intptr.cpp",
+    "outcome": "run",
+    "paper": "P3248R5"
+  },
+  {
+    "file": "hosted/draft_named_escape_aliases.cpp",
+    "outcome": "run",
+    "paper": "P3733R1"
+  },
+  {
+    "file": "hosted/draft_scheduler_allocator.cpp",
+    "outcome": "run",
+    "paper": "P4453R1",
+    "options": [
+      "-pthread"
+    ]
+  },
+  {
+    "file": "hosted/draft_constant_wrapper_core.cpp",
+    "outcome": "run",
+    "paper": "P4206R0"
+  },
+  {
+    "file": "hosted/draft_bad_constant_wrapper_core.cpp",
+    "outcome": "reject",
+    "paper": "P4206R0",
+    "diagnostics": [
+      "string literal"
+    ]
+  },
+  {
+    "file": "hosted/draft_signed_char_stream_warning.cpp",
+    "outcome": "run",
+    "paper": "P3154R3",
+    "options": [
+      "-Werror=deprecated-declarations"
+    ]
+  },
+  {
+    "file": "hosted/draft_bad_signed_char_stream_warning.cpp",
+    "outcome": "reject",
+    "paper": "P3154R3",
+    "options": [
+      "-Werror=deprecated-declarations"
+    ],
+    "diagnostics": [
+      "deprecated",
+      "signed char"
+    ]
+  },
+  {
     "file": "common/labels.cpp",
     "outcome": "run"
   },

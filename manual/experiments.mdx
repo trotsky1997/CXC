@@ -48,3 +48,11 @@ cx capabilities --probe P2688R7 --json
 ```
 
 Passing a probe confirms the tested program compiled or ran as required. Keep project-specific coverage for corner cases, separate translation units and library behavior. A passing probe alone cannot establish conformance to an entire proposal or a future standard.
+
+## Check both sides of a language rule
+
+```bash
+cx capabilities --probe P3424R2 --probe P4206R0 --json
+```
+
+The first example tests a non-throwing deallocation function and checks that a potentially throwing one is rejected. The second tests template deduction with `std::constant_wrapper` and checks rejection of a string literal. For these probes, the final check should have `expected` set to `"reject"`, `exitCode` equal to `1` and `matched` set to `true`. An unrelated failure cannot pass the check.

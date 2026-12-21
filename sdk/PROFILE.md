@@ -31,6 +31,22 @@ Use a fresh BMI cache when changing compiler, language flags or ABI. CX manages 
 
 The exact fixtures live in [cases.json](tests/cases.json) and the driver section of the [test runner](tests/run.py). Rejected cases check process results and diagnostics, with compiler crashes treated as failures. The same case can run against both engines. The language profile is bounded by what those implementations support. For example, pattern matching is experimental and the native engine lacks the hosted engine's general standard-library support. Parallel execution policies may use serial paths. The bundled linear algebra headers supply a CPU implementation. Runtime tests cover actual examples, not every scheduling, floating-point or allocator combination.
 
+### Draft revision checks
+
+Run `python3 -I sdk/tests/run.py --cxc /path/to/cxc --match draft_ --json draft.json`.
+These hosted fixtures use C++29 with experiments and report a paper identifier per case. Read the [Brno report](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5055.html) and the [Búzios report](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5071.html) for the adopted motions. The modes below are the ones used by CX for individual probes. Some changes are defect reports or also apply to the revised C++26 draft.
+
+| CX probe mode | Paper | Representative check |
+| --- | --- | --- |
+| C++23 | P3950R1, P3847R1, P3733R1 | Both coroutine returns, closure member order and named escapes |
+| C++26 | P4466R2, P4101R1 | Transparent using declarations and consteval-only values with negative cases |
+| C++26 | P3861R1, P4451R2, P4453R1 | Library types as template arguments, enforced contracts under ignore mode and scheduler allocator lookup |
+| C++29 | P3822R2, P3248R5 | Conditional `noexcept` in a compound requirement and a pointer round-trip through `uintptr_t` |
+| C++29 | P2953R5, P3424R2 | Invalid defaulted assignment signatures and throwing deallocation declarations |
+| C++29 | P4206R0, P3154R3 | Constant wrapper deduction and the signed character stream diagnostic |
+
+The runtime fixture for each paper must return zero. For the six negative fixtures, a specified primary error must be present and the driver must return 1. The stream case explicitly promotes the deprecation warning to an error. Tests establish those examples only.
+
 ## Runtime boundaries
 
 - `--runtime=auto` selects static C++ runtime support for an ordinary hosted executable. `--runtime=shared` requests the shared C++ runtime. `--runtime=static` selects static C++ runtime libraries. A static C++ runtime alone does not remove dependencies on the OS or C library.

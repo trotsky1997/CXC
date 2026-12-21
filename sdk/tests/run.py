@@ -41,7 +41,7 @@ class Case:
             self.env["LD_LIBRARY_PATH"] = str(self.cx.parent.parent / 'lib64') + (
                 os.pathsep + self.env["LD_LIBRARY_PATH"] if self.env.get("LD_LIBRARY_PATH") else "")
 
-    def invoke(self, args, *, rejected=False, program=False, pattern=None):
+    def invoke(self, args, *, rejected=False, program=False, pattern=None, diagnostics=None):
         name = self.folder / EXE if program else self.cx
         self.commands.append([name.name, *args])
         p = subprocess.run([name, *args], cwd=self.folder, env=self.env,
@@ -62,6 +62,11 @@ class Case:
             require(p.returncode == 0, f"exit {p.returncode} {short[:1800]}")
         if pattern:
             require(re.search(pattern, output, re.I), f"missing {pattern} in {short[:500]}")
+        if diagnostics:
+            primary = [line.split(": error: ", 1)[1] for line in output.splitlines() if ": error: " in line]
+            require(rejected and p.returncode == 1 and primary and
+                    all(all(s in line for s in diagnostics) for line in primary),
+                    f"expected {diagnostics} in the primary error, got {short[:800]}")
         return p.stdout
 
     def native_elf(self):
@@ -76,7 +81,12 @@ class Case:
         (self.folder / "blob.bin").write_bytes(bytes(range(4)))
         args = ["--backend=" + backend, "-std=c++29", self.opt]
         if backend == "gcc":
-            args += ["--experimental", "-fcontract-evaluation-semantic=enforce", "-pedantic-errors"]
+            options = table.get("options", [])
+            require(set(options) <= {"-pthread", "-Werror=deprecated-declarations",
+                                     "-fcontract-evaluation-semantic=ignore"}, "unknown fixture option")
+            args += ["--experimental", "-pedantic-errors", *options]
+            if "-fcontract-evaluation-semantic=ignore" not in options:
+                args.append("-fcontract-evaluation-semantic=enforce")
         if table["outcome"] == "run":
             if backend == "native":
                 args += ["--internal-link"]
@@ -90,7 +100,8 @@ class Case:
             reject = table["outcome"] == "reject"
             reason = ("contract predicate is false" if "fail_const" in src.name
                       or "bad_virt_constexpr" in src.name else None)
-            self.invoke(args + ["-c", src.name, "-o", "obj.o"], rejected=reject, pattern=reason)
+            self.invoke(args + ["-c", src.name, "-o", "obj.o"], rejected=reject, pattern=reason,
+                        diagnostics=table.get("diagnostics"))
             if not reject:
                 require((self.folder / "obj.o").is_file(), "missing object")
 
@@ -361,6 +372,8 @@ def main():
         name, row, mode = spec
         begin = time.monotonic()
         result = {'id': name, 'passed': False, 'expected': row['outcome'] if row else mode}
+        if row and "paper" in row:
+            result["paper"] = row["paper"]
         with tempfile.TemporaryDirectory(dir=args.work, prefix='cxc test ') as tmp:
             case = Case(Path(tmp), args)
             try:
