@@ -44,6 +44,12 @@ merge (state &to, const state &from)
         for (tree v : p.second.sources)
           changed |= sources.insert (v).second;
     }
+  for (const auto &p : from.callbacks)
+    if (!to.callbacks.count (p.first) || to.callbacks.at (p.first) < p.second)
+      {
+        to.callbacks[p.first] = p.second;
+        changed = true;
+      }
   for (const auto &p : from.invalid)
     {
       bool fresh = to.invalid.insert (p).second;
@@ -108,13 +114,55 @@ graph::transfer (const event &op, state &s, const live_set &live)
   location_t loc = op.loc;
   if (what == action::nop || !v)
     return;
+  if (what == action::callback_save)
+    {
+      const auto &input = erased.at (op.part);
+      int level = input.borrowed ? input.level : 0;
+      if (input.source)
+        {
+          if (input.borrowed && depth_of.count (input.source))
+            level = depth_of.at (input.source);
+          auto old = s.callbacks.find (input.source);
+          if (old != s.callbacks.end ())
+            level = MAX (level, old->second);
+        }
+      if (level)
+        {
+          if (!depth_of.count (v) || depth_of[v] < level)
+            reject (loc, 2006, "type-erased callable could outlive its capture",
+                    DECL_SOURCE_LOCATION (v));
+          s.callbacks[v] = level;
+        }
+      else
+        s.callbacks.erase (v);
+      return;
+    }
+  if (what == action::callback_return || what == action::callback_send)
+    {
+      if (s.callbacks.count (v))
+        {
+          if (what == action::callback_send)
+            require (loc, "concurrency", 1015,
+                     "transferring a borrowed callable requires unsafe(concurrency)");
+          else
+            reject (loc, 2006, "returning a callable with borrowed captures",
+                    DECL_SOURCE_LOCATION (v));
+        }
+      return;
+    }
   auto &loans = s.loans;
   if (what == action::lend)
     {
       const auto &binding = bindings.at (op.part);
       live_set roots;
+      bool keep_parent = retains_parent (TREE_TYPE (v)) || TYPE_REF_P (TREE_TYPE (v));
       for (tree arg : binding.sources)
-        add_owners (roots, s, arg);
+        {
+          add_owners (roots, s, arg);
+          if (keep_parent && range_instance (value_type (arg))
+              && !TYPE_REF_P (TREE_TYPE (arg)))
+            roots.insert (arg);
+        }
       for (tree source : roots)
         if (depth_of.count (v) && depth_of.count (source)
             && depth_of[v] < depth_of[source] && local_storage (source))
@@ -128,6 +176,9 @@ graph::transfer (const event &op, state &s, const live_set &live)
     owners.insert (v);
   if (what == action::escape)
     {
+      if (range_instance (value_type (v)) && !TYPE_REF_P (TREE_TYPE (v))
+          && retains_parent (TREE_TYPE (TREE_TYPE (fn))))
+        returned_source (v, loc);
       for (tree source : owners)
         returned_source (source, loc);
       return;
@@ -269,6 +320,7 @@ graph::transfer (const event &op, state &s, const live_set &live)
       break;
     case action::consume: s.invalid[v] = {2002, loc}; break;
     case action::destroy:
+      s.callbacks.erase (v);
       loans.erase (v);
       s.invalid[v] = {2004, loc};
       break;

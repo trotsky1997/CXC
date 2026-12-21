@@ -354,6 +354,166 @@ example("facts view escapes throw", "CX2004", views + 'void f(){std::string s="a
 example("facts pointer escapes throw", "CX2004","void f(){int n=1;throw &n;}")
 example("facts safe throw", "", views + 'void f(){std::string s="abc";throw s;}')
 
+# Borrowed standard views must retain their owners as they pass through
+# adaptors and iterators. A view that owns its input has no such loan.
+adaptors = "#include <ranges>\n#include <vector>\nusing V=std::vector<int>;"
+example("range reverse iterator", "CX2003", adaptors +
+        "int f(){V v{3};auto it=v.rbegin();v.clear();return *it;}")
+example("range moved iterator", "CX2003", adaptors +
+        "int f(){V v{3};auto it=std::make_move_iterator(v.begin());v.resize(8);return *it;}")
+example("range ref view", "CX2003", adaptors +
+        "int f(){V v{3};auto r=std::views::all(v);v.clear();return r.front();}")
+example("range ref view return", "CX2004", adaptors +
+        "auto f(){V v{3};return std::views::all(v);}")
+example("range filter return", "CX2004", adaptors +
+        "auto f(){V v{3};return v | std::views::filter([](int x){return x>0;});}")
+example("range filter chain", "CX2003", adaptors +
+        "int f(){V v{3};auto r=v|std::views::filter([](int x){return x>0;})|std::views::take(1);"
+        "v.clear();return r.front();}")
+example("range filter alive", "", adaptors +
+        "int f(){V v{3};auto r=v|std::views::filter([](int x){return x>0;});return r.front();}")
+example("range transformed return", "CX2004", adaptors +
+        "auto f(){V v{3};auto r=v | std::views::transform([](int n){return n+1;});return r;}")
+example("range iterators into locals", "CX2004", adaptors +
+        "auto f(){V v{1,2};return std::ranges::subrange(v.begin(),v.end());}")
+example("range iterator after view owner's destruction", "CX2004", adaptors +
+        "auto f(){V v{3};auto a=v|std::views::filter([](int x){return x>0;});return a.begin();}")
+example("range pipeline retains all inputs", "CX2003", adaptors +
+        "int f(){V a{1},b{2};auto z=std::views::zip(a,b);b.clear();return std::get<1>(z.front());}")
+example("range ref parameter", "", adaptors + "auto f(V& v){return std::views::all(v);}")
+example("range owned", "", adaptors +
+        "auto f(){return std::views::all(V{1});}")
+example("range owned take", "", adaptors + "auto f(){return V{1}|std::views::take(1);}")
+example("range generated", "", adaptors + "auto f(){auto v=std::views::iota(0,4);return v|std::views::take(2);}")
+example("range literal full", "", adaptors +
+        "int f(){V v{1};auto r=std::views::all(v);int n=r.front();v.clear();return n;}")
+example("range invalidation append", "CX2003", adaptors +
+        "int f(){V v{1,2};const int& x=v.front();v.append_range(V{4});return x;}")
+example("range invalidation assign", "CX2003", adaptors +
+        "int f(){V v{1,2};const int& x=v.front();v.assign_range(V{4});return x;}")
+example("range invalidation insert", "CX2003", adaptors +
+        "int f(){V v{1,2};const int& x=v.front();v.insert_range(v.begin(),V{4});return x;}")
+example("range resize overwrite", "CX2003", views +
+        'int f(){std::string s="abc";sv v=s;s.resize_and_overwrite(30,[](char*,std::size_t){return 0;});return v[0];}')
+example("range span duplicate", "CX2001", "#include <span>\nint f(){int a[2]={};std::span<int> x(a),y(a);return x[0]+y[1];}")
+example("range span const copy", "", "#include <span>\nint f(){int a[2]={};std::span<const int> x(a),y(a);return x[0]+y[1];}")
+example("range span copy moved", "", "#include <span>\nint f(){int a[2]={};std::span<int> x(a);auto y=x;return y[0];}")
+example("range span writable subspan", "CX2001", "#include <span>\nint f(){int a[2]={};std::span<int> x(a);auto y=x.subspan(0);return y[0]+x[0];}")
+example("range span mutate owner", "CX2008", "#include <span>\nint f(){int a[2]={};std::span<const int> r(a);a[0]=42;return r[0];}")
+example("range span read through owner", "CX2001", "#include <span>\nint f(){int a[2]={};std::span<int> r(a);int n=a[0];return r[1]+n;}")
+example("range borrow receiver", "CX2004", "struct S{int x;const int& get(bool m,const int& y){return m?x:y;}};"
+        "const int& f(bool m,const int& y){S s{3};return s.get(m,y);}")
+example("range borrow receiver explicit", "CX2011",
+        "struct S{int x;[[cx::returns_borrowed_from(1)]]const int& get(const int& y){return x;}};")
+example("range borrow excludes receiver", "", "struct S{int x;const int& get(const int& y){return y;}};"
+        "const int& f(const int& y){S s{3};return s.get(y);}")
+example("range member only", "CX2004", "struct S{int x;const int& get(){return x;}};"
+        "const int& f(){S s{3};return s.get();}")
+
+# A new wrapper does not extend the lifetime of a reference, nor does
+# passing it by value to a new thread make the referenced state shared.
+compound = "#include <tuple>\n#include <functional>\n#include <optional>\n#include <string_view>\n#include <string>\nusing R=std::reference_wrapper<int>;"
+example("wrapped pair", "CX2004", compound +
+        "auto f(){int x=1,y=2;return std::pair<int&,int&>{x,y};}")
+example("wrapped tie", "CX2004", compound + "auto f(int& x){int y=2;return std::tie(x,y);}")
+example("wrapped make tuple", "CX2004", compound + "auto f(int x){return std::make_tuple(std::ref(x));}")
+example("wrapped tuple by value", "", compound + "auto f(int x){return std::make_tuple(x);}")
+example("wrapped pair value and ref", "", compound +
+        "auto f(int& x){int y=2;return std::pair<int,int&>{y,x};}")
+example("wrapped tuple value and ref", "", compound + "auto f(int& x){return std::make_tuple(1,std::ref(x));}")
+example("wrapped loan from parameter", "", compound + "auto f(int& x){return std::tie(x);}")
+example("wrapped temporary into tuple", "CX2004", compound + "auto f(){return std::forward_as_tuple(std::string(1,'a'));}")
+example("wrapped optional ref", "CX2004", compound + "auto f(){int n=0;return std::optional<R>(n);}")
+example("wrapped optional owning", "", compound + "auto f(){int n=0;return std::optional<int>(n);}")
+example("wrapped optional view", "CX2004", compound +
+        "auto f(){std::string a(4,'c');return std::optional<std::string_view>(a);}")
+example("wrapped pair view", "CX2004", compound +
+        "auto f(){std::string a(4,'c');return std::pair<int,std::string_view>{0,a};}")
+example("wrapped optional invalidated", "CX2003", compound +
+        "int f(){std::string a(4,'c');auto q=std::make_optional(std::string_view(a));a.clear();return q.value()[0];}")
+example("wrapped pair invalidated", "CX2003", compound +
+        "int f(){std::string a(4,'c');auto q=std::pair<int,std::string_view>{0,a};a.clear();return q.second[0];}")
+example("wrapped aggregate reference", "CX2004", "struct R{int& r;};R f(){int x=0;return {x};}")
+example("wrapped aggregate own value", "", "struct R{int r;};R f(){int x=0;return {x};}")
+example("wrapped aggregate parameter", "", "struct R{int x;int& r;};R f(int& a){int v=0;return {v,a};}")
+example("wrapped aggregate named", "CX2004", "struct R{int& r;};R f(){int x=0;R w{x};return w;}")
+example("wrapped aggregate nested", "CX2004", "struct R{int& r;};struct S{R t;};S f(){int x=0;return {{x}};}")
+example("wrapped array of references", "CX2004", compound + "\n#include <array>\n" +
+        "auto f(){int n=1;return std::array<R,1>{std::ref(n)};}")
+example("wrapped lambda chain", "CX2006", "auto f(){int x=0;auto a=[&]{return x;};return [a]{return a();};}")
+example("wrapped lambda safe chain", "", "auto f(){int x=0;auto a=[x]{return x;};return [a]{return a();};}")
+example("wrapped callback into thread", "CX1015", "#include <thread>\n"
+        "void f(){int x=0;auto a=[&]{++x;};std::thread t([a]{a();});t.join();}")
+example("wrapped reference in thread", "CX1015", "#include <thread>\n"
+        "struct R{int& r;};void f(){int x=0;R s{x};std::thread t([s]{++s.r;});t.join();}")
+example("wrapped pointer in thread", "CX1015", "#include <thread>\n"
+        "struct R{int* r;};void f(){int x=0;R s{&x};std::thread t([s]{(void)s.r;});t.join();}")
+example("wrapped ref a bind", "CX1015", "#include <functional>\n#include <thread>\n"
+        "void add(int& n){n++;}void f(){int x=0;auto cb=std::bind_front(add,std::ref(x));std::thread t(cb);t.join();}")
+example("wrapped nested borrow in optional", "CX1015", "#include <thread>\n" + compound +
+        "void f(){int x=0;std::optional<R> a(x);std::thread t([a]{(void)a.has_value();});t.join();}")
+example("wrapped view in async", "CX1015", "#include <future>\n" + adaptors +
+        "void f(){V x{3};auto v=std::views::all(x);auto ret=std::async([v]{return v.front();});ret.wait();}")
+example("wrapped lambda stored in view", "CX2006", adaptors +
+        "auto f(V& v){int y=1;return v | std::views::filter([&](int x){return x>y;});}")
+example("wrapped lambda by value in view", "", adaptors +
+        "auto f(V& v){int y=1;return v | std::views::filter([y](int x){return x>y;});}")
+example("wrapped owning view ref capture", "CX2006", adaptors +
+        "auto f(){int y=1;return V{1} | std::views::filter([&](int x){return x>y;});}")
+example("wrapped returned view ref wrapper", "CX2004", compound +
+        "struct R2{const std::string_view v;};R2 f(){std::string s(3,'a');return {s};}")
+
+# A filter iterator stores a pointer to its parent even when the underlying
+# vector is still alive. Iterators into borrowed views can outlive the view.
+live_view = "auto r=v|std::views::filter([](int n){return n>0;});"
+example("parents filter iterator", "CX2004", adaptors + "auto f(V& v){" + live_view + "return r.begin();}")
+example("parents filter iterator copied", "CX2004", adaptors + "auto f(V& v){" + live_view + "auto i=r.begin();return i;}")
+example("parents filter element reference", "", adaptors + "int& f(V& v){" + live_view + "return r.front();}")
+example("parents ref view iterator", "", adaptors + "auto f(V& v){auto r=std::views::all(v);return r.begin();}")
+example("parents reverse iterator", "", adaptors + "auto f(V& v){auto r=std::views::reverse(v);return r.begin();}")
+example("parents transform iterator", "CX2004", adaptors +
+        "auto f(V& v){auto r=v|std::views::transform([](int n){return n+1;});return r.begin();}")
+example("parents dangling temporary", "CX2004", adaptors +
+        "auto f(V& v){return std::views::filter(v,[](int n){return n>0;}).begin();}")
+example("parents lifetime inner", "CX2004", adaptors +
+        "auto f(V& v){" + live_view + "decltype(r.begin()) i;{auto s=r;i=s.begin();}return *i;}")
+example("parents filter local use", "", adaptors +
+        "int f(V& v){" + live_view + "auto i=r.begin();return *i;}")
+example("parents filter local after invalidation", "CX2003", adaptors +
+        "int f(V& v){" + live_view + "auto i=r.begin();v.clear();return *i;}")
+example("parents filter copy returned", "", adaptors +
+        "auto f(V& v){" + live_view + "return r;}")
+example("parents alias after closure", "CX2004", adaptors +
+        "auto f(V& v){" + live_view + "auto& rr=r;return rr.begin();}")
+example("parents transformed take iterator", "CX2004", adaptors +
+        "auto f(V& v){auto r=v|std::views::transform([](int n){return n+1;})|std::views::take(1);return r.begin();}")
+example("parents owning iteration", "CX2004", adaptors +
+        "auto f(){auto r=std::views::all(V{2});return r.begin();}")
+example("parents count local", "", adaptors +
+        "auto f(){auto r=std::views::iota(1,10);return r.begin();}")
+example("parents borrowed subrange", "", adaptors +
+        "auto f(V& v){auto r=std::ranges::subrange(v.begin(),v.end());return r.begin();}")
+example("parents stored function", "CX2006", "#include <functional>\n"
+        "auto f(){int n=0;std::function<int()> a=[&]{return ++n;};return a;}")
+example("parents returned function", "CX2006", "#include <functional>\n"
+        "std::function<int()> f(){int n=0;return [&]{return ++n;};}")
+example("parents copied function", "CX2006", "#include <functional>\n"
+        "auto f(){int n=0;std::function<int()> a=[&]{return ++n;};auto b=a;return b;}")
+example("parents returned function value", "", "#include <functional>\n"
+        "std::function<int()> f(){int n=0;return [n]{return n;};}")
+example("parents erasure thread", "CX1015", "#include <functional>\n#include <thread>\n"
+        "void f(){int n=0;std::function<void()> a=[&]{++n;};std::thread t(a);t.join();}")
+example("parents named lambda returned through function", "CX2006", "#include <functional>\n"
+        "std::function<int()> f(){int n=0;auto a=[&]{return n;};return a;}")
+example("parents reinitialize callback", "", "#include <functional>\n"
+        "std::function<int()> f(){int n=1;std::function<int()> a=[&]{return n;};a=[]{return 2;};return a;}")
+example("parents conditionally replaced", "CX2006", "#include <functional>\n"
+        "std::function<int()> f(bool b){int n=1;std::function<int()> a=[&]{return n;};if(b)a=[]{return 2;};return a;}")
+example("parents escape outer", "CX2006", "#include <functional>\n"
+        "int f(){std::function<int()> a;{int n=2;a=[&]{return n;};}return a();}")
+example("parents safe local lambda", "", "#include <functional>\n"
+        "int f(){int n=1;std::function<int()> a=[&]{return n;};return a();}")
+
 def evaluate(i,case,opt,tmp):
     name,expect,source,extra,run = case
     path=tmp/str(i)

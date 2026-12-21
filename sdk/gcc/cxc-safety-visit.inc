@@ -300,7 +300,7 @@ graph::visit (tree t, location_t loc)
             else
               {
                 emit (action::assign, v, loc);
-                if (source_alias (v))
+                if (source_alias (v) || erased_callable (value_type (v)))
                   bind (v, rhs, loc);
               }
             if (TYPE_PTR_P (TREE_TYPE (v)) && integer_zerop (rhs))

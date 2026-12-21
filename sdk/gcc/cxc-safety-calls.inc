@@ -87,11 +87,21 @@ graph::returning (tree x, location_t loc)
       return;
     }
   tree owner = subject (x);
-  if (captured.count (owner) || captures_reference (value_type (x)))
+  tree returned_type = TREE_TYPE (TREE_TYPE (fn));
+  if (captured.count (owner) || captures_reference (value_type (x))
+      || captures_reference (returned_type))
     reject (loc, 2006, "returning a lambda with borrowed captures");
+  if (erased_callable (returned_type))
+    {
+      callback cb = callback_input (x, scope);
+      if (cb.borrowed)
+        reject (loc, 2006, "returning a callable with borrowed captures");
+      emit (action::callback_return, cb.source, loc);
+    }
   if (!borrow_result)
     return;
   provenance info;
+  info.needs_parent = retains_parent (returned_type);
   info.collect (x);
   if (info.exhausted)
     reject (loc, 2011, "unable to resolve return provenance");
@@ -118,6 +128,19 @@ graph::returned_source (tree storage_owner, location_t loc)
     {
       reject (loc, 2004, "returning a borrow of a by-value parameter",
               DECL_SOURCE_LOCATION (storage_owner));
+      return;
+    }
+  if (DECL_IOBJ_MEMBER_FUNCTION_P (fn) && storage_owner == DECL_ARGUMENTS (fn))
+    {
+      // Attribute indexes name explicit parameters. A reference to a
+      // member requires a separate edge even if other exits return a
+      // reference to a parameter.
+      if (!declared_sources.empty ())
+        reject (loc, 2011, "return borrows the receiver outside the declared sources",
+                DECL_SOURCE_LOCATION (fn));
+      if (std::find (observed_sources.begin (), observed_sources.end (), 0u)
+          == observed_sources.end ())
+        observed_sources.push_back (0);
       return;
     }
   unsigned index = 0;
@@ -223,6 +246,14 @@ graph::visit_call (tree x, location_t loc)
                      || (src && source_alias (src)) || view_type (value_type (a))))
         require (loc, "concurrency", 1015,
                  "transferring a borrow to an asynchronous task requires unsafe(concurrency)");
+      if (spawns && erased_callable (value_type (a)))
+        {
+          callback cb = callback_input (a, scope);
+          if (cb.borrowed)
+            require (loc, "concurrency", 1015,
+                     "transferring a borrowed callable requires unsafe(concurrency)");
+          emit (action::callback_send, cb.source, loc);
+        }
       if (releases && !i)
         {
           if (!src && slots.count (strip (a)))
@@ -231,7 +262,7 @@ graph::visit_call (tree x, location_t loc)
           continue;
         }
       if (src && !member && !cast_only && !decl_in_std_namespace_p (target)
-          && mutable_argument (target, i))
+          && !in_ranges (target) && mutable_argument (target, i))
         {
           tree actual = value_type (src);
           if (std_type (actual))
@@ -258,8 +289,9 @@ graph::visit_call (tree x, location_t loc)
         {
           bool through_reference = assignment && TYPE_REF_P (TREE_TYPE (receiver));
           emit (through_reference ? action::store : action::assign, receiver, loc);
-          if (!through_reference && n > 1 && source_alias (receiver))
-            bind (receiver, arg (x, 1), loc);
+          if (!through_reference && n > 1
+              && (source_alias (receiver) || erased_callable (type)))
+            bind (receiver, ctor && tuple_like_wrapper (type) ? x : arg (x, 1), loc);
           if (nullable (type))
             {
               tree input = n > 1 ? value_type (arg (x, 1)) : NULL_TREE;
@@ -292,7 +324,9 @@ graph::visit_call (tree x, location_t loc)
       if (one_of (name, {"push_back", "push_front", "emplace", "emplace_back", "emplace_front",
                          "reserve", "resize", "shrink_to_fit", "clear", "erase", "insert",
                          "pop_back", "pop_front", "reset", "release", "assign",
-                         "append", "replace", "remove", "remove_if", "rehash"}))
+                         "append", "replace", "remove", "remove_if", "rehash",
+                         "append_range", "prepend_range", "assign_range", "insert_range",
+                         "insert_range_after", "replace_with_range", "resize_and_overwrite"}))
         emit (action::invalidate, receiver, loc);
       if (nullable (type))
         {

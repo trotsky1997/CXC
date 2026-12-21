@@ -7,7 +7,8 @@ namespace cx_check {
 enum class action {
   nop, start_uninit, read, assign, mutate, lend, consume, destroy, release,
   load, invalidate, require_value, require_error, prove_value, prove_empty,
-  forget_value, abandon, part_read, part_write, escape, throw_alias, store
+  forget_value, abandon, part_read, part_write, escape, throw_alias, store,
+  callback_save, callback_return, callback_send
 };
 struct event {
   action what;
@@ -35,6 +36,7 @@ struct state {
   // to an intermediate view must leave copies of that view untouched.
   map<tree, loan> loans;
   map<tree, stamp> invalid;
+  map<tree, int> callbacks;
   live_set present, empty;
   map<tree, set<HOST_WIDE_INT> > initialized;
 };
@@ -43,7 +45,9 @@ static bool
 storage (tree v)
 {
   return v && (TREE_CODE (v) == PARM_DECL || TREE_CODE (v) == VAR_DECL)
-         && !DECL_ARTIFICIAL (v) && value_type (v) && DECL_NAME (v);
+         && (!DECL_ARTIFICIAL (v)
+             || (TREE_CODE (v) == PARM_DECL && DECL_NAME (v) == this_identifier))
+         && value_type (v) && DECL_NAME (v);
 }
 
 static bool
@@ -53,12 +57,12 @@ local_storage (tree v)
          && !DECL_EXTERNAL (v) && DECL_FUNCTION_SCOPE_P (v);
 }
 
+#include "cxc-safety-range.inc"
+
 static bool
 view_type (tree t)
 {
-  return t && (TYPE_REF_P (t) || one_of (type_name (t),
-              {"basic_string_view", "span", "reference_wrapper", "__normal_iterator",
-               "_List_iterator", "_List_const_iterator", "_Deque_iterator"}));
+  return borrowed_object (t);
 }
 
 static tree
@@ -131,6 +135,12 @@ result_expression (tree x)
   if (TREE_CODE (x) == COMPOUND_EXPR)
     {
       tree lhs = strip (TREE_OPERAND (x, 0));
+      // NRVO can append a write to an artificial cleanup flag after
+      // initialization of the result slot. The returned object is on
+      // the left of this compiler-generated comma, not the flag value.
+      if (lhs && TREE_CODE (lhs) == INIT_EXPR
+          && TREE_CODE (TREE_OPERAND (lhs, 0)) == RESULT_DECL)
+        return lhs;
       if (lhs && TREE_CODE (lhs) == TARGET_EXPR && TARGET_EXPR_SLOT (lhs) == strip (rhs))
         return lhs;
     }
@@ -232,6 +242,7 @@ struct provenance {
   live_set values;
   bool temporary = false;
   bool extended = false;
+  bool needs_parent = false;
   bool exhausted = false;
   unsigned work = 0;
 
@@ -272,25 +283,81 @@ struct provenance {
       case TARGET_EXPR:
         {
           tree t = value_type (x);
-          if (t && !view_type (t) && !TYPE_PTR_P (t))
+          if (t && ((!view_type (t) && !TYPE_PTR_P (t))
+                    || (needs_parent && range_instance (t))))
             temporary = true;
           collect (TARGET_EXPR_INITIAL (x), depth + 1);
+          break;
+        }
+      case CONSTRUCTOR:
+        {
+          unsigned HOST_WIDE_INT index;
+          tree field, element;
+          FOR_EACH_CONSTRUCTOR_ELT (CONSTRUCTOR_ELTS (x), index, field, element)
+            {
+              tree type = TREE_TYPE (x);
+              tree part = field && TREE_CODE (field) == FIELD_DECL ? TREE_TYPE (field)
+                          : type && TREE_CODE (type) == ARRAY_TYPE ? TREE_TYPE (type)
+                          : NULL_TREE;
+              if (!part || borrowed_element (part))
+                collect (element, depth + 1);
+            }
           break;
         }
       case CALL_EXPR: case AGGR_INIT_EXPR:
         {
           tree f = callee (x);
           auto indexes = call_sources (f);
+          tree product = f && DECL_CONSTRUCTOR_P (f) ? DECL_CONTEXT (f) :
+                         f ? non_reference (TREE_TYPE (TREE_TYPE (f))) : NULL_TREE;
           if (!indexes.empty ())
             {
               for (unsigned i : indexes)
                 {
-                  unsigned index = i - 1 + !!DECL_IOBJ_MEMBER_FUNCTION_P (f);
+                  // Zero is internal to inference and denotes the object.
+                  unsigned index = i ? i - 1 + !!DECL_IOBJ_MEMBER_FUNCTION_P (f) : 0;
                   tree a = arg (x, index);
                   if (!a || !borrow_parameter (parameter_type (f, index)))
                     exhausted = true;
                   else
                     collect (a, depth + 1);
+                }
+            }
+          else if (f && tuple_like_wrapper (product) && borrowed_object (product)
+                   && (DECL_CONSTRUCTOR_P (f)
+                       || (decl_in_std_namespace_p (f)
+                           && one_of (name_of (f), {"tie", "make_pair", "make_tuple",
+                                                    "forward_as_tuple", "make_optional",
+                                                    "bind_front", "bind_back"}))))
+            {
+              int first = DECL_CONSTRUCTOR_P (f) ? 1 : 0;
+              tree elements = tuple_elements (product);
+              if (elements && TREE_VEC_LENGTH (elements) != arg_count (x) - first)
+                elements = NULL_TREE;
+              for (int i = first; i < arg_count (x); ++i)
+                if (!elements || borrowed_element (TREE_VEC_ELT (elements, i - first)))
+                  collect (arg (x, i), depth + 1);
+            }
+          else if (f && in_ranges (f) && !DECL_CONSTRUCTOR_P (f)
+                   && !DECL_CONV_FN_P (f)
+                   && (DECL_OVERLOADED_OPERATOR_IS (f, CALL_EXPR)
+                       || DECL_OVERLOADED_OPERATOR_IS (f, BIT_IOR_EXPR))
+                   && borrow_parameter (TREE_TYPE (TREE_TYPE (f))))
+            {
+              // Ranges customization points have an implicit, usually
+              // stateless, receiver. Track the range inputs themselves.
+              int first = DECL_IOBJ_MEMBER_FUNCTION_P (f) ? 1 : 0;
+              tree result = non_reference (TREE_TYPE (TREE_TYPE (f)));
+              const char *name = type_name (result);
+              bool multi = one_of (name, {"zip_view", "zip_transform_view", "concat_view",
+                                          "cartesian_product_view", "join_with_view"});
+              if (!strcmp (name, "zip_transform_view") && first)
+                ++first;
+              for (int i = first; i < arg_count (x); ++i)
+                {
+                  collect (arg (x, i), depth + 1);
+                  if (!multi)
+                    break;
                 }
             }
           else if (f && !DECL_CONSTRUCTOR_P (f)
@@ -318,10 +385,44 @@ struct provenance {
   }
 };
 
+// Preserve a reference-capturing callable's obligations when a
+// std::function constructor erases its type. The copy source is resolved
+// at the assignment site, after the control-flow merge.
+struct callback {
+  tree source = NULL_TREE;
+  bool borrowed = false;
+  int level = 0;
+};
+
+static callback
+callback_input (tree x, int level)
+{
+  for (unsigned depth = 0; x && depth < 48; ++depth)
+    {
+      x = strip (x);
+      if (!x)
+        break;
+      tree type = value_type (x);
+      if (captures_loan (type) || borrowed_object (type))
+        return {subject (x), true, level};
+      if (TREE_CODE (x) == TARGET_EXPR)
+        x = TARGET_EXPR_INITIAL (x);
+      else if (TREE_CODE (x) == COMPOUND_EXPR)
+        x = result_expression (x);
+      else if (call_p (x) && callee (x) && DECL_CONSTRUCTOR_P (callee (x))
+               && erased_callable (DECL_CONTEXT (callee (x))))
+        x = arg (x, 1);
+      else
+        return {subject (x), false, level};
+    }
+  return {NULL_TREE, !!x, level};
+}
+
 struct graph {
   tree fn;
   vector<step> code;
   vector<loan> bindings;
+  vector<callback> erased;
   vector<unsigned> tail;
   vector<vector<unsigned> > breaks, continues, exceptions;
   struct dispatch { vector<unsigned> entry; bool has_default; };
@@ -393,9 +494,16 @@ struct graph {
     if (!storage (v) || !x)
       return;
     tree type = TREE_TYPE (v);
+    if (erased_callable (value_type (v)))
+      {
+        unsigned site = push (action::callback_save, v, loc);
+        code[site].operation.part = erased.size ();
+        erased.push_back (callback_input (x, scope));
+      }
     if (source_alias (v))
       {
         provenance info;
+        info.needs_parent = retains_parent (type);
         info.collect (x);
         if (info.exhausted)
           reject (loc, 2011, "unable to resolve the source of a borrow");
@@ -403,7 +511,7 @@ struct graph {
           reject (loc, 2004, "borrow would outlive a temporary owner");
         if (info.extended)
           info.values.insert (v);
-        bool write = TYPE_REF_P (type) && !CP_TYPE_CONST_P (TREE_TYPE (type));
+        bool write = writable_loan (type);
         unsigned site = push (action::lend, v, loc);
         code[site].operation.part = bindings.size ();
         bindings.push_back ({std::move (info.values), loc, write});
@@ -414,13 +522,7 @@ struct graph {
 
   static bool captures_reference (tree type)
   {
-    if (!type || !LAMBDA_TYPE_P (type))
-      return false;
-    for (tree field = TYPE_FIELDS (type); field; field = DECL_CHAIN (field))
-      if (TREE_CODE (field) == FIELD_DECL
-          && (view_type (TREE_TYPE (field)) || TYPE_PTR_P (TREE_TYPE (field))))
-        return true;
-    return false;
+    return captures_loan (type);
   }
 
   bool projection (tree x, location_t loc, bool write);
