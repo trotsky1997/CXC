@@ -137,6 +137,33 @@ private def callRow (old next : Owner) (kind : Effect) (externalCall : Bool) : I
     ("source", toJson source)]
   IO.println data.compress
 
+private def presenceRow (kind : Effect) (externalCall checked : Bool) : IO Unit := do
+  let old := [some outside.depth]
+  let input := if kind == .replace then [some inside.depth] else []
+  let result := afterCall kind old input
+  let roots := if checked then onPresence result else result
+  let pass := mayRead roots
+  let name := "optional-presence-" ++ (if externalCall then "opaque" else reprStr kind) ++
+    (if checked then "-checked" else "-unguarded")
+  unless pass == (checked || kind == .replace) do
+    throw (IO.userError ("unexpected presence decision for " ++ name))
+  let (helper, site) := match kind with
+    | .clear => ("void put(R& out) { out.reset(); }", "put(r);")
+    | .replace => ("void put(R& out, int& src) { out.emplace(src); }", "put(r, local);")
+    | .unknown => if externalCall then ("void put(R&);", "put(r);")
+      else ("void put(R& out, bool test) { if (test) out.reset(); }", "put(r, branch);")
+  let use := if checked then "if (r) return *r; return 0;" else "return *r;"
+  let source := "#include <optional>\nusing R=std::optional<int&>;\n" ++ helper ++
+    "\nint run(int& a, bool branch) {\n  int local=7; R r(a); " ++ site ++ " " ++ use ++ "\n}\n"
+  let data := Json.mkObj [
+    ("name", toJson name), ("model", toJson "Strict.OptionalRef"), ("edition", toJson 26),
+    ("term", toJson ("mayRead " ++ (if checked then "onPresence " else "") ++
+      "afterCall " ++ reprStr kind)), ("depths", toJson roots),
+    ("accept", toJson pass), ("mode", toJson "strict"), ("portable", toJson false),
+    ("code", toJson (if pass then "" else "CX2005")), ("grants", toJson ([] : List String)),
+    ("source", toJson source)]
+  IO.println data.compress
+
 def main : IO Unit := do
   for (a, b) in [(inside, outside), (outside, inside)] do
     for p in probes b (b.depth == 0) do
@@ -147,3 +174,7 @@ def main : IO Unit := do
     for kind in [Effect.clear, .replace, .unknown] do
       callRow old next kind false
     callRow old next .unknown true
+  for checked in [false, true] do
+    for kind in [Effect.clear, .replace, .unknown] do
+      presenceRow kind false checked
+    presenceRow .unknown true checked

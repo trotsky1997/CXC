@@ -15,6 +15,8 @@ run_cmd do
     ``Strict.OptionalRef.update_covers, ``Strict.OptionalRef.swap_groups_covers,
     ``Strict.OptionalRef.forgotten_sibling,
     ``Strict.OptionalRef.call_covers, ``Strict.OptionalRef.unknown_call_needs_both,
+    ``Strict.OptionalRef.call_engaged, ``Strict.OptionalRef.onPresence_covers,
+    ``Strict.OptionalRef.stale_presence,
     ``Strict.Address.sound, ``Strict.Address.fallback, ``Strict.Address.failed_operand,
     ``Strict.Address.weak_counterexample, ``Strict.Address.weak_delegates,
     ``Strict.Transport.widen, ``Strict.Transport.combine, ``Strict.Transport.captures,

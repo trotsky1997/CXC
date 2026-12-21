@@ -606,7 +606,15 @@ checks the two counterexamples to keeping only the old or only the
 incoming input. Establishing that an analyzed body has the claimed
 effect is a frontend obligation.
 
-The optional proof switch adds 50 generated C++26 translation units. Use
+The wrapper and the object it references have separate state. For
+example, after `R r(n); unknown(r);` the object `n` can remain live
+even if `unknown` cleared `r`. `stale_presence` constructs such a
+transition with no new borrowed arguments. `call_engaged` justifies
+an unguarded read only for an all-present summary. A fresh `if (r)`
+retains the actual referent on its true edge by `onPresence_covers`.
+The CXC cases also check the exception handler after an opaque call.
+
+The optional proof switch adds 58 generated C++26 translation units. Use
 an independent compiler and standard library that implement `optional<T&>`.
 The C++29 safety group additionally tests `map::lookup` and `get_ptr`.
 The versioned [SDK probes](../sdk/PROFILE.md) test the standard library

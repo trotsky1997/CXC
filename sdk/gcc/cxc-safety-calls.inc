@@ -605,12 +605,17 @@ graph::visit_call (tree x, location_t loc)
   // persistent storage. Keep every candidate until a definite overwrite.
   for (int output : possible_writes)
     {
-      tree dest = exchange_slot (strip (arg (x, output)));
+      tree object = strip (arg (x, output));
+      tree dest = exchange_slot (object);
       if (!dest)
         {
           reject (loc, 2011, "unable to resolve the optional output of a call");
           continue;
         }
+      // A reference optional has its own presence bit. Revoking the
+      // referent alone does not invalidate a check on the wrapper.
+      HOST_WIDE_INT part = storage (object) ? direct_slot : tested_slot (object, dest);
+      tag (action::forget_value, dest, loc, part);
       for (int i = 0; i < n; ++i)
         if (i != output)
           {

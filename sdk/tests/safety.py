@@ -1046,6 +1046,21 @@ for name, code, body in [
         ("sibling null", "CX2004", "R f(int& n){struct H{R a,b;};int x=1;H h{n,x};h.a=std::nullopt;return h.b;}")]:
     optional_ref_case("call "+name,code,body)
 
+# Unknown rebinding includes the possible empty state, even with no new
+# candidate source. A new guard or a known replacement can establish presence.
+for name, code, helper, body in [
+        ("external", "CX2005", "void put(R&);", "R r(n);put(r);return *r;"),
+        ("conditional", "CX2005", "void put(R& r,bool b){if(b)r.reset();}", "R r(n);put(r,b);return *r;"),
+        ("prechecked", "CX2005", "void put(R&);", "R r(n);if(r){put(r);return *r;}return 0;"),
+        ("alias", "CX2005", "void put(R&);", "R r(n);R& a=r;if(r){put(a);return *r;}return 0;"),
+        ("field", "CX2005", "void put(R&);", "struct H{R a;};H h{n};if(h.a){put(h.a);return *h.a;}return 0;"),
+        ("parameter", "CX2005", "void put(R&);", "if(p){put(p);return *p;}return 0;"),
+        ("caught", "CX2005", "void put(R&);", "R r(n);try{put(r);}catch(...){return *r;}return 0;"),
+        ("rechecked", "", "void put(R&);", "R r(n);put(r);if(r)return *r;return 0;"),
+        ("replaced", "", "void put(R&);", "R r(n);put(r);r.emplace(n);return *r;"),
+        ("observer", "", "void put(R& r){(void)r.has_value();}", "R r(n);put(r);return *r;")]:
+    optional_ref_case("presence "+name,code,helper+"int run(R& p,int& n,bool b){"+body+"}")
+
 # Field updates keep the other origins of the enclosing aggregate.
 for name, code, body in [
         ("field member swap", "CX2004", "H h{n};R r(x);h.a.swap(r);return h.a;"),

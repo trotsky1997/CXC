@@ -240,6 +240,36 @@ theorem call_covers (l : Layout) {m : State} {h : Summary} (i : Slot)
   | reset => simp [afterCall]
   | retain arg => simp [afterCall, visible _ arg]
 
+/-- An unknown call may clear an engaged optional without receiving any
+    other borrowed inputs. Refine the alternatives only on a fresh guard. -/
+def onPresence (roots : List (Option Nat)) := roots.filter Option.isSome
+
+theorem call_engaged (l : Layout) {m : State} {h : Summary} (i : Slot)
+    {kind : Effect} {arguments : List (Option Owner)} {newValue : Option Owner}
+    {roots : List (Option Nat)}
+    (exec : Call kind (m i) arguments newValue)
+    (input : Covers (expand l h) m)
+    (visible : ∀ v ∈ arguments, v.map Owner.depth ∈ roots)
+    (check : mayRead (expand l (update l h i (afterCall kind (expand l h i) roots)) i)) :
+    ∃ v, newValue = some v := by
+  have bound := List.all_eq_true.mp check _ (call_covers l i exec input visible i)
+  cases newValue with
+  | none => simp at bound
+  | some v => exact ⟨v, rfl⟩
+
+theorem onPresence_covers (roots : List (Option Nat)) {v : Owner}
+    (covered : some v.depth ∈ roots) :
+    some v.depth ∈ onPresence roots ∧ mayRead (onPresence roots) = true := by
+  constructor
+  · simp [onPresence, covered]
+  · exact List.all_eq_true.mpr fun _ member => (List.mem_filter.mp member).2
+
+theorem stale_presence :
+    Call .unknown (some outside) [] none ∧
+    mayRead [some outside.depth] = true ∧
+    mayRead (afterCall .unknown [some outside.depth] []) = false := by
+  exact ⟨Call.reset, rfl, rfl⟩
+
 theorem unknown_call_needs_both :
     let localRoot := [some inside.depth]
     let remote := [some outside.depth]
