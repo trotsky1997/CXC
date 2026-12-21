@@ -28,6 +28,12 @@ cxc -std=c++29 --experimental=pattern-matching match.cpp -o match
 
 宿主编译器生成的程序会输出 `42`。要单独启用功能，使用 `--experimental=pattern-matching`、`--experimental=contracts` 或 `--experimental=reflection`。合并的 `--experimental` 一起选择这三项。模块需要单独开启。
 
+## 标准库配置
+
+当前标准库增量补齐 `std::ranges::any_view` 的构造约束，并避免对所存目标进行多余移动；freestanding 库也已提供 latch 和 barrier。构造正反例、同步行为及非法操作的终止检查应分别保留，它们与语言能力探针各自回答不同问题。
+
+头文件、运行库归档和库存清单组成一个 SDK 版本。库存现在也记录已安装的 `ranges` 头，验证 SDK 时会检测其变化。该增量只覆盖已实现条款，GNU 前端和整个 C++29 的符合性仍按各自记录核对。
+
 ## 在 CX 中声明探测要求
 
 项目可以在清单中声明需要的功能，再检查实际目标工具链。

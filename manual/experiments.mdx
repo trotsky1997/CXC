@@ -28,6 +28,12 @@ cxc -std=c++29 --experimental=pattern-matching match.cpp -o match
 
 With the hosted compiler the program prints `42`. To isolate one experiment, use `--experimental=pattern-matching`, `--experimental=contracts` or `--experimental=reflection`. The combined `--experimental` flag opts into all three. Modules have their own switch.
 
+## Library profiles
+
+The current library update constrains `std::ranges::any_view` construction and avoids an unnecessary move of its stored target. It also provides latch and barrier support in the freestanding library. Keep positive and negative construction tests alongside synchronization and runtime termination tests; these are separate from language feature probes.
+
+Library headers, runtime archives and their inventories form one SDK version. The inventory now records the installed `ranges` header as well, so changing it is detected during SDK verification. A header update alone does not mean the GNU frontend was rebuilt or that every C++29 library requirement is implemented.
+
 ## Request probes in CX
 
 A CX project can declare the features it needs. Check support on the actual target toolchain.

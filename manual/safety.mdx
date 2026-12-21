@@ -39,6 +39,12 @@ The parser tracks explicit grants. The type checker validates built-in operation
 
 Native instrumentation covers signed overflow, division, shift counts, certain array indices, floating conversion, null, alignment and selected invalid value representations. `--portable` adds static restrictions when an operation would depend on native instrumentation. Code may need explicit checked arithmetic. A successful portable check still depends on equivalent source, preprocessing and dependency behavior.
 
+## Follow optional references across calls
+
+The verifier tracks recognized writes to optional reference targets across calls. A return cannot expose a known local target after such a write. An opaque call that may change an optional invalidates its previous presence fact, so later dereference needs a fresh guard or checked access. Unsupported call shapes remain subject to conservative rejection.
+
+The current hosted regression includes both rejected dangling targets and accepted writes to caller-owned objects. Keep source and compiler identities with the result; later standard library or frontend changes need their own checks.
+
 ## Declare only the required capability
 
 ```cpp
