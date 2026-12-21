@@ -57,8 +57,9 @@
   <span class="hljs-attr">--work</span> /var/tmp/cxc-full \
   <span class="hljs-attr">--archive</span> /var/tmp/cxc-17/distfiles/gcc-17-20261213.tar.xz \
   <span class="hljs-attr">-j</span> 6 <span class="hljs-attr">--test</span></code></pre></div><p>构建使用 CXC 编译 C++，用配套的 GCC 编译 C。第二代使用相同的配置位置和全新的对象文件。查看 <code>bootstrap-full.json</code> 中的 <code>producer</code>、<code>producerC</code>、比较清单和差异。仅在输入完全相同时使用 <code>--resume</code>。</p>
+<p>如果构建在组装 CXC 驱动时中断，给原命令加上 <code>--resume</code> 即可继续。脚本将未完成的引擎、安装目录和私有编译器副本移到工作区的 <code>linux/interrupted-&lt;时间戳&gt;/</code> 下。当代可以复用已编译的 GNU 对象，下一代仍从全新的对象目录开始。</p>
 <h2 id="种子版本过旧时">种子版本过旧时<a href="#种子版本过旧时" class="anchor" aria-label="链接到该标题">#</a></h2><p>联合自举会将 <code>share/cxc/gcc-source.json</code> 与 <code>sdk/gcc.lock.json</code>、所有 <code>sdk/patches/*.patch</code> 和 <code>sdk/gcc/*.inc</code> 逐项比对。它还会将 <code>share/cxc/library.json</code> 与生成脚本、上游源码树、自有标准库头文件和生成结果比对。驱动的链接输入与编译器前端分别计算摘要。两代报告的 <code>hosted</code> 字段都记录这四个摘要。</p>
-<p>修改前端或标准库适配层后，需要从相同版本的源码重新构建宿主 SDK。完整自举会隔离旧种子，让它编译新一代 GNU 组件。手工更改清单无法更新编译器或库。摘要用于发现受信任输入和构建结果之间的变化，不能证明种子发布者的身份。</p>
+<p>修改前端或标准库适配层后，需要从相同版本的源码重新构建宿主 SDK。完整自举会隔离旧种子，让它编译新一代 GNU 组件。自举脚本先核对旧清单里的每个文件，再替换私有副本中的 GNU 链接输入。旧编译器继续使用自己的前端和头文件。新一代自行安装头文件并生成新清单。因此，早于 <code>cx/decimal.hpp</code> 的种子仍能参与自举。如果旧清单中列出的文件缺失或内容发生变化，构建会失败。摘要用于发现受信任输入和构建结果之间的变化，不能证明种子发布者的身份。</p>
 
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/runtime/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>选择运行时</a><a rel="next" href="../../../zh/guide/contribute/">阅读与修改源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/bootstrap.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
