@@ -34,11 +34,13 @@ def main():
     assert {p.stem for p in headers.glob("*.cppm")} == modules | {"std"}
     assert "export module std;" in (headers / "std.cppm").read_text(encoding="utf-8")
     for header in ("std.hpp", "memory.hpp", "string.hpp", "vector.hpp", "ranges.hpp", "decimal.hpp", "print.hpp",
-                   "thread.hpp", "mutex.hpp", "condition_state.hpp", "condition_variable.hpp"):
+                   "thread.hpp", "mutex.hpp", "condition_state.hpp", "condition_variable.hpp",
+                   "latch.hpp", "barrier.hpp"):
         assert (headers / header).is_file()
     interface = ROOT / "sdk/libstdcxx/cxlib"
     assert {p.name for p in interface.iterdir()} == {"memory", "vector", "string", "format", "print", "charconv",
-                                                        "thread", "mutex", "condition_variable", "cstdlib"}
+                                                        "thread", "mutex", "condition_variable", "latch",
+                                                        "barrier", "cstdlib"}
     for name in modules:
         assert f"export module cx.{name};" in (headers / (name + ".cppm")).read_text(encoding="utf-8")
         assert (headers / (("freestanding" if name == "runtime" else name) + ".hpp")).is_file()

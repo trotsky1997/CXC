@@ -32,5 +32,7 @@
 #include <variant>
 #include "mutex.hpp"
 #include "condition_variable.hpp"
+#include "latch.hpp"
+#include "barrier.hpp"
 #include "thread.hpp"
 #include "print.hpp"

@@ -306,6 +306,19 @@ class Case:
             self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_USE_HEADERS", "extensions.cpp",
                          *libs, "-o", EXE])
             self.invoke([], program=True)
+        elif task == "cxlib-coordination-guards":
+            standalone = ["--runtime=freestanding", "-std=c++29", self.opt, "-Werror"]
+            self.invoke([*standalone, "-c", "barrier_throwing.cpp", "-o", "bad.o"],
+                        rejected=True, pattern="barrier completion must be callable without throwing")
+            self.invoke([*standalone, "--strict", "coordination_strict.cpp", "-o", EXE])
+            self.check_imports(sync=True)
+            self.invoke([], program=True)
+            self.invoke([*standalone, "coordination_guards.cpp", "-o", EXE])
+            self.check_imports(sync=True)
+            for operation in ("negative", "large", "underflow", "overflow", "barrier", "zero",
+                              "surplus", "drop", "foreign", "moved", "reused"):
+                require(self.invoke([operation], program=True).strip() == "rejected",
+                        f"invalid synchronization operation accepted on {operation}")
         elif task == "cxlib-condition-guards":
             self.invoke(["--runtime=freestanding", "-std=c++23", self.opt, "-Werror",
                          "condition_guards.cpp", "-o", EXE])
@@ -329,6 +342,9 @@ class Case:
                 resumed, joined = map(int, sample.split())
                 require(sorted(str(joined)) == ["1", "2", "3"], "missing hosted TLS destructor")
                 self.observations["hostedThreadExit"] = {"resumed": resumed, "joined": joined}
+                self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_HOSTED_REFERENCE",
+                             "coordination.cpp", "-o", EXE])
+                self.invoke([], program=True)
             if "module" in task:
                 inc = self.cx.parents[1] / "include/c++/17.0.0/cx"
                 common += ["-fmodules"]
@@ -337,6 +353,8 @@ class Case:
             programs = [sources]
             if "condition" in task:
                 programs.append(["condition_time.cpp", *sources[1:]])
+                # Reuse the same std BMI for every synchronization test.
+                programs.append(["coordination.cpp", *sources[1:]])
             for program in programs:
                 self.invoke([*common, "-Wall", "-Wextra", *program, "-o", EXE])
                 self.check_imports(sync=True)
@@ -559,6 +577,7 @@ def main():
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
                         "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",
+                        "cxlib-coordination-guards",
                         "cxlib-condition-module-23", "cxlib-condition-module-29"])
         special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
         if sys.platform == "linux":

@@ -115,6 +115,52 @@ The [timing tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/specia
 
 For a hosted build, the SDK also includes [six application modules](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx). They are extensions outside the ISO standard library. See the [combined example](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp). Build with `-DCX_USE_HEADERS` for the header form. When building it directly, use `-pthread` and, on Windows, link `-lws2_32`.
 
+### Coordinate several phases
+
+Save this as `batch.cpp`. A [latch](https://eel.is/c%2B%2Bdraft/thread.latch.class) lets the reader wait for the first value. A [barrier](https://eel.is/c%2B%2Bdraft/thread.barrier.class) keeps the worker from changing it until the reader has inspected it. The reader waits for the second phase to finish before checking the doubled value.
+
+```cpp
+#include <barrier>
+#include <latch>
+#include <memory>
+#include <thread>
+
+struct Batch {
+    std::latch ready{1};
+    std::barrier<> stage{2};
+    int value = 0;
+};
+
+int main() {
+    auto batch = std::make_shared<Batch>();
+    std::thread worker([batch] {
+        batch->value = 21;
+        batch->ready.count_down();
+        batch->stage.arrive_and_wait();
+        batch->value *= 2;
+        batch->stage.arrive_and_drop();
+    });
+    batch->ready.wait();
+    bool ok = batch->value == 21;
+    batch->stage.arrive_and_wait();
+    batch->stage.arrive_and_wait();
+    ok = ok && batch->value == 42;
+    worker.join();
+    return ok ? 0 : 1;
+}
+```
+
+```bash
+cxc --strict --runtime=freestanding -std=c++29 -O2 batch.cpp -o batch
+./batch
+```
+
+On Windows, pass `-o batch.exe` and run `.\batch.exe`. The program exits with code 0 when both values match. The same types are available through `import std;` in the C++23 and C++29 profiles.
+
+A latch opens once. Its count can start at zero. Use `arrive_and_wait(n)` to contribute several arrivals and then wait. A barrier resets its count after each completion. Each `arrive_and_drop()` contributes one arrival and removes one participant from future phases. An empty barrier has no participants and cannot be reused.
+
+CXC runs a nonthrowing completion on the last arrival even when no thread waits. When splitting arrival from waiting, pass the returned token to the same barrier as `gate.wait(std::move(token))` during that phase or the following one. The standalone implementation terminates on invalid counts, foreign tokens and tokens that have already been moved or consumed. Keep both objects alive until all users finish. See the [coordination tests](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/coordination.cpp).
+
 ## Import a freestanding standard module
 
 Save this as `hello.cpp`. On Linux x86-64 and Windows x64, the `cxlib++/1` profile provides a subset of module `std`. Its `std::println` implementation writes through the CX runtime without a system C++ library.

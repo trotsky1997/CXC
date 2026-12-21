@@ -115,6 +115,52 @@ int main() {
 
 宿主环境中还提供[六个应用模块](https://github.com/trotsky1997/CXC/tree/main/sdk/runtime/include/cx)，与 ISO 标准库分开维护。可以参考[联合示例](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/extensions.cpp)。选择头文件形式时传入 `-DCX_USE_HEADERS`。直接调用编译器构建该示例需要 `-pthread`，Windows 还要链接 `-lws2_32`。
 
+### 协调多个线程的工作阶段
+
+将以下代码保存为 `batch.cpp`。[单次计数器](https://eel.is/c%2B%2Bdraft/thread.latch.class)让读取线程等到第一个值就绪。[屏障](https://eel.is/c%2B%2Bdraft/thread.barrier.class)确保工作线程等待读取线程检查完这个值再进行修改。读取线程等到第二个阶段结束，再检查翻倍后的值。
+
+```cpp
+#include <barrier>
+#include <latch>
+#include <memory>
+#include <thread>
+
+struct Batch {
+    std::latch ready{1};
+    std::barrier<> stage{2};
+    int value = 0;
+};
+
+int main() {
+    auto batch = std::make_shared<Batch>();
+    std::thread worker([batch] {
+        batch->value = 21;
+        batch->ready.count_down();
+        batch->stage.arrive_and_wait();
+        batch->value *= 2;
+        batch->stage.arrive_and_drop();
+    });
+    batch->ready.wait();
+    bool ok = batch->value == 21;
+    batch->stage.arrive_and_wait();
+    batch->stage.arrive_and_wait();
+    ok = ok && batch->value == 42;
+    worker.join();
+    return ok ? 0 : 1;
+}
+```
+
+```bash
+cxc --strict --runtime=freestanding -std=c++29 -O2 batch.cpp -o batch
+./batch
+```
+
+Windows 下使用 `-o batch.exe`，运行 `.\batch.exe`。两个值都符合预期时，程序以 0 退出。C++23 和 C++29 配置都可通过 `import std;` 使用这些类型。
+
+`std::latch` 只在计数降到零时开放一次，也可以从零开始。使用 `arrive_and_wait(n)` 可一次贡献多个计数并等待。`std::barrier` 每个阶段结束时重置计数。每次 `arrive_and_drop()` 都会计入当前阶段，并使后续各阶段的参与者减少一人。参与人数已为零的屏障不能继续使用。
+
+在 CXC 中，最后到达的线程执行不会抛出异常的完成回调，即使没有线程等待也会执行。若分开调用到达和等待，必须在当前或紧接着的下一阶段，将返回的令牌传给同一屏障的 `gate.wait(std::move(token))`。独立运行库遇到无效计数、其他屏障的令牌或已被移动或消费的令牌时会终止程序。所有参与者结束操作前须保持两个同步对象存活。详见[协作测试](https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/coordination.cpp)。
+
 ## 在无宿主环境使用标准模块
 
 将下列代码保存为 `hello.cpp`。在 Linux x86-64 和 Windows x64 上，`cxlib++/1` 提供 `std` 模块的一个子集。使用 `std::println` 无需安装系统 C++ 标准库。
