@@ -34,7 +34,17 @@ On Windows use native PowerShell with paths to the Windows versions of both tool
 python -I .\sdk\bootstrap.py --cx .\cx-sdk\bin\cx.exe --sdk .\cx-sdk\lib\cxc --out .\rebuilt -j 4 --test
 ```
 
-The [root workspace](../cx.toml) has six members. The shared engine links into the hosted driver and the native driver. Three archives provide memory and string functions (`runtime`), C++ startup and lifecycle hooks (`cxabi`), and arithmetic and operating system primitives (`cxrt`). The installed public headers and module sources are part of the comparison. `sdk/packages/engine/cx.toml` lists the engine sources. Run `python3 -I sdk/verify_workspace.py` to compare these with the course Makefile. That comparison is independent of the release build.
+The [root workspace](../cx.toml) declares nine packages. The `cxc` and `cxc-native` drivers share the `libcxc` engine and `cxclinker`. The linker package implements native backends. The hosted GNU path still uses the target linker and tools in its distribution. The other five packages supply the freestanding archives for user programs.
+
+| Package | Role |
+| --- | --- |
+| `cxlibc` | C memory, allocation, string and termination functions |
+| `cxlibcpp` | C++ allocation operators, library support and condition variable queues |
+| `cxcabi` | Initialization guards, lifetime hooks, teardown and TLS callbacks |
+| `cxcrt` | Startup, threads, integer helpers and operating system primitives |
+| `cxcunwind` | Stack capture for diagnostics |
+
+The separate CX workspace links `cxrt` and `cxabi` into the CLI. The installed public headers and module sources participate in the comparison. Run `python3 -I sdk/verify_workspace.py` to check the [engine](packages/libcxc/cx.toml) and [linker](packages/cxclinker/cx.toml) sources against the course Makefile. This comparison is independent of the release build.
 
 For each generation CX runs `build --workspace --release --offline --rebuild --compiler cxc --json`. The script checks the compiler identity, sources, link order, C++29 dialect and experimental flags on every unit, then installs the products into a fresh SDK. Compare `bootstrap.json` and the second-generation `tests.json`. The hosted passes and GNU link inputs come from the seed in this comparison.
 
