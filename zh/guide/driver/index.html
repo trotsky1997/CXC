@@ -50,11 +50,13 @@ cxc <span class="hljs-attr">--backend</span>=gcc <span class="hljs-attr">-O2</sp
 </tr>
 </tbody></table></div>
 <p>一次编译失败不会自动换编译器重试。宿主程序会启动编译、汇编和链接子进程。请保留完整的安装目录。用 <code>cxc -print-prog-name=cc1plus</code> 查找宿主前端。</p>
+<h2 id="在-linux-上构建-windows-程序">在 Linux 上构建 Windows 程序<a href="#在-linux-上构建-windows-程序" class="anchor" aria-label="链接到该标题">#</a></h2><p>可选目标包 <code>windows-x64-gnu</code> 提供运行于 Linux 的交叉版 CXC、编译器各阶段、二进制工具、MinGW-w64 头文件、运行库与模块源码。<code>--version --json</code> 会报告 <code>cross: true</code>，目标为 <code>x86_64-w64-mingw32</code>。此驱动使用托管引擎。Windows 原生 SDK 可以直接在 Windows 上运行。</p>
+<p>可以按<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md#cross-compile-windows-programs-on-linux">交叉构建说明</a>自行编译，或用 CX 安装核验过的目标包。<a href="https://trotsky1997.github.io/CX/zh/guide/setup/">CX 指南</a>介绍了只构建的环境、WSL 互操作与 DLL 发布。</p>
 
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/setup/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>构建 SDK</a><a rel="next" href="../../../zh/guide/experiments/">C++29 工作配置<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/driver.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>本页内容</strong><a href="#一份输入-两套引擎">一份输入，两套引擎</a><a href="#选择规则">选择规则</a></aside>
+      <aside class="contents"><strong>本页内容</strong><a href="#一份输入-两套引擎">一份输入，两套引擎</a><a href="#选择规则">选择规则</a><a href="#在-linux-上构建-windows-程序">在 Linux 上构建 Windows 程序</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
     <a href="../../../zh/guide/">文档</a>
