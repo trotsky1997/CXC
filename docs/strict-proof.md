@@ -335,6 +335,26 @@ object parameter has no capture storage to borrow. Its explicit arguments
 still contribute their origins. Capturing closures and explicit object
 parameters retain the conservative call rule.
 
+[Storage.lean](../formal/Strict/Storage.lean) separates the concrete
+`Eval` relation, including its access trace, from an executable union of
+possible origins. The `safe_return` theorem covers arbitrarily nested
+rebindings, projections, branches and promotions of one view slot.
+Every value selected by an accepted execution points into static or
+caller storage, and every access in the trace has a matching grant.
+This assumes correct root classification, a complete list of possible
+origins and validity up to the return edge. It models a single projected
+borrow at a time. The effects proof treats earlier invalidation separately.
+
+The witness `split_escape` projects a local borrow omitted by a rule
+that only records the first initialized field. Bounded enumeration finds
+four such false approvals among 16 ordered pairs of storage classes.
+Skipping the full input of a promotion loses an access check in four
+of eight inputs. [StorageCases.lean](../formal/StorageCases.lean)
+renders 33 extra C++23 tests and their Lean terms from common typed
+examples. Add `--storage` to the proof runner to include these after
+the 95 standalone query replays. Storage terms use their own interpreter
+and are recorded for inspection outside the query wire format.
+
 The regression suite uses C++26 and later for the reflection library tests.
 It also checks the view and closure rules under C++23. The implementation
 does not add any runtime checks or change the ABI.

@@ -118,6 +118,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--cxc", type=executable, help="path to a hosted CXC driver")
     mode.add_argument("--model-only", action="store_true", help="skip both C++ frontends")
+    parser.add_argument("--storage", action="store_true",
+                        help="also compare C++23 view origins and field projections")
     parser.add_argument("--iso-cxx", default="g++", help="GCC or Clang for ISO syntax checking")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--json", type=Path, help="save decisions, C++ sources and reports")
@@ -125,6 +127,12 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     rows = model()
+    if args.storage:
+        cases = command(["lake", "env", "lean", "--run", "StorageCases.lean"], FORMAL, check=True)
+        storage = [json.loads(line) for line in cases.stdout.splitlines()]
+        if len(storage) != 33 or len({row["name"] for row in storage}) != 33:
+            raise ValueError("incomplete storage test matrix")
+        rows.extend(storage)
     if args.cxc:
         args.iso_cxx = executable(args.iso_cxx)
         with tempfile.TemporaryDirectory(prefix="CXC proofs ") as tmp:

@@ -2,6 +2,7 @@
 import Strict.Counterexamples
 import Strict.Range
 import Strict.Effects
+import Strict.Storage
 
 /-!
 Bounded search over candidate rules. Report concrete test counts separately
@@ -78,7 +79,35 @@ private def cleanupChecks : IO Unit := do
     throw (IO.userError "incomplete cleanup coverage")
   IO.println s!"Fallthrough-only cleanup preserves stale facts in {weakOnly}/{attempts} cases"
 
+-- Compare two candidate shortcuts to a typed storage summary. Ignoring
+-- the second field loses possible owners. Dropping the full argument of
+-- a storage promotion also drops its access checks.
+private def storageChecks : IO Unit := do
+  let roots : List (Storage.Origin × Bool) := [(.fixed,true), (.caller,true),
+    (.owned 0,false), (.temporary 0,false)]
+  let mut skippedFields := 0
+  let mut skippedChecks := 0
+  for (a, safeA) in roots do
+    for (b, safeB) in roots do
+      let p := Storage.Expr.fields (.root a) (.root b)
+      let actual := Storage.permit (Storage.analyze p [.caller])
+      let weak := Storage.permit (Storage.firstOnly p [.caller])
+      unless actual == (safeA && safeB) && weak == safeA do
+        throw (IO.userError "incorrect aggregate projection")
+      if weak && !actual then skippedFields := skippedFields + 1
+    for grant in [true, false] do
+      let p := Storage.Expr.promote (.access grant .current)
+      let actual := Storage.permit (Storage.analyze p [a])
+      unless actual == grant do
+        throw (IO.userError "incorrect access through static promotion")
+      let weak := Storage.permit (Storage.analyze (.root .fixed) [a])
+      if weak && !actual then skippedChecks := skippedChecks + 1
+  unless skippedFields == 4 && skippedChecks == 4 do
+    throw (IO.userError "incomplete storage coverage")
+  IO.println s!"Ignoring a field misses {skippedFields}/16, skipping promotion input misses {skippedChecks}/8"
+
 def main : IO Unit := do
+  storageChecks
   cleanupChecks
   rangeChecks
   let mut joins := 0

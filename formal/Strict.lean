@@ -5,3 +5,4 @@ import Strict.Wire
 import Strict.MovementCases
 import Strict.Range
 import Strict.Effects
+import Strict.Storage
