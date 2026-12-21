@@ -15,7 +15,7 @@ def main():
     assert data["policy"] == {"default-cpp": 29, "allowed-cpp": [29]}
     members = data["workspace"]["members"]
     units = runpy.run_path(str(ROOT / "sdk/runtime_sources.py"))["sources"]()
-    assert set(members) == {"libcxc", "cxclinker", "cxc", "cxc-native", *units}
+    assert set(members) == {"libcxc", "cxclinker", "cxc", "cxc-native", "cxc-cpp2", *units}
     files = {}
     for key, folder in members.items():
         config = tomllib.loads((ROOT / folder / "cx.toml").read_text(encoding="utf-8"))
@@ -28,6 +28,8 @@ def main():
         for name in files[key]:
             assert (ROOT / name).resolve(strict=True).is_relative_to(ROOT)
     assert files["cxc"] == files["cxc-native"] == ["dev/cxc.cpp"]
+    assert files["cxc-cpp2"] == ["sdk/frontends/cpp2/source/cppfront.cpp"]
+    runpy.run_path(str(ROOT / "sdk/cpp2_component.py"))["sources"]()
     assert all(files[key] == value for key, value in units.items())
     headers = ROOT / "sdk/runtime/include/cx"
     modules = {"runtime", "testing", "net", "http", "async", "process", "json"}

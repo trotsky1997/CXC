@@ -11,6 +11,7 @@ cxcrt = "sdk/packages/cxcrt"
 cxcunwind = "sdk/packages/cxcunwind"
 cxc = "sdk/packages/cxc"
 cxc-native = "sdk/packages/native"
+cxc-cpp2 = "sdk/packages/cpp2"
 
 [policy]
 default-cpp = 29

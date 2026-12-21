@@ -42,6 +42,7 @@ else
     CXC_OUTPUT="$prefix/bin/cxc-native" CXC_HOSTED_OUTPUT="$prefix/bin/cxc" cxc cxc-sdk
   strip "$prefix/bin/cxc" "$prefix/bin/cxc-native"
   build_runtime "$prefix" "$prefix/bin/cxc" x86_64-pc-linux-gnu ar
+  python3 -I "$here/cpp2_component.py" build --prefix "$prefix" --compiler "$prefix/bin/cxc" --host linux
 fi
 "$prefix/bin/cxc" --version --json
 python3 -I "$here/describe_sdk.py" "$prefix"

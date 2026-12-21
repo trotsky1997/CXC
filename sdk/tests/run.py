@@ -133,6 +133,19 @@ class Case:
             require(plan["schema"] == "cxc.driver.v1" and plan["driver"] == "cxc", "wrong driver")
             require(Path(plan["executable"]).samefile(self.cx), "unexpected executable")
             require(plan["inProcess"] and plan["standard"] == "c++23", "wrong default")
+        elif task in ("cpp2-inventory", "cpp2-forwarding"):
+            script = "cpp2_component.py" if task == "cpp2-inventory" else "cpp2_forwarding.py"
+            output = self.folder / "cpp2.json"
+            flag = "--prefix" if task == "cpp2-inventory" else "--cxc"
+            selected = self.cx.parent.parent if task == "cpp2-inventory" else self.cx
+            command = [sys.executable, "-I", ROOT / script, flag, selected, "--json", output]
+            self.commands.append(list(map(str, command)))
+            result = subprocess.run(command, cwd=self.folder, env=self.env, capture_output=True, timeout=240)
+            require(result.returncode == 0, "built-in Cpp2 regression failed: " +
+                    (result.stdout + result.stderr)[-1800:].decode(errors="replace"))
+            report = json.loads(output.read_bytes())
+            require(report["passed"] == report["total"] > 0, "incomplete built-in Cpp2 checks")
+            self.observations["checks"] = report["total"]
         elif task == 'invalid':
             for invalid in ["--backend=missing", "--experimental=absent", "-std=", "--runtime=typo"]:
                 err = json.loads(self.invoke([invalid, "--print-plan", "--json"], rejected=True))
@@ -573,7 +586,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
                         "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",

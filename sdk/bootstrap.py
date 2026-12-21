@@ -17,6 +17,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / "dev"
 RUNTIME = runpy.run_path(str(ROOT / "sdk/runtime_sources.py"))
+CPP2 = runpy.run_path(str(ROOT / "sdk/cpp2_component.py"))
 WIN = os.name == "nt"
 SUFFIX = ".exe" if WIN else ""
 TARGET = "windows" if WIN else "linux"
@@ -84,6 +85,15 @@ def hosted_inputs(sdk, verify_index=True):
     triple = "x86_64-w64-mingw32" if WIN else "x86_64-pc-linux-gnu"
     frontend = f"libexec/gcc/{triple}/17.0.0/cc1plus{SUFFIX}"
     runpy.run_path(str(ROOT / "sdk/install_support.py"))["verify_installed"](sdk)
+    # C++-only seeds do not consume an earlier Cpp2 translator. If a seed
+    # includes one, verify its own sealed identity; final products are always
+    # rebuilt from this checkout and checked with current=True below.
+    if (sdk / CPP2["MANIFEST"]).exists():
+        cpp2_files = CPP2["verify"](sdk)
+        if verify_index:
+            inventory = json.loads((sdk / "share/cxc/sdk.json").read_bytes())["files"]
+            check(all(inventory.get(n) == digest for n, digest in cpp2_files.items()),
+                  "changed seed built-in Cpp2 inventory")
     names = {"librarySha256": "share/cxc/library.json",
              "gccSourceSha256": "share/cxc/gcc-source.json",
              "driverInputsSha256": "lib/cxc-bootstrap/inputs.json",
@@ -167,6 +177,10 @@ def prepare_sdk(sdk, stage):
         folder = Path(path)
         if folder == sdk / "bin":
             return [NAME, NATIVE]
+        if folder == sdk / "libexec/cxc":
+            return ["cppfront" + SUFFIX]
+        if folder == sdk / "share/cxc":
+            return ["cpp2.json"]
         if folder.parent.parent == sdk / "lib/gcc" and folder.name == "17.0.0":
             return ["libcxc-freestanding.a", "libcxabi.a", "libcxrt.a"]
         return []
@@ -175,7 +189,7 @@ def prepare_sdk(sdk, stage):
 
 
 def source_fingerprint(root):
-    groups = (["cx.toml", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib", "dev/src",
+    groups = (["cx.toml", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib", "sdk/frontends/cpp2", "dev/src",
                "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest", "dev/cxc_platform.h"])
     files = {}
     for name in groups:
@@ -184,7 +198,11 @@ def source_fingerprint(root):
             rel = p.relative_to(root)
             if any(x in rel.parts for x in (".cx", "__pycache__", "gcm.cache", ".git")):
                 continue
-            if name != "sdk/libstdcxx/cxlib" and p.suffix not in {".cpp", ".cc", ".h", ".hpp", ".in", ".inc", ".ipp", ".manifest", ".def",
+            if p.is_symlink():
+                raise ValueError("linked source input " + str(rel))
+            if p.is_dir():
+                continue
+            if name not in ("sdk/libstdcxx/cxlib", "sdk/frontends/cpp2") and p.suffix not in {".cpp", ".cc", ".h", ".hpp", ".in", ".inc", ".ipp", ".manifest", ".def",
                                 ".tpp", ".cppm", ".toml", ".json", ".c", ".ixx"}:
                 continue
             if not p.is_file() or p.is_symlink():
@@ -203,7 +221,7 @@ def checkout(work):
     for header in DEV.glob("*.h"):
         if header.name != "cppgm_builtin_host_config.h":
             shutil.copyfile(header, work / "dev" / header.name)
-    for name in ["dev/src", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib"]:
+    for name in ["dev/src", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib", "sdk/frontends/cpp2"]:
         shutil.copytree(ROOT / name, work / name,
                         ignore=shutil.ignore_patterns(".cx", "cx.lock", "gcm.cache", "*.o", "*.gch"))
 
@@ -227,7 +245,8 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
     native_sources = ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]]
     check(sorted(engine["libcxc"] + engine["cxclinker"]) == sorted(native_sources),
           "compiler and linker do not partition the recorded cppgm source set")
-    expected = {**engine, "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"], **runtime}
+    expected = {**engine, "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
+                "cxc-cpp2": ["sdk/frontends/cpp2/source/cppfront.cpp"], **runtime}
     print(f"Building {sum(map(len, expected.values()))} units using {cx} and {compiler}", flush=True)
     result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -322,6 +341,15 @@ def generation(previous, dest, inputs, options, fresh=False):
         shutil.copyfile(source, tmp)
         tmp.replace(header)
         products[header.name] = sha(header)
+    frontend = Path(report["outputs"]["cxc-cpp2"])
+    check(frontend.is_file() and not frontend.is_symlink()
+          and frontend.resolve().is_relative_to(work.resolve()), "Cpp2 product outside workspace")
+    component = CPP2["install"](dest, frontend, TARGET, {
+        "recipe": "cxc.cpp2.cx-workspace.v1", "compilerSha256": proof["producer"],
+        "frontendSha256": proof["frontend"], "flags": PROFILE,
+        "sourceSha256": fingerprint,
+        "recipeSha256": sha(work / "sdk/packages/cpp2/cx.toml")})
+    products["cppfront" + SUFFIX] = component["files"][CPP2["executable"](TARGET)]
     subprocess.run([sys.executable, "-I", ROOT / "sdk/describe_sdk.py", dest], check=True)
     new = dest / "bin" / NAME
     test_env = runtime_env(new, work)
