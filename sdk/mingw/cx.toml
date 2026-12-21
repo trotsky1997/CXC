@@ -1,0 +1,30 @@
+[package]
+name = "cxc"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[requires]
+reflection = true
+contracts = true
+proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
+
+[native]
+reproducible = true
+modules = true
+directory = "dev"
+kind = "app"
+output = "cxc"
+sdk-component = "cxc-driver"
+sources = ["dev/cxc.cpp"]
+link = ["-s", "-no-pie", "-static-libstdc++", "-static-libgcc"]
+
+[native.common]
+defines = ["CPPGM_TELEMETRY_ENABLED=0", "CXC_LINK_GNU", "CXC_CROSS_MINGW"]
+flags = ["-fno-strict-aliasing"]
+
+[native.release]
+flags = ["-O2", "-g0"]

@@ -29,3 +29,9 @@ In `twice.ir` look for the two functions and the return operation. The hosted ex
 | `--backend=gcc` | Uses the linked GNU driver and its versioned compiler passes. |
 
 A failed compile does not cause a retry with another compiler. The hosted executable can start additional processes for compilation, assembly and linking. Keep the full installation together. Use `cxc -print-prog-name=cc1plus` to find the hosted frontend.
+
+## Linux host with a Windows target
+
+The optional `windows-x64-gnu` pack includes its own Linux-hosted CXC driver, compiler passes, binutils, MinGW-w64 headers, runtime libraries and module sources. Its `--version --json` output reports `cross: true` and the `x86_64-w64-mingw32` target. This driver supports the hosted engine. The native Windows SDK runs directly on Windows.
+
+Follow the [cross build instructions](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md#cross-compile-windows-programs-on-linux) or install a verified pack with CX. The [CX guide](https://trotsky1997.github.io/CX/guide/setup/) covers build-only machines, WSL interop and deployment of DLLs.

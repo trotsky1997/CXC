@@ -31,6 +31,32 @@ tar.exe -xf .\windows-sdk.tar -C .\sdk-win
 python .\sdk\tests\run.py --cxc .\sdk-win\bin\cxc.exe --jobs 4 --opt=-O2 --json windows.json
 ```
 
+## Cross-compile Windows programs on Linux
+
+Keep the work directory from `sdk/build-windows.sh`. It contains the Linux-hosted target passes, the matching import libraries and the Windows compiler build. Point `pair` to a Linux [joint bootstrap](BOOTSTRAP.md) with `bin/cx` and `lib/cxc/bin/cxc`. Use a distinct output folder for the Linux-hosted driver.
+
+```sh
+python3 -I sdk/cross_driver.py --work "$work" \
+  --cx "$pair/bin/cx" --sdk "$pair/lib/cxc" --out "$work/driver"
+python3 -I sdk/package_mingw.py --work "$work" \
+  --driver "$work/driver" "$work/windows-x64-gnu"
+"$work/windows-x64-gnu/bin/cxc" --version --json
+```
+
+The `sdk/mingw/cx.toml` application links the configured GNU cross driver inputs. The script builds it twice with CX and the same native CXC compiler in two separate directories. It compares the producer, options, object and executable hashes. Both passes target Windows. The resulting driver cannot compile a new Linux-hosted driver, so the Linux self-host chain remains the source of the producer. The cross driver only accepts the hosted engine. Its default executable link selects static C++ and compiler runtimes. It uses MinGW-w64 and targets the Windows UCRT ABI.
+
+The pack includes target headers, import libraries, runtime DLLs, GNU tools, standard and CX module sources, and separate cxabi and cxrt archives built by the cross driver. Inspect `share/cxc/cross-driver.json` and `toolchain.json` before release. The driver runs on Linux x86-64 and uses the host libraries listed above or the CX Linux SDK. To publish both products with a common identity, pass `--mingw "$work/windows-x64-gnu"` to the CX Linux release script using the same `--host "$pair"`.
+
+For an isolated test, use the CX source tree and the complete Linux SDK. Supply the expected SHA-256 from the trusted producer or release manifest.
+
+```sh
+python3 -I tests/mingw.py --cx "$sdk/bin/cx" \
+  --pack "$work/windows-x64-gnu" --sha256 "$digest" --work "$work/tests" \
+  --modules --generators --execute
+```
+
+The `--execute` switch requires working WSL interop or `CX_WINDOWS_RUNNER` set to an absolute executable path. Omit it on a build-only machine. Set `CX_WINDOWS_RUNNER=none` to exercise that case on WSL.
+
 ## Bootstrap
 
 [Rebuild CXC with itself](BOOTSTRAP.md) to compare two generations of the native engine, hosted driver or full Linux toolchain. `share/cxc/sdk.json` records the platform, CXC version and key file digests. Use the prefix with CX's `bootstrap.sh --cxc` or `tools/build_windows.ps1 -Cxc`. Both packaging scripts require `--host` pointing to a verified [joint CX and CXC build](https://github.com/trotsky1997/CX/blob/main/docs/bootstrap.md).

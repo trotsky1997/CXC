@@ -6,7 +6,9 @@
 extern "C" int cxc_gnu_main(int argc, char** argv);
 #endif
 
+#ifndef CXC_CROSS_MINGW
 int cxc_native_main(int argc, char** argv);
+#endif
 
 namespace cxc {
 namespace {
@@ -218,6 +220,10 @@ void parse(Request& request, const Strings& args)
 		request.engine = "gcc";
 	if (request.engine != "native" && request.engine != "gcc")
 		request.error = "unsupported backend '" + request.engine + "'";
+#ifdef CXC_CROSS_MINGW
+	if (request.engine == "native")
+		request.error = "this Windows cross driver only emits code through the hosted backend";
+#endif
 	if (request.engine == "gcc" && !hosted())
 		request.error = "this CXC build has no linked GNU driver";
 	if (request.native && request.engine != "native")
@@ -286,7 +292,7 @@ Strings command(const std::string& engine, Request& request)
 			(request.runtime == "auto" && !request.skip_runtime && !request.no_defaults && !request.rest.empty())))
 	{
 		args.push_back("-static-libstdc++");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CXC_CROSS_MINGW)
 		args.push_back("-static-libgcc");
 		// The Windows GNU runtime also uses winpthreads. Scope archive
 		// selection to that import and restore the user's link mode.
@@ -303,7 +309,7 @@ Strings command(const std::string& engine, Request& request)
 			args.push_back("-fno-exceptions");
 			args.push_back("-fno-rtti");
 		}
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(CXC_CROSS_MINGW)
 		if (!request.compile_only && !request.static_runtime)
 			args.push_back("-static");
 #endif
@@ -330,7 +336,7 @@ Strings command(const std::string& engine, Request& request)
 	{
 		if (!request.custom_entry)
 		{
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CXC_CROSS_MINGW)
 			args.push_back("-Wl,-u,mainCRTStartup,-e,mainCRTStartup");
 #else
 			args.push_back("-Wl,-u,_start");
@@ -341,7 +347,7 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-lcxabi");
 		args.push_back("-lcxrt");
 		args.push_back("-lgcc");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CXC_CROSS_MINGW)
 		args.push_back("-lkernel32");
 #endif
 		args.push_back("-Wl,--end-group");
@@ -378,6 +384,9 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
 			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
+#ifdef CXC_CROSS_MINGW
+			  << ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true"
+#endif
 			  << ",\"draft\":\"C++29\",\"conformance\":\"partial\""
 			  << ",\"available\":" << (request.engine == "native" || hosted() ? "true" : "false")
 			  << ",\"dialects\":[\"c++11\",\"c++14\",\"c++17\",\"c++20\",\"c++23\",\"c++26\",\"c++29\"]"
@@ -390,15 +399,19 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 }
 
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
+#ifdef CXC_CROSS_MINGW
+					  "  --backend=gcc                   Windows x64 cross compiler for Linux x64\n"
+#else
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
+					  "  --internal-link                 native executable with the internal linker\n"
+					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
+#endif
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
 					  "  --strict|--verified [--portable]   enforce the CXC safety subset\n"
 					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
-					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
 					  "  --runtime=freestanding          cxrt + cxabi, main() or an explicit linker entry\n"
-					  "  --internal-link                 native executable with the internal linker\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 
@@ -440,7 +453,11 @@ int run(const Strings& args)
 		if (request.engine == "gcc")
 			return cxc_gnu_main(static_cast<int>(cmd.size()), argv.data());
 #endif
+#ifndef CXC_CROSS_MINGW
 		return cxc_native_main(static_cast<int>(cmd.size()), argv.data());
+#else
+		return 2;
+#endif
 	}
 	return 0;
 }

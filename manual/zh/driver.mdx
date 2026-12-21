@@ -29,3 +29,9 @@ cxc --backend=gcc -O2 twice.cpp -o twice
 | `--backend=gcc` | 使用链接在 CXC 内的 GNU 驱动及配套编译阶段。 |
 
 一次编译失败不会自动换编译器重试。宿主程序会启动编译、汇编和链接子进程。请保留完整的安装目录。用 `cxc -print-prog-name=cc1plus` 查找宿主前端。
+
+## 在 Linux 上构建 Windows 程序
+
+可选目标包 `windows-x64-gnu` 提供运行于 Linux 的交叉版 CXC、编译器各阶段、二进制工具、MinGW-w64 头文件、运行库与模块源码。`--version --json` 会报告 `cross: true`，目标为 `x86_64-w64-mingw32`。此驱动使用托管引擎。Windows 原生 SDK 可以直接在 Windows 上运行。
+
+可以按[交叉构建说明](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md#cross-compile-windows-programs-on-linux)自行编译，或用 CX 安装核验过的目标包。[CX 指南](https://trotsky1997.github.io/CX/zh/guide/setup/)介绍了只构建的环境、WSL 互操作与 DLL 发布。
