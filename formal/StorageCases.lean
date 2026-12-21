@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Strict.Storage
-import Lean
+import Lean.Data.Json
 
 /-!
 Render matched C++23 and storage terms from the same finite set of

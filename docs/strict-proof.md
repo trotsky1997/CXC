@@ -470,6 +470,20 @@ four of 800 comparisons. Assuming weak targets are always present gives
 four wrong answers. Classifying the compiler's typed operands, checking
 conversions and implementing the hosted ABI remain assumptions.
 
+[AddressCases.lean](../formal/AddressCases.lean) generates 20 C++23
+probes covering both operand orders and both equality operators. A dependent
+`requires` expression first checks eligibility as a Boolean template
+argument. The program then checks the comparison's value or observes
+substitution failure. Calls to a runtime function and evaluations that
+execute a throw supply the eight negative probes. All 20 translation units
+are valid C++ and should compile with both frontends. The runner records
+the modeled comparison separately from translation-unit acceptance.
+
+```sh
+python3 sdk/tests/proof/run.py --cxc "$CXC_HOME/bin/cxc" --iso-cxx g++ \
+    --address --json /tmp/address-probes.json
+```
+
 Run the focused suite against a matching pre-patch SDK to compare generated
 runtime assembly at two optimization levels and diagnostics outside the
 policy. Omit `--baseline` to run only the individual compile and execution

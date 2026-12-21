@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Strict.Transport
-import Lean
+import Lean.Data.Json
 
 /-!
 Compare the same erased-callback operations as a typed transfer and C++23.

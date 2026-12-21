@@ -122,6 +122,8 @@ def main():
                         help="also compare C++23 view origins and field projections")
     parser.add_argument("--transport", action="store_true",
                         help="also compare C++23 callback snapshots and task transfers")
+    parser.add_argument("--address", action="store_true",
+                        help="also compare C++23 constant address probes")
     parser.add_argument("--iso-cxx", default="g++", help="GCC or Clang for ISO syntax checking")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--json", type=Path, help="save decisions, C++ sources and reports")
@@ -129,7 +131,9 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     rows = model()
-    for option, module, count in [(args.storage, "Storage", 33), (args.transport, "Transport", 24)]:
+    matrices = [(args.storage, "Storage", 33), (args.transport, "Transport", 24),
+                (args.address, "Address", 20)]
+    for option, module, count in matrices:
         if not option:
             continue
         cases = command(["lake", "env", "lean", "--run", module+"Cases.lean"], FORMAL, check=True)
