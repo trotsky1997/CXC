@@ -51,6 +51,7 @@ cxc <span class="hljs-attr">-std</span>=c++23 <span class="hljs-attr">--runtime<
 <td>链接 CXC 随附的最小运行库。在 x86-64 上可直接编写 <code>main</code>，也可指定自己的入口。</td>
 </tr>
 </tbody></table></div>
+<p>在 Windows x64 上，C++23 的 <code>std::ofstream</code> 接受 <code>std::filesystem::path</code> 和 <code>std::ios::noreplace</code>。CXC 会把独占创建标志传给 UCRT 的宽字符接口。如果已有同名文件，打开操作会失败。写入前应先检查流的状态。</p>
 <h2 id="检查最终程序">检查最终程序<a href="#检查最终程序" class="anchor" aria-label="链接到该标题">#</a></h2><p>在 Linux 用 <code>readelf -d answer</code> 查看动态依赖。在 Windows 用 <code>objdump -p answer.exe</code> 查看 DLL 导入项。编译器自身运行所需的库和用户程序的依赖要分开核对。</p>
 <p><a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/special/free.cpp">独立环境测试</a>实际执行内存辅助函数、数组排序和平台退出逻辑。也可以参考其中与目标平台约定有关的入口和调用方式。</p>
 <h2 id="用随附的库编写小程序">用随附的库编写小程序<a href="#用随附的库编写小程序" class="anchor" aria-label="链接到该标题">#</a></h2><p>将下列程序保存成 <code>echo.cpp</code>。它打印第一个参数后退出。这个头文件不需要任何系统头文件。在 <a href="https://trotsky1997.github.io/CX/zh/guide/runtime/">CX 工程</a>中也可使用 <code>import cx.runtime;</code>。</p>
