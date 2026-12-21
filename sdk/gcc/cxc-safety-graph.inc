@@ -7,7 +7,7 @@ namespace cx_check {
 enum class action {
   nop, start_uninit, read, assign, mutate, lend, consume, destroy, release,
   load, invalidate, require_value, require_error, prove_value, prove_empty,
-  forget_value, abandon, part_read, part_write
+  forget_value, abandon, part_read, part_write, escape, throw_alias, store
 };
 struct event {
   action what;
@@ -15,12 +15,12 @@ struct event {
   location_t loc;
   HOST_WIDE_INT part = -1;
 };
-struct loan {
-  tree source;
-  location_t loc;
-  bool writable;
-};
 using live_set = set<tree>;
+struct loan {
+  live_set sources;
+  location_t loc = UNKNOWN_LOCATION;
+  bool writable = false;
+};
 struct step {
   event operation;
   vector<unsigned> successors;
@@ -31,6 +31,9 @@ struct stamp {
   location_t cause;
 };
 struct state {
+  // Flatten a binding at the point where it is evaluated. Later changes
+  // to an intermediate view must leave copies of that view untouched.
+  map<tree, loan> loans;
   map<tree, stamp> invalid;
   live_set present, empty;
   map<tree, set<HOST_WIDE_INT> > initialized;
@@ -107,7 +110,7 @@ call_p (tree t)
 static bool
 std_type (tree type)
 {
-  type = non_reference (type);
+  type = TYPE_MAIN_VARIANT (non_reference (type));
   return CLASS_TYPE_P (type) && TYPE_NAME (type) && DECL_P (TYPE_NAME (type))
          && decl_in_std_namespace_p (TYPE_NAME (type));
 }
@@ -163,41 +166,6 @@ subject (tree x, unsigned depth = 0)
     }
 }
 
-// Trace the materialized owner behind a view conversion. A temporary
-// view is harmless when its actual owner is not temporary.
-static bool
-temporary_owner (tree x, unsigned depth = 0)
-{
-  if (!x || depth > 40)
-    return false;
-  x = strip (x);
-  if (!x)
-    return false;
-  if (TREE_CODE (x) == COMPOUND_EXPR)
-    return temporary_owner (result_expression (x), depth + 1);
-  if (TREE_CODE (x) == TARGET_EXPR)
-    {
-      tree t = value_type (x);
-      if (t && CLASS_TYPE_P (t) && !view_type (t)
-          && one_of (type_name (t), {"basic_string", "vector", "array", "deque",
-                                     "unique_ptr", "shared_ptr", "optional", "expected"}))
-        return true;
-      return temporary_owner (TARGET_EXPR_INITIAL (x), depth + 1);
-    }
-  if (call_p (x))
-    {
-      tree f = callee (x);
-      int first = f && DECL_CONSTRUCTOR_P (f) ? 1 : 0;
-      return temporary_owner (arg (x, first), depth + 1);
-    }
-  if (TREE_CODE (x) == COMPONENT_REF || TREE_CODE (x) == ARRAY_REF)
-    return temporary_owner (TREE_OPERAND (x, 0), depth + 1);
-  if (TREE_CODE (x) == COND_EXPR)
-    return temporary_owner (TREE_OPERAND (x, 1), depth + 1)
-           || temporary_owner (TREE_OPERAND (x, 2), depth + 1);
-  return false;
-}
-
 static location_t
 place (tree x, location_t fallback)
 {
@@ -227,15 +195,139 @@ contract (tree fn)
 
 static map<unsigned, vector<unsigned> > returns_from;
 
+// Resolve return contracts at the selected declaration. Attribute indexes
+// count explicit parameters, whereas the typed call includes an implicit
+// object for ordinary member functions.
+static vector<unsigned>
+call_sources (tree target)
+{
+  if (!target || DECL_CONSTRUCTOR_P (target))
+    return {};
+  auto indexes = contract (target);
+  if (indexes.empty ())
+    {
+      auto found = returns_from.find (DECL_UID (target));
+      if (found != returns_from.end ())
+        indexes = found->second;
+    }
+  return indexes;
+}
+
+static bool
+borrow_parameter (tree arg_type)
+{
+  return arg_type && (view_type (arg_type) || TYPE_PTR_P (arg_type));
+}
+
+static tree
+parameter_type (tree f, unsigned index)
+{
+  tree parameters = TYPE_ARG_TYPES (TREE_TYPE (f));
+  for (; parameters && index; --index)
+    parameters = TREE_CHAIN (parameters);
+  return parameters ? TREE_VALUE (parameters) : NULL_TREE;
+}
+
+struct provenance {
+  live_set values;
+  bool temporary = false;
+  bool extended = false;
+  bool exhausted = false;
+  unsigned work = 0;
+
+  void collect (tree x, unsigned depth = 0)
+  {
+    if (exhausted || !x)
+      return;
+    if (depth > 96 || ++work > 4096)
+      {
+        exhausted = true;
+        return;
+      }
+    x = strip (x);
+    if (!x)
+      return;
+    if (storage (x))
+      {
+        values.insert (x);
+        return;
+      }
+    // A direct reference binding can extend a materialized local's
+    // lifetime up to the reference's own scope, never past its return.
+    if (VAR_P (x) && DECL_ARTIFICIAL (x) && DECL_FUNCTION_SCOPE_P (x)
+        && !TREE_STATIC (x) && !DECL_EXTERNAL (x))
+      {
+        extended = true;
+        return;
+      }
+    switch (TREE_CODE (x))
+      {
+      case COND_EXPR:
+        collect (TREE_OPERAND (x, 1), depth + 1);
+        collect (TREE_OPERAND (x, 2), depth + 1);
+        break;
+      case COMPOUND_EXPR: case INIT_EXPR: case MODIFY_EXPR:
+        collect (result_expression (x), depth + 1);
+        break;
+      case TARGET_EXPR:
+        {
+          tree t = value_type (x);
+          if (t && !view_type (t) && !TYPE_PTR_P (t))
+            temporary = true;
+          collect (TARGET_EXPR_INITIAL (x), depth + 1);
+          break;
+        }
+      case CALL_EXPR: case AGGR_INIT_EXPR:
+        {
+          tree f = callee (x);
+          auto indexes = call_sources (f);
+          if (!indexes.empty ())
+            {
+              for (unsigned i : indexes)
+                {
+                  unsigned index = i - 1 + !!DECL_IOBJ_MEMBER_FUNCTION_P (f);
+                  tree a = arg (x, index);
+                  if (!a || !borrow_parameter (parameter_type (f, index)))
+                    exhausted = true;
+                  else
+                    collect (a, depth + 1);
+                }
+            }
+          else if (f && !DECL_CONSTRUCTOR_P (f)
+                   && borrow_parameter (TREE_TYPE (TREE_TYPE (f)))
+                   && (!decl_in_std_namespace_p (f)
+                       || one_of (name_of (f), {"min", "max", "clamp"})))
+            {
+              // When the definition is elsewhere, an unannotated result
+              // may depend on every borrowed input, including the object.
+              tree params = TYPE_ARG_TYPES (TREE_TYPE (f));
+              for (int i = 0; params && i < arg_count (x); ++i, params = TREE_CHAIN (params))
+                if (borrow_parameter (TREE_VALUE (params)))
+                  collect (arg (x, i), depth + 1);
+            }
+          else
+            collect (arg (x, f && DECL_CONSTRUCTOR_P (f) ? 1 : 0), depth + 1);
+          break;
+        }
+      case COMPONENT_REF: case ARRAY_REF: case MEM_REF: case POINTER_PLUS_EXPR:
+        collect (TREE_OPERAND (x, 0), depth + 1);
+        break;
+      default:
+        break;
+      }
+  }
+};
+
 struct graph {
   tree fn;
   vector<step> code;
-  map<tree, loan> loans;
+  vector<loan> bindings;
   vector<unsigned> tail;
-  vector<vector<unsigned> > breaks, continues;
+  vector<vector<unsigned> > breaks, continues, exceptions;
   struct dispatch { vector<unsigned> entry; bool has_default; };
   vector<dispatch> switches;
   map<tree, tree> slots;
+  set<tree> exception_slots;
   map<tree, unsigned HOST_WIDE_INT> aggregates;
   vector<unsigned> declared_sources;
   vector<unsigned> observed_sources;
@@ -259,22 +351,11 @@ struct graph {
           if (!DECL_ARTIFICIAL (p))
             ++argc;
         for (unsigned i : declared_sources)
-          if (!borrow_result || i > argc)
+          if (!borrow_result || i > argc
+              || !borrow_parameter (parameter_type (fn, i - 1 + !!DECL_IOBJ_MEMBER_FUNCTION_P (fn))))
             reject (DECL_SOURCE_LOCATION (fn), 2011, "invalid borrowed return contract");
       }
     push (action::nop, NULL_TREE, DECL_SOURCE_LOCATION (fn));
-  }
-
-  tree root (tree v) const
-  {
-    for (size_t i = 0; i < loans.size (); ++i)
-      {
-        auto l = loans.find (v);
-        if (l == loans.end () || l->second.source == v)
-          break;
-        v = l->second.source;
-      }
-    return v;
   }
 
   void edge (unsigned a, unsigned b)
@@ -299,27 +380,33 @@ struct graph {
       push (op, v, loc);
   }
 
+  void throwing ()
+  {
+    if (!exceptions.empty ())
+      exceptions.back ().insert (exceptions.back ().end (), tail.begin (), tail.end ());
+  }
+
+  void handlers (tree block, location_t loc);
+
   void bind (tree v, tree x, location_t loc)
   {
     if (!storage (v) || !x)
       return;
-    tree owner = subject (x);
     tree type = TREE_TYPE (v);
-    if (!TYPE_REF_P (type) && view_type (type) && temporary_owner (x))
-      reject (loc, 2004, "view would outlive a temporary owner");
-    if (source_alias (v) && owner && owner != v)
+    if (source_alias (v))
       {
-        if (depth_of.count (v) && depth_of.count (owner)
-            && depth_of[v] < depth_of[owner] && local_storage (owner))
-          reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (owner));
+        provenance info;
+        info.collect (x);
+        if (info.exhausted)
+          reject (loc, 2011, "unable to resolve the source of a borrow");
+        if (info.temporary)
+          reject (loc, 2004, "borrow would outlive a temporary owner");
+        if (info.extended)
+          info.values.insert (v);
         bool write = TYPE_REF_P (type) && !CP_TYPE_CONST_P (TREE_TYPE (type));
-        if (view_type (type))
-          {
-            loans[v] = {owner, loc, write};
-            emit (action::lend, v, loc);
-          }
-        else if (TREE_CODE (strip (x)) != CALL_EXPR)
-          loans[v] = {owner, loc, false};
+        unsigned site = push (action::lend, v, loc);
+        code[site].operation.part = bindings.size ();
+        bindings.push_back ({std::move (info.values), loc, write});
       }
     if (LAMBDA_TYPE_P (value_type (v)) && captures_reference (value_type (v)))
       captured.insert (v);
@@ -330,15 +417,19 @@ struct graph {
     if (!type || !LAMBDA_TYPE_P (type))
       return false;
     for (tree field = TYPE_FIELDS (type); field; field = DECL_CHAIN (field))
-      if (TREE_CODE (field) == FIELD_DECL && TYPE_REF_P (TREE_TYPE (field)))
+      if (TREE_CODE (field) == FIELD_DECL
+          && (view_type (TREE_TYPE (field)) || TYPE_PTR_P (TREE_TYPE (field))))
         return true;
     return false;
   }
 
   bool projection (tree x, location_t loc, bool write);
   void returning (tree expr, location_t loc);
+  void returned_source (tree source, location_t loc);
   void visit_call (tree x, location_t loc);
   void visit (tree t, location_t loc);
+  struct paths { vector<unsigned> yes, no; };
+  paths predicate (tree test, location_t loc);
   void branch (tree test, tree yes, tree no, location_t loc);
   void loop (tree test, tree body, tree inc, bool after, location_t loc);
   void analyze ();

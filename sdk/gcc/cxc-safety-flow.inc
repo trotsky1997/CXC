@@ -25,6 +25,25 @@ static bool
 merge (state &to, const state &from)
 {
   bool changed = false;
+  // Reference provenance is a may fact. At a join every source on
+  // either predecessor remains possible until the next assignment.
+  for (auto &p : to.loans)
+    if (TREE_CODE (p.first) == PARM_DECL && !from.loans.count (p.first))
+      changed |= p.second.sources.insert (p.first).second;
+  for (const auto &p : from.loans)
+    {
+      auto added = to.loans.insert (p);
+      auto &sources = added.first->second.sources;
+      if (added.second)
+        {
+          changed = true;
+          if (TREE_CODE (p.first) == PARM_DECL)
+            sources.insert (p.first);
+        }
+      else
+        for (tree v : p.second.sources)
+          changed |= sources.insert (v).second;
+    }
   for (const auto &p : from.invalid)
     {
       bool fresh = to.invalid.insert (p).second;
@@ -62,6 +81,25 @@ merge (state &to, const state &from)
   return changed;
 }
 
+static void
+add_owners (live_set &owners, const state &s, tree v)
+{
+  auto bound = s.loans.find (v);
+  if (bound == s.loans.end ())
+    owners.insert (v);
+  else
+    owners.insert (bound->second.sources.begin (), bound->second.sources.end ());
+}
+
+static bool
+overlaps (const live_set &left, const live_set &right)
+{
+  for (tree item : left)
+    if (right.count (item))
+      return true;
+  return false;
+}
+
 void
 graph::transfer (const event &op, state &s, const live_set &live)
 {
@@ -70,7 +108,52 @@ graph::transfer (const event &op, state &s, const live_set &live)
   location_t loc = op.loc;
   if (what == action::nop || !v)
     return;
-  const tree owner = root (v);
+  auto &loans = s.loans;
+  if (what == action::lend)
+    {
+      const auto &binding = bindings.at (op.part);
+      live_set roots;
+      for (tree arg : binding.sources)
+        add_owners (roots, s, arg);
+      for (tree source : roots)
+        if (depth_of.count (v) && depth_of.count (source)
+            && depth_of[v] < depth_of[source] && local_storage (source))
+          reject (loc, 2004, "a borrow would outlive its storage", DECL_SOURCE_LOCATION (source));
+      loans[v] = {std::move (roots), loc, binding.writable};
+    }
+  live_set owners;
+  if (what == action::escape || what == action::throw_alias || loans.count (v))
+    add_owners (owners, s, v);
+  else if (!loans.empty () || what == action::release)
+    owners.insert (v);
+  if (what == action::escape)
+    {
+      for (tree source : owners)
+        returned_source (source, loc);
+      return;
+    }
+  if (what == action::throw_alias)
+    {
+      for (tree source : owners)
+        if (local_storage (source)
+            || (TREE_CODE (source) == PARM_DECL && !source_alias (source)))
+          reject (loc, 2004, "exception would outlive its borrowed storage",
+                  DECL_SOURCE_LOCATION (source));
+      return;
+    }
+  // A T& can alias an entire T or a subobject. Only a unique root of
+  // the same type may receive proof of a full write or presence check.
+  tree subject_value = v;
+  if (TYPE_REF_P (TREE_TYPE (v)) && owners.size () == 1)
+    {
+      tree candidate = *owners.begin ();
+      if (same_type_ignoring_top_level_qualifiers_p (value_type (v), value_type (candidate)))
+        subject_value = candidate;
+    }
+  auto aliases = [&] (tree a) {
+    auto l = loans.find (a);
+    return l != loans.end () && overlaps (l->second.sources, owners);
+  };
   if (what == action::part_write || what == action::part_read)
     {
       auto it = s.invalid.find (v);
@@ -90,7 +173,7 @@ graph::transfer (const event &op, state &s, const live_set &live)
             reject (loc, 2007, "field or array element may be read before initialization",
                     DECL_SOURCE_LOCATION (v));
           for (tree a : live)
-            if (a != v && loans.count (a) && root (a) == owner
+            if (a != v && aliases (a)
                 && (loans.at (a).writable || what == action::part_write))
               reject (loc, 2008, "aggregate access conflicts with a live borrow", loans.at (a).loc);
           return;
@@ -112,43 +195,43 @@ graph::transfer (const event &op, state &s, const live_set &live)
           else if (code_id != 2010 || what == action::load)
             reject (loc, code_id, reason (code_id), DECL_SOURCE_LOCATION (v), f->second.cause);
         }
-      if (v != owner && s.invalid.count (owner))
-        {
-          const stamp &st = s.invalid.at (owner);
-          if (st.code != 2010 || what == action::load)
-            reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (owner), st.cause);
-        }
+      for (tree owner : owners)
+        if (v != owner && s.invalid.count (owner))
+          {
+            const stamp &st = s.invalid.at (owner);
+            if (st.code != 2010 || what == action::load)
+              reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (owner), st.cause);
+          }
     }
-  if (what == action::require_error && !s.empty.count (v))
+  if (what == action::require_error && !s.empty.count (subject_value))
     require (loc, "unchecked_optional", 2005, "expected::error requires a dominating error check");
-  if (what == action::require_value && !s.present.count (v))
+  if (what == action::require_value && !s.present.count (subject_value))
     require (loc, "unchecked_optional", 2005, "the nullable value has no dominating presence check");
 
-  if (what == action::lend && loans.count (v))
+  if (what == action::lend && view_type (TREE_TYPE (v)))
     {
       const loan &now = loans.at (v);
       for (tree a : live)
-        if (a != v && loans.count (a) && root (a) == owner
-            && (now.writable || loans.at (a).writable)
+        if (a != v && aliases (a) && (now.writable || loans.at (a).writable)
             && view_type (TREE_TYPE (a)) && !s.invalid.count (a))
           reject (loc, 2001, "conflicting live borrow", loans.at (a).loc);
     }
-  if (what == action::mutate || what == action::assign || what == action::consume)
+  if (what == action::mutate || what == action::assign || what == action::consume
+      || what == action::store)
     for (tree a : live)
-      if (a != v && loans.count (a) && view_type (TREE_TYPE (a)) && root (a) == owner
-          && !s.invalid.count (a) && !(replace && v != owner))
+      if (a != v && aliases (a) && view_type (TREE_TYPE (a))
+          && !s.invalid.count (a) && !(replace && loans.count (v)))
         reject (loc, 2008, "mutation while a borrow is live", loans.at (a).loc);
-  if (what == action::read && v == owner)
+  if (what == action::read && !loans.count (v))
     for (tree a : live)
-      if (a != v && loans.count (a) && loans.at (a).writable
-          && root (a) == owner && !s.invalid.count (a))
+      if (a != v && aliases (a) && loans.at (a).writable && !s.invalid.count (a))
         reject (loc, 2001, "access through the owner during an exclusive borrow",
                 loans.at (a).loc);
   if (what == action::destroy || what == action::invalidate
       || what == action::consume || what == action::release)
-    for (auto l : loans)
-      if (l.first != v && (l.second.source == v || root (l.first) == v
-                           || (what == action::release && root (l.first) == owner)))
+    for (const auto &l : loans)
+      if (l.first != v && (l.second.sources.count (v)
+          || (what != action::destroy && overlaps (l.second.sources, owners))))
         {
           unsigned why = what == action::invalidate ? 2003 : what == action::release ? 2009 : 2004;
           s.invalid[l.first] = {why, loc};
@@ -162,19 +245,50 @@ graph::transfer (const event &op, state &s, const live_set &live)
     }
   switch (what)
     {
+    case action::store:
+      if (s.invalid.count (v) && s.invalid.at (v).code != 2007)
+        {
+          const stamp &st = s.invalid.at (v);
+          reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (v), st.cause);
+        }
+      if (subject_value != v)
+        {
+          s.invalid.erase (subject_value);
+          s.initialized.erase (subject_value);
+        }
+      for (tree source : owners)
+        {
+          s.present.erase (source);
+          s.empty.erase (source);
+        }
+      break;
     case action::start_uninit:
+      loans.erase (v);
       s.initialized.erase (v);
       s.invalid[v] = {2007, loc};
       break;
     case action::consume: s.invalid[v] = {2002, loc}; break;
-    case action::destroy: s.invalid[v] = {2004, loc}; break;
+    case action::destroy:
+      loans.erase (v);
+      s.invalid[v] = {2004, loc};
+      break;
     case action::release:
-      s.invalid[owner] = s.invalid[v] = {2009, loc};
+      for (tree owner : owners)
+        s.invalid[owner] = {2009, loc};
+      s.invalid[v] = {2009, loc};
       break;
     case action::abandon: s.invalid[v] = {2010, loc}; break;
-    case action::prove_value: s.empty.erase (v); s.present.insert (v); break;
-    case action::prove_empty: s.present.erase (v); s.empty.insert (v); break;
-    case action::forget_value: s.present.erase (v); s.empty.erase (v); break;
+    case action::prove_value: s.empty.erase (subject_value); s.present.insert (subject_value); break;
+    case action::prove_empty: s.present.erase (subject_value); s.empty.insert (subject_value); break;
+    case action::forget_value:
+      s.present.erase (v);
+      s.empty.erase (v);
+      for (tree source : owners)
+        {
+          s.present.erase (source);
+          s.empty.erase (source);
+        }
+      break;
     default: break;
     }
 }
@@ -200,8 +314,12 @@ graph::analyze ()
       if (op.what == action::assign || op.what == action::lend || op.what == action::destroy
           || op.what == action::start_uninit)
         incoming.erase (op.value);
-      else if (op.value && loans.count (op.value))
+      else if (source_alias (op.value))
         incoming.insert (op.value);
+      if (op.what == action::lend)
+        for (tree source : bindings.at (op.part).sources)
+          if (source_alias (source))
+            incoming.insert (source);
       if (incoming != before[j])
         {
           before[j].swap (incoming);
@@ -222,18 +340,36 @@ graph::analyze ()
       unsigned j = queue.back ();
       queue.pop_back ();
       pending[j] = false;
-      state out = entry[j];
-      transfer (code[j].operation, out, after[j]);
-      for (unsigned next : code[j].successors)
+      // Only joins need persistent input for a later fixed-point visit.
+      // Move state through straight-line code, and keep the flattened
+      // roots of a borrower even after the last use of its source alias.
+      state out = code[j].predecessors.size () > 1 ? entry[j] : std::move (entry[j]);
+      const event &op = code[j].operation;
+      transfer (op, out, after[j]);
+      if (!out.loans.empty ())
         {
-          if (reached[next])
+          if (op.value && !after[j].count (op.value))
+            out.loans.erase (op.value);
+          if (op.what == action::lend)
+            for (tree source : bindings.at (op.part).sources)
+              if (!after[j].count (source))
+                out.loans.erase (source);
+        }
+      const auto &targets = code[j].successors;
+      for (size_t i = 0; i < targets.size (); ++i)
+        {
+          unsigned next = targets[i];
+          if (reached[next] && code[next].predecessors.size () > 1)
             {
               if (!merge (entry[next], out))
                 continue;
             }
           else
             {
-              entry[next] = out;
+              if (i + 1 == targets.size ())
+                entry[next] = std::move (out);
+              else
+                entry[next] = out;
               reached[next] = true;
             }
           if (!pending[next])

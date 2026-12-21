@@ -213,6 +213,147 @@ example("safe pointer cast", "", "int* f(void*v){[[cx::unsafe(\"cast\")]] {retur
 example("struct assigned through reference", "CX2007", "struct S {int a,b;}; int f(bool b){S s;if(b)s.a=4;return s.a;}")
 example("static storage","CX1016","void f(){static int x=0;++x;}")
 
+
+# Lifetime evidence follows every possible origin of a returned borrow,
+# including calls through local aliases and joins after a reassignment.
+second = 'const int& pick(const int& a,const int& b){return b;}'
+explicit_second = '[[cx::returns_borrowed_from(2)]] ' + second
+choose = '[[cx::returns_borrowed_from(1,2)]] const int& pick(const int&a,const int&b,bool c){return c?a:b;}'
+vector2 = '#include <vector>\nint run(bool flag){std::vector<int>a{1},b{2};'
+views = '#include <string>\n#include <string_view>\nusing sv=std::string_view;'
+for tag, declaration in (("explicit", explicit_second), ("inferred", second)):
+    example("origin local " + tag, "CX2004", declaration +
+            "const int& run(const int& outer){int n=0;auto& x=pick(outer,n);return x;}")
+    example("origin outer " + tag, "", declaration +
+            "const int& run(const int& outer){int n=0;auto& x=pick(n,outer);return x;}")
+    example("origin mutation " + tag, "CX2003", "#include <vector>\n" + declaration +
+            "int run(){std::vector<int>a{1},b{2};auto& x=pick(a[0],b[0]);b.clear();return x;}")
+    example("origin independent " + tag, "", "#include <vector>\n" + declaration +
+            "int run(){std::vector<int>a{1},b{2};auto& x=pick(a[0],b[0]);a.clear();return x;}")
+example("origin conditional local","CX2004",
+        "const int& f(bool c,const int& x){int y=1;const int& a=c?x:y;return a;}")
+example("origin multiple local","CX2004", choose +
+        "const int& f(bool c,const int& x){int y=1;auto& a=pick(x,y,c);return a;}")
+example("origin inferred transitive", "CX2004",
+        "const int& f(bool c,const int& x,const int& y){auto& r=c?x:y;return r;}"
+        "const int& g(bool c,const int& x){int y=1;const auto& r=f(c,x,y);return r;}")
+example("origin conditional contract","CX2011",
+        "[[cx::returns_borrowed_from(1)]] const int& f(const int& a,const int& b,bool c)"
+        "{auto& x=c?a:b;return x;}")
+example("origin conditional write","CX2008",
+        "int f(bool c){int a=1,b=2;const int& x=c?a:b;++b;return x;}")
+example("origin conditional last use","",
+        "int f(bool c){int a=1,b=2;const int& x=c?a:b;int y=x;++b;return y;}")
+example("origin nested scope","CX2004", views +
+        'int f(sv out,bool c){sv r;{std::string s="x";r=c?out:sv{s};}return r.empty();}')
+example("origin top conditional", "CX2003", vector2 +
+        "const auto& r=flag?a[0]:b[0];a.clear();return r;}")
+example("origin bottom conditional", "CX2003", vector2 +
+        "const auto& r=flag?a[0]:b[0];b.clear();return r;}")
+example("origin nonowner rebind", "", views +
+        'int f(){std::string a="x",b="y";sv r=a;r=b;a.clear();return r.empty();}')
+example("origin branch retained", "CX2003", views +
+        'int f(bool c){std::string a="x",b="y";sv r=a;if(c)r=b;a.clear();return r.empty();}')
+example("origin branch alternate", "CX2003", views +
+        'int f(bool c){std::string a="x",b="y";sv r=a;if(c)r=b;b.clear();return r.empty();}')
+example("origin branch all reassigned", "", views +
+        'int f(bool c){std::string a="x",b="y",d="z";sv r=a;if(c)r=b;else r=d;a.clear();return r.empty();}')
+example("origin loop zero", "CX2003", views +
+        'int f(bool c){std::string a="x",b="y";sv r=a;while(c){r=b;c=false;}a.clear();return r.empty();}')
+example("origin copy survives rebind", "CX2003", views +
+        'int f(){std::string a="x",b="y";sv r=a;sv old=r;r=b;a.clear();return old.empty();}')
+example("origin copy unaffected", "", views +
+        'int f(){std::string a="x",b="y";sv r=a;sv old=r;r=b;b.clear();return old.empty();}')
+example("origin swap nullable", "CX2005", "#include <optional>\n#include <utility>\n"
+        "int f(std::optional<int>a){if(!a)return 0;std::optional<int>b;std::swap(a,b);return *a;}")
+example("origin swap rhs", "CX2003", vector2 + "const auto& r=b[0];a.swap(b);return r;}")
+example("origin swap both", "CX2003", vector2 + "const auto& r=b[0];std::swap(a,b);return r;}")
+example("origin member offset", "CX2004",
+        "struct S{[[cx::returns_borrowed_from(2)]] const int& f(const int& a,const int& b)const{return b;}};"
+        "const int& run(const S& s,const int& a){int b=7;auto& x=s.f(a,b);return x;}")
+example("origin param view", "", views +
+        'sv pick(sv a,sv b){return b;}sv f(sv arg){std::string s="abc";sv r=pick(s,arg);return r;}')
+example("origin temporary in non-source", "", views +
+        'sv pick(sv a,sv b){return b;}sv f(sv arg){sv r=pick(std::string("abc"),arg);return r;}')
+example("origin temporary in source", "CX2004", views +
+        'sv pick(sv a,sv b){return b;}sv f(sv arg){sv r=pick(arg,std::string("abc"));return r;}')
+
+# Every exceptional path enters each viable handler with the effects of
+# its evaluated prefix. A normal return from a try block cannot reach a catch.
+example("edges caught invalidation", "CX2003", vector2 +
+        "const int& r=a[0];try{a.clear();throw 1;}catch(...){return r;}}")
+example("edges second catch", "CX2003", vector2 +
+        "const int& r=a[0];try{a.clear();throw 1;}catch(double){return 0;}catch(int){return r;}}")
+example("edges nested rethrow", "CX2003", vector2 +
+        "const int& r=a[0];try{try{a.clear();throw 1;}catch(...){throw;}}catch(...){return r;}}")
+example("edges caught move", "CX2002", views +
+        'int f(std::string s){try{auto out=std::move(s);throw 1;}catch(...){return s.empty();}}')
+example("edges succeeding call", "CX2003", "#include <vector>\nvoid risky();"
+        "int f(){std::vector<int> v{1};auto& r=v[0];try{v.clear();risky();return 0;}"
+        "catch(...){return r;}}")
+example("edges recover", "", views +
+        'int f(std::string s){try{auto out=std::move(s);throw 1;}catch(...){s="restored";}return s.empty();}')
+example("edges complete before throw", "", "int f(){int x;try{x=3;throw 1;}catch(...){return x;}}")
+example("edges complete before call", "", "void risky();int f(){int x;try{x=3;risky();}catch(...){return x;}return x;}")
+example("edges catches independent", "CX2007",
+        "int f(bool c){int x;try{if(c)throw 1;throw 1.0;}catch(int){x=2;}catch(double){return x;}return x;}")
+example("edges nested caught only", "", "int f(){int x;try{try{throw 1;}catch(...){x=1;}}catch(...){return x;}return x;}")
+example("edges unknown returned argument", "CX2004",
+        "const int& pick(bool,const int&,const int&);const int& f(bool c,const int& a){int n=2;return pick(c,a,n);}")
+example("edges unknown referenced block", "CX2003",
+        "#include <vector>\nconst int& choose(const int&,const int&);"
+        "int f(){std::vector<int> a{1},b{2};auto& r=choose(a[0],b[0]);b.clear();return r;}")
+example("edges opaque value argument", "",
+        "const int& pick(bool,const int&);const int& f(bool c,const int& a){return pick(c,a);}")
+example("edges annotated forward", "", "[[cx::returns_borrowed_from(2)]] const int& pick(const int&,const int&);"
+        "const int& f(const int& a){int b=0;auto& r=pick(b,a);return r;}")
+example("edges opaque bad index", "CX2011", "[[cx::returns_borrowed_from(1)]] const int& pick(int,const int&);"
+        "const int& f(const int& a){return pick(1,a);}")
+example("edges min indirect", "CX2004", "#include <algorithm>\nconst int& f(const int& a){int n=2;auto& r=std::min(a,n);return r;}")
+example("edges clamp indirect", "CX2004", "#include <algorithm>\nconst int& f(const int& a,const int& b){int n=2;auto& r=std::clamp(a,b,n);return r;}")
+example("edges reference temporary returned", "CX2004", "const int& id(const int&i){return i;}const int& f(){return id(42);}")
+example("edges reference extended", "", "int f(){const int& a=42;return a;}")
+example("edges reference extended return", "CX2004", "const int& f(){const int& a=42;return a;}")
+example("edges reference extended alias", "CX2004", "const int& f(){const int& a=42;auto& b=a;return b;}")
+example("edges reference static", "", "const int& f(){static const int x=42;return x;}")
+example("edges value temporary return", "CX2004", views + 'sv f(){return std::string("hi");}')
+example("edges range from temporary", "CX2004", "#include <vector>\nint f(){auto& r=std::vector<int>{1}[0];return r;}")
+example("edges extended owner legitimate", "", "#include <vector>\nint f(){const auto& v=std::vector<int>{1};return v[0];}")
+example("edges pointer tied to owner", "CX2003", "#include <vector>\nint f(){std::vector<int> v{1};auto p=v.data();v.clear();[[cx::unsafe]]{return *p;}}")
+example("edges pointer reassigned", "", "#include <vector>\nint f(){std::vector<int> v{1},w{1};auto p=v.data();p=w.data();v.clear();[[cx::unsafe]]{return *p;}}")
+example("edges use before initialization via alias", "CX2007", "int f(){int x;const int& a=x;return a;}")
+example("edges lambda borrowed value escape","CX2006",views+'auto f(){std::string s="abc";sv v=s;return [v]{return v.empty();};}')
+example("edges thread borrowed value capture", "CX1015", "#include <thread>\n" + views +
+        'void f(){std::string s="abc";sv v=s;std::thread t([v]{(void)v.empty();});t.join();}')
+
+optional = "#include <optional>\nusing Opt=std::optional<int>;"
+example("facts and", "", optional + "int f(Opt a,Opt b){if(a && b)return *a+*b;return 0;}")
+example("facts or", "", optional + "int f(Opt a,Opt b){if(!a||!b)return 0;return *a+*b;}")
+example("facts mixed", "CX2005", optional + "int f(Opt a,Opt b){if(a||b)return *a;return 0;}")
+example("facts nested", "", optional + "int f(Opt a,Opt b){if(!(a&&b))return 0;return *a+*b;}")
+example("facts loop", "", optional + "int f(Opt a,Opt b){while(a&&b){return *a+*b;}return 0;}")
+example("facts alias reset", "CX2005", optional + "int f(Opt a){if(!a)return 0;auto& b=a;b.reset();return *a;}")
+example("facts alias assignment", "CX2005", optional + "int f(Opt a){if(!a)return 0;auto& b=a;b=std::nullopt;return *a;}")
+example("facts alias present", "", optional + "int f(Opt a){if(!a)return 0;const auto& b=a;return *b;}")
+example("facts alias tested", "", optional + "int f(Opt a){const auto& b=a;if(b)return *a;return 0;}")
+example("facts alias emplace", "", optional + "int f(Opt a){auto& b=a;b.emplace(1);return *a;}")
+example("facts copied optional", "", optional + "int f(Opt a){if(!a)return 0;auto b=a;b.reset();return *a;}")
+example("facts nullable parameter", "CX2005", optional + "void reset(Opt&);int f(Opt a){if(!a)return 0;reset(a);return *a;}")
+example("facts unchecked empty", "CX2005", optional + "int f(Opt a){if(a){a.reset();return *a;}return 0;}")
+example("facts condition changed","CX2005",optional + "int f(Opt a){if(a&&(a.reset(),true))return *a;return 0;}")
+example("facts erased vector", "CX2003", vector2 + "const int& r=a[0];std::erase(a,1);return r;}")
+example("facts erased by predicate", "CX2003", vector2 + "const int& r=a[0];std::erase_if(a,[](int x){return x==1;});return r;}")
+example("facts assigned referent","", "int f(){int x;int& r=x;r=1;return x;}")
+example("facts increment uninitialized referent","CX2007", "int f(){int x;int& r=x;++r;return x;}")
+example("facts partial write","CX2007","struct S{int a,b;};int f(){S s;auto& r=s.a;r=1;return s.b;}")
+example("facts pointer uninitialized indirect", "CX2007","int f(){int x;int* p=&x;[[cx::unsafe]]{return *p;}}")
+example("facts alias clear container", "CX2003", vector2 + "auto& alias=a;auto& r=alias[0];alias.clear();return r;}")
+example("facts owner range after helper", "CX2003", "#include <vector>\nstd::vector<int>& alias(std::vector<int>& a){return a;}"
+        "int f(){std::vector<int> a{1};auto& r=a[0];alias(a).clear();return r;}")
+example("facts view escapes throw", "CX2004", views + 'void f(){std::string s="abc";sv r=s;throw r;}')
+example("facts pointer escapes throw", "CX2004","void f(){int n=1;throw &n;}")
+example("facts safe throw", "", views + 'void f(){std::string s="abc";throw s;}')
+
 def evaluate(i,case,opt,tmp):
     name,expect,source,extra,run = case
     path=tmp/str(i)

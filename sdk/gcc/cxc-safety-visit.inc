@@ -57,6 +57,38 @@ graph::projection (tree x, location_t loc, bool write)
   return true;
 }
 
+// Each handler starts at the exceptional edges of the protected body.
+// Handlers are alternatives. A rethrow or a fault in a handler propagates
+// to an enclosing try, never to the adjacent handler.
+void
+graph::handlers (tree block, location_t loc)
+{
+  exceptions.push_back ({});
+  visit (TRY_STMTS (block), loc);
+  auto success = std::move (tail);
+  auto failing = std::move (exceptions.back ());
+  exceptions.pop_back ();
+  std::sort (failing.begin (), failing.end ());
+  failing.erase (std::unique (failing.begin (), failing.end ()), failing.end ());
+  bool exhaustive = false;
+  auto handle = [&] (tree clause) {
+    tail = failing;
+    if (clause && TREE_CODE (clause) == HANDLER && !HANDLER_TYPE (clause))
+      exhaustive = true;
+    visit (clause, loc);
+    success.insert (success.end (), tail.begin (), tail.end ());
+  };
+  tree clauses = TRY_HANDLERS (block);
+  if (clauses && TREE_CODE (clauses) == STATEMENT_LIST)
+    for (tree_stmt_iterator it = tsi_start (clauses); !tsi_end_p (it); tsi_next (&it))
+      handle (tsi_stmt (it));
+  else if (clauses)
+    handle (clauses);
+  if (!exhaustive && !exceptions.empty ())
+    exceptions.back ().insert (exceptions.back ().end (), failing.begin (), failing.end ());
+  tail = std::move (success);
+}
+
 void
 graph::visit (tree t, location_t loc)
 {
@@ -125,8 +157,8 @@ graph::visit (tree t, location_t loc)
     case RETURN_EXPR:
       {
         tree x = TREE_OPERAND (t, 0);
-        returning (x, loc);
         visit (x, loc);
+        returning (x, loc);
         tail.clear ();
         return;
       }
@@ -190,20 +222,14 @@ graph::visit (tree t, location_t loc)
         }
       return;
     case TRY_BLOCK:
-      {
-        auto incoming = tail;
-        visit (TRY_STMTS (t), loc);
-        auto success = tail;
-        tail.insert (tail.end (), incoming.begin (), incoming.end ());
-        visit (TRY_HANDLERS (t), loc);
-        tail.insert (tail.end (), success.begin (), success.end ());
-        return;
-      }
+      handlers (t, loc);
+      return;
     case HANDLER:
       visit (HANDLER_BODY (t), loc);
       return;
     case THROW_EXPR:
       visit (TREE_OPERAND (t, 0), loc);
+      throwing ();
       tail.clear ();
       return;
     case GOTO_EXPR:
@@ -211,12 +237,28 @@ graph::visit (tree t, location_t loc)
       return;
     case CALL_EXPR:
     case AGGR_INIT_EXPR:
-      visit_call (t, loc);
-      return;
+      {
+        tree target = callee (t);
+        bool can_throw = !exceptions.empty () && !TREE_NOTHROW (t)
+                         && !(target && TREE_NOTHROW (target));
+        if (can_throw)
+          throwing ();
+        visit_call (t, loc);
+        // A callee can modify an argument and then throw. Keep both
+        // states at the exceptional merge when the effects are unknown.
+        if (can_throw)
+          throwing ();
+        return;
+      }
     case TARGET_EXPR:
       if (TARGET_EXPR_SLOT (t) && TYPE_PTR_P (TREE_TYPE (TARGET_EXPR_SLOT (t))))
-        if (tree source = subject (TARGET_EXPR_INITIAL (t)))
-          slots[TARGET_EXPR_SLOT (t)] = source;
+        {
+          tree init = strip (TARGET_EXPR_INITIAL (t));
+          if (tree source = subject (init))
+            slots[TARGET_EXPR_SLOT (t)] = source;
+          if (call_p (init) && !strcmp (name_of (callee (init)), "__cxa_allocate_exception"))
+            exception_slots.insert (TARGET_EXPR_SLOT (t));
+        }
       visit (TARGET_EXPR_INITIAL (t), loc);
       return;
     case SAVE_EXPR:
@@ -237,17 +279,30 @@ graph::visit (tree t, location_t loc)
         tree lhs = TREE_OPERAND (t, 0), rhs = TREE_OPERAND (t, 1);
         tree v = strip (lhs);
         visit (rhs, loc);
+        // GCC has already lowered a throw into the initialization of
+        // a dedicated exception object followed by __cxa_throw.
+        if (exception_slots.count (v) && TREE_CODE (lhs) == INDIRECT_REF
+            && borrow_parameter (TREE_TYPE (lhs)))
+          {
+            provenance info;
+            info.collect (rhs);
+            if (info.temporary || info.extended || info.exhausted)
+              reject (loc, 2004, "exception would outlive its borrowed storage");
+            for (tree source : info.values)
+              emit (action::throw_alias, source, loc);
+          }
         if (projection (lhs, loc, true))
           return;
         if (storage (v) && (TREE_CODE (lhs) != INDIRECT_REF || !TYPE_PTR_P (TREE_TYPE (v))))
           {
-            if ((TREE_CODE (t) == INIT_EXPR && source_alias (v))
-                || (!TYPE_REF_P (TREE_TYPE (v)) && view_type (TREE_TYPE (v))))
-              bind (v, rhs, loc);
             if (TREE_CODE (t) == MODIFY_EXPR && TYPE_REF_P (TREE_TYPE (v)))
-              emit (action::mutate, v, loc);
+              emit (action::store, v, loc);
             else
-              emit (action::assign, v, loc);
+              {
+                emit (action::assign, v, loc);
+                if (source_alias (v))
+                  bind (v, rhs, loc);
+              }
             if (TYPE_PTR_P (TREE_TYPE (v)) && integer_zerop (rhs))
               emit (action::abandon, v, loc);
             if (nullable (value_type (v)) && known_owner_factory (rhs))

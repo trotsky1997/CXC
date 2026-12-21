@@ -91,30 +91,21 @@ graph::returning (tree x, location_t loc)
     reject (loc, 2006, "returning a lambda with borrowed captures");
   if (!borrow_result)
     return;
-  if (temporary_owner (x))
-    {
-      reject (loc, 2004, "returning a borrow of a temporary object");
-      return;
-    }
-  if (call_p (x))
-    {
-      tree target = callee (x);
-      if (target && !DECL_CONSTRUCTOR_P (target))
-        {
-          auto source = contract (target);
-          if (source.empty () && returns_from.count (DECL_UID (target)))
-            source = returns_from[DECL_UID (target)];
-          if (!source.empty ())
-            {
-              for (unsigned i : source)
-                returning (arg (x, i - 1 + !!object_type (target)), loc);
-              return;
-            }
-        }
-    }
-  tree storage_owner = root (owner);
-  if (!storage_owner)
-    return;
+  provenance info;
+  info.collect (x);
+  if (info.exhausted)
+    reject (loc, 2011, "unable to resolve return provenance");
+  if (info.temporary || info.extended)
+    reject (loc, 2004, "returning a borrow of a temporary object");
+  for (tree v : info.values)
+    emit (action::escape, v, loc);
+}
+
+// Evaluate escapes only after the control-flow graph has resolved all
+// possible owners reaching this return, including paths around a loop.
+void
+graph::returned_source (tree storage_owner, location_t loc)
+{
   if (local_storage (storage_owner))
     {
       reject (loc, 2004, "returning a borrow of a local object",
@@ -265,8 +256,9 @@ graph::visit_call (tree x, location_t loc)
     {
       if (receiver)
         {
-          emit (action::assign, receiver, loc);
-          if (n > 1 && source_alias (receiver))
+          bool through_reference = assignment && TYPE_REF_P (TREE_TYPE (receiver));
+          emit (through_reference ? action::store : action::assign, receiver, loc);
+          if (!through_reference && n > 1 && source_alias (receiver))
             bind (receiver, arg (x, 1), loc);
           if (nullable (type))
             {
@@ -279,11 +271,27 @@ graph::visit_call (tree x, location_t loc)
         }
       return;
     }
+  if (n >= 1 && !member && decl_in_std_namespace_p (target)
+      && one_of (name, {"erase", "erase_if"}))
+    emit (action::invalidate, subject (arg (x, 0)), loc);
+  if (!strcmp (name, "swap") && (standard || (!member && decl_in_std_namespace_p (target))))
+    {
+      // Both arguments can lose their referents. A successful presence
+      // test before the swap says nothing about either new value.
+      for (int i = 0; i < n && i < 2; ++i)
+        if (tree item = subject (arg (x, i)))
+          {
+            emit (action::invalidate, item, loc);
+            if (nullable (value_type (item)))
+              emit (action::forget_value, item, loc);
+          }
+      return;
+    }
   if (standard && receiver)
     {
       if (one_of (name, {"push_back", "push_front", "emplace", "emplace_back", "emplace_front",
                          "reserve", "resize", "shrink_to_fit", "clear", "erase", "insert",
-                         "pop_back", "pop_front", "swap", "reset", "release", "assign",
+                         "pop_back", "pop_front", "reset", "release", "assign",
                          "append", "replace", "remove", "remove_if", "rehash"}))
         emit (action::invalidate, receiver, loc);
       if (nullable (type))
@@ -293,11 +301,6 @@ graph::visit_call (tree x, location_t loc)
             emit (action::require_value, receiver, loc);
           if (!strcmp (klass, "expected") && !strcmp (name, "error"))
             emit (action::require_error, receiver, loc);
-          if (!strcmp (name, "swap"))
-            {
-              emit (action::forget_value, receiver, loc);
-              emit (action::forget_value, subject (arg (x, 1)), loc);
-            }
           if (resets || !strcmp (name, "release"))
             emit (!strcmp (name, "emplace") ? action::prove_value : action::forget_value,
                   receiver, loc);
@@ -310,27 +313,54 @@ graph::visit_call (tree x, location_t loc)
     emit (action::mutate, receiver, loc);
 }
 
+// Keep the two exits separate until the caller actually joins them.
+// In a && b the second test runs only after a succeeded, and it can
+// invalidate an earlier fact. Never reassert a by rescanning the syntax.
+graph::paths
+graph::predicate (tree test, location_t loc)
+{
+  tree simple = strip (test);
+  if (simple && TREE_CODE (simple) == TRUTH_NOT_EXPR)
+    {
+      auto nested = predicate (TREE_OPERAND (simple, 0), loc);
+      std::swap (nested.yes, nested.no);
+      return nested;
+    }
+  if (simple && (TREE_CODE (simple) == TRUTH_ANDIF_EXPR
+                 || TREE_CODE (simple) == TRUTH_ORIF_EXPR))
+    {
+      bool both = TREE_CODE (simple) == TRUTH_ANDIF_EXPR;
+      auto first = predicate (TREE_OPERAND (simple, 0), loc);
+      tail = std::move (both ? first.yes : first.no);
+      auto second = predicate (TREE_OPERAND (simple, 1), loc);
+      const auto &skipped = both ? first.no : first.yes;
+      auto &merge = both ? second.no : second.yes;
+      merge.insert (merge.end (), skipped.begin (), skipped.end ());
+      return second;
+    }
+  visit (test, loc);
+  if (!simple || TREE_CODE (simple) == INTEGER_CST)
+    return simple && integer_zerop (simple) ? paths{{}, tail} : paths{tail, {}};
+  tree checked = NULL_TREE;
+  bool positive = true;
+  if (!boolean_check (test, &checked, &positive))
+    return {tail, tail};
+  auto incoming = tail;
+  emit (positive ? action::prove_value : action::prove_empty, checked, loc);
+  auto yes = std::move (tail);
+  tail = std::move (incoming);
+  emit (positive ? action::prove_empty : action::prove_value, checked, loc);
+  return {std::move (yes), tail};
+}
+
 void
 graph::branch (tree test, tree yes, tree no, location_t loc)
 {
-  visit (test, loc);
-  tree checked = NULL_TREE;
-  bool positive = true;
-  bool guard = boolean_check (test, &checked, &positive);
-  vector<unsigned> incoming = tail;
-  tree simple = strip (test);
-  bool always = simple && TREE_CODE (simple) == INTEGER_CST;
-  if (always && integer_zerop (simple))
-    tail.clear ();
-  if (guard)
-    emit (positive ? action::prove_value : action::prove_empty, checked, loc);
+  auto path = predicate (test, loc);
+  tail = std::move (path.yes);
   visit (yes, loc);
-  vector<unsigned> success = tail;
-  tail = incoming;
-  if (always && !integer_zerop (simple))
-    tail.clear ();
-  if (guard)
-    emit (positive ? action::prove_empty : action::prove_value, checked, loc);
+  auto success = std::move (tail);
+  tail = std::move (path.no);
   visit (no, loc);
   tail.insert (tail.end (), success.begin (), success.end ());
   push (action::nop, NULL_TREE, loc);
@@ -342,28 +372,22 @@ graph::loop (tree test, tree body, tree inc, bool after, location_t loc)
   unsigned head = push (action::nop, NULL_TREE, loc);
   breaks.push_back ({});
   continues.push_back ({});
+  vector<unsigned> exit;
+  auto test_condition = [&] {
+    auto path = predicate (test, loc);
+    tail = std::move (path.yes);
+    exit = std::move (path.no);
+  };
   if (!after)
-    visit (test, loc);
-  auto exit = tail;
-  if (!test || integer_nonzerop (test))
-    exit.clear ();
-  if (!after && test && integer_zerop (test))
-    tail.clear ();
-  tree checked = NULL_TREE;
-  bool positive = true;
-  if (!after && test && boolean_check (test, &checked, &positive))
-    emit (positive ? action::prove_value : action::prove_empty, checked, loc);
+    test_condition ();
   visit (body, loc);
   tail.insert (tail.end (), continues.back ().begin (), continues.back ().end ());
   visit (inc, loc);
   if (after)
-    {
-      visit (test, loc);
-      exit = tail;
-    }
+    test_condition ();
   for (unsigned end : tail)
     edge (end, head);
-  tail = exit;
+  tail = std::move (exit);
   tail.insert (tail.end (), breaks.back ().begin (), breaks.back ().end ());
   breaks.pop_back ();
   continues.pop_back ();

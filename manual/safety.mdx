@@ -63,6 +63,29 @@ The function attribute places an obligation on callers. The inner grant covers t
 
 `[[cx::returns_borrowed_from(1, 2)]]` declares that a returned reference can derive from either of the first two arguments. Indices start at one. CXC checks the supported return paths of a visible definition. Treat declarations crossing translation-unit or binary boundaries as part of the trust model.
 
+## Follow the original storage
+
+```cpp
+#include <vector>
+
+[[cx::returns_borrowed_from(2)]]
+const int& second(const int& a, const int& b) { return b; }
+
+int read(bool change) {
+    std::vector<int> left{1}, right{2};
+    const int& value = second(left[0], right[0]);
+    left.clear();
+    if (change) right.clear();
+    return value;
+}
+```
+
+CXC accepts `left.clear()`. The reference comes from `right` and one reachable branch clears that vector. The last line therefore fails with `CX2003`. Save a copy with `int value = second(...)` when the value must survive a mutation.
+
+CXC can infer argument sources from visible function bodies and combines the possible owners at a branch or loop join. Rebinding a view updates its sources on that path. Copies keep the sources they had at the time of the copy. An unannotated external function returning a borrow can conservatively tie it to multiple inputs.
+
+On short-circuit paths such as `if (a && b)`, CXC tracks each optional separately. A reset through an alias clears the check. A throw carries prior effects to the handlers, so a catch can observe a moved value or an invalidated borrow. Catch clauses are analyzed as alternatives. Incomplete knowledge of which exception a call throws may cause conservative rejections.
+
 ## Understand the limits
 
 The verifier is experimental. It has no whole-program proof for arbitrary aliases, hidden mutations, custom allocators, all exceptional exits, arbitrary coroutines or concurrent protocols. Unsupported libraries and native calls can violate the assumptions of the checked code. Tests cannot establish soundness. Keep independent review, sanitizers and isolation where appropriate.
