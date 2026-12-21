@@ -47,7 +47,7 @@ cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
 ./echo-app hello
 ```
 
-On Linux x86-64, `_start` reads the initial stack, invokes constructors and calls `main`. On Windows x64, `mainCRTStartup` decodes the command line as UTF-8. Both paths run registered destructors on normal return and propagate the exit status. Write an explicit return. Passing `-Wl,--entry=your_entry` makes the program responsible for startup and exit.
+On Linux x86-64, `_start` reads the initial stack, invokes constructors and calls `main`. On Windows x64, `mainCRTStartup` decodes the command line as UTF-8. Both paths run registered destructors on normal return and propagate the exit status. Reaching the end of `int main()` returns zero in this profile. Passing `-Wl,--entry=your_entry` makes the program responsible for startup and exit.
 
 | Archive | Responsibility |
 | --- | --- |

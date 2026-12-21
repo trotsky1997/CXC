@@ -47,7 +47,7 @@ cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
 ./echo-app hello
 ```
 
-Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调用 `main`。Windows x64 入口 `mainCRTStartup` 将命令行转换为 UTF-8。两种环境都会在正常返回时运行已注册的析构函数并传递退出状态。请显式写出返回值。指定 `-Wl,--entry=your_entry` 后由程序接管启动和退出。
+Linux x86-64 入口 `_start` 从初始栈读取参数，执行构造函数再调用 `main`。Windows x64 入口 `mainCRTStartup` 将命令行转换为 UTF-8。两种环境都会在正常返回时运行已注册的析构函数并传递退出状态。在此配置下，`int main()` 执行至函数末尾会返回零。指定 `-Wl,--entry=your_entry` 后由程序接管启动和退出。
 
 | 归档库 | 职责 |
 | --- | --- |
