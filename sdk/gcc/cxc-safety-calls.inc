@@ -243,6 +243,16 @@ graph::visit_call (tree x, location_t loc)
       if (!receiver)
         visit (arg (x, 0), loc);
     }
+  // Evaluate the receiver and all arguments (including nested value()
+  // reads) before committing a construction or a verified out call.
+  auto wrapper_kind = cpp2_wrapper (type);
+  if (wrapper_kind != wrapper::ordinary && !strcmp (name, "value"))
+    {
+      if (storage (receiver))
+        emit (action::require_payload, receiver, loc);
+      else
+        reject (loc, 2007, "cannot establish the lifetime of this Cpp2 payload");
+    }
   bool resets = standard && one_of (name, {"emplace", "reset"});
   for (int i = member ? 1 : 0; i < n; ++i)
     {
@@ -289,6 +299,30 @@ graph::visit_call (tree x, location_t loc)
               && one_of (name, {"insert", "emplace", "push_back", "emplace_back"})))
         emit (action::consume, src, loc);
     }
+  if (!ctor && !assignment && wrapper_kind != wrapper::ordinary
+      && !strcmp (name, "construct"))
+    {
+      if (wrapper_kind == wrapper::deferred)
+        emit (action::require_vacant, receiver, loc);
+      emit (action::prove_value, receiver, loc);
+    }
+  if (!ctor && n && checked_outputs.count (DECL_UID (target)))
+    {
+      tree p = TYPE_ARG_TYPES (TREE_TYPE (target));
+      live_set results;
+      for (int i = 0; i < n && p; ++i, p = TREE_CHAIN (p))
+        {
+          tree formal = TREE_VALUE (p);
+          if (!formal || TYPE_REF_P (formal) || cpp2_wrapper (formal) != wrapper::output)
+            continue;
+          tree dst = subject (arg (x, i));
+          if (!storage (dst) || cpp2_wrapper (value_type (dst)) == wrapper::ordinary)
+            continue;
+          if (!results.insert (dst).second)
+            reject (loc, 2001, "overlapping output arguments", DECL_SOURCE_LOCATION (dst));
+          emit (action::prove_value, dst, loc);
+        }
+    }
   if (ctor || assignment)
     {
       if (receiver)
@@ -298,6 +332,8 @@ graph::visit_call (tree x, location_t loc)
           if (!through_reference && n > 1
               && (source_alias (receiver) || erased_callable (type)))
             bind (receiver, ctor && tuple_like_wrapper (type) ? x : arg (x, 1), loc);
+          if (ctor && wrapper_kind == wrapper::deferred)
+            emit (action::prove_empty, receiver, loc);
           if (nullable (type))
             {
               tree input = n > 1 ? value_type (arg (x, 1)) : NULL_TREE;

@@ -9,7 +9,7 @@ enum class action {
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
   callback_save, callback_return, callback_send, prove_math, refine,
-  guard_size, element, unknown_sizes
+  guard_size, element, unknown_sizes, require_payload, require_vacant
 };
 struct event {
   action what;
@@ -209,6 +209,36 @@ contract (tree fn)
 }
 
 static map<unsigned, vector<unsigned> > returns_from;
+
+// Cpp2 is lowered to ISO C++. Recognize the actual class templates (including
+// aliases), never a spelling in the input, a member name alone or a #line.
+// A deferred storage object exists before the lifetime of its payload begins.
+enum class wrapper { ordinary, deferred, output };
+
+static wrapper
+cpp2_wrapper (tree type)
+{
+  if (!type || type == error_mark_node)
+    return wrapper::ordinary;
+  type = TYPE_MAIN_VARIANT (non_reference (type));
+  if (!CLASS_TYPE_P (type) || !CLASSTYPE_TEMPLATE_INFO (type))
+    return wrapper::ordinary;
+  const char *name = type_name (type);
+  if (!one_of (name, {"out", "deferred_init"}))
+    return wrapper::ordinary;
+  tree impl = TYPE_CONTEXT (type);
+  if (!impl || TREE_CODE (impl) != NAMESPACE_DECL || strcmp (name_of (impl), "impl"))
+    return wrapper::ordinary;
+  tree ns = CP_DECL_CONTEXT (impl);
+  if (!ns || TREE_CODE (ns) != NAMESPACE_DECL || strcmp (name_of (ns), "cpp2")
+      || CP_DECL_CONTEXT (ns) != global_namespace)
+    return wrapper::ordinary;
+  return !strcmp (name, "out") ? wrapper::output : wrapper::deferred;
+}
+
+// Only checked definitions provide a postcondition. An arbitrary declaration
+// for a foreign function cannot establish initialization by its name alone.
+static set<unsigned> checked_outputs;
 
 // Resolve return contracts at the selected declaration. Attribute indexes
 // count explicit parameters, whereas the typed call includes an implicit
@@ -437,6 +467,7 @@ struct graph {
   map<tree, unsigned HOST_WIDE_INT> aggregates;
   vector<unsigned> declared_sources;
   vector<unsigned> observed_sources;
+  vector<tree> output_parameters;
   set<tree> visited;
   set<tree> captured;
   map<tree, int> depth_of;
@@ -508,6 +539,19 @@ struct graph {
             reject (DECL_SOURCE_LOCATION (fn), 2011, "invalid borrowed return contract");
       }
     push (action::nop, NULL_TREE, DECL_SOURCE_LOCATION (fn));
+    for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
+      if (TREE_CODE (p) == PARM_DECL && !DECL_ARTIFICIAL (p)
+          && !TYPE_REF_P (TREE_TYPE (p)) && cpp2_wrapper (TREE_TYPE (p)) == wrapper::output)
+        output_parameters.push_back (p);
+  }
+
+  void normal_return (location_t loc)
+  {
+    // Exceptions do not publish an out postcondition.
+    // An unnamed output has a contract too. emit() filters unnamed values,
+    // so attach this check directly to each potentially reachable exit.
+    for (tree p : output_parameters)
+      push (action::require_payload, p, loc);
   }
 
   void edge (unsigned a, unsigned b)

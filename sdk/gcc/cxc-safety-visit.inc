@@ -148,6 +148,9 @@ graph::visit (tree t, location_t loc)
         tree init = DECL_INITIAL (v);
         if (init == error_mark_node)
           return;
+        if (cpp2_wrapper (TREE_TYPE (v)) == wrapper::deferred
+            && !TYPE_REF_P (TREE_TYPE (v)))
+          emit (action::prove_empty, v, where);
         if (SCALAR_TYPE_P (TREE_TYPE (v)))
           emit (action::start_uninit, v, where);
         else if (!init)
@@ -171,6 +174,7 @@ graph::visit (tree t, location_t loc)
         tree x = TREE_OPERAND (t, 0);
         visit (x, loc);
         returning (x, loc);
+        normal_return (loc);
         tail.clear ();
         return;
       }

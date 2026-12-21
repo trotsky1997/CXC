@@ -306,6 +306,12 @@ graph::transfer (event &op, state &s, const live_set &live)
               reject (loc, st.code, reason (st.code), DECL_SOURCE_LOCATION (owner), st.cause);
           }
     }
+  if (what == action::require_payload && !s.present.count (subject_value))
+    reject (loc, 2007, "a Cpp2 payload must be initialized on every reachable path",
+            DECL_SOURCE_LOCATION (v));
+  if (what == action::require_vacant && !s.empty.count (subject_value))
+    reject (loc, 2007, "a Cpp2 deferred object must be vacant before construction",
+            DECL_SOURCE_LOCATION (v));
   if (what == action::require_error && !s.empty.count (subject_value))
     require (loc, "unchecked_optional", 2005, "expected::error requires a dominating error check");
   if (what == action::require_value && !s.present.count (subject_value))
@@ -526,7 +532,12 @@ cxc_verify_body (tree fn)
   ++functions;
   graph g (fn);
   g.visit (DECL_SAVED_TREE (fn), DECL_SOURCE_LOCATION (fn));
+  g.normal_return (DECL_SOURCE_LOCATION (fn));
   unmatched (g.checks);
   if (g.fuel)
-    g.analyze ();
+    {
+      g.analyze ();
+      if (!g.output_parameters.empty () && !errorcount && !sorrycount)
+        checked_outputs.insert (DECL_UID (fn));
+    }
 }
