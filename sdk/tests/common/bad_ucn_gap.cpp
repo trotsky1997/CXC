@@ -1,0 +1,1 @@
+int k = U'\N{CJK UNIFIED IDEOGRAPH-4DC0}';

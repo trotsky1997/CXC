@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
+
+#include "support/unicode/character_names.inc"
 
 #include "support/unicode/identifier_data.inc"
 
@@ -144,7 +147,81 @@ void CanonicalCompose(std::vector<Unit>& units)
 	units.resize(out);
 }
 
+// Compare a complete candidate to the caller's spelling without locale
+// folding. The standard requires an exact name or NameAliases entry.
+int NameOrder(const char* key, unsigned size, const char* text, unsigned length)
+{
+	const int cmp = std::memcmp(key, text, std::min(size, length));
+	return cmp ? cmp : int(size) - int(length);
+}
+
 } // namespace
+
+bool NamedCharacter(const char* text, uint32_t length, uint32_t& value)
+{
+	if (!length || length > kLongestName)
+		return false;
+
+	// Ideographic names end in their canonical (shortest uppercase) hex
+	// code. The UCD records holes and unallocated tails as separate ranges.
+	for (const NameRange& r : kNameRanges)
+	{
+		const unsigned n = std::strlen(r.prefix);
+		if (length < n + 4 || length > n + 6 || std::memcmp(text, r.prefix, n) != 0)
+			continue;
+		if (text[n] == '0')
+			return false;
+		uint32_t code = 0;
+		for (unsigned i = n; i < length; ++i)
+		{
+			const char ch = text[i];
+			if (ch >= '0' && ch <= '9')
+				code = (code << 4) | (ch - '0');
+			else if (ch >= 'A' && ch <= 'F')
+				code = (code << 4) | (ch - 'A' + 10);
+			else
+				return false;
+		}
+		if (code >= r.first && code <= r.last)
+		{
+			value = code;
+			return true;
+		}
+	}
+
+	// Binary search the group leaders, then decode just one group.
+	unsigned lo = 0, hi = sizeof(kNameOffsets) / sizeof(kNameOffsets[0]) - 1;
+	while (hi - lo > 1)
+	{
+		const unsigned mid = (lo + hi) / 2;
+		const char* key = kNames + kNameOffsets[mid];
+		if (NameOrder(key + 2, static_cast<unsigned char>(key[1]), text, length) <= 0)
+			lo = mid;
+		else
+			hi = mid;
+	}
+	char spelling[kLongestName];
+	const char* p = kNames + kNameOffsets[lo];
+	const char* end = kNames + kNameOffsets[lo + 1];
+	while (p != end)
+	{
+		const unsigned prefix = static_cast<unsigned char>(*p++);
+		const unsigned tail = static_cast<unsigned char>(*p++);
+		std::memcpy(spelling + prefix, p, tail);
+		p += tail;
+		const int cmp = NameOrder(spelling, prefix + tail, text, length);
+		if (cmp == 0)
+		{
+			value = static_cast<unsigned char>(p[0]) | (static_cast<unsigned char>(p[1]) << 8) |
+				(static_cast<unsigned char>(p[2]) << 16);
+			return true;
+		}
+		if (cmp > 0)
+			break;
+		p += 3;
+	}
+	return false;
+}
 
 CharacterProperties Properties(char32_t code_point)
 {
@@ -174,28 +251,19 @@ bool NfcCheck::append(char32_t code_point, CharacterProperties properties)
 	const uint8_t current = properties.combining_class;
 	if (properties.nfc_no() || (current != 0 && current < last_class_))
 		return false;
-	if (current == 0 && !properties.nfc_maybe())
+	if (starter_ == NoStarter || (current == 0 && !properties.nfc_maybe()))
 	{
-		// Quick_Check Yes and class zero end the preceding NFC segment.
+		// A new starter with Quick_Check=Yes cannot compose backwards.
 		if (maybe_ && !normalized())
 			return false;
 		starter_ = code_point;
-		starter_decomposes_ = properties.decomposes();
 		following_.clear();
 		maybe_ = false;
 	}
-	else if (starter_decomposes_)
-	{
-		following_.push_back((code_point << 8) | current);
-		maybe_ |= properties.nfc_maybe();
-	}
 	else
 	{
-		if (properties.nfc_maybe() && starter_ != NoStarter && (last_class_ == 0 || last_class_ < current) &&
-			Compose(starter_, code_point) != 0)
-			return false;
-		if (current == 0)
-			starter_ = code_point;
+		following_.push_back(code_point);
+		maybe_ |= properties.nfc_maybe();
 	}
 	last_class_ = current;
 	return true;
@@ -208,14 +276,14 @@ bool NfcCheck::normalized() const
 	std::vector<Unit> units;
 	units.reserve(following_.size() + 1);
 	Decompose(starter_, units);
-	for (uint32_t mark : following_)
-		units.push_back({ mark >> 8, static_cast<uint8_t>(mark) });
+	for (char32_t mark : following_)
+		Decompose(mark, units);
 	CanonicalOrder(units);
 	CanonicalCompose(units);
 	if (units.size() != following_.size() + 1 || units.front().code_point != starter_)
 		return false;
 	return std::equal(following_.begin(), following_.end(), units.begin() + 1,
-		[](uint32_t mark, Unit unit) { return (mark >> 8) == unit.code_point; });
+		[](char32_t mark, Unit unit) { return mark == unit.code_point; });
 }
 
 } // namespace unicode

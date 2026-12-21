@@ -143,6 +143,19 @@ class Case:
                 require(data["backend"] == "native" and not data["experimental"], "wrong backend")
                 self.invoke(args)
                 require((self.folder / (mode + ".txt")).stat().st_size > 0, "empty " + mode)
+        elif task == "iso-identifiers":
+            # ISO modes must enforce [lex.name] without -Werror or -pedantic.
+            for std in (23, 26, 29):
+                flags = ["-std=c++" + str(std), "-Wno-normalized", "-fsyntax-only"]
+                for case, diagnostic in [("bad_math_start", "at the start of an identifier"),
+                                         ("bad_id_nfc", "is not in NFC"),
+                                         ("bad_id_xid", "is not valid in an identifier")]:
+                    src = ROOT / "common" / (case + ".cpp")
+                    self.invoke([*flags, str(src)], rejected=True, diagnostics=[diagnostic])
+                self.invoke([*flags, str(ROOT / "common/math_identifiers.cpp")])
+            for std in ("gnu++29", "c++20"):
+                self.invoke(["-std=" + std, "-Wno-normalized", "-fsyntax-only",
+                             str(ROOT / "common/bad_math_start.cpp")])
         elif task == "host-default":
             self.invoke(["strict.cpp", "-o", EXE])
             self.invoke([], program=True)
@@ -471,7 +484,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxlib-owners-thread"])
         special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
     tests.extend(('driver/' + s, None, s) for s in special)

@@ -1,0 +1,73 @@
+--- a/libcpp/internal.h
++++ b/libcpp/internal.h
+@@ -891,6 +891,16 @@
+ #define INITIAL_NORMALIZE_STATE { 0, 0, normalized_KC }
+ #define NORMALIZE_STATE_RESULT(st) ((st)->level)
+
++/* CXC: [lex.name] is a constraint on identifiers in ISO C++23 and
++   later modes.  Keep GNU dialect and C extension policy separate.  */
++inline bool
++cxc_iso_identifiers (cpp_reader *pfile)
++{
++  return CPP_OPTION (pfile, cplusplus) && CPP_OPTION (pfile, std)
++         && CPP_OPTION (pfile, lang) >= CLK_CXX23
++         && CPP_OPTION (pfile, xid_identifiers);
++}
++
+ /* We saw a character C that matches ISIDNUM(), update a
+    normalize_state appropriately.  */
+ #define NORMALIZE_STATE_UPDATE_IDNUM(st, c)	\
+--- a/libcpp/charset.cc
++++ b/libcpp/charset.cc
+@@ -1407,11 +1407,11 @@
+ 	mn = md + 1;
+     }
+
+-  /* When -pedantic, we require the character to have been listed by
+-     the standard for the current language.  Otherwise, we accept the
+-     union of the acceptable sets for all supported language versions.  */
++  /* GNU dialects retain the union of legacy character sets unless
++     pedantic mode is requested.  ISO C++ uses XID plus P3658R1.  */
++  const bool standard = CPP_PEDANTIC (pfile) || cxc_iso_identifiers (pfile);
+   valid_flags = C99 | CXX | C11 | CXX23;
+-  if (CPP_PEDANTIC (pfile))
++  if (standard)
+     {
+       if (CPP_OPTION (pfile, xid_identifiers))
+ 	{
+@@ -1469,9 +1469,9 @@
+     nst->previous = c;
+   nst->prev_class = ucnranges[mn].combine;
+
+-  if (!CPP_PEDANTIC (pfile))
+-    {
+-      /* If not -pedantic, accept as character that may
++  if (!standard)
++    {
++      /* In extension mode, accept as character that may
+ 	 begin an identifier a union of characters allowed
+ 	 at that position in each of the character sets.  */
+       if ((ucnranges[mn].flags & (C99 | N99)) == C99
+--- a/libcpp/lex.cc
++++ b/libcpp/lex.cc
+@@ -2068,7 +2068,9 @@
+ 			  const struct normalize_state *s,
+ 			  bool identifier)
+ {
+-  if (CPP_OPTION (pfile, warn_normalize) < NORMALIZE_STATE_RESULT (s)
++  const bool iso_error = identifier && NORMALIZE_STATE_RESULT (s) > normalized_C
++                         && cxc_iso_identifiers (pfile);
++  if ((iso_error || CPP_OPTION (pfile, warn_normalize) < NORMALIZE_STATE_RESULT (s))
+       && !pfile->state.skipping)
+     {
+       location_t loc = token->src_loc;
+@@ -2103,6 +2105,9 @@
+       if (NORMALIZE_STATE_RESULT (s) == normalized_C)
+ 	cpp_warning_at (pfile, CPP_W_NORMALIZE, &rich_loc,
+ 			"%<%.*s%> is not in NFKC", (int) sz, buf);
++      else if (iso_error)
++        cpp_error_at (pfile, CPP_DL_ERROR, &rich_loc,
++                      "%<%.*s%> is not in NFC", (int) sz, buf);
+       else if (identifier && CPP_OPTION (pfile, xid_identifiers))
+ 	cpp_pedwarning_at (pfile, CPP_W_NORMALIZE, &rich_loc,
+ 				  "%<%.*s%> is not in NFC", (int) sz, buf);

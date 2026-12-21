@@ -56,3 +56,24 @@ cx capabilities --probe P3424R2 --probe P4206R0 --json
 ```
 
 The first example tests a non-throwing deallocation function and checks that a potentially throwing one is rejected. The second tests template deduction with `std::constant_wrapper` and checks rejection of a string literal. For these probes, the final check should have `expected` set to `"reject"`, `exitCode` equal to `1` and `matched` set to `true`. An unrelated failure cannot pass the check.
+
+## Mathematical names and asynchronous operations
+
+```cpp
+constexpr int ∂x = 3, Δ₁ = 39;
+static_assert(\N{PARTIAL DIFFERENTIAL}x + Δ\u{2081} == 42);
+int main() { return ∂x + Δ₁ != 42; }
+```
+
+Save this as `names.cpp` in UTF-8. On x86-64 Linux the following commands exercise both frontends.
+
+```bash
+cxc -std=c++23 names.cpp -o hosted
+cxc --backend=native -std=c++23 --internal-link names.cpp -o native
+./hosted && ./native
+cx capabilities --probe P3658R1 --probe P2071R2 --probe P4354R0 --json
+```
+
+The subscript in `Δ₁` can continue an identifier. It cannot start one. ISO C++23 and later modes also require NFC. The [Unicode table checks](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md#rebuilding-and-testing-unicode-data) run separately from compilation.
+
+The last probe uses the hosted library in C++29 mode. It decomposes the sender into a tag, a move-only callable and a child sender, then runs `let_value`, `let_error` and `let_stopped` and checks all three results.

@@ -120,8 +120,7 @@ private:
 		uint32_t value;
 		uint32_t begin;
 		uint32_t end;
-		char spelling[10];
-		uint8_t length;
+		uint32_t length; // logical bytes, excluding any physical line splices
 	};
 
 	// Token assembly (pp_lexer.cpp).
@@ -180,11 +179,11 @@ private:
 	bool read_universal_character_name(const SourceChar& backslash, UniversalCharacterName& ucn) const;
 	SourceChar ucn_outside_literal(const UniversalCharacterName& ucn) const;
 	void take_ucn(const UniversalCharacterName& ucn, const SourceChar& decoded);
-	bool take_identifier_start();
+	bool take_identifier_suffix();
 	bool take_identifier_continue();
 	bool is_identifier_continue(int32_t code_point) const;
-	void take_c23_identifier_tail(unicode::NfcCheck& check);
-	const PPToken& lex_c23_identifier(const SourceChar& first, const UniversalCharacterName* ucn);
+	void take_unicode_identifier_tail(unicode::NfcCheck& check);
+	const PPToken& lex_unicode_identifier(const SourceChar& first, const UniversalCharacterName* ucn);
 	const PPToken& lex_identifier_or_prefixed_literal();
 	const PPToken& lex_backslash();
 	const PPToken& lex_pp_number();
@@ -229,6 +228,8 @@ private:
 	bool digit_separators_;
 	bool utf8_character_literals_;
 	bool cxx20_;
+	bool unicode_identifiers_;
+	bool cxx23_;
 	bool legacy_comment_bytes_;
 	bool lone_quotes_;
 	bool gnu_escapes_;

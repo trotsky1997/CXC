@@ -14,7 +14,10 @@ PPLexer::PPLexer(const SourceBuffer& source, const PPLexerOptions& options)
 	  unicode_literal_prefixes_(options.unicode_literal_prefixes), c_edition_(options.c_edition),
 	  line_comments_(options.line_comments), digraphs_(options.digraphs), binary_exponents_(options.binary_exponents),
 	  digit_separators_(options.digit_separators), utf8_character_literals_(options.cxx_edition >= 17),
-	  cxx20_(options.cxx_edition >= 20), legacy_comment_bytes_(options.legacy_comment_bytes),
+	  cxx20_(options.cxx_edition >= 20),
+	  unicode_identifiers_(
+		  !options.assembler && (options.c_source ? options.c_edition == CEdition::C23 : options.cxx_edition >= 23)),
+	  cxx23_(!options.c_source && options.cxx_edition >= 23), legacy_comment_bytes_(options.legacy_comment_bytes),
 	  lone_quotes_(options.lone_quotes), gnu_escapes_(options.gnu_escapes), keyword_macros_(options.keyword_macros),
 	  conditional_escapes_(options.conditional_escapes), dollar_identifiers_(options.dollar_identifiers),
 	  context_(options.header_names_on_request ? DirectiveContext::Other : DirectiveContext::LineStart)
@@ -53,8 +56,8 @@ const PPToken& PPLexer::next_token()
 		return finish(PPTokenKind::HeaderName);
 	if (c >= 0x80)
 	{
-		if (c_edition_ == CEdition::C23)
-			return lex_c23_identifier(cur_, nullptr);
+		if (unicode_identifiers_)
+			return lex_unicode_identifier(cur_, nullptr);
 		if (IsIdentifierStart(c, c_edition_ == CEdition::C99))
 			return lex_identifier_or_prefixed_literal();
 	}
@@ -424,26 +427,57 @@ void PPLexer::skip_block_comment()
 bool PPLexer::read_universal_character_name(const SourceChar& backslash, UniversalCharacterName& ucn) const
 {
 	SourceChar c = peek_after(backslash);
-	int digits;
-	if (c.code_point == 'u')
-		digits = 4;
-	else if (c.code_point == 'U')
-		digits = 8;
-	else
+	const bool named = c.code_point == 'N' && cxx23_;
+	if (!named && c.code_point != 'u' && c.code_point != 'U')
 		return false;
 
-	ucn.spelling[0] = '\\';
-	ucn.spelling[1] = static_cast<char>(c.code_point);
+	const bool braced = cxx23_ && c.code_point != 'U' && peek_after(c).code_point == '{';
 	uint32_t value = 0;
-	for (int i = 0; i < digits; ++i)
+	uint32_t length = 2;
+	if (braced)
 	{
 		c = peek_after(c);
-		if (!IsHexDigit(c.code_point))
+		++length;
+		std::string name;
+		for (;;)
+		{
+			c = peek_after(c);
+			++length;
+			if (c.code_point == '}')
+				break;
+			if (named)
+			{
+				// All names in the UCD are ASCII. Bound storage even for
+				// malformed tokens or unterminated preprocessing directives.
+				if (c.code_point < ' ' || c.code_point > '~' || name.size() == 128)
+					return false;
+				name.push_back(static_cast<char>(c.code_point));
+			}
+			else
+			{
+				if (!IsHexDigit(c.code_point) || value > 0x10ffffu / 16)
+					return false;
+				value = (value << 4) | static_cast<uint32_t>(HexDigitValue(c.code_point));
+			}
+		}
+		if (length == 4 || (named && !unicode::NamedCharacter(name.data(), name.size(), value)))
 			return false;
-		ucn.spelling[i + 2] = static_cast<char>(c.code_point);
-		value = (value << 4) | static_cast<uint32_t>(HexDigitValue(c.code_point));
 	}
-	ucn.length = static_cast<uint8_t>(digits + 2);
+	else
+	{
+		if (named)
+			return false;
+		const unsigned digits = c.code_point == 'u' ? 4 : 8;
+		for (unsigned i = 0; i < digits; ++i)
+		{
+			c = peek_after(c);
+			if (!IsHexDigit(c.code_point))
+				return false;
+			value = (value << 4) | static_cast<uint32_t>(HexDigitValue(c.code_point));
+		}
+		length += digits;
+	}
+	ucn.length = length;
 	ucn.value = value;
 	ucn.begin = backslash.begin;
 	ucn.end = c.end;
@@ -455,7 +489,7 @@ void PPLexer::take_ucn(const UniversalCharacterName& ucn, const SourceChar& deco
 	if (macro_spelling_ != nullptr)
 	{
 		// Track the portions of the normalized token between escapes. The
-		// written escape was collected while reading the logical characters.
+		// original escape is needed only when stringifying a macro argument.
 		make_dirty();
 		if ((token_.spelling_flags & kWrittenMacroSpelling) == 0)
 		{
@@ -464,7 +498,11 @@ void PPLexer::take_ucn(const UniversalCharacterName& ucn, const SourceChar& deco
 			macro_spelling_->normalized_prefix = 0;
 		}
 		macro_spelling_->text.append(scratch_, macro_spelling_->normalized_prefix, std::string::npos);
-		macro_spelling_->text.append(ucn.spelling, ucn.length);
+		if (ucn.end - ucn.begin == ucn.length)
+			macro_spelling_->text.append(reinterpret_cast<const char*>(bytes() + ucn.begin), ucn.length);
+		else
+			for (SourceChar c = reader_.logical(ucn.begin); c.begin < ucn.end; c = peek_after(c))
+				macro_spelling_->text.push_back(static_cast<char>(c.code_point));
 		macro_spelling_->normalized_prefix = scratch_.size() + Utf8EncodedLength(decoded.code_point);
 	}
 	take(decoded);
@@ -491,22 +529,42 @@ SourceChar PPLexer::ucn_outside_literal(const UniversalCharacterName& ucn) const
 	return SourceChar{ static_cast<int32_t>(ucn.value), ucn.begin, ucn.end };
 }
 
-bool PPLexer::take_identifier_start()
+bool PPLexer::take_identifier_suffix()
 {
-	if (cur_.code_point == '\\')
+	SourceChar first = cur_;
+	const bool escaped = first.code_point == '\\';
+	UniversalCharacterName ucn;
+	if (escaped)
 	{
-		UniversalCharacterName ucn;
-		if (assembler_ || !read_universal_character_name(cur_, ucn))
+		if (assembler_ || !read_universal_character_name(first, ucn))
 			return false;
-		const SourceChar c = ucn_outside_literal(ucn);
-		if (!IsIdentifierStart(c.code_point))
-			return false;
-		take_ucn(ucn, c);
-		return true;
+		first = ucn_outside_literal(ucn);
 	}
-	if (!IsIdentifierStart(cur_.code_point) && !(cur_.code_point == '$' && dollar_identifiers_))
+	const int32_t point = first.code_point;
+	unicode::CharacterProperties properties{};
+	if (unicode_identifiers_ && point >= 0x80)
+	{
+		properties = unicode::Properties(point);
+		if (!properties.identifier_start(cxx23_))
+			return false;
+	}
+	else if (!IsIdentifierStart(point) && !(point == '$' && dollar_identifiers_))
 		return false;
-	take(cur_);
+	if (escaped)
+		take_ucn(ucn, first);
+	else
+		take(first);
+	if (unicode_identifiers_)
+	{
+		unicode::NfcCheck check;
+		if (!check.append(point, properties))
+			throw SourceError(first.begin, "identifier is not in Unicode Normalization Form C");
+		take_unicode_identifier_tail(check);
+	}
+	else
+		while (take_identifier_continue())
+		{
+		}
 	return true;
 }
 
@@ -535,8 +593,8 @@ bool PPLexer::take_identifier_continue()
 
 bool PPLexer::is_identifier_continue(int32_t code_point) const
 {
-	if (code_point >= 0x80 && c_edition_ == CEdition::C23)
-		return unicode::Properties(code_point).xid_continue();
+	if (code_point >= 0x80 && unicode_identifiers_)
+		return unicode::Properties(code_point).identifier_continue(cxx23_);
 	return IsIdentifierContinue(code_point, c_edition_ == CEdition::C99);
 }
 
@@ -573,14 +631,14 @@ const PPToken& PPLexer::lex_identifier_or_prefixed_literal()
 	take(cur_);
 	if (!take_identifier_bytes())
 	{
-		if (c_edition_ == CEdition::C23)
+		if (unicode_identifiers_)
 		{
 			// The byte loop has already checked the ASCII prefix. Only
 			// its final character can compose with an upcoming mark.
 			const unsigned char last = dirty_ ? scratch_.back() : bytes()[clean_end_ - 1];
 			unicode::NfcCheck check;
 			check.append(last, {});
-			take_c23_identifier_tail(check);
+			take_unicode_identifier_tail(check);
 		}
 		else
 			while (take_identifier_continue())
@@ -620,8 +678,8 @@ const PPToken& PPLexer::lex_backslash()
 	}
 
 	const SourceChar c = ucn_outside_literal(ucn);
-	if (c_edition_ == CEdition::C23)
-		return lex_c23_identifier(c, &ucn);
+	if (unicode_identifiers_)
+		return lex_unicode_identifier(c, &ucn);
 	take_ucn(ucn, c);
 	if (!IsIdentifierStart(c.code_point, c_edition_ == CEdition::C99))
 	{
@@ -635,7 +693,7 @@ const PPToken& PPLexer::lex_backslash()
 	return finish(PPTokenKind::Identifier);
 }
 
-const PPToken& PPLexer::lex_c23_identifier(const SourceChar& first, const UniversalCharacterName* ucn)
+const PPToken& PPLexer::lex_unicode_identifier(const SourceChar& first, const UniversalCharacterName* ucn)
 {
 	const char32_t point = first.code_point;
 	const unicode::CharacterProperties properties = unicode::Properties(point);
@@ -643,17 +701,17 @@ const PPToken& PPLexer::lex_c23_identifier(const SourceChar& first, const Univer
 		take_ucn(*ucn, first);
 	else
 		take(first);
-	if (!properties.xid_start())
+	if (!properties.identifier_start(cxx23_))
 		return finish(PPTokenKind::NonWhitespaceCharacter);
 
 	unicode::NfcCheck check;
 	if (!check.append(point, properties))
 		throw SourceError(token_begin_, "identifier is not in Unicode Normalization Form C");
-	take_c23_identifier_tail(check);
+	take_unicode_identifier_tail(check);
 	return finish(PPTokenKind::Identifier);
 }
 
-void PPLexer::take_c23_identifier_tail(unicode::NfcCheck& check)
+void PPLexer::take_unicode_identifier_tail(unicode::NfcCheck& check)
 {
 	for (;;)
 	{
@@ -671,7 +729,7 @@ void PPLexer::take_c23_identifier_tail(unicode::NfcCheck& check)
 		if (point >= 0x80)
 		{
 			properties = unicode::Properties(point);
-			if (!properties.xid_continue())
+			if (!properties.identifier_continue(cxx23_))
 				break;
 		}
 		else if (!IsAsciiNondigit(point) && !IsAsciiDigit(point) && !(point == '$' && dollar_identifiers_))

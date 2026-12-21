@@ -1180,5 +1180,103 @@
   {
     "file": "common/suffix.cpp",
     "outcome": "run"
+  },
+  {
+    "file": "common/math_identifiers.cpp",
+    "outcome": "run",
+    "paper": "P3658R1"
+  },
+  {
+    "file": "common/bad_math_start.cpp",
+    "outcome": "reject",
+    "paper": "P3658R1"
+  },
+  {
+    "file": "common/bad_id_nfc.cpp",
+    "outcome": "reject",
+    "paper": "P1949R6"
+  },
+  {
+    "file": "common/bad_id_xid.cpp",
+    "outcome": "reject",
+    "paper": "P1949R6"
+  },
+  {
+    "file": "common/named_ucn.cpp",
+    "outcome": "run",
+    "paper": "P3733R1"
+  },
+  {
+    "file": "common/bad_ucn_case.cpp",
+    "outcome": "reject",
+    "paper": "P2071R2"
+  },
+  {
+    "file": "common/bad_ucn_gap.cpp",
+    "outcome": "reject",
+    "paper": "P2071R2"
+  },
+  {
+    "file": "common/bad_ucn_unknown.cpp",
+    "outcome": "reject",
+    "paper": "P2071R2"
+  },
+  {
+    "file": "common/braced_escape.cpp",
+    "outcome": "run",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/bad_escape_octal.cpp",
+    "outcome": "reject",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/bad_escape_empty.cpp",
+    "outcome": "reject",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/bad_escape_limit.cpp",
+    "outcome": "reject",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/bad_escape_surrogate.cpp",
+    "outcome": "reject",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/bad_escape_wrap.cpp",
+    "outcome": "reject",
+    "paper": "P2290R3"
+  },
+  {
+    "file": "common/unicode_stringify.cpp",
+    "outcome": "run",
+    "paper": "P2071R2"
+  },
+  {
+    "file": "hosted/draft_let_children.cpp",
+    "outcome": "run",
+    "paper": "P4354R0",
+    "options": [
+      "-pthread"
+    ]
+  },
+  {
+    "file": "hosted/draft_fp_range.cpp",
+    "outcome": "run",
+    "paper": "P3899R3"
+  },
+  {
+    "file": "hosted/bad_draft_fp_overflow.cpp",
+    "outcome": "reject",
+    "paper": "P3899R3"
+  },
+  {
+    "file": "hosted/bad_draft_fp_nan.cpp",
+    "outcome": "reject",
+    "paper": "P3899R3"
   }
 ]

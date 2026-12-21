@@ -26,6 +26,7 @@ public:
 	// IsUserDefinedSuffix).
 	void set_reserved_suffixes(bool on) { reserved_suffixes_ = on; }
 	void set_conditional_escapes(bool on) { conditional_escapes_ = on; }
+	void set_cxx23(bool on) { cxx23_ = on; }
 	void set_short_wchar(bool on) { short_wchar_ = on; }
 
 	// Appends the next piece. The spelling is copied.
@@ -78,6 +79,7 @@ private:
 	TokenSpelling suffix_ = TokenSpelling{ nullptr, 0 };
 	bool reserved_suffixes_ = false;
 	bool conditional_escapes_ = false;
+	bool cxx23_ = false;
 	bool short_wchar_ = false;
 	bool numeric_escapes_ = false;
 };

@@ -1,0 +1,1 @@
+int k = U'\N{NO SUCH CHARACTER NAME}';

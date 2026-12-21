@@ -240,8 +240,9 @@ NumberLiteral ClassifyInteger(const char* text, uint32_t length, uint32_t digits
 		// Phase 7 does not range-check a user-defined-integer-literal: the
 		// literal operator selected later receives its characters or its
 		// value (2.14.8p3), so any range check belongs to that call.
-		if (IsUserDefinedSuffix(
-				text + digits_end, length - digits_end, HasNumberSyntax(dialect, number_syntax::ReservedSuffix)))
+		if (IsUserDefinedSuffix(text + digits_end, length - digits_end,
+				HasNumberSyntax(dialect, number_syntax::ReservedSuffix),
+				HasNumberSyntax(dialect, number_syntax::SizeSuffix)))
 		{
 			result.kind = NumberLiteralKind::UserDefinedInteger;
 			result.suffix_begin = digits_end;
@@ -382,7 +383,8 @@ NumberLiteral ClassifyFloating(const char* text, uint32_t length, uint32_t value
 			(IsImaginarySuffix(suffix[suffix_length - 1]) &&
 				ParseFloatingSuffix(suffix, suffix_length - 1, dialect, result.type))))
 		result.kind = NumberLiteralKind::ImaginaryFloating;
-	else if (IsUserDefinedSuffix(suffix, suffix_length, HasNumberSyntax(dialect, number_syntax::ReservedSuffix)))
+	else if (IsUserDefinedSuffix(suffix, suffix_length, HasNumberSyntax(dialect, number_syntax::ReservedSuffix),
+				 HasNumberSyntax(dialect, number_syntax::SizeSuffix)))
 		result.kind = NumberLiteralKind::UserDefinedFloating;
 	return result;
 }

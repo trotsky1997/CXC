@@ -5,6 +5,7 @@
 #include "lex/ud_suffix.h"
 #include "preprocess/lexer/char_classes.h"
 #include "support/unicode/utf8.h"
+#include "support/unicode/identifier.h"
 
 namespace {
 
@@ -106,7 +107,39 @@ int SimpleEscapeValue(char c)
 	}
 }
 
-bool DecodeEscapeSequence(const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c, bool conditional_escapes)
+bool DecodeBraced(char kind, const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c)
+{
+	const uint32_t begin = ++pos;
+	if (kind == 'N')
+	{
+		while (pos != end && text[pos] != '}')
+			++pos;
+		uint32_t cp;
+		if (pos == end || !unicode::NamedCharacter(text + begin, pos - begin, cp))
+			return false;
+		++pos;
+		c.value = cp;
+		return true;
+	}
+	c.value = 0;
+	c.numeric = kind != 'u';
+	const unsigned radix = kind == 'o' ? 8 : 16;
+	for (; pos != end && text[pos] != '}'; ++pos)
+	{
+		if (!(radix == 8 ? IsOctalDigit(text[pos]) : IsHexDigit(text[pos])))
+			return false;
+		c.value = c.value * radix + static_cast<unsigned>(HexDigitValue(text[pos]));
+		if (c.value >= kNumericEscapeTooLarge)
+			c.value = kNumericEscapeTooLarge;
+	}
+	if (pos == begin || pos == end)
+		return false;
+	++pos;
+	return c.numeric || (c.value < kNumericEscapeTooLarge && IsUniversalCharacterValue(static_cast<uint32_t>(c.value)));
+}
+
+bool DecodeEscapeSequence(
+	const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c, bool conditional_escapes, bool cxx23)
 {
 	// text[pos] is the backslash.
 	if (end - pos < 2)
@@ -120,6 +153,9 @@ bool DecodeEscapeSequence(const char* text, uint32_t end, uint32_t& pos, Literal
 		c.value = static_cast<uint64_t>(simple);
 		return true;
 	}
+	if (cxx23 && pos < end && text[pos] == '{' &&
+		(introducer == 'x' || introducer == 'o' || introducer == 'u' || introducer == 'N'))
+		return DecodeBraced(introducer, text, end, pos, c);
 	if (introducer == 'u' || introducer == 'U')
 	{
 		// C strings can retain any universal-character name. Decode
@@ -219,11 +255,11 @@ uint32_t TextLiteralPieceEnd(const char* text, uint32_t length, uint32_t begin)
 }
 
 bool DecodeLiteralCharacter(
-	const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c, bool conditional_escapes)
+	const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c, bool conditional_escapes, bool cxx23)
 {
 	const unsigned char lead = static_cast<unsigned char>(text[pos]);
 	if (lead == '\\')
-		return DecodeEscapeSequence(text, end, pos, c, conditional_escapes);
+		return DecodeEscapeSequence(text, end, pos, c, conditional_escapes, cxx23);
 	c.numeric = false;
 	if (lead < 0x80)
 	{
@@ -271,14 +307,14 @@ FundamentalType StringElementType(EncodingPrefix prefix)
 namespace {
 
 CharacterLiteralValue EvaluateMulticharacterLiteral(const char* text, const TextLiteralParts& parts, LiteralCharacter c,
-	uint32_t pos, CharacterLiteralValue result, bool conditional_escapes)
+	uint32_t pos, CharacterLiteralValue result, bool conditional_escapes, bool cxx23)
 {
 	if (parts.prefix != EncodingPrefix::None || c.value > 0xFF)
 		return result;
 	uint32_t value = static_cast<uint32_t>(c.value);
 	while (pos != parts.body_end)
 	{
-		if (!DecodeLiteralCharacter(text, parts.body_end, pos, c, conditional_escapes) || c.value > 0xFF)
+		if (!DecodeLiteralCharacter(text, parts.body_end, pos, c, conditional_escapes, cxx23) || c.value > 0xFF)
 			return result;
 		value = (value << 8) | static_cast<uint32_t>(c.value);
 	}
@@ -300,18 +336,20 @@ CharacterLiteralValue EvaluateCharacterLiteral(const char* text, uint32_t length
 		(parts.prefix == EncodingPrefix::Utf8 && cxx_edition < 17))
 		return result;
 	result.suffix_begin = parts.suffix_begin;
-	if (parts.suffix_begin != length && !IsUserDefinedSuffix(text + parts.suffix_begin, length - parts.suffix_begin))
+	if (parts.suffix_begin != length &&
+		!IsUserDefinedSuffix(text + parts.suffix_begin, length - parts.suffix_begin, false, cxx_edition >= 23))
 		return result;
 
 	// Exactly one c-char, designating a Unicode scalar value (numeric
 	// escapes included).
 	uint32_t pos = parts.body_begin;
 	LiteralCharacter c;
-	if (pos == parts.body_end || !DecodeLiteralCharacter(text, parts.body_end, pos, c, conditional_escapes))
+	if (pos == parts.body_end ||
+		!DecodeLiteralCharacter(text, parts.body_end, pos, c, conditional_escapes, cxx_edition >= 23))
 		return result;
 	if (pos != parts.body_end)
 		return parts.suffix_begin == length
-			? EvaluateMulticharacterLiteral(text, parts, c, pos, result, conditional_escapes)
+			? EvaluateMulticharacterLiteral(text, parts, c, pos, result, conditional_escapes, cxx_edition >= 23)
 			: result;
 	if (c.value > 0x10FFFF || !IsUniversalCharacterValue(static_cast<uint32_t>(c.value)))
 		return result;

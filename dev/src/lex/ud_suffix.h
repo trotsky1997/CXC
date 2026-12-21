@@ -10,4 +10,4 @@
 // where any identifier is one: the implementation's library declares
 // literal operators of reserved suffixes (C++14's `s`, `if`, `h` ...),
 // which lookup then finds or not.
-bool IsUserDefinedSuffix(const char* text, uint32_t length, bool reserved = false);
+bool IsUserDefinedSuffix(const char* text, uint32_t length, bool reserved = false, bool cxx23 = false);

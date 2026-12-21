@@ -292,7 +292,7 @@ bool DecodeStringLiteral(
 					continue;
 				}
 				LiteralCharacter character;
-				if (!DecodeLiteralCharacter(body, parts.body_end, position, character, true))
+				if (!DecodeLiteralCharacter(body, parts.body_end, position, character, true, true))
 					return false;
 				// A numeric escape designates one code unit (2.14.3p4).
 				if (character.numeric)

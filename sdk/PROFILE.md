@@ -39,14 +39,21 @@ These hosted fixtures use C++29 with experiments and report a paper identifier p
 
 | CX probe mode | Paper | Representative check |
 | --- | --- | --- |
+| C++23 | P1949R6, P3658R1 | NFC and mathematical identifier boundaries on both frontends |
+| C++23 | P2071R2, P2290R3 | Named and delimited escapes, including invalid inputs |
+| C++23 | P3899R3 | Runtime overflow on these IEC 60559 targets and a rejected constant expression |
 | C++23 | P3950R1, P3847R1, P3733R1 | Both coroutine returns, closure member order and named escapes |
 | C++26 | P4466R2, P4101R1 | Transparent using declarations and consteval-only values with negative cases |
 | C++26 | P3861R1, P4451R2, P4453R1 | Library types as template arguments, enforced contracts under ignore mode and scheduler allocator lookup |
 | C++29 | P3822R2, P3248R5 | Conditional `noexcept` in a compound requirement and a pointer round-trip through `uintptr_t` |
 | C++29 | P2953R5, P3424R2 | Invalid defaulted assignment signatures and throwing deallocation declarations |
 | C++29 | P4206R0, P3154R3 | Constant wrapper deduction and the signed character stream diagnostic |
+| C++29 | P2414R12, P2434R5, P3347R6 | Volatile access across reconstruction, pointer round trips after integer arithmetic, transport without dereferencing a released address |
+| C++29 | P4354R0 | Decompose and run all three let adaptors using move-only callables |
 
-The runtime fixture for each paper must return zero. For the six negative fixtures, a specified primary error must be present and the driver must return 1. The stream case explicitly promotes the deprecation warning to an error. Tests establish those examples only.
+Each positive program in this CX probe group must run and return zero. The eleven paired negative cases must produce their expected primary error and exit with status 1. The stream case explicitly promotes the deprecation warning to an error. Tests establish those examples only.
+
+For lexical cases select `--match 'common|iso-identifiers'`. Both CXC frontends use Unicode 18.0.0 for the tested C++23 and later modes. CXC keeps GNU extension policy separate. The independent [Unicode check](tests/unicode18.cpp) covers normalization, identifier properties and character names. The pointer and sender probes exercise particular observable operations. They cannot establish correctness for every allocation history, optimization, interleaving or domain customization.
 
 ## Runtime boundaries
 

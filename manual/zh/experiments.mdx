@@ -56,3 +56,24 @@ cx capabilities --probe P3424R2 --probe P4206R0 --json
 ```
 
 第一项先验证不抛异常的释放函数，再确认编译器拒绝声明为可能抛异常的版本。第二项验证 `std::constant_wrapper` 的模板实参推导，再确认编译器拒绝字符串字面量。这两项的最后一次检查应包含 `expected = "reject"`、`exitCode = 1`、`matched = true`。与目标规则无关的编译错误不会让探测通过。
+
+## 数学标识符和异步执行
+
+```cpp
+constexpr int ∂x = 3, Δ₁ = 39;
+static_assert(\N{PARTIAL DIFFERENTIAL}x + Δ\u{2081} == 42);
+int main() { return ∂x + Δ₁ != 42; }
+```
+
+将示例保存为 UTF-8 编码的 `names.cpp`。在 x86-64 Linux 上可以分别通过两个前端运行。
+
+```bash
+cxc -std=c++23 names.cpp -o hosted
+cxc --backend=native -std=c++23 --internal-link names.cpp -o native
+./hosted && ./native
+cx capabilities --probe P3658R1 --probe P2071R2 --probe P4354R0 --json
+```
+
+`Δ₁` 中的下标可以接在字母后面，不能放在标识符开头。ISO C++23 及后续模式还要求标识符符合 NFC。可以单独运行 [Unicode 数据表检查](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md#rebuilding-and-testing-unicode-data)。
+
+最后一项探测使用托管标准库的 C++29 模式。它将发送器拆成标签、只能移动的可调用对象和子发送器，依次运行 `let_value`、`let_error` 和 `let_stopped`，逐一核对结果。

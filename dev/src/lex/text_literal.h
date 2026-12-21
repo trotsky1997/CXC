@@ -54,8 +54,8 @@ const uint64_t kNumericEscapeTooLarge = 0x100000000ull;
 
 // Decodes the c-char or s-char at `pos` of a phase-3 literal whose body ends
 // at `end`, and advances `pos` past it. False if the text is malformed.
-bool DecodeLiteralCharacter(
-	const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c, bool conditional_escapes = false);
+bool DecodeLiteralCharacter(const char* text, uint32_t end, uint32_t& pos, LiteralCharacter& c,
+	bool conditional_escapes = false, bool cxx23 = false);
 
 // The code-unit width in bytes and the element type of a string literal
 // with this prefix under the course ABI (wchar_t is UTF-32).

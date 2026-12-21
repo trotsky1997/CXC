@@ -166,6 +166,19 @@ void PPLexer::lex_escape_sequence(bool c_string)
 			take(cur_);
 		return;
 	}
+	if (cxx23_ && (c == 'x' || c == 'o') && peek_after(introducer).code_point == '{')
+	{
+		take(backslash);
+		take(introducer);
+		take(cur_);
+		const uint32_t first = cur_.begin;
+		while (c == 'x' ? IsHexDigit(cur_.code_point) : IsOctalDigit(cur_.code_point))
+			take(cur_);
+		if (cur_.begin == first || cur_.code_point != '}')
+			throw SourceError(backslash.begin, "invalid delimited numeric escape");
+		take(cur_);
+		return;
+	}
 	if (c == 'x')
 	{
 		take(backslash);
@@ -176,7 +189,7 @@ void PPLexer::lex_escape_sequence(bool c_string)
 			take(cur_);
 		return;
 	}
-	if (c == 'u' || c == 'U')
+	if (c == 'u' || c == 'U' || (cxx23_ && c == 'N'))
 	{
 		lex_literal_universal_character_name(backslash);
 		return;
@@ -217,12 +230,7 @@ void PPLexer::lex_literal_universal_character_name(const SourceChar& backslash)
 const PPToken& PPLexer::finish_literal(PPTokenKind plain, PPTokenKind user_defined)
 {
 	// Only C++ treats an adjacent identifier as a user-defined suffix.
-	if (c_source_ || !take_identifier_start())
-		return finish(plain);
-	while (take_identifier_continue())
-	{
-	}
-	return finish(user_defined);
+	return finish(!c_source_ && take_identifier_suffix() ? user_defined : plain);
 }
 
 const PPToken& PPLexer::lex_raw_string_literal()

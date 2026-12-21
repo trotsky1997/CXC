@@ -13,6 +13,7 @@ PostTokenizer::PostTokenizer(PPTokenCursor& input, IdentifierTable* identifiers,
 {
 	strings_.set_reserved_suffixes(HasNumberSyntax(literals, number_syntax::ReservedSuffix));
 	strings_.set_conditional_escapes(conditional_escapes);
+	strings_.set_cxx23(cxx_edition >= 23);
 }
 
 const PostToken& PostTokenizer::next()

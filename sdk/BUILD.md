@@ -87,3 +87,16 @@ The second suite generates guards over 32-bit integer ranges and checks each res
 - `--match 'private-|concept-module'` selects tests by a regular expression. Each case has a private working directory and timeout. Reports include the executable digest, expected outcome, status and elapsed time.
 - `make test-report`, `make test-debuginfo` and `make test-harness` exercise the upstream compiler. See [upstream testing](../TESTING_AND_REFERENCES.md).
 - `cx capabilities --list --json` lists CX's small project probes. `cx capabilities --compiler cxc --json` runs them. A successful probe describes execution of that specific program, not complete coverage of an entire paper.
+
+## Rebuilding and testing Unicode data
+
+The native lexer reads generated tables in `dev/src/support/unicode`. Normal builds use those files offline. To reproduce them, set `ucd` to `contrib/unicode` in the locked compiler snapshot and `aux` to a directory holding [DerivedName.txt](https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedName.txt) and [NormalizationTest.txt](https://www.unicode.org/Public/18.0.0/ucd/NormalizationTest.txt) from Unicode 18.0.0. The generators check input digests. Omit `--check` to regenerate the tables.
+
+```bash
+python3 -I scripts/generate_unicode_identifier_data.py "$ucd" --check
+python3 -I scripts/generate_unicode_names.py "$aux/DerivedName.txt" "$ucd/NameAliases.txt" --check
+cxc --experimental -O2 -Idev/src sdk/tests/unicode18.cpp dev/src/support/unicode/identifier.cpp -o check-ucd
+./check-ucd "$aux/NormalizationTest.txt" "$ucd/DerivedCoreProperties.txt" "$ucd/PropList.txt" "$aux/DerivedName.txt" "$ucd/NameAliases.txt"
+```
+
+The checker compares all five normalization columns per row. It reads the expected identifier flags and character names directly from the reference files. The compiled lookup uses groups of 32 names with shared prefixes and handles ideographs by their assigned ranges. See the [Unicode license](../dev/src/support/unicode/LICENSE-UNICODE.txt).
