@@ -272,19 +272,118 @@
   },
   {
     "file": "hosted/any_basic.cpp",
-    "outcome": "run"
+    "outcome": "run",
+    "paper": "P3411R7"
   },
   {
     "file": "hosted/any_random.cpp",
-    "outcome": "run"
+    "outcome": "run",
+    "paper": "P3411R7"
   },
   {
     "file": "hosted/any_different.cpp",
-    "outcome": "run"
+    "outcome": "run",
+    "paper": "P3411R7"
   },
   {
     "file": "hosted/any_hint.cpp",
-    "outcome": "run"
+    "outcome": "run",
+    "paper": "P3411R7"
+  },
+  {
+    "file": "hosted/any_target_construction.cpp",
+    "outcome": "run",
+    "paper": "P3411R7"
+  },
+  {
+    "file": "hosted/any_single_pass.cpp",
+    "outcome": "run",
+    "paper": "P3411R7"
+  },
+  {
+    "file": "hosted/any_version.cpp",
+    "outcome": "compile",
+    "paper": "P3411R7"
+  },
+  {
+    "file": "hosted/bad_any_element.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view requires an object element type"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_input.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view requires input traversal"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_difference.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view requires an unqualified signed difference type"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_cv_difference.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view requires an unqualified signed difference type"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_reference.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view has an incompatible reference type"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_rvalue.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view has an incompatible rvalue reference type"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_contiguous.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "contiguous any_view requires exact element reference types"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_contiguous_move.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "contiguous any_view requires exact element reference types"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_viewable.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "any_view requires a viewable range"
+    ]
+  },
+  {
+    "file": "hosted/bad_any_copyable.cpp",
+    "outcome": "reject",
+    "paper": "P3411R7",
+    "diagnostics": [
+      "copyable any_view requires a copyable target"
+    ]
   },
   {
     "file": "hosted/base_initializers.cpp",

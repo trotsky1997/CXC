@@ -72,6 +72,49 @@ pointer access. Each result names the paper that supplied the API.
 The [Strict checks](../docs/strict-proof.md#reference-optionals-and-replacement)
 apply an additional CXC lifetime policy to valid C++ programs.
 
+### Type-erased views
+
+The C++29 profile implements selected `std::ranges::any_view` operations
+from [P3411R7](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3411r7.html),
+adopted by [LWG Poll 5 in Búzios](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5071.html).
+The checks below refer to the [N5070 working draft](https://github.com/cplusplus/draft/tree/n5070).
+The existing [feature-test macro](https://github.com/cplusplus/draft/blob/n5070/source/support.tex#L496)
+is `__cpp_lib_any_view == 202611L` in both `<ranges>` and `<version>`.
+
+* [range.any.general, paragraph 2](https://github.com/cplusplus/draft/blob/n5070/source/ranges.tex#L2439-L2467)
+  applies even to a default-constructed view. The element must be an
+  object, `input` must be present, and the two reference types must have
+  the specified common references. The difference type must be unqualified
+  and signed-integer-like. Contiguous traversal requires the element's
+  exact lvalue and rvalue reference types.
+* [range.any.ctor, paragraphs 2–4](https://github.com/cplusplus/draft/blob/n5070/source/ranges.tex#L2575-L2649)
+  separates overload constraints from the requirements on an actual
+  construction. Tests check viewability and copyability of the stored
+  target, and reject a source whose difference type is too wide.
+  Constructing the target directly from an lvalue avoids an extra move
+  that could throw. [Paragraphs 6–10](https://github.com/cplusplus/draft/blob/n5070/source/ranges.tex#L2653-L2695)
+  govern copies, moves and copy assignment. A test counts copies and
+  moves, verifies the empty moved-from view, and checks that a failed
+  self-copy preserves the original.
+* [range.any.iterator](https://github.com/cplusplus/draft/blob/n5070/source/ranges.tex#L2806-L2930)
+  is exercised with a move-only, single-pass cursor, a distinct
+  sentinel and a custom `iter_move`. Other probes traverse a contiguous
+  borrowed target, sort through its erased iterator and use size hints.
+
+Run the hosted examples and expected primary errors, then check macro
+visibility independently in the earlier dialects.
+
+```sh
+python3 -I sdk/tests/run.py --cxc "$CXC_HOME/bin/cxc" --jobs 1 \
+    --match 'any_' --json /tmp/any-view.json
+"$CXC_HOME/bin/cxc" -std=c++23 -fsyntax-only sdk/tests/hosted/any_version.cpp
+"$CXC_HOME/bin/cxc" -std=c++26 -fsyntax-only sdk/tests/hosted/any_version.cpp
+```
+
+These examples exercise selected constructors and iterators. They do
+not establish every cross-specialization conversion or any guarantee
+about allocation counts.
+
 ## Runtime boundaries
 
 - `--runtime=auto` selects static C++ runtime support for an ordinary hosted executable. `--runtime=shared` requests the shared C++ runtime. `--runtime=static` selects static C++ runtime libraries. A static C++ runtime alone does not remove dependencies on the OS or C library.
