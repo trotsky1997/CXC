@@ -46,31 +46,6 @@ record_host() {
   printf '%s\n' "$id" > "$dir/.cxc-host"
 }
 
-build_memory() {
-  local prefix=$1 compiler=$2 abi=$3 archiver=$4
-  local out="$prefix/lib/gcc/$abi/17.0.0" obj="$work/cxrt-build/$abi" unit library
-  local inc="$prefix/include/c++/17.0.0/cx"
-  mkdir -p "$out" "$obj" "$inc"
-  install -m 644 "$here/runtime/include/cx/"*.{hpp,cppm} "$inc/"
-  (
-    cd "$obj"
-    for unit in memory string abi new startup integer host sync; do
-      "$compiler" -std=c++29 -ffreestanding -nostdinc -fno-stack-protector -fno-exceptions \
-        -fno-rtti -fno-builtin -fno-tree-loop-distribute-patterns -O2 \
-        -c "$here/runtime/$unit.cpp" -o "$unit.o"
-    done
-    for library in cxc-freestanding cxabi cxrt; do
-      local members
-      case "$library" in
-        cxc-freestanding) members=(memory.o string.o) ;;
-        cxabi) members=(abi.o new.o startup.o) ;;
-        cxrt) members=(integer.o host.o sync.o) ;;
-      esac
-      local tmp
-      tmp=$(mktemp -d "$out/cxrt.XXXXXXXX")
-      "$archiver" rcsD "$tmp/lib$library.a" "${members[@]}"
-      mv "$tmp/lib$library.a" "$out/"
-      rmdir "$tmp"
-    done
-  )
+build_runtime() {
+  python3 -I "$here/runtime_sources.py" "$@"
 }

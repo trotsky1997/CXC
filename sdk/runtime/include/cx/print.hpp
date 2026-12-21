@@ -6,7 +6,7 @@
 #include <tuple>
 #include "decimal.hpp"
 
-extern "C" bool cxrt_write(int, const char*, __SIZE_TYPE__) noexcept;
+extern "C" bool cxcrt_write(int, const char*, __SIZE_TYPE__) noexcept;
 
 // A shared parser validates every literal at compile time and drives formatting
 // at runtime. No locale, streams, variadic C interfaces or hosted allocation.
@@ -447,7 +447,7 @@ class stream
 public:
 	void flush()
 	{
-		if (count_ && !cxrt_write(1, buf_, count_))
+		if (count_ && !cxcrt_write(1, buf_, count_))
 			__builtin_trap();
 		count_ = 0;
 	}

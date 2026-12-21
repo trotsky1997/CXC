@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+import runpy
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -17,6 +18,8 @@ TARGET = "x86_64-pc-linux-gnu"
 REL = f"{TARGET}/17.0.0"
 PREFIX = "stage/opt/cxc"
 
+
+RUNTIME = runpy.run_path(str(Path(__file__).resolve().parent / "runtime_sources.py"))
 
 def digest(file):
     with file.open("rb") as stream:
@@ -27,13 +30,13 @@ def inventory(sdk):
     bins = ["bin/" + n for n in ["cxc","cxc-native","gcc","g++","cpp","gcov"]]
     passes = [f"libexec/gcc/{REL}/" + n for n in ["cc1","cc1plus","collect2","lto1","lto-wrapper"]]
     support = [f"lib/gcc/{REL}/" + n
-               for n in ["libgcc.a","libgcc_eh.a","libcxc-freestanding.a","libcxabi.a","libcxrt.a","crtbegin.o","crtend.o"]]
+               for n in ["libgcc.a","libgcc_eh.a",*("lib" + n + ".a" for n in RUNTIME["NAMES"]),"crtbegin.o","crtend.o"]]
     libs = ["lib64/" + n for n in ["libstdc++.a","libstdc++.so.6","libgcc_s.so.1","libatomic.a",
                                     "libgomp.a","libasan.a","libubsan.a","libtsan.a"]]
     public = Path(__file__).resolve().parent / "runtime/include/cx"
     headers = ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())
                if p.is_file() and p.suffix in (".hpp", ".cppm")]
-    headers += ["include/c++/17.0.0/cxlib/" + n for n in ("memory", "vector", "string", "format", "print", "charconv")]
+    headers += ["include/c++/17.0.0/cxlib/" + n for n in RUNTIME["OVERLAYS"]]
     return {name:digest(sdk/name) for name in bins + passes + support + libs + headers}
 
 

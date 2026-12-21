@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare the authoritative CX engine manifest with the legacy cppgm course source set."""
 import difflib
+import runpy
 from pathlib import Path
 import subprocess
 import tomllib
@@ -13,7 +14,8 @@ def main():
     data = tomllib.loads((ROOT / "cx.toml").read_text(encoding="utf-8"))
     assert data["policy"] == {"default-cpp": 29, "allowed-cpp": [29]}
     members = data["workspace"]["members"]
-    assert set(members) == {"engine", "cxc", "cxc-native", "runtime", "cxabi", "cxrt"}
+    units = runpy.run_path(str(ROOT / "sdk/runtime_sources.py"))["sources"]()
+    assert set(members) == {"libcxc", "cxclinker", "cxc", "cxc-native", *units}
     files = {}
     for key, folder in members.items():
         config = tomllib.loads((ROOT / folder / "cx.toml").read_text(encoding="utf-8"))
@@ -26,19 +28,17 @@ def main():
         for name in files[key]:
             assert (ROOT / name).resolve(strict=True).is_relative_to(ROOT)
     assert files["cxc"] == files["cxc-native"] == ["dev/cxc.cpp"]
-    assert files["runtime"] == ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"]
-    assert files["cxabi"] == ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"]
-    assert files["cxrt"] == ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]
-    support = files["runtime"] + files["cxabi"] + files["cxrt"]
-    assert sorted(support) == sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "sdk/runtime").glob("*.cpp"))
+    assert all(files[key] == value for key, value in units.items())
     headers = ROOT / "sdk/runtime/include/cx"
     modules = {"runtime", "testing", "net", "http", "async", "process", "json"}
     assert {p.stem for p in headers.glob("*.cppm")} == modules | {"std"}
     assert "export module std;" in (headers / "std.cppm").read_text(encoding="utf-8")
-    for header in ("std.hpp", "memory.hpp", "string.hpp", "vector.hpp", "ranges.hpp", "decimal.hpp", "print.hpp"):
+    for header in ("std.hpp", "memory.hpp", "string.hpp", "vector.hpp", "ranges.hpp", "decimal.hpp", "print.hpp",
+                   "thread.hpp", "mutex.hpp"):
         assert (headers / header).is_file()
     interface = ROOT / "sdk/libstdcxx/cxlib"
-    assert {p.name for p in interface.iterdir()} == {"memory", "vector", "string", "format", "print", "charconv"}
+    assert {p.name for p in interface.iterdir()} == {"memory", "vector", "string", "format", "print", "charconv",
+                                                        "thread", "mutex", "cstdlib"}
     for name in modules:
         assert f"export module cx.{name};" in (headers / (name + ".cppm")).read_text(encoding="utf-8")
         assert (headers / (("freestanding" if name == "runtime" else name) + ".hpp")).is_file()
@@ -47,8 +47,9 @@ def main():
                              "-f", "-", "inputs"], cwd=ROOT / "dev", text=True, input=goal,
                             capture_output=True, check=True)
     expected = ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in result.stdout.splitlines()]
-    if files["engine"] != expected:
-        raise SystemExit("\n".join(difflib.unified_diff(expected, files["engine"], "cppgm", "CX")))
+    actual = files["libcxc"] + files["cxclinker"]
+    if sorted(actual) != sorted(expected):
+        raise SystemExit("\n".join(difflib.unified_diff(sorted(expected), sorted(actual), "cppgm", "CX")))
     print(f"{sum(map(len, files.values()))} C++29 units, {len(members)} CX targets")
 
 

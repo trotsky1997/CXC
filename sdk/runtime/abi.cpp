@@ -3,8 +3,8 @@
 // by the MinGW C++ frontend. No dependency on a host CRT or thread library.
 using guard = unsigned long long;
 using usize = __SIZE_TYPE__;
-extern "C" void* cxrt_allocate(usize, usize) noexcept;
-extern "C" void cxrt_deallocate(void*) noexcept;
+extern "C" void* cxcrt_allocate(usize, usize) noexcept;
+extern "C" void cxcrt_deallocate(void*) noexcept;
 
 extern "C" int __cxa_guard_acquire(guard* state)
 {
@@ -60,7 +60,7 @@ void unlock()
 
 int append(ExitAction action)
 {
-	auto p = static_cast<ExitAction*>(cxrt_allocate(sizeof(ExitAction), alignof(ExitAction)));
+	auto p = static_cast<ExitAction*>(cxcrt_allocate(sizeof(ExitAction), alignof(ExitAction)));
 	if (!p)
 		return -1;
 	lock();
@@ -100,7 +100,7 @@ extern "C" void __cxa_finalize(void* dso)
 		// User code may register additional destructors or finalize a DSO.
 		// Detaching first ensures reentrant callbacks are invoked only once.
 		auto copy = *action;
-		cxrt_deallocate(action);
+		cxcrt_deallocate(action);
 		if (copy.plain)
 			copy.plain();
 		else
@@ -114,11 +114,6 @@ extern "C" [[noreturn]] void __cxa_pure_virtual()
 }
 
 extern "C" [[noreturn]] void __cxa_deleted_virtual()
-{
-	__builtin_trap();
-}
-
-extern "C" [[noreturn]] void abort()
 {
 	__builtin_trap();
 }

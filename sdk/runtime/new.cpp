@@ -22,8 +22,8 @@ new_handler set_new_handler(new_handler action) noexcept
 }
 }
 
-extern "C" void* cxrt_allocate(usize, usize) noexcept;
-extern "C" void cxrt_deallocate(void*) noexcept;
+extern "C" void* cxcrt_allocate(usize, usize) noexcept;
+extern "C" void cxcrt_deallocate(void*) noexcept;
 
 namespace {
 constexpr usize default_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
@@ -31,7 +31,7 @@ void* allocate(usize n, usize alignment) noexcept
 {
 	for (;;)
 	{
-		if (void* value = cxrt_allocate(n, alignment))
+		if (void* value = cxcrt_allocate(n, alignment))
 			return value;
 		auto handler = std::get_new_handler();
 		if (!handler)
@@ -84,49 +84,49 @@ void* operator new[](usize n, std::align_val_t a, const std::nothrow_t&) noexcep
 
 void operator delete(void* p) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete(void* p, usize) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p, usize) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete(void* p, std::align_val_t) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p, std::align_val_t) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete(void* p, usize, std::align_val_t) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p, usize, std::align_val_t) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete(void* p, const std::nothrow_t&) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p, const std::nothrow_t&) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }
 void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept
 {
-	cxrt_deallocate(p);
+	cxcrt_deallocate(p);
 }

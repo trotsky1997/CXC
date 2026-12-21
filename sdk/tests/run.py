@@ -179,7 +179,7 @@ class Case:
                 args += ["-lkernel32"]
             plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
             require(plan["runtime"] == "freestanding" and "-nostdlib" in plan["argv"]
-                    and "-lcxc-freestanding" in plan["argv"], "freestanding runtime plan")
+                    and "-lcxlibc" in plan["argv"], "freestanding runtime plan")
             self.invoke(args)
             self.invoke([], program=True)
             self.check_imports()
@@ -283,20 +283,43 @@ class Case:
             self.invoke(["-std=c++23", self.opt, "-pthread", "-DCX_USE_HEADERS", "extensions.cpp",
                          *libs, "-o", EXE])
             self.invoke([], program=True)
-        elif task == "cxlib-owners-thread":
-            common = ["--runtime=freestanding", "-std=c++29", self.opt, "-Wall", "-Wextra", "-Werror"]
-            if WINDOWS:
-                self.invoke([*common, "owners_thread.cpp", "-o", EXE])
-                self.check_imports(sync=True)
-            else:
-                # Test freestanding headers and cxrt with a POSIX thread runner.
-                # Hosted startup already defines __dso_handle. In debug builds,
-                # libcxabi's assert handler would pull in a second definition.
-                self.invoke([*common, "-c", "owners_thread.cpp", "-o", "owners.o"])
-                self.invoke(["owners.o", "-lcxrt", "-pthread", "-o", EXE])
+        elif task in ("cxlib-owners-thread", "cxcrt-thread-tls", "cxlib-thread-api",
+                      "cxlib-thread-module-23", "cxlib-thread-module-29"):
+            std = task[-2:] if "module" in task else "29"
+            common = ["--runtime=freestanding", "-std=c++" + std, self.opt, "-Werror"]
+            files = {"cxlib-owners-thread": ["owners_thread.cpp"],
+                     "cxcrt-thread-tls": ["thread_tls.cpp", "thread_tls_other.cpp"]}
+            sources = files.get(task, ["thread_api.cpp"])
+            if "module" in task:
+                inc = self.cx.parents[1] / "include/c++/17.0.0/cx"
+                common += ["-fmodules"]
+                self.invoke([*common, "-x", "c++", "-c", str(inc / "std.cppm"), "-o", "std.o"])
+                sources += ["-DAS_MODULE", "std.o"]
+            self.invoke([*common, "-Wall", "-Wextra", *sources, "-o", EXE])
+            self.check_imports(sync=True)
             for _ in range(4):
                 self.invoke([], program=True)
-        elif task == "cxrt-division":
+        elif task == "cxlibc-alloc":
+            self.invoke(["--runtime=freestanding", "-std=c++23", self.opt, "-Werror", "c_alloc.cpp", "-o", EXE])
+            self.check_imports()
+            for arg, expected in [([], "TBG"), (["normal"], "TBG"), (["quick"], "RQA"), (["immediate"], "")]:
+                require(self.invoke(arg, program=True) == expected, "incorrect shutdown " + str(arg))
+        elif task == "cxcunwind":
+            for fp in ["-fomit-frame-pointer", "-fno-omit-frame-pointer"]:
+                self.invoke(["--runtime=freestanding", "-std=c++29", self.opt, "-Werror",
+                             "-fasynchronous-unwind-tables", fp, "stack_walk.cpp", "-o", EXE])
+                self.check_imports()
+                self.invoke([], program=True)
+        elif task == "cxclinker":
+            args = ["--linker=cxclinker", "-std=c++29", "bare.cpp", "-o", EXE]
+            plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
+            require(plan["backend"] == "native" and plan["linker"] == "cxclinker"
+                    and "--internal-link" in plan["argv"] and not plan["runtimeLibraries"],
+                    "native linker selection")
+            self.invoke(args)
+            self.native_elf()
+            self.invoke(["--backend=gcc", "--linker=cxclinker", "--print-plan"], rejected=True)
+        elif task == "cxcrt-division":
             source = ROOT.parent / "runtime/integer.cpp"
             names = ["divti3", "modti3", "divmodti4", "udivti3", "umodti3", "udivmodti4"]
             self.invoke([self.opt, "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-exceptions",
@@ -304,7 +327,7 @@ class Case:
                          "-c", str(source), "-o", "integer.o"])
             self.invoke([self.opt, "rt_arithmetic.cpp", "integer.o", "-o", EXE])
             self.invoke([], program=True)
-        elif task == "cxrt-guards":
+        elif task == "cxcrt-guards":
             names = ["guard_acquire", "guard_release", "guard_abort", "atexit", "finalize",
                      "pure_virtual", "deleted_virtual"]
             self.invoke([self.opt, "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-exceptions",
@@ -314,16 +337,21 @@ class Case:
                            ("terminate", "get_terminate", "set_terminate", "uncaught_exceptions")],
                          "-D__glibcxx_assert_fail=trial_assert", "-c", str(ROOT.parent / "runtime/abi.cpp"),
                          "-o", "abi.o"])
-            self.invoke([self.opt, "rt_guard.cpp", "abi.o", "-lcxrt", "-pthread", "-o", EXE])
+            self.invoke([self.opt, "rt_guard.cpp", "abi.o", "-lcxcrt", "-pthread", "-o", EXE])
             self.invoke([], program=True)
-        elif task == "cxrt":
+        elif task == "cxcrt":
             args = ["--runtime=freestanding", "-std=c++29", self.opt, "rt_main.cpp", "-o", EXE]
             plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
-            libraries = ["-lcxc-freestanding", "-lcxabi", "-lcxrt", "-lgcc"]
+            names = ["cxlibc", "cxlibcpp", "cxcabi", "cxcrt", "cxcunwind"]
+            require(plan["runtimeLibraries"] == names, "standalone component inventory")
+            if sys.platform == "win32":
+                for flag in ("--wrap=__main", "_tls_index=cxcrt_tls_index", "_tls_used=cxcrt_tls_directory"):
+                    require(any(flag in arg for arg in plan["argv"]), "standalone MinGW initialization " + flag)
+            libraries = ["-l" + n for n in names] + ["-lgcc"]
             require([arg for arg in plan["argv"] if arg in libraries] == libraries, "runtime selection")
             self.invoke(args)
             output = self.invoke(["a b", "", 'q"t', "tail \\", "\u96ea"], program=True)
-            require(output.splitlines() == ["cxrt", "atexit", "local", "global"], "teardown " + repr(output))
+            require(output.splitlines() == ["cxcrt", "atexit", "local", "global"], "teardown " + repr(output))
             self.check_imports()
         elif task == "runtime":
             for flags in [[], ["-shared"], ["-c"], ["-static-libstdc++"], ["--runtime=shared"],
@@ -484,8 +512,9 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxrt', 'cxrt-division', 'cxrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
-        special.extend(["host-extension-plan", "cxlib-owners-thread"])
+        special += ['iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
+                        "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29"])
         special += ["cxlib-charconv-" + std for std in ("23", "26", "29")]
     tests.extend(('driver/' + s, None, s) for s in special)
     tests = [t for t in tests if args.match.search(t[0])]

@@ -2,12 +2,20 @@
 #pragma once
 
 // This header can be used without any system or standard library headers.
-extern "C" bool cxrt_write(int, const char*, __SIZE_TYPE__) noexcept;
-extern "C" void* cxrt_allocate(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
-extern "C" void cxrt_deallocate(void*) noexcept;
-extern "C" void cxrt_wait32(const unsigned*, unsigned) noexcept;
-extern "C" void cxrt_wake32(const unsigned*, bool) noexcept;
-extern "C" [[noreturn]] void cxrt_exit(int) noexcept;
+extern "C" bool cxcrt_write(int, const char*, __SIZE_TYPE__) noexcept;
+extern "C" void* cxcrt_allocate(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
+extern "C" void cxcrt_deallocate(void*) noexcept;
+extern "C" void cxcrt_wait32(const unsigned*, unsigned) noexcept;
+extern "C" void cxcrt_wake32(const unsigned*, bool) noexcept;
+extern "C" __SIZE_TYPE__ cxcunwind_capture(void**, __SIZE_TYPE__, __SIZE_TYPE__) noexcept;
+extern "C" unsigned cxcrt_thread_id() noexcept;
+extern "C" unsigned cxcrt_worker_id(const void*) noexcept;
+extern "C" bool cxcrt_detach(void*) noexcept;
+extern "C" unsigned cxcrt_hardware_concurrency() noexcept;
+extern "C" void cxcrt_thread_yield() noexcept;
+extern "C" void* cxcrt_launch(void (*)(void*), void*, __SIZE_TYPE__) noexcept;
+extern "C" bool cxcrt_join(void*) noexcept;
+extern "C" [[noreturn]] void cxcrt_exit(int) noexcept;
 
 namespace cx::rt
 {
@@ -56,7 +64,7 @@ class buffer
 
 public:
 	explicit buffer(size_t n, size_t alignment = alignof(void*)) noexcept
-	    : p_(cxrt_allocate(n, alignment)), n_(p_ ? n : 0) {}
+	    : p_(cxcrt_allocate(n, alignment)), n_(p_ ? n : 0) {}
 	buffer(const buffer&) = delete;
 	buffer& operator=(const buffer&) = delete;
 	buffer(buffer&& other) noexcept : p_(other.p_), n_(other.n_)
@@ -68,7 +76,7 @@ public:
 	{
 		if (&other != this)
 		{
-			cxrt_deallocate(p_);
+			cxcrt_deallocate(p_);
 			p_ = other.p_;
 			n_ = other.n_;
 			other.p_ = nullptr;
@@ -76,7 +84,7 @@ public:
 		}
 		return *this;
 	}
-	~buffer() { cxrt_deallocate(p_); }
+	~buffer() { cxcrt_deallocate(p_); }
 	explicit operator bool() const noexcept { return p_ != nullptr; }
 	span<unsigned char> bytes() const noexcept { return {static_cast<unsigned char*>(p_), n_}; }
 };
@@ -91,7 +99,7 @@ constexpr size_t length(const char* s)
 
 inline bool write(span<const char> s, int fd = 1) noexcept
 {
-	return cxrt_write(fd, s.data(), s.size());
+	return cxcrt_write(fd, s.data(), s.size());
 }
 
 inline bool print(const char* s, int fd = 1) noexcept

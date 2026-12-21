@@ -89,5 +89,5 @@ int main(int argc, char** argv)
 	    std::memchr(s, 'b', 3) != s + 2 || std::strchr(s, '\0') != s + 3 ||
 	    std::strrchr(s, 'a') != s || std::strchr(s, 'c'))
 		return 10;
-	return println("cxrt") ? 0 : 11;
+	return println("cxcrt") ? 0 : 11;
 }

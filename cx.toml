@@ -2,10 +2,13 @@
 default = "cxc"
 
 [workspace.members]
-engine = "sdk/packages/engine"
-runtime = "sdk/packages/runtime"
-cxabi = "sdk/packages/cxabi"
-cxrt = "sdk/packages/cxrt"
+libcxc = "sdk/packages/libcxc"
+cxclinker = "sdk/packages/cxclinker"
+cxlibc = "sdk/packages/cxlibc"
+cxlibcpp = "sdk/packages/cxlibcpp"
+cxcabi = "sdk/packages/cxcabi"
+cxcrt = "sdk/packages/cxcrt"
+cxcunwind = "sdk/packages/cxcunwind"
 cxc = "sdk/packages/cxc"
 cxc-native = "sdk/packages/native"
 

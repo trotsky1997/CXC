@@ -913,8 +913,8 @@ struct hash<shared_ptr<T>>
 // two-word compare/exchange. Consolidate all access behind a sequentially
 // consistent exchange, including weaker requested orders. Never invoke an
 // object's destructor or deleter while holding the internal lock.
-extern "C" void cxrt_wait32(const unsigned*, unsigned) noexcept;
-extern "C" void cxrt_wake32(const unsigned*, bool) noexcept;
+extern "C" void cxcrt_wait32(const unsigned*, unsigned) noexcept;
+extern "C" void cxcrt_wake32(const unsigned*, bool) noexcept;
 namespace cx::detail::ownership {
 template<class Pointer>
 class atomic_owner
@@ -1004,18 +1004,18 @@ public:
 				return;
 			// The OS compares before sleeping. It is safe for notify to
 			// race between releasing the lock and entering the kernel.
-			cxrt_wait32(&generation_, before);
+			cxcrt_wait32(&generation_, before);
 		}
 	}
 	void notify_one() noexcept
 	{
 		__atomic_add_fetch(&generation_, 1u, __ATOMIC_RELEASE);
-		cxrt_wake32(&generation_, false);
+		cxcrt_wake32(&generation_, false);
 	}
 	void notify_all() noexcept
 	{
 		__atomic_add_fetch(&generation_, 1u, __ATOMIC_RELEASE);
-		cxrt_wake32(&generation_, true);
+		cxcrt_wake32(&generation_, true);
 	}
 };
 }

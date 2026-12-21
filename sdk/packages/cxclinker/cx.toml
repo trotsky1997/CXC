@@ -1,0 +1,50 @@
+[package]
+name = "cxclinker"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[requires]
+reflection = true
+contracts = true
+proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
+
+[native]
+reproducible = true
+modules = true
+directory = "dev"
+kind = "static"
+output = "libcxclinker.a"
+sdk-component = "cxc-host-config"
+sources = [
+    "dev/src/native/image/executable_file.cpp",
+    "dev/src/native/image/macho_executable.cpp",
+    "dev/src/native/image/arm64_macho.cpp",
+    "dev/src/native/image/macho_signature.cpp",
+    "dev/src/native/image/image.cpp",
+    "dev/src/native/link/routine_builder.cpp",
+    "dev/src/native/link/runtime_support.cpp",
+    "dev/src/native/link/runtime_library.cpp",
+    "dev/src/native/link/linker.cpp",
+    "dev/src/aarch64/link.cpp",
+    "dev/src/wasm/linker.cpp",
+    "dev/src/wasm/link_folding.cpp",
+    "dev/src/wasm/link_relocations.cpp",
+    "dev/src/wasm/link_globals.cpp",
+    "dev/src/wasm/link_data_exports.cpp",
+    "dev/src/wasm/link_output.cpp",
+]
+
+[native.common]
+includes = ["dev/src"]
+defines = ["CPPGM_TELEMETRY_ENABLED=0"]
+flags = ["-fno-strict-aliasing"]
+
+[native.target.windows-x64-gnu.common]
+defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN", "_FILE_OFFSET_BITS=64"]
+
+[native.release]
+flags = ["-O2", "-g0"]

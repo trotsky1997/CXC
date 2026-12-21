@@ -241,6 +241,31 @@ def add_linalg(include):
 """ + src + '\n#include <bits/cxc/linalg_compat.h>\n#endif\n')
 
 
+def mingw_exception_members(include):
+    """Retain the constexpr bodies without defining the PE ABI symbols twice.
+
+    GCC 17's constructors and what() already have gnu_inline. The eight
+    defaulted copy/move members need the same rule on PE, where an imported
+    module can instantiate a COMDAT before cow-stdexcept.o supplies the
+    out-of-line ABI entry. An out-of-line call must use the matching library.
+    """
+    if not (include / "x86_64-w64-mingw32").is_dir():
+        return
+    header = include / "bits/stdexcept_except.h"
+    if header.is_symlink() or not header.resolve().is_relative_to(include.resolve()):
+        raise ValueError("invalid MinGW <stdexcept> implementation")
+    text = header.read_text(encoding="utf-8")
+    names = r"((?:logic_error|runtime_error)[^(\n]*\([^\n]*\) noexcept = default;)"
+    prefix = r"    ((?:constexpr )?)"
+    attribute = "    [[__gnu__::__gnu_inline__]]\n"
+    if len(re.findall(r"(?m)^" + re.escape(attribute) + prefix + "inline " + names, text)) == 8:
+        return
+    text, count = re.subn(r"(?m)^" + prefix + names, attribute + r"    \1inline \2", text)
+    if count != 8:
+        raise ValueError("unexpected GCC 17 exception special members")
+    put(header, text)
+
+
 def manifest(prefix):
     """Tie every generated adapter and local standard header to its pinned sources."""
     include = prefix / "include/c++/17.0.0"
@@ -250,6 +275,9 @@ def manifest(prefix):
                include / "bits/std.cc", include / "hive", include / "linalg",
                *(include / p.relative_to(ROOT / "libstdcxx") for p in overlays),
                *(p for p in (include / "bits/cxc").rglob("*") if p.is_file())]
+
+    if (include / "x86_64-w64-mingw32").is_dir():
+        outputs.append(include / "bits/stdexcept_except.h")
 
     def inventory(base, paths):
         result = {}
@@ -284,6 +312,7 @@ def install(prefix, packages):
     for item in packages:
         put(licenses / (item["project"] + ".txt"),
             (VENDOR / item["project"] / item["license"]).read_bytes())
+    mingw_exception_members(include)
     add_hive(include)
     add_execution(include)
     add_linalg(include)

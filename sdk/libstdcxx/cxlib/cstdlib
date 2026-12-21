@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <cstdlib>
+extern "C"
+{
+void* malloc(__SIZE_TYPE__) noexcept;
+void* calloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
+void* aligned_alloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
+void* realloc(void*, __SIZE_TYPE__) noexcept;
+void free(void*) noexcept;
+}
+namespace std
+{
+using ::malloc, ::calloc, ::realloc, ::aligned_alloc, ::free;
+extern "C" int at_quick_exit(void (*)()) noexcept;
+extern "C" [[noreturn]] void quick_exit(int) noexcept;
+extern "C" [[noreturn]] void _Exit(int) noexcept;
+}

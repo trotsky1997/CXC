@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 import re
 import sys
+import runpy
 
+
+RUNTIME = runpy.run_path(str(Path(__file__).resolve().parent / "runtime_sources.py"))
 
 def sha(p):
     with p.open("rb") as src:
@@ -30,11 +33,11 @@ def describe(prefix):
     # A full rebuild may still use an older, separately isolated producer.
     if (prefix / "share/cxc/library.json").is_file():
         components.append("share/cxc/library.json")
-    components += [f"lib/gcc/{triple}/17.0.0/lib{name}.a" for name in ("cxc-freestanding", "cxrt", "cxabi")]
+    components += [f"lib/gcc/{triple}/17.0.0/lib{name}.a" for name in RUNTIME["NAMES"]]
     public = Path(__file__).resolve().parent / "runtime/include/cx"
     components += ["include/c++/17.0.0/cx/" + p.name for p in sorted(public.iterdir())
                    if p.is_file() and p.suffix in (".hpp", ".cppm")]
-    components += ["include/c++/17.0.0/cxlib/" + n for n in ("memory", "vector", "string", "format", "print", "charconv")]
+    components += ["include/c++/17.0.0/cxlib/" + n for n in RUNTIME["OVERLAYS"]]
     doc = {"schema":"cxc.sdk.v1","version":version.group(1),"host":host,"triple":triple,
            "frontend":frontend, "files":{name:sha(prefix / name) for name in components}}
     # Break potential hard links to the seed when recording a generation.

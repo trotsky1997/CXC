@@ -108,6 +108,6 @@ make -j"$jobs" CPPGM_TEST_RUNNER=0 CPPGM_HOST_CXX=g++ CXX="$cross_cxx" \
   CXC_LINK_FLAGS=-municode CXC_OBJCOPY="$target-objcopy" CXC_GNU_EXTRA_LIBS=-lws2_32 \
   CXC_OUTPUT="$prefix/bin/cxc-native.exe" CXC_HOSTED_OUTPUT="$prefix/bin/cxc.exe" cxc cxc-sdk
 "$target-strip" "$prefix/bin/cxc.exe" "$prefix/bin/cxc-native.exe"
-build_memory "$prefix" "$runtime/bin/$target-g++" "$target" "$target-ar"
+build_runtime "$prefix" "$runtime/bin/$target-g++" "$target" "$target-ar"
 python3 -I "$here/describe_sdk.py" "$prefix"
 printf 'Windows SDK in %s\n' "$prefix"

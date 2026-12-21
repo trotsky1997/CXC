@@ -1,19 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// No hosted C++ library is used by this translation unit. The POSIX test
-// runner supplies pthread creation. On Windows the runner uses kernel32.
 #include <atomic>
 #include <memory>
-
-#ifdef _WIN32
-extern "C" {
-__declspec(dllimport) void* __stdcall CreateThread(void*, __SIZE_TYPE__, unsigned long(__stdcall*)(void*), void*,
-												   unsigned long, unsigned long*);
-__declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigned long);
-__declspec(dllimport) int __stdcall CloseHandle(void*);
-}
-#else
-#include <pthread.h>
-#endif
+#include <thread>
 
 struct Value
 {
@@ -65,35 +53,14 @@ struct Test
 		}
 	}
 };
-#ifdef _WIN32
-unsigned long __stdcall entry(void* t)
-{
-	static_cast<Test*>(t)->worker();
-	return 0;
-}
-#else
-void* entry(void* t)
-{
-	static_cast<Test*>(t)->worker();
-	return nullptr;
-}
-#endif
 
 int main()
 {
 	Test t;
 	constexpr int jobs = 6;
-#ifdef _WIN32
-	void* threads[jobs];
+	std::thread threads[jobs];
 	for (auto& th : threads)
-		if (!(th = CreateThread(nullptr, 0, entry, &t, 0, nullptr)))
-			return 1;
-#else
-	pthread_t threads[jobs];
-	for (auto& th : threads)
-		if (pthread_create(&th, nullptr, entry, &t))
-			return 1;
-#endif
+		th = std::thread(&Test::worker, &t);
 	auto initial = std::make_shared<Value>(42, &t.deaths);
 	t.lifetime = initial;
 	t.observer.store(t.lifetime);
@@ -115,16 +82,8 @@ int main()
 		return 2;
 	initial.reset();
 	expected.reset();
-	for (auto th : threads)
-	{
-#ifdef _WIN32
-		if (WaitForSingleObject(th, 10000) != 0 || !CloseHandle(th))
-			return 2;
-#else
-		if (pthread_join(th, nullptr))
-			return 2;
-#endif
-	}
+	for (auto& th : threads)
+		th.join();
 	if (t.deaths.load() != 1 || t.errors.load() || !t.lifetime.expired() || t.observer.load().lock())
 		return 3;
 	auto empty = std::weak_ptr<Value>{};

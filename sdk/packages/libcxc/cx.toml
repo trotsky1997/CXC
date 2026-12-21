@@ -1,5 +1,5 @@
 [package]
-name = "cxc-engine"
+name = "libcxc"
 version = "0.1.0"
 cpp = 29
 
@@ -16,8 +16,8 @@ proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
 reproducible = true
 modules = true
 directory = "dev"
-kind = "objects"
-output = "engine.o"
+kind = "static"
+output = "libcxc.a"
 sdk-component = "cxc-host-config"
 sources = [
     "dev/cppgm.cpp",
@@ -335,16 +335,11 @@ sources = [
     "dev/src/native/x86/emitter_floating.cpp",
     "dev/src/native/x86/emitter_vector.cpp",
     "dev/src/native/x86/emitter_memory.cpp",
-    "dev/src/native/image/executable_file.cpp",
-    "dev/src/native/image/macho_executable.cpp",
-    "dev/src/native/image/arm64_macho.cpp",
-    "dev/src/native/image/macho_signature.cpp",
     "dev/src/machine/global_data.cpp",
     "dev/src/machine/switch_plan.cpp",
     "dev/src/machine/frame_lifetimes.cpp",
     "dev/src/machine/phi_inputs.cpp",
     "dev/src/machine/call_arguments.cpp",
-    "dev/src/native/image/image.cpp",
     "dev/src/native/runtime/runtime.cpp",
     "dev/src/native/runtime/tlv.cpp",
     "dev/src/native/runtime/cpu_query.cpp",
@@ -363,10 +358,6 @@ sources = [
     "dev/src/native/object/dwarf_types.cpp",
     "dev/src/native/object/dwarf_scopes.cpp",
     "dev/src/native/object/object_compiler.cpp",
-    "dev/src/native/link/routine_builder.cpp",
-    "dev/src/native/link/runtime_support.cpp",
-    "dev/src/native/link/runtime_library.cpp",
-    "dev/src/native/link/linker.cpp",
     "dev/src/driver/host_environment.cpp",
     "dev/src/driver/host_link.cpp",
     "dev/src/driver/integer_predefines.cpp",
@@ -484,7 +475,6 @@ sources = [
     "dev/src/aarch64/narrow.cpp",
     "dev/src/aarch64/bitfields.cpp",
     "dev/src/aarch64/vector_forms.cpp",
-    "dev/src/aarch64/link.cpp",
     "dev/src/support/archive.cpp",
     "dev/src/aarch64/inputs.cpp",
     "dev/src/aarch64/runtime.cpp",
@@ -552,12 +542,6 @@ sources = [
     "dev/src/wasm/archive.cpp",
     "dev/src/wasm/object_metadata.cpp",
     "dev/src/wasm/object_code.cpp",
-    "dev/src/wasm/linker.cpp",
-    "dev/src/wasm/link_folding.cpp",
-    "dev/src/wasm/link_relocations.cpp",
-    "dev/src/wasm/link_globals.cpp",
-    "dev/src/wasm/link_data_exports.cpp",
-    "dev/src/wasm/link_output.cpp",
     "dev/src/wasm/backend.cpp",
     "dev/src/wasm/assembly_tokens.cpp",
     "dev/src/wasm/assembly_parser.cpp",

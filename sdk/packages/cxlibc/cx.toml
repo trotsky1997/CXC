@@ -1,5 +1,5 @@
 [package]
-name = "cxc-freestanding"
+name = "cxlibc"
 version = "0.1.0"
 cpp = 29
 
@@ -16,8 +16,8 @@ proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
 modules = true
 reproducible = true
 kind = "static"
-output = "libcxc-freestanding.a"
-sources = ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"]
+output = "libcxlibc.a"
+sources = ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp", "sdk/runtime/alloc.cpp", "sdk/runtime/termination.cpp"]
 
 [native.common]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]

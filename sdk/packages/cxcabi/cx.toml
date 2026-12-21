@@ -1,5 +1,5 @@
 [package]
-name = "cxrt"
+name = "cxcabi"
 version = "0.1.0"
 cpp = 29
 
@@ -16,8 +16,8 @@ proposals = ["P2688R7", "P2841R7", "P2996R13", "P3097R3"]
 modules = true
 reproducible = true
 kind = "static"
-output = "libcxrt.a"
-sources = ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]
+output = "libcxcabi.a"
+sources = ["sdk/runtime/abi.cpp", "sdk/runtime/tls.cpp"]
 
 [native.common]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]

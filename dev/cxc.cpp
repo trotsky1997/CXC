@@ -12,6 +12,7 @@ int cxc_native_main(int argc, char** argv);
 
 namespace cxc {
 namespace {
+const char* const kStandalone[] = { "cxlibc", "cxlibcpp", "cxcabi", "cxcrt", "cxcunwind" };
 const char kVersion[] = "0.1.0";
 const char kUpstream[] = "4ce048f93c9e00461b22ef3942136948da35275e";
 
@@ -27,6 +28,7 @@ struct Request
 	Strings features;
 	Strings rest;
 	bool native = false;
+	bool internal_link = false;
 	bool version = false;
 	bool help = false;
 	bool plan = false;
@@ -124,6 +126,14 @@ void parse(Request& request, const Strings& args)
 			request.plan = true;
 		else if (arg == "--json")
 			request.json = true;
+		else if (arg == "--linker=cxclinker" || arg == "--internal-link")
+		{
+			if (!request.internal_link)
+				request.rest.push_back("--internal-link");
+			request.internal_link = request.native = true;
+		}
+		else if (begins(arg, "--linker="))
+			request.error = "unsupported linker '" + arg.substr(9) + "'";
 		else if (begins(arg, "--runtime="))
 		{
 			request.runtime = arg.substr(10);
@@ -166,8 +176,8 @@ void parse(Request& request, const Strings& args)
 			request.error = "missing -std value";
 		else
 		{
-			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "--internal-link" ||
-				arg == "-fno-lowir-passes" || arg == "--stats-functions" || begins(arg, "--target=wasm");
+			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
 			request.no_cxx_headers |= arg == "-nostdinc" || arg == "-nostdinc++";
 			request.compile_only |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-M" || arg == "-MM" ||
@@ -355,15 +365,18 @@ Strings command(const std::string& engine, Request& request)
 		if (!request.custom_entry)
 		{
 #if defined(_WIN32) || defined(CXC_CROSS_MINGW)
-			args.push_back("-Wl,-u,mainCRTStartup,-e,mainCRTStartup");
+			// Keep the platform CRT's public TLS symbols out of libcxcrt.a.
+			// Only the standalone link owns the PE TLS directory and initializer.
+			args.push_back("-Wl,-u,mainCRTStartup,-e,mainCRTStartup,--wrap=__main");
+			args.push_back("-Wl,-u,cxcrt_tls_directory,--defsym,_tls_used=cxcrt_tls_directory,"
+						   "--defsym,_tls_index=cxcrt_tls_index");
 #else
-			args.push_back("-Wl,-u,_start");
+			args.push_back("-Wl,-u,_start,--eh-frame-hdr");
 #endif
 		}
 		args.push_back("-Wl,--start-group");
-		args.push_back("-lcxc-freestanding");
-		args.push_back("-lcxabi");
-		args.push_back("-lcxrt");
+		for (const char* name : kStandalone)
+			args.push_back(std::string("-l") + name);
 		args.push_back("-lgcc");
 #if defined(_WIN32) || defined(CXC_CROSS_MINGW)
 		args.push_back("-lsynchronization");
@@ -411,7 +424,22 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"dialects\":[\"c++11\",\"c++14\",\"c++17\",\"c++20\",\"c++23\",\"c++26\",\"c++29\"]"
 			  << ",\"experimental\":"
 			  << (request.engine == "native" ? "[]" : "[\"reflection\",\"contracts\",\"modules\",\"pattern-matching\"]")
-			  << ",\"argv\":[";
+			  << ",\"linker\":"
+			  << (request.compile_only                ? "null"
+						 : request.internal_link      ? "\"cxclinker\""
+						 : request.engine == "native" ? "\"native-auto\""
+													  : "\"gnu\"")
+			  << ",\"runtimeLibraries\":[";
+	if (request.runtime == "freestanding" && !request.compile_only)
+	{
+		bool first = true;
+		for (const char* name : kStandalone)
+		{
+			std::cout << (first ? "" : ",") << quoted(name);
+			first = false;
+		}
+	}
+	std::cout << "],\"argv\":[";
 	for (size_t i = 0; i < argv.size(); ++i)
 		std::cout << (i == 0 ? "" : ",") << quoted(argv[i]);
 	std::cout << "]}\n";
@@ -422,7 +450,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --backend=gcc                   Windows x64 cross compiler for Linux x64\n"
 #else
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
-					  "  --internal-link                 native executable with the internal linker\n"
+					  "  --linker=cxclinker              native in-process link (also --internal-link)\n"
 					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
 #endif
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
@@ -430,7 +458,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
-					  "  --runtime=freestanding          cxlib++ + cxrt + cxabi, main() or custom entry\n"
+					  "  --runtime=freestanding          cxlibc, cxlibcpp, cxcabi, cxcrt, cxcunwind\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 

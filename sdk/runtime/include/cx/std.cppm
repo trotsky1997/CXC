@@ -88,6 +88,14 @@ export namespace std
 	using std::includes, std::accumulate, std::iota, std::reduce, std::gcd, std::lcm, std::midpoint;
 	using std::inner_product, std::partial_sum;
 
+	// threads
+	using std::thread, std::mutex, std::lock_guard, std::unique_lock, std::once_flag, std::call_once;
+	using std::defer_lock, std::defer_lock_t, std::adopt_lock, std::adopt_lock_t, std::try_to_lock, std::try_to_lock_t;
+	namespace this_thread
+	{
+		using std::this_thread::yield, std::this_thread::get_id;
+	}
+
 	// atomics
 	using std::atomic, std::atomic_flag, std::atomic_ref, std::memory_order, std::memory_order_relaxed;
 	using std::memory_order_seq_cst, std::memory_order_acquire, std::memory_order_release;

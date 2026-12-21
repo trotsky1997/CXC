@@ -12,9 +12,11 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT / "dev"
+RUNTIME = runpy.run_path(str(ROOT / "sdk/runtime_sources.py"))
 WIN = os.name == "nt"
 SUFFIX = ".exe" if WIN else ""
 TARGET = "windows" if WIN else "linux"
@@ -154,13 +156,18 @@ def validate_inputs(sdk):
 
 def prepare_sdk(sdk, stage):
     def exclude(path, names):
-        return [NAME, NATIVE] if Path(path) == sdk / "bin" else []
+        folder = Path(path)
+        if folder == sdk / "bin":
+            return [NAME, NATIVE]
+        if folder.parent.parent == sdk / "lib/gcc" and folder.name == "17.0.0":
+            return ["libcxc-freestanding.a", "libcxabi.a", "libcxrt.a"]
+        return []
     shutil.copytree(sdk, stage, symlinks=not WIN, ignore=exclude)
     check(not (stage / "bin" / NAME).exists(), "copied an old compiler")
 
 
 def source_fingerprint(root):
-    groups = (["cx.toml", "sdk/packages", "sdk/runtime", "dev/src",
+    groups = (["cx.toml", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib", "dev/src",
                "dev/cppgm.cpp", "dev/cxc.cpp", "dev/cxc.manifest", "dev/cxc_platform.h"])
     files = {}
     for name in groups:
@@ -169,7 +176,7 @@ def source_fingerprint(root):
             rel = p.relative_to(root)
             if any(x in rel.parts for x in (".cx", "__pycache__", "gcm.cache", ".git")):
                 continue
-            if p.suffix not in {".cpp", ".cc", ".h", ".hpp", ".in", ".inc", ".ipp", ".manifest", ".def",
+            if name != "sdk/libstdcxx/cxlib" and p.suffix not in {".cpp", ".cc", ".h", ".hpp", ".in", ".inc", ".ipp", ".manifest", ".def",
                                 ".tpp", ".cppm", ".toml", ".json", ".c", ".ixx"}:
                 continue
             if not p.is_file() or p.is_symlink():
@@ -188,7 +195,7 @@ def checkout(work):
     for header in DEV.glob("*.h"):
         if header.name != "cppgm_builtin_host_config.h":
             shutil.copyfile(header, work / "dev" / header.name)
-    for name in ["dev/src", "sdk/packages", "sdk/runtime"]:
+    for name in ["dev/src", "sdk/packages", "sdk/runtime", "sdk/libstdcxx/cxlib"]:
         shutil.copytree(ROOT / name, work / name,
                         ignore=shutil.ignore_patterns(".cx", "cx.lock", "gcm.cache", "*.o", "*.gch"))
 
@@ -204,7 +211,16 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
         env.pop(key, None)
     cmd = [cx, "build", "--workspace", "--compiler", "cxc", "--release", "--offline",
            "--rebuild", "--json", "-j", str(options.jobs)]
-    print(f"Building {len(inputs['sources']) + 11} units using {cx} and {compiler}", flush=True)
+    runtime = RUNTIME["sources"](work)
+    engine = {}
+    for target in ("libcxc", "cxclinker"):
+        manifest = work / "sdk/packages" / target / "cx.toml"
+        engine[target] = tomllib.loads(manifest.read_text(encoding="utf-8"))["native"]["sources"]
+    native_sources = ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]]
+    check(sorted(engine["libcxc"] + engine["cxclinker"]) == sorted(native_sources),
+          "compiler and linker do not partition the recorded cppgm source set")
+    expected = {**engine, "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"], **runtime}
+    print(f"Building {sum(map(len, expected.values()))} units using {cx} and {compiler}", flush=True)
     result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
@@ -215,11 +231,6 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
     cc = report["compiler"]
     check(cc["family"] == "cxc" and cc["engine"] == "gcc" and cc["driverSha256"] == cc_hash,
           "wrong hosted driver")
-    expected = {"engine": ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]],
-                "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
-                "runtime": ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp"],
-                "cxabi": ["sdk/runtime/abi.cpp", "sdk/runtime/new.cpp", "sdk/runtime/startup.cpp"],
-                "cxrt": ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp"]}
     check(set(report["outputs"]) == set(expected), "missing CX workspace target")
     check(report["compiled"] == len(report["units"]) == sum(map(len, expected.values()))
           and report["cached"] == 0, "expected a clean compilation of every source")
@@ -236,21 +247,19 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
                         "sourceSha256": unit["sourceSha256"], "sha256": sha(unit["object"])})
     check(not any(expected.values()), "incomplete CX source set")
     links = report["links"]
-    for pkg in ("runtime", "cxabi", "cxrt"):
-        check(links[pkg][1] == "rcsD" and len(links[pkg]) == 3 + sum(
-            u["package"] == pkg for u in report["units"]), "incomplete freestanding archive " + pkg)
-    for pkg in ("engine", "cxc", "cxc-native"):
-        if WIN and pkg == "engine":
-            tool = compiler.parent / "ar.exe"
-            check(Path(links[pkg][0]).samefile(tool) and links[pkg][1] == "rcsD",
-                  "expected deterministic COFF archives from this CXC SDK")
-            continue
-        check(Path(links[pkg][0]).samefile(compiler), "unexpected linker driver for " + pkg)
+    for pkg in (*RUNTIME["NAMES"], "libcxc", "cxclinker"):
+        archive = "libcxc.a" if pkg == "libcxc" else "lib" + pkg + ".a"
+        check(Path(report["outputs"][pkg]).name == archive and links[pkg][1] == "rcsD"
+              and len(links[pkg]) == 3 + sum(u["package"] == pkg for u in report["units"]),
+              "incomplete deterministic archive " + pkg)
         if WIN:
-            group = links[pkg].index(report["outputs"]["engine"])
-            check(links[pkg][group-1] == "-Wl,--whole-archive" and
-                  links[pkg][group+1] == "-Wl,--no-whole-archive",
-                  "the complete COFF engine must participate in the final PE link")
+            check(Path(links[pkg][0]).samefile(compiler.parent / "ar.exe"),
+                  "expected the COFF archiver from this CXC installation")
+    for pkg in ("cxc", "cxc-native"):
+        check(Path(links[pkg][0]).samefile(compiler), "unexpected linker driver for " + pkg)
+        archives = [report["outputs"][name] for name in ("libcxc", "cxclinker", "libcxc")]
+        check([a for a in links[pkg] if a in archives] == archives,
+              "incorrect archive order for " + pkg)
     check("-DCXC_LINK_GNU" in next(u["arguments"] for u in report["units"] if u["package"] == "cxc"),
           "GNU entry point missing")
     gnu = [Path(n).name for n in links["cxc"] if Path(n).parent.name == "cxc-bootstrap"]
@@ -275,11 +284,14 @@ def generation(previous, dest, inputs, options, fresh=False):
     check(fingerprint == source_fingerprint(work), "CXC checkout is incomplete")
     env = runtime_env(compiler, work)
     report, proof = compile_workspace(options.cx, compiler, work, inputs, options, env)
+    # Both applications link these two libraries in-process. Record their
+    # identities without installing additional copies in the application kit.
+    proof["compilerLibraries"] = {
+        name: sha(report["outputs"][name]) for name in ("libcxc", "cxclinker")}
     products = {}
     runtime = Path("lib/gcc") / report["compiler"]["triple"] / report["compiler"]["engineVersion"]
     for alias, relative in (("cxc", Path("bin") / NAME), ("cxc-native", Path("bin") / NATIVE),
-                            ("runtime", runtime / "libcxc-freestanding.a"),
-                            ("cxabi", runtime / "libcxabi.a"), ("cxrt", runtime / "libcxrt.a")):
+                            *((n, runtime / ("lib" + n + ".a")) for n in RUNTIME["NAMES"])):
         out = dest / relative
         product = Path(report["outputs"][alias])
         check(product.is_file() and not product.is_symlink() and
@@ -381,6 +393,7 @@ def main():
     a, b = record["stages"]
     record["differentObjects"] = [x["name"] for x, y in zip(a["objects"], b["objects"]) if x != y]
     record["identical"] = (not record["differentObjects"] and a["products"] == b["products"]
+                           and a["compilerLibraries"] == b["compilerLibraries"]
                            and a["sourceSha256"] == b["sourceSha256"] and a["hosted"] == b["hosted"]
                            and a["products"][NAME] == b["producer"])
     save()

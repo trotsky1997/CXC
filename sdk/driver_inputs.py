@@ -19,8 +19,10 @@ FILES = ("gcc/gcc.o", "gcc/ggc-none.o", "gcc/gcc-urlifier.o", "gcc/options-urls.
 
 
 def source_ids():
-    with (ROOT / "sdk/packages/engine/cx.toml").open("rb") as f:
-        sources = tomllib.load(f)["native"]["sources"]
+    sources = []
+    for name in ("libcxc", "cxclinker"):
+        with (ROOT / "sdk/packages" / name / "cx.toml").open("rb") as f:
+            sources.extend(tomllib.load(f)["native"]["sources"])
     if sources[:1] != ["dev/cppgm.cpp"] or not all(
             s.startswith("dev/src/") and s.endswith(".cpp") for s in sources[1:]):
         raise ValueError("unexpected CXC engine sources")

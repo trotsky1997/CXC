@@ -40,24 +40,6 @@ def copy(src, dst, native=False):
         dst.chmod(0o644)
 
 
-def runtime(root, cxc, env):
-    # Same translation units and options as the installed Windows bootstrap.
-    libraries = {"cxc-freestanding": ("memory", "string"), "cxabi": ("abi", "new", "startup"),
-                 "cxrt": ("integer", "host", "sync")}
-    with tempfile.TemporaryDirectory() as scratch:
-        for name, members in libraries.items():
-            for member in members:
-                subprocess.run([cxc, "-std=c++29", "--runtime=freestanding", "-nostdinc", "-fno-builtin",
-                                "-fno-tree-loop-distribute-patterns", "-O2", "-c",
-                                SDK / f"runtime/{member}.cpp", "-o", member + ".o"],
-                               cwd=scratch, env=env, check=True)
-            subprocess.run([root / TARGET / "bin/ar", "rcsD", root / LIB / f"lib{name}.a",
-                            *[m + ".o" for m in members]], cwd=scratch, env=env, check=True)
-    for header in (SDK / "runtime/include/cx").iterdir():
-        if header.is_file() and header.suffix in {".hpp", ".cppm"}:
-            copy(header, root / INC / "cx" / header.name)
-
-
 def install(work, driver, root):
     win = work / "windows"
     stage = win / "runtime"
@@ -113,7 +95,8 @@ def install(work, driver, root):
     if info["backend"] != "gcc" or not info["inProcess"] or not info["cross"]:
         raise ValueError("not an in-process CXC cross driver")
     runpy.run_path(str(SDK / "prepare.py"))["install_headers"](work / "gcc", root)
-    runtime(root, cxc, env)
+    runtime = runpy.run_path(str(SDK / "runtime_sources.py"))
+    runtime["build"](root, cxc, TARGET, root / TARGET / "bin/ar", env)
     config = root / "share/cxc"
     copy(driver / "build.json", config / "cross-driver.json")
     copy(SDK / "windows-sources.json", config / "windows-sources.json")

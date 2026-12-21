@@ -15,21 +15,9 @@ __declspec(dllimport) int __stdcall WriteFile(void*, const void*, unsigned long,
 [[noreturn]] __declspec(dllimport) void __stdcall ExitProcess(unsigned int);
 }
 #elif defined(__x86_64__) && defined(__linux__)
-namespace
-{
-long kernel(long nr, long a, long b = 0, long c = 0, long d = 0, long e = 0, long f = 0)
-{
-	register long r10 asm("r10") = d;
-	register long r8 asm("r8") = e;
-	register long r9 asm("r9") = f;
-	long value;
-	asm volatile("syscall" : "=a"(value) : "a"(nr), "D"(a), "S"(b), "d"(c),
-	             "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "cc", "memory");
-	return value;
-}
-}
+#include "kernel.hpp"
 #else
-#error No cxrt service implementation for this architecture
+#error No cxcrt service implementation for this architecture
 #endif
 
 namespace
@@ -37,11 +25,11 @@ namespace
 struct Block
 {
 	void* base;
-	usize extent;
+	usize extent, requested;
 };
 }
 
-extern "C" void* cxrt_allocate(usize size, usize alignment) noexcept
+extern "C" void* cxcrt_allocate(usize size, usize alignment) noexcept
 {
 	if (!alignment || (alignment & (alignment - 1)))
 		return nullptr;
@@ -65,17 +53,31 @@ extern "C" void* cxrt_allocate(usize size, usize alignment) noexcept
 	void* base = reinterpret_cast<void*>(p);
 #endif
 	uptr start = (reinterpret_cast<uptr>(base) + overhead) & ~(uptr(alignment) - 1);
-	const Block block{base, extent};
+	const Block block{base, extent, size};
 	__builtin_memcpy(reinterpret_cast<void*>(start - sizeof(block)), &block, sizeof(block));
 	return reinterpret_cast<void*>(start);
 }
 
-extern "C" void cxrt_deallocate(void* ptr) noexcept
+namespace
+{
+Block allocation(const void* ptr) noexcept
+{
+	Block block;
+	__builtin_memcpy(&block, static_cast<const unsigned char*>(ptr) - sizeof(block), sizeof(block));
+	return block;
+}
+}
+
+extern "C" usize cxcrt_allocation_size(const void* ptr) noexcept
+{
+	return ptr ? allocation(ptr).requested : 0;
+}
+
+extern "C" void cxcrt_deallocate(void* ptr) noexcept
 {
 	if (!ptr)
 		return;
-	Block block;
-	__builtin_memcpy(&block, static_cast<unsigned char*>(ptr) - sizeof(block), sizeof(block));
+	const Block block = allocation(ptr);
 #ifdef _WIN64
 	HeapFree(GetProcessHeap(), 0, block.base);
 #else
@@ -83,7 +85,7 @@ extern "C" void cxrt_deallocate(void* ptr) noexcept
 #endif
 }
 
-extern "C" bool cxrt_write(int fd, const char* bytes, usize n) noexcept
+extern "C" bool cxcrt_write(int fd, const char* bytes, usize n) noexcept
 {
 	if ((fd != 1 && fd != 2) || (!bytes && n))
 		return false;
@@ -110,7 +112,7 @@ extern "C" bool cxrt_write(int fd, const char* bytes, usize n) noexcept
 	return true;
 }
 
-extern "C" [[noreturn]] void cxrt_exit(int status) noexcept
+extern "C" [[noreturn]] void cxcrt_exit(int status) noexcept
 {
 #ifdef _WIN64
 	ExitProcess(static_cast<unsigned>(status));
