@@ -83,13 +83,27 @@
     }
 }</code></pre></div><p>函数属性要求调用者满足前置条件，函数体中的授权明确实现者的责任。其他编译器可能忽略厂商属性，依赖这些检查的工程应固定 CXC。显式授权不会使未定义行为合法。<code>--verified</code> 会同时拒绝这两类授权。</p>
 <p><code>[[cx::returns_borrowed_from(1, 2)]]</code> 声明返回引用可能来自前两个参数，编号从一开始。CXC 对可见定义检查已支持的返回路径。跨翻译单元或二进制边界仍需信任并审阅相关声明。</p>
+<h2 id="跟踪借用的实际来源">跟踪借用的实际来源<a href="#跟踪借用的实际来源" class="anchor" aria-label="链接到该标题">#</a></h2><div class="code"><div class="file"><span>cpp</span><button class="copy" type="button" aria-label="复制代码" title="复制代码"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9zM15 6V3H4v12h2"/></svg><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 13 5 5L20 6"/></svg></button></div><pre tabindex="0"><code><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;vector&gt;</span></span>
+
+[[cx::<span class="hljs-built_in">returns_borrowed_from</span>(<span class="hljs-number">2</span>)]]
+<span class="hljs-function"><span class="hljs-type">const</span> <span class="hljs-type">int</span>&amp; <span class="hljs-title">second</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">int</span>&amp; a, <span class="hljs-type">const</span> <span class="hljs-type">int</span>&amp; b)</span> </span>{ <span class="hljs-keyword">return</span> b; }
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">read</span><span class="hljs-params">(<span class="hljs-type">bool</span> change)</span> </span>{
+    std::vector&lt;<span class="hljs-type">int</span>&gt; left{<span class="hljs-number">1</span>}, right{<span class="hljs-number">2</span>};
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span>&amp; value = <span class="hljs-built_in">second</span>(left[<span class="hljs-number">0</span>], right[<span class="hljs-number">0</span>]);
+    left.<span class="hljs-built_in">clear</span>();
+    <span class="hljs-keyword">if</span> (change) right.<span class="hljs-built_in">clear</span>();
+    <span class="hljs-keyword">return</span> value;
+}</code></pre></div><p>CXC 允许 <code>left.clear()</code>。引用来自 <code>right</code>，而其中一条可达分支会清空这个容器，所以返回时会报 <code>CX2003</code>。需要跨越修改保留数值时，可写成 <code>int value = second(...)</code>，在清空之前复制元素。</p>
+<p>对于可见的函数定义，CXC 可以推导返回值借用了哪些参数。在分支和循环汇合处，检查器保留各条可达路径上的来源。给视图重新赋值只改变所在路径上的记录，已复制的视图仍指向复制时的存储。跨翻译单元调用缺少标注时，检查器可能保守地将返回的借用关联到多个输入。</p>
+<p>在 <code>if (a &amp;&amp; b)</code> 等短路条件中，检查器分别跟踪两个可选值。通过别名重置对象会撤销先前的非空判断。异常处理分支会继承抛出前发生的移动和借用失效。各个 <code>catch</code> 分开分析，无法确定异常类型时可能保守拒绝代码。</p>
 <h2 id="已知边界">已知边界<a href="#已知边界" class="anchor" aria-label="链接到该标题">#</a></h2><p>验证器仍处在实验阶段。目前还无法对任意别名、隐藏写入、自定义分配器、全部异常退出路径、任意协程和并发协议给出全程序证明。第三方库和原生调用可能破坏已检查代码的假设。测试不能证明分析器健全，仍应按场景保留独立审阅、动态检测和进程隔离。</p>
 <p>通过 <a href="https://trotsky1997.github.io/CX/zh/guide/safety/">CX 项目策略</a> 配置预算、依赖模式和审阅摘要。<a href="https://github.com/trotsky1997/CXC/blob/main/sdk/tests/safety.py">前端用例</a> 包含各规则的正反例。</p>
 
         <div class="doclinks"><a rel="prev" href="../../../zh/guide/modules/"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>编译命名模块</a><a rel="next" href="../../../zh/guide/runtime/">选择运行时<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
         <a class="source" href="https://github.com/trotsky1997/CXC/blob/main/manual/zh/safety.mdx">在 GitHub 查看本页源码<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
       </article>
-      <aside class="contents"><strong>本页内容</strong><a href="#编译一个小例子">编译一个小例子</a><a href="#检查如何生效">检查如何生效</a><a href="#只声明需要的能力">只声明需要的能力</a><a href="#已知边界">已知边界</a></aside>
+      <aside class="contents"><strong>本页内容</strong><a href="#编译一个小例子">编译一个小例子</a><a href="#检查如何生效">检查如何生效</a><a href="#只声明需要的能力">只声明需要的能力</a><a href="#跟踪借用的实际来源">跟踪借用的实际来源</a><a href="#已知边界">已知边界</a></aside>
     </div></main><footer><div class="wrap">
     <a class="logo" href="../../../zh/"><svg viewBox="0 0 48 16" role="img" aria-label="CXC"><path transform="translate(0)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/><path transform="translate(16)" d="M0 1H5L8 5L11 1H16L10.8 8L16 15H11L8 11L5 15H0L5.2 8Z" fill="currentColor"/><path transform="translate(32)" d="M5 1H15V5H6.5L4.5 8L6.5 11H15V15H5L0 8Z" fill="currentColor"/></svg></a><span>CX 的 C++ 编译器</span>
     <a href="../../../zh/guide/">文档</a>
