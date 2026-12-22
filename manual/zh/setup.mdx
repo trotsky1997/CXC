@@ -3,7 +3,13 @@ title: "构建 SDK"
 description: "从 Linux x86-64 主机构建 Linux 和 Windows 编译器。"
 ---
 
-## Linux
+## 预编译工具链
+
+开发应用时直接[安装 CX](https://trotsky1997.github.io/CX/zh/guide/setup/)。完整宿主包同时包含 CXC 与内建 Cpp2 前端，无需另装前端。
+
+维护者也可从 [CXC 预览发行](https://github.com/trotsky1997/CXC/releases/tag/v0.1.0-preview.20261222)取得编译器 SDK，其中包含同一轮联合自举的编译器和内建 Cpp2 组件。独立 Linux 编译器目录仍使用宿主 C 头文件、libc、汇编器和链接器；自包含的应用开发路径使用完整 CX 包。实验性 C++29 配置仍为部分标准支持。
+
+## 构建 Linux
 
 使用区分大小写的文件系统。工作目录必须在仓库外面，路径中避开空格。开始前核对[宿主依赖与离线输入](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md)。构建脚本会验证上游归档，再按顺序应用补丁。
 

@@ -3,7 +3,20 @@ title: "Build the SDK"
 description: "Build Linux and Windows compilers from an x86-64 Linux host."
 ---
 
-## Linux
+## Prebuilt toolchain
+
+For application development, [install CX](https://trotsky1997.github.io/CX/guide/setup/).
+Its complete host package includes CXC and the builtin Cpp2 frontend together.
+No separate frontend installation is needed.
+
+Maintainers can also obtain the compiler SDK from the
+[CXC preview release](https://github.com/trotsky1997/CXC/releases/tag/v0.1.0-preview.20261222).
+It contains the same jointly self-hosted compiler and Cpp2 component. The standalone
+Linux compiler prefix still uses host C headers, libc, assembler and linker;
+use the complete CX package for the self-contained application development path.
+The experimental C++29 profile has partial conformance.
+
+## Build Linux
 
 Use a case-sensitive filesystem. Keep the work directory outside this repository and avoid whitespace in its path. Check the [host packages and offline inputs](https://github.com/trotsky1997/CXC/blob/main/sdk/BUILD.md) before starting. The build verifies the upstream archive and applies the ordered patch series.
 
