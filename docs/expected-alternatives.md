@@ -56,7 +56,43 @@ compiler rejection rather than requiring a particular Strict diagnostic.
 
 Incremental validation rebuilds the sole GNU frontend translation unit that
 includes these fragments and relinks cc1plus with verified unchanged inputs.
-That validates this frontend correction; it does not rebuild the native engine,
-driver, runtimes or standard library, establish a two-generation bootstrap,
-validate a Windows frontend, or prove complete memory safety. Those remain
-separate build and acceptance steps. No new Formal or Lean claim is made.
+The correction passed actual incremental frontend builds on Linux and native
+Windows. Both used the same frozen implementation commit `a205d1bd4`; every
+rejected fixture remained compile-only.
+
+| Independent checks | Linux | Native Windows |
+| --- | ---: | ---: |
+| Focused alternative cases | 20/20 | 20/20 |
+| Owning Core Error cases | 4/4 | 4/4 |
+| Complete Strict source-fixture replay | 960/960 | 960/960 |
+| Built-in Cpp2 forwarding and ABI cases | 6/6 | 6/6 |
+| Cpp2 support-header policy cases | 44/44 | 44/44 |
+
+Each host also compiled and ran a defined Core Error / Cpp2 program, and built
+an actual CX Cpp2 project with the six C++29 profile flags: the previous
+frontend rejected it, the corrected frontend cold-built one unit with no cache,
+ran successfully and returned a complete audit with no unsafe grants. Four CX
+JSON responses per host passed the existing automation Schema.
+
+The Linux frontend SHA-256 is
+`626ef5c48e053c3dea1cf099880181b833424b66c6f915bd16f9e5991ad1e850`;
+the Windows frontend SHA-256 is
+`baf41e903e589560d09572246ccf3bf235d9abfcad995b6f3bb85e0d2b14b13b`.
+The builds retained 78 and 81 unique unchanged link inputs respectively. Of
+195 Linux and 198 Windows actual non-system compiler dependencies, only the
+two intended Strict fragments changed. The complete SDK inventories (2,182
+and 4,145 paths) changed only the frontend and its two generation/SDK records.
+The driver, native engine, runtime, standard library and built-in Cpp2 bytes
+were reused from their verified inputs.
+
+Windows validation preserved its initial checkout and strip-history records.
+The source view excludes exactly two historical NTFS-incompatible course
+paths, retaining every dev/SDK build input. Replaying the historical strip
+epoch reproduced the exact old PE bytes; the new build uses its own fixed
+epoch and identity. No binary fields or Git protection settings were patched.
+
+These results validate this incremental frontend correction. They do not
+establish a whole GNU-engine rebuild, a new two-generation bootstrap, complete
+C++29 conformance or complete memory safety. This source increment is separate
+from the already-published CX `.1` payloads, which retain their original
+compiler identity. No new Formal or Lean claim is made.
