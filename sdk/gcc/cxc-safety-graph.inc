@@ -411,6 +411,44 @@ static_promotion (tree fn)
   return item && TYPE_P (item) && CP_TYPE_CONST_P (item);
 }
 
+// The selected SDK constructor determines which expected alternative is
+// stored by value. An owning payload cannot retain the storage of its
+// temporary argument. Unknown expected conversions still carry both loans.
+static tree
+expected_payload (tree ctor, tree product, unsigned &first)
+{
+  if (!ctor || !DECL_CONSTRUCTOR_P (ctor) || !class_in_std (product)
+      || strcmp (type_name (product), "expected")
+      || !in_system_header_at (DECL_SOURCE_LOCATION (ctor)))
+    return NULL_TREE;
+  tree elements = specialization_args (product);
+  if (!elements || TREE_VEC_LENGTH (elements) != 2)
+    return NULL_TREE;
+  first = 1;
+  tree input = parameter_type (ctor, 1);
+  input = input ? non_reference (input) : NULL_TREE;
+  if (class_in_std (input))
+    {
+      const char *name = type_name (input);
+      if (!strcmp (name, "expected"))
+        return NULL_TREE;
+      if (!strcmp (name, "unexpected"))
+        {
+          tree args = specialization_args (input);
+          return args && TREE_VEC_LENGTH (args) == 1
+                 ? TREE_VEC_ELT (elements, 1) : NULL_TREE;
+        }
+      if (!strcmp (name, "unexpect_t"))
+        {
+          first = 2;
+          return TREE_VEC_ELT (elements, 1);
+        }
+      if (!strcmp (name, "in_place_t"))
+        first = 2;
+    }
+  return TREE_VEC_ELT (elements, 0);
+}
+
 struct provenance {
   live_set values;
   vector<tree> targets;
@@ -422,6 +460,9 @@ struct provenance {
     return std::find (targets.begin (), targets.end (), v) == targets.end () ? NULL_TREE : v;
   }
 
+  // This exact object is copied into a by-value destination. A reference
+  // to the wrapper, or a nested unrelated conversion, keeps the old walk.
+  tree expected_value_type = NULL_TREE;
   bool temporary = false;
   bool extended = false;
   bool needs_parent = false;
@@ -534,7 +575,20 @@ struct provenance {
           auto indexes = call_sources (f);
           tree product = f && DECL_CONSTRUCTOR_P (f) ? DECL_CONTEXT (f) :
                          f ? non_reference (TREE_TYPE (TREE_TYPE (f))) : NULL_TREE;
-          if (!indexes.empty ())
+          unsigned first = 1;
+          tree payload = expected_value_type && product
+                         && same_type_ignoring_top_level_qualifiers_p (expected_value_type, product)
+                         ? expected_payload (f, product, first) : NULL_TREE;
+          if (payload)
+            {
+              // Inspect retained loans, including container payloads, rather
+              // than the lifetime of a discarded unexpected/tag wrapper.
+              // visit_call still checks every argument independently.
+              if (payload_borrows (payload))
+                for (unsigned i = first; i < unsigned (arg_count (x)); ++i)
+                  collect (arg (x, i), depth + 1);
+            }
+          else if (!indexes.empty ())
             {
               for (unsigned i : indexes)
                 {
@@ -966,6 +1020,8 @@ struct graph {
     if (source_alias (v))
       {
         provenance info;
+        if (!TYPE_REF_P (type) && !TYPE_PTR_P (type))
+          info.expected_value_type = type;
         info.needs_parent = retains_parent (type);
         info.collect (x);
         if (info.exhausted)

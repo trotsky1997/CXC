@@ -320,6 +320,39 @@ example("optional negative condition","","#include <optional>\nint f(std::option
 example("optional via has_value","","#include <optional>\nint f(std::optional<int>a){if(a.has_value())return *a;return 0;}")
 example("optional via emplace","","#include <optional>\nint f(){std::optional<int>a;a.emplace(1);return *a;}")
 example("optional unchecked after swap","CX2005","#include <optional>\nint f(std::optional<int>a){if(!a)return 0;std::optional<int>b;a.swap(b);return *a;}")
+# The value and error alternatives retain different sources. An owning
+# alternative does not borrow a temporary wrapper; actual loans still escape.
+expected_alternatives = """#include <expected>
+#include <span>
+#include <functional>
+struct OwningError { enum Kind { invalid }; Kind kind; };
+using Slice = std::span<int>;
+using Result = std::expected<Slice, OwningError>;
+"""
+def alternative(name, expected, body):
+    example("expected alternatives " + name, expected, expected_alternatives + body)
+
+alternative("unexpected owning", "", "Result f(){return std::unexpected(OwningError{OwningError::invalid});}")
+alternative("unexpected reference value", "", "std::expected<std::reference_wrapper<int>,OwningError> f(){return std::unexpected(OwningError{OwningError::invalid});}")
+alternative("unexpect owning", "", "Result f(){return Result(std::unexpect,OwningError{OwningError::invalid});}")
+alternative("unexpect temporary tag", "", "Result f(){return Result(std::unexpect_t{},OwningError{OwningError::invalid});}")
+alternative("unexpected local owning", "", "Result f(){std::unexpected e(OwningError{OwningError::invalid});return e;}")
+alternative("owning scalar value", "", "std::expected<int,Slice> f(){return 7;}")
+alternative("owning record value", "", "std::expected<OwningError,Slice> f(){return OwningError{OwningError::invalid};}")
+alternative("in-place owning", "", "std::expected<int,Slice> f(){return std::expected<int,Slice>(std::in_place,7);}")
+alternative("borrowed value parameter", "", "Result f(Slice s){return s;}")
+alternative("borrowed error parameter", "", "std::expected<int,Slice> f(Slice s){return std::unexpected(s);}")
+alternative("unexpect borrowed parameter", "", "std::expected<int,Slice> f(Slice s){return std::expected<int,Slice>(std::unexpect_t{},s);}")
+alternative("mixed valid branches", "", "Result f(bool b,Slice s){if(b)return std::unexpected(OwningError{OwningError::invalid});return s;}")
+alternative("local value", "CX2004", "Result f(){int a[1]={};return Slice(a);}")
+alternative("local error", "CX2004", "std::expected<int,Slice> f(){int a[1]={};return std::unexpected(Slice(a));}")
+alternative("mixed local branch", "CX2004", "Result f(bool b){if(b)return std::unexpected(OwningError{OwningError::invalid});int a[1]={};return Slice(a);}")
+alternative("copied local value", "CX2004", "Result f(){int a[1]={};Result r{Slice(a)};return r;}")
+alternative("converting local value", "CX2004", "std::expected<std::span<const int>,OwningError> f(){int a[1]={};Result r{Slice(a)};return r;}")
+alternative("unknown call local", "CX2004", "Result opaque(Slice);Result f(){int a[1]={};return opaque(Slice(a));}")
+alternative("wrapper reference", "-W", "const Result& f(){return Result(std::unexpected(OwningError{OwningError::invalid}));}")
+alternative("project unexpected name", "CX2004", "namespace project{struct unexpected{Slice value;operator Slice()const{return value;}};}Result f(){int a[1]={};return project::unexpected{Slice(a)};}")
+
 example("expected unchecked","CX2005","#include <expected>\nint f(std::expected<int,int>a){return *a;}")
 example("expected error before check","CX2005","#include <expected>\nint f(std::expected<int,int>a){return a.error();}")
 example("expected checked error","","#include <expected>\nint f(std::expected<int,int>a){if(!a)return a.error();return *a;}")

@@ -135,6 +135,8 @@ graph::returning (tree x, location_t loc)
                 DECL_SOURCE_LOCATION (slot));
     }
   provenance info;
+  if (!TYPE_REF_P (returned_type) && !TYPE_PTR_P (returned_type))
+    info.expected_value_type = returned_type;
   info.needs_parent = retains_parent (returned_type);
   info.collect (x);
   if (info.exhausted)
