@@ -9,7 +9,7 @@ enum class action {
   load, invalidate, require_value, require_error, prove_value, prove_empty,
   forget_value, abandon, part_read, part_write, escape, throw_alias, store,
   callback_save, callback_attach, callback_return, callback_send, exchange_refs, prove_math, refine,
-  guard_size, element, unknown_sizes, require_payload, require_vacant, call_loans, attach, revoke, forget_indices
+  guard_size, element, unknown_sizes, reborrow_barrier, require_payload, require_vacant, call_loans, attach, revoke, forget_indices
 };
 struct event {
   action what;
@@ -25,12 +25,21 @@ struct loan {
   location_t loc = UNKNOWN_LOCATION;
   bool writable = false;
   bool local_target = false;
+  unsigned family = 0;
+  tree parent = NULL_TREE;
+  unsigned parent_family = 0;
+  bool parent_grant = false;
+  bool carrier_ready = false;
+  tree carrier_field = NULL_TREE;
 };
 struct loan_input {
   live_set sources;
   vector<tree> targets;
   bool writable;
   bool wrapper_alias = false;
+  tree reborrow_parent = NULL_TREE;
+  bool carrier_birth = false;
+  tree carrier_field = NULL_TREE;
 };
 // A call holds these lvalue references concurrently until it returns.
 // Only explicit arguments participate. Retain their source sites for notes.
@@ -318,6 +327,19 @@ contract (tree fn)
 }
 
 static map<unsigned, vector<unsigned> > returns_from;
+
+// Strong carrier forwarding is separate from may-parameter provenance.
+// The exact borrowed span field (or direct span parameter) is retained.
+struct reborrow_contract {
+  unsigned argument = 0;
+  tree field = NULL_TREE;
+};
+static map<unsigned, reborrow_contract> reborrow_returns;
+static tree checked_reborrow_parent (tree);
+static bool reborrow_transparent_call (tree);
+static void record_reborrow_contract (tree, bool);
+static bool checked_carrier_birth (tree, tree, tree, tree &);
+static bool preserves_borrow_field (tree, tree);
 
 // Cpp2 is lowered to ISO C++. Recognize the actual class templates (including
 // aliases), never a spelling in the input, a member name alone or a #line.
@@ -810,6 +832,7 @@ struct graph {
   vector<vector<callback> > erased;
   vector<unsigned> tail;
   vector<unsigned> cleanup_returns;
+  bool complete_borrow_returns = false;
   map<tree, map<unsigned, live_set> > held_fields;
   map<tree, tree> optional_aliases;
 
@@ -1062,8 +1085,14 @@ struct graph {
         bool write = writable_loan (type);
         unsigned site = push (attach ? action::attach : action::lend, v, loc);
         code[site].operation.part = bindings.size ();
+        tree parent = checked_reborrow_parent (x);
+        if (info.values.size () != 1 || !info.values.count (parent)
+            || !info.targets.empty () || wrapper_alias)
+          parent = NULL_TREE;
+        tree carrier_field = NULL_TREE;
+        bool carrier_birth = checked_carrier_birth (x, type, field, carrier_field);
         bindings.push_back ({std::move (info.values), std::move (info.targets),
-                             write, wrapper_alias});
+                             write, wrapper_alias, parent, carrier_birth, carrier_field});
         if (!attach && !wrapper_alias && reference_optional (value_type (v)))
           {
             // Copy a presence proof only for a whole optional of exactly

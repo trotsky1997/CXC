@@ -217,6 +217,7 @@ mutable_argument (tree callee_decl, int index)
 }
 
 #include "cxc-safety-effects.inc"
+#include "cxc-safety-reborrow.inc"
 
 static bool
 known_owner_factory (tree x)
@@ -866,7 +867,7 @@ graph::visit_call (tree x, location_t loc)
         }
     }
   else if (member && !DECL_ARTIFICIAL (target) && !DECL_CONST_MEMFUNC_P (target))
-    emit (action::mutate, receiver, loc);
+    emit (action::mutate, receiver, loc, target);
 }
 
 // Keep the two exits separate until the caller actually joins them.

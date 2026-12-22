@@ -29,12 +29,43 @@ merge (state &to, const state &from, bool back_edge)
   // Reference provenance is a may fact. At a join every source on
   // either predecessor remains possible until the next assignment.
   for (auto &p : to.loans)
-    if (TREE_CODE (p.first) == PARM_DECL && !from.loans.count (p.first))
-      changed |= p.second.sources.insert (p.first).second;
+    if (!from.loans.count (p.first))
+      {
+        if (TREE_CODE (p.first) == PARM_DECL)
+          changed |= p.second.sources.insert (p.first).second;
+        if (p.second.carrier_ready)
+          p.second.carrier_ready = false, changed = true;
+        if (p.second.parent || p.second.parent_family || p.second.parent_grant)
+          {
+            p.second.parent = NULL_TREE;
+            p.second.parent_family = 0;
+            p.second.parent_grant = false;
+            changed = true;
+          }
+      }
   for (const auto &p : from.loans)
     {
       auto added = to.loans.insert (p);
       auto &sources = added.first->second.sources;
+      if (!added.second)
+        {
+          auto &old = added.first->second;
+          if (old.carrier_ready
+              && (!p.second.carrier_ready || old.carrier_field != p.second.carrier_field))
+            old.carrier_ready = false, changed = true;
+          if (old.family != p.second.family && old.family)
+            old.family = 0, changed = true;
+          if (old.parent != p.second.parent || old.parent_family != p.second.parent_family)
+            {
+              if (old.parent || old.parent_family || old.parent_grant)
+                changed = true;
+              old.parent = NULL_TREE;
+              old.parent_family = 0;
+              old.parent_grant = false;
+            }
+          else if (old.parent_grant && !p.second.parent_grant)
+            old.parent_grant = false, changed = true;
+        }
       if (p.second.local_target && !added.first->second.local_target)
         {
           added.first->second.local_target = true;
@@ -119,12 +150,70 @@ graph::check_destination (tree v, const live_set &roots, location_t loc)
     }
 }
 
+// This first increment permits one direct child only. A capability edge
+// is tied to the parent's actual binding family, never to equal roots.
+static bool
+reborrow_child (const state &s, tree child, tree parent, bool grant)
+{
+  auto c = s.loans.find (child), p = s.loans.find (parent);
+  return c != s.loans.end () && p != s.loans.end () && c->second.parent == parent
+         && c->second.parent_family && c->second.parent_family == p->second.family
+         && (!grant || c->second.parent_grant);
+}
+
 void
 graph::transfer (event &op, state &s, const live_set &live)
 {
   action what = op.what;
   tree v = op.value;
   location_t loc = op.loc;
+  if (what == action::reborrow_barrier)
+    {
+      tree call = op.expression;
+      tree selected = call && call_p (call) ? callee (call) : NULL_TREE;
+      tree parent = call ? checked_reborrow_parent (call) : NULL_TREE;
+      // A scalar getter on the same exact named receiver can preserve its
+      // field identity too, but only after a checked body stability proof.
+      if (!parent && selected && DECL_IOBJ_MEMBER_FUNCTION_P (selected))
+        {
+          tree receiver = strip (arg (call, 0));
+          if (local_storage (receiver)) parent = receiver;
+        }
+      for (auto &binding : s.loans)
+        {
+          binding.second.parent_grant = false;
+          if (binding.first != parent || !selected
+              || !preserves_borrow_field (selected, binding.second.carrier_field))
+            binding.second.carrier_ready = false;
+        }
+      return;
+    }
+  bool accesses_parent = what == action::read || what == action::load
+      || what == action::mutate || what == action::store || what == action::assign
+      || what == action::consume || what == action::invalidate || what == action::release
+      || what == action::require_value || what == action::require_payload;
+  if (v && accesses_parent)
+    for (tree child : live)
+      if (child != v && reborrow_child (s, child, v, false) && !s.invalid.count (child))
+        reject (loc, 2008, "parent borrow is suspended while its child is live", s.loans.at (child).loc);
+  if (v && what == action::mutate && s.loans.count (v))
+    {
+      tree called = op.expression;
+      if (!called || TREE_CODE (called) != FUNCTION_DECL
+          || !preserves_borrow_field (called, s.loans.at (v).carrier_field))
+        s.loans.at (v).carrier_ready = false;
+    }
+  bool replaces_family = what == action::assign || what == action::lend || what == action::attach
+      || what == action::consume || what == action::destroy || what == action::start_uninit
+      || what == action::invalidate || what == action::release || what == action::exchange_refs;
+  if (v && replaces_family)
+    for (auto &binding : s.loans)
+      if (binding.second.parent == v
+          || (what == action::exchange_refs && binding.second.parent == op.expression))
+        {
+          binding.second.parent_family = 0;
+          binding.second.parent_grant = false;
+        }
   if (what == action::call_loans)
     {
       // Parameter references have overlapping lifetimes during a call.
@@ -343,7 +432,17 @@ graph::transfer (event &op, state &s, const live_set &live)
       check_destination (v, roots, loc);
       if (what == action::attach && loans.count (v))
         local_target |= add_owners (roots, s, v);
-      loans[v] = {std::move (roots), loc, binding.writable, local_target};
+      tree parent = binding.reborrow_parent;
+      auto prior = loans.find (parent);
+      bool child = parent && parent != v && prior != loans.end () && prior->second.family
+                   && !s.invalid.count (parent) && !prior->second.parent
+                   && prior->second.carrier_ready
+                   && depth_of.count (v) && depth_of.count (parent)
+                   && depth_of[v] >= depth_of[parent];
+      unsigned parent_family = child ? prior->second.family : 0;
+      loans[v] = {std::move (roots), loc, binding.writable, local_target,
+                  unsigned (op.part) + 1, child ? parent : NULL_TREE, parent_family, child,
+                  binding.carrier_birth, binding.carrier_field};
       if (what == action::attach)
         return;
     }
@@ -502,14 +601,16 @@ graph::transfer (event &op, state &s, const live_set &live)
       const loan &now = loans.at (v);
       for (tree a : live)
         if (a != v && aliases (a) && (now.writable || loans.at (a).writable)
-            && view_type (TREE_TYPE (a)) && !s.invalid.count (a))
+            && view_type (TREE_TYPE (a)) && !s.invalid.count (a)
+            && !reborrow_child (s, v, a, true))
           reject (loc, 2001, "conflicting live borrow", loans.at (a).loc);
     }
   if (what == action::mutate || what == action::assign || what == action::consume
       || what == action::store)
     for (tree a : live)
       if (a != v && aliases (a) && view_type (TREE_TYPE (a))
-          && !s.invalid.count (a) && !(replace && loans.count (v)))
+          && !s.invalid.count (a) && !(replace && loans.count (v))
+          && !reborrow_child (s, v, a, true))
         reject (loc, 2008, "mutation while a borrow is live", loans.at (a).loc);
   if (what == action::read && !loans.count (v))
     for (tree a : live)
@@ -733,6 +834,12 @@ graph::analyze ()
         else if (op.what == action::element)
           proved (3003, op.loc);
       }
+  // A strong borrowed-return postcondition cannot depend on the generic
+  // fallthrough heuristics below. No reachable finite normal exit may
+  // omit its return; throwing and nonterminating paths publish no child.
+  complete_borrow_returns = true;
+  for (unsigned n : tail)
+    if (reached[n]) complete_borrow_returns = false;
   // Use the actual reachable exits, including both sides of conditional
   // returns. Fallthrough in main and in constructors has special semantics.
   if (!VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))) && !DECL_MAIN_P (fn)
@@ -775,7 +882,10 @@ cxc_verify_body (tree fn)
     {
       g.analyze ();
       if (!errorcount && !sorrycount)
-        record_effect (fn);
+        {
+          record_effect (fn);
+          record_reborrow_contract (fn, g.complete_borrow_returns);
+        }
       if (!g.output_parameters.empty () && !errorcount && !sorrycount)
         checked_outputs.insert (DECL_UID (fn));
     }

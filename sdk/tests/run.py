@@ -146,6 +146,21 @@ class Case:
             report = json.loads(output.read_bytes())
             require(report["passed"] == report["total"] > 0, "incomplete built-in Cpp2 checks")
             self.observations["checks"] = report["total"]
+        elif task == "strict-reborrow":
+            output = self.folder / "strict-reborrow.json"
+            command = [sys.executable, "-I", ROOT / "strict_reborrow.py",
+                       "--cxc", self.cx, "--work", self.folder / "strict-reborrow",
+                       "--json", output]
+            self.commands.append(list(map(str, command)))
+            result = subprocess.run(command, cwd=self.folder, env=self.env,
+                                    capture_output=True, timeout=240)
+            require(result.returncode == 0, "direct-span reborrow regression failed: " +
+                    (result.stdout + result.stderr)[-1800:].decode(errors="replace"))
+            report = json.loads(output.read_bytes())
+            require(report["ok"] and report["complete"] and report["negativeProgramsExecuted"] == 0,
+                    "incomplete direct-span reborrow checks")
+            self.observations["compileCalls"] = report["compileCalls"]
+            self.observations["runtimeCalls"] = report["runtimeCalls"]
         elif task == "portable-scalar-queries":
             output = self.folder / "portable-scalar-queries.json"
             command = [sys.executable, "-I", ROOT / "portable_scalar_queries.py",
@@ -689,7 +704,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'module-header-merge', 'module-local-static', 'portable-guarded-views', 'portable-member-views', 'portable-minimum-views', 'portable-member-indices', 'portable-scalar-queries', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'module-header-merge', 'module-local-static', 'portable-guarded-views', 'portable-member-views', 'portable-minimum-views', 'portable-member-indices', 'portable-scalar-queries', 'strict-reborrow', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
                         "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",
