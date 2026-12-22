@@ -6,3 +6,5 @@ sdk/vendor/** -text
 manual/** text=auto eol=lf
 site/** text=auto eol=lf
 site/assets/*.woff2 -text
+dev/** text=auto eol=lf
+cx.toml text eol=lf
