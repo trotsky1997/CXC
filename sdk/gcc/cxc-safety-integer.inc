@@ -489,7 +489,11 @@ struct extents {
         ++it;
     for (auto it = below.begin (); it != below.end ();)
       if (affected.count (it->first.first) || affected.count (it->first.second)
-          || extent_owner (it->first.first) == variable)
+          || extent_owner (it->first.first) == variable
+          || extent_owner (it->first.second) == variable
+          // Any write/lifetime event revokes projected index witnesses.
+          // This conservatively covers writes through a different alias.
+          || TREE_CODE (it->first.second) == COMPONENT_REF)
         it = below.erase (it);
       else
         ++it;
@@ -579,6 +583,9 @@ struct extent_fact {
   }
 };
 
+// Defined with the exact typed member-path helpers after graph declarations.
+static tree extent_index (tree expr);
+
 // Only value-preserving conversions and an unsigned index plus a
 // nonnegative constant are accepted. The bound relation was established
 // in a domain that contains the sequence's size domain. A margin larger
@@ -586,7 +593,7 @@ struct extent_fact {
 static bool
 offset_index (tree expr, tree &index, bound &offset)
 {
-  if ((index = guard_var (expr)))
+  if ((index = extent_index (expr)))
     {
       offset = 0;
       return true;
@@ -596,8 +603,8 @@ offset_index (tree expr, tree &index, bound &offset)
       if (TREE_CODE (expr) == PLUS_EXPR)
         {
           tree left = TREE_OPERAND (expr, 0), right = TREE_OPERAND (expr, 1);
-          if (!(index = guard_var (left)))
-            std::swap (left, right), index = guard_var (left);
+          if (!(index = extent_index (left)))
+            std::swap (left, right), index = extent_index (left);
           return index && constant_bound (right, offset) && offset >= 0
                  && integer_width (TREE_TYPE (expr))
                  && TYPE_UNSIGNED (TREE_TYPE (expr))

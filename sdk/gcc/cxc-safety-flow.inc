@@ -764,6 +764,7 @@ cxc_verify_body (tree fn)
     reject (DECL_SOURCE_LOCATION (fn), 1110, "function attributes must not disable safety checks");
   ++functions;
   sequence_members.erase (DECL_UID (fn));
+  index_owner_safety.erase (DECL_UID (fn));
   graph g (fn);
   g.visit (DECL_SAVED_TREE (fn), DECL_SOURCE_LOCATION (fn));
   g.normal_return (DECL_SOURCE_LOCATION (fn));
@@ -777,4 +778,5 @@ cxc_verify_body (tree fn)
         checked_outputs.insert (DECL_UID (fn));
     }
   sequence_members.erase (DECL_UID (fn));
+  index_owner_safety.erase (DECL_UID (fn));
 }

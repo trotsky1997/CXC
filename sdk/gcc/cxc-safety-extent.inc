@@ -31,16 +31,8 @@ using member_receivers = map<pair<tree, tree>, tree>;
 static map<unsigned, member_receivers> sequence_members;
 
 static tree
-sequence_object (tree call)
+direct_member (tree receiver)
 {
-  tree receiver = strip (arg (call, 0));
-  tree f = callee (call);
-  tree type = value_type (receiver);
-  if (!type || !CLASS_TYPE_P (type)
-      || !same_type_ignoring_top_level_qualifiers_p (type, object_type (f)))
-    return NULL_TREE;
-  if (storage (receiver))
-    return receiver;
   if (TREE_CODE (receiver) != COMPONENT_REF || TREE_OPERAND (receiver, 2)
       || TREE_THIS_VOLATILE (receiver) || TYPE_VOLATILE (TREE_TYPE (receiver))
       || !current_function_decl)
@@ -70,6 +62,164 @@ sequence_object (tree call)
   auto &members = sequence_members[DECL_UID (current_function_decl)];
   auto inserted = members.emplace (std::make_pair (owner, field), receiver);
   return inserted.first->second;
+}
+
+static tree
+sequence_object (tree call)
+{
+  tree receiver = strip (arg (call, 0));
+  tree f = callee (call);
+  tree type = value_type (receiver);
+  if (!type || !CLASS_TYPE_P (type)
+      || !same_type_ignoring_top_level_qualifiers_p (type, object_type (f)))
+    return NULL_TREE;
+  return storage (receiver) ? receiver : direct_member (receiver);
+}
+
+// Addressable is also set for the implicit move of a returned aggregate.
+// That flag alone does not establish an escaping alias. Accept such a local
+// only after a bounded whole-body use check; no alias contract is guessed.
+static map<unsigned, map<tree, bool>> index_owner_safety;
+
+static bool
+direct_value_return (tree statement, tree owner)
+{
+  tree value = TREE_OPERAND (statement, 0);
+  tree result = DECL_RESULT (current_function_decl);
+  if (!value || TREE_CODE (value) != INIT_EXPR || TREE_OPERAND (value, 0) != result
+      || TYPE_REF_P (TREE_TYPE (result))
+      || !same_type_ignoring_top_level_qualifiers_p (TREE_TYPE (result), TREE_TYPE (owner))
+      || TYPE_HAS_NONTRIVIAL_DESTRUCTOR (TREE_TYPE (owner)))
+    return false;
+  value = TREE_OPERAND (value, 1);
+  if (TREE_CODE (value) == TARGET_EXPR)
+    {
+      if (TARGET_EXPR_CLEANUP (value))
+        return false;
+      value = TARGET_EXPR_INITIAL (value);
+    }
+  // Only compiler value/reference-category wrappers may surround the
+  // same local. A call, comma, factory, constructor or other owner fails.
+  return strip (value) == owner;
+}
+
+struct index_owner_scan {
+  tree owner;
+  unsigned budget = 4096;
+};
+
+static tree
+inspect_index_owner (tree *input, int *walk, void *data)
+{
+  tree node = *input;
+  auto &scan = *static_cast<index_owner_scan *> (data);
+  if (!node)
+    return NULL_TREE;
+  if (!scan.budget-- || node == error_mark_node)
+    return node;
+  if (TREE_CODE (node) == RETURN_EXPR && direct_value_return (node, scan.owner))
+    {
+      *walk = 0;
+      return NULL_TREE;
+    }
+  if (TREE_CODE (node) == LAMBDA_EXPR || TREE_CODE (node) == ASM_EXPR)
+    return node;
+  if (node == scan.owner
+      || (EXPR_P (node) && TREE_TYPE (node)
+          && (TYPE_PTR_P (TREE_TYPE (node)) || TYPE_REF_P (TREE_TYPE (node)))
+          && subject (node) == scan.owner))
+    return node;
+  if (TYPE_P (node) || DECL_P (node))
+    {
+      *walk = 0;
+      return NULL_TREE;
+    }
+  if (TREE_CODE (node) == COMPONENT_REF && !TREE_OPERAND (node, 2)
+      && strip (TREE_OPERAND (node, 0)) == scan.owner)
+    {
+      // The parent must consume this field by value. Pointer/reference
+      // propagation is rejected above before it can hide a field access.
+      *walk = 0;
+      return NULL_TREE;
+    }
+  if (TREE_CODE (node) == BIND_EXPR)
+    {
+      *walk = 0;
+      for (tree local = BIND_EXPR_VARS (node); local; local = DECL_CHAIN (local))
+        if (VAR_P (local) && DECL_INITIAL (local))
+          {
+            tree init = DECL_INITIAL (local);
+            if (tree failure = cp_walk_tree_without_duplicates (&init, inspect_index_owner, data))
+              return failure;
+          }
+      tree body = BIND_EXPR_BODY (node);
+      return cp_walk_tree_without_duplicates (&body, inspect_index_owner, data);
+    }
+  if (TREE_CODE (node) == DECL_EXPR)
+    {
+      *walk = 0;
+      tree local = DECL_EXPR_DECL (node);
+      if (VAR_P (local) && DECL_INITIAL (local))
+        {
+          tree init = DECL_INITIAL (local);
+          return cp_walk_tree_without_duplicates (&init, inspect_index_owner, data);
+        }
+    }
+  return NULL_TREE;
+}
+
+static bool
+unescaped_index_owner (tree owner)
+{
+  if (!TREE_ADDRESSABLE (owner))
+    return true;
+  auto &checked = index_owner_safety[DECL_UID (current_function_decl)];
+  auto old = checked.find (owner);
+  if (old != checked.end ())
+    return old->second;
+  index_owner_scan scan{owner};
+  tree body = DECL_SAVED_TREE (current_function_decl);
+  bool safe = body && !cp_walk_tree_without_duplicates (&body, inspect_index_owner, &scan);
+  checked[owner] = safe;
+  return safe;
+}
+
+// A direct integer field can name an index only for a local value owner
+// with no escaping alias. Pointer, reference, this and escaped owner roots
+// stay unsupported; no integer interval or class invariant is inferred here.
+static tree
+extent_index (tree expr)
+{
+  if (tree variable = guard_var (expr))
+    return variable;
+  for (unsigned depth = 0; expr && depth < 16; ++depth)
+    {
+      if (TREE_CODE (expr) == COMPONENT_REF)
+        {
+          tree owner = strip (TREE_OPERAND (expr, 0));
+          if (!integer_width (TREE_TYPE (expr)) || TYPE_VOLATILE (TREE_TYPE (expr))
+              || !local_storage (owner) || TYPE_REF_P (TREE_TYPE (owner))
+              || !unescaped_index_owner (owner))
+            return NULL_TREE;
+          return direct_member (expr);
+        }
+      switch (TREE_CODE (expr))
+        {
+        case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+        case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+          {
+            tree inner = TREE_OPERAND (expr, 0);
+            if (!integer_width (TREE_TYPE (expr)) || !integer_width (TREE_TYPE (inner))
+                || !limits (TREE_TYPE (inner)).inside (limits (TREE_TYPE (expr))))
+              return NULL_TREE;
+            expr = inner;
+            break;
+          }
+        default:
+          return NULL_TREE;
+        }
+    }
+  return NULL_TREE;
 }
 
 static bound
@@ -205,7 +355,7 @@ size_test (tree x, extent_fact &yes, extent_fact &no)
   tree amount = left, index = NULL_TREE;
   if (TREE_CODE (amount) == MINUS_EXPR)
     {
-      index = guard_var (TREE_OPERAND (amount, 1));
+      index = extent_index (TREE_OPERAND (amount, 1));
       amount = TREE_OPERAND (amount, 0);
       remaining = true;
     }
@@ -223,7 +373,7 @@ size_test (tree x, extent_fact &yes, extent_fact &no)
       amount = right;
       snapshot = false;
       remaining = TREE_CODE (amount) == MINUS_EXPR;
-      index = remaining ? guard_var (TREE_OPERAND (amount, 1)) : NULL_TREE;
+      index = remaining ? extent_index (TREE_OPERAND (amount, 1)) : NULL_TREE;
       if (remaining)
         amount = TREE_OPERAND (amount, 0);
       v = source (amount, snapshot);
@@ -255,7 +405,7 @@ size_test (tree x, extent_fact &yes, extent_fact &no)
   // Require a nonnegative index domain wide enough to contain size().
   // A narrow unsigned index plus an offset may wrap even below a size
   // represented in a wider type, so it must not receive this relation.
-  if (tree variable = guard_var (limit))
+  if (tree variable = extent_index (limit))
     {
       if (!integer_width (TREE_TYPE (amount))
           || !limits (TREE_TYPE (amount)).inside (limits (TREE_TYPE (variable)))

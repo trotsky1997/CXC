@@ -168,3 +168,75 @@ rebuilt only `decl.o` and relinked with 78 unchanged unique object/archive
 inputs. Three hosted fragments changed and all 17 participate in the
 replayable source-generation identity. Earlier sources/SDKs remain
 unchanged. There is no Windows, whole-engine, bootstrap or release claim.
+
+## Direct integer members of non-escaping local values
+
+The first actual Portable blocker while consuming the current owned Text
+header was in its updated `result.hpp` dependency, before byte validation:
+
+```cpp
+FormatResult result{};
+if (result.written < buffer.size()) {
+    buffer[result.written] = value;
+    ++result.written;
+}
+return result;
+```
+
+The typed index was a direct integer field rather than a tracked integer
+declaration. Portable now gives such an index the exact local owner/field
+identity already used for direct member receivers. It infers no numeric
+interval, initialization, class invariant, function-name privilege or Core
+special case. The live explicit size guard remains mandatory.
+
+Only non-reference local value owners participate. Pointer, reference and
+`this` owner roots, bit-fields, volatile fields, unions, inherited paths,
+nested fields and getters remain unsupported for projected indices.
+Ordinary non-addressable locals retain their existing no-alias basis.
+For an addressable local, a bounded whole-function typed use scan must prove
+that the value has no escaping use. It allows direct field uses and a direct
+trivial by-value return, but rejects whole-object uses elsewhere,
+pointer/reference propagation, lambdas, asm and exhausted scans. The cache
+is confined to the exact checked function.
+
+GCC sets `TREE_ADDRESSABLE` even for the implicit move of a trivially
+returned aggregate. The actual return AST contains a result initialization,
+temporary value, reference conversion and local address. A return is skipped
+by the use scan only when it directly initializes the same-typed value
+result from that exact local, without a call, factory, comma expression or
+nontrivial cleanup/destruction. Returning a pointer/reference does not qualify.
+The addressable flag alone is never treated as proof of safety.
+
+Every write or lifetime event conservatively revokes all projected-index
+witnesses, including writes through a different declaration that might alias.
+Unknown calls still clear the complete dynamic extent state. This also
+means a write to an unrelated variable may require a fresh projected-index
+guard. Existing ordinary declaration-index witnesses retain their prior
+invalidation rules.
+
+```sh
+python sdk/tests/portable_member_indices.py --cxc /path/to/sdk/bin/cxc \
+  --work /new/private/test-area --json /path/to/report.json
+```
+
+The hosted selector is `--match '^driver/portable-member-indices$'`.
+Optional `--core-result` includes the complete unchanged actual Core
+`result.hpp` and runs `Error::format_into` with full and prefix buffers.
+Optional `--owned-text` preserves the expected next diagnostics for the full
+header, string-view factory/counting consumer and byte factory/counting
+consumer. No rejected control is executed.
+
+Linux validation made 17 focused compiler calls and ran three valid programs;
+the hosted selector passed separately. These include old-red/new-green local
+and aggregate-return examples and the actual formatter. Unguarded,
+different-field/owner, mutation, reference-alias, any-write, unknown-call and
+reference-owner controls remain rejected. Only `decl.o` was rebuilt, then
+relinked with 78 unchanged unique inputs; the three changed fragments remain
+part of the existing 17-fragment generation identity.
+
+This increment fixes that first dependency blocker only. The unchanged
+owned Text header (SHA-256 beginning `949a2119`) still fails Portable at
+seven accesses in `find_first_invalid_utf8_bytes`; no byte/enum or standard
+scalar-callee effect rule was added here. It is not acceptance of owning Text
+Portable consumption, all Core 0.4, Windows, a whole engine, bootstrap or
+release. The library and all earlier source/SDK snapshots remain unchanged.
