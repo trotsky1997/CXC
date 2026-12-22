@@ -67,3 +67,26 @@ The report `bootstrap-full.json` names the host tools and libraries outside this
 The joint build checks `share/cxc/gcc-source.json` against `sdk/gcc.lock.json` and every `sdk/patches/*.patch` and `sdk/gcc/*.inc`. It also checks `share/cxc/library.json` against the header generator, the pinned vendor trees, local standard library headers and generated outputs. The driver link inputs and actual compiler pass are hashed separately. Each generation records the same four digests under `hosted`.
 
 If a compiler pass or an installed adapter changes, rebuild the hosted SDK from the matching checkout. An older seed can build a new GNU generation in an isolated full bootstrap. Editing an inventory cannot regenerate its compiler or headers. The digests detect drift between trusted inputs and outputs. They do not authenticate the publisher of a seed.
+
+## Packaging Windows evidence on Linux
+
+`sdk/release.py` reads the original joint-build records through the CX verifier.
+When the records contain Windows drive paths, explicitly map each drive to its
+existing local directory. The paths in the receipts and recorded commands stay
+unchanged. For example, on a WSL host where `C:` is mounted at `/mnt/c`:
+
+```sh
+python3 -I sdk/release.py --host /path/to/verified-windows-pair \
+  --cx-source /path/to/CX --out /path/to/new-release \
+  --windows-drive C=/mnt/c
+```
+
+Repeat `--windows-drive D=/path/to/d-drive` for another drive. Mapping roots must
+be existing canonical directories. There is no implicit `/mnt/c` fallback.
+Unknown drives, UNC and drive-relative paths, traversal and indirect paths are
+rejected. The same live producer, source-tree, object, product and command
+checks still apply; mapping does not substitute new evidence or attest a new
+build. Native Windows packaging uses its original absolute paths by default.
+The selected CX checkout must provide the matching `--windows-drive` verifier
+API. Keep the producer files and the source checkout used by the joint build
+available until verification and packaging complete.

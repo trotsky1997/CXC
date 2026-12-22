@@ -40,13 +40,20 @@ def main():
     cli.add_argument("--host", required=True, type=Path)
     cli.add_argument("--cx-source", required=True, type=Path)
     cli.add_argument("--out", required=True, type=Path)
+    cli.add_argument("--windows-drive", action="append", metavar="DRIVE=ROOT",
+                     help="map an original Windows evidence drive to a canonical local directory (repeatable)")
     args = cli.parse_args()
     host = args.host.resolve(strict=True)
     source = args.cx_source.resolve(strict=True)
     sdk = host / "lib/cxc"
     platform = json.loads((sdk / "share/cxc/sdk.json").read_bytes())["host"]
-    proof = runpy.run_path(str(source / "tools/verify_host.py"))["verify"](host, platform,
-                                                                           compiler_source=ROOT)
+    verification = runpy.run_path(str(source / "tools/verify_host.py"))
+    try:
+        windows_drives = verification["parse_windows_drives"](args.windows_drive)
+    except ValueError as error:
+        cli.error(str(error))
+    proof = verification["verify"](host, platform, compiler_source=ROOT,
+                                   windows_drives=windows_drives)
     runpy.run_path(str(source / "tools/cxc_sdk.py"))["inventory"](sdk, platform)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
