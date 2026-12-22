@@ -257,6 +257,19 @@ operands before forming the computed name. After the name, allow
 macros that expand to nothing before the closing parenthesis.
 Diagnose an empty header name or unexpected tokens after the name.
 
+The written-backslash include case is a CXC-specific preprocessing contract,
+not an ISO C portability requirement. ISO C leaves backslashes in header names
+outside its portable semantics; see [WG14 DR 324](https://www.open-std.org/jtc1/sc22/wg14/www/docs/dr_324.htm).
+Its original header bytes are tracked under portable IDs in `tests/general/header-fixtures/`.
+The per-test `.header-fixtures` sidecar makes the maintainer harness materialize
+the original written names only in a fresh owned temporary directory, then
+passes that directory through the normal include search path. The source and
+expected LowIR remain unchanged. A filesystem or native Windows environment
+that cannot represent a literal backslash in one filename reports an explicit
+platform skip for this case; it does not substitute path-separator semantics.
+Ordinary include, physical-source and header-query cases retain their normal
+coverage. The source/LowIR lane retains its original compile-only reference check.
+
 The ISO C modes above enable trigraphs. GNU modes leave the three
 characters as written unless `-trigraphs` is supplied. A backslash
 separated from a line ending by spaces, tabs, vertical tabs, or form

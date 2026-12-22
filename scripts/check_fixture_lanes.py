@@ -103,6 +103,7 @@ HELPERS = (
     ("*.wat", True),       # separately supplied Wasm host modules
     ("README.md", False),  # notes on a lane's directory
     (".gitkeep", False),   # keeps an empty lane root in Git
+    (".gitattributes", False),  # preserves fixture payload bytes across checkouts
 )
 
 SHELL_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while",

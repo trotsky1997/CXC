@@ -229,6 +229,7 @@ class StandInTests(unittest.TestCase):
         self.write("pa25/tests/general/shared-host.wat", "(module)\n")
         self.write("pa25/tests/general/unused-host.wat", "(module)\n")
         self.write("pa25/tests/general/README.md", "notes\n")
+        self.write("pa25/tests/general/.gitattributes", "*.h -text\n")
         self.write("pa25/tests/general/110-renumbered")
         self.write("pa25/tests/general/120-removed.expect", "exit 0\n")
         status, problems, output = self.check()

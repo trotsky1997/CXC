@@ -443,7 +443,7 @@ sub source_args_for
 	my @files = grep { -f $_ } ("$base.cxx-standard", "$base.c-standard");
 	# Without a language sidecar, the owning driver lane consumes any
 	# existing .flags. Preserve plain source/LowIR requests as before.
-	return () if !@files;
+	return CppgmTestPlatform::header_fixture_args_for($base) if !@files;
 	die "Conflicting language standards for $base\n" if @files != 1;
 	my $path = $files[0];
 	my $is_c = $path =~ /\.c-standard$/;
@@ -454,7 +454,8 @@ sub source_args_for
 	my $language = $is_c ? 'C' : 'C++';
 	die "Expected one $language standard in $path\n"
 		if @standards != 1 || $standards[0] !~ $pattern;
-	return ("-std=$standards[0]", read_word_list("$base.flags"));
+	return ("-std=$standards[0]", read_word_list("$base.flags"),
+		CppgmTestPlatform::header_fixture_args_for($base));
 }
 
 sub open_worker

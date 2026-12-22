@@ -2,8 +2,108 @@ package CppgmTestPlatform;
 
 use strict;
 use warnings;
-use Cwd qw(getcwd);
-use Fcntl qw(LOCK_EX);
+use Cwd qw(getcwd abs_path);
+use Fcntl qw(LOCK_EX O_CREAT O_EXCL O_WRONLY);
+use File::Basename qw(dirname);
+use File::Spec;
+use File::Temp ();
+
+my %prepared_headers;
+
+sub prepare_header_fixtures
+{
+	my ($base) = @_;
+	my $sidecar = "$base.header-fixtures";
+	return { args => [], reason => '' } if !-f $sidecar;
+	my $key = abs_path($sidecar);
+	return $prepared_headers{$key} if exists $prepared_headers{$key};
+	my $result = { args => [], reason => '' };
+	if ($^O =~ /^(?:MSWin32|msys|cygwin)$/i)
+	{
+		$result->{reason} = 'literal backslash header-name fixture requires a filesystem with backslash in one filename; native Windows uses a separator';
+		$prepared_headers{$key} = $result;
+		return $result;
+	}
+
+	open(my $input, '<', $sidecar) or die "Cannot read $sidecar: $!\n";
+	my (@entries, %names);
+	while (my $line = <$input>)
+	{
+		$line =~ s/\r?\n\z//;
+		next if $line =~ /^\s*(?:#|$)/;
+		my ($source, $name, @extra) = split(/\t/, $line, -1);
+		die "$sidecar: expected a portable payload ID and one written header name\n"
+			if !defined($name) || @extra;
+		die "$sidecar: invalid portable payload ID\n"
+			if $source !~ m{\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\z}
+			|| grep { $_ eq '.' || $_ eq '..' } split(m{/}, $source);
+		die "$sidecar: expected one literal-backslash filename\n"
+			if $name !~ /\A[A-Za-z0-9_.\\-]+\z/ || $name !~ /\\/
+			|| $name eq '.' || $name eq '..';
+		die "$sidecar: duplicate written header name $name\n" if $names{$name}++;
+		my $source_path = File::Spec->catfile(dirname($key), split(m{/}, $source));
+		my $resolved = abs_path($source_path);
+		my $parent = dirname($key) . '/';
+		die "$sidecar: missing or indirect fixture payload $source\n"
+			if !defined($resolved) || !-f $resolved || -l $source_path
+			|| index($resolved, $parent) != 0;
+		push @entries, [$resolved, $name];
+	}
+	close($input) or die "Cannot close $sidecar: $!\n";
+	die "$sidecar: no header fixtures\n" if !@entries;
+	my $directory = File::Temp::tempdir('cppgm-headers-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $probe_name = 'literal' . chr(92) . 'backslash.h';
+	my $probe = File::Spec->catfile($directory, $probe_name);
+	if (!sysopen(my $probe_file, $probe, O_WRONLY | O_CREAT | O_EXCL))
+	{
+		$result->{reason} = "literal backslash header-name fixture is unsupported by the temporary filesystem: $!";
+		$prepared_headers{$key} = $result;
+		return $result;
+	}
+	else { close($probe_file) or die "Cannot close fixture-name probe: $!\n"; }
+	opendir(my $listing, $directory) or die "Cannot inspect fixture directory: $!\n";
+	my $literal = grep { $_ eq $probe_name } readdir($listing);
+	closedir($listing);
+	if (!$literal)
+	{
+		$result->{reason} = 'temporary filesystem does not preserve a backslash in one filename';
+		$prepared_headers{$key} = $result;
+		return $result;
+	}
+	unlink($probe) or die "Cannot remove owned fixture-name probe: $!\n";
+	for my $entry (@entries)
+	{
+		my ($source, $name) = @$entry;
+		open(my $data, '<:raw', $source) or die "Cannot read fixture payload $source: $!\n";
+		local $/;
+		my $bytes = <$data> // '';
+		close($data) or die "Cannot close fixture payload $source: $!\n";
+		my $destination = File::Spec->catfile($directory, $name);
+		sysopen(my $output, $destination, O_WRONLY | O_CREAT | O_EXCL)
+			or die "Cannot create owned header fixture $name: $!\n";
+		binmode($output) or die "Cannot set raw fixture output: $!\n";
+		print {$output} $bytes or die "Cannot write header fixture $name: $!\n";
+		close($output) or die "Cannot close header fixture $name: $!\n";
+	}
+	$result->{args} = ['-I', $directory];
+	$prepared_headers{$key} = $result;
+	return $result;
+}
+
+sub header_fixture_restriction
+{
+	my ($base) = @_;
+	return prepare_header_fixtures($base)->{reason};
+}
+
+sub header_fixture_args_for
+{
+	my ($base) = @_;
+	my $result = prepare_header_fixtures($base);
+	die "$base: $result->{reason}\n" if $result->{reason} ne '';
+	return @{$result->{args}};
+}
+
 
 sub platform
 {
@@ -66,6 +166,7 @@ sub select_tests
 	{
 		(my $base = $test) =~ s/\.(?:t(?:\.1)?|cpp|lowir)$//;
 		my $reason = restriction("$base.platforms");
+		$reason = header_fixture_restriction($base) if $reason eq '';
 		if ($reason ne '') { skip($test, $reason); }
 		else { push @selected, $test; }
 	}
