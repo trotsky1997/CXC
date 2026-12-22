@@ -234,9 +234,88 @@ reference-owner controls remain rejected. Only `decl.o` was rebuilt, then
 relinked with 78 unchanged unique inputs; the three changed fragments remain
 part of the existing 17-fragment generation identity.
 
-This increment fixes that first dependency blocker only. The unchanged
-owned Text header (SHA-256 beginning `949a2119`) still fails Portable at
-seven accesses in `find_first_invalid_utf8_bytes`; no byte/enum or standard
-scalar-callee effect rule was added here. It is not acceptance of owning Text
-Portable consumption, all Core 0.4, Windows, a whole engine, bootstrap or
+That increment fixed the first dependency blocker only. At that point the
+unchanged owned Text header (SHA-256 beginning `949a2119`) still failed
+Portable at seven accesses in `find_first_invalid_utf8_bytes`; that increment
+added no byte/enum or standard scalar-callee effect rule. The following
+increment handles available scalar definitions. Neither increment is an
+acceptance claim for all Core 0.4, Windows, a whole engine, bootstrap or
 release. The library and all earlier source/SDK snapshots remain unchanged.
+
+## Complete scalar query definitions, including fixed enums
+
+Portable can now preserve extent facts across a scalar query from any
+header origin when the complete typed definition has already been checked
+by the existing finish-function hook. The proof runs before project-origin
+filtering, constant-use folding, NRVO and genericization. No function name,
+namespace, header marker, `constexpr` signature or purity attribute grants
+this capability. A function with no recorded complete definition remains
+opaque and invalidates dynamic facts.
+
+The bounded expression proof accepts integral by-value parameters and
+results, constants, selected bitwise/comparison operations, and proven
+value-preserving conversions. Fixed enums use their complete underlying
+integer domains, including unnamed values; enumerator min/max cannot shrink
+that range. Unfixed enums are rejected. Promotion chains retain their
+proven value range, so `unsigned char -> int -> unsigned int` still has
+range `0..255`. A narrowing or sign-changing cast outside that proven range
+receives no summary.
+
+The proof requires a real unconditional statement return within its
+inspected language. It understands the raw C++ `noexcept` wrapper rather
+than relying on a generic fallthrough helper that does not interpret that
+wrapper. Conditional return occurrences alone do not prove completion.
+Both body inspection and return inspection are bounded, as are conversion
+chains.
+
+Globals, volatile values, pointers/references, memory operations, local
+variables, nested calls, mutations, asm, arithmetic operations with separate
+obligations, and overflow-marked constants remain outside this language.
+Contracts, builtins, artificial/virtual/implicit-member definitions,
+variadic signatures and attributes disabling checks also receive no summary.
+Other existing Strict and Portable diagnostics remain active; a mutable
+global or unproven signed operation can be rejected in its definition before
+a caller's bounds are analyzed.
+
+This accepts the actual available `std::to_integer<unsigned char>`
+specialization used by the frozen byte UTF-8 validator because its typed
+fixed-enum conversion body satisfies the proof. It does not recognize that
+spelling or assume all of its other integer specializations are eligible.
+The standard-library implementation, enum/ABI identity and Core source are
+unchanged.
+
+```sh
+python sdk/tests/portable_scalar_queries.py --cxc /path/to/sdk/bin/cxc \
+  --work /new/private/test-area --json /path/to/report.json
+```
+
+The hosted selector is `--match '^driver/portable-scalar-queries$'`.
+Optional `--owned-text` includes the complete unchanged actual owned Text
+header with ordinary `-I` and runs its Bytes and string-view factories plus
+`code_points()` on multi-width UTF-8 and embedded NUL. The fixed header and
+those instantiated operations now pass Portable. Nineteen focused compiler
+calls and four valid program runs passed on Linux; the hosted selector also
+passed separately. The old frontend remains red for the real byte query and
+owned Text consumers; its already-working ordinary fixed-enum query remains
+a green control. Global/volatile, pointer/reference, no-body, narrowing,
+unfixed-enum, contract and arithmetic controls remain rejected without
+executing them.
+
+Definition availability is still a deliberate boundary. A first template
+specialization use that has not reached the definition hook remains opaque;
+the compiler does not force instantiation or trust a template signature to
+invent a proof. An isolated direct compound-expression byte loop exercises
+that conservative limit. The real validator's const-value initialization
+has the complete available specialization. Arbitrary nested calls, richer
+expression languages and all possible standard-library/template APIs are
+not covered by this increment.
+
+The test headers are ordinary project headers; genuine system-origin
+coverage uses SDK `<cstddef>`. A development fixture's attempted self-marking
+as a system header was correctly rejected by the existing CX1110 protection;
+that red receipt is retained and the protection was not changed.
+
+Only `decl.o` was rebuilt and the frontend relinked with 78 unchanged unique
+inputs. Two hosted fragments changed, all 17 remain in generation identity,
+and prior sources/SDKs are unchanged. No Core rewrite, new runtime dependency,
+Windows, whole-engine, bootstrap or release claim follows.

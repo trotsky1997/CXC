@@ -50,9 +50,59 @@ carries_mutable_owner (tree type)
 // constexpr, a function name, or a scalar signature alone proves nothing.
 static set<unsigned> scalar_queries;
 
+// Fixed enums can hold every value of their underlying type, including
+// unnamed values. Never substitute the enumerator min/max range for that
+// full domain, and never infer the domain of an unfixed enum.
+static tree
+query_scalar_type (tree type)
+{
+  if (!type || type == error_mark_node || TYPE_VOLATILE (type))
+    return NULL_TREE;
+  if (TREE_CODE (type) == ENUMERAL_TYPE)
+    {
+      type = TYPE_MAIN_VARIANT (type);
+      if (!ENUM_FIXED_UNDERLYING_TYPE_P (type))
+        return NULL_TREE;
+      type = ENUM_UNDERLYING_TYPE (type);
+    }
+  return integer_width (type) ? type : NULL_TREE;
+}
+
+// Preserve the proven range through a chain of promotions. For example,
+// unsigned char -> int -> unsigned int retains 0..255, even though the
+// whole int type also has negative values. Other expressions keep their
+// full typed domain and still need the independent structural body proof.
+static bool
+query_value_range (tree expr, interval &value, unsigned depth = 0)
+{
+  if (!expr || depth >= 16)
+    return false;
+  tree type = query_scalar_type (TREE_TYPE (expr));
+  if (!type)
+    return false;
+  interval domain = limits (type);
+  bound constant;
+  if (literal (expr, constant))
+    {
+      value = {constant, constant};
+      return value.inside (domain);
+    }
+  switch (TREE_CODE (expr))
+    {
+    case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+    case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+      return query_value_range (TREE_OPERAND (expr, 0), value, depth + 1)
+             && value.inside (domain);
+    default:
+      value = domain;
+      return true;
+    }
+}
+
 struct scalar_query_check {
   tree function;
   unsigned budget = 64;
+  bool returned = false;
 
   bool inspect (tree t)
   {
@@ -68,29 +118,66 @@ struct scalar_query_check {
         return true;
       case BIND_EXPR:
         return !BIND_EXPR_VARS (t) && inspect (BIND_EXPR_BODY (t));
-      case RETURN_EXPR: case CLEANUP_POINT_EXPR: case EXPR_STMT: case MUST_NOT_THROW_EXPR:
+      case RETURN_EXPR:
+        returned = true;
+        return inspect (TREE_OPERAND (t, 0));
+      case CLEANUP_POINT_EXPR: case EXPR_STMT: case MUST_NOT_THROW_EXPR:
         return inspect (TREE_OPERAND (t, 0));
       case INIT_EXPR:
         return TREE_OPERAND (t, 0) == DECL_RESULT (function)
-               && integer_width (TREE_TYPE (TREE_OPERAND (t, 0)))
+               && query_scalar_type (TREE_TYPE (TREE_OPERAND (t, 0)))
                && inspect (TREE_OPERAND (t, 1));
       case PARM_DECL:
-        return DECL_CONTEXT (t) == function && integer_width (TREE_TYPE (t))
+        return DECL_CONTEXT (t) == function && query_scalar_type (TREE_TYPE (t))
                && !TREE_THIS_VOLATILE (t) && !TYPE_VOLATILE (TREE_TYPE (t));
       case INTEGER_CST:
-        return integer_width (TREE_TYPE (t));
+        return !TREE_OVERFLOW (t) && query_scalar_type (TREE_TYPE (t));
       case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
       case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+        {
+          tree inner = TREE_OPERAND (t, 0);
+          interval from;
+          tree to = query_scalar_type (TREE_TYPE (t));
+          return to && query_value_range (inner, from) && from.inside (limits (to))
+                 && inspect (inner);
+        }
       case BIT_NOT_EXPR: case TRUTH_NOT_EXPR:
-        return integer_width (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0));
+        return query_scalar_type (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0));
       case BIT_AND_EXPR: case BIT_IOR_EXPR: case BIT_XOR_EXPR:
       case EQ_EXPR: case NE_EXPR: case LT_EXPR: case LE_EXPR: case GT_EXPR: case GE_EXPR:
       case TRUTH_ANDIF_EXPR: case TRUTH_ORIF_EXPR:
-        return integer_width (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0))
+        return query_scalar_type (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0))
                && inspect (TREE_OPERAND (t, 1));
       default:
         // No globals, locals, references, pointers, memory operations,
         // nested calls, mutation, asm, or arithmetic with UB obligations.
+        return false;
+      }
+  }
+  // Generic fallthrough helpers do not interpret every raw C++ wrapper
+  // at this pre-genericize point. In this already-inspected language, only
+  // an actual unconditional statement return establishes completion.
+  bool finishes (tree t, unsigned &fuel)
+  {
+    if (!t || !fuel)
+      return false;
+    --fuel;
+    switch (TREE_CODE (t))
+      {
+      case RETURN_EXPR:
+        return true;
+      case BIND_EXPR:
+        return !BIND_EXPR_VARS (t) && finishes (BIND_EXPR_BODY (t), fuel);
+      case STATEMENT_LIST:
+        for (tree_stmt_iterator it = tsi_start (t); !tsi_end_p (it); tsi_next (&it))
+          if (finishes (tsi_stmt (it), fuel))
+            return true;
+        return false;
+      case CLEANUP_POINT_EXPR: case EXPR_STMT: case MUST_NOT_THROW_EXPR:
+        return finishes (TREE_OPERAND (t, 0), fuel);
+      default:
+        // A conditional expression can contain a return without returning
+        // on every path. Never search inside arbitrary expressions here.
         return false;
       }
   }
@@ -100,6 +187,31 @@ static bool
 scalar_query (tree fn)
 {
   return fn && scalar_queries.count (DECL_UID (fn));
+}
+
+// Run only while finish_function still has the complete pre-genericize
+// definition, before constant-use folding and NRVO. Header origin grants
+// nothing: system and project definitions satisfy the same body proof.
+static void
+record_scalar_query (tree fn)
+{
+  if (!flag_cxc_portable || !fn || !DECL_SAVED_TREE (fn)
+      || DECL_ARTIFICIAL (fn) || fndecl_built_in_p (fn) || DECL_VIRTUAL_P (fn)
+      || DECL_IOBJ_MEMBER_FUNCTION_P (fn) || stdarg_p (TREE_TYPE (fn))
+      || TREE_THIS_VOLATILE (fn) || DECL_HAS_CONTRACTS_P (fn)
+      || !query_scalar_type (TREE_TYPE (TREE_TYPE (fn)))
+      || lookup_attribute ("no_sanitize", DECL_ATTRIBUTES (fn))
+      || lookup_attribute ("optimize", DECL_ATTRIBUTES (fn))
+      || lookup_attribute ("naked", DECL_ATTRIBUTES (fn)))
+    return;
+  for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
+    if (!query_scalar_type (TREE_TYPE (p)) || TREE_THIS_VOLATILE (p))
+      return;
+  scalar_query_check query{fn};
+  unsigned return_fuel = 64;
+  if (query.inspect (DECL_SAVED_TREE (fn)) && query.returned
+      && query.finishes (DECL_SAVED_TREE (fn), return_fuel))
+    scalar_queries.insert (DECL_UID (fn));
 }
 
 // A successful proof applies only to this exact definition. GCC emits
@@ -441,17 +553,6 @@ record_effect (tree fn)
 {
   if (DECL_VIRTUAL_P (fn) || !DECL_SAVED_TREE (fn))
     return;
-  bool scalar = !DECL_IOBJ_MEMBER_FUNCTION_P (fn) && !stdarg_p (TREE_TYPE (fn))
-                && integer_width (TREE_TYPE (TREE_TYPE (fn)));
-  for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
-    if (!integer_width (TREE_TYPE (p)) || TYPE_VOLATILE (TREE_TYPE (p)))
-      scalar = false;
-  if (scalar)
-    {
-      scalar_query_check query{fn};
-      if (query.inspect (DECL_SAVED_TREE (fn)))
-        scalar_queries.insert (DECL_UID (fn));
-    }
   // Destruction of an object passed by value can itself change the owner.
   for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
     if (TREE_TYPE (p) && CLASS_TYPE_P (TREE_TYPE (p))

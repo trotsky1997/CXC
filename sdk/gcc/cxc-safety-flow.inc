@@ -755,6 +755,8 @@ void
 cxc_verify_body (tree fn)
 {
   using namespace cx_check;
+  if (!errorcount && !sorrycount)
+    record_scalar_query (fn);
   if (!project (DECL_SOURCE_LOCATION (fn)) || errorcount || sorrycount
       || (DECL_ARTIFICIAL (fn) && !LAMBDA_FUNCTION_P (fn)))
     return;
