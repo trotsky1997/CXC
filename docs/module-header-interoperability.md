@@ -1,7 +1,8 @@
 # Native module and textual header identity
 
-CXC supports importing a native named module and subsequently including the
-textual header from which that module exposes global-module entities. The
+This increment accepts the tested native named-module/header orderings,
+including importing a module and subsequently including the textual header
+from which that module exposes global-module entities. The
 declarations must describe the same entities and satisfy the normal C++ ODR,
 linkage, module attachment and visibility rules. A named-module-owned class is
 not interchangeable with a separate global-module class of the same spelling.
@@ -157,3 +158,48 @@ python3 -I sdk/tests/run.py --cxc /path/to/private-sdk/bin/cxc \
   records the GCC 17 implementation. This correction addresses a remaining
   tag/typedef candidate-order case rather than treating all reverse textual
   merging as unsupported.
+
+
+## Accepted 2026-12-22 source increment
+
+The frozen implementation input is `5dcb371a151d7f7b2d98e49452e68043c1e5f4e1`.
+The normal preparation record includes patch SHA-256
+`6985725b4b0dd902ae72858ded7a388e97024ebe23b34904e06c8655776b75b4`
+and has generation-record SHA-256
+`38befc30ed76dd504e7d32522056fa9ccbe7638860ac54af156a71922c3146e0`.
+
+| Final v2 validation | Linux x86-64 | Native Windows x64 |
+| --- | --- | --- |
+| Focused C++23 / six-flag C++29 ordinary and Strict calls | 388 / 388 | 388 / 388 |
+| Compile-only Strict corpus | 960 / 960 | 960 / 960 |
+| Selected hosted groups | 8 / 8 | 8 / 8 |
+| Original Core include/import order, link and normal execution calls | 12 / 12 | 12 / 12 |
+| Complete SDK inventory entries checked after validation | 2,182 | 4,145 |
+
+The hosted module group calls the same 388-call focused test; it is repeated
+integration evidence, not another 388 distinct cases. Only valid positive
+programs run. Compiler-rejected programs are compile-only.
+
+Final hosted frontends are
+`20dec47cce8834a5b11679fef50bb94eb2f14fbc6270609a04c73111b2c48f5a`
+(Linux) and
+`38cde61bc1e2c0d95d54232f884777a253230a7afce7d2b783d2830a8d4ed3b8`
+(Windows). Their SDK-manifest SHA-256 values are
+`882c5c0532631b762000630278fb529b1bb8e34e1f88bf90c5d44d71c44e8af9`
+and `a12955722b089d636624773b6cac411d465833a2d7e6268e7f689ce9d165c67e`.
+The increment changes only the hosted frontend, `gcc-source.json` and `sdk.json`
+relative to each separately preserved expected-alternative-fixed SDK.
+
+Independent Linux review adds 83 targeted calls, including representative
+type/layout identity and cross-TU value exchange, while retaining enum,
+namespace, template, alias and named-module-attachment conflicts. Fresh source
+preparation and independent byte/patch checks cover all 138 touched source/fragment inputs plus
+the generation marker (139 items total). The final correction is explicitly limited by
+`!attached`; an earlier broader candidate and its results remain historical.
+
+Both hosts actually recompiled `cp/name-lookup.o` and relinked the frontend;
+78 / 81 other unique link inputs stayed fixed. This is an accepted source and
+incremental-frontend change, not a whole GNU rebuild, new joint bootstrap,
+universal module/ABI guarantee or performance result. Public `.1` CX assets and
+the existing standalone CXC SDK release remain unchanged. A new SDK release
+requires its own packaging and downstream acceptance.
