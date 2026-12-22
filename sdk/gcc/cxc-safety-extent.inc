@@ -119,6 +119,67 @@ size_receiver (tree x, const char *name)
   return NULL_TREE;
 }
 
+// Prove a common upper bound of an exact side-effect-free choice of
+// standard size queries. Do not infer a minimum from a function name,
+// arbitrary predicate, third receiver, narrowing cast or effectful arm.
+static bool
+capture_size (tree expr, size_capture &capture)
+{
+  if (tree receiver = size_receiver (expr, "size"))
+    {
+      capture = {{receiver}, true};
+      return true;
+    }
+  for (unsigned depth = 0; expr && depth < 16; ++depth)
+    {
+      switch (TREE_CODE (expr))
+        {
+        case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+        case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+          {
+            tree inner = TREE_OPERAND (expr, 0);
+            if (!integer_width (TREE_TYPE (expr)) || !integer_width (TREE_TYPE (inner))
+                || !limits (TREE_TYPE (inner)).inside (limits (TREE_TYPE (expr))))
+              return false;
+            expr = inner;
+            continue;
+          }
+        default:
+          break;
+        }
+      tree first, second;
+      if (TREE_CODE (expr) == MIN_EXPR)
+        {
+          first = size_receiver (TREE_OPERAND (expr, 0), "size");
+          second = size_receiver (TREE_OPERAND (expr, 1), "size");
+        }
+      else if (TREE_CODE (expr) == COND_EXPR)
+        {
+          tree test = TREE_OPERAND (expr, 0);
+          if (!test || !EXPR_P (test))
+            return false;
+          tree_code comparison = TREE_CODE (test);
+          if (comparison != LT_EXPR && comparison != LE_EXPR
+              && comparison != GT_EXPR && comparison != GE_EXPR)
+            return false;
+          first = size_receiver (TREE_OPERAND (test, 0), "size");
+          second = size_receiver (TREE_OPERAND (test, 1), "size");
+          tree yes = size_receiver (TREE_OPERAND (expr, 1), "size");
+          tree no = size_receiver (TREE_OPERAND (expr, 2), "size");
+          bool forward = comparison == LT_EXPR || comparison == LE_EXPR;
+          if (yes != (forward ? first : second) || no != (forward ? second : first))
+            return false;
+        }
+      else
+        return false;
+      if (!first || !second)
+        return false;
+      capture = {{first, second}, first == second};
+      return true;
+    }
+  return false;
+}
+
 static bool
 size_test (tree x, extent_fact &yes, extent_fact &no)
 {

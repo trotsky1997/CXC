@@ -229,8 +229,11 @@ graph::transfer (event &op, state &s, const live_set &live)
           if (tracked_integer (v) && op.expression
               && integer_width (TREE_TYPE (op.expression))
               && limits (TREE_TYPE (op.expression)).inside (limits (TREE_TYPE (v))))
-            if (tree receiver = size_receiver (op.expression, "size"))
-              s.sizes.snapshots[v] = receiver;
+            {
+              size_capture capture;
+              if (capture_size (op.expression, capture))
+                s.sizes.snapshots[v] = std::move (capture);
+            }
         }
       if (what == action::mutate)
         step_fact (s.known, v, op.expression);

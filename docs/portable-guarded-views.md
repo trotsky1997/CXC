@@ -107,8 +107,64 @@ stores, unknown const calls, mutated indices and repeated base subobjects.
 Rejected controls are compile-only. The earlier source/SDK and producer
 remain unchanged. No Windows, whole-engine or release claim follows.
 
-The full frozen TextView header's `code_points()` loop now passes Portable.
-Its comparison still requires the minimum of two distinct receiver sizes;
-that separate relation remains unimplemented, and the complete header
-therefore does not yet pass Portable. No Core invariant or object name hides
-that remaining obligation.
+## Common bound from two size queries
+
+Portable now also captures the common bound in this ordinary C++ pattern:
+
+```cpp
+const auto n = a.size() < b.size() ? a.size() : b.size();
+unsigned bits = 0;
+for (std::size_t i = 0; i < n; ++i) {
+    bits |= static_cast<unsigned char>(a[i]);
+    bits |= static_cast<unsigned char>(b[i]);
+}
+```
+
+The capture records that its value is no larger than both exact receivers'
+sizes. It does not identify that value with either size. The typed condition
+must compare the same two side-effect-free standard `size()` queries, and
+the true and false arms must select the proven smaller query. `<`, `<=`,
+`>` and `>=` orientations are recognized, as is the equivalent typed GCC
+`MIN_EXPR`. Value-preserving integral conversions retain the proof.
+
+An `i < n` guard establishes relations to the captured value itself and to
+both receiver sizes. A following `n - i >= K` may then justify a nonwrapping
+constant-offset access to either receiver. Merely proving `i < a.size()`
+does not prove `i < min(a.size(), b.size())`; that substitution remains
+rejected. A direct size capture that equals its sole receiver retains the
+existing exact-size rule.
+
+Changing either input owner or the captured integer revokes the shared
+capture and its related facts together. Unknown calls clear the full dynamic
+state, and joins retain a capture only when all incoming paths agree on its
+complete receiver set and equality status. Direct member identities and
+their conservative mutation rules continue to apply.
+
+This deliberately excludes maximum selections, unrelated predicates or
+arms, third receivers, effectful arms, arbitrary function calls (including
+recognition by the spelling `min`), nested choices and value-changing casts.
+The existing unsupported pointer, reference-field, union, inherited,
+nested-member and getter paths receive no new identity rule.
+
+```sh
+python sdk/tests/portable_minimum_views.py --cxc /path/to/sdk/bin/cxc \
+  --work /new/private/test-area --json /path/to/report.json
+```
+
+The hosted selector is `--match '^driver/portable-minimum-views$'`.
+Optional `--core-text` now includes the complete unchanged frozen Core header
+through an ordinary `-I`, without extraction or replacement function bodies.
+It checks and runs UTF-8 validation, code-point counting and comparisons of
+shorter, longer and equal views. Eighteen focused compiler calls and four
+valid program runs passed on Linux; the new hosted selector passed
+separately. Maximum/wrong-arm/third-object, mutation, shared-owner join,
+unknown-call, effectful-arm and invalid subtraction controls are compile-only.
+
+The full frozen TextView header's non-template methods now pass Portable,
+including `code_points()` and the two accesses in `operator<=>`. This is
+acceptance of that fixed header and the listed instantiated operations,
+not all possible template API instantiations or all inputs. This increment
+rebuilt only `decl.o` and relinked with 78 unchanged unique object/archive
+inputs. Three hosted fragments changed and all 17 participate in the
+replayable source-generation identity. Earlier sources/SDKs remain
+unchanged. There is no Windows, whole-engine, bootstrap or release claim.

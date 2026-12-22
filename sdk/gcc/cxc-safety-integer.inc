@@ -440,29 +440,57 @@ extent_owner (tree object)
   return NULL_TREE;
 }
 
+// A capture is no larger than every receiver in upper_bounds. A direct
+// size() (or min of the same receiver) is also equal to its sole bound.
+struct size_capture {
+  set<tree> upper_bounds;
+  bool exact = false;
+
+  bool mentions (tree variable) const
+  {
+    for (tree receiver : upper_bounds)
+      if (extent_owner (receiver) == variable)
+        return true;
+    return false;
+  }
+
+  bool operator== (const size_capture &other) const
+  {
+    return exact == other.exact && upper_bounds == other.upper_bounds;
+  }
+};
+
 // Dynamic bounds belong to exact declarations. A captured size is usable
 // only while both its integer and its receiver retain their values. Calls
 // with unknown effects drop the entire set, including snapshot relations.
 struct extents {
   map<tree, bound> minimum;
   map<pair<tree, tree>, bound> below;
-  map<tree, tree> snapshots;
+  map<tree, size_capture> snapshots;
 
   void forget (tree variable)
   {
+    // A shared minimum depends on every participating receiver. Drop its
+    // related facts together when either input or the captured copy changes.
+    set<tree> affected{variable};
+    for (auto it = snapshots.begin (); it != snapshots.end ();)
+      if (it->first == variable || it->second.mentions (variable))
+        {
+          affected.insert (it->first);
+          affected.insert (it->second.upper_bounds.begin (), it->second.upper_bounds.end ());
+          it = snapshots.erase (it);
+        }
+      else
+        ++it;
     for (auto it = minimum.begin (); it != minimum.end ();)
-      if (extent_owner (it->first) == variable)
+      if (affected.count (it->first) || extent_owner (it->first) == variable)
         it = minimum.erase (it);
       else
         ++it;
     for (auto it = below.begin (); it != below.end ();)
-      if (extent_owner (it->first.first) == variable || it->first.second == variable)
+      if (affected.count (it->first.first) || affected.count (it->first.second)
+          || extent_owner (it->first.first) == variable)
         it = below.erase (it);
-      else
-        ++it;
-    for (auto it = snapshots.begin (); it != snapshots.end ();)
-      if (it->first == variable || extent_owner (it->second) == variable)
-        it = snapshots.erase (it);
       else
         ++it;
   }
@@ -470,17 +498,17 @@ struct extents {
   bool join (const extents &other)
   {
     bool changed = false;
-    auto intersect = [&changed] (auto &values, const auto &incoming, bool lower) {
+    auto intersect = [&changed] (auto &values, const auto &incoming) {
       for (auto it = values.begin (); it != values.end ();)
         {
           auto known = incoming.find (it->first);
-          if (known == incoming.end () || (!lower && it->second != known->second))
+          if (known == incoming.end ())
             {
               it = values.erase (it);
               changed = true;
               continue;
             }
-          if (lower && it->second > known->second)
+          if (it->second > known->second)
             {
               it->second = known->second;
               changed = true;
@@ -488,9 +516,19 @@ struct extents {
           ++it;
         }
     };
-    intersect (minimum, other.minimum, true);
-    intersect (below, other.below, true);
-    intersect (snapshots, other.snapshots, false);
+    intersect (minimum, other.minimum);
+    intersect (below, other.below);
+    for (auto it = snapshots.begin (); it != snapshots.end ();)
+      {
+        auto incoming = other.snapshots.find (it->first);
+        if (incoming == other.snapshots.end () || !(it->second == incoming->second))
+          {
+            it = snapshots.erase (it);
+            changed = true;
+          }
+        else
+          ++it;
+      }
     return changed;
   }
 };
@@ -504,29 +542,39 @@ struct extent_fact {
 
   void apply (extents &current) const
   {
-    tree receiver = object;
+    set<tree> receivers{object};
+    const size_capture *capture = nullptr;
     if (snapshot)
       {
         auto captured = current.snapshots.find (object);
         if (captured == current.snapshots.end ())
           return;
-        receiver = captured->second;
+        capture = &captured->second;
+        receivers.insert (capture->upper_bounds.begin (), capture->upper_bounds.end ());
       }
-    if (index)
+    if (remaining && index)
       {
-        auto key = std::make_pair (receiver, index);
-        auto old = current.below.find (key);
-        // Unsigned subtraction alone can wrap. A preceding mathematical
-        // index < size relation is mandatory before using size - index.
-        if (remaining && old == current.below.end ())
+        // index < one upper bound of min(a,b) does NOT prove index < min.
+        // Only a live relation to the capture itself proves subtraction
+        // nonwrapping, unless this capture equals its sole receiver size.
+        bool nonwrapping = current.below.count ({object, index});
+        if (!nonwrapping && capture && capture->exact)
+          nonwrapping = current.below.count ({*capture->upper_bounds.begin (), index});
+        if (!nonwrapping)
           return;
-        auto &margin = current.below[key];
-        margin = MAX (margin, floor);
       }
-    if (floor > 0)
+    for (tree receiver : receivers)
       {
-        auto &old = current.minimum[receiver];
-        old = MAX (old, floor);
+        if (index)
+          {
+            auto &margin = current.below[{receiver, index}];
+            margin = MAX (margin, floor);
+          }
+        if (floor > 0)
+          {
+            auto &old = current.minimum[receiver];
+            old = MAX (old, floor);
+          }
       }
   }
 };
