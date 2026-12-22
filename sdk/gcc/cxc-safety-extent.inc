@@ -24,18 +24,52 @@ preserves_size (tree f)
              || one_of (name_of (f), {"front", "back", "size", "empty", "at"}));
 }
 
+// Intern an exact direct member path inside one function. The owner
+// declaration and FIELD_DECL are both part of identity; two different
+// objects or two different fields never borrow one another's bounds.
+using member_receivers = map<pair<tree, tree>, tree>;
+static map<unsigned, member_receivers> sequence_members;
+
 static tree
 sequence_object (tree call)
 {
   tree receiver = strip (arg (call, 0));
-  if (!storage (receiver) || !CLASS_TYPE_P (value_type (receiver)))
-    return NULL_TREE;
-  // A member or an accessor result cannot be identified by the declaration
-  // of an enclosing object. Require an exact receiver for dynamic facts.
   tree f = callee (call);
-  if (!same_type_ignoring_top_level_qualifiers_p (value_type (receiver), object_type (f)))
+  tree type = value_type (receiver);
+  if (!type || !CLASS_TYPE_P (type)
+      || !same_type_ignoring_top_level_qualifiers_p (type, object_type (f)))
     return NULL_TREE;
-  return receiver;
+  if (storage (receiver))
+    return receiver;
+  if (TREE_CODE (receiver) != COMPONENT_REF || TREE_OPERAND (receiver, 2)
+      || TREE_THIS_VOLATILE (receiver) || TYPE_VOLATILE (TREE_TYPE (receiver))
+      || !current_function_decl)
+    return NULL_TREE;
+  tree field = TREE_OPERAND (receiver, 1);
+  tree owner = strip (TREE_OPERAND (receiver, 0));
+  if (!field || TREE_CODE (field) != FIELD_DECL || DECL_BIT_FIELD (field)
+      || TYPE_REF_P (TREE_TYPE (field)) || !storage (owner)
+      || TREE_THIS_VOLATILE (owner) || TYPE_VOLATILE (TREE_TYPE (owner))
+      || (VAR_P (owner) && (TREE_STATIC (owner) || DECL_EXTERNAL (owner))))
+    return NULL_TREE;
+  tree owner_type = value_type (owner);
+  if (TYPE_PTR_P (owner_type))
+    {
+      // Unlike an arbitrary local pointer, this cannot be reseated
+      // through a second pointer/reference declaration.
+      if (TREE_CODE (owner) != PARM_DECL || DECL_NAME (owner) != this_identifier)
+        return NULL_TREE;
+      owner_type = TREE_TYPE (owner_type);
+    }
+  if (!CLASS_TYPE_P (owner_type) || TREE_CODE (owner_type) == UNION_TYPE
+      || !same_type_ignoring_top_level_qualifiers_p (owner_type, DECL_CONTEXT (field)))
+    return NULL_TREE;
+  // A base class can occur more than once in a complete object. This
+  // increment admits direct fields only, retaining all base-path identity
+  // questions as unsupported instead of collapsing them to the owner.
+  auto &members = sequence_members[DECL_UID (current_function_decl)];
+  auto inserted = members.emplace (std::make_pair (owner, field), receiver);
+  return inserted.first->second;
 }
 
 static bound

@@ -419,6 +419,27 @@ join_facts (facts &to, const facts &from, bool back_edge)
 namespace cx_check {
 
 
+// Member receiver keys retain their complete direct-field expression.
+// Invalidating the containing declaration must also drop every such fact.
+static tree
+extent_owner (tree object)
+{
+  for (unsigned depth = 0; object && depth < 16; ++depth)
+    switch (TREE_CODE (object))
+      {
+      case VAR_DECL: case PARM_DECL:
+        return object;
+      case COMPONENT_REF: case INDIRECT_REF: case ADDR_EXPR:
+      case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+      case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+        object = TREE_OPERAND (object, 0);
+        break;
+      default:
+        return NULL_TREE;
+      }
+  return NULL_TREE;
+}
+
 // Dynamic bounds belong to exact declarations. A captured size is usable
 // only while both its integer and its receiver retain their values. Calls
 // with unknown effects drop the entire set, including snapshot relations.
@@ -429,14 +450,18 @@ struct extents {
 
   void forget (tree variable)
   {
-    minimum.erase (variable);
+    for (auto it = minimum.begin (); it != minimum.end ();)
+      if (extent_owner (it->first) == variable)
+        it = minimum.erase (it);
+      else
+        ++it;
     for (auto it = below.begin (); it != below.end ();)
-      if (it->first.first == variable || it->first.second == variable)
+      if (extent_owner (it->first.first) == variable || it->first.second == variable)
         it = below.erase (it);
       else
         ++it;
     for (auto it = snapshots.begin (); it != snapshots.end ();)
-      if (it->first == variable || it->second == variable)
+      if (it->first == variable || extent_owner (it->second) == variable)
         it = snapshots.erase (it);
       else
         ++it;

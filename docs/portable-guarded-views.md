@@ -62,9 +62,53 @@ truncated and invalid UTF-8 byte strings handled by defined validation code.
 This is not a whole-engine rebuild, release, two-generation proof or Windows
 acceptance claim.
 
-The full frozen TextView header is still outside this increment: its
-`code_points()` uses a member sequence receiver that the previous exact-local
-receiver rule deliberately does not identify. Its comparison also requires
-the minimum of two distinct receiver sizes. The complete header therefore
-does not yet pass Portable. No Core invariant or object name is trusted to
-hide those remaining obligations.
+## Direct member receiver identity
+
+The next incremental correction gives a direct non-reference sequence field
+an identity containing both the exact owner declaration and the actual
+`FIELD_DECL`. A size guard for `this->view` can therefore justify `view[i]`
+inside that same method, including a const method. A guard for `a.view`
+cannot justify `b.view`, and a guard for `a.left` cannot justify `a.right`.
+No source spelling or Core class invariant establishes this identity.
+
+The identity retains the complete direct-field expression. Changing,
+destroying or invalidating the containing declaration also invalidates its
+member size minima, index margins and captured sizes. An ordinary store to
+the owner conservatively drops these facts even if it writes another field.
+Unknown calls still drop every dynamic size fact, including unknown const
+methods that could mutate a mutable member or an alias.
+
+This increment accepts direct fields of a class object/reference and the
+non-reseatable implicit `this` parameter. It deliberately excludes arbitrary
+pointer roots, reference fields, union members, inherited/base-subobject
+paths, nested member paths and getter/accessor results. Repeated base-class
+subobjects must not collapse to the same owner/field pair, so the actual
+field's declaring class must match the owner type. Unsupported paths remain
+conservative rather than receiving a guessed enclosing-object identity.
+
+```sh
+python sdk/tests/portable_member_views.py --cxc /path/to/sdk/bin/cxc \
+  --work /new/private/test-area --json /path/to/report.json
+```
+
+The hosted selector is `--match '^driver/portable-member-views$'`.
+An optional `--core-text` keeps the supplied actual Core header prefix
+byte-for-byte through its `code_points()` and slice declarations; only
+class/namespace closures replace the comparison suffix. No function body is
+changed. This records the original hash and prefix boundary, and checks and
+runs `TextView::check` plus `code_points()` with ordinary include paths.
+It does not constitute complete-header acceptance.
+
+Linux's second private incremental frontend rebuilt only `decl.o`, again
+retaining 78 unique link inputs. Fourteen focused compiler calls and three
+valid program runs passed; the new hosted selector also passed separately.
+Controls cover distinct owners/fields, member and alias writes, owner
+stores, unknown const calls, mutated indices and repeated base subobjects.
+Rejected controls are compile-only. The earlier source/SDK and producer
+remain unchanged. No Windows, whole-engine or release claim follows.
+
+The full frozen TextView header's `code_points()` loop now passes Portable.
+Its comparison still requires the minimum of two distinct receiver sizes;
+that separate relation remains unimplemented, and the complete header
+therefore does not yet pass Portable. No Core invariant or object name hides
+that remaining obligation.
