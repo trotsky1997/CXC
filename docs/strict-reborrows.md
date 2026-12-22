@@ -82,7 +82,9 @@ converted into an expected rejection. At this increment the frozen Arena
 still reports CX2008. Its custom factory/construction chain and
 `std::expected<span, E>` carrier need separate strong construction,
 selected-alternative and callee effect proofs. A separate valid expected
-carrier probe also remains rejected. This change claims neither complete
+carrier probe also remained rejected at that point. The following
+[expected span slice](expected-span-reborrows.md) closes that narrow standard
+carrier case while preserving the original red evidence. This change claims neither complete
 Arena support nor disjoint allocations, nested children, arbitrary
 constructors, nullable carriers, whole Core or Windows acceptance.
 

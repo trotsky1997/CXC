@@ -262,6 +262,10 @@ graph::visit (tree t, location_t loc)
             }
         if (init)
           {
+            tree copied = forwarding_source (init);
+            if (mutable_expected_child (TREE_TYPE (v)) && storage (copied)
+                && same_type_ignoring_top_level_qualifiers_p (value_type (copied), value_type (v)))
+              reject (where, 2011, "unable to prove borrowed expected initialization transfer");
             visit (init, where);
             emit (action::assign, v, where, init);
             bind (v, init, where);
@@ -406,6 +410,9 @@ graph::visit (tree t, location_t loc)
       {
         tree lhs = TREE_OPERAND (t, 0), rhs = TREE_OPERAND (t, 1);
         tree v = strip (lhs);
+        if ((TREE_CODE (t) == MODIFY_EXPR && mutable_expected_child (TREE_TYPE (lhs)))
+            || borrowed_expected_memory_transfer (lhs))
+          reject (loc, 2011, "unable to prove borrowed expected assignment transfer");
         visit (rhs, loc);
         // GCC has already lowered a throw into the initialization of
         // a dedicated exception object followed by __cxa_throw.

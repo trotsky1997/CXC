@@ -440,7 +440,10 @@ graph::transfer (event &op, state &s, const live_set &live)
                    && depth_of.count (v) && depth_of.count (parent)
                    && depth_of[v] >= depth_of[parent];
       unsigned parent_family = child ? prior->second.family : 0;
-      loans[v] = {std::move (roots), loc, binding.writable, local_target,
+      // The wrapper's shallow mutability does not describe its selected
+      // span payload. A proven expected child carries that exclusive loan.
+      bool writable = binding.writable || (child && mutable_expected_child (TREE_TYPE (v)));
+      loans[v] = {std::move (roots), loc, writable, local_target,
                   unsigned (op.part) + 1, child ? parent : NULL_TREE, parent_family, child,
                   binding.carrier_birth, binding.carrier_field};
       if (what == action::attach)

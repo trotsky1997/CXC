@@ -448,6 +448,16 @@ graph::visit_call (tree x, location_t loc)
     slot = tested_slot (arg (x, 0), receiver);
   const char *klass = type_name (type);
   const char *name = name_of (target);
+  // A proven return does not justify arbitrary wrapper transfers. Until
+  // their selected payload and storage roots are modeled, reject copies,
+  // moves, converting constructors and assignment for this borrowed shape.
+  if (mutable_expected_child (type)
+      && (assignment || (ctor && n > 1
+                         && selected_expected_init (x, type) == expected_init::unknown)))
+    {
+      reject (loc, 2011, "unable to prove borrowed expected transfer");
+      return;
+    }
   bool releases = one_of (name, {"free", "__builtin_free"})
                   || (DECL_LANG_SPECIFIC (target) && DECL_NAME (target)
                       && (DECL_OVERLOADED_OPERATOR_IS (target, DELETE_EXPR)
@@ -477,7 +487,7 @@ graph::visit_call (tree x, location_t loc)
         return;
       // A nested call can itself change a checked owner, even when
       // subject() finds a declaration inside its argument list.
-      if (!receiver || (nullable (type) && !storage (strip (arg (x, 0)))))
+      if (!receiver || !storage (strip (arg (x, 0))))
         visit (arg (x, 0), loc);
       if (!rebind && !clear_ref)
         emit (action::read, receiver, loc);

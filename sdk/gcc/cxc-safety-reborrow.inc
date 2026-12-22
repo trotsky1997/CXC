@@ -107,6 +107,111 @@ checked_carrier_birth (tree expr, tree type, tree hint, tree &field)
   return found;
 }
 
+// The wrapper and both selected constructors must be real SDK definitions.
+// Template identity alone does not prove which alternative was constructed.
+static bool
+sdk_expected_span (tree type, tree &payload, tree &error)
+{
+  type = type ? non_reference (type) : NULL_TREE;
+  if (!type || !class_in_std (type) || strcmp (type_name (type), "expected")
+      || !TYPE_NAME (type) || !DECL_P (TYPE_NAME (type))
+      || !in_system_header_at (DECL_SOURCE_LOCATION (TYPE_NAME (type))))
+    return false;
+  tree args = specialization_args (type);
+  if (!args || TREE_VEC_LENGTH (args) != 2) return false;
+  payload = TREE_VEC_ELT (args, 0);
+  error = TREE_VEC_ELT (args, 1);
+  return sdk_span (payload) && writable_loan (payload)
+         && TREE_CODE (error) == ENUMERAL_TYPE
+         && ENUM_FIXED_UNDERLYING_TYPE_P (error) && !payload_borrows (error);
+}
+
+static bool
+sdk_enum_unexpected (tree type, tree error)
+{
+  type = type ? non_reference (type) : NULL_TREE;
+  if (!type || !class_in_std (type) || strcmp (type_name (type), "unexpected")
+      || !TYPE_NAME (type) || !DECL_P (TYPE_NAME (type))
+      || !in_system_header_at (DECL_SOURCE_LOCATION (TYPE_NAME (type))))
+    return false;
+  tree args = specialization_args (type);
+  return args && TREE_VEC_LENGTH (args) == 1
+         && same_type_ignoring_top_level_qualifiers_p (TREE_VEC_ELT (args, 0), error);
+}
+
+static bool
+direct_enum_unexpected (tree expr, tree error, unsigned depth = 0)
+{
+  if (!expr || depth > 24) return false;
+  expr = strip (expr);
+  if (TREE_CODE (expr) == TARGET_EXPR)
+    return direct_enum_unexpected (TARGET_EXPR_INITIAL (expr), error, depth + 1);
+  if (TREE_CODE (expr) == INIT_EXPR || TREE_CODE (expr) == COMPOUND_EXPR)
+    return direct_enum_unexpected (result_expression (expr), error, depth + 1);
+  tree fn = call_p (expr) ? callee (expr) : NULL_TREE;
+  tree input = fn ? parameter_type (fn, 1) : NULL_TREE;
+  input = input ? non_reference (input) : NULL_TREE;
+  return fn && DECL_CONSTRUCTOR_P (fn)
+         && in_system_header_at (DECL_SOURCE_LOCATION (fn))
+         && sdk_enum_unexpected (DECL_CONTEXT (fn), error) && arg_count (expr) == 2
+         && input && same_type_ignoring_top_level_qualifiers_p (input, error)
+         && same_type_ignoring_top_level_qualifiers_p (value_type (arg (expr, 1)), error);
+}
+
+enum class expected_init { unknown, value, error };
+
+static expected_init
+selected_expected_init (tree expr, tree result)
+{
+  tree payload, error;
+  if (!sdk_expected_span (result, payload, error) || !call_p (expr))
+    return expected_init::unknown;
+  tree fn = callee (expr);
+  if (!fn || !DECL_CONSTRUCTOR_P (fn)
+      || !in_system_header_at (DECL_SOURCE_LOCATION (fn)) || arg_count (expr) != 2
+      || !same_type_ignoring_top_level_qualifiers_p (DECL_CONTEXT (fn), non_reference (result)))
+    return expected_init::unknown;
+  unsigned first = 1;
+  tree selected = expected_payload (fn, DECL_CONTEXT (fn), first);
+  tree input = parameter_type (fn, 1);
+  input = input ? non_reference (input) : NULL_TREE;
+  tree actual = value_type (arg (expr, 1));
+  if (!selected || first != 1 || !input || !actual) return expected_init::unknown;
+  if (same_type_ignoring_top_level_qualifiers_p (selected, payload)
+      && same_type_ignoring_top_level_qualifiers_p (input, payload)
+      && same_type_ignoring_top_level_qualifiers_p (actual, payload))
+    return expected_init::value;
+  if (same_type_ignoring_top_level_qualifiers_p (selected, error)
+      && sdk_enum_unexpected (input, error) && sdk_enum_unexpected (actual, error)
+      && direct_enum_unexpected (arg (expr, 1), error))
+    return expected_init::error;
+  return expected_init::unknown; // No copy/converting or tag construction proof.
+}
+
+static bool
+mutable_expected_child (tree type)
+{
+  tree payload, error;
+  return sdk_expected_span (type, payload, error);
+}
+
+// GNU can lower a trivial wrapper assignment to a byte-array MEM_REF,
+// excluding tail padding. Its offset/alias operand retains the actual
+// wrapper pointer type. Use that typed identity, never the copy size.
+static bool
+borrowed_expected_memory_transfer (tree lhs)
+{
+  if (!lhs || TREE_CODE (lhs) != MEM_REF) return false;
+  for (unsigned i = 0; i != 2; ++i)
+    {
+      tree part = TREE_OPERAND (lhs, i);
+      tree type = part ? TREE_TYPE (part) : NULL_TREE;
+      if (type && TYPE_PTR_P (type) && mutable_expected_child (TREE_TYPE (type)))
+        return true;
+    }
+  return false;
+}
+
 enum class origin_kind { unknown, empty, carrier };
 struct carrier_origin {
   origin_kind kind = origin_kind::unknown;
@@ -183,6 +288,16 @@ returned_carrier (tree expr, tree fn, unsigned depth = 0)
   if (DECL_CONSTRUCTOR_P (called))
     {
       tree product = DECL_CONTEXT (called);
+      auto selected = selected_expected_init (expr, TREE_TYPE (TREE_TYPE (fn)));
+      if (selected == expected_init::error)
+        return {origin_kind::empty, NULL_TREE, NULL_TREE};
+      if (selected == expected_init::value)
+        {
+          auto value = returned_carrier (arg (expr, 1), fn, depth + 1);
+          // Engaged success needs a real parent source, even if a distinct
+          // empty span would contain no elements at runtime.
+          return value.kind == origin_kind::carrier ? value : carrier_origin{};
+        }
       if (!sdk_span (product))
         return {};
       if (arg_count (expr) == 1)
@@ -194,6 +309,28 @@ returned_carrier (tree expr, tree fn, unsigned depth = 0)
       || !DECL_CONST_MEMFUNC_P (called) || !sdk_span (TREE_TYPE (TREE_TYPE (called))))
     return {};
   return direct_carrier (arg (expr, 0), fn);
+}
+
+// A selected value constructor binds a reference to a materialized span
+// temporary, then copies its value. Its address is not the parent's address.
+// Inspect the full temporary initializer instead of collapsing a by-value
+// subview call to its receiver via subject(). No general address escape rule
+// is relaxed, and subview arguments still pass the stability walk.
+static tree
+materialized_span_argument (tree expr)
+{
+  for (unsigned depth = 0; expr && depth < 16; ++depth)
+    if (TREE_CODE (expr) == NOP_EXPR || TREE_CODE (expr) == CONVERT_EXPR
+        || TREE_CODE (expr) == NON_LVALUE_EXPR)
+      expr = TREE_OPERAND (expr, 0);
+    else
+      {
+        if (TREE_CODE (expr) != ADDR_EXPR) return NULL_TREE;
+        tree temp = TREE_OPERAND (expr, 0);
+        return TREE_CODE (temp) == TARGET_EXPR && sdk_span (TREE_TYPE (temp))
+               ? TARGET_EXPR_INITIAL (temp) : NULL_TREE;
+      }
+  return NULL_TREE;
 }
 
 struct stable_carrier_scan {
@@ -261,6 +398,7 @@ struct stable_carrier_scan {
           bool span = in_system_header_at (DECL_SOURCE_LOCATION (called))
                       && sdk_span (object_type (called));
           bool constructor = DECL_CONSTRUCTOR_P (called);
+          bool expected_value = false;
           unsigned first = 0;
           if (span)
             {
@@ -271,12 +409,30 @@ struct stable_carrier_scan {
               else if (!DECL_CONST_MEMFUNC_P (called)) return false;
               first = 1;
             }
+          else if (constructor)
+            {
+              tree result = TREE_TYPE (TREE_TYPE (function));
+              tree payload, error;
+              auto selected = selected_expected_init (node, result);
+              bool wrapper = selected != expected_init::unknown;
+              expected_value = selected == expected_init::value;
+              bool enum_error = sdk_expected_span (result, payload, error)
+                                && direct_enum_unexpected (node, error);
+              if ((!wrapper && !enum_error) || subject (arg (node, 0)) == parameter)
+                return false;
+              first = 1;
+            }
           else if (!scalar_query (called))
             return false; // No const-signature or unknown-callee trust.
           if (span && !constructor && !field_read (arg (node, 0))
               && !check (arg (node, 0))) return false;
           for (unsigned i = first; i < unsigned (arg_count (node)); ++i)
-            if (!field_read (arg (node, i)) && !check (arg (node, i))) return false;
+            {
+              tree input = arg (node, i);
+              if (expected_value && i == 1)
+                if (tree temp = materialized_span_argument (input)) input = temp;
+              if (!field_read (input) && !check (input)) return false;
+            }
           return true;
         }
       case COMPONENT_REF:
@@ -353,10 +509,10 @@ record_reborrow_contract (tree fn, bool complete_returns)
           if (stable.check (DECL_SAVED_TREE (fn))) stable_carrier_fields[DECL_UID (fn)] = field;
         }
     }
-  // This increment proves direct span children only. Optional-bearing
-  // carriers require their own selected-alternative construction proof.
-  if (!complete_returns || !sdk_span (TREE_TYPE (TREE_TYPE (fn))) || TYPE_REF_P (TREE_TYPE (TREE_TYPE (fn)))
-      || TYPE_PTR_P (TREE_TYPE (TREE_TYPE (fn))))
+  tree result = TREE_TYPE (TREE_TYPE (fn));
+  tree payload, error;
+  if (!complete_returns || (!sdk_span (result) && !sdk_expected_span (result, payload, error))
+      || TYPE_REF_P (result) || TYPE_PTR_P (result))
     return;
   returned_carrier_scan scan{fn}; tree body = DECL_SAVED_TREE (fn);
   if (cp_walk_tree_without_duplicates (&body, inspect_returned_carrier, &scan)
