@@ -1,0 +1,28 @@
+--- a/gcc/cp/name-lookup.cc
++++ b/gcc/cp/name-lookup.cc
+@@ -4023,6 +4023,25 @@
+ 	  .slots[BINDING_SLOT_PARTITION % BINDING_VECTOR_SLOTS_PER_CLUSTER];
+       else
+ 	mergeable = BINDING_VECTOR_CLUSTER (mvec, 0).slots[BINDING_SLOT_GLOBAL];
++
++      /* An imported global class can have both its implicit tag declaration
++         and a same-name explicit typedef in this slot.  Loading it through an
++         exported class first can put the typedef ahead of the tag.  Match the
++         tag before comparing its still-unmerged type with that typedef; keep
++         the ordinary scan below to diagnose actual alias conflicts.  */
++      if (!attached
++          && TREE_CODE (decl) == TYPE_DECL
++          && DECL_IMPLICIT_TYPEDEF_P (decl)
++          && CLASS_TYPE_P (TREE_TYPE (decl))
++          && !CLASSTYPE_TEMPLATE_INFO (TREE_TYPE (decl)))
++        for (ovl_iterator iter (mergeable); iter; ++iter)
++          if (TREE_CODE (*iter) == TYPE_DECL
++              && DECL_IMPLICIT_TYPEDEF_P (*iter))
++            {
++              match = duplicate_decls (decl, *iter, hiding);
++              if (match)
++                goto matched;
++            }
+ 
+       for (ovl_iterator iter (mergeable); iter; ++iter)
+ 	{

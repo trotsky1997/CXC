@@ -146,6 +146,20 @@ class Case:
             report = json.loads(output.read_bytes())
             require(report["passed"] == report["total"] > 0, "incomplete built-in Cpp2 checks")
             self.observations["checks"] = report["total"]
+        elif task == "module-header-merge":
+            output = self.folder / "module-header-merge.json"
+            command = [sys.executable, "-I", ROOT / "module_header_merge.py",
+                       "--cxc", self.cx, "--work", self.folder / "module-header-merge",
+                       "--json", output]
+            self.commands.append(list(map(str, command)))
+            result = subprocess.run(command, cwd=self.folder, env=self.env,
+                                    capture_output=True, timeout=600)
+            require(result.returncode == 0, "module/header identity regression failed: " +
+                    (result.stdout + result.stderr)[-1800:].decode(errors="replace"))
+            report = json.loads(output.read_bytes())
+            require(report["ok"] and report["passed"] == report["total"] > 0,
+                    "incomplete module/header checks")
+            self.observations["checks"] = report["total"]
         elif task == 'invalid':
             for invalid in ["--backend=missing", "--experimental=absent", "-std=", "--runtime=typo"]:
                 err = json.loads(self.invoke([invalid, "--print-plan", "--json"], rejected=True))
@@ -586,7 +600,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'module-header-merge', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
                         "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",
