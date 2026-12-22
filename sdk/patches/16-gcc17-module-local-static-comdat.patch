@@ -1,0 +1,19 @@
+diff --git a/gcc/cp/module.cc b/gcc/cp/module.cc
+--- a/gcc/cp/module.cc
++++ b/gcc/cp/module.cc
+@@ -9073,6 +9073,15 @@
+ 	    tree section_name = TREE_VALUE (TREE_VALUE (attr));
+ 	    set_decl_section_name (inner, TREE_STRING_POINTER (section_name));
+ 	  }
++
++      /* The tree flags do not retain a target's symbol-table COMDAT group.
++	 Restore the normal declaration semantics for a function-local static
++	 with a vague-linkage parent before the importing TU emits it.  COFF
++	 requires the group, not only the streamed DECL_COMDAT flag.  */
++      if (VAR_P (inner) && TREE_STATIC (inner)
++	  && DECL_FUNCTION_SCOPE_P (inner)
++	  && vague_linkage_p (DECL_CONTEXT (inner)))
++	maybe_commonize_var (inner);
+ 
+       /* Setup aliases for the declaration.  */
+       if (tree alias = lookup_attribute ("alias", DECL_ATTRIBUTES (decl)))

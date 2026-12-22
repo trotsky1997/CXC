@@ -221,6 +221,20 @@ class Case:
                     "incomplete guarded-view checks")
             self.observations["compileCalls"] = report["compileCalls"]
             self.observations["runtimeCalls"] = report["runtimeCalls"]
+        elif task == "module-local-static":
+            output = self.folder / "module-local-static.json"
+            command = [sys.executable, "-I", ROOT / "module_local_static.py",
+                       "--cxc", self.cx, "--work", self.folder / "module-local-static",
+                       "--json", output]
+            self.commands.append(list(map(str, command)))
+            result = subprocess.run(command, cwd=self.folder, env=self.env,
+                                    capture_output=True, timeout=180)
+            require(result.returncode == 0, "imported local-static linkage regression failed: " +
+                    (result.stdout + result.stderr)[-1800:].decode(errors="replace"))
+            report = json.loads(output.read_bytes())
+            require(report["ok"] and len(report["groups"]) == 6,
+                    "incomplete imported local-static checks")
+            self.observations["checks"] = len(report["records"])
         elif task == "module-header-merge":
             output = self.folder / "module-header-merge.json"
             command = [sys.executable, "-I", ROOT / "module_header_merge.py",
@@ -675,7 +689,7 @@ def main():
             tests.append((backend + '/' + row['file'], row, backend))
     special = ['version', 'invalid', 'views']
     if not args.native_only:
-        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'module-header-merge', 'portable-guarded-views', 'portable-member-views', 'portable-minimum-views', 'portable-member-indices', 'portable-scalar-queries', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
+        special += ['cpp2-inventory', 'cpp2-forwarding', 'iso-identifiers', 'host-default', 'runtime', 'freestanding', 'cxcrt', 'cxcrt-division', 'cxcrt-guards', 'cxlib-23', 'cxlib-29', 'cxlib-headers', 'cxlib-standard-headers', 'cxlib-guards', 'extensions', 'extension-headers', 'std26', 'module', 'module-header-merge', 'module-local-static', 'portable-guarded-views', 'portable-member-views', 'portable-minimum-views', 'portable-member-indices', 'portable-scalar-queries', 'concept-module', 'private-fragment', 'private-scan', 'scalar-list', 'compile-headers', 'hive-cross', 'container-cross', 'stream-char', 'std-module', 'contract-split', 'response']
         special.extend(["host-extension-plan", "cxclinker", "cxlibc-alloc", "cxcunwind", "cxlib-owners-thread", "cxcrt-thread-tls",
                         "cxlib-thread-api", "cxlib-thread-module-23", "cxlib-thread-module-29",
                         "cxlib-condition-23", "cxlib-condition-29", "cxlib-condition-guards",
