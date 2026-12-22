@@ -900,11 +900,19 @@ graph::predicate (tree test, location_t loc)
   extent_fact bigger, smaller;
   if (flag_cxc_portable && size_test (simple, bigger, smaller))
     {
+      // A potential size snapshot may be an ordinary integer instead.
+      // Preserve the existing numeric refinements on both paths too.
+      assumption numeric_yes, numeric_no;
+      bool numeric = test_fact (simple, numeric_yes, numeric_no);
       auto incoming = tail;
       assume_size (bigger, loc);
+      if (numeric)
+        assume (numeric_yes, loc);
       auto yes = std::move (tail);
       tail = std::move (incoming);
       assume_size (smaller, loc);
+      if (numeric)
+        assume (numeric_no, loc);
       return {std::move (yes), tail};
     }
   assumption yes_fact, no_fact;

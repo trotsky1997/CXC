@@ -45,6 +45,63 @@ carries_mutable_owner (tree type)
   return false;
 }
 
+// A separate, deliberately small no-memory expression language. These
+// summaries preserve dynamic extents only for this exact checked body;
+// constexpr, a function name, or a scalar signature alone proves nothing.
+static set<unsigned> scalar_queries;
+
+struct scalar_query_check {
+  tree function;
+  unsigned budget = 64;
+
+  bool inspect (tree t)
+  {
+    if (!t || !budget)
+      return false;
+    --budget;
+    switch (TREE_CODE (t))
+      {
+      case STATEMENT_LIST:
+        for (tree_stmt_iterator it = tsi_start (t); !tsi_end_p (it); tsi_next (&it))
+          if (!inspect (tsi_stmt (it)))
+            return false;
+        return true;
+      case BIND_EXPR:
+        return !BIND_EXPR_VARS (t) && inspect (BIND_EXPR_BODY (t));
+      case RETURN_EXPR: case CLEANUP_POINT_EXPR: case EXPR_STMT: case MUST_NOT_THROW_EXPR:
+        return inspect (TREE_OPERAND (t, 0));
+      case INIT_EXPR:
+        return TREE_OPERAND (t, 0) == DECL_RESULT (function)
+               && integer_width (TREE_TYPE (TREE_OPERAND (t, 0)))
+               && inspect (TREE_OPERAND (t, 1));
+      case PARM_DECL:
+        return DECL_CONTEXT (t) == function && integer_width (TREE_TYPE (t))
+               && !TREE_THIS_VOLATILE (t) && !TYPE_VOLATILE (TREE_TYPE (t));
+      case INTEGER_CST:
+        return integer_width (TREE_TYPE (t));
+      case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+      case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+      case BIT_NOT_EXPR: case TRUTH_NOT_EXPR:
+        return integer_width (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0));
+      case BIT_AND_EXPR: case BIT_IOR_EXPR: case BIT_XOR_EXPR:
+      case EQ_EXPR: case NE_EXPR: case LT_EXPR: case LE_EXPR: case GT_EXPR: case GE_EXPR:
+      case TRUTH_ANDIF_EXPR: case TRUTH_ORIF_EXPR:
+        return integer_width (TREE_TYPE (t)) && inspect (TREE_OPERAND (t, 0))
+               && inspect (TREE_OPERAND (t, 1));
+      default:
+        // No globals, locals, references, pointers, memory operations,
+        // nested calls, mutation, asm, or arithmetic with UB obligations.
+        return false;
+      }
+  }
+};
+
+static bool
+scalar_query (tree fn)
+{
+  return fn && scalar_queries.count (DECL_UID (fn));
+}
+
 // A successful proof applies only to this exact definition. GCC emits
 // distinct constructor/destructor entry points for an original body.
 struct checked_effect {
@@ -384,6 +441,17 @@ record_effect (tree fn)
 {
   if (DECL_VIRTUAL_P (fn) || !DECL_SAVED_TREE (fn))
     return;
+  bool scalar = !DECL_IOBJ_MEMBER_FUNCTION_P (fn) && !stdarg_p (TREE_TYPE (fn))
+                && integer_width (TREE_TYPE (TREE_TYPE (fn)));
+  for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
+    if (!integer_width (TREE_TYPE (p)) || TYPE_VOLATILE (TREE_TYPE (p)))
+      scalar = false;
+  if (scalar)
+    {
+      scalar_query_check query{fn};
+      if (query.inspect (DECL_SAVED_TREE (fn)))
+        scalar_queries.insert (DECL_UID (fn));
+    }
   // Destruction of an object passed by value can itself change the owner.
   for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
     if (TREE_TYPE (p) && CLASS_TYPE_P (TREE_TYPE (p))

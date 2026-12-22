@@ -224,7 +224,14 @@ graph::transfer (event &op, state &s, const live_set &live)
           && TYPE_HAS_NONTRIVIAL_DESTRUCTOR (TREE_TYPE (v)))
         s.sizes = {};
       if (what == action::assign)
-        assign_fact (s.known, v, op.expression);
+        {
+          assign_fact (s.known, v, op.expression);
+          if (tracked_integer (v) && op.expression
+              && integer_width (TREE_TYPE (op.expression))
+              && limits (TREE_TYPE (op.expression)).inside (limits (TREE_TYPE (v))))
+            if (tree receiver = size_receiver (op.expression, "size"))
+              s.sizes.snapshots[v] = receiver;
+        }
       if (what == action::mutate)
         step_fact (s.known, v, op.expression);
       if (what == action::destroy || what == action::start_uninit

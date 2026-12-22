@@ -419,19 +419,25 @@ join_facts (facts &to, const facts &from, bool back_edge)
 namespace cx_check {
 
 
-// A symbolic bound i < v.size() belongs to both declarations. Reassigning
-// the index removes its relations. Calls with unknown effects invalidate
-// every dynamic fact, including those reached through aliases.
+// Dynamic bounds belong to exact declarations. A captured size is usable
+// only while both its integer and its receiver retain their values. Calls
+// with unknown effects drop the entire set, including snapshot relations.
 struct extents {
   map<tree, bound> minimum;
-  set<pair<tree, tree>> below;
+  map<pair<tree, tree>, bound> below;
+  map<tree, tree> snapshots;
 
   void forget (tree variable)
   {
     minimum.erase (variable);
     for (auto it = below.begin (); it != below.end ();)
-      if (it->first == variable || it->second == variable)
+      if (it->first.first == variable || it->first.second == variable)
         it = below.erase (it);
+      else
+        ++it;
+    for (auto it = snapshots.begin (); it != snapshots.end ();)
+      if (it->first == variable || it->second == variable)
+        it = snapshots.erase (it);
       else
         ++it;
   }
@@ -439,30 +445,27 @@ struct extents {
   bool join (const extents &other)
   {
     bool changed = false;
-    for (auto it = minimum.begin (); it != minimum.end ();)
-      {
-        auto known = other.minimum.find (it->first);
-        if (known == other.minimum.end ())
-          {
-            it = minimum.erase (it);
-            changed = true;
-            continue;
-          }
-        if (it->second > known->second)
-          {
-            it->second = known->second;
-            changed = true;
-          }
-        ++it;
-      }
-    for (auto it = below.begin (); it != below.end ();)
-      if (!other.below.count (*it))
+    auto intersect = [&changed] (auto &values, const auto &incoming, bool lower) {
+      for (auto it = values.begin (); it != values.end ();)
         {
-          it = below.erase (it);
-          changed = true;
+          auto known = incoming.find (it->first);
+          if (known == incoming.end () || (!lower && it->second != known->second))
+            {
+              it = values.erase (it);
+              changed = true;
+              continue;
+            }
+          if (lower && it->second > known->second)
+            {
+              it->second = known->second;
+              changed = true;
+            }
+          ++it;
         }
-      else
-        ++it;
+    };
+    intersect (minimum, other.minimum, true);
+    intersect (below, other.below, true);
+    intersect (snapshots, other.snapshots, false);
     return changed;
   }
 };
@@ -471,18 +474,80 @@ struct extent_fact {
   tree object = NULL_TREE;
   tree index = NULL_TREE;
   bound floor = 0;
+  bool snapshot = false;
+  bool remaining = false;
 
   void apply (extents &current) const
   {
+    tree receiver = object;
+    if (snapshot)
+      {
+        auto captured = current.snapshots.find (object);
+        if (captured == current.snapshots.end ())
+          return;
+        receiver = captured->second;
+      }
     if (index)
-      current.below.insert ({object, index});
+      {
+        auto key = std::make_pair (receiver, index);
+        auto old = current.below.find (key);
+        // Unsigned subtraction alone can wrap. A preceding mathematical
+        // index < size relation is mandatory before using size - index.
+        if (remaining && old == current.below.end ())
+          return;
+        auto &margin = current.below[key];
+        margin = MAX (margin, floor);
+      }
     if (floor > 0)
       {
-        auto &old = current.minimum[object];
+        auto &old = current.minimum[receiver];
         old = MAX (old, floor);
       }
   }
 };
+
+// Only value-preserving conversions and an unsigned index plus a
+// nonnegative constant are accepted. The bound relation was established
+// in a domain that contains the sequence's size domain. A margin larger
+// than the offset therefore also proves this addition cannot wrap.
+static bool
+offset_index (tree expr, tree &index, bound &offset)
+{
+  if ((index = guard_var (expr)))
+    {
+      offset = 0;
+      return true;
+    }
+  for (unsigned depth = 0; expr && depth < 16; ++depth)
+    {
+      if (TREE_CODE (expr) == PLUS_EXPR)
+        {
+          tree left = TREE_OPERAND (expr, 0), right = TREE_OPERAND (expr, 1);
+          if (!(index = guard_var (left)))
+            std::swap (left, right), index = guard_var (left);
+          return index && constant_bound (right, offset) && offset >= 0
+                 && integer_width (TREE_TYPE (expr))
+                 && TYPE_UNSIGNED (TREE_TYPE (expr))
+                 && limits (TREE_TYPE (index)).low >= 0
+                 && limits (TREE_TYPE (index)).inside (limits (TREE_TYPE (expr)));
+        }
+      switch (TREE_CODE (expr))
+        {
+        case SAVE_EXPR: case NON_LVALUE_EXPR: case NOP_EXPR:
+        case VIEW_CONVERT_EXPR: case CONVERT_EXPR: case PAREN_EXPR:
+          {
+            tree inner = TREE_OPERAND (expr, 0);
+            if (!integer_width (TREE_TYPE (expr)) || !integer_width (TREE_TYPE (inner))
+                || !limits (TREE_TYPE (inner)).inside (limits (TREE_TYPE (expr))))
+              return false;
+            expr = inner;
+            break;
+          }
+        default: return false;
+        }
+    }
+  return false;
+}
 
 struct element_check {
   tree object;
@@ -496,8 +561,14 @@ struct element_check {
       {
         if (!object)
           return false;
-        if (index && sizes.below.count ({object, guard_var (index)}))
-          return true;
+        tree variable;
+        bound offset;
+        if (index && offset_index (index, variable, offset))
+          {
+            auto relation = sizes.below.find ({object, variable});
+            if (relation != sizes.below.end () && relation->second > offset)
+              return true;
+          }
         auto found = sizes.minimum.find (object);
         minimum = found == sizes.minimum.end () ? 0 : found->second;
       }

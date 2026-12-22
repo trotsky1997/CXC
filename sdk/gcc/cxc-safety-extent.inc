@@ -100,25 +100,76 @@ size_test (tree x, extent_fact &yes, extent_fact &no)
       && op != NE_EXPR && op != EQ_EXPR)
     return false;
   tree left = TREE_OPERAND (x, 0), right = TREE_OPERAND (x, 1);
-  tree v = size_receiver (left, "size");
-  tree limit = right;
-  if (!v)
+  auto source = [] (tree expr, bool &snapshot) {
+    if (tree receiver = size_receiver (expr, "size"))
+      return receiver;
+    snapshot = true;
+    return guard_var (expr);
+  };
+  bool snapshot = false, remaining = false;
+  tree amount = left, index = NULL_TREE;
+  if (TREE_CODE (amount) == MINUS_EXPR)
     {
-      v = size_receiver (right, "size");
+      index = guard_var (TREE_OPERAND (amount, 1));
+      amount = TREE_OPERAND (amount, 0);
+      remaining = true;
+    }
+  tree v = source (amount, snapshot);
+  tree limit = right;
+  // Initializers may already have moved out of DECL_INITIAL by this
+  // phase. Resolve potential snapshots in flow state, never by rescanning
+  // an initializer. For two variables select the strict-bound orientation;
+  // a variable that is not a live size snapshot contributes no fact.
+  bool reverse = !remaining && snapshot
+                 && (size_receiver (right, "size")
+                     || (guard_var (right) && (op == LT_EXPR || op == GE_EXPR)));
+  if (!v || reverse)
+    {
+      amount = right;
+      snapshot = false;
+      remaining = TREE_CODE (amount) == MINUS_EXPR;
+      index = remaining ? guard_var (TREE_OPERAND (amount, 1)) : NULL_TREE;
+      if (remaining)
+        amount = TREE_OPERAND (amount, 0);
+      v = source (amount, snapshot);
       if (!v)
         return false;
       limit = left;
       op = op == LT_EXPR ? GT_EXPR : op == LE_EXPR ? GE_EXPR :
            op == GT_EXPR ? LT_EXPR : op == GE_EXPR ? LE_EXPR : op;
     }
-  // Normalize to size OP limit. Only strict inequalities prove an
-  // individual index is in bounds. Equality proves a minimum size.
-  if (tree index = guard_var (limit))
+  if (remaining)
     {
+      bound n;
+      if (!index || !integer_width (TREE_TYPE (amount))
+          || !TYPE_UNSIGNED (TREE_TYPE (amount))
+          || !limits (TREE_TYPE (amount)).inside (limits (TREE_TYPE (index)))
+          || limits (TREE_TYPE (index)).low < 0
+          || !constant_bound (limit, n) || n <= 0)
+        return false;
+      switch (op)
+        {
+        case GE_EXPR: yes = {v, index, n, snapshot, true}; break;
+        case GT_EXPR: yes = {v, index, n + 1, snapshot, true}; break;
+        case LT_EXPR: no = {v, index, n, snapshot, true}; break;
+        case LE_EXPR: no = {v, index, n + 1, snapshot, true}; break;
+        default: return false;
+        }
+      return true;
+    }
+  // Require a nonnegative index domain wide enough to contain size().
+  // A narrow unsigned index plus an offset may wrap even below a size
+  // represented in a wider type, so it must not receive this relation.
+  if (tree variable = guard_var (limit))
+    {
+      if (!integer_width (TREE_TYPE (amount))
+          || !limits (TREE_TYPE (amount)).inside (limits (TREE_TYPE (variable)))
+          || limits (TREE_TYPE (variable)).low < 0)
+        return false;
       if (op == GT_EXPR)
-        yes = {v, index, 1};
+        yes = {v, variable, 1, snapshot};
       else if (op == LE_EXPR)
-        no = {v, index, 1};
+        no = {v, variable, 1, snapshot};
       else
         return false;
       return true;
@@ -144,6 +195,7 @@ size_test (tree x, extent_fact &yes, extent_fact &no)
       break;
     default: return false;
     }
+  yes.snapshot = no.snapshot = snapshot;
   return true;
 }
 

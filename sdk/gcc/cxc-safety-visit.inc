@@ -363,7 +363,7 @@ graph::visit (tree t, location_t loc)
         if (can_throw)
           throwing ();
         visit_call (t, loc);
-        if (flag_cxc_portable && !preserves_size (target))
+        if (flag_cxc_portable && !preserves_size (target) && !scalar_query (target))
           push (action::unknown_sizes, NULL_TREE, loc);
         // A callee can modify an argument and then throw. Keep both
         // states at the exceptional merge when the effects are unknown.
