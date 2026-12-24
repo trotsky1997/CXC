@@ -1,0 +1,296 @@
+{
+  "format": "cx-cps-native-self-public-layout/1",
+  "platform": {
+    "kernel": "windows",
+    "isa": "x86_64"
+  },
+  "cpsDirectory": "lib/cps",
+  "configuration": "Debug",
+  "packages": {
+    "cxc": {
+      "manifest": "sdk/packages/cxc/cx.toml",
+      "exportCompileUsage": false,
+      "nativeTarget": "windows-x64-gnu",
+      "dependencyMappings": {
+        "libcxc": {
+          "visibility": "PRIVATE"
+        },
+        "cxclinker": {
+          "visibility": "PRIVATE"
+        }
+      },
+      "configurations": {
+        "Debug": {
+          "installedPath": "bin/Debug/cxc.exe"
+        },
+        "Release": {
+          "installedPath": "bin/Release/cxc.exe"
+        }
+      }
+    },
+    "cxc-interpreter": {
+      "manifest": "sdk/packages/interpreter/cx.toml",
+      "exportCompileUsage": false,
+      "nativeTarget": "windows-x64-gnu",
+      "dependencyMappings": {
+        "libcxc": {
+          "visibility": "PRIVATE"
+        }
+      },
+      "configurations": {
+        "Debug": {
+          "installedPath": "bin/Debug/cxc-interpreter.exe"
+        },
+        "Release": {
+          "installedPath": "bin/Release/cxc-interpreter.exe"
+        }
+      }
+    },
+    "cxc-repl": {
+      "manifest": "sdk/packages/repl/cx.toml",
+      "exportCompileUsage": false,
+      "nativeTarget": "windows-x64-gnu",
+      "dependencyMappings": {
+        "libcxc": {
+          "visibility": "PRIVATE"
+        }
+      },
+      "configurations": {
+        "Debug": {
+          "installedPath": "bin/Debug/cxc-repl.exe"
+        },
+        "Release": {
+          "installedPath": "bin/Release/cxc-repl.exe"
+        }
+      }
+    },
+    "cxc-gpu-stage": {
+      "manifest": "sdk/packages/gpu-stage/cx.toml",
+      "exportCompileUsage": false,
+      "nativeTarget": "windows-x64-gnu",
+      "dependencyMappings": {
+        "libcxc": {
+          "visibility": "PRIVATE"
+        }
+      },
+      "configurations": {
+        "Debug": {
+          "installedPath": "bin/Debug/cxc-gpu-stage.exe"
+        },
+        "Release": {
+          "installedPath": "bin/Release/cxc-gpu-stage.exe"
+        }
+      }
+    },
+    "cxc-cpp2": {
+      "manifest": "sdk/packages/cpp2/cx.toml",
+      "exportCompileUsage": false,
+      "nativeTarget": "windows-x64-gnu",
+      "dependencyMappings": {},
+      "configurations": {
+        "Debug": {
+          "installedPath": "libexec/cxc/Debug/cppfront.exe"
+        },
+        "Release": {
+          "installedPath": "libexec/cxc/Release/cppfront.exe"
+        }
+      }
+    }
+  },
+  "nativeLayout": {
+    "format": "cx-cps-native-package-layout/1",
+    "packages": [
+      {
+        "package": "cxc",
+        "version": "0.1.0",
+        "target": "windows-x64-gnu",
+        "descriptor": "lib/cps/cxc/cxc.cps",
+        "configurations": [
+          {
+            "sourceConfiguration": "dev",
+            "configuration": "Debug",
+            "artifacts": [
+              {
+                "node": "cxc",
+                "destination": "bin/Debug/cxc.exe"
+              }
+            ]
+          },
+          {
+            "sourceConfiguration": "release",
+            "configuration": "Release",
+            "artifacts": [
+              {
+                "node": "cxc",
+                "destination": "bin/Release/cxc.exe"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "package": "cxc-interpreter",
+        "version": "0.1.0",
+        "target": "windows-x64-gnu",
+        "descriptor": "lib/cps/cxc-interpreter/cxc-interpreter.cps",
+        "configurations": [
+          {
+            "sourceConfiguration": "dev",
+            "configuration": "Debug",
+            "artifacts": [
+              {
+                "node": "cxc-interpreter",
+                "destination": "bin/Debug/cxc-interpreter.exe"
+              }
+            ]
+          },
+          {
+            "sourceConfiguration": "release",
+            "configuration": "Release",
+            "artifacts": [
+              {
+                "node": "cxc-interpreter",
+                "destination": "bin/Release/cxc-interpreter.exe"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "package": "cxc-repl",
+        "version": "0.1.0",
+        "target": "windows-x64-gnu",
+        "descriptor": "lib/cps/cxc-repl/cxc-repl.cps",
+        "configurations": [
+          {
+            "sourceConfiguration": "dev",
+            "configuration": "Debug",
+            "artifacts": [
+              {
+                "node": "cxc-repl",
+                "destination": "bin/Debug/cxc-repl.exe"
+              }
+            ]
+          },
+          {
+            "sourceConfiguration": "release",
+            "configuration": "Release",
+            "artifacts": [
+              {
+                "node": "cxc-repl",
+                "destination": "bin/Release/cxc-repl.exe"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "package": "cxc-gpu-stage",
+        "version": "0.1.0",
+        "target": "windows-x64-gnu",
+        "descriptor": "lib/cps/cxc-gpu-stage/cxc-gpu-stage.cps",
+        "configurations": [
+          {
+            "sourceConfiguration": "dev",
+            "configuration": "Debug",
+            "artifacts": [
+              {
+                "node": "cxc-gpu-stage",
+                "destination": "bin/Debug/cxc-gpu-stage.exe"
+              }
+            ]
+          },
+          {
+            "sourceConfiguration": "release",
+            "configuration": "Release",
+            "artifacts": [
+              {
+                "node": "cxc-gpu-stage",
+                "destination": "bin/Release/cxc-gpu-stage.exe"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "package": "cxc-cpp2",
+        "version": "0.1.0",
+        "target": "windows-x64-gnu",
+        "descriptor": "lib/cps/cxc-cpp2/cxc-cpp2.cps",
+        "publicFiles": [
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2util.h",
+            "destination": "include/cxc/cpp2/cpp2util.h",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2regex.h",
+            "destination": "include/cxc/cpp2/cpp2regex.h",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2regex.h2",
+            "destination": "include/cxc/cpp2/cpp2regex.h2",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2taylor.h",
+            "destination": "include/cxc/cpp2/cpp2taylor.h",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2taylor.h2",
+            "destination": "include/cxc/cpp2/cpp2taylor.h2",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/frontends/cpp2/include/cpp2ad_stack.h",
+            "destination": "include/cxc/cpp2/cpp2ad_stack.h",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include/cxc/cpp2"
+          },
+          {
+            "source": "sdk/runtime/include/cx/cpp2_native_core.hpp",
+            "destination": "include/cx/cpp2_native_core.hpp",
+            "component": "cxc-cpp2",
+            "kind": "header",
+            "includeDirectory": "include"
+          }
+        ],
+        "configurations": [
+          {
+            "sourceConfiguration": "dev",
+            "configuration": "Debug",
+            "artifacts": [
+              {
+                "node": "cxc-cpp2",
+                "destination": "libexec/cxc/Debug/cppfront.exe"
+              }
+            ]
+          },
+          {
+            "sourceConfiguration": "release",
+            "configuration": "Release",
+            "artifacts": [
+              {
+                "node": "cxc-cpp2",
+                "destination": "libexec/cxc/Release/cppfront.exe"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

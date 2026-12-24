@@ -17,9 +17,10 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxcrt.a"
-sources = ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/sync.cpp", "sdk/runtime/startup.cpp", "sdk/runtime/tls_storage.cpp", "sdk/runtime/threads.cpp"]
+sources = ["sdk/runtime/integer.cpp", "sdk/runtime/host.cpp", "sdk/runtime/clocks.cpp", "sdk/runtime/sync.cpp", "sdk/runtime/startup.cpp", "sdk/runtime/tls_storage.cpp", "sdk/runtime/threads.cpp"]
 
 [native.common]
+includes = ["sdk/runtime/include"]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
 
 [native.release]

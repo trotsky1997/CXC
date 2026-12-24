@@ -40,13 +40,23 @@ bool Program::same_entry_abi(SymbolId first, SymbolId second) const
 	if (first >= symbols.size() || second >= symbols.size() || !is_function_kind(symbols[first].kind) ||
 		!is_function_kind(symbols[second].kind))
 		return false;
-	if (functions[symbols[first].detail].signature == kNoId || functions[symbols[second].detail].signature == kNoId)
+	if (symbols[first].detail >= functions.size() || symbols[second].detail >= functions.size())
 		return false;
-	const Signature& a = signatures[functions[symbols[first].detail].signature];
-	const Signature& b = signatures[functions[symbols[second].detail].signature];
+	return same_signature_abi(functions[symbols[first].detail].signature, functions[symbols[second].detail].signature);
+}
+
+bool Program::same_signature_abi(SignatureId first, SignatureId second) const
+{
+	if (first >= signatures.size() || second >= signatures.size())
+		return false;
+	const Signature& a = signatures[first];
+	const Signature& b = signatures[second];
 	if (a.result != b.result || a.parameter_count != b.parameter_count || a.boundary.arity != b.boundary.arity ||
 		a.boundary.this_return != b.boundary.this_return || a.boundary.result_classes != b.boundary.result_classes ||
 		a.boundary.result_shape != b.boundary.result_shape)
+		return false;
+	if (a.first_parameter > parameters.size() || a.parameter_count > parameters.size() - a.first_parameter ||
+		b.first_parameter > parameters.size() || b.parameter_count > parameters.size() - b.first_parameter)
 		return false;
 	const Parameter* ap = parameters_of(a);
 	const Parameter* bp = parameters_of(b);

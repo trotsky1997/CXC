@@ -245,7 +245,7 @@ struct combined final : control
 	[[no_unique_address]] A allocator;
 	union
 	{
-		T object;
+		std::remove_cv_t<T> object;
 	};
 	static constexpr void destroy(control* c) noexcept
 	{

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <cstdio>
+#else
+#include <cx/stdio.hpp>
+#include <cx/stdio_text.hpp>
+#include <cx/integer_format.hpp>
+#include <cx/stdio_format.hpp>
+#include <cx/stdio_line.hpp>
+#include <cx/stdio_position.hpp>
+#include <cx/stdio_temporary.hpp>
+#endif

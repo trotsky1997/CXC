@@ -1,0 +1,13 @@
+function @main(%argc : i32, %argv : ptr) -> i32 {
+block ^entry:
+  %last_cell = index ptr %argv, %argc
+  %end = load ptr %last_cell
+  %null = cmp eq ptr %end, 0
+  %first_cell = index ptr %argv, 1
+  %first = load ptr %first_cell
+  %byte = load u8 %first
+  %number = convert zext i32 u8 %byte
+  %accepted = select i32 %null, %number, -1000
+  %answer = binary add i32 %argc, %accepted
+  return i32 %answer
+}

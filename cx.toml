@@ -12,6 +12,15 @@ cxcunwind = "sdk/packages/cxcunwind"
 cxc = "sdk/packages/cxc"
 cxc-native = "sdk/packages/native"
 cxc-cpp2 = "sdk/packages/cpp2"
+cxc-interpreter = "sdk/packages/interpreter"
+cxc-interpreter-packet = "sdk/packages/interpreter-packet"
+cxc-interpreter-owned-session = "sdk/packages/interpreter-owned-session"
+cxc-interpreter-owned-session-cpp2 = "sdk/packages/interpreter-owned-session-cpp2"
+cxc-interpreter-callbacks = "sdk/packages/interpreter-callbacks"
+cxc-interpreter-function = "sdk/packages/interpreter-function"
+cxc-interpreter-static-session = "sdk/packages/interpreter-static-session"
+cxc-repl = "sdk/packages/repl"
+cxc-gpu-stage = "sdk/packages/gpu-stage"
 
 [policy]
 default-cpp = 29

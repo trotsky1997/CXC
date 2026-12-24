@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "lowir/program.h"
+#include "gpu_compile/stages.hpp"
 #include "native/object/object_file.h"
 #include "native/select/selector.h"
 #include "native/x86/emitter.h"
@@ -76,6 +77,10 @@ struct ObjectStats
 	telemetry::Counter lsdas = 0;
 	telemetry::Counter unwind_bytes = 0;     // .eh_frame and .gcc_except_table
 	telemetry::Counter pruned_functions = 0; // unreferenced unit-local functions left out
+	// Execution-device stages never change the selected target or writer.
+	uint64_t device_leaf_cpu = 0;
+	uint64_t device_leaf_gpu = 0;
+	uint64_t device_leaf_fallbacks = 0;
 };
 
 class ObjectCompiler;
@@ -91,7 +96,8 @@ class ObjectBuilder : public lowir::DefinitionSink
 public:
 	ObjectBuilder(lowir::Program& program, ObjectStats& stats, EhModel eh_model = EhModel::Course,
 		int optimization_level = 0, bool position_independent = false, Target target = Target::Linux,
-		bool red_zone = true, bool function_sections = false, X86CodeOptions code_options = X86CodeOptions());
+		bool red_zone = true, bool function_sections = false, X86CodeOptions code_options = X86CodeOptions(),
+		cxc::gpu_compile::Device compile_device = cxc::gpu_compile::Device::cpu);
 	~ObjectBuilder();
 
 	ObjectBuilder(const ObjectBuilder&) = delete;
@@ -121,6 +127,7 @@ void recover_jump_thunks(lowir::Program& program, EhModel eh_model);
 bool compile_object(lowir::Program& program, object::ObjectFile& out, std::string& error, ObjectStats* stats,
 	EhModel eh_model = EhModel::Course, int optimization_level = 0, bool position_independent = false,
 	Target target = Target::Linux, bool red_zone = true, bool function_sections = false,
-	X86CodeOptions code_options = X86CodeOptions());
+	X86CodeOptions code_options = X86CodeOptions(),
+	cxc::gpu_compile::Device compile_device = cxc::gpu_compile::Device::cpu);
 
 } // namespace native

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <mdspan>
+#else
+#include <cx/mdspan.hpp>
+#include <cx/mdspan_subview.hpp>
+#endif

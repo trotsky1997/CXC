@@ -131,6 +131,7 @@ extern "C" [[noreturn]] void mainCRTStartup()
 extern "C"
 {
 void cxcrt_init_tls(usize*) noexcept;
+void cx_environment_init(char**) noexcept;
 extern action __preinit_array_start[];
 extern action __preinit_array_end[];
 extern action __init_array_start[];
@@ -163,6 +164,8 @@ extern "C" void cxcrt_finish() noexcept
 extern "C" [[noreturn]] void cxcrt_start(usize* stack)
 {
 	cxcrt_init_tls(stack);
+	cx_environment_init(reinterpret_cast<char**>(stack + 2 + stack[0]));
+	(void)cx_stdio_init();
 	for (auto p = __preinit_array_start; p != __preinit_array_end; ++p)
 		(*p)();
 	for (auto p = __init_array_start; p != __init_array_end; ++p)

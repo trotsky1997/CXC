@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <expected>
+#else
+#include <cx/expected.hpp>
+#include <cx/expected_monadic.hpp>
+#include <cx/expected_value_or.hpp>
+#endif

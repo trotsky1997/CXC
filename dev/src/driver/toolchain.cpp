@@ -1,4 +1,5 @@
 #include "driver/toolchain.h"
+#include "driver/interpret_module_report.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,8 +30,11 @@
 #include "lower/program_lowering.h"
 #include "lowir/text_reader.h"
 #include "lowir/text_writer.h"
+#include "gpu_compile/native_compile_facts.hpp"
+#include "native/link/link_facts_json.h"
 #include "native/backend_error.h"
 #include "native/link/linker.h"
+#include "native/link/inputs.h"
 #include "native/object/elf_object.h"
 #include "native/object/macho_object.h"
 #include "native/object/object_compiler.h"
@@ -197,7 +201,15 @@ bool diagnostic_option(
 
 bool source_lex_option(const std::string& arg, SourceLexOptions& options)
 {
-	if (arg == "-trigraphs" || arg == "--trigraphs" || arg == "-ftrigraphs")
+	if (arg.compare(0, 17, "--compile-device=") == 0)
+	{
+		const std::string device = arg.substr(17);
+		if (device == "cpu") options.compile_device = cxc::gpu_compile::Device::cpu;
+		else if (device == "gpu") options.compile_device = cxc::gpu_compile::Device::gpu;
+		else if (device == "auto") options.compile_device = cxc::gpu_compile::Device::automatic;
+		else throw InvocationError("--compile-device requires cpu, gpu or auto");
+	}
+	else if (arg == "-trigraphs" || arg == "--trigraphs" || arg == "-ftrigraphs")
 		options.trigraphs = SourceOption::Enabled;
 	else if (arg == "-fno-trigraphs")
 		options.trigraphs = SourceOption::Disabled;
@@ -307,6 +319,8 @@ struct Invocation
 	// LowIR optimizer, written as LowIR text instead of an object (clang's
 	// -S -emit-llvm).
 	bool emit_lowir = false;
+	std::string compile_facts_output;
+	std::string link_facts_output;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
 	// A program -S -emit-lowir wrote compiles so to the object -c gives.
@@ -934,8 +948,22 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.compile_only = true;
 		else if (arg == "-S")
 			assembly_output = true;
-		else if (arg == "-emit-lowir")
-			invocation.emit_lowir = true;
+        else if (arg == "-emit-lowir")
+            invocation.emit_lowir = true;
+        else if (starts_with(arg, "--emit-link-facts="))
+        {
+            const auto file = arg.substr(sizeof("--emit-link-facts=") - 1);
+            if (file.empty() || file == "-" || !invocation.link_facts_output.empty())
+                throw InvocationError("--emit-link-facts requires one explicit output file");
+            invocation.link_facts_output = file;
+        }
+        else if (starts_with(arg, "--emit-compile-facts="))
+        {
+            const auto file = arg.substr(sizeof("--emit-compile-facts=")-1);
+            if (file.empty() || file == "-" || !invocation.compile_facts_output.empty())
+                throw InvocationError("--emit-compile-facts requires one explicit output file");
+            invocation.compile_facts_output = file;
+        }
 		else if (arg == "-flowir-passes" || arg == "-fno-lowir-passes")
 			invocation.lowir_passes = arg == "-flowir-passes";
 		else if (machine_code_option(arg, invocation))
@@ -1213,6 +1241,8 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 			  << " landings=" << stats.landings << " lsdas=" << stats.lsdas << " unwind_bytes=" << stats.unwind_bytes
 			  << " eh_walks=" << stats.select.eh_walks << " eh_states=" << stats.select.eh_states
 			  << " pruned_functions=" << stats.pruned_functions << " specializations=" << work.specializations
+			  << " device_leaf_cpu=" << stats.device_leaf_cpu << " device_leaf_gpu=" << stats.device_leaf_gpu
+			  << " device_leaf_fallbacks=" << stats.device_leaf_fallbacks
 			  << " instantiated_classes=" << work.instantiated_classes
 			  << " instantiated_functions=" << work.instantiated_functions
 			  << " instantiated_variables=" << work.instantiated_variables
@@ -1248,9 +1278,22 @@ void report_census(const native::ObjectStats& stats)
 void optimize_unit(
 	lowir::Program& program, const Invocation& invocation, native::EhModel eh_model, SourceLanguage language)
 {
-	if (invocation.optimizer.level == 0 || !invocation.lowir_passes)
-		return;
-	opt::OptimizerOptions options = invocation.optimizer;
+    if (invocation.optimizer.level == 0 || !invocation.lowir_passes)
+        return;
+    const auto device=invocation.preprocessor.source_lex.compile_device;
+    if(device!=cxc::gpu_compile::Device::cpu) {
+        const auto folded=cxc::gpu_compile::fold_native_program_literals(program,device);
+        if(!folded.error.empty()) throw InvocationError("native device LowIR folding: "+folded.error);
+        if(invocation.stats)
+            std::cerr<<"cxc LowIR device stages: functions="<<folded.functions
+                <<" rewritten="<<folded.rewritten<<" skipped="<<folded.skipped
+                <<" dead="<<folded.dead_values_removed<<" dead-skipped="<<folded.dead_values_skipped
+                <<" branches="<<folded.known_branches_rewritten<<" branch-skipped="<<folded.known_branches_skipped
+                <<" branch-limit="<<folded.branch_limits
+                <<" gpu="<<folded.gpu_batches<<" cpu="<<folded.cpu_batches
+                <<" fallback="<<folded.fallbacks<<std::endl;
+    }
+    opt::OptimizerOptions options = invocation.optimizer;
 	options.inline_thunk_targets = eh_model == native::EhModel::Course;
 	options.prune_private_c_data = language == SourceLanguage::C;
 	opt::optimize_program(program, options, nullptr);
@@ -1275,6 +1318,18 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		syntax::SyntaxUnit unit(options, path);
 		if (!unit.parse())
 		{
+			if (const auto* module = unit.unsupported_module())
+			{
+				InterpretModuleIssue issue;
+				issue.present = true;
+				issue.exported = module->exported;
+				issue.kind = module->kind;
+				issue.name = module->name;
+				issue.file = unit.positions().file_of(module->location);
+				issue.line = unit.positions().line_of(module->location);
+				issue.column = unit.positions().column_of(module->location);
+				record_interpret_module_issue(std::move(issue));
+			}
 			std::cerr << "ERROR: " << unit.error() << std::endl;
 			return false;
 		}
@@ -1299,7 +1354,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 				write_side_dependencies(
 					invocation, path, unit.dependency_headers(invocation.dependencies.include_system));
 			front_ms += milliseconds_since(start);
-			if (invocation.syntax_only)
+			if (invocation.syntax_only && invocation.compile_facts_output.empty())
 				return true;
 			lowering.lower_unit(unit.tree(), graph, analyzer);
 			work.specializations += graph.specializations;
@@ -1340,6 +1395,21 @@ bool write_unit_lowir(const lowir::Program& program, lowir::DefinitionStream* de
 	return false;
 }
 
+bool write_compile_facts(const Invocation& invocation, const lowir::Program& program,
+    const std::string& input, cxc::gpu_compile::Device device)
+{
+    if (invocation.compile_facts_output.empty())
+        return true;
+    std::ofstream output(invocation.compile_facts_output, std::ios::binary);
+    if (!output || !cxc::gpu_compile::emit_native_compile_facts(output,program,device,input))
+    {
+        std::cerr << "ERROR: cannot write " << invocation.compile_facts_output << std::endl;
+        return false;
+    }
+    output.close();
+    return bool(output);
+}
+
 // With `lowir_output`, -S -emit-lowir: the program is written there as text
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
@@ -1361,19 +1431,19 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 			code.unwind_tables = native_unwind_tables(invocation, options);
 		builder.reset(new native::ObjectBuilder(program, stats, eh_model, invocation.optimizer.level,
 			invocation.position_independent, invocation.target, invocation.red_zone, invocation.function_sections,
-			code));
+			code, options.source_lex.compile_device));
 	}
 	// At -O0 each definition is encoded (or written) as the lowering
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
-	lowering.set_debug_locations(invocation.debug_info);
+	lowering.set_debug_locations(invocation.debug_info || !invocation.compile_facts_output.empty());
 	lowering.set_debug_types(invocation.debug_types);
 	lowering.set_host_objects(eh_model == native::EhModel::Host);
 	lowering.set_macho_objects(target_model::is_darwin(invocation.target));
@@ -1397,19 +1467,30 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
 		}
-		if (invocation.syntax_only)
-			return true;
-		lowering.finish();
-		optimize_unit(program, invocation, eh_model, options.language);
+        if (invocation.syntax_only && invocation.compile_facts_output.empty())
+            return true;
+        lowering.finish();
+        if (!write_compile_facts(invocation,program,sources.begin->name,options.source_lex.compile_device))
+            return false;
+        if (invocation.syntax_only)
+            return true;
+        optimize_unit(program, invocation, eh_model, options.language);
 		if (lowir_output != nullptr)
 			return write_unit_lowir(program, streaming ? &definitions : nullptr, *lowir_output);
 		object.path = sources.begin->name;
 		object.assembly_text = invocation.x86_code.assembly_text;
 		if (arm)
+		{
+			aarch64::CompileStats device_stats;
 			aarch64::compile_object(program, object, invocation.optimizer.level, invocation.position_independent,
 				nullptr, invocation.function_sections, eh_model == native::EhModel::Host,
 				invocation.optimizer.minimize_size, invocation.float_contract == FloatContract::Fast,
-				invocation.fixed_x18, invocation.general_regs_only, native_unwind_tables(invocation, options));
+				invocation.fixed_x18, invocation.general_regs_only, native_unwind_tables(invocation, options),
+				options.source_lex.compile_device, invocation.stats ? &device_stats : nullptr);
+			stats.device_leaf_cpu=device_stats.leaf_cpu;
+			stats.device_leaf_gpu=device_stats.leaf_gpu;
+			stats.device_leaf_fallbacks=device_stats.leaf_fallback;
+		}
 		else
 			builder->finish(object);
 	}
@@ -1462,9 +1543,11 @@ bool compile_lowir_unit(const std::string& path, const Invocation& invocation, n
 	}
 	if (program.explicit_target && program.target != invocation.target)
 		throw InvocationError("input and output target profiles differ");
-	program.target = invocation.target;
-	if (!target_model::is_aarch64(invocation.target))
-		native::recover_jump_thunks(program, eh_model);
+    program.target = invocation.target;
+    if (!write_compile_facts(invocation,program,path,invocation.preprocessor.source_lex.compile_device))
+        return false;
+    if (!target_model::is_aarch64(invocation.target))
+        native::recover_jump_thunks(program, eh_model);
 	optimize_unit(program, invocation, eh_model, invocation.preprocessor.language);
 	if (lowir_output != nullptr)
 		return write_unit_lowir(program, nullptr, *lowir_output);
@@ -1477,11 +1560,15 @@ bool compile_lowir_unit(const std::string& path, const Invocation& invocation, n
 	{
 		try
 		{
+			aarch64::CompileStats device_stats;
 			aarch64::compile_object(program, object, invocation.optimizer.level, invocation.position_independent,
 				nullptr, invocation.function_sections, eh_model == native::EhModel::Host,
 				invocation.optimizer.minimize_size, invocation.float_contract == FloatContract::Fast,
 				invocation.fixed_x18, invocation.general_regs_only,
-				native_unwind_tables(invocation, invocation.preprocessor));
+				native_unwind_tables(invocation, invocation.preprocessor), invocation.preprocessor.source_lex.compile_device,
+				invocation.stats?&device_stats:nullptr);
+			if(invocation.stats) std::cerr<<"aarch64 leaf stage: cpu="<<device_stats.leaf_cpu<<" gpu="<<device_stats.leaf_gpu
+				<<" fallback="<<device_stats.leaf_fallback<<std::endl;
 		}
 		catch (const native::BackendError& e)
 		{
@@ -1491,7 +1578,7 @@ bool compile_lowir_unit(const std::string& path, const Invocation& invocation, n
 	}
 	if (!native::compile_object(program, object, error, &stats, eh_model, invocation.optimizer.level,
 			invocation.position_independent, invocation.target, invocation.red_zone, invocation.function_sections,
-			invocation.x86_code))
+			invocation.x86_code, invocation.preprocessor.source_lex.compile_device))
 	{
 		std::cerr << "ERROR: " << path << ": " << error << std::endl;
 		return false;
@@ -1659,9 +1746,10 @@ int compile_mode(const Invocation& invocation)
 				return EXIT_FAILURE;
 			continue;
 		}
-		if (!compile_input(input, invocation,
-				(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
-			return EXIT_FAILURE;
+        if (!compile_input(input, invocation,
+                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
+            return EXIT_FAILURE;
+
 		check_output(invocation, output);
 		if (!write_native_output(object, output, invocation))
 			return EXIT_FAILURE;
@@ -1758,6 +1846,28 @@ int link_mode(const Invocation& invocation)
 	check_output(invocation, output);
 	std::vector<native::object::ObjectFile> objects;
 	objects.reserve(invocation.inputs.size() + 2);
+	native::LinkStats stats;
+	auto relocation_device = native::link::RelocationDevice::cpu;
+	if (invocation.preprocessor.source_lex.compile_device == cxc::gpu_compile::Device::gpu)
+		relocation_device = native::link::RelocationDevice::gpu;
+	else if (invocation.preprocessor.source_lex.compile_device == cxc::gpu_compile::Device::automatic)
+		relocation_device = native::link::RelocationDevice::automatic;
+#if CPPGM_TELEMETRY_ENABLED
+	auto print_archives = [&]() {
+		if (!invocation.stats || relocation_device == native::link::RelocationDevice::cpu) return;
+		for (const auto& batch : stats.device_archive_batches)
+			std::cerr << "cppgm archive dispatch: archive=" << batch.path << " format=" << batch.format
+				<< " index_offset_bits=" << batch.index_offset_bits
+				<< " requested=" << (batch.requested == native::link::RelocationDevice::gpu ? "gpu" : "auto")
+				<< " device=" << (!batch.completed ? "none" : batch.cpu_queries && batch.gpu_queries ? "mixed" :
+					batch.gpu_queries ? "gpu" : batch.cpu_queries || batch.original_cpu_queries ? "cpu" : "none")
+				<< " eligible=" << batch.eligible << " attempted=" << batch.attempted << " completed=" << batch.completed
+				<< " fallback=" << batch.fallback << " candidates=" << batch.candidates << " queries=" << batch.queries
+				<< " cpu_queries=" << batch.cpu_queries << " gpu_queries=" << batch.gpu_queries
+				<< " original_cpu_queries=" << batch.original_cpu_queries << " selected_members=" << batch.selected_members
+				<< " rounds=" << batch.rounds << " reason=" << batch.reason << std::endl;
+	};
+#endif
 	const auto eh_model = invocation.target == native::Target::AArch64MacOS ? native::EhModel::Host
 																			: native::EhModel::Course;
 	const SourceInputs sources = source_lto_inputs(invocation);
@@ -1767,8 +1877,12 @@ int link_mode(const Invocation& invocation)
 		if (next == sources.begin)
 		{
 			objects.emplace_back();
-			if (!compile_native_sources(sources, invocation, eh_model, objects.back()))
+			if (!compile_native_sources(sources, invocation, eh_model, objects.back())) {
+#if CPPGM_TELEMETRY_ENABLED
+				print_archives();
+#endif
 				return EXIT_FAILURE;
+			}
 			next = sources.end;
 			continue;
 		}
@@ -1777,15 +1891,36 @@ int link_mode(const Invocation& invocation)
 			input.kind == Input::Kind::Assembly)
 		{
 			objects.emplace_back();
-			if (!compile_input(input, invocation, eh_model, objects.back()))
+			if (!compile_input(input, invocation, eh_model, objects.back())) {
+#if CPPGM_TELEMETRY_ENABLED
+				print_archives();
+#endif
 				return EXIT_FAILURE;
+			}
 			continue;
 		}
 		const std::string path = input.kind == Input::Kind::Library ? find_library(invocation, input.name) : input.name;
+        if (!invocation.link_facts_output.empty() &&
+            cxc::gpu_compile::same_compile_facts_path(path, invocation.link_facts_output))
+            throw InvocationError("link facts path is the same as a linker input");
 		std::string error;
 		bool loaded;
-		if (target_model::is_aarch64(invocation.target))
-			loaded = aarch64::read_input(path, objects, error, target_model::is_darwin(invocation.target));
+		if (invocation.target == native::Target::Linux || target_model::is_aarch64(invocation.target))
+		{
+			native::link::ArchiveDeviceBatch archive;
+			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
+			    relocation_device, &archive);
+			if (archive.archive)
+			{
+				stats.device_archive_cpu_queries += archive.cpu_queries;
+				stats.device_archive_gpu_queries += archive.gpu_queries;
+				stats.device_archive_candidates += archive.candidates;
+				stats.device_archive_selected_members += archive.selected_members;
+				stats.device_archive_original_cpu_queries += archive.original_cpu_queries;
+				stats.device_archive_fallbacks += archive.fallback ? 1 : 0;
+				stats.device_archive_batches.push_back(std::move(archive));
+			}
+		}
 		else
 		{
 			objects.emplace_back();
@@ -1795,25 +1930,78 @@ int link_mode(const Invocation& invocation)
 		}
 		if (!loaded)
 		{
+#if CPPGM_TELEMETRY_ENABLED
+			print_archives();
+#endif
 			std::cerr << "ERROR: " << error << std::endl;
 			return EXIT_FAILURE;
 		}
 	}
-	native::LinkStats stats;
 	std::string error;
-	if (!native::link_executable(objects, output, error, &stats, invocation.target, !invocation.no_startfiles,
-			!invocation.no_standard_libraries))
+	const bool linked = native::link_executable(objects, output, error, &stats, invocation.target,
+		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device);
+#if CPPGM_TELEMETRY_ENABLED
+	print_archives();
+	if (invocation.stats && relocation_device != native::link::RelocationDevice::cpu)
+	{
+		const auto& symbols = stats.device_symbol_batch;
+		std::cerr << "cppgm symbol dispatch: scope=initial-objects"
+			<< " architecture=" << symbols.architecture
+			<< " requested=" << (symbols.requested == native::link::RelocationDevice::gpu ? "gpu" : "auto")
+			<< " device=" << (!symbols.completed || (symbols.eligible && !symbols.attempted) ? "none" : symbols.used == native::link::RelocationDevice::gpu ? "gpu" : "cpu")
+			<< " objects=" << symbols.objects << " candidates=" << symbols.candidates << " names=" << symbols.names
+			<< " eligible=" << symbols.eligible << " attempted=" << symbols.attempted << " completed=" << symbols.completed
+			<< " fallback=" << symbols.fallback << " cpu_names=" << stats.device_symbol_cpu
+			<< " gpu_names=" << stats.device_symbol_gpu << " reason=" << symbols.reason << std::endl;
+		std::cerr << "cppgm relocation dispatch: completed=" << linked
+			<< " numeric_cpu=" << stats.device_relocation_cpu << " numeric_gpu=" << stats.device_relocation_gpu
+			<< " pc64_cpu=" << stats.device_relocation_pc64_cpu << " pc64_gpu=" << stats.device_relocation_pc64_gpu
+			<< " fallback_sections=" << stats.device_relocation_fallback_sections << std::endl;
+		for (const auto& batch : stats.device_batches)
+			std::cerr << "cppgm relocation device: object=" << batch.object << " section=" << batch.section
+				<< " architecture=" << batch.architecture
+				<< " requested=" << (batch.requested == native::link::RelocationDevice::gpu ? "gpu" : "auto")
+				<< " device=" << (!batch.completed ? "none" : batch.used == native::link::RelocationDevice::gpu ? "gpu" : "cpu")
+				<< " eligible=" << batch.eligible << " attempted=" << batch.attempted << " completed=" << batch.completed
+				<< " fallback=" << batch.fallback << " relocations=" << batch.relocations << " pc64=" << batch.pc_relative64
+				<< " reason=" << batch.reason << std::endl;
+	}
+#endif
+	if (!linked)
 	{
 		// No stale executable is left behind (as the host linker removes it).
 		std::remove(output.c_str());
 		std::cerr << "ERROR: " << error << std::endl;
 		return EXIT_FAILURE;
 	}
+    if (!invocation.link_facts_output.empty())
+    {
+        std::ofstream facts(invocation.link_facts_output, std::ios::binary);
+        if (!facts || !native::link::emit_link_facts(facts, relocation_device, stats))
+        {
+            std::cerr << "ERROR: cannot write " << invocation.link_facts_output << std::endl;
+            return EXIT_FAILURE;
+        }
+    }
 #if CPPGM_TELEMETRY_ENABLED
 	if (invocation.stats)
 		std::cerr << "cppgm link stats: objects=" << stats.objects << " sections=" << stats.sections
 				  << " discarded_groups=" << stats.discarded_groups << " symbols=" << stats.symbols
 				  << " relocations=" << stats.relocations << " got_slots=" << stats.got_slots
+				  << " device_relocation_cpu=" << stats.device_relocation_cpu
+				  << " device_relocation_gpu=" << stats.device_relocation_gpu
+				  << " device_relocation_fallback_sections=" << stats.device_relocation_fallback_sections
+				  << " device_relocation_pc64_cpu=" << stats.device_relocation_pc64_cpu
+				  << " device_relocation_pc64_gpu=" << stats.device_relocation_pc64_gpu
+				  << " device_symbol_cpu=" << stats.device_symbol_cpu << " device_symbol_gpu=" << stats.device_symbol_gpu
+				  << " device_symbol_candidates=" << stats.device_symbol_candidates
+				  << " device_symbol_fallbacks=" << stats.device_symbol_fallbacks
+				  << " device_archive_cpu_queries=" << stats.device_archive_cpu_queries
+				  << " device_archive_gpu_queries=" << stats.device_archive_gpu_queries
+				  << " device_archive_candidates=" << stats.device_archive_candidates
+				  << " device_archive_selected_members=" << stats.device_archive_selected_members
+				  << " device_archive_original_cpu_queries=" << stats.device_archive_original_cpu_queries
+				  << " device_archive_fallbacks=" << stats.device_archive_fallbacks
 				  << " runtime_names=" << stats.runtime_members << " text_bytes=" << stats.text_bytes
 				  << " rodata_bytes=" << stats.rodata_bytes << " data_bytes=" << stats.data_bytes
 				  << " bss_bytes=" << stats.bss_bytes << " runtime_ms=" << stats.runtime_ms
@@ -2205,7 +2393,40 @@ int debug_type_request(const std::string& arg)
 
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
-	const Invocation invocation = parse(args, base);
+    const Invocation invocation = parse(args, base);
+    if (!invocation.link_facts_output.empty())
+    {
+        const bool native_elf = invocation.target == native::Target::Linux ||
+                                invocation.target == native::Target::AArch64Linux;
+        if (!native_elf || invocation.compile_only || invocation.preprocess_only || invocation.syntax_only ||
+            invocation.dependencies.mode == MakeDependencies::Mode::Only || link_for_host(invocation))
+            throw InvocationError("--emit-link-facts requires an internal native ELF executable link");
+        const std::string output = invocation.output.empty() ? "a.out" : invocation.output;
+        if (cxc::gpu_compile::same_compile_facts_path(output, invocation.link_facts_output))
+            throw InvocationError("link facts path is the same as the executable output");
+        check_output(invocation, invocation.link_facts_output);
+    }
+    if (!invocation.compile_facts_output.empty())
+    {
+        if (invocation.inputs.size() != 1 || invocation.preprocess_only ||
+            invocation.dependencies.mode == MakeDependencies::Mode::Only ||
+            invocation.whole_source_lto || target_model::is_wasm(invocation.target) ||
+            (!invocation.compile_only && !invocation.syntax_only))
+            throw InvocationError("--emit-compile-facts requires one native -c, -S or -fsyntax-only input");
+        const Input& input = invocation.inputs.front();
+        if (input.kind != Input::Kind::Source &&
+            (input.kind != Input::Kind::LowIR || invocation.syntax_only))
+            throw InvocationError("--emit-compile-facts requires source or a compiled LowIR input");
+        check_output(invocation,invocation.compile_facts_output);
+        if (cxc::gpu_compile::same_compile_facts_path(input.name,invocation.compile_facts_output))
+            throw InvocationError("compile facts path is the same as the input");
+        if (!invocation.syntax_only)
+        {
+            const auto object = default_output_name(invocation,input);
+            if (cxc::gpu_compile::same_compile_facts_path(object,invocation.compile_facts_output))
+                throw InvocationError("compile facts path is the same as the primary output");
+        }
+    }
 	if (invocation.assembler_version && !invocation.preprocess_only &&
 		invocation.dependencies.mode != MakeDependencies::Mode::Only)
 		std::cout << "cppgm integrated assembler " CPPGM_VERSION "\n";

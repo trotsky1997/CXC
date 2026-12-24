@@ -1,0 +1,27 @@
+[package]
+name = "cxc-interpreter-function"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[execution]
+mode = "interpret"
+entry = "main"
+
+[execution.limits]
+steps = 1000000
+depth = 64
+memory = 262144
+objects = 256
+input = 0
+output = 1024
+
+[native]
+kind = "app"
+sources = ["sdk/examples/interpreter-callbacks/functional.cpp"]
+
+[native.common]
+flags = ["--runtime=freestanding", "-fno-exceptions", "-fno-rtti"]

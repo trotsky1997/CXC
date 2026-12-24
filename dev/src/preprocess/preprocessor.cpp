@@ -232,6 +232,7 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string
 	modes_.pedantic_errors = options.extension_warnings == ExtensionWarnings::Errors;
 	expander_.set_input(&source_);
 	source_.set_hosted(hosted_);
+	source_.set_compile_device(options.source_lex.compile_device);
 	source_.set_keep_comments(options.keep_comments);
 	source_.set_assembler(assembler_);
 	source_.set_report_splices(options.source_lex.warn_spaced_splices && !options.source_lex.suppress_warnings);
@@ -267,7 +268,7 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string
 	expander_.set_assembler(assembler_);
 	SourceFile* primary = input == nullptr
 		? files_.open_primary(path)
-		: files_.add_text(path, std::string(std::istreambuf_iterator<char>(*input), {}));
+		: files_.add_text(path, std::string(std::istreambuf_iterator<char>(*input), {}), true);
 	if (primary == nullptr)
 		throw PreprocessError(0, "cannot open the source file");
 	source_.enter(primary, path, 0);
@@ -422,6 +423,16 @@ const PPToken& Preprocessor::next()
 		{
 			run_pragma_operator(token);
 			continue;
+		}
+		if (token.kind == PPTokenKind::Identifier)
+		{
+			const bool direct = token.origin == 0 && token.hide_set == 0 &&
+				(token.spelling_flags & kMacroExpandedSpelling) == 0 &&
+				(token.flags & (kPainted | kArgument | kReplacedArgument | kFromArgument)) == 0;
+			const uint32_t end = direct && token.end > token.begin ? token.end : 0;
+			auto inserted = written_identifier_ends_.emplace(token.begin, end);
+			if (!inserted.second)
+				inserted.first->second = 0;
 		}
 		return token;
 	}
@@ -679,6 +690,31 @@ uint64_t Preprocessor::column_of(uint32_t location) const
 	if (offset > inclusion.file->buffer().size())
 		offset = static_cast<uint32_t>(inclusion.file->buffer().size());
 	return inclusion.file->physical_column(offset);
+}
+
+bool Preprocessor::written_identifier_range(uint32_t location, const std::string& spelling,
+	WrittenIdentifierRange& range) const
+{
+	const auto token = written_identifier_ends_.find(location);
+	if (spelling.empty() || token == written_identifier_ends_.end() || token->second == 0 ||
+		files_.inclusion_count() == 0)
+		return false;
+	const SourceInclusion& inclusion = files_.inclusion_at(location);
+	const SourceFile& file = *inclusion.file;
+	// A #line mapping is a presumed point, not evidence of a byte range in
+	// the named file. Even a later reset does not establish source provenance.
+	if (!file.written_input() ||
+		(!inclusion.earlier.empty() && location >= inclusion.earlier.front().until))
+		return false;
+	const uint64_t begin = uint64_t(location) - inclusion.base;
+	const uint64_t end = uint64_t(token->second) - inclusion.base;
+	if (end <= begin || end > file.buffer().size() || end - begin != spelling.size() ||
+		file.buffer().physical_bytes().compare(static_cast<std::size_t>(begin), spelling.size(), spelling) != 0)
+		return false;
+	range.file = inclusion.entry_name();
+	range.begin_byte = begin;
+	range.end_byte = end;
+	return true;
 }
 
 uint64_t Preprocessor::presumed_line(uint32_t location)

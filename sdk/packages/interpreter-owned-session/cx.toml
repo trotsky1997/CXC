@@ -1,0 +1,30 @@
+[package]
+name = "cxc-interpreter-owned-session"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[execution]
+mode = "interpret"
+entry = "main"
+
+[execution.limits]
+steps = 800000
+depth = 64
+memory = 262144
+objects = 256
+input = 0
+output = 1024
+
+[native]
+kind = "app"
+sources = [
+  "sdk/examples/interpreter-owned-session/main.cpp",
+  "sdk/examples/interpreter-owned-session/session.cpp",
+]
+
+[native.common]
+includes = ["sdk/runtime/include", "sdk/examples/interpreter-owned-session"]

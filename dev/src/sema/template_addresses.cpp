@@ -128,18 +128,6 @@ bool DescribeSubobject(Analyzer& analyzer, const Type* type, const SubobjectAddr
 
 } // namespace
 
-bool AddressParameterType(const Type* type)
-{
-	type = type->unqualified;
-	return type->kind == TypeKind::Pointer || type->kind == TypeKind::LValueReference ||
-		type->kind == TypeKind::MemberPointer || IsNullptrType(type);
-}
-
-bool AddressArgument(const Type* argument)
-{
-	return argument->kind == TypeKind::Value && AddressParameterType(argument->element);
-}
-
 const Type* Analyzer::structural_address(const ConstValue& value)
 {
 	const Type* type = value.type->unqualified->canonical;

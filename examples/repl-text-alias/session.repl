@@ -1,0 +1,19 @@
+using Count = int;
+using Total = Count;
+std::string title = "Hello";
+auto greeting = title + ", world";
+greeting += "!";
+Count bytes = greeting.size();
+auto first = greeting[0];
+Total sum(Count n) {
+    Total total = 0;
+    for (Count i = 0; i < n; i++) {
+        total += i;
+    }
+    return total;
+}
+greeting;
+sum(bytes);
+:vars
+:types
+:history greeting

@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "native/object/object_file.h"
+#include "native/link/gpu_relocations.h"
+#include "native/link/gpu_archives.h"
 #include "native/target.h"
 #include "support/telemetry.h"
 
@@ -30,6 +32,37 @@
 //   forms, range checked.
 namespace native {
 
+struct DeviceRelocationBatch
+{
+	std::string object;
+	std::string section;
+	std::string architecture;
+	uint64_t relocations = 0;
+	uint64_t pc_relative64 = 0;
+	link::RelocationDevice requested = link::RelocationDevice::cpu;
+	link::RelocationDevice used = link::RelocationDevice::cpu;
+	bool eligible = false;
+	bool attempted = false;
+	bool completed = false;
+	bool fallback = false;
+	std::string reason;
+};
+
+struct DeviceSymbolBatch
+{
+	std::string architecture;
+	link::RelocationDevice requested = link::RelocationDevice::cpu;
+	link::RelocationDevice used = link::RelocationDevice::cpu;
+	uint64_t objects = 0;
+	uint64_t candidates = 0;
+	uint64_t names = 0;
+	bool eligible = false;
+	bool attempted = false;
+	bool completed = false;
+	bool fallback = false;
+	std::string reason;
+};
+
 struct LinkStats
 {
 	telemetry::Counter objects = 0;
@@ -45,12 +78,31 @@ struct LinkStats
 	telemetry::Counter bss_bytes = 0;
 	telemetry::Milliseconds runtime_ms = 0;
 	telemetry::Milliseconds link_ms = 0;
+	// Actual numeric device batches; ordinary CPU linking keeps these empty.
+	uint64_t device_relocation_cpu = 0;
+	uint64_t device_relocation_gpu = 0;
+	uint64_t device_relocation_fallback_sections = 0;
+	uint64_t device_relocation_pc64_cpu = 0, device_relocation_pc64_gpu = 0;
+	std::vector<DeviceRelocationBatch> device_batches;
+	// Actual initial-object symbol stage groups; runtime members still use
+	// the original incremental resolver. Default CPU linking leaves these zero.
+	uint64_t device_symbol_cpu = 0;
+	uint64_t device_symbol_gpu = 0;
+	uint64_t device_symbol_candidates = 0;
+	uint64_t device_symbol_fallbacks = 0;
+	DeviceSymbolBatch device_symbol_batch;
+	// Filled while ordinary AArch64 input archives are selected, before link().
+	uint64_t device_archive_cpu_queries = 0, device_archive_gpu_queries = 0;
+	uint64_t device_archive_candidates = 0, device_archive_selected_members = 0;
+	uint64_t device_archive_original_cpu_queries = 0, device_archive_fallbacks = 0;
+	std::vector<link::ArchiveDeviceBatch> device_archive_batches;
 };
 
 // Links `objects` into the executable `output`. Returns false with
 // `error` set for duplicate or unresolved symbols, a missing `main`,
 // unsupported relocations or an I/O failure.
 bool link_executable(std::vector<object::ObjectFile>& objects, const std::string& output, std::string& error,
-	LinkStats* stats, Target target = Target::Linux, bool startup = true, bool default_libraries = true);
+	LinkStats* stats, Target target = Target::Linux, bool startup = true, bool default_libraries = true,
+	link::RelocationDevice relocation_device = link::RelocationDevice::cpu);
 
 } // namespace native

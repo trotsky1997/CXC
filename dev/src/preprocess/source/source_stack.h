@@ -64,6 +64,12 @@ protected:
 
 class EmbeddedResource;
 
+struct SourceLexicalUsage
+{
+    uint64_t cpu_files = 0;
+    uint64_t gpu_files = 0;
+};
+
 // The stack of files being read, as preprocessing tokens for the
 // preprocessor. White space and new-lines become token flags; identifiers
 // are interned; spellings the lexer built in scratch storage are copied into
@@ -118,6 +124,8 @@ public:
 	// Hosted lexical extensions (hexadecimal pp-numbers and opaque comment
 	// bytes) in the files entered from now on.
 	void set_hosted(bool enabled) { hosted_ = enabled; }
+	void set_compile_device(cxc::gpu_compile::Device device) { compile_device_ = device; }
+	SourceLexicalUsage lexical_usage() const { return lexical_usage_; }
 	void set_keep_comments(bool enabled) { keep_comments_ = enabled; }
 	void set_assembler(bool enabled) { assembler_ = enabled; }
 	void set_report_splices(bool on) { report_splices_ = on; }
@@ -171,6 +179,8 @@ private:
 	TextState text_state_ = TextState::Source;
 	bool allow_va_args_;
 	bool hosted_;
+	cxc::gpu_compile::Device compile_device_ = cxc::gpu_compile::Device::cpu;
+	SourceLexicalUsage lexical_usage_;
 	bool assembler_ = false;
 	bool keep_comments_ = false;
 	bool report_splices_ = false;

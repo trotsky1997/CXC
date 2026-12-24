@@ -1,5 +1,6 @@
 #include "native/object/host_builtins.h"
 #include "native/object/object_compiler.h"
+#include "native/object/gpu_leaf.h"
 #include "opt/optimizer.h"
 
 #include "lowir/assembly.h"
@@ -109,7 +110,8 @@ class ObjectCompiler
 {
 public:
 	ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhModel eh_model, int optimization_level,
-		bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options);
+		bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options,
+		cxc::gpu_compile::Device compile_device);
 
 	// Selects and encodes one function definition.
 	void function(lowir::SymbolId symbol);
@@ -122,6 +124,7 @@ private:
 	const lowir::JumpThunk* jump_thunk(lowir::SymbolId symbol);
 	const lowir::JumpThunk* equivalent_entry(lowir::SymbolId symbol);
 	void declare_symbols();
+	bool emit_device_leaf(lowir::SymbolId symbol);
 	void emit_remaining();
 	bool local_function(uint32_t image_symbol) const;
 	void prune_functions();
@@ -164,6 +167,9 @@ private:
 	lowir::Program& program_;
 	ObjectFile* out_ = nullptr;
 	ObjectStats& stats_;
+	cxc::gpu_compile::Device compile_device_;
+	uint64_t device_leaf_functions_ = 0;
+	uint64_t device_leaf_instructions_ = 0;
 	std::unique_ptr<DwarfLines> debug_;
 	Image image_;
 	RuntimeSymbols runtime_;
@@ -244,8 +250,9 @@ private:
 };
 
 ObjectCompiler::ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhModel eh_model, int optimization_level,
-	bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options)
-	: program_(program), stats_(stats), selector_(program), emitter_(image_, runtime_, stats.emit),
+	bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options,
+	cxc::gpu_compile::Device compile_device)
+	: program_(program), stats_(stats), compile_device_(compile_device), selector_(program), emitter_(image_, runtime_, stats.emit),
 	  assembly_text_(code_options.assembly_text), code16gcc_(code_options.code16gcc),
 	  share_entries_(optimization_level >= 1), eh_model_(eh_model), position_independent_(position_independent),
 	  kernel_model_(code_options.kernel_model),
@@ -492,6 +499,70 @@ void ObjectCompiler::check_i386_function(lowir::SymbolId symbol) const
 		}
 }
 
+bool ObjectCompiler::emit_device_leaf(lowir::SymbolId symbol)
+{
+	using cxc::gpu_compile::Device;
+	if (compile_device_ == Device::cpu)
+		return false;
+	// Assembly views need the existing instruction/inline-module record. Census
+	// mode likewise keeps its normal MIR account rather than inventing one.
+	if (assembly_text_ || code16gcc_ || stats_.census || target_model::is_i386(image_.target))
+	{
+		++stats_.device_leaf_fallbacks;
+		return false;
+	}
+	const auto phase = stats_.clocks ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+	const auto generated = generate_leaf_object_code(program_, symbol, image_.target, compile_device_);
+	if (stats_.clocks)
+		stats_.encode_ms += milliseconds_since(phase);
+	if (generated.state == LeafObjectState::Unsupported)
+	{
+		++stats_.device_leaf_fallbacks;
+		return false;
+	}
+	if (generated.state == LeafObjectState::DeviceError)
+		throw BackendError(std::string("GPU leaf encoding failed for ") + program_.spelling(program_.symbols[symbol].name) + ": " + generated.reason);
+	if (generated.symbol != symbol || generated.bytes.empty())
+		throw BackendError("leaf device stage did not return owned function bytes");
+	auto& text = image_.text();
+	while (text.size() % 16 != 0)
+		text.push_back(0xcc);
+	const uint64_t base = text.size();
+	text.insert(text.end(), generated.bytes.begin(), generated.bytes.end());
+	image_.define(symbol, Section::Text, base);
+	image_.align_code(symbol, 16);
+	ranges_.push_back(CodeRange{symbol, base, text.size(), 0, 0, false});
+	++device_leaf_functions_;
+	device_leaf_instructions_ += generated.lowir_instructions;
+	stats_.emit.code_bytes += generated.bytes.size();
+    stats_.emit.returns += generated.return_instructions;
+	if (generated.used == Device::gpu)
+		++stats_.device_leaf_gpu;
+	else
+	{
+		++stats_.device_leaf_cpu;
+		if (compile_device_ == Device::automatic)
+			++stats_.device_leaf_fallbacks;
+	}
+	if (!generated.locations.empty())
+	{
+		if (!debug_)
+			debug_.reset(new DwarfLines());
+		Function machine;
+		machine.symbol = symbol;
+		machine.omit_frame_pointer = true;
+		const auto& function = program_.functions[program_.symbols[symbol].detail];
+		debug_->append(symbol, static_cast<uint32_t>(generated.bytes.size()), function.location,
+			generated.locations, machine, 0);
+	}
+	if (symbol >= emitted_.size())
+		emitted_.resize(std::max<size_t>(symbol+1, emitted_.size()*2), 0);
+	emitted_[symbol] = 1;
+	if (eh_model_ == EhModel::Host)
+		record_unwind(static_cast<uint32_t>(ranges_.size()-1), false);
+	return true;
+}
+
 void ObjectCompiler::function(lowir::SymbolId symbol)
 {
 	if (target_model::is_i386(image_.target))
@@ -526,6 +597,8 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 		emitted_[symbol] = 1;
 		return;
 	}
+	if (extra_preserved == 0 && emit_device_leaf(symbol))
+		return;
 	if (!stats_.clocks && !stats_.census)
 	{
 		selector_.select(symbol, mir_, extra_preserved);
@@ -611,6 +684,8 @@ void ObjectCompiler::emit_remaining()
 		program_.functions[symbol.detail].body.reset();
 	}
 	stats_.select = selector_.stats();
+	stats_.select.functions += device_leaf_functions_;
+	stats_.select.lowir_instructions += device_leaf_instructions_;
 	// A declared thread-local wrapper returns its object's address.
 	for (lowir::SymbolId s = 0; s < program_.symbols.size(); ++s)
 	{
@@ -1592,9 +1667,10 @@ void ObjectCompiler::finish(ObjectFile& out)
 }
 
 ObjectBuilder::ObjectBuilder(lowir::Program& program, ObjectStats& stats, EhModel eh_model, int optimization_level,
-	bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options)
+	bool position_independent, Target target, bool red_zone, bool function_sections, X86CodeOptions code_options,
+	cxc::gpu_compile::Device compile_device)
 	: compiler_(new ObjectCompiler(program, stats, eh_model, optimization_level, position_independent, target, red_zone,
-		  function_sections, code_options))
+		  function_sections, code_options, compile_device))
 {}
 
 ObjectBuilder::~ObjectBuilder()
@@ -1727,7 +1803,7 @@ void recover_jump_thunks(lowir::Program& program, EhModel eh_model)
 
 bool compile_object(lowir::Program& program, object::ObjectFile& out, std::string& error, ObjectStats* stats,
 	EhModel eh_model, int optimization_level, bool position_independent, Target target, bool red_zone,
-	bool function_sections, X86CodeOptions code_options)
+	bool function_sections, X86CodeOptions code_options, cxc::gpu_compile::Device compile_device)
 {
 	const auto architecture = target_model::describe(target).architecture;
 	if ((architecture != target_model::Architecture::X86_64 && architecture != target_model::Architecture::I386) ||
@@ -1740,7 +1816,7 @@ bool compile_object(lowir::Program& program, object::ObjectFile& out, std::strin
 	try
 	{
 		ObjectBuilder builder(program, stats != nullptr ? *stats : local, eh_model, optimization_level,
-			position_independent, target, red_zone, function_sections, code_options);
+			position_independent, target, red_zone, function_sections, code_options, compile_device);
 		builder.finish(out);
 	}
 	catch (const BackendError& e)

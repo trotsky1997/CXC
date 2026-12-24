@@ -2,6 +2,8 @@
 
 #include "preprocess/lexer/char_classes.h"
 
+#include <algorithm>
+
 namespace {
 
 // [lex.ccon] 2.14.3 simple-escape-sequence characters after the backslash.
@@ -98,6 +100,18 @@ const PPToken& PPLexer::lex_quoted_literal(PPTokenKind plain, PPTokenKind user_d
 	// character-literal and later phases reject it as a literal.
 	const SourceChar opening = cur_;
 	const int32_t quote = opening.code_point;
+	// A complete plain ASCII literal can be copied without reprocessing
+	// escapes or changing its source coordinates. All complex spellings
+	// still take the normal translation-reader path below.
+	const auto& hints = lexical_hints_.simple_quoted;
+	const auto found = std::lower_bound(hints.begin(), hints.end(), opening.begin,
+		[](const cxc::gpu_compile::PhysicalLexRun& run, uint32_t offset) { return run.first < offset; });
+	if (opening.end == opening.begin + 1 && found != hints.end() &&
+		found->first == opening.begin && found->second > opening.end && found->second <= source_.size()) {
+		append_source_bytes(opening.begin, found->second);
+		cur_ = reader_.logical(found->second);
+		return finish_literal(plain, user_defined);
+	}
 	take(cur_);
 	for (;;)
 	{

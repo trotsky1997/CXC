@@ -15,6 +15,8 @@ extern "C" unsigned cxcrt_hardware_concurrency() noexcept;
 extern "C" void cxcrt_thread_yield() noexcept;
 extern "C" void* cxcrt_launch(void (*)(void*), void*, __SIZE_TYPE__) noexcept;
 extern "C" bool cxcrt_join(void*) noexcept;
+// Non-consuming absolute monotonic wait: complete=1, timeout=0, error=-1.
+extern "C" int cxcrt_worker_wait_until(void*, unsigned long long) noexcept;
 extern "C" [[noreturn]] void cxcrt_exit(int) noexcept;
 
 namespace cx::rt

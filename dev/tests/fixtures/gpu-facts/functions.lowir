@@ -1,0 +1,17 @@
+function @literal() -> i32 {
+  block ^entry:
+    %answer = binary add i32 17, 25
+    %invalid = binary div i32 1, 0
+    %wide = binary udiv i64 84, 2
+    return i32 %answer
+}
+function @paths(%condition : i1) -> i32 {
+  block ^entry:
+    branch %condition, ^yes, ^no
+  block ^yes:
+    return i32 5
+  block ^no:
+    return i32 6
+  block ^dead:
+    return i32 7
+}

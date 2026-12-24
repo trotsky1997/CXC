@@ -20,6 +20,19 @@ template<class T> int f(T t) { return match (t) { case 42 => 1; case _ => 0; }; 
 int g() { return f(42); }
 """, "--experimental=pattern-matching")
 example("ordinary C++", "", "int twice(int a) { return a+a; }")
+
+# Owning variant storage can change active alternatives and destroy old
+# referents, including a failed emplacement followed by a caught exception.
+variant_header = "#include <variant>\n"
+example("variant borrow live", "", variant_header +
+        "int f(){std::variant<int,long> v{3};const int& x=std::get<int>(v);return x;}")
+example("variant borrow emplace", "CX2003", variant_header +
+        "int f(){std::variant<int,long> v{3};const int& x=std::get<int>(v);v.emplace<long>(4);return x;}")
+example("variant mutable parameter invalidates borrow", "CX2003", variant_header +
+        "void update(std::variant<int,long>&);int f(){std::variant<int,long> v{3};const int& x=std::get<int>(v);update(v);return x;}")
+example("variant borrow ends before emplace", "", variant_header +
+        "long f(){std::variant<int,long> v{3};{const int& x=std::get<int>(v);(void)x;}v.emplace<long>(4);return std::get<long>(v);}")
+
 example("unevaluated pointer", "", "int f(int *p){return sizeof(*p)==sizeof(int);}")
 example("multiply", "", "int f(int a, int b){return a*b;}")
 example("aliases", "CX1003", "using Ptr=int*; int f(Ptr p){return *p;}")

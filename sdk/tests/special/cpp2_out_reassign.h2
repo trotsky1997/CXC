@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// Assignment after catching the failed out call restores the slot.
+fail: (out value: int) = {
+    throw 1;
+    value = 42;
+}
+
+main: () -> int = {
+    value: int;
+    try {
+        fail(out value);
+    } catch (...) {
+        value = 7;
+    }
+    return value == 7 ? 0 : 1;
+}

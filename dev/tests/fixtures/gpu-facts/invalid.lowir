@@ -1,0 +1,4 @@
+function @broken() -> i32 {
+  block ^entry:
+    return i32 %missing
+}

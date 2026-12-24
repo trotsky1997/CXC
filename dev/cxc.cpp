@@ -1,8 +1,13 @@
 // CXC's two compilation paths share one option planner. The native path
 // enters the cppgm compiler in-process, including all --emit-* requests.
 #include "cxc_platform.h"
+#include "cxc_interpret.h"
 #include <algorithm>
 #include <memory>
+#include <limits>
+#ifndef CXC_CROSS_MINGW
+#include "src/gpu_compile/stages.hpp"
+#endif
 #ifdef CXC_LINK_GNU
 extern "C" int cxc_gnu_main(int argc, char** argv);
 #endif
@@ -20,6 +25,8 @@ const char kUpstream[] = "4ce048f93c9e00461b22ef3942136948da35275e";
 struct Request
 {
 	std::string engine = "auto";
+	std::string compile_device = "cpu";
+	bool compile_device_explicit = false;
 	std::string standard;
 	std::string runtime = "auto";
 	std::string safety;
@@ -28,6 +35,7 @@ struct Request
 	std::string error;
 	Strings features;
 	Strings rest;
+	std::size_t frontend_rest_offset = 0;
 	bool native = false;
 	bool internal_link = false;
 	bool version = false;
@@ -45,6 +53,8 @@ struct Request
 	bool compile_only = false;
 	bool static_runtime = false;
 	bool custom_entry = false;
+	bool interpret = false, execution_mode_explicit = false;
+	Strings interpreter_arguments;
 };
 
 bool begins(const std::string& value, const char* prefix)
@@ -56,6 +66,15 @@ bool hosted()
 {
 #ifdef CXC_LINK_GNU
 	return true;
+#else
+	return false;
+#endif
+}
+
+bool gpu_stage_built()
+{
+#ifndef CXC_CROSS_MINGW
+	return gpu_compile::gpu_backend_built();
 #else
 	return false;
 #endif
@@ -115,11 +134,49 @@ bool header_name(const std::string& value)
 
 void parse(Request& request, const Strings& args)
 {
-	std::string language;
-	bool header = false, other = false;
+	std::string language, interpreted_source;
+	bool header = false, other = false, inferred_c = false;
+	bool argv_mode = false, program_named = false;
+	size_t program_argument_count = 0, scalar_argument_count = 0;
 	for (size_t i = 1; i < args.size(); ++i)
 	{
 		const std::string& arg = args[i];
+		if (arg == "--interpret" || begins(arg, "--mode=") || begins(arg, "--execution-mode=") || arg == "--mode" || arg == "--execution-mode")
+		{
+			std::string mode = arg == "--interpret" ? "interpret" : arg.find('=') != std::string::npos ? arg.substr(arg.find('=') + 1) : i + 1 < args.size() ? args[++i] : "";
+			if (mode != "compile" && mode != "interpret") request.error = "execution mode requires compile or interpret";
+			else if (request.execution_mode_explicit && request.interpret != (mode == "interpret")) request.error = "conflicting execution modes";
+			else { request.interpret = mode == "interpret"; request.execution_mode_explicit = true; }
+			continue;
+		}
+		if (arg == "--interpret-argv")
+		{
+			argv_mode = true; request.interpreter_arguments.push_back("--argv"); continue;
+		}
+		if (begins(arg, "--interpret-entry") || begins(arg, "--interpret-max-") || begins(arg,"--interpret-arg") || begins(arg,"--interpret-program-"))
+		{
+			const size_t equal = arg.find('=');
+			const std::string flag = arg.substr(0, equal);
+			std::string translated = flag == "--interpret-program-name" ? "--program-name" : flag == "--interpret-program-arg" ? "--program-arg" :
+				flag == "--interpret-arg" ? "--arg" : flag == "--interpret-entry" ? "--entry" : flag == "--interpret-max-steps" ? "--max-steps" :
+				flag == "--interpret-max-depth" ? "--max-depth" : flag == "--interpret-max-memory" ? "--max-memory" : flag == "--interpret-max-objects" ? "--max-objects" : flag == "--interpret-max-output" ? "--max-output" : flag == "--interpret-max-input" ? "--max-input" : "";
+			const bool supplied = equal != std::string::npos || i + 1 < args.size();
+			std::string value = equal != std::string::npos ? arg.substr(equal + 1) : i + 1 < args.size() ? args[++i] : "";
+			const bool program_value = translated == "--program-name" || translated == "--program-arg";
+			if (translated.empty() || !supplied || (!program_value && value.empty()) ||
+				(!program_value && translated != "--entry" && translated != "--arg" && value.find_first_not_of("0123456789") != std::string::npos))
+				request.error = "invalid interpreter option or budget";
+			else {
+				if (translated == "--arg") ++scalar_argument_count;
+				if (translated == "--program-name") {
+					if (program_named) request.error = "specify interpreted program name only once";
+					program_named = true;
+				}
+				if (translated == "--program-arg" && ++program_argument_count > 256) request.error = "program argument count exceeds 256";
+				request.interpreter_arguments.push_back(translated); request.interpreter_arguments.push_back(value);
+			}
+			continue;
+		}
 		if (arg == "--")
 		{
 			request.end_options = true;
@@ -132,11 +189,23 @@ void parse(Request& request, const Strings& args)
 			request.engine = args[++i];
 		else if (arg == "--backend")
 			request.error = "missing --backend value";
+		else if (begins(arg, "--compile-device="))
+		{
+			request.compile_device = arg.substr(17);
+			request.compile_device_explicit = true;
+		}
+		else if (arg == "--compile-device" && i + 1 < args.size())
+		{
+			request.compile_device = args[++i];
+			request.compile_device_explicit = true;
+		}
+		else if (arg == "--compile-device")
+			request.error = "missing --compile-device value";
 		else if (arg == "--version")
 			request.version = true;
 		else if (arg == "--help" || arg == "-h")
 			request.help = true;
-		else if (arg == "--print-plan" || arg == "--print-config")
+		else if (arg == "--print-plan" || arg == "--print-config" || arg == "--plan")
 			request.plan = true;
 		else if (arg == "--json")
 		{
@@ -210,16 +279,18 @@ void parse(Request& request, const Strings& args)
 				begins(arg, "--entry=") || begins(arg, "-Wl,-e,") || begins(arg, "-Wl,--entry=") ||
 				begins(arg, "-Wl,--entry,") || begins(arg, "-Wl,-e=");
 			request.static_runtime |= arg == "-static" || arg == "-static-libstdc++" || arg == "-static-pie";
-			if (begins(arg, "-x") && arg.size() > 2)
+			if ((begins(arg, "-x") && arg.size() > 2) || begins(arg, "--language="))
 			{
-				language = arg.substr(2);
+				language = begins(arg, "--language=") ? arg.substr(11) : arg.substr(2);
 				request.c_input = language == "c" || language == "c-header" || language == "assembler" ||
 					language == "assembler-with-cpp";
 			}
 			else if (arg == "-" || (!arg.empty() && arg[0] != '-'))
 			{
 				++request.inputs;
+				if (request.inputs == 1) interpreted_source = arg;
 				const bool automatic = language.empty() || language == "none";
+				if(automatic && arg.size()>2 && arg.compare(arg.size()-2,2,".c")==0) inferred_c=true;
 				if (header_language(language) || (automatic && header_name(arg)))
 					header = true;
 				else
@@ -230,7 +301,7 @@ void parse(Request& request, const Strings& args)
 			{
 				const std::string& value = args[++i];
 				request.rest.push_back(value);
-				if (arg == "-x")
+				if (arg == "-x" || arg == "--language")
 				{
 					language = value;
 					request.c_input = value == "c" || value == "c-header" || value == "assembler" ||
@@ -241,7 +312,35 @@ void parse(Request& request, const Strings& args)
 			}
 		}
 	}
-	// A PCH is a compiler output. Link flags such as -static-libstdc++
+	if (argv_mode && scalar_argument_count) request.error = "--interpret-argv and typed --interpret-arg values are mutually exclusive";
+	if (!argv_mode && (program_named || program_argument_count)) request.error = "interpreted program name and arguments require --interpret-argv";
+	if (argv_mode && !program_named && request.inputs >= 1) {
+		const auto slash = interpreted_source.find_last_of("/\\");
+		request.interpreter_arguments.push_back("--program-name");
+		request.interpreter_arguments.push_back(interpreted_source == "-" ? "<stdin>" : interpreted_source.substr(slash == std::string::npos ? 0 : slash + 1));
+	}
+	if (request.interpret)
+	{
+		request.native = request.compile_only = true;
+		// Interpretation enters the actual C frontend for C dialects. Infer .c
+		// only when neither -x nor -std explicitly chooses another language.
+		const bool automatic=language.empty() || language=="none";
+		if(request.standard.empty() && ((automatic && inferred_c && request.inputs>=1) || language=="c"))
+		{
+			request.c_input=true; request.standard="c23";
+		}
+		else if(!request.standard.empty() &&
+			((begins(request.standard,"c") && !begins(request.standard,"c++")) ||
+			 (begins(request.standard,"gnu") && !begins(request.standard,"gnu++")) || begins(request.standard,"iso9899:")))
+			request.c_input=true;
+	}
+	if (!request.interpreter_arguments.empty() && !request.interpret) request.error = "interpreter options require --interpret";
+	if (request.interpret && std::any_of(request.rest.begin(),request.rest.end(),[](const std::string& a) { return begins(a,"--emit-compile-facts="); }))
+		request.error = "compile facts require native compilation mode";
+	if (request.interpret && std::any_of(request.rest.begin(), request.rest.end(),
+        [](const std::string& arg) { return begins(arg, "--emit-link-facts="); }))
+        request.error = "link facts require a native ELF executable link";
+    // A PCH is a compiler output. Link flags such as -static-libstdc++
 	// can otherwise give the GNU driver a spurious linker input.
 	if (header && !other)
 		request.compile_only = request.skip_runtime = true;
@@ -251,6 +350,10 @@ void parse(Request& request, const Strings& args)
 		request.engine = "gcc";
 	if (request.engine != "native" && request.engine != "gcc")
 		request.error = "unsupported backend '" + request.engine + "'";
+	if (request.compile_device != "cpu" && request.compile_device != "gpu" && request.compile_device != "auto")
+		request.error = "--compile-device requires cpu, gpu or auto";
+	if (request.engine == "gcc" && request.compile_device == "gpu")
+		request.error = "--compile-device=gpu requires --backend=native; the hosted GNU frontend has no device-stage hook";
 #ifdef CXC_CROSS_MINGW
 	if (request.engine == "native")
 		request.error = "this Windows cross driver only emits code through the hosted backend";
@@ -308,6 +411,12 @@ Strings command(const std::string& engine, Request& request)
 {
 	const bool native = request.engine == "native";
 	Strings args(1, engine);
+	if (native && request.compile_device_explicit)
+	{
+		args.push_back("--compile-device=" + request.compile_device);
+		if(request.json && request.compile_device!="cpu" && std::find(request.rest.begin(),request.rest.end(),"--stats")==request.rest.end())
+			args.push_back("--stats");
+	}
 	if (request.standard.empty() && !request.c_input && !request.no_defaults)
 		request.standard = request.features.empty() ? "c++23" : "c++29";
 	if (!request.standard.empty())
@@ -374,6 +483,8 @@ Strings command(const std::string& engine, Request& request)
 #endif
 	}
 	args.insert(args.end(), request.features.begin(), request.features.end());
+	if (request.interpret) args.push_back("-g");
+	request.frontend_rest_offset = args.size();
 	args.insert(args.end(), request.rest.begin(), request.rest.end());
 	// Resolve the hosted extensions after user objects. MinGW C++23 print
 	// references the terminal helpers here. The linker extracts only needed
@@ -419,6 +530,7 @@ Strings command(const std::string& engine, Request& request)
 #if defined(_WIN32) || defined(CXC_CROSS_MINGW)
 		args.push_back("-lsynchronization");
 		args.push_back("-lkernel32");
+		args.push_back("-lbcrypt");
 #endif
 		args.push_back("-Wl,--end-group");
 	}
@@ -673,6 +785,108 @@ void print_stream(const char* name, const std::string& data)
 		std::cout << '"' << base64(data) << '"';
 }
 
+bool device_counter(const std::string& line,const char* field,unsigned long long& value)
+{
+    auto at=line.find(field);
+    if(at==std::string::npos)return false;
+    at+=std::strlen(field);
+    const auto start=at;
+    value=0;
+    while(at<line.size()&&line[at]>='0'&&line[at]<='9')
+    {
+        const unsigned digit=unsigned(line[at++]-'0');
+        if(value>(std::numeric_limits<unsigned long long>::max()-digit)/10)return false;
+        value=value*10+digit;
+    }
+    return at!=start&&(at==line.size()||line[at]==' '||line[at]=='\r');
+}
+
+std::string device_word(const std::string& line,const char* field)
+{
+    auto at=line.find(field);
+    if(at==std::string::npos) return {};
+    at+=std::strlen(field);
+    const auto end=line.find_first_of(" \r\n",at);
+    return line.substr(at,end==std::string::npos?std::string::npos:end-at);
+}
+
+struct DeviceObservation
+{
+    const char* stage;
+    unsigned long long cpu,gpu,fallback,original_cpu,index_offset_bits,pc64_cpu,pc64_gpu;
+    std::string architecture;
+};
+
+void print_device_observations(const Request& request,const std::string& stream)
+{
+    std::vector<DeviceObservation> rows;
+    if(request.engine=="native")
+    {
+        std::size_t at=0;
+        while(at<stream.size())
+        {
+            const auto newline=stream.find('\n',at);
+            const auto stop=newline==std::string::npos?stream.size():newline;
+            const auto line=stream.substr(at,stop-at);
+            DeviceObservation value{};
+            if(begins(line,"cppgm compile stats ") &&
+                device_counter(line," device_leaf_cpu=",value.cpu) &&
+                device_counter(line," device_leaf_gpu=",value.gpu) &&
+                device_counter(line," device_leaf_fallbacks=",value.fallback))
+                value.stage="native-leaf-object";
+            else if(begins(line,"aarch64 leaf stage: ") &&
+                device_counter(line," cpu=",value.cpu) &&
+                device_counter(line," gpu=",value.gpu) &&
+                device_counter(line," fallback=",value.fallback))
+                value.stage="native-leaf-object";
+            else if(begins(line,"cppgm archive dispatch: ") &&
+                device_counter(line," cpu_queries=",value.cpu) &&
+                device_counter(line," gpu_queries=",value.gpu) &&
+                device_counter(line," original_cpu_queries=",value.original_cpu) &&
+                device_counter(line," fallback=",value.fallback))
+            {
+                value.stage="native-link-archives";
+                (void)device_counter(line," index_offset_bits=",value.index_offset_bits);
+            }
+            else if(begins(line,"cppgm symbol dispatch: ") &&
+                device_counter(line," cpu_names=",value.cpu) &&
+                device_counter(line," gpu_names=",value.gpu) &&
+                device_counter(line," fallback=",value.fallback))
+            {
+                value.stage="native-link-symbols";
+                value.architecture=device_word(line," architecture=");
+            }
+            else if(begins(line,"cppgm relocation dispatch: ") &&
+                device_counter(line," numeric_cpu=",value.cpu) &&
+                device_counter(line," numeric_gpu=",value.gpu) &&
+                device_counter(line," fallback_sections=",value.fallback))
+            {
+                value.stage="native-link-relocations";
+                (void)device_counter(line," pc64_cpu=",value.pc64_cpu);
+                (void)device_counter(line," pc64_gpu=",value.pc64_gpu);
+            }
+            if(value.stage)rows.push_back(value);
+            at=newline==std::string::npos?stream.size():newline+1;
+        }
+    }
+    std::cout<<",\"compileDeviceReport\":{\"gpuStageBuilt\":"<<(gpu_stage_built()?"true":"false")
+        <<",\"observationStatus\":"<<quoted(request.engine!="native"?"hosted-cpu":rows.empty()?"unreported":"observed")
+        <<",\"observations\":[";
+    for(std::size_t i=0;i<rows.size();++i)
+    {
+        if(i)std::cout<<',';
+        const auto& row=rows[i];
+        std::cout<<"{\"stage\":"<<quoted(row.stage)<<",\"cpu\":"<<row.cpu<<",\"gpu\":"<<row.gpu
+                 <<",\"fallbacks\":"<<row.fallback<<",\"originalCpu\":"<<row.original_cpu;
+        if(row.index_offset_bits) std::cout<<",\"indexOffsetBits\":"<<row.index_offset_bits;
+        if(!row.architecture.empty()) std::cout<<",\"architecture\":"<<quoted(row.architecture);
+        if(std::string(row.stage)=="native-link-relocations")
+            std::cout<<",\"pc64Cpu\":"<<row.pc64_cpu<<",\"pc64Gpu\":"<<row.pc64_gpu;
+        std::cout<<'}';
+    }
+    std::cout<<"]}";
+}
+
 struct Compilation
 {
 	Request request;
@@ -822,11 +1036,14 @@ struct Compilation
 		capture.cleanup();
 		std::cout << "{\"schema\":\"cxc.compile.v1\",\"ok\":" << (exit_code || !error.empty() ? "false" : "true")
 				  << ",\"exitCode\":" << exit_code << ",\"backend\":" << quoted(request.engine)
+				  << ",\"compileDeviceRequested\":" << quoted(request.compile_device)
+				  << ",\"compileDevicePath\":" << quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification")
 				  << ",\"standard\":" << quoted(request.standard) << ",\"runtime\":" << quoted(request.runtime)
 				  << ",\"diagnosticFacts\":" << (capability ? "\"cxc.diagnostic-facts.v1\"" : "null")
 				  << ",\"factsStatus\":" << quoted(facts_status) << ",\"diagnostics\":[" << diagnostics << ']';
 		if (!error.empty())
 			std::cout << ",\"error\":" << quoted(error);
+		print_device_observations(request,err);
 		print_stream("stdout", out);
 		print_stream("stderr", err);
 		std::cout << "}\n";
@@ -839,6 +1056,10 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 	const auto reports = request.engine == "gcc" ? frontend_reports(self) : FrontendReports{};
 	std::cout << "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":" << quoted(kVersion)
 			  << ",\"upstream\":" << quoted(kUpstream) << ",\"backend\":" << quoted(request.engine)
+			  << ",\"compileDeviceRequested\":" << quoted(request.compile_device)
+			  << ",\"compileDevicePath\":" << quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification")
+			  << ",\"gpuStageBuilt\":" << (gpu_stage_built() ? "true" : "false")
+			  << ",\"compileDeviceStages\":" << (request.engine == "native" && request.compile_device != "cpu" ? "[\"byte-classification\",\"native-leaf-object\",\"native-link-archives\",\"native-link-symbols\",\"native-link-relocations\"]" : "[]")
 			  << ",\"inProcess\":true,\"gnuDriver\":" << (hosted() ? "\"17-20261213\"" : "null")
 			  << ",\"runtime\":" << quoted(request.runtime) << ",\"standard\":" << quoted(request.standard)
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
@@ -876,14 +1097,26 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 }
 
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
+					  "  --interpret | --mode=interpret  native lowering to LowIR and bounded interpretation\n"
+					  "  --interpret-entry=NAME          explicit LowIR function entry (default main)\n"
+					  "  --interpret-arg=KIND:VALUE       explicit typed scalar entry argument (repeatable)\n"
+					  "  --interpret-argv                owned main(int,char**) program arguments\n"
+					  "  --interpret-program-arg=TEXT    repeat program arguments; requires --interpret-argv\n"
+					  "  --interpret-program-name=TEXT   override argv[0] (default source filename)\n"
+					  "  --interpret-max-steps=N         interpreter instruction budget\n"
+					  "  cxc repl [--jsonl] [--script FILE]  persistent scalar interpreter session\n"
+					  "  --compile-device=cpu|gpu|auto    compiler execution device (native byte classification)\n"
 #ifdef CXC_CROSS_MINGW
 					  "  --backend=gcc                   Windows x64 cross compiler for Linux x64\n"
 #else
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
 					  "  --linker=cxclinker              native in-process link (also --internal-link)\n"
-					  "  --emit-ast|--emit-types|--emit-semantics|--emit-lowir  native compiler views\n"
+					  "  --emit-ast|--emit-types|--emit-semantics|--emit-editor-facts|--emit-lowir  native compiler views\n"
+					  "  --emit-compile-facts=FILE        native LowIR analysis report, including GPU dataflow\n"
+					  "  --emit-link-facts=FILE           native ELF linker device report\n"
 #endif
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
+					  "  -std=c90|c99|c11|c17|c23        native C dialect (interpret .c defaults to c23)\n"
 					  "  --strict|--verified [--portable]   enforce the CXC safety subset\n"
 					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
@@ -896,11 +1129,26 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 
 int run(const Strings& args)
 {
+	if (args.size() > 1 && args[1] == "repl")
+	{
+		Strings invocation(1, interpretation::component(program_path(args[0]), "cxc-repl"));
+		invocation.insert(invocation.end(), args.begin() + 2, args.end());
+		return interpretation::run_component(invocation);
+	}
 	Request request;
 	parse(request, args);
 	const std::string self = program_path(args[0]);
 	const std::string selected = choose(self, request);
 	Strings cmd = command(selected, request);
+	if (request.interpret)
+	{
+		if (request.help && request.error.empty()) { std::cout << kUsage; return 0; }
+#ifndef CXC_CROSS_MINGW
+		return interpretation::execute(request, cmd, self, cxc_native_main);
+#else
+		return interpretation::failure("native interpretation is unavailable in this cross driver", request.json);
+#endif
+	}
 	if (request.json && !request.plan && !request.help && !request.version)
 	{
 		std::unique_ptr<Compilation> result(new Compilation(request, self));

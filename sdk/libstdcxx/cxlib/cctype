@@ -1,0 +1,9 @@
+#pragma once
+
+#if defined(__GNUC__) || defined(__clang__)
+#include_next <cctype>
+#else
+#include <cx/ctype.hpp>
+#endif
+
+#include <cx/ctype.hpp>

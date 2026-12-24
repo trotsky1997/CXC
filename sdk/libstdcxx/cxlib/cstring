@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <cstring>
+#if !__STDC_HOSTED__
+#include <cx/string_duplication.hpp>
+#include <cx/string_explicit_copy.hpp>
+namespace std { using ::strdup, ::strndup; }
+#endif

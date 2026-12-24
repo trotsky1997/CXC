@@ -13,6 +13,7 @@
 #include "sema/analyzer.h"
 #include "sema/semantic_dump.h"
 #include "sema/semantics_dump.h"
+#include "sema/editor_facts_dump.h"
 #include "support/internal_error.h"
 #include "support/telemetry.h"
 #include "support/tool_errors.h"
@@ -43,6 +44,7 @@ enum class EmitMode
 	Ast,
 	Types,
 	Semantics,
+	EditorFacts,
 	LowIR,
 };
 
@@ -191,6 +193,7 @@ EmitMode parse_emit_mode(vector<string>& args)
 	consume_emit_flag(args, "--emit-ast", EmitMode::Ast, mode);
 	consume_emit_flag(args, "--emit-types", EmitMode::Types, mode);
 	consume_emit_flag(args, "--emit-semantics", EmitMode::Semantics, mode);
+	consume_emit_flag(args, "--emit-editor-facts", EmitMode::EditorFacts, mode);
 	consume_emit_flag(args, "--emit-lowir", EmitMode::LowIR, mode);
 	return mode;
 }
@@ -278,7 +281,8 @@ int optimization_level(const string& arg)
 	return level.size() > 1 || level[0] > '3' ? 3 : level[0] - '0';
 }
 
-SourceOutputInvocation parse_source_output_invocation(const vector<string>& args, bool allow_lowir_options)
+SourceOutputInvocation parse_source_output_invocation(const vector<string>& args, bool allow_lowir_options,
+	bool stdout_by_default = false)
 {
 	bool explicit_outfile = false;
 	string forced_includes;
@@ -508,10 +512,11 @@ SourceOutputInvocation parse_source_output_invocation(const vector<string>& args
 		inputs.push_back(args[i]);
 	}
 
-	if (!explicit_outfile || inputs.empty())
+	if ((!explicit_outfile && !stdout_by_default) || inputs.empty())
 	{
 		throw InvocationError("invalid usage");
 	}
+	if (!explicit_outfile && stdout_by_default) invocation.outfile.clear();
 	// Like -c, read forced headers after all command-line macro changes.
 	invocation.command_line += forced_includes;
 	if (!invocation.popcnt_explicit)
@@ -614,6 +619,8 @@ bool consume_dependency_option(const vector<string>& args, size_t& i)
 
 bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
+	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts="))
+		return true;
 	if (args[i] == "-trigraphs" || args[i] == "--trigraphs")
 		return true;
 	backend::WasmLinkOptions link_options;
@@ -1085,14 +1092,29 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 // analyzed in semantics mode (typed expressions, conversions, calls and
 // statement rules on top of the PA6 graph) and dumped in command-line order
 //. Any preprocessing, syntax or semantic error fails the whole run.
-int run_emit_semantics_mode(vector<string> args)
+int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 {
+    std::string editor_device = "cpu";
+    for (const auto& argument : args)
+        if (argument.compare(0,17,"--compile-device=") == 0) editor_device = argument.substr(17);
 	const bool stats = consume_stats_flag(args);
-	const SourceOutputInvocation invocation = parse_source_output_invocation(args, false);
+	const SourceOutputInvocation invocation = parse_source_output_invocation(args, editor_facts, editor_facts);
+	if (editor_facts && invocation.inputs.size() != 1) {
+		cerr << "ERROR: --emit-editor-facts requires exactly one translation unit" << endl;
+		return EXIT_FAILURE;
+	}
 	SourcePreprocessors preprocessors(invocation);
-	// The output file's contents are unspecified after a failure.
-	ofstream out(invocation.outfile, ios::binary);
-	out << invocation.inputs.size() << " translation units\n";
+	// Standalone semantic facts are consumed directly by CX over stdout.
+	ofstream output_file;
+	ostream* output = &cout;
+	if (!editor_facts || (!invocation.outfile.empty() && invocation.outfile != "-"))
+	{
+		output_file.open(invocation.outfile, ios::binary);
+		if (!output_file) { cerr << "ERROR: cannot open semantic output file" << endl; return EXIT_FAILURE; }
+		output = &output_file;
+	}
+	ostream& out = *output;
+	if (!editor_facts) out << invocation.inputs.size() << " translation units\n";
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1133,9 +1155,17 @@ int run_emit_semantics_mode(vector<string> args)
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
 			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			sema::PrintSemanticsDump(unit.tree(), graph, out);
-			out << "end translation unit\n";
+			if (editor_facts)
+			{
+				const auto lexical_usage = unit.lexical_usage();
+				sema::PrintEditorFacts(unit.tree(), unit.positions(), invocation.inputs[i], out, &graph,
+					editor_device, &lexical_usage);
+			}
+			else {
+				out << "start translation unit " << (i + 1) << "\n";
+				sema::PrintSemanticsDump(unit.tree(), graph, out);
+				out << "end translation unit\n";
+			}
 			if (stats)
 			{
 				report_types_stats(
@@ -1426,6 +1456,8 @@ int run_cppgm(const vector<string>& raw_args)
 		return run_emit_types_mode(args);
 	case EmitMode::Semantics:
 		return run_emit_semantics_mode(args);
+	case EmitMode::EditorFacts:
+		return run_emit_semantics_mode(args, true);
 	case EmitMode::LowIR:
 		return run_emit_lowir_mode(args);
 	case EmitMode::None:

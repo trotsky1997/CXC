@@ -412,6 +412,21 @@ bool Parser::collect_attribute_specifiers(Attribute*& list, bool* standard, CAli
 					keep(attribute);
 				}
 				else if (!token.scoped && token.name != nullptr &&
+					(std::strcmp(token.name->spelling, "nodiscard") == 0 ||
+					 std::strcmp(token.name->spelling, "__nodiscard__") == 0))
+				{
+					attribute.kind = AttributeKind::Nodiscard;
+					if (accept(TokenKind::OP_LPAREN))
+					{
+						if (!tok().is_literal() || (tok().flags & kStringLiteral) == 0)
+							return fail();
+						attribute.expression = parse_primary_expression();
+						if (!attribute.expression || !expect(TokenKind::OP_RPAREN))
+							return false;
+					}
+					keep(attribute);
+				}
+				else if (!token.scoped && token.name != nullptr &&
 					(std::strcmp(token.name->spelling, "noreturn") == 0 ||
 						std::strcmp(token.name->spelling, "__noreturn__") == 0 ||
 						(c_source_ &&

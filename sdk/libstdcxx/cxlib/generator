@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__ && __has_include_next(<generator>)
+#include_next <generator>
+#else
+#include <cx/generator.hpp>
+#endif

@@ -37,14 +37,19 @@ bool GetFileIdentity(const std::string& path, FileIdentity& identity);
 class SourceFile
 {
 public:
-	SourceFile(std::string path, const FileIdentity& identity, bool has_identity, SourceBuffer buffer)
-		: path_(std::move(path)), identity_(identity), has_identity_(has_identity), buffer_(std::move(buffer))
+	SourceFile(std::string path, const FileIdentity& identity, bool has_identity, SourceBuffer buffer,
+		bool written_input = false)
+		: path_(std::move(path)), identity_(identity), has_identity_(has_identity),
+		  written_input_(has_identity || written_input), buffer_(std::move(buffer))
 	{}
 
 	// The path the file was first opened by.
 	const std::string& path() const { return path_; }
 	const SourceBuffer& buffer() const { return buffer_; }
 	bool has_identity() const { return has_identity_; }
+	// A file read from disk, or an explicitly supplied primary source image.
+	// Built-in declarations and other synthesized texts have no written image.
+	bool written_input() const { return written_input_; }
 	const FileIdentity& identity() const { return identity_; }
 
 	// The 1-based physical line of a buffer offset. The table of line starts
@@ -65,6 +70,7 @@ private:
 	std::string path_;
 	FileIdentity identity_;
 	bool has_identity_;
+	bool written_input_;
 	SourceBuffer buffer_;
 	std::vector<uint32_t> line_starts_;
 	const Identifier* guard_ = nullptr;
@@ -135,7 +141,9 @@ public:
 	SourceFile* open_primary(const std::string& path);
 
 	// A file that is not on disk, such as the predefined macro definitions.
-	SourceFile* add_text(std::string name, std::string text);
+	// Only a caller-supplied primary source image sets written_input; generated
+	// declarations and other virtual texts retain unknown physical provenance.
+	SourceFile* add_text(std::string name, std::string text, bool written_input = false);
 
 	// Reserves the locations of one inclusion of `file`, included by the
 	// directive at `included_at` in inclusion `parent` (kNoInclusion: none),

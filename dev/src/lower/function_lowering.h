@@ -1279,7 +1279,10 @@ private:
 	// previous element's temporaries' slots and handler blocks (their
 	// lifetimes end before the next element begins).
 	ElementScope begin_element_temporaries(bool active, bool share = false);
-	void end_element_temporaries(const ElementScope& scope);
+	// `element_guarded`: the enclosing element's cleanup already includes
+	// its completed object. Keep the remaining arguments' EH records live
+	// while destroying a flat set of temporaries, before that cleanup runs.
+	void end_element_temporaries(const ElementScope& scope, bool element_guarded = false);
 	// A caller-destroyed argument's slot (a shared element's reused one).
 	lowir::SlotId argument_slot(lowir::Type type, lowir::SlotKind kind);
 	// The EH state elements must agree on to share handler blocks.

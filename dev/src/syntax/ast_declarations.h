@@ -82,6 +82,8 @@ struct UsingDecl : Decl
 struct AliasDecl : Decl
 {
 	const Identifier* name;
+	// The identifier token, distinct from the leading `using` keyword.
+	uint32_t name_location = 0;
 	TypeId* type;
 	// The attributes after its identifier (GNU aligned among them).
 	Attribute* attributes = nullptr;

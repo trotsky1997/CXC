@@ -74,7 +74,7 @@ SourceFile* SourceFiles::open_primary(const std::string& path)
 	if (stat(path.c_str(), &info) != 0 || !S_ISCHR(info.st_mode))
 		return nullptr;
 	std::ifstream stream(path, std::ios::binary);
-	return stream ? add_text(path, std::string(std::istreambuf_iterator<char>(stream), {})) : nullptr;
+	return stream ? add_text(path, std::string(std::istreambuf_iterator<char>(stream), {}), true) : nullptr;
 }
 
 SourceFile* SourceFiles::find_or_read(const std::string& path)
@@ -94,10 +94,11 @@ SourceFile* SourceFiles::find_or_read(const std::string& path)
 	return files_.back().get();
 }
 
-SourceFile* SourceFiles::add_text(std::string name, std::string text)
+SourceFile* SourceFiles::add_text(std::string name, std::string text, bool written_input)
 {
 	files_.emplace_back(
-		new SourceFile(std::move(name), FileIdentity{ 0, 0 }, false, SourceBuffer(std::move(text), translation_)));
+		new SourceFile(std::move(name), FileIdentity{ 0, 0 }, false,
+			SourceBuffer(std::move(text), translation_), written_input));
 	bytes_read_ += files_.back()->buffer().size();
 	return files_.back().get();
 }

@@ -4,6 +4,8 @@
 #include <string>
 
 #include "lex/source_language.h"
+#include "gpu_compile/stages.hpp"
+#include "gpu_compile/native_lexical_hints.hpp"
 #include "lex/token_spelling.h"
 #include "preprocess/lexer/pp_token.h"
 #include "preprocess/source/source_buffer.h"
@@ -17,6 +19,7 @@ class NfcCheck;
 
 struct PPLexerOptions
 {
+	cxc::gpu_compile::Device compile_device = cxc::gpu_compile::Device::cpu;
 	bool c_source = false;
 	bool assembler = false;
 	// ISO C before C11 recognizes only the wide L prefix.
@@ -77,6 +80,11 @@ public:
 	// (header_names_on_request mode).
 	void request_header_name() { context_ = DirectiveContext::AfterInclude; }
 	void allow_line_comments() { line_comments_ = true; }
+	cxc::gpu_compile::Device execution_device_used() const { return execution_device_used_; }
+	std::size_t classified_byte_count() const { return byte_classes_.size(); }
+	std::size_t identifier_hint_count() const { return lexical_hints_.identifiers.size(); }
+	std::size_t comment_hint_count() const { return lexical_hints_.comments.size(); }
+	std::size_t simple_quoted_hint_count() const { return lexical_hints_.simple_quoted.size(); }
 
 	struct MacroSpellingScratch
 	{
@@ -205,6 +213,9 @@ private:
 	uint8_t identifier_like_operator() const;
 
 	const SourceBuffer& source_;
+	std::vector<cxc::gpu_compile::ByteClass> byte_classes_;
+	cxc::gpu_compile::NativeLexicalHints lexical_hints_;
+	cxc::gpu_compile::Device execution_device_used_ = cxc::gpu_compile::Device::cpu;
 	TranslationReader reader_;
 	SourceChar cur_;
 	PPToken token_;

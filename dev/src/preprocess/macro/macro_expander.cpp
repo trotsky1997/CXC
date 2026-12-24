@@ -228,6 +228,7 @@ bool MacroExpander::read(PPToken& token, bool keep_shared)
 					materialize_context(context);
 			}
 			token = tokens_of(context)[context.cursor++];
+			token.spelling_flags |= kMacroExpandedSpelling;
 			if (context.macro != nullptr)
 			{
 				read_serial_ = context.serial;

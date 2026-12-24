@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <ctime>
+#if !__STDC_HOSTED__
+#include <cx/calendar.hpp>
+#include <cx/calendar_format.hpp>
+#include <cx/calendar_parse.hpp>
+#include <cx/time_utc.hpp>
+extern "C" int timespec_getres(std::timespec* out, int base) noexcept;
+namespace std { using ::timespec_getres; }
+#include <cx/time_resolution.hpp>
+#endif

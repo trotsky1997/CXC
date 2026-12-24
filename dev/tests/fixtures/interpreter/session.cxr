@@ -1,0 +1,8 @@
+int kept = 7;
+int twice(int n) {
+  return n * 2;
+}
+kept = kept + 2;
+twice(kept)
+:history twice
+:quit

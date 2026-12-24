@@ -8,11 +8,20 @@ void* calloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
 void* aligned_alloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
 void* realloc(void*, __SIZE_TYPE__) noexcept;
 void free(void*) noexcept;
+char* getenv(const char*) noexcept;
 }
 namespace std
 {
-using ::malloc, ::calloc, ::realloc, ::aligned_alloc, ::free;
+using ::malloc, ::calloc, ::realloc, ::aligned_alloc, ::free, ::getenv;
 extern "C" int at_quick_exit(void (*)()) noexcept;
 extern "C" [[noreturn]] void quick_exit(int) noexcept;
 extern "C" [[noreturn]] void _Exit(int) noexcept;
 }
+
+#if !__STDC_HOSTED__
+#include <cx/cstdlib.hpp>
+#include <cx/float_parse.hpp>
+#include <cx/alloc_array.hpp>
+#include <cx/context_sort.hpp>
+namespace std { using ::strtof, ::strtod, ::atof; }
+#endif

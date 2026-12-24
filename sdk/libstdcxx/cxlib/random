@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <random>
+#else
+#include <cx/random_engines.hpp>
+#include <cx/random_distributions.hpp>
+#endif

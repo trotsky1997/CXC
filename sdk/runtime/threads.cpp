@@ -14,6 +14,8 @@ using WinEntry = unsigned long (__stdcall*)(void*);
 __declspec(dllimport) void* __stdcall CreateThread(void*, usize, WinEntry, void*, unsigned long, unsigned long*);
 __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigned long);
 __declspec(dllimport) unsigned long __stdcall GetCurrentThreadId();
+__declspec(dllimport) int __stdcall QueryPerformanceCounter(long long*);
+__declspec(dllimport) int __stdcall QueryPerformanceFrequency(long long*);
 __declspec(dllimport) int __stdcall CloseHandle(void*);
 __declspec(dllimport) int __stdcall SwitchToThread();
 __declspec(dllimport) unsigned long __stdcall GetActiveProcessorCount(unsigned short);
@@ -201,6 +203,62 @@ extern "C" void* cxcrt_launch(Entry fn, void* arg, usize stack_size) noexcept
 #endif
 	cxcrt_deallocate(w);
 	return nullptr;
+}
+
+namespace
+{
+unsigned long long worker_monotonic_ns() noexcept
+{
+#ifdef _WIN64
+    long long count,frequency;
+    if (!QueryPerformanceFrequency(&frequency) || frequency<=0 ||
+        !QueryPerformanceCounter(&count) || count<0)
+        __builtin_trap();
+    const auto value=__uint128_t(count)*1000000000/__uint128_t(frequency);
+#else
+    struct Timestamp { long seconds,nanos; } time{};
+    if (kernel(228,1,reinterpret_cast<long>(&time)) || time.seconds<0)
+        __builtin_trap();
+    const auto value=__uint128_t(time.seconds)*1000000000+
+                     static_cast<unsigned long long>(time.nanos);
+#endif
+    constexpr unsigned long long maximum=0x7fffffffffffffffULL;
+    return value>maximum?maximum:static_cast<unsigned long long>(value);
+}
+}
+
+// Observe full native thread completion without consuming the unique handle.
+// 1 = complete, 0 = deadline elapsed, -1 = invalid handle or OS wait error.
+extern "C" int cxcrt_worker_wait_until(void* handle,unsigned long long end) noexcept
+{
+    auto* worker=static_cast<Worker*>(handle);
+    if (!worker)return -1;
+    for (;;)
+    {
+#ifdef _WIN64
+        const auto poll=WaitForSingleObject(worker->handle,0);
+        if (poll==0)return 1;
+        if (poll!=258)return -1; // WAIT_TIMEOUT
+#else
+        const int tid=__atomic_load_n(&worker->tid,__ATOMIC_ACQUIRE);
+        if (!tid)return 1;
+#endif
+        const auto now=worker_monotonic_ns();
+        if (now>=end)return 0;
+#ifdef _WIN64
+        const auto millis=1+(end-now-1)/1000000;
+        const auto slice=static_cast<unsigned long>(millis<0xffffffffULL?millis:0xfffffffeULL);
+        const auto status=WaitForSingleObject(worker->handle,slice);
+        if (status==0)return 1;
+        if (status!=258)return -1;
+#else
+        struct Timestamp { long seconds,nanos; } time{long(end/1000000000),long(end%1000000000)};
+        // CHILD_CLEARTID uses shared futex wakeups; PRIVATE would miss exit.
+        const long status=kernel(202,reinterpret_cast<long>(&worker->tid),9,tid,
+                                 reinterpret_cast<long>(&time),0,-1);
+        if (status && status!=-4 && status!=-11 && status!=-110)return -1;
+#endif
+    }
 }
 
 extern "C" bool cxcrt_join(void* handle) noexcept

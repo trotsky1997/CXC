@@ -1,4 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if __STDC_HOSTED__
+#include_next <memory>
+#else
+#ifndef _GLIBCXX_INDIRECT_H
+#define _GLIBCXX_INDIRECT_H 1
+#endif
 #include_next <memory>
 #include <cx/memory.hpp>
+#include <cx/out_ptr.hpp>
+#include <cx/indirect.hpp>
+#include <cx/polymorphic.hpp>
+#endif

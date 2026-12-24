@@ -1,0 +1,27 @@
+[package]
+name = "cxc-interpreter-static-session"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[execution]
+mode = "interpret"
+entry = "main"
+
+[execution.limits]
+steps = 100000
+depth = 64
+memory = 262144
+objects = 256
+input = 0
+output = 1024
+
+[native]
+kind = "app"
+sources = ["sdk/examples/interpreter-static-session/main.cpp"]
+
+[native.common]
+includes = ["sdk/runtime/include"]

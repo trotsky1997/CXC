@@ -1,5 +1,6 @@
 #include "syntax/parser.h"
 #include "syntax/generic_parameters.h"
+#include "syntax/module_probe.h"
 
 #include <string>
 #include <vector>
@@ -27,6 +28,17 @@ bool IsAccessSpecifier(TokenKind kind)
 Decl* Parser::parse_declaration(DeclContext context, Attribute* leading)
 {
 	NestingGuard nesting(*this);
+	if (!c_source_ && cxx20_ && context == DeclContext::Namespace)
+	{
+		const auto first = tok();
+		// Contextual spellings can still be ordinary declared type names.
+		if (native_module_introducer(first))
+		{
+			const auto category = first.is_identifier() ? scopes_.lookup(first.identifier, false).category : NameCategory::None;
+			if (category != NameCategory::Type && category != NameCategory::TypeTemplate)
+				reject_native_module_declaration(tokens_);
+		}
+	}
 	if (at_c_extension())
 	{
 		consume_c_extensions();
@@ -409,6 +421,7 @@ Decl* Parser::parse_using()
 	{
 		AliasDecl* alias = make<AliasDecl>(DeclKind::Alias, start);
 		alias->name = tok().identifier;
+		alias->name_location = location();
 		next();
 		Attribute* attributes = nullptr;
 		if (!collect_attributes(attributes) || !expect(TokenKind::OP_ASS))

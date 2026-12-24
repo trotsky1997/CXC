@@ -1,0 +1,7 @@
+constexpr int extent = 3;
+int numbers[extent] = {2, 3};
+numbers[1] += 5;
+int read(int i) { return numbers[i]; }
+read(1);
+:binding numbers
+:vars

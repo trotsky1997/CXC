@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include "gpu_compile/stages.hpp"
 
 #include "lex/identifier_table.h"
 #include "lex/source_language.h"
@@ -42,6 +43,7 @@ enum class SourceOption : uint8_t
 
 struct SourceLexOptions
 {
+	cxc::gpu_compile::Device compile_device = cxc::gpu_compile::Device::cpu;
 	SourceOption trigraphs = SourceOption::Default;
 	SourceOption splice_errors = SourceOption::Default;
 	bool warnings_as_errors = false;
@@ -128,6 +130,15 @@ struct PreprocessorOptions
 	std::string command_line;
 };
 
+// A source-manager-owned physical identifier image. Offsets are byte offsets
+// in file, with an exclusive end; a translation-unit location is not an offset.
+struct WrittenIdentifierRange
+{
+	std::string file;
+	uint64_t begin_byte = 0;
+	uint64_t end_byte = 0;
+};
+
 // The presumed file name and line of a translation unit's location (16.4,
 // 16.8), which later phases report (the source-location builtins).
 class SourcePositions
@@ -137,6 +148,12 @@ public:
 	virtual uint64_t line_of(uint32_t location) const = 0;
 	// The 1-based byte column in its physical line.
 	virtual uint64_t column_of(uint32_t location) const = 0;
+	// Only succeeds for a directly written identifier whose original bytes are
+	// still owned by the source manager. Unknown producers remain point-only.
+	virtual bool written_identifier_range(uint32_t, const std::string&, WrittenIdentifierRange&) const
+	{
+		return false;
+	}
 	// Whether the location is in a system header.
 	virtual bool in_system_header(uint32_t location) const = 0;
 	// Called only for recognized syntax that predates its introducing edition.
@@ -211,6 +228,8 @@ public:
 	std::string file_of(uint32_t location) const override;
 	uint64_t line_of(uint32_t location) const override;
 	uint64_t column_of(uint32_t location) const override;
+	bool written_identifier_range(uint32_t location, const std::string& spelling,
+		WrittenIdentifierRange& range) const override;
 	bool in_system_header(uint32_t location) const override;
 	bool allow_cxx_extension(
 		uint32_t location, uint8_t edition, const char* message, bool suppressible_in_headers) const override;
@@ -246,6 +265,7 @@ public:
 	uint32_t builtin_end() const { return builtin_end_; }
 
 	PreprocessorCounters counters() const;
+	SourceLexicalUsage lexical_usage() const { return source_.lexical_usage(); }
 
 private:
 	// One open if-section ([cpp.cond] 16.1).
@@ -378,6 +398,9 @@ private:
 	IdentifierTable identifiers_;
 	PreprocessorNames names_;
 	SourceFiles files_;
+	// Recorded only from tokens actually returned to the parser. Zero marks a
+	// macro-produced or ambiguous location, never a guessed lexical extent.
+	std::map<uint32_t, uint32_t> written_identifier_ends_;
 	SourceStack source_;
 	MacroExpansionState macro_state_;
 	MacroExpander expander_;

@@ -335,6 +335,9 @@ struct Program
 	// Calling-ABI equality for valid function symbols; parameter names and
 	// inferred effect/alias promises do not change the calling convention.
 	bool same_entry_abi(SymbolId first, SymbolId second) const;
+	// The same physical call ABI comparison for an explicit call-site signature
+	// and a resolved function signature. Semantic effect promises are separate.
+	bool same_signature_abi(SignatureId first, SignatureId second) const;
 	const Parameter* parameters_of(const Signature& signature) const
 	{
 		return parameters.data() + signature.first_parameter;

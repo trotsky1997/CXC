@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Nested handlers preserve the pending out state; a later out call restores it.
+fill: (out value: int) = { value = 9; }
+fail: (out value: int) = {
+    throw 1;
+    value = 42;
+}
+consume: (value: std::string) = { }
+
+main: () -> int = {
+    slot: int;
+    text: std::string = "move me";
+    try {
+        try {
+            consume(move text);
+            fail(out slot);
+        } catch (...) {
+            fill(out slot);
+        }
+    } catch (...) {
+        return 2;
+    }
+    return slot == 9 ? 0 : 1;
+}

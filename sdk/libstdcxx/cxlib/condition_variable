@@ -1,3 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if __STDC_HOSTED__
+#include_next <condition_variable>
+#else
 #include <cx/condition_variable.hpp>
+#endif

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <ranges>
+#if !__STDC_HOSTED__
+#include <cx/ranges.hpp>
+#include <cx/ranges_zip.hpp>
+#include <cx/ranges_slide.hpp>
+#include <cx/ranges_enumerate.hpp>
+#include <cx/ranges_chunk_by.hpp>
+#include <cx/ranges_chunk.hpp>
+#include <cx/ranges_stride.hpp>
+#include <cx/ranges_cartesian_product.hpp>
+#include <cx/ranges_fold_left.hpp>
+#include <cx/ranges_adjacent_transform.hpp>
+#include <cx/ranges_repeat_view.hpp>
+#include <cx/ranges_concat.hpp>
+#include <cx/ranges_join_with.hpp>
+#endif

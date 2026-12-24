@@ -9,6 +9,7 @@
 #include "syntax/ast.h"
 #include "syntax/parse_token_stream.h"
 #include "syntax/parser.h"
+#include "syntax/module_probe.h"
 
 namespace syntax {
 
@@ -29,6 +30,7 @@ public:
 
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }
+	const NativeModuleSyntax* unsupported_module() const { return has_unsupported_module_ ? &unsupported_module_ : nullptr; }
 	// The unit's interned identifiers (semantic analysis interns the keys
 	// of operator and special member names there).
 	IdentifierTable& identifiers() { return preprocessor_.identifiers(); }
@@ -48,6 +50,7 @@ public:
 	InternalError locate(const InternalError& error) const;
 	ParserCounters counters() const { return parser_.counters(); }
 	PreprocessorCounters preprocessor_counters() const { return preprocessor_.counters(); }
+	SourceLexicalUsage lexical_usage() const { return preprocessor_.lexical_usage(); }
 	uint64_t spelling_bytes() const { return spellings_.bytes_reserved(); }
 
 private:
@@ -59,6 +62,8 @@ private:
 	Parser parser_;
 	TranslationUnit* tree_;
 	std::string error_;
+	NativeModuleSyntax unsupported_module_;
+	bool has_unsupported_module_ = false;
 };
 
 } // namespace syntax

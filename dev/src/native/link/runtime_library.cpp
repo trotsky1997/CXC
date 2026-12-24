@@ -90,6 +90,7 @@ const Provided kProvided[] = {
 	{ "memmove", kBuiltins },
 	{ "memset", kBuiltins },
 	{ "memcmp", kBuiltins },
+	{ "__cxa_thread_atexit_impl", kSupportOffset + kExitHandlers },
 };
 
 // Members a member's code refers to.

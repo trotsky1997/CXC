@@ -333,8 +333,17 @@ inline bool IsDependentMember(const Binding* binding)
 // argument (14.1p4: a pointer to object or function, an lvalue
 // reference to object or function, std::nullptr_t), and such an argument
 // (see sema/template_addresses.cpp).
-bool AddressParameterType(const Type* type);
-bool AddressArgument(const Type* argument);
+inline bool AddressParameterType(const Type* type)
+{
+    type = type->unqualified;
+    return type->kind == TypeKind::Pointer || type->kind == TypeKind::LValueReference ||
+        type->kind == TypeKind::MemberPointer ||
+        (type->kind == TypeKind::Fundamental && type->fundamental == FundamentalType::NullptrT);
+}
+inline bool AddressArgument(const Type* argument)
+{
+    return argument->kind == TypeKind::Value && AddressParameterType(argument->element);
+}
 
 // A value placeholder's substitution waiting for non-dependent
 // arguments (see TemplateParameterEntity::pending).

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <filesystem>
+#else
+#include <cx/filesystem.hpp>
+#include <cx/filesystem_recursive_directory.hpp>
+#include <cx/filesystem_links.hpp>
+#include <cx/filesystem_relative.hpp>
+#include <cx/filesystem_space.hpp>
+#include <cx/filesystem_permissions.hpp>
+#include <cx/filesystem_timestamp.hpp>
+#include <cx/filesystem_copy_tree.hpp>
+#include <cx/filesystem_remove_tree.hpp>
+#include <cx/filesystem_relative_owned.hpp>
+#endif

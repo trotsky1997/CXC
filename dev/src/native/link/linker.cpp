@@ -1,11 +1,13 @@
 #include "native/link/linker.h"
 
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <cstring>
 
 #include "native/image/executable_file.h"
 #include "native/link/runtime_library.h"
+#include "native/link/gpu_symbols.h"
 #include "aarch64/link.h"
 #include "support/flat_map.h"
 
@@ -104,6 +106,14 @@ struct GlobalSymbol
 	uint64_t got; // GOT slot offset in the data, or kNoSlot
 };
 
+struct InitialDefinition
+{
+	uint32_t global;
+	uint32_t object;
+	uint32_t symbol;
+	State state;
+};
+
 enum Segment : uint8_t
 {
 	kNoSegment,
@@ -123,9 +133,9 @@ class Linker
 {
 public:
 	Linker(std::vector<ObjectFile>& objects, LinkStats& stats, std::string& error, Target target, bool startup,
-		bool default_libraries)
+		bool default_libraries, ::native::link::RelocationDevice relocation_device)
 		: objects_(objects), stats_(stats), error_(error), target_(target), startup_(startup),
-		  default_libraries_(default_libraries)
+		  default_libraries_(default_libraries), relocation_device_(relocation_device)
 	{}
 
 	bool link(const std::string& output);
@@ -137,6 +147,9 @@ private:
 		return false;
 	}
 	bool add_object(uint32_t index);
+	bool initial_symbols_eligible(std::string& reason) const;
+	bool select_initial_symbols();
+	bool replay_initial_symbols();
 	bool define(GlobalSymbol& global, State state, uint32_t object, uint32_t symbol);
 	bool add_runtime();
 	bool check_undefined();
@@ -145,6 +158,8 @@ private:
 	void assign_got();
 	void assign_addresses();
 	bool relocate();
+	bool relocate_device_section(uint32_t object, uint32_t section, std::vector<uint8_t>& segment,
+		uint64_t base, uint64_t size, DeviceRelocationBatch& report, bool& applied);
 	bool apply(uint32_t object, const Relocation& relocation, uint8_t* field, uint64_t place, uint64_t room);
 	bool target_address(uint32_t object, uint32_t symbol, uint64_t& address);
 	bool slides(uint32_t object, uint32_t symbol) const;
@@ -165,6 +180,9 @@ private:
 	Target target_;
 	bool startup_;
 	bool default_libraries_;
+	::native::link::RelocationDevice relocation_device_;
+	bool collect_initial_symbols_ = false;
+	std::vector<InitialDefinition> initial_definitions_;
 	FlatMap<NameKey, uint32_t, NameHash> names_;
 	FlatMap<NameKey, uint32_t, NameHash> groups_;
 	std::vector<GlobalSymbol> globals_;
@@ -254,6 +272,14 @@ bool Linker::add_object(uint32_t index)
 		GlobalSymbol& global = globals_[g];
 		const bool regular = symbol.section != object::kUndefinedSection &&
 			symbol.section != object::kAbsoluteSection && symbol.section != object::kCommonSection;
+		if (collect_initial_symbols_)
+		{
+			if (symbol.section == object::kCommonSection || symbol.section == object::kAbsoluteSection ||
+				(regular && kept[symbol.section]))
+				initial_definitions_.push_back(InitialDefinition{g,index,s,symbol.section == object::kCommonSection
+					? State::Common : symbol.binding == Binding::Weak ? State::Weak : State::Strong});
+			continue;
+		}
 		if (symbol.section == object::kCommonSection)
 		{
 			if (global.state == State::Undefined || global.state == State::Common || global.state == State::Weak)
@@ -288,6 +314,214 @@ bool Linker::add_object(uint32_t index)
 			global.strong_reference = true;
 			if (global.referenced_from == kNone)
 				global.referenced_from = index;
+		}
+	}
+	return true;
+}
+
+bool Linker::initial_symbols_eligible(std::string& reason) const
+{
+	if (target_ != Target::Linux && target_ != Target::AArch64Linux)
+	{
+		reason = "initial symbol batching is limited to ordinary Linux x86-64/AArch64 ELF objects";
+		return false;
+	}
+	const auto architecture = target_model::describe(target_).architecture;
+	for (const auto& file : objects_)
+	{
+		if (file.architecture != architecture)
+		{
+			reason = "object architecture uses the original CPU resolver and diagnostic";
+			return false;
+		}
+		if (target_ == Target::AArch64Linux)
+			for (const auto& symbol : file.symbols)
+				if (symbol.type == object::SymbolType::Tls)
+				{
+					reason = "AArch64 TLS material retains the original CPU capability diagnostic";
+					return false;
+				}
+		for (const auto& symbol : file.symbols)
+			if (symbol.binding != Binding::Local && symbol.section == object::kCommonSection &&
+				symbol.value != 0 && (symbol.value & (symbol.value-1)) != 0)
+			{
+				reason = "non-power-of-two common alignment retains original CPU semantics";
+				return false;
+			}
+	}
+	return true;
+}
+
+bool Linker::replay_initial_symbols()
+{
+	for (auto& global : globals_)
+	{
+		global.state = State::Undefined;
+		global.object = kNone;
+		global.symbol = 0;
+		global.common_size = 0;
+		global.common_align = 0;
+	}
+	for (const auto& definition : initial_definitions_)
+	{
+		auto& global = globals_[definition.global];
+		const auto& symbol = objects_[definition.object].symbols[definition.symbol];
+		if (definition.state == State::Common)
+		{
+			if (global.state == State::Undefined || global.state == State::Common || global.state == State::Weak)
+			{
+				global.state = State::Common;
+				if (symbol.size > global.common_size) global.common_size = symbol.size;
+				if (symbol.value > global.common_align) global.common_align = symbol.value;
+			}
+		}
+		else if (!define(global,definition.state,definition.object,definition.symbol))
+			return false;
+	}
+	return true;
+}
+
+bool Linker::select_initial_symbols()
+{
+	auto& batch = stats_.device_symbol_batch;
+	batch.names = globals_.size();
+	std::vector<::native::link::ResolvedSymbolCandidate> candidates;
+	candidates.reserve(initial_definitions_.size()+globals_.size());
+	for (const auto& definition : initial_definitions_)
+	{
+		const auto& symbol = objects_[definition.object].symbols[definition.symbol];
+		::native::link::ResolvedSymbolCandidate candidate;
+		candidate.name_id = definition.global;
+		candidate.object_id = definition.object;
+		candidate.symbol_id = definition.symbol;
+		candidate.binding = definition.state == State::Common ? ::native::link::SymbolBinding::common :
+			definition.state == State::Weak ? ::native::link::SymbolBinding::weak : ::native::link::SymbolBinding::strong;
+		candidate.size = symbol.size;
+		candidate.alignment = definition.state == State::Common && symbol.value != 0 ? symbol.value : 1;
+		candidates.push_back(candidate);
+	}
+	// Undefined declarations alone are not strong references. Only retained
+	// relocations contribute the strong_reference bit collected by add_object.
+	for (uint32_t g = 0; g < globals_.size(); ++g)
+	{
+		::native::link::ResolvedSymbolCandidate reference;
+		reference.name_id = g;
+		reference.object_id = globals_[g].referenced_from;
+		reference.symbol_id = 0;
+		reference.binding = ::native::link::SymbolBinding::undefined;
+		reference.weak_reference = !globals_[g].strong_reference;
+		candidates.push_back(reference);
+	}
+	batch.candidates = candidates.size();
+	stats_.device_symbol_candidates = candidates.size();
+	if (candidates.empty())
+	{
+		batch.completed = true;
+		batch.reason = "no initial named symbol work";
+		return true;
+	}
+	batch.attempted = true;
+	const auto result = ::native::link::resolve_native_symbols(candidates,relocation_device_);
+	auto fallback = [&](const std::string& reason) -> bool {
+		batch.reason = reason;
+		if (relocation_device_ == ::native::link::RelocationDevice::gpu)
+			return fail("GPU symbol stage: "+reason);
+		batch.used = ::native::link::RelocationDevice::cpu;
+		batch.fallback = true;
+		++stats_.device_symbol_fallbacks;
+		batch.completed = replay_initial_symbols();
+		return batch.completed;
+	};
+	if (!result) return fallback(result.error);
+	if (result.used != ::native::link::RelocationDevice::cpu && result.used != ::native::link::RelocationDevice::gpu)
+		return fallback("symbol stage returned no execution device");
+	if (relocation_device_ == ::native::link::RelocationDevice::gpu && result.used != ::native::link::RelocationDevice::gpu)
+		return fallback("symbol stage did not use the requested GPU device");
+	if (result.resolutions.size() != globals_.size() || result.candidates.size() != candidates.size())
+		return fallback("symbol stage did not return the complete initial candidate groups");
+	std::vector<uint8_t> covered(globals_.size(),0);
+	const ::native::link::NativeSymbolResolution* conflict = nullptr;
+	for (const auto& resolution : result.resolutions)
+	{
+		if (resolution.name_id >= globals_.size() || covered[resolution.name_id])
+			return fallback("symbol stage returned an invalid group identity");
+		covered[resolution.name_id] = 1;
+		switch (resolution.state)
+		{
+		case ::native::link::SymbolState::strong:
+		case ::native::link::SymbolState::weak:
+		case ::native::link::SymbolState::common:
+		case ::native::link::SymbolState::conflict:
+		{
+			if (resolution.selected >= result.candidates.size())
+				return fallback("symbol stage returned an invalid selected definition");
+			const auto& selected = result.candidates[resolution.selected];
+			if (selected.name_id != resolution.name_id || selected.object_id >= objects_.size() ||
+				selected.symbol_id >= objects_[selected.object_id].symbols.size() ||
+				selected.binding == ::native::link::SymbolBinding::undefined)
+				return fallback("symbol stage selected a definition outside its owning input");
+			if (resolution.state == ::native::link::SymbolState::conflict)
+			{
+				if (resolution.conflicting >= result.candidates.size())
+					return fallback("symbol stage returned an invalid conflicting definition");
+				const auto& other = result.candidates[resolution.conflicting];
+				if (other.name_id != resolution.name_id || other.object_id >= objects_.size() ||
+					other.symbol_id >= objects_[other.object_id].symbols.size())
+					return fallback("symbol stage conflict is outside its owning input");
+				// Original add_object stops at the earliest second strong, even
+				// when that name was first encountered after another group.
+				if (conflict == nullptr || resolution.conflicting < conflict->conflicting) conflict = &resolution;
+			}
+			break;
+		}
+		case ::native::link::SymbolState::unresolved_weak:
+		case ::native::link::SymbolState::unresolved_strong:
+			break;
+		default:
+			return fallback("symbol stage returned an unsupported selection state");
+		}
+	}
+	batch.used = result.used;
+	batch.completed = true;
+	batch.fallback = result.used == ::native::link::RelocationDevice::cpu;
+	if (batch.fallback)
+	{
+		batch.reason = "automatic initial symbol dispatch selected CPU";
+		++stats_.device_symbol_fallbacks;
+		stats_.device_symbol_cpu += result.resolutions.size();
+	}
+	else stats_.device_symbol_gpu += result.resolutions.size();
+	if (conflict)
+	{
+		const auto& first = result.candidates[conflict->selected];
+		const auto& second = result.candidates[conflict->conflicting];
+		const auto& name = globals_[conflict->name_id].name;
+		return fail("duplicate symbol: "+std::string(name.text,name.length)+" (defined in "+
+			objects_[first.object_id].path+" and "+objects_[second.object_id].path+")");
+	}
+	for (const auto& resolution : result.resolutions)
+	{
+		auto& global = globals_[resolution.name_id];
+		// References and their first object retain the original relocation-based
+		// provenance. Runtime and special linker definitions are resolved later.
+		switch (resolution.state)
+		{
+		case ::native::link::SymbolState::strong:
+		case ::native::link::SymbolState::weak:
+		{
+			const auto& selected = result.candidates[resolution.selected];
+			global.state = resolution.state == ::native::link::SymbolState::strong ? State::Strong : State::Weak;
+			global.object = selected.object_id; global.symbol = selected.symbol_id;
+			break;
+		}
+		case ::native::link::SymbolState::common:
+			global.state = State::Common;
+			global.common_size = resolution.common_size;
+			global.common_align = resolution.common_alignment;
+			break;
+		default:
+			global.state = State::Undefined;
+			break;
 		}
 	}
 	return true;
@@ -784,6 +1018,142 @@ bool Linker::apply(uint32_t object, const Relocation& relocation, uint8_t* field
 	return true;
 }
 
+bool Linker::relocate_device_section(uint32_t object_index, uint32_t section_index,
+	std::vector<uint8_t>& segment, uint64_t base, uint64_t size, DeviceRelocationBatch& report, bool& applied)
+{
+	applied = false;
+	const auto& file = objects_[object_index];
+	const auto& relocations = file.sections[section_index].relocations;
+	const bool arm = target_ == Target::AArch64Linux;
+	if (target_ != Target::Linux && !arm)
+	{
+		report.reason = "device relocation is limited to Linux x86-64/AArch64 numeric ELF sections";
+		return true;
+	}
+	std::vector<std::pair<uint64_t, uint64_t>> ranges;
+	ranges.reserve(relocations.size());
+    std::map<std::uint64_t, const Relocation*> arm_positions;
+    if (arm) for (const auto& relocation : relocations) arm_positions.emplace(relocation.offset, &relocation);
+	for (const auto& relocation : relocations)
+	{
+		if (arm && (relocation.type == aarch64::AdrPrelPage21 || relocation.type == aarch64::AddLo12)) {
+            const bool page = relocation.type == aarch64::AdrPrelPage21;
+            if ((page && relocation.offset > UINT64_MAX - 4) || (!page && relocation.offset < 4)) { report.reason = "unpaired AArch64 address relocation"; return true; }
+            const auto partner = arm_positions.find(page ? relocation.offset + 4 : relocation.offset - 4);
+            if (partner == arm_positions.end() || partner->second->type != (page ? aarch64::AddLo12 : aarch64::AdrPrelPage21) ||
+                partner->second->symbol != relocation.symbol || partner->second->addend != relocation.addend) {
+                report.reason = "unpaired AArch64 address relocation remains on the original CPU path"; return true;
+            }
+        }
+        const uint64_t width = arm ? (relocation.type == aarch64::Abs64 || relocation.type == aarch64::Prel64 ? 8 : (relocation.type == aarch64::Abs32 || relocation.type == aarch64::Prel32 || relocation.type == aarch64::LdPrelLo19 || relocation.type == aarch64::AdrPrelLo21 || relocation.type == aarch64::Call26 || relocation.type == aarch64::Jump26 || relocation.type == aarch64::AdrPrelPage21 || relocation.type == aarch64::AddLo12 || relocation.type == aarch64::CondBranch19 || relocation.type == aarch64::TestBranch14) ? 4 : 0) :
+			relocation.type == object::R_X86_64_64 || relocation.type == object::R_X86_64_PC64 ? 8 :
+			(relocation.type == object::R_X86_64_32 || relocation.type == object::R_X86_64_32S || relocation.type == object::R_X86_64_PC32 || relocation.type == object::R_X86_64_PLT32) ? 4 : 0;
+		if (width == 0)
+		{
+			report.reason = "relocation type " + std::to_string(relocation.type) + " uses the existing CPU linker";
+			return true;
+		}
+		if (relocation.offset >= size || width > size-relocation.offset)
+		{
+			report.reason = "relocation field outside its section retains the original CPU diagnostic";
+			return true;
+		}
+		ranges.push_back(std::make_pair(relocation.offset, relocation.offset+width));
+	}
+	// The scalar CPU linker permits ordered overlapping writes. Device records
+	// are independent, so retain that original ordering whenever ranges overlap.
+	std::sort(ranges.begin(), ranges.end());
+	for (size_t i = 1; i < ranges.size(); ++i)
+		if (ranges[i].first < ranges[i-1].second)
+		{
+			report.reason = "overlapping relocation fields require ordered CPU application";
+			return true;
+		}
+	std::vector<::native::link::ResolvedRelocation> resolved;
+	resolved.reserve(relocations.size());
+	for (const auto& relocation : relocations)
+	{
+		uint64_t symbol = 0;
+		if (!target_address(object_index, relocation.symbol, symbol))
+		{
+			report.reason = error_;
+			return false;
+		}
+		uint64_t value = 0;
+		if (relocation.addend >= 0)
+		{
+			const uint64_t amount = static_cast<uint64_t>(relocation.addend);
+			if (symbol > UINT64_MAX-amount)
+			{
+				report.reason = "S+A modular wrap remains on the original CPU path";
+				return true;
+			}
+			value = symbol+amount;
+		}
+		else
+		{
+			const uint64_t amount = static_cast<uint64_t>(-(relocation.addend+1))+1;
+			if (symbol < amount)
+			{
+				report.reason = "S+A modular wrap remains on the original CPU path";
+				return true;
+			}
+			value = symbol-amount;
+		}
+		if (arm ? relocation.type != aarch64::Abs64 && relocation.type != aarch64::Abs32 && relocation.type != aarch64::AdrPrelPage21 && relocation.type != aarch64::AddLo12 : relocation.type != object::R_X86_64_64 && relocation.type != object::R_X86_64_32 && relocation.type != object::R_X86_64_32S)
+		{
+			if (relocation.offset > UINT64_MAX-base)
+			{
+				report.reason = "PC address arithmetic remains on the original CPU path";
+				return true;
+			}
+			const uint64_t place = base+relocation.offset;
+			const bool relative64 = arm ? relocation.type == aarch64::Prel64 : relocation.type == object::R_X86_64_PC64;
+			if (!relative64 && ((value >= place && value-place > static_cast<uint64_t>(INT32_MAX)) ||
+				(value < place && place-value > static_cast<uint64_t>(INT32_MAX)+1)))
+			{
+				report.reason = arm ? "PREL32 range handling retains the original CPU diagnostic" : "PC32 range handling retains the original CPU diagnostic";
+				return true;
+			}
+		}
+		resolved.push_back(::native::link::ResolvedRelocation{relocation.offset, symbol, relocation.addend, relocation.type});
+	}
+	const auto& location = location_[object_index][section_index];
+	if (location.offset > segment.size() || size > segment.size()-location.offset)
+		return fail(file.path + ": relocated section is outside its placed segment");
+	std::vector<uint8_t> bytes(segment.begin()+location.offset, segment.begin()+location.offset+size);
+	report.eligible = true;
+	report.attempted = true;
+	const auto result = ::native::link::apply_native_relocations(bytes, resolved, base, relocation_device_,
+		arm ? ::native::link::RelocationArchitecture::aarch64 : ::native::link::RelocationArchitecture::x86_64);
+	if (!result)
+	{
+		report.reason = result.error;
+		if (relocation_device_ == ::native::link::RelocationDevice::gpu)
+			return fail(file.path + ": GPU relocation stage: " + result.error);
+		return true;
+	}
+	std::copy(bytes.begin(), bytes.end(), segment.begin()+location.offset);
+	report.used = result.used;
+	report.completed = true;
+	report.fallback = result.used == ::native::link::RelocationDevice::cpu;
+	if (report.fallback)
+	{
+		report.reason = "automatic numeric relocation dispatch selected CPU";
+		++stats_.device_relocation_fallback_sections;
+		stats_.device_relocation_cpu += relocations.size();
+		stats_.device_relocation_pc64_cpu += report.pc_relative64;
+	}
+	else
+	{
+		stats_.device_relocation_gpu += relocations.size();
+		stats_.device_relocation_pc64_gpu += report.pc_relative64;
+	}
+	stats_.relocations += relocations.size();
+	applied = true;
+	return true;
+}
+
 bool Linker::relocate()
 {
 	for (uint32_t o = 0; o < objects_.size(); ++o)
@@ -800,6 +1170,28 @@ bool Linker::relocate()
 				return fail(file.path + ": relocations in zero-filled storage");
 			const uint64_t base = segment_address(location.segment) + location.offset;
 			const uint64_t size = file.sections[s].size;
+			DeviceRelocationBatch* report = nullptr;
+			if (relocation_device_ != ::native::link::RelocationDevice::cpu)
+			{
+				stats_.device_batches.push_back(DeviceRelocationBatch());
+				report = &stats_.device_batches.back();
+				report->object = file.path;
+				report->section = file.string(file.sections[s].name);
+				report->architecture = target_model::is_aarch64(target_) ? "aarch64" :
+					target_model::describe(target_).architecture == target_model::Architecture::X86_64 ? "x86_64" : "other";
+				report->relocations = relocations.size();
+				report->pc_relative64 = std::count_if(relocations.begin(),relocations.end(),[&](const Relocation& entry) {
+					return target_model::is_aarch64(target_) ? entry.type == aarch64::Prel64 : entry.type == object::R_X86_64_PC64;
+				});
+				report->requested = relocation_device_;
+				bool applied = false;
+				if (!relocate_device_section(o, s, *buffer, base, size, *report, applied))
+					return false;
+				if (applied)
+					continue;
+				report->fallback = true;
+				++stats_.device_relocation_fallback_sections;
+			}
 			for (const Relocation& relocation : relocations)
 			{
 				if (relocation.offset >= size)
@@ -809,6 +1201,8 @@ bool Linker::relocate()
 					return false;
 				++stats_.relocations;
 			}
+			if (report)
+				report->completed = true;
 		}
 	}
 	return true;
@@ -817,6 +1211,24 @@ bool Linker::relocate()
 bool Linker::link(const std::string& output)
 {
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	stats_.device_symbol_cpu = stats_.device_symbol_gpu = stats_.device_symbol_candidates = stats_.device_symbol_fallbacks = 0;
+	stats_.device_symbol_batch = DeviceSymbolBatch();
+	if (relocation_device_ != ::native::link::RelocationDevice::cpu)
+	{
+		auto& batch = stats_.device_symbol_batch;
+		const auto architecture = target_model::describe(target_).architecture;
+		batch.architecture = architecture == target_model::Architecture::AArch64 ? "aarch64" :
+			architecture == target_model::Architecture::X86_64 ? "x86_64" : "other";
+		batch.requested = relocation_device_;
+		batch.objects = objects_.size();
+		collect_initial_symbols_ = initial_symbols_eligible(batch.reason);
+		batch.eligible = collect_initial_symbols_;
+		if (!collect_initial_symbols_)
+		{
+			batch.fallback = true;
+			++stats_.device_symbol_fallbacks;
+		}
+	}
 	objects_.reserve(objects_.size() + 2);
 	global_of_.resize(objects_.size());
 	kept_.resize(objects_.size());
@@ -825,6 +1237,16 @@ bool Linker::link(const std::string& output)
 	{
 		if (!add_object(o))
 			return false;
+	}
+	collect_initial_symbols_ = false;
+	if (stats_.device_symbol_batch.eligible)
+	{
+		if (!select_initial_symbols()) return false;
+	}
+	else if (relocation_device_ != ::native::link::RelocationDevice::cpu)
+	{
+		stats_.device_symbol_batch.names = globals_.size();
+		stats_.device_symbol_batch.completed = true;
 	}
 	if (!add_runtime() || !check_undefined())
 		return false;
@@ -853,7 +1275,7 @@ bool Linker::link(const std::string& output)
 } // namespace
 
 bool link_executable(std::vector<object::ObjectFile>& objects, const std::string& output, std::string& error,
-	LinkStats* stats, Target target, bool startup, bool default_libraries)
+	LinkStats* stats, Target target, bool startup, bool default_libraries, ::native::link::RelocationDevice relocation_device)
 {
 	if (target_model::is_wasm(target))
 	{
@@ -861,8 +1283,9 @@ bool link_executable(std::vector<object::ObjectFile>& objects, const std::string
 		return false;
 	}
 	LinkStats local;
-	Linker linker(objects, stats != nullptr ? *stats : local, error, target, startup, default_libraries);
+	Linker linker(objects, stats != nullptr ? *stats : local, error, target, startup, default_libraries, relocation_device);
 	return linker.link(output);
 }
 
 } // namespace native
+

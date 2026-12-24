@@ -132,7 +132,9 @@ enum class AttributeKind : uint8_t
 	Shutdown,
 	TransparentUnion,
 	Uninitialized,
-	Cleanup
+	Cleanup,
+	// Standard nodiscard on a declared function. This is a source contract.
+	Nodiscard
 };
 
 struct TypeId;

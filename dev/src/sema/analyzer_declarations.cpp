@@ -916,6 +916,11 @@ void Analyzer::effect_attributes(
 				function->used = true;
 			if (attribute->kind == syntax::AttributeKind::NoReturn)
 				function->noreturn = true;
+			if (attribute->kind == syntax::AttributeKind::Nodiscard && attribute->standard &&
+				!attribute->on_type && !attribute->on_class) {
+				function->nodiscard_result = true;
+				if (attribute->expression) function->nodiscard_reason = attribute->expression;
+			}
 			if (attribute->kind == syntax::AttributeKind::ReturnsNonNull)
 				function->returns_nonnull = true;
 			if (attribute->kind == syntax::AttributeKind::Malloc)

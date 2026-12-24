@@ -621,6 +621,9 @@ bool Parser::parse_name_component(NameMode mode, ListFrame<NameComponent>& compo
 	if (at_identifier() && !gnu_decltype)
 	{
 		component.kind = NameComponentKind::Identifier;
+		// In `object.template name<T>` the component starts at `template`,
+		// but an identifier's source point belongs to the written name token.
+		component.location = location();
 		component.identifier = tok().identifier;
 		if (c_before_c99_ && component.identifier == func_ && mode == NameMode::Expression)
 			require_c_extension(tok(), CEdition::C99, "__func__ requires C99");

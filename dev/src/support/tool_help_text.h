@@ -46,6 +46,7 @@ inline const char* cppgm_help_text()
 		   "  -E -H               show included headers on standard error\n"
 		   "  -c                  compile only\n"
 		   "  --internal-link     use cppgm's internal linker for a native executable\n"
+		   "  --emit-link-facts=<path>  write device work from a successful internal ELF link as JSON\n"
 		   "  -o <outfile>        explicit output path\n"
 		   "  -I <dir> / -I<dir>  user include search path\n"
 		   "  -iquote <dir>       quoted include search path\n"

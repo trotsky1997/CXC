@@ -1,0 +1,28 @@
+[package]
+name = "cxc-interpreter-callbacks"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[execution]
+mode = "interpret"
+entry = "main"
+
+[execution.limits]
+steps = 100000
+depth = 64
+memory = 262144
+objects = 256
+input = 0
+output = 1024
+
+[native]
+kind = "app"
+c-standard = 23
+sources = ["sdk/examples/interpreter-callbacks/main.c", "sdk/examples/interpreter-callbacks/callback.c"]
+
+[native.common]
+includes = ["sdk/examples/interpreter-callbacks"]

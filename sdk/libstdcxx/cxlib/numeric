@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <numeric>
+#else
+#include <cx/numeric.hpp>
+#include <cx/saturating_arithmetic.hpp>
+#include <cx/checked_midpoint.hpp>
+#include <cx/numeric_integer_gcd_lcm.hpp>
+#include <cx/numeric_checked_arithmetic.hpp>
+#endif

@@ -1,0 +1,19 @@
+// Explicit Cpp1 interoperability inside a normal cppfront input. This uses
+// the existing CX translation route before CXC native lowering/interpretation.
+#include "session.hpp"
+#include "session.cpp"
+int consume_cpp1_owned_session() {
+    try {
+        try { process_owned_record(); }
+        catch (SessionError& base) {
+            if (base.code != 42) return 1;
+            throw;
+        }
+    } catch (const SessionFailure& complete) {
+        return complete.marker == 91 && complete.code == 42 ? 42 : 2;
+    }
+    return 3;
+}
+main: () -> int = {
+    return consume_cpp1_owned_session();
+}

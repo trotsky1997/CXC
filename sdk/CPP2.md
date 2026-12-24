@@ -49,6 +49,20 @@ compiler-only prefix without this component is not a complete current SDK.
 Cross compilation uses a translator runnable on the host, then the selected
 CXC target backend; the target PE translator must not run on Linux.
 
+### Native scalar translation and interpretation
+
+The CXC native frontend can consume cppfront-generated scalar C++ using the
+SDK's explicit native core support profile. In a source build, supply the
+runtime include directory, preinclude `cx/cpp2_native_core.hpp` and include
+the normal cppfront support directory. The profile supplies Cpp2 const
+by-value `in` for built-in scalar and pointer parameters. Class values,
+ownership helpers, deferred initialization and general library facilities
+use the full hosted support profile.
+
+The native test translates a Cpp2 function and writes its physical source map,
+then creates ordinary native editor facts and executes the generated source
+through CXC's interpreter.
+
 The forwarding regression validates typed standard `move`/`forward` identities,
 known single-write summaries and empty generic UFCS lambdas. Runtime-conditional
 writes, captures, effectful closure factories and unresolved receivers stay

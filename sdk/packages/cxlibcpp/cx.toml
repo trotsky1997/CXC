@@ -17,9 +17,10 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxlibcpp.a"
-sources = ["sdk/runtime/new.cpp", "sdk/runtime/condition.cpp", "sdk/runtime/condition_time.cpp"]
+sources = ["sdk/runtime/new.cpp", "sdk/runtime/exception_base.cpp", "sdk/runtime/condition.cpp", "sdk/runtime/condition_time.cpp", "sdk/runtime/chrono.cpp", "sdk/runtime/filesystem.cpp", "sdk/runtime/filesystem_directory.cpp", "sdk/runtime/filesystem_links.cpp", "sdk/runtime/filesystem_space.cpp", "sdk/runtime/filesystem_permissions.cpp", "sdk/runtime/filesystem_timestamp.cpp", "sdk/runtime/filesystem_relative_owned.cpp", "sdk/runtime/integer_magnitude.cpp", "sdk/runtime/decimal_integer_chars.cpp"]
 
 [native.common]
+includes = ["sdk/runtime/include"]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
 
 [native.release]

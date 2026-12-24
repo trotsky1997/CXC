@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// An out call that returns normally initializes the caller's slot.
+fill: (out value: int) = { value = 42; }
+
+main: () -> int = {
+    value: int;
+    fill(out value);
+    return value == 42 ? 0 : 1;
+}

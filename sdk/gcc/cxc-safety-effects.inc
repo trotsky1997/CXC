@@ -8,7 +8,7 @@ static bool
 effect_owner (tree type)
 {
   return class_in_std (type)
-         && one_of (type_name (type), {"optional", "expected", "unique_ptr", "shared_ptr",
+         && one_of (type_name (type), {"optional", "expected", "variant", "unique_ptr", "shared_ptr",
                                        "vector", "deque", "basic_string", "list", "forward_list",
                                        "map", "multimap", "set", "multiset", "unordered_set",
                                        "unordered_multiset", "unordered_map", "unordered_multimap"});

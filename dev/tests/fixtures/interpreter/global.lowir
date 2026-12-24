@@ -1,0 +1,7 @@
+global @value : i32 = 37
+function @main() -> i32 {
+  block ^entry:
+    %value = load i32 @value
+    %answer = binary add i32 %value, 5
+    return i32 %answer
+}

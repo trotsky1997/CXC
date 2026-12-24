@@ -1,6 +1,8 @@
 #include "preprocess/lexer/pp_lexer.h"
 
+#include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "preprocess/lexer/char_classes.h"
 #include "support/unicode/identifier.h"
@@ -21,7 +23,27 @@ PPLexer::PPLexer(const SourceBuffer& source, const PPLexerOptions& options)
 	  lone_quotes_(options.lone_quotes), gnu_escapes_(options.gnu_escapes), keyword_macros_(options.keyword_macros),
 	  conditional_escapes_(options.conditional_escapes), dollar_identifiers_(options.dollar_identifiers),
 	  context_(options.header_names_on_request ? DirectiveContext::Other : DirectiveContext::LineStart)
-{}
+{
+	// Token pasting re-lexes spellings on the CPU. Physical source can use the
+	// requested execution device without changing phase 1/2 source locations.
+	if (options.compile_device != cxc::gpu_compile::Device::cpu && !options.token_text)
+	{
+		auto classified = cxc::gpu_compile::classify(source.physical_bytes(), options.compile_device);
+		if (!classified)
+			throw SourceError(source.begin_offset(), "compile device byte classification: " + classified.error);
+		if (classified.value.size() != source.size())
+			throw SourceError(source.begin_offset(), "compile device classifier returned an incomplete source image");
+		execution_device_used_ = classified.used;
+		byte_classes_ = std::move(classified.value);
+		auto hints = cxc::gpu_compile::native_lexical_hints(source.physical_bytes(),byte_classes_,options.compile_device,line_comments_);
+		if (!hints && options.compile_device == cxc::gpu_compile::Device::gpu)
+			throw SourceError(source.begin_offset(), "compile device lexical hints: " + hints.error);
+		if (hints) {
+            if(hints.used==cxc::gpu_compile::Device::gpu)execution_device_used_=hints.used;
+            lexical_hints_ = std::move(hints.value);
+        }
+	}
+}
 
 const PPToken& PPLexer::next()
 {
@@ -229,6 +251,16 @@ const uint8_t kByteClasses[256] = { q, o, o, o, o, o, o, o, o, w, n, w, w, w, o,
 	x };
 
 const uint32_t kNoOffset = ~0u;
+uint32_t lexical_decimal_hint_end(const std::vector<cxc::gpu_compile::PhysicalLexRun>& runs, uint32_t offset) {
+    auto at=std::upper_bound(runs.begin(),runs.end(),offset,[](uint32_t key,const cxc::gpu_compile::PhysicalLexRun& run){return key<run.first;});
+    if(at==runs.begin()) return kNoOffset;
+    --at;
+    return offset<at->second?at->second:kNoOffset;
+}
+uint32_t lexical_hint_end(const std::vector<cxc::gpu_compile::PhysicalLexRun>& runs, uint32_t begin) {
+	auto at=std::lower_bound(runs.begin(),runs.end(),begin,[](const cxc::gpu_compile::PhysicalLexRun& run,uint32_t key){return run.first<key;});
+	return at!=runs.end() && at->first==begin?at->second:kNoOffset;
+}
 
 } // namespace
 
@@ -243,7 +275,11 @@ bool PPLexer::skip_whitespace_sequence()
 			const unsigned char* const text = bytes();
 			const uint32_t size = source_.size();
 			uint32_t end = cur_.end;
-			while (end < size && (kByteClasses[text[end]] & kSpaceByte) != 0)
+            const auto hint=lexical_hint_end(lexical_hints_.horizontal_whitespace,cur_.begin);
+            if(hint!=kNoOffset && cur_.end==cur_.begin+1 && hint>=end)end=hint;
+			while (end < size && (byte_classes_.empty()
+				? (kByteClasses[text[end]] & kSpaceByte) != 0
+				: byte_classes_[end] == cxc::gpu_compile::ByteClass::space || text[end] == '\r'))
 				++end;
 			token_end_ = end;
 			cur_ = reader_.logical(end);
@@ -257,9 +293,15 @@ bool PPLexer::skip_whitespace_sequence()
 			return token_end_ != token_begin_;
 		if (KeepComments && token_end_ != token_begin_)
 			return true;
-		if (line_comment)
-		{
-			skip_comment(second);
+        const auto hint=lexical_hint_end(lexical_hints_.comments,cur_.begin);
+        if(hint!=kNoOffset && cur_.end==cur_.begin+1 && second.begin==cur_.end &&
+            second.end==second.begin+1 && hint>=second.end) {
+            token_end_=hint;
+            cur_=reader_.logical(hint);
+        }
+        else if (line_comment)
+        {
+            skip_comment(second);
 			while (cur_.code_point != '\n' && cur_.code_point != kEndOfSource)
 				skip_comment_bytes(false);
 		}
@@ -609,11 +651,26 @@ bool PPLexer::take_identifier_bytes()
 	const unsigned char* const text = bytes();
 	const unsigned char* cursor = text + clean_end_;
 	unsigned char byte, classification;
-	do
+	if (byte_classes_.empty())
 	{
-		byte = *cursor++;
+		do
+		{
+			byte = *cursor++;
+			classification = kByteClasses[byte];
+		} while ((classification & kIdentifierByte) != 0);
+	}
+	else
+	{
+        uint32_t at = clean_end_;
+        const auto hint=lexical_hint_end(lexical_hints_.identifiers,token_begin_);
+        if(hint!=kNoOffset && hint>=at) at=hint;
+        while (at < source_.size() && (byte_classes_[at] == cxc::gpu_compile::ByteClass::identifier ||
+			byte_classes_[at] == cxc::gpu_compile::ByteClass::digit))
+			++at;
+		byte = text[at];
 		classification = kByteClasses[byte];
-	} while ((classification & kIdentifierByte) != 0);
+		cursor = text + at + 1;
+	}
 	const auto end = static_cast<uint32_t>(cursor - text - 1);
 	if (end != clean_end_)
 	{
@@ -755,7 +812,12 @@ void PPLexer::take_digit_bytes()
 		return;
 	const unsigned char* const text = bytes();
 	uint32_t end = clean_end_;
-	while (text[end] >= '0' && text[end] <= '9')
+    if(!byte_classes_.empty()) {
+        const auto hint=lexical_decimal_hint_end(lexical_hints_.decimal_digits,end);
+        if(hint!=kNoOffset) end=hint;
+    }
+	while (byte_classes_.empty() ? text[end] >= '0' && text[end] <= '9'
+		: end < source_.size() && byte_classes_[end] == cxc::gpu_compile::ByteClass::digit)
 		++end;
 	if (end == clean_end_)
 		return;

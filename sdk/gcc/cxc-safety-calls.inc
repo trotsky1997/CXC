@@ -763,6 +763,12 @@ graph::visit_call (tree x, location_t loc)
           if (part)
             tag (action::revoke, receiver, loc, slot);
           bool through_reference = assignment && TYPE_REF_P (TREE_TYPE (receiver));
+          if (assignment && standard && !strcmp (klass, "variant"))
+            {
+              tag (action::invalidate, receiver, loc, slot);
+              if (!exceptions.empty () && !TREE_NOTHROW (x) && !TREE_NOTHROW (target))
+                throwing ();
+            }
           if (!part)
             emit (through_reference ? action::store : action::assign, receiver, loc);
           if (!part && !through_reference && n > 1
@@ -845,6 +851,9 @@ graph::visit_call (tree x, location_t loc)
                          "append_range", "prepend_range", "assign_range", "insert_range",
                          "insert_range_after", "replace_with_range", "resize_and_overwrite"}))
         tag (action::invalidate, receiver, loc, slot);
+      if (!strcmp (klass, "variant") && !strcmp (name, "emplace")
+          && !exceptions.empty () && !TREE_NOTHROW (x) && !TREE_NOTHROW (target))
+        throwing ();
       if (nullable (type))
         {
           if (DECL_OVERLOADED_OPERATOR_IS (target, INDIRECT_REF)

@@ -20,6 +20,7 @@ output = "libcxcabi.a"
 sources = ["sdk/runtime/abi.cpp", "sdk/runtime/tls.cpp"]
 
 [native.common]
+includes = ["sdk/runtime/include"]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
 
 [native.release]

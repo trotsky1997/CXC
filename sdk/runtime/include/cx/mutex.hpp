@@ -9,6 +9,8 @@
 #include <functional>
 #include "freestanding.hpp"
 
+namespace std::chrono { template<class Rep,class Period> struct duration; template<class Clock,class Duration> struct time_point; }
+
 namespace std
 {
 class mutex
@@ -72,6 +74,10 @@ public:
 	unique_lock(M& m, defer_lock_t) noexcept : mutex_(&m) {}
 	unique_lock(M& m, try_to_lock_t) : mutex_(&m), locked_(m.try_lock()) {}
 	unique_lock(M& m, adopt_lock_t) noexcept : mutex_(&m), locked_(true) {}
+    template<class Rep,class Period>
+    unique_lock(M& m,const chrono::duration<Rep,Period>& duration):mutex_(&m),locked_(m.try_lock_for(duration)){}
+    template<class Clock,class Duration>
+    unique_lock(M& m,const chrono::time_point<Clock,Duration>& end):mutex_(&m),locked_(m.try_lock_until(end)){} 
 	unique_lock(const unique_lock&) = delete;
 	unique_lock& operator=(const unique_lock&) = delete;
 	unique_lock(unique_lock&& other) noexcept { swap(other); }
@@ -94,9 +100,21 @@ public:
 			terminate();
 		return locked_ = mutex_->try_lock();
 	}
-	void unlock()
-	{
-		if (!locked_)
+    template<class Rep,class Period>
+    bool try_lock_for(const chrono::duration<Rep,Period>& duration)
+    {
+        if(!mutex_ || locked_)terminate();
+        return locked_=mutex_->try_lock_for(duration);
+    }
+    template<class Clock,class Duration>
+    bool try_lock_until(const chrono::time_point<Clock,Duration>& end)
+    {
+        if(!mutex_ || locked_)terminate();
+        return locked_=mutex_->try_lock_until(end);
+    }
+    void unlock()
+    {
+        if (!locked_)
 			terminate();
 		mutex_->unlock();
 		locked_ = false;

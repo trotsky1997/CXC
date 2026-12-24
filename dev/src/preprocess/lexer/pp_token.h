@@ -65,7 +65,10 @@ enum PPTokenSpellingFlag : uint8_t
 	// Check basic and control characters when converting a C literal.
 	kC23LiteralUcn = 1,
 	// The lexer also has the written spelling of this C macro token.
-	kWrittenMacroSpelling = 2
+	kWrittenMacroSpelling = 2,
+	// This token has passed through a macro replacement/argument context.
+	// Unlike rescan flags, this provenance survives subsequent rescanning.
+	kMacroExpandedSpelling = 4
 };
 
 // PPToken::punctuator of a preprocessing-op-or-punc: the phase-7 TokenKind

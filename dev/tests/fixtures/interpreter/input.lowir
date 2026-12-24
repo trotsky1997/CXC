@@ -1,0 +1,6 @@
+declare function @getchar() -> i32
+function @main() -> i32 {
+  block ^entry:
+    %byte = call i32 @getchar()
+    return i32 %byte
+}

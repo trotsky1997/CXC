@@ -30,6 +30,14 @@ class checker {
         bool initializing;
     };
 
+    // Objects assigned through a known out parameter are restored only after
+    // the call returns normally. Preserve the pre-call state for each active
+    // handler so a throwing call cannot make a later catch read appear safe.
+    struct out_transfer {
+        declaration target;
+        token const* argument;
+    };
+
     struct access {
         declaration target;
         std::size_t argument;
@@ -44,6 +52,7 @@ class checker {
         std::vector<access> accesses;
         object_set consume;
         object_set restore;
+        std::vector<out_transfer> out_arguments;
     };
 
     struct choice {
@@ -307,6 +316,7 @@ public:
         if (arg.pass == passing_style::out) {
             list.exclusive = name;
             list.restore.insert(target);
+            list.out_arguments.push_back({target, name});
         }
         else if (param && param->pass == passing_style::inout) {
             list.exclusive = name;
@@ -336,6 +346,14 @@ public:
             // before a subsequent full assignment or out can restore this slot.
             for (auto& pending : frames.back().handlers) {
                 pending.insert(list.consume.begin(), list.consume.end());
+                // An out argument is not initialized until the callee returns.
+                // Catch paths must retain the pre-call state, including when
+                // the caller's slot was already consumed.
+                for (auto const& out : list.out_arguments) {
+                    if (consumed.contains(out.target)) {
+                        pending.insert(out.target);
+                    }
+                }
             }
             for (auto decl : list.restore) {
                 consumed.erase(decl);

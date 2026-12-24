@@ -1,6 +1,7 @@
 #pragma once
 
 #include "native/object/object_file.h"
+#include "native/link/gpu_archives.h"
 
 namespace aarch64 {
 
@@ -52,7 +53,9 @@ inline unsigned wide_move_chunk(uint32_t relocation)
 
 bool apply_relocation(uint32_t type, uint8_t* field, uint64_t room, uint64_t value, uint64_t place, std::string& error);
 bool read_input(
-	const std::string& path, std::vector<native::object::ObjectFile>& objects, std::string& error, bool darwin = false);
+	const std::string& path, std::vector<native::object::ObjectFile>& objects, std::string& error, bool darwin = false,
+	native::link::RelocationDevice device = native::link::RelocationDevice::cpu,
+	native::link::ArchiveDeviceBatch* archive_stats = nullptr);
 void add_startup(std::vector<native::object::ObjectFile>& objects, bool darwin);
 
 } // namespace aarch64

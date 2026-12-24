@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+file(MAKE_DIRECTORY "${FIXTURE_DIR}")
+foreach(profile linux aarch64)
+  set(source "${FIXTURE_DIR}/${profile}.lowir")
+  set(output "${FIXTURE_DIR}/${profile}.o")
+  file(WRITE "${source}" "target ${profile} 1\nfunction @sum(%a : i32, %b : i32, %c : i32, %d : i32) -> i32 {\n  block ^entry:\n    %s = binary add i32 %a, %b\n    %product = binary mul i32 %s, %c\n    %r = binary xor i32 %product, %d\n    return i32 %r\n}\n")
+  execute_process(COMMAND "${STAGE_TOOL}" elf-lowir --device cpu --symbol sum --output "${output}" "${source}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE report ERROR_VARIABLE error)
+  if(NOT status EQUAL 0)
+    message(FATAL_ERROR "ELF stage error for ${profile}: ${report} ${error}")
+  endif()
+  string(JSON emitted GET "${report}" objectBytes)
+  if(NOT emitted GREATER 0)
+    message(FATAL_ERROR "No ELF object produced for ${profile}")
+  endif()
+endforeach()
+
+foreach(profile linux aarch64)
+  set(source "${FIXTURE_DIR}/forward-${profile}.lowir")
+  set(output "${FIXTURE_DIR}/forward-${profile}.o")
+  file(WRITE "${source}" "target ${profile} 1\ndeclare function @helper(%a : i32) -> i32 [unwind=no]\nfunction @forward(%a : i32) -> i32 [unwind=no] {\n  block ^entry:\n    %result = call i32 @helper(%a)\n    return i32 %result\n}\n")
+  execute_process(COMMAND "${STAGE_TOOL}" elf-lowir --device cpu --symbol forward --output "${output}" "${source}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE report ERROR_VARIABLE error)
+  if(NOT status EQUAL 0)
+    message(FATAL_ERROR "ELF forwarding stage error for ${profile}: ${report} ${error}")
+  endif()
+endforeach()

@@ -1,15 +1,17 @@
 #include "aarch64/backend.h"
 #include <algorithm>
+#include <cstring>
 #include <map>
+#include <memory>
 
 #include "lowir/assembly.h"
-
 #include "aarch64/selector.h"
 #include "machine/global_data.h"
 #include "native/asm/environment.h"
 #include "native/asm/inline_module.h"
 #include "native/asm/module.h"
 #include "native/object/host_builtins.h"
+#include "native/object/gpu_leaf.h"
 #include "machine/wide_helpers.h"
 #include "lowir/startup_sections.h"
 #include "aarch64/link.h"
@@ -47,24 +49,19 @@ void define_global(const Program& program, SymbolId id, const std::vector<uint32
 	const char* explicit_name = source.metadata.section ? program.spelling(source.metadata.section) : nullptr;
 	const bool bss = !readonly && (explicit_name == nullptr || std::strncmp(explicit_name, ".bss", 4) == 0) &&
 		machine::global_is_zero(program, global);
-	// The dynamic loader rebases address initializers before making these
-	// objects read-only. Put them in the same class as GOT indirection cells.
 	const bool relro = host && readonly && !source.metadata.section && machine::global_has_addresses(program, global);
 	const char* name = explicit_name != nullptr ? explicit_name
-		: tls                                   ? (bss ? ".tbss" : ".tdata")
-		: readonly                              ? (relro ? ".data.rel.ro" : ".rodata")
-		: bss                                   ? ".bss"
-												: ".data";
+		: tls ? (bss ? ".tbss" : ".tdata")
+		: readonly ? (relro ? ".data.rel.ro" : ".rodata")
+		: bss ? ".bss" : ".data";
 	auto& symbol = out.symbols[symbols[id]];
 	uint32_t priority = 0;
-	const auto kind = tls                     ? (bss ? obj::SectionKind::TlsBss : obj::SectionKind::TlsData)
+	const auto kind = tls ? (bss ? obj::SectionKind::TlsBss : obj::SectionKind::TlsData)
 		: initializer_section(name, priority) ? obj::SectionKind::InitArray
-		: finalizer_section(name, priority)   ? obj::SectionKind::FiniArray
-		: readonly && !relro                  ? obj::SectionKind::Rodata
-		: bss                                 ? obj::SectionKind::Bss
-											  : obj::SectionKind::Data;
-	symbol.section = explicit_name == nullptr
-		? out.add_section(name, kind, align)
+		: finalizer_section(name, priority) ? obj::SectionKind::FiniArray
+		: readonly && !relro ? obj::SectionKind::Rodata
+		: bss ? obj::SectionKind::Bss : obj::SectionKind::Data;
+	symbol.section = explicit_name == nullptr ? out.add_section(name, kind, align)
 		: explicit_section(program, source.metadata.section, kind, align, out, sections);
 	auto& section = out.sections[symbol.section];
 	symbol.value = (section.size + align - 1) & ~uint64_t(align - 1);
@@ -76,8 +73,7 @@ void define_global(const Program& program, SymbolId id, const std::vector<uint32
 		std::vector<machine::GlobalAddress> addresses;
 		machine::write_global(program, global, section.bytes, symbol.value, addresses);
 		for (const auto& fix : addresses)
-			section.relocations.push_back(
-				obj::Relocation{ symbol.value + fix.offset, Abs64, symbols.at(fix.target), fix.addend });
+			section.relocations.push_back(obj::Relocation{ symbol.value + fix.offset, Abs64, symbols.at(fix.target), fix.addend });
 	}
 }
 
@@ -101,16 +97,12 @@ void create_symbols(const Program& program, const std::vector<SymbolId>& canonic
 		obj::Symbol sym;
 		const auto builtin = builtins.find(src.metadata.object);
 		sym.name = builtin == builtins.end() ? object.add_string(program.spelling(name), program.names.length(name))
-											 : object.add_string(builtin->second);
+			: object.add_string(builtin->second);
 		sym.binding = src.metadata.binding == ir_model::SBM_INTERNAL ? obj::Binding::Local
-			: src.metadata.binding == ir_model::SBM_WEAK             ? obj::Binding::Weak
-																	 : obj::Binding::Global;
+			: src.metadata.binding == ir_model::SBM_WEAK ? obj::Binding::Weak : obj::Binding::Global;
 		sym.visibility = static_cast<obj::Visibility>(src.metadata.visibility);
 		sym.type = src.metadata.storage == ir_model::GSM_THREAD_LOCAL ? obj::SymbolType::Tls
-			: is_function_kind(src.kind)                              ? obj::SymbolType::Function
-																	  : obj::SymbolType::Object;
-		// GCC and Clang leave optional ELF data imports untyped. This
-		// also lets symbol-table consumers recognize them as undefined weak.
+			: is_function_kind(src.kind) ? obj::SymbolType::Function : obj::SymbolType::Object;
 		if (src.kind == SymbolKind::GlobalDeclaration && sym.binding == obj::Binding::Weak &&
 			sym.type == obj::SymbolType::Object && !target_model::is_darwin(program.target))
 			sym.type = obj::SymbolType::None;
@@ -120,6 +112,7 @@ void create_symbols(const Program& program, const std::vector<SymbolId>& canonic
 		if (canonical[id] != kNoId)
 			symbols[id] = symbols[canonical[id]];
 }
+
 void aliases(const Program& program, const std::vector<uint32_t>& symbols, obj::ObjectFile& object)
 {
 	std::vector<lowir::ObjectAlias> pending = program.aliases;
@@ -158,11 +151,21 @@ void aliases(const Program& program, const std::vector<uint32_t>& symbols, obj::
 	}
 }
 
+bool leaf_target(const Program& program)
+{
+	return target_model::describe(program.target).architecture == target_model::Architecture::AArch64;
 }
 
-// Only previously emitted local leaf definitions can promise more than the
-// ABI. Exclude every register field (including pair operands and writeback
-// bases); treating immediate bits as registers merely shortens this mask.
+bool leaf_eligible(const Program& program, SymbolId id, bool has_assembly, bool dump, bool assembly_text)
+{
+	const auto& src = program.symbols[id];
+	const auto& function = program.functions[src.detail];
+	return leaf_target(program) && !has_assembly && !dump && !assembly_text && !program.debug &&
+		function.body && function.body->code_labels.empty() && function.body->slots.empty();
+}
+} // namespace
+
+// Only selected local functions may promise registers beyond the ABI.
 static uint32_t untouched_callers(const Function& function)
 {
 	uint32_t mask = kLeafKept;
@@ -182,12 +185,13 @@ static uint32_t untouched_callers(const Function& function)
 
 void compile_object(Program& program, obj::ObjectFile& object, int level, bool pic, std::string* dump,
 	bool function_sections, bool host, bool minimize_size, bool contract_float, bool fixed_x18, bool general_regs_only,
-	bool unwind_tables)
+	bool unwind_tables, Device compile_device, CompileStats* stats)
 {
+	if (stats)
+		*stats = CompileStats{};
 	if (program.explicit_target && !target_model::is_aarch64(program.target))
 		throw AArch64Error("input and output target profiles differ");
-	if (program.assembly && !program.assembly->globals.empty() && !object.assembly_text &&
-		target_model::is_darwin(program.target))
+	if (program.assembly && !program.assembly->globals.empty() && !object.assembly_text && target_model::is_darwin(program.target))
 		throw AArch64Error("integrated AArch64 Mach-O module assembly is unavailable");
 	if (program.assembly && !program.assembly->functions.empty())
 		throw AArch64Error("unsupported AArch64 naked-function assembly");
@@ -230,11 +234,42 @@ void compile_object(Program& program, obj::ObjectFile& object, int level, bool p
 		const bool has_assembly = program.assembly &&
 			std::any_of(body.instructions.begin(), body.instructions.end(),
 				[](const lowir::Instruction& inst) { return inst.op == Opcode::Asm; });
-		Selector(program, id, function, has_assembly ? std::min(level, 1) : level, pic, leaf_registers, minimize_size,
-			contract_float, fixed_x18, general_regs_only, assembly.get(), symbols[id])
-			.run();
-		if (level >= 2 && src.metadata.binding == ir_model::SBM_INTERNAL && !function.exceptions && !has_assembly)
-			leaf_registers[id] = untouched_callers(function);
+		std::vector<uint8_t> leaf_bytes;
+		bool accelerated = false;
+		if (compile_device != Device::cpu && leaf_eligible(program, id, has_assembly, dump != nullptr, object.assembly_text))
+		{
+			auto leaf = native::generate_leaf_object_code(program, id, program.target, compile_device);
+			if (leaf.state == native::LeafObjectState::DeviceError)
+				throw AArch64Error(std::string("GPU leaf code generation: ") + leaf.reason);
+			accelerated = leaf.state == native::LeafObjectState::Ready && leaf.used == Device::gpu &&
+				leaf.symbol == id && !leaf.bytes.empty() && leaf.bytes.size() % 4 == 0;
+			if (accelerated)
+				leaf_bytes = std::move(leaf.bytes);
+			if (stats)
+			{
+				LeafObjectReport report;
+				report.symbol = id;
+				report.requested = compile_device;
+				report.used = accelerated ? Device::gpu : Device::cpu;
+				report.emitted = accelerated;
+				report.reason = leaf.reason;
+				if (!accelerated && report.reason.empty())
+					report.reason = "using native AArch64 selector";
+				stats->leaves.push_back(std::move(report));
+				if (accelerated)
+					++stats->leaf_gpu;
+				else
+					++stats->leaf_fallback;
+			}
+		}
+		if (!accelerated)
+		{
+			Selector(program, id, function, has_assembly ? std::min(level, 1) : level, pic, leaf_registers, minimize_size,
+				contract_float, fixed_x18, general_regs_only, assembly.get(), symbols[id]).run();
+			if (level >= 2 && src.metadata.binding == ir_model::SBM_INTERNAL && !function.exceptions && !has_assembly)
+				leaf_registers[id] = untouched_callers(function);
+		}
+		// Accelerated code does not promise any additional caller-saved registers.
 		const uint32_t resume = function.needs_resume ? external_symbol(object, "_Unwind_Resume") : kNoId;
 		auto& sym = object.symbols[symbols[id]];
 		const char* name = object.symbol_name(symbols[id]);
@@ -244,21 +279,29 @@ void compile_object(Program& program, obj::ObjectFile& object, int level, bool p
 			(src.metadata.flags & SF_REPLACEABLE) == 0;
 		const uint32_t first_section = object.sections.size();
 		sym.section = src.metadata.section != 0 && !darwin ? comdat
-				? object.add_section(program.spelling(src.metadata.section), obj::SectionKind::Text, 4)
-				: explicit_section(program, src.metadata.section, obj::SectionKind::Text, 4, object, sections)
+			? object.add_section(program.spelling(src.metadata.section), obj::SectionKind::Text, 4)
+			: explicit_section(program, src.metadata.section, obj::SectionKind::Text, 4, object, sections)
 			: function_sections ? object.add_section((std::string(".text.") + name).c_str(), obj::SectionKind::Text, 4)
-			: comdat || has_assembly ? object.add_section(".text", obj::SectionKind::Text, 4)
-									 : code;
-		auto& section = object.sections[sym.section];
-		if (level >= 2 && !darwin && !minimize_size && !has_assembly)
-			place_short_loops(function, section);
+			: comdat || has_assembly ? object.add_section(".text", obj::SectionKind::Text, 4) : code;
 		const uint32_t section_index = sym.section;
-		const uint64_t start = section.bytes.size();
+		if (!accelerated && level >= 2 && !darwin && !minimize_size && !has_assembly)
+			place_short_loops(function, object.sections[section_index]);
+		const uint64_t start = object.sections[section_index].bytes.size();
 		sym.value = start;
-		encode(function, symbols, object, section_index, resume, assembly ? &placements : nullptr);
-		for (auto symbol : function.assembly_symbols)
-			object.assembly_symbols.push_back(symbols.at(symbol));
-		object.symbols[symbols[id]].size = section.bytes.size() - start;
+		if (accelerated)
+		{
+			auto& section = object.sections[section_index];
+			section.bytes.insert(section.bytes.end(), leaf_bytes.begin(), leaf_bytes.end());
+			section.size = section.bytes.size();
+		}
+		else
+		{
+			encode(function, symbols, object, section_index, resume, assembly ? &placements : nullptr);
+			for (auto symbol : function.assembly_symbols)
+				object.assembly_symbols.push_back(symbols.at(symbol));
+		}
+		const uint64_t length = object.sections[section_index].bytes.size() - start;
+		object.symbols[symbols[id]].size = length;
 		for (const CodeLabel& label : body.code_labels)
 		{
 			auto& entry = object.symbols[symbols[label.symbol]];
@@ -269,7 +312,8 @@ void compile_object(Program& program, obj::ObjectFile& object, int level, bool p
 		if ((!has_assembly || assembly) && (unwind_tables || function.exceptions))
 		{
 			const auto unwind = comdat ? kNoId : eh;
-			emit_unwind(function, symbols[id], code_symbol, unwind, symbols, object, darwin);
+			emit_unwind(function, symbols[id], code_symbol, unwind, symbols, object, darwin,
+				accelerated ? length : uint64_t(-1));
 		}
 		else if (function.exceptions)
 			throw AArch64Error("AArch64 source assembly with C++ unwind regions is unsupported");
@@ -303,8 +347,6 @@ void compile_object(Program& program, obj::ObjectFile& object, int level, bool p
 	aliases(program, symbols, object);
 	if (!weak_groups.empty())
 	{
-		// A definition may export another ABI name. Until its complete
-		// bundle can be coalesced, keep every name available to foreign objects.
 		std::vector<unsigned> exported(object.sections.size());
 		for (const auto& symbol : object.symbols)
 			if (symbol.binding != obj::Binding::Local && symbol.section < exported.size())

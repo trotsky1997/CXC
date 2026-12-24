@@ -8,6 +8,7 @@
 #include <type_traits>
 #include "condition_state.hpp"
 #include "mutex.hpp"
+#include "stop_token.hpp"
 
 namespace std
 {
@@ -50,6 +51,57 @@ wait_timer timer_for(const std::chrono::duration<Rep, Period>& duration)
 	return {timed_wait32, deadline(monotonic_ns(), duration)};
 }
 
+template<class Left, class Right>
+constexpr bool same_integral_period = std::is_integral_v<typename Left::rep> &&
+    std::is_integral_v<typename Right::rep> && sizeof(typename Left::rep) <= 8 &&
+    sizeof(typename Right::rep) <= 8 &&
+    std::ratio_equal_v<typename Left::period, typename Right::period>;
+
+template<class Clock, class Duration>
+bool deadline_reached(const std::chrono::time_point<Clock, Duration>& end,
+                      const typename Clock::time_point& now)
+{
+	using Current = typename Clock::duration;
+	if constexpr (same_integral_period<Duration, Current>)
+		return __int128(end.time_since_epoch().count()) <= __int128(now.time_since_epoch().count());
+	else
+	{
+		using Wide = std::chrono::duration<long double, std::nano>;
+		return !(Wide(end.time_since_epoch()).count() > Wide(now.time_since_epoch()).count());
+	}
+}
+
+template<class Clock, class Duration>
+wait_timer timer_until(const std::chrono::time_point<Clock, Duration>& end,
+                       const typename Clock::time_point& now)
+{
+	const auto start = monotonic_ns();
+	using Current = typename Clock::duration;
+	if constexpr (same_integral_period<Duration, Current>)
+	{
+		// Keep the positive difference wide until after scaling: the end and
+		// the clock may use different signedness even with the same period.
+		const auto difference = __int128(end.time_since_epoch().count()) -
+		                        __int128(now.time_since_epoch().count());
+		if (difference <= 0) return {timed_wait32, start};
+		if (start >= max_time) return {timed_wait32, start};
+		using Period = typename Duration::period;
+		constexpr __uint128_t scale = __uint128_t(Period::num) * 1000000000;
+		constexpr __uint128_t divisor = Period::den;
+		const __uint128_t count = difference;
+		if (count > __uint128_t(max_time - start) * divisor / scale)
+			return {timed_wait32, max_time};
+		const auto ns = (count * scale + divisor - 1) / divisor;
+		return {timed_wait32, start + ticks(ns)};
+	}
+	else
+	{
+		using Wide = std::chrono::duration<long double, std::nano>;
+		const auto difference = Wide(end.time_since_epoch()).count() - Wide(now.time_since_epoch()).count();
+		return {timed_wait32, deadline(start, Wide(difference))};
+	}
+}
+
 template<class Lock>
 void sleep_on(wait_queue& queue, Lock& lock, const void* owner, wait_timer timer = {})
 {
@@ -74,6 +126,26 @@ bool wait_predicate(wait_queue& queue, Lock& lock, const void* owner, wait_timer
 	// Reuse the same deadline even when notifications arrive repeatedly.
 	while (!pred())
 		if (timed_sleep(queue, lock, owner, timer) == std::cv_status::timeout)
+			return pred();
+	return true;
+}
+
+template<class Lock, class Clock, class Duration>
+std::cv_status sleep_until(wait_queue& queue, Lock& lock, const void* owner,
+                           const std::chrono::time_point<Clock, Duration>& end)
+{
+	const auto timer = timer_until(end, Clock::now());
+	// Even an already expired wait releases and reacquires the caller's lock.
+	sleep_on(queue, lock, owner, timer);
+	return deadline_reached(end, Clock::now()) ? std::cv_status::timeout : std::cv_status::no_timeout;
+}
+
+template<class Lock, class Clock, class Duration, class Predicate>
+bool wait_until_predicate(wait_queue& queue, Lock& lock, const void* owner,
+                           const std::chrono::time_point<Clock, Duration>& end, Predicate& pred)
+{
+	while (!pred())
+		if (sleep_until(queue, lock, owner, end) == std::cv_status::timeout)
 			return pred();
 	return true;
 }
@@ -121,11 +193,35 @@ public:
 	{
 		return cx::detail::wait_predicate(queue_, lock, owner(lock), cx::detail::timer_for(duration), pred);
 	}
+	template<class Clock, class Duration>
+	cv_status wait_until(unique_lock<mutex>& lock, const chrono::time_point<Clock, Duration>& end)
+	{
+		return cx::detail::sleep_until(queue_, lock, owner(lock), end);
+	}
+	template<class Clock, class Duration, class Predicate>
+	bool wait_until(unique_lock<mutex>& lock, const chrono::time_point<Clock, Duration>& end, Predicate pred)
+	{
+		return cx::detail::wait_until_predicate(queue_, lock, owner(lock), end, pred);
+	}
 };
 
 class condition_variable_any
 {
-	cx::detail::wait_queue queue_;
+    cx::detail::wait_queue queue_;
+    template<class Lock>
+    void stop_sleep(Lock& lock,const stop_token& token,cx::detail::wait_timer timer={}){
+        cx::detail::wait_node pending;
+        if(!cx::detail::enqueue(queue_,pending,&queue_))terminate();
+        // Cover a stop request whose callback ran before this node was queued.
+        if(token.stop_requested())notify_all();
+        lock.unlock();cx::detail::park(pending,timer);
+#if defined(__cpp_exceptions)
+        try{lock.lock();}catch(...){terminate();}
+#else
+        lock.lock();
+#endif
+    }
+
 
 public:
 	condition_variable_any() = default;
@@ -156,6 +252,47 @@ public:
 	{
 		return cx::detail::wait_predicate(queue_, lock, nullptr, cx::detail::timer_for(duration), pred);
 	}
+	template<class Lock, class Clock, class Duration>
+	cv_status wait_until(Lock& lock, const chrono::time_point<Clock, Duration>& end)
+	{
+		return cx::detail::sleep_until(queue_, lock, nullptr, end);
+	}
+	template<class Lock, class Clock, class Duration, class Predicate>
+	bool wait_until(Lock& lock, const chrono::time_point<Clock, Duration>& end, Predicate pred)
+	{
+		return cx::detail::wait_until_predicate(queue_, lock, nullptr, end, pred);
+	}
+    template<class Lock,class Predicate>
+    bool wait(Lock& lock,stop_token token,Predicate pred){
+        stop_callback wake(token,[this]()noexcept{notify_all();});
+        while(!token.stop_requested()){
+            if(pred())return true;
+            stop_sleep(lock,token);
+        }
+        return pred();
+    }
+    template<class Lock,class Rep,class Period,class Predicate>
+    bool wait_for(Lock& lock,stop_token token,chrono::duration<Rep,Period> duration,Predicate pred){
+        const auto timer=cx::detail::timer_for(duration);
+        stop_callback wake(token,[this]()noexcept{notify_all();});
+        while(!token.stop_requested()){
+            if(pred())return true;
+            if(cx::detail::monotonic_ns()>=timer.end)return pred();
+            stop_sleep(lock,token,timer);
+        }
+        return pred();
+    }
+    template<class Lock,class Clock,class Duration,class Predicate>
+    bool wait_until(Lock& lock,stop_token token,chrono::time_point<Clock,Duration> end,Predicate pred){
+        stop_callback wake(token,[this]()noexcept{notify_all();});
+        while(!token.stop_requested()){
+            if(pred())return true;
+            const auto now=Clock::now();
+            if(cx::detail::deadline_reached(end,now))return pred();
+            stop_sleep(lock,token,cx::detail::timer_until(end,now));
+        }
+        return pred();
+    }
 };
 
 inline void notify_all_at_thread_exit(condition_variable& cv, unique_lock<mutex> lock)

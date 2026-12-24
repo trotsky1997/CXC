@@ -1,0 +1,31 @@
+[package]
+name = "cxc-interpreter-packet"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[execution]
+mode = "interpret"
+entry = "main"
+
+[execution.limits]
+steps = 100000
+depth = 32
+memory = 65536
+objects = 256
+input = 256
+output = 1024
+
+[native]
+kind = "app"
+sources = [
+  "sdk/examples/interpreter-packet/main.c",
+  "sdk/examples/interpreter-packet/packet.c",
+]
+c-standard = 23
+
+[native.common]
+includes = ["sdk/runtime/include", "sdk/examples/interpreter-packet"]

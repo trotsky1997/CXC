@@ -2495,7 +2495,7 @@ lowir::SlotId FunctionLowering::argument_slot(lowir::Type type, lowir::SlotKind 
 	return slot;
 }
 
-void FunctionLowering::end_element_temporaries(const ElementScope& scope)
+void FunctionLowering::end_element_temporaries(const ElementScope& scope, bool element_guarded)
 {
 	// The element is made: its temporaries' regions end, innermost first,
 	// and the temporaries are destroyed (its full-expression's end); each
@@ -2504,12 +2504,31 @@ void FunctionLowering::end_element_temporaries(const ElementScope& scope)
 	// was placed with the element that made it.
 	if (!scope.active)
 		return;
-	for (size_t k = element_handlers_.size(); k-- > scope.handlers;)
-		emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
 	std::vector<ElementHandler>& handlers = element_scratch_;
 	handlers.assign(element_handlers_.begin() + static_cast<std::ptrdiff_t>(scope.handlers), element_handlers_.end());
 	element_handlers_.resize(scope.handlers);
-	destroy_temporaries(scope.first);
+	// Once construction returned, an argument's throwing destructor must
+	// first unwind through the other live arguments, then through the
+	// completed element. Popping every argument's record first would make
+	// the generic full-expression chain bypass that element's guard.
+	bool stacked = element_guarded && handlers.size() == cleanups_.size() - scope.first;
+	for (size_t k = scope.first; k < cleanups_.size() && stacked; ++k)
+		stacked = cleanups_[k].temporary && !cleanups_[k].guarded;
+	if (stacked)
+	{
+		for (size_t k = handlers.size(); k-- > 0;)
+		{
+			emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
+			destroy_local(handlers[k].cleanup, lowir::kNoId, false);
+		}
+		cleanups_.resize(scope.first);
+	}
+	else
+	{
+		for (size_t k = handlers.size(); k-- > 0;)
+			emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
+		destroy_temporaries(scope.first);
+	}
 	bool placing = false;
 	for (const ElementHandler& handler : handlers)
 		placing = placing || !handler.shared;
@@ -2554,12 +2573,18 @@ void FunctionLowering::construct_elements(const sema::Type* element, const Array
 	const uint64_t size = lowering_.size_of(element, location);
 	bool throws = false;
 	const bool temporaries = element_temporaries(constructor, &throws);
+	// Initialization also includes the full-expression that destroys the
+	// default arguments. Even a noexcept constructor may be followed by a
+	// throwing argument destructor. That path needs the completed element
+	// in the same counted prefix as the preceding elements.
+	const bool argument_cleanup = temporaries && lowering_.exceptions();
+	throws = throws || argument_cleanup;
 	const bool guarded = needs_destruction(element) && throws;
 	// Elements whose construction makes temporaries: the enclosing objects'
 	// region opens before the first (no call inside the elements opens it).
 	if (temporaries && throws)
 		before_throwing_call();
-	if (count <= 8)
+	if (count <= 8 && !argument_cleanup)
 	{
 		// Each element after the first in a region whose handler destroys
 		// the ones before it.
@@ -2623,11 +2648,14 @@ void FunctionLowering::construct_elements(const sema::Type* element, const Array
 			index(lowir::Type::scalar(lowir::TypeKind::I8), ir_model::IPK_ARRAY_ELEMENT, base, offset).value;
 		const ElementScope scope = begin_element_temporaries(temporaries);
 		construct(element, object, nullptr, constructor, EntryVariant::Complete, location);
-		end_element_temporaries(scope);
+		// Construction completed before its argument temporaries end. A
+		// constructor exception sees the old count; a destructor exception
+		// here sees this element as well, destroyed last-to-first.
+		store(i64, binary(lowir::BinaryOp::Add, i64, current, integer(i64, 1)), index_slot);
+		end_element_temporaries(scope, true);
 	}
 	if (guarded)
 		emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
-	store(i64, binary(lowir::BinaryOp::Add, i64, current, integer(i64, 1)), index_slot);
 	jump(condition);
 	if (guarded)
 	{

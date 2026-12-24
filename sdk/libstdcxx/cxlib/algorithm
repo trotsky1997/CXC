@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <algorithm>
+#if !__STDC_HOSTED__
+#include <cx/ranges_fold_left.hpp>
+#include <cx/ranges_contains_subrange.hpp>
+#include <cx/ranges_find_last.hpp>
+#include <cx/ranges_fold_right.hpp>
+#include <cx/ranges_starts_ends_with.hpp>
+#endif

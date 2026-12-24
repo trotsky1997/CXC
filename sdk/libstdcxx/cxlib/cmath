@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include_next <cmath>
+#if !__STDC_HOSTED__
+#include <cx/basic_math.hpp>
+#include <cx/math_minmax.hpp>
+#include <cx/math_fdim.hpp>
+#include <cx/math_scale.hpp>
+#include <cx/math_remainder.hpp>
+#include <cx/math_sqrt.hpp>
+#include <cx/math_next.hpp>
+#include <cx/math_nexttoward.hpp>
+#include <cx/math_ilogb.hpp>
+#include <cx/math_exp.hpp>
+#include <cx/math_log.hpp>
+#include <cx/math_trig.hpp>
+#include <cx/math_geometry.hpp>
+#include <cx/math_inverse.hpp>
+#include <cx/math_remquo.hpp>
+#include <cx/math_near_zero.hpp>
+#include <cx/math_cube_root.hpp>
+#include <cx/math_error_functions.hpp>
+#include <cx/math_scale_long.hpp>
+#include <cx/math_hyperbolic.hpp>
+#include <cx/math_inverse_hyperbolic.hpp>
+#include <cx/math_log10.hpp>
+#include <cx/math_roundeven.hpp>
+// Values agree with cxlib's ilogb ABI, independently of the hosted sysroot.
+#undef FP_ILOGB0
+#undef FP_ILOGBNAN
+#define FP_ILOGB0 (-__INT_MAX__ - 1)
+#define FP_ILOGBNAN (-__INT_MAX__ - 1)
+
+#undef math_errhandling
+#define math_errhandling MATH_ERRNO
+namespace std {
+using ::fabs, ::fabsf, ::copysign, ::copysignf;
+using ::trunc, ::truncf, ::floor, ::floorf, ::ceil, ::ceilf, ::round, ::roundf;
+using ::fmin, ::fminf, ::fmax, ::fmaxf, ::fdim, ::fdimf;
+using ::fdiml;
+using ::frexp, ::frexpf, ::ldexp, ::ldexpf, ::scalbn, ::scalbnf, ::modf, ::modff;
+using ::fmod, ::fmodf, ::remainder, ::remainderf, ::sqrt, ::sqrtf;
+using ::nextafter, ::nextafterf, ::ilogb, ::ilogbf, ::logb, ::logbf;
+using ::nexttoward, ::nexttowardf, ::nexttowardl;
+using ::ilogbl;
+using ::exp, ::expf, ::exp2, ::exp2f, ::log, ::logf, ::log2, ::log2f;
+using ::sin, ::sinf, ::cos, ::cosf, ::tan, ::tanf;
+using ::hypot, ::hypotf, ::pow, ::powf;
+using ::asin, ::asinf, ::acos, ::acosf, ::atan, ::atanf, ::atan2, ::atan2f;
+using ::remquo, ::remquof, ::expm1, ::expm1f, ::log1p, ::log1pf;
+using ::cbrt, ::cbrtf, ::erf, ::erff, ::erfc, ::erfcf, ::scalbln, ::scalblnf;
+using ::sinh, ::sinhf, ::cosh, ::coshf, ::tanh, ::tanhf;
+using ::asinh, ::asinhf, ::acosh, ::acoshf, ::atanh, ::atanhf;
+using ::log10, ::log10f, ::roundeven, ::roundevenf;
+}
+#endif

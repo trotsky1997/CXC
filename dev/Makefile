@@ -95,7 +95,9 @@ CXC_LINK_FLAGS ?=
 CXC_RESOURCE ?=
 CXC_ENGINE_OBJS = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CXC_NATIVE_SOURCE_IDS)))
 CXC_ENTRY_OBJS = $(OBJDIR)/entry/cxc.o $(OBJDIR)/entry/cxc_native.o
-$(OBJDIR)/entry/cxc.o: cxc.cpp $(COMPILE_CONFIG_STAMP)
+include gpu_compile.mk
+include formal.mk
+$(OBJDIR)/entry/cxc.o: cxc.cpp cxc_interpret.h cxc_interpret_input_plan.h $(COMPILE_CONFIG_STAMP)
 	@mkdir -p $(@D) $(DEPDIR)/entry
 	$(call quiet,CXX,$@)
 	$(Q)$(CXX) $(CC_FLAGS) $(INC) -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc.d -o $@ $<
@@ -124,7 +126,7 @@ CXC_HOSTED_OUTPUT ?= cxc-hosted
 CXC_GNU_LDFLAGS ?= -no-pie -static-libstdc++ -static-libgcc
 CXC_GNU_EXTRA_LIBS ?=
 
-$(OBJDIR)/entry/cxc_gnu.o: cxc.cpp $(COMPILE_CONFIG_STAMP)
+$(OBJDIR)/entry/cxc_gnu.o: cxc.cpp cxc_interpret.h cxc_interpret_input_plan.h $(COMPILE_CONFIG_STAMP)
 	@mkdir -p $(@D) $(DEPDIR)/entry
 	$(call quiet,CXX,$@)
 	$(Q)$(CXX) $(CC_FLAGS) $(INC) -DCXC_LINK_GNU -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc_gnu.d -o $@ $<
@@ -227,3 +229,4 @@ $(DEPDIR)/%.d: ;
 .PHONY: all clean FORCE cppgm-telemetry-off cppgm-telemetry-off-build
 
 include lowir_library.mk
+include interpreter.mk

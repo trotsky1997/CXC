@@ -1,0 +1,7 @@
+declare function @putchar(%byte : i32) -> i32
+function @main() -> i32 {
+  block ^entry:
+    %byte = const i32 65
+    %written = call i32 @putchar(%byte)
+    return i32 %written
+}

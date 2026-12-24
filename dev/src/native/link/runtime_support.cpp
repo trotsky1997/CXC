@@ -42,6 +42,7 @@ const SupportName kSupportNames[] = {
 	{ "atexit", kExitHandlers },
 	{ "__cxa_atexit", kExitHandlers },
 	{ "__cxa_thread_atexit", kExitHandlers },
+	{ "__cxa_thread_atexit_impl", kExitHandlers },
 	{ "__cxa_guard_acquire", kExitHandlers },
 	{ "__cxa_guard_release", kExitHandlers },
 	{ "__cxa_guard_abort", kExitHandlers },
@@ -489,13 +490,15 @@ void Support::exit_handlers()
 	// thread's objects, which __cppgm_exit destroys first, 3.6.3p1).
 	const SymbolId head = runtime_.global("__cppgm_atexit_head", 0);
 	const SymbolId thread_head = runtime_.global("__cppgm_thread_atexit_head", 0);
-	const SymbolId symbols[3] = { fn("atexit", Kind::I32, { Kind::Ptr }, true),
+	const SymbolId symbols[4] = { fn("atexit", Kind::I32, { Kind::Ptr }, true),
 		fn("__cxa_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
-		fn("__cxa_thread_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true) };
-	for (unsigned k = 0; k < 3; ++k)
+		fn("__cxa_thread_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
+		fn("__cxa_thread_atexit_impl", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true) };
+	for (unsigned k = 0; k < 4; ++k)
 	{
-		// {function, next, argument}, most recent first.
-		const SymbolId list = k == 2 ? thread_head : head;
+		// {function, next, argument}, most recent first. Both thread-exit
+		// ABI entry points share the thread list drained before static exits.
+		const SymbolId list = k >= 2 ? thread_head : head;
 		RoutineBuilder r(runtime_.program(), symbols[k]);
 		const Value node = r.call(Kind::Ptr, allocate(), { r.integer(24) });
 		r.store(Kind::Ptr, r.param(0), node);

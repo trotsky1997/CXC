@@ -31,6 +31,7 @@ public:
 	static SourceBuffer ForTokenText(std::string text);
 
 	const char* data() const { return bytes_.data(); }
+	const std::string& physical_bytes() const { return bytes_; }
 	uint32_t size() const { return static_cast<uint32_t>(bytes_.size()); }
 
 	// Offset of the first source character (after any byte order mark).

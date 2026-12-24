@@ -24,7 +24,7 @@ int main(int argc, char** argv)
 	switch (argv[1][0])
 	{
 	case 'n': static_cast<void>(std::latch(-1)); break;
-	case 'l': static_cast<void>(std::latch(std::latch::max() + 1)); break;
+	case 'l': ready.count_down(std::latch::max()); break;
 	case 'u': ready.count_down(-1); break;
 	case 'o': ready.count_down(2); break;
 	case 'b': static_cast<void>(std::barrier<>(-1)); break;

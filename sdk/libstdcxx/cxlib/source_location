@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#if __STDC_HOSTED__
+#include_next <source_location>
+#else
+#ifndef _GLIBCXX_SOURCE_LOCATION
+#define _GLIBCXX_SOURCE_LOCATION 1
+#endif
+#if __cplusplus >= 202002L
+#include <cx/source_location.hpp>
+#endif
+#endif

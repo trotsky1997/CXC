@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <numbers>
+#else
+#ifndef _GLIBCXX_NUMBERS
+#define _GLIBCXX_NUMBERS 1
+#endif
+#if __cplusplus >= 202002L
+#include <cx/numbers.hpp>
+#endif
+#endif

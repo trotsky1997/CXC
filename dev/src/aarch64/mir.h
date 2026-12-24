@@ -10,19 +10,16 @@ namespace native {
 class AssemblyEnvironment;
 struct InlineAssemblyModule;
 }
-
 namespace lowir {
 struct AssemblyGlobal;
 }
-
 namespace assembly {
 struct SymbolUse;
 }
 
 namespace aarch64 {
 
-// The base word identifies the A64 instruction. Registers and immediates
-// remain separate until block placement fixes the branch displacements.
+// Registers and immediates remain separate until block placement.
 enum class Op : uint32_t
 {
 #define A64_OPCODE(name, bits) name = bits,
@@ -48,7 +45,6 @@ enum class Fixup : uint16_t
 	TlsLo = TlsAddLo12,
 	TlvPage = DarwinTlvPage,
 	TlvLoad = DarwinTlvLo12,
-	// The scaled :lo12: offset of a load or store of 1, 2, 4, 8 or 16 bytes.
 	ByteOffset = Ldst8Lo12,
 	HalfOffset = Ldst16Lo12,
 	WordOffset = Ldst32Lo12,
@@ -62,10 +58,9 @@ struct Instruction
 	unsigned rd, rn, rm;
 	uint32_t field;
 	Fixup fixup;
-	// These comparisons may update the observable floating status flags.
 	bool preserve_fenv;
 	uint32_t target;
-	int32_t addend; // a symbol fixup's addend; a block ADR's jump table entries (pack_tables)
+	int32_t addend;
 };
 
 enum class FrameRule
@@ -101,7 +96,7 @@ struct Function
 	std::vector<AssemblyPacket> assembly;
 	std::vector<lowir::SymbolId> assembly_symbols;
 	std::vector<uint32_t> labels;
-	uint32_t last_bound = ~0u; // the code size at the latest bind
+	uint32_t last_bound = ~0u;
 	void emit(Op op, unsigned rd = 0, unsigned rn = 0, unsigned rm = 0, uint32_t field = 0);
 	void reference(Op op, Fixup fixup, uint32_t target, unsigned rd = 0, unsigned rn = 0);
 	void bind(uint32_t label);
@@ -118,8 +113,10 @@ void prepare_global_assembly(const lowir::Program& program, const lowir::Assembl
 	std::string& source, std::vector<assembly::SymbolUse>& uses);
 void emit_file_assembly(
 	const lowir::Program& program, const std::vector<uint32_t>& symbols, native::object::ObjectFile& object);
+// An explicit size describes a frameless body emitted outside the selector.
 void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code_symbol, uint32_t shared_section,
-	const std::vector<uint32_t>& symbols, native::object::ObjectFile& object, bool darwin);
+	const std::vector<uint32_t>& symbols, native::object::ObjectFile& object, bool darwin,
+	uint64_t actual_code_bytes = uint64_t(-1));
 uint32_t external_symbol(native::object::ObjectFile& object, const char* name);
 uint32_t add_section_symbol(native::object::ObjectFile& object, uint32_t section);
 void dump_function(const Function& function, const lowir::Program& program, const char* name, std::string& dump);
@@ -134,15 +131,9 @@ void insert_instructions(
 	Function& function, const std::vector<uint32_t>& places, const std::vector<Instruction>& added);
 void relax_branches(Function& function);
 void pack_tables(Function& function);
-// The caller-saved registers (x2-x7, x12-x14) a function may hold a value in
-// across a direct call to a function of its unit that leaves them alone.
 constexpr uint32_t kLeafKept = 0xfcu | (7u << 12);
 bool orders_memory(const lowir::FunctionBody& body);
 void pair_accesses(Function& function, uint32_t first, std::vector<BitTest>& tests, bool ordered);
-// Spill reloads from code at `first` on (reloads.cpp): `homes` marks, by
-// 8-byte unit of the frame at `base`, the homes of scalar temps; with
-// `thunks` an indirect call may be to a thread-local thunk, which keeps
-// the registers a call does not.
 void forward_reloads(Function& function, uint32_t first, unsigned base, const std::vector<uint8_t>& homes,
 	std::vector<BitTest>& tests, bool thunks);
 void share_edge_moves(Function& function, std::vector<BitTest>& tests);
@@ -152,8 +143,6 @@ void return_directly(Function& function);
 void drop_repeated_compares(Function& function);
 void conditional_compares(Function& function, const std::vector<uint64_t>& block_frequency);
 
-// A block's two-way branch: its destination blocks and the estimated
-// executions of each edge.
 struct BranchEstimate
 {
 	uint32_t yes = lowir::kNoId, no = lowir::kNoId;
@@ -161,7 +150,6 @@ struct BranchEstimate
 };
 void orient_branches(Function& function, const std::vector<BranchEstimate>& estimates);
 
-// An NZCV value for which the A64 condition `condition` (EQ to LE) holds.
 inline unsigned nzcv_satisfying(unsigned condition)
 {
 	static const unsigned flags[] = { 4, 0, 2, 0, 8, 0, 1, 0, 2, 0, 0, 8, 0, 4 };

@@ -1,0 +1,53 @@
+[package]
+name = "cxc-repl"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[dependencies]
+libcxc = "workspace"
+
+[native]
+directory = "dev"
+kind = "app"
+output = "cxc-repl"
+sources = [
+  "dev/src/interpreter/repl_main.cpp",
+  "dev/src/interpreter/scalar.cpp",
+  "dev/src/interpreter/integer.cpp",
+  "dev/src/interpreter/floating.cpp",
+  "dev/src/interpreter/convert.cpp",
+  "dev/src/interpreter/repl_lexer.cpp",
+  "dev/src/interpreter/repl_expression.cpp",
+  "dev/src/interpreter/repl_functions.cpp",
+  "dev/src/interpreter/repl_function_statements.cpp",
+  "dev/src/interpreter/repl_session.cpp",
+  "dev/src/interpreter/repl_array_storage.cpp",
+  "dev/src/interpreter/repl_history.cpp",
+  "dev/src/interpreter/repl_script.cpp",
+  "dev/src/interpreter/repl_script_arguments.cpp",
+  "dev/src/interpreter/repl_text.cpp",
+  "dev/src/interpreter/repl_completion.cpp",
+  "dev/src/interpreter/repl_bookmarks.cpp",
+  "dev/src/interpreter/repl_type_completion.cpp",
+  "dev/src/interpreter/repl_history_search.cpp",
+  "dev/src/interpreter/repl_function_introspection.cpp",
+  "dev/src/interpreter/repl_history_range.cpp",
+  "dev/src/interpreter/repl_type_display.cpp",
+  "dev/src/interpreter/repl_function_named_context.cpp",
+]
+
+[native.common]
+includes = ["dev/src"]
+defines = ["CPPGM_TELEMETRY_ENABLED=0"]
+flags = ["-fno-strict-aliasing"]
+
+[native.target.windows-x64-gnu]
+manifest = "dev/cxc.manifest"
+link = ["-municode"]
+
+[native.target.windows-x64-gnu.common]
+defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]

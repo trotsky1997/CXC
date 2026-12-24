@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <ratio>
+#else
+#ifndef _GLIBCXX_RATIO
+#define _GLIBCXX_RATIO 1
+#endif
+#if __cplusplus >= 201103L
+#include <cx/ratio.hpp>
+#endif
+#endif

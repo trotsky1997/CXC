@@ -1,0 +1,10 @@
+function @add(%left : i32, %right : i32) -> i32 {
+  block ^entry:
+    %answer = binary add i32 %left, %right
+    return i32 %answer
+}
+function @amplify(%value : f64) -> f64 {
+  block ^entry:
+    %answer = binary mul f64 %value, 2.0
+    return f64 %answer
+}

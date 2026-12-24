@@ -17,10 +17,84 @@ modules = true
 reproducible = true
 kind = "static"
 output = "libcxlibc.a"
-sources = ["sdk/runtime/memory.cpp", "sdk/runtime/string.cpp", "sdk/runtime/alloc.cpp", "sdk/runtime/termination.cpp"]
+sources = [
+    "sdk/runtime/math_hyperbolic.cpp",
+    "sdk/runtime/math_ilogb.cpp",
+    "sdk/runtime/math_fdim.cpp",
+    "sdk/runtime/math_nexttoward.cpp",
+    "sdk/runtime/math_inverse_hyperbolic.cpp",
+    "sdk/runtime/string_explicit_copy.cpp",
+    "sdk/runtime/utf8_scalar_conversion.cpp",
+    "sdk/runtime/utf16_scalar_conversion.cpp",
+    "sdk/runtime/utf_scalar_stream.cpp",
+    "sdk/runtime/utf_transcode_measure.cpp",
+    "sdk/runtime/math_log10.cpp",
+    "sdk/runtime/math_roundeven.cpp",
+    "sdk/runtime/string_duplication.cpp",
+    "sdk/runtime/memory.cpp",
+    "sdk/runtime/string.cpp",
+    "sdk/runtime/string_copy.cpp",
+    "sdk/runtime/string_search.cpp",
+    "sdk/runtime/strto.cpp",
+    "sdk/runtime/sort.cpp",
+    "sdk/runtime/ctype.cpp",
+    "sdk/runtime/wctype.cpp",
+    "sdk/runtime/strings.cpp",
+    "sdk/runtime/errno.cpp",
+    "sdk/runtime/strerror.cpp",
+    "sdk/runtime/random.cpp",
+    "sdk/runtime/calendar.cpp",
+    "sdk/runtime/collation.cpp",
+    "sdk/runtime/integer_c.cpp",
+    "sdk/runtime/basic_math.cpp",
+    "sdk/runtime/math_minmax.cpp",
+    "sdk/runtime/math_scale.cpp",
+    "sdk/runtime/math_remainder.cpp",
+    "sdk/runtime/math_sqrt.cpp",
+    "sdk/runtime/math_next.cpp",
+    "sdk/runtime/math_exp.cpp",
+    "sdk/runtime/math_log.cpp",
+    "sdk/runtime/math_trig.cpp",
+    "sdk/runtime/math_geometry.cpp",
+    "sdk/runtime/math_inverse.cpp",
+    "sdk/runtime/float_parse.cpp",
+    "sdk/runtime/calendar_format.cpp",
+    "sdk/runtime/calendar_parse.cpp",
+    "sdk/runtime/time_utc.cpp",
+    "sdk/runtime/utf8_stream.cpp",
+    "sdk/runtime/environment.cpp",
+    "sdk/runtime/wide_string.cpp",
+    "sdk/runtime/utf8.cpp",
+    "sdk/runtime/utf32.cpp",
+    "sdk/runtime/wide_tokenization.cpp",
+    "sdk/runtime/wide_multibyte.cpp",
+    "sdk/runtime/utf16_multibyte.cpp",
+    "sdk/runtime/alloc_array.cpp",
+    "sdk/runtime/error_string_buffer.cpp",
+    "sdk/runtime/math_remquo.cpp",
+    "sdk/runtime/math_near_zero.cpp",
+    "sdk/runtime/math_cube_root.cpp",
+    "sdk/runtime/math_error_functions.cpp",
+    "sdk/runtime/math_scale_long.cpp",
+    "sdk/runtime/time_resolution.cpp",
+    "sdk/runtime/context_sort.cpp",
+    "sdk/runtime/stdio.cpp",
+    "sdk/runtime/stdio_text.cpp",
+    "sdk/runtime/stdio_line.cpp",
+    "sdk/runtime/stdio_position.cpp",
+    "sdk/runtime/stdio_temporary.cpp",
+    "sdk/runtime/integer_format.cpp",
+    "sdk/runtime/stdio_format.cpp",
+    "sdk/runtime/alloc.cpp",
+    "sdk/runtime/termination.cpp",
+]
 
 [native.common]
+includes = ["sdk/runtime/include"]
 flags = ["-ffreestanding", "-nostdinc", "-fno-stack-protector", "-fno-exceptions", "-fno-rtti", "-fno-builtin", "-fno-tree-loop-distribute-patterns"]
 
 [native.release]
 flags = ["-O2", "-g0"]
+
+[native.target.windows-x64-gnu]
+libraries = ["bcrypt"]

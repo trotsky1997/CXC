@@ -99,3 +99,5 @@ inline thread::id get_id() noexcept { return thread::__current(); }
 inline void yield() noexcept { cxcrt_thread_yield(); }
 }
 }
+
+#include "jthread.hpp"

@@ -540,6 +540,10 @@ struct FunctionEntity : Entity
 	FunctionEffect effects;
 	// GNU returns_nonnull: a function result promise, not a function type.
 	bool returns_nonnull;
+	// This function has a retained, directly applicable standard nodiscard contract.
+	bool nodiscard_result = false;
+	// An explicitly retained source string attached to the declaration.
+	const syntax::Expr* nodiscard_reason = nullptr;
 	// GNU argumentless malloc: independent of effects and returns_nonnull.
 	bool noalias_result;
 	// GNU cold (pa33): the function is unlikely to run (any declaration's;

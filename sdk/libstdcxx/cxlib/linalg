@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#include_next <linalg>
+#else
+#include <cx/linalg.hpp>
+
+namespace std::linalg {
+using ::cx::linalg::copy;
+using ::cx::linalg::scale;
+using ::cx::linalg::add;
+using ::cx::linalg::dot;
+using ::cx::linalg::matrix_vector_product;
+using ::cx::linalg::matrix_product;
+}
+
+#endif

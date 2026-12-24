@@ -46,6 +46,7 @@ void SourceStack::enter(SourceFile* file, std::string presumed_name, std::size_t
 	if (system)
 		inclusion.system_from = inclusion.base;
 	PPLexerOptions options;
+	options.compile_device = compile_device_;
 	options.c_source = identifiers_.language() == SourceLanguage::C;
 	options.assembler = assembler_;
 	options.unicode_literal_prefixes = unicode_literal_prefixes_;
@@ -67,6 +68,13 @@ void SourceStack::enter(SourceFile* file, std::string presumed_name, std::size_t
 	if (options.c_source && report_splices_)
 		options.spaced_splice_offsets = &frame->spaced_splices;
 	frame->lexer.reset(new PPLexer(file->buffer(), options));
+	if (!file->buffer().physical_bytes().empty())
+	{
+		if (frame->lexer->execution_device_used() == cxc::gpu_compile::Device::gpu)
+			++lexical_usage_.gpu_files;
+		else
+			++lexical_usage_.cpu_files;
+	}
 	frame->conditional_depth = conditional_depth;
 	frame->search_index = search_index;
 	frame->at_line_start = true;

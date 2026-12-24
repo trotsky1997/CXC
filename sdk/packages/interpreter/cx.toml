@@ -1,0 +1,90 @@
+[package]
+name = "cxc-interpreter"
+version = "0.1.0"
+cpp = 29
+
+[toolchain]
+compiler = "cxc"
+channel = "preview"
+
+[dependencies]
+libcxc = "workspace"
+
+[native]
+directory = "dev"
+kind = "app"
+output = "cxc-interpreter"
+sources = [
+  "dev/src/interpreter/main.cpp",
+  "dev/src/interpreter/scalar.cpp",
+  "dev/src/interpreter/integer.cpp",
+  "dev/src/interpreter/floating.cpp",
+  "dev/src/interpreter/convert.cpp",
+  "dev/src/interpreter/memory.cpp",
+  "dev/src/interpreter/frame.cpp",
+  "dev/src/interpreter/evaluate.cpp",
+  "dev/src/interpreter/engine.cpp",
+  "dev/src/interpreter/exception_state.cpp",
+  "dev/src/interpreter/exception_runtime.cpp",
+  "dev/src/interpreter/exception_type_match.cpp",
+  "dev/src/interpreter/call_target.cpp",
+  "dev/src/interpreter/cpp_allocation_calls.cpp",
+  "dev/src/interpreter/static_lifetime.cpp",
+  "dev/src/interpreter/read_bytes_calls.cpp",
+  "dev/src/interpreter/memory_stream_calls.cpp",
+  "dev/src/interpreter/wide_token_calls.cpp",
+  "dev/src/interpreter/global_memory.cpp",
+  "dev/src/interpreter/memory_ops.cpp",
+  "dev/src/interpreter/host_io.cpp",
+  "dev/src/interpreter/address_cells.cpp",
+  "dev/src/interpreter/program_arguments.cpp",
+  "dev/src/interpreter/math_calls.cpp",
+  "dev/src/interpreter/stack_storage.cpp",
+  "dev/src/interpreter/string_calls.cpp",
+  "dev/src/interpreter/float_parse_calls.cpp",
+  "dev/src/interpreter/memory_search.cpp",
+  "dev/src/interpreter/string_split_calls.cpp",
+  "dev/src/interpreter/string_alloc_calls.cpp",
+  "dev/src/interpreter/scan_format_calls.cpp",
+  "dev/src/interpreter/line_input.cpp",
+  "dev/src/interpreter/string_locale_calls.cpp",
+  "dev/src/interpreter/integer_c_calls.cpp",
+  "dev/src/interpreter/string_search.cpp",
+  "dev/src/interpreter/number_parse.cpp",
+  "dev/src/interpreter/ctype_calls.cpp",
+  "dev/src/interpreter/format_calls.cpp",
+  "dev/src/interpreter/math_binary_calls.cpp",
+  "dev/src/interpreter/float_classify_calls.cpp",
+  "dev/src/interpreter/math_exponent_calls.cpp",
+  "dev/src/interpreter/utf8_calls.cpp",
+  "dev/src/interpreter/integer_sort_calls.cpp",
+  "dev/src/interpreter/wide_string_calls.cpp",
+  "dev/src/interpreter/line_output.cpp",
+  "dev/src/interpreter/heap_calls.cpp",
+  "dev/src/interpreter/math_round_calls.cpp",
+  "dev/src/interpreter/math_trig_calls.cpp",
+  "dev/src/interpreter/string_case_calls.cpp",
+  "dev/src/interpreter/wide_memory_calls.cpp",
+  "dev/src/interpreter/numeric_scan_calls.cpp",
+  "dev/src/interpreter/math_hyperbolic_calls.cpp",
+  "dev/src/interpreter/math_log_calls.cpp",
+  "dev/src/interpreter/wide_number_calls.cpp",
+  "dev/src/interpreter/math_special_calls.cpp",
+  "dev/src/interpreter/math_neighbor_calls.cpp",
+  "dev/src/interpreter/wide_bounded_string_calls.cpp",
+  "dev/src/interpreter/wide_string_search_calls.cpp",
+  "dev/src/interpreter/wide_ctype_calls.cpp",
+  "dev/src/interpreter/wide_float_parse_calls.cpp",
+]
+
+[native.common]
+includes = ["dev/src"]
+defines = ["CPPGM_TELEMETRY_ENABLED=0"]
+flags = ["-fno-strict-aliasing"]
+
+[native.target.windows-x64-gnu]
+manifest = "dev/cxc.manifest"
+link = ["-municode"]
+
+[native.target.windows-x64-gnu.common]
+defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]

@@ -1,7 +1,10 @@
 #include "aarch64/mir.h"
 #include "aarch64/link.h"
+#include "aarch64/error.h"
 #include "native/object/dwarf_bytes.h"
 #include "native/object/host_unwind.h"
+#include <cstring>
+#include <limits>
 
 namespace aarch64 {
 
@@ -46,7 +49,7 @@ uint32_t pointer_cell(obj::ObjectFile& object, uint32_t target)
 obj::Relocation indirect_field(obj::ObjectFile& object, uint32_t offset, uint32_t symbol, bool darwin)
 {
 	return darwin ? obj::Relocation{ offset, DarwinPointerToGot, symbol, 0 }
-				  : obj::Relocation{ offset, Prel32, pointer_cell(object, symbol), 0 };
+		: obj::Relocation{ offset, Prel32, pointer_cell(object, symbol), 0 };
 }
 
 uint32_t exception_table(
@@ -72,22 +75,28 @@ uint32_t exception_table(
 }
 
 void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code_symbol, uint32_t shared_section,
-	const std::vector<uint32_t>& symbols, obj::ObjectFile& object, bool darwin)
+	const std::vector<uint32_t>& symbols, obj::ObjectFile& object, bool darwin, uint64_t actual_code_bytes)
 {
+	const bool explicit_size = actual_code_bytes != uint64_t(-1);
+	if (explicit_size && (!function.code.empty() || !function.frame_events.empty() || function.exceptions ||
+		!function.sites.empty() || !function.pads.empty()))
+		throw AArch64Error("explicit AArch64 unwind size requires a frameless leaf");
+	const uint64_t code_bytes = explicit_size ? actual_code_bytes : uint64_t(function.code.size()) * 4;
+	if (code_bytes > std::numeric_limits<uint32_t>::max() || code_bytes % 4 != 0)
+		throw AArch64Error("invalid AArch64 unwind code length");
 	const uint32_t lsda = exception_table(function, symbols, object, darwin);
 	const bool handler = lsda != lowir::kNoId;
 	const uint32_t personality = handler ? external_symbol(object, "__gxx_personality_v0") : lowir::kNoId;
 	const uint32_t cell = handler && !darwin ? pointer_cell(object, personality) : personality;
 	const uint32_t section_index = handler || shared_section == lowir::kNoId
-		? object.add_section(".eh_frame", obj::SectionKind::Rodata, 8)
-		: shared_section;
+		? object.add_section(".eh_frame", obj::SectionKind::Rodata, 8) : shared_section;
 	auto& section = object.sections[section_index];
 	if (section.bytes.empty())
 	{
 		native::CieDescription cie;
 		cie.return_column = 30;
 		cie.initial = false;
-		cie.initial_rules = { 0x0c, 31, 0 }; // DW_CFA_def_cfa SP, 0
+		cie.initial_rules = { 0x0c, 31, 0 };
 		cie.personality = handler;
 		cie.lsda_encoding = handler ? 0x1b : 0xff;
 		const uint32_t field = native::encode_cie(cie, section.bytes);
@@ -104,14 +113,14 @@ void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code
 			rules.push_back(0x40 | delta);
 		else if (delta)
 		{
-			rules.push_back(0x04); // DW_CFA_advance_loc4
+			rules.push_back(0x04);
 			bytes.fixed(delta, 4);
 		}
 		pc = event.pc;
 		switch (event.rule)
 		{
 		case FrameRule::Register:
-			rules.push_back(0x0d); // DW_CFA_def_cfa_register
+			rules.push_back(0x0d);
 			bytes.uleb(event.reg);
 			break;
 		case FrameRule::Offset:
@@ -123,7 +132,7 @@ void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code
 				rules.push_back(0x80 | event.reg);
 			else
 			{
-				rules.push_back(0x05); // DW_CFA_offset_extended
+				rules.push_back(0x05);
 				bytes.uleb(event.reg);
 			}
 			bytes.uleb(event.offset / 8);
@@ -133,7 +142,7 @@ void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code
 				rules.push_back(0xc0 | event.reg);
 			else
 			{
-				rules.push_back(0x06); // DW_CFA_restore_extended
+				rules.push_back(0x06);
 				bytes.uleb(event.reg);
 			}
 			break;
@@ -147,19 +156,16 @@ void emit_unwind(const Function& function, uint32_t symbol, uint32_t shared_code
 	}
 	uint32_t pc_field, lsda_field;
 	native::FdeDescription description;
-	description.code_bytes = function.code.size() * 4;
+	description.code_bytes = static_cast<uint32_t>(code_bytes);
 	description.lsda_encoding = handler ? 0x1b : 0xff;
 	native::encode_fde(description, rules.data(), rules.size(), section.bytes, pc_field, lsda_field);
-	// ELF unwind ranges describe this code even when calls to its public
-	// name bind to another library. Relocate against the local section.
 	obj::Relocation start{ pc_field, Prel32, symbol, 0 };
 	if (!darwin)
 	{
 		const uint32_t code_section = object.symbols[symbol].section;
 		start.addend = static_cast<int64_t>(object.symbols[symbol].value);
 		start.symbol = code_section == object.symbols[shared_code_symbol].section
-			? shared_code_symbol
-			: add_section_symbol(object, code_section);
+			? shared_code_symbol : add_section_symbol(object, code_section);
 	}
 	section.relocations.push_back(start);
 	if (handler)

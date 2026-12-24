@@ -36,6 +36,12 @@ bool SyntaxUnit::parse()
 		if (tree_ == nullptr)
 			error_ = preprocessor_.describe(parser_.error_location(), "syntax error");
 	}
+	catch (const UnsupportedNativeModule& e)
+	{
+		unsupported_module_ = e.syntax();
+		has_unsupported_module_ = true;
+		error_ = preprocessor_.describe(e.location(), e.what());
+	}
 	catch (const ParseError& e)
 	{
 		error_ = preprocessor_.describe(e.location(), e.what());

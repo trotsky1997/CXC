@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+#if __STDC_HOSTED__
+#include_next <bit>
+#else
+#ifndef CXLIB_BIT
+#define CXLIB_BIT
+
+#include <cx/bit.hpp>
+
+namespace std
+{
+using ::cx::rt::bit_cast;
+using ::cx::rt::endian;
+using ::cx::rt::has_single_bit;
+using ::cx::rt::bit_floor;
+using ::cx::rt::bit_ceil;
+using ::cx::rt::bit_width;
+using ::cx::rt::rotl;
+using ::cx::rt::rotr;
+using ::cx::rt::countl_zero;
+using ::cx::rt::countl_one;
+using ::cx::rt::countr_zero;
+using ::cx::rt::countr_one;
+using ::cx::rt::popcount;
+using ::cx::rt::byteswap;
+}
+
+#endif
+#endif
