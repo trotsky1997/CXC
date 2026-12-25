@@ -1476,6 +1476,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->builtin_declarations_skipped += result.builtin_declarations_skipped;
                 strict->type_identity_checks += result.type_identity_checks;
                 strict->lookup_identity_checks += result.lookup_identity_checks;
+                strict->conversion_checks += result.conversion_checks;
+                strict->selected_call_checks += result.selected_call_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,

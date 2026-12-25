@@ -1167,6 +1167,15 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 #if CPPGM_TELEMETRY_ENABLED
 	cerr << "cppgm semantics " << path << ": expressions=" << graph.expressions << " conversions=" << graph.conversions
 		 << " resolutions=" << graph.resolutions << " candidates=" << graph.candidates
+		 << " overload_candidates=" << graph.overload_candidates << " overload_viable=" << graph.overload_viable
+		 << " conversion_sequences=" << graph.conversion_sequences
+		 << " overload_comparisons=" << graph.overload_comparisons
+		 << " conversion_rank_comparisons=" << graph.conversion_rank_comparisons
+		 << " conversion_intern_requests=" << graph.conversion_intern_requests
+		 << " conversion_intern_hits=" << graph.conversion_intern_hits
+		 << " conversion_intern_probes=" << graph.conversion_intern_probes
+		 << " conversion_intern_records=" << graph.conversion_intern_records
+		 << " conversion_rehash_probes=" << graph.conversion_rehash_probes
 		 << " specializations=" << graph.specializations << " demands=" << graph.demands
 		 << " override_steps=" << graph.override_steps << " virtual_slots=" << graph.virtual_slots
 		 << " instantiated_classes=" << graph.instantiated_classes
@@ -1195,10 +1204,29 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		return EXIT_FAILURE;
 	}
 	SourcePreprocessors preprocessors(invocation);
-	// Standalone semantic facts are consumed directly by CX over stdout.
+	// Standalone editor facts retain their independent output contract.
+	// A semantic dump is a whole-program artifact; never truncate an input
+	// or publish partial analysis, including a later translation-unit error.
+	const auto aliases_output = [&](const string& path) {
+		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile, path);
+	};
+	driver::NativeOutputTransaction transaction(invocation.outfile);
 	ofstream output_file;
 	ostream* output = &cout;
-	if (!editor_facts || (!invocation.outfile.empty() && invocation.outfile != "-"))
+	if (!editor_facts)
+	{
+		for (const auto& path : invocation.inputs)
+			if (aliases_output(path)) {
+				cerr << "ERROR: semantic output aliases source input: " << path << endl;
+				return EXIT_FAILURE;
+			}
+		if (!transaction.open()) {
+			cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
+			return EXIT_FAILURE;
+		}
+		output = &transaction.output();
+	}
+	else if (!invocation.outfile.empty() && invocation.outfile != "-")
 	{
 		output_file.open(invocation.outfile, ios::binary);
 		if (!output_file) { cerr << "ERROR: cannot open semantic output file" << endl; return EXIT_FAILURE; }
@@ -1218,6 +1246,12 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				cerr << "ERROR: " << unit.error() << endl;
 				return EXIT_FAILURE;
 			}
+			if (!editor_facts)
+				for (const auto& header : unit.dependency_headers(true))
+					if (aliases_output(header)) {
+						cerr << "ERROR: semantic output aliases included header: " << header << endl;
+						return EXIT_FAILURE;
+					}
 			const double parse_ms = milliseconds_since(parse_start);
 			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
@@ -1238,6 +1272,10 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			catch (const sema::SemanticError& e)
 			{
 				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				// The work was performed even when no semantic artifact
+				// can be published. This is telemetry, never an acceptance.
+				if (stats)
+					report_semantics_stats(invocation.inputs[i], graph);
 				return EXIT_FAILURE;
 			}
 			catch (const InternalError& e)
@@ -1269,6 +1307,13 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
 			return EXIT_FAILURE;
 		}
+	}
+	if (!editor_facts) {
+		if (!transaction.commit()) {
+			cerr << "ERROR: cannot publish semantic output: " << invocation.outfile << endl;
+			return EXIT_FAILURE;
+		}
+		return EXIT_SUCCESS;
 	}
 	out.flush();
 	return out ? EXIT_SUCCESS : EXIT_FAILURE;

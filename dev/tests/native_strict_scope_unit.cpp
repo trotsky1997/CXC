@@ -11,7 +11,14 @@
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
-    const Case cases[]={{"positive",nullptr,0},{"named-alias",nullptr,0},{"typedef-using",nullptr,0},
+    const Case cases[]={{"positive",nullptr,0},
+                         {"conversion-literals",nullptr,0},{"conversion-bool",nullptr,0},
+                         {"overload-exact",nullptr,0},{"overload-converted-literal",nullptr,0},
+                         {"conversion-unwrapped",nullptr,0},{"conversion-wrapped",nullptr,0},
+                         {"narrow-constant","CXN0001",3},{"unknown-sign","CXN0001",4},
+                         {"negative-to-unsigned","CXN0001",3},{"runtime-call-conversion","CXN0001",3},
+                         {"runtime-return-conversion","CXN0001",2},{"pointer-conversion","CXN0001",4},
+                         {"assignment-conversion","CXN0001",5},{"named-alias",nullptr,0},{"typedef-using",nullptr,0},
                          {"qualified-readonly",nullptr,0},{"repeated-same-alias",nullptr,0},
                          {"shadow-uninitialized",nullptr,0},{"volatile-alias","CXN0001",3},
                          {"pointer-alias","CXN0001",2},{"wrong-name-global","CXN0001",6},
@@ -31,6 +38,7 @@ int main(int argc,char** argv) {
                          {"arithmetic-hazards","CXN0001",2},
                          // CFG initialization is independently required.
                          {"uninitialized",nullptr,0},{"branch-uninitialized",nullptr,0},{"borrow-uninitialized",nullptr,0}};
+    std::size_t plain_conversion_checks=0;
     for(const auto& c:cases) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
@@ -72,17 +80,22 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
+        if(std::string(c.name)=="conversion-unwrapped")plain_conversion_checks=result.conversion_checks;
+        if(std::string(c.name)=="conversion-wrapped")assert(plain_conversion_checks>0 && result.conversion_checks==plain_conversion_checks);
+        if(std::string(c.name)=="overload-exact")assert(result.selected_call_checks==3 && result.conversion_checks>0);
+        if(std::string(c.name)=="overload-converted-literal")assert(result.selected_call_checks==1 && result.conversion_checks>0);
+        if(std::string(c.name)=="runtime-call-conversion")assert(result.selected_call_checks==1 && result.conversion_checks>0);
         if(std::string(c.name)=="readonly-local" || std::string(c.name)=="scoped-readonly")assert(result.reference_bindings==1);
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names
     // must not be relabelled as a proved source or evaluated.
     struct FrontendCase { const char* name; uint64_t line; };
-    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4}}) {
+    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4},FrontendCase{"list-narrowing",3},FrontendCase{"ambiguous-overload",4}}) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
         options.literals=ReadLanguageMode("c++23").literals;

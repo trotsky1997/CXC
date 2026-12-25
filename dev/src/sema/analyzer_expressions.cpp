@@ -116,7 +116,12 @@ size_t HashConversion(const Conversion& c)
 	hash ^= reinterpret_cast<uintptr_t>(c.constructor) * 0x165667B19E3779F9ull;
 	hash ^= reinterpret_cast<uintptr_t>(c.argument) * 0x27D4EB2F165667C5ull;
 	hash ^= reinterpret_cast<uintptr_t>(c.after) * 0x94D049BB133111EBull;
-	return hash ^ (hash >> 29);
+	// The initial table has only 8 index bits. Fold the sequence's
+	// rank/second-step bits (8..15) into that index too: an identity
+	// and a promotion to the same type must not inevitably collide.
+	hash ^= hash >> 29;
+	hash ^= hash >> 16;
+	return hash ^ (hash >> 8);
 }
 
 bool SameConversion(const Conversion& a, const Conversion& b)
@@ -1080,6 +1085,7 @@ const Conversion* Analyzer::record_conversion(ExprFacts* facts, const Conversion
 
 const Conversion* Analyzer::intern_conversion(const Conversion& conversion)
 {
+	++graph_.conversion_intern_requests;
 	// Identical conversions share one record (an open-addressed table
 	// owned by the unit's analysis; records live in the graph's arena).
 	if (__builtin_expect((conversion_count_ + 1) * 2 > conversion_slots_.size(), 0))
@@ -1093,8 +1099,11 @@ const Conversion* Analyzer::intern_conversion(const Conversion& conversion)
 			if (entry == nullptr)
 				continue;
 			size_t index = HashConversion(*entry) & mask;
-			while (conversion_slots_[index] != nullptr)
+			while (conversion_slots_[index] != nullptr) {
+				++graph_.conversion_rehash_probes;
 				index = (index + 1) & mask;
+			}
+			++graph_.conversion_rehash_probes;
 			conversion_slots_[index] = entry;
 		}
 	}
@@ -1102,10 +1111,15 @@ const Conversion* Analyzer::intern_conversion(const Conversion& conversion)
 	size_t index = HashConversion(conversion) & mask;
 	while (conversion_slots_[index] != nullptr)
 	{
-		if (SameConversion(*conversion_slots_[index], conversion))
+		++graph_.conversion_intern_probes;
+		if (SameConversion(*conversion_slots_[index], conversion)) {
+			++graph_.conversion_intern_hits;
 			return conversion_slots_[index];
+		}
 		index = (index + 1) & mask;
 	}
+	++graph_.conversion_intern_probes;
+	++graph_.conversion_intern_records;
 	Conversion* stored = static_cast<Conversion*>(arena_.allocate(sizeof(Conversion), alignof(Conversion)));
 	*stored = conversion;
 	conversion_slots_[index] = stored;

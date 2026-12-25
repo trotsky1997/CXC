@@ -1246,6 +1246,7 @@ const Conversion* Analyzer::elided_direct_sequence(const Candidate& candidate) c
 
 int Analyzer::compare_candidates(const Candidate& a, const Candidate& b, uint32_t count, bool object)
 {
+	++graph_.overload_comparisons;
 	// 13.3.3p1: no conversion sequence worse and at least one better. The
 	// implicit object parameter of a static member neither helps nor
 	// hurts (13.3.1p4).
@@ -1272,6 +1273,7 @@ int Analyzer::compare_candidates(const Candidate& a, const Candidate& b, uint32_
 		if (i == 0 && object &&
 			(a.function->is_static || b.function->is_static || !a.function->member || !b.function->member))
 			continue;
+		++graph_.conversion_rank_comparisons;
 		const int order = conversions_.compare(
 			ac != nullptr ? *ac : sequences_[a.first + i], bc != nullptr ? *bc : sequences_[b.first + i]);
 		better = better || order > 0;
@@ -1448,6 +1450,7 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 			FunctionEntity* function = candidate;
 			if (templates && candidate->templated != (pass == 1))
 				continue;
+			++graph_.overload_candidates;
 			if (IgnoredByOverloadResolution(candidate))
 				continue;
 			if (explicit_arguments != nullptr && !candidate->templated)
@@ -1524,6 +1527,7 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 			bool incompatible_pointer = false;
 			for (uint32_t i = 0; viable && i < arguments; ++i)
 			{
+				++graph_.conversion_sequences;
 				Conversion& slot = sequences_[first + (with_object ? 1 : 0) + i];
 				if (i < parameters)
 				{
@@ -1563,6 +1567,7 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 				sequences_.resize(first);
 				continue;
 			}
+			++graph_.overload_viable;
 			candidates_.push_back(Candidate{ function, first, candidate->templated, 0, incompatible_pointer });
 			if (templates && !candidate->templated)
 			{
