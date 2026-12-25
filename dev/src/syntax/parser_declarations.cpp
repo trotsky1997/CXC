@@ -310,6 +310,7 @@ Decl* Parser::parse_namespace()
 		return nullptr;
 	if (at_identifier() && at(TokenKind::OP_ASS, 1))
 	{
+		if(is_inline) { fail(); return nullptr; }
 		NamespaceAliasDecl* alias = make<NamespaceAliasDecl>(DeclKind::NamespaceAlias, start);
 		alias->name = tok().identifier;
 		next();
@@ -344,6 +345,7 @@ Decl* Parser::parse_namespace()
 	// later consumers use the same typed namespace facts as a braced form.
 	while (accept(TokenKind::OP_COLON2))
 	{
+		const bool nested_inline = accept(TokenKind::KW_INLINE);
 		if (ns->name == nullptr || is_inline || !at_identifier())
 		{
 			fail();
@@ -354,7 +356,9 @@ Decl* Parser::parse_namespace()
 			require_cxx_extension(start, 17, "nested namespace definitions are a C++17 extension");
 		NamespaceDecl* nested = make<NamespaceDecl>(DeclKind::Namespace, location());
 		nested->name = tok().identifier;
-		nested->is_inline = false;
+		if(nested_inline && !cxx20_)
+			require_cxx_extension(start,20,"inline nested namespace requires C++20");
+		nested->is_inline = nested_inline;
 		next();
 		Decl* child = nested;
 		innermost->declarations = Slice<Decl*>{ arena_.copy_array(&child, 1), 1 };

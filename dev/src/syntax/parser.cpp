@@ -67,15 +67,19 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
     stack_base_ = reinterpret_cast<uintptr_t>(&marker);
     ModuleIntentDocument pending;
     auto first = inspect_native_module_intent(tokens_);
-    bool global_fragment=false, private_fragment=false;
-    if (!scan) {
-        if (!first || first->kind!="module-interface" || !first->complete_introducer) return fail();
-        pending.introducer=*first;
-        for (uint32_t n=first->recognized_tokens; n; --n) next();
-    } else if (first && first->kind=="global-module-fragment" && !first->exported) {
+    bool global_fragment=false, private_fragment=false, ordinary_in_purview=false;
+    if (!scan && (!first || !first->complete_introducer)) return fail();
+    if (first && first->kind=="global-module-fragment" && !first->exported) {
         global_fragment=true;
+        pending.has_global_fragment=true;
+        pending.global_fragment_location=first->location;
         for (uint32_t n=first->recognized_tokens; n; --n) next();
     }
+    const auto fragment=[&]{
+        return private_fragment ? WrittenModuleFragment::Private :
+            (global_fragment && pending.introducer.name.empty()) ? WrittenModuleFragment::Global :
+            WrittenModuleFragment::Purview;
+    };
 
     while (!tok().is_end())
     {
@@ -87,31 +91,39 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
         const auto intent = native_module_introducer(token) &&
             category != NameCategory::Type && category != NameCategory::TypeTemplate
             ? inspect_native_module_intent(tokens_) : std::nullopt;
-        if (scan && intent && (intent->kind=="module-interface" || intent->kind=="module-implementation" ||
+        if (intent && (intent->kind=="module-interface" || intent->kind=="module-implementation" ||
                                intent->kind=="module-partition")) {
             if (!intent->complete_introducer || !pending.introducer.name.empty() ||
                 (!global_fragment && !pending.declarations.empty()) || !pending.imports.empty() ||
                 intent->name.empty() || intent->name.front()==':') return fail();
             pending.introducer=*intent;
+            ordinary_in_purview=false;
             for (uint32_t n=intent->recognized_tokens; n; --n) next();
             continue;
         }
-        if (scan && intent && intent->kind=="private-module-fragment") {
+        if (intent && intent->kind=="private-module-fragment") {
             if (private_fragment || intent->exported || pending.introducer.kind!="module-interface") return fail();
             private_fragment=true;
+            pending.has_private_fragment=true;
+            pending.private_fragment_location=intent->location;
+            ordinary_in_purview=false;
             for (uint32_t n=intent->recognized_tokens; n; --n) next();
             continue;
         }
         if (intent && (intent->kind == "module-import" ||
-                       (scan && intent->kind == "partition-import") ||
+                       intent->kind == "partition-import" ||
+                       (!scan && intent->kind == "header-unit-import") ||
                        intent->kind == "standard-library-import"))
         {
-            if (!intent->complete_introducer) return fail();
+            if (!intent->complete_introducer || (global_fragment && pending.introducer.name.empty()) ||
+                (!pending.introducer.name.empty() && ordinary_in_purview) ||
+                (private_fragment && intent->exported)) return fail();
             auto dependency=*intent;
-            if (scan && dependency.kind=="partition-import") {
+            dependency.fragment=fragment();
+            if (dependency.kind=="partition-import") {
                 if (pending.introducer.name.empty()) return fail();
                 dependency.name=pending.introducer.name.substr(0,pending.introducer.name.find(':')) + dependency.name;
-            } else if (scan && dependency.name.find(':')!=std::string::npos) return fail();
+            } else if (dependency.kind!="header-unit-import" && dependency.name.find(':')!=std::string::npos) return fail();
             pending.imports.push_back(std::move(dependency));
             for (uint32_t n = intent->recognized_tokens; n; --n) next();
             continue;
@@ -146,22 +158,25 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
             }
             continue;
         }
+        if(!pending.introducer.name.empty())ordinary_in_purview=true;
         if (intent && intent->kind == "export-block")
         {
+            if(private_fragment || fragment()==WrittenModuleFragment::Global) return fail();
             next(); next(); // export {
             ListFrame<Decl*> block(decls_);
             if (!parse_declaration_seq(block, true, DeclContext::Namespace) ||
                 !expect(TokenKind::OP_RBRACE)) return false;
             for (uint32_t i = 0; i < block.size(); ++i)
-                pending.declarations.push_back({block[i], intent->location, WrittenExportForm::Block});
+                pending.declarations.push_back({block[i], intent->location, WrittenExportForm::Block,fragment()});
             continue;
         }
         if (intent && intent->kind != "export-declaration") return fail();
+        if (intent && (private_fragment || fragment()==WrittenModuleFragment::Global)) return fail();
         if (intent) next(); // export before a genuine declaration
         Decl* decl = parse_declaration(DeclContext::Namespace);
         if (!decl) return false;
         pending.declarations.push_back({decl, intent ? intent->location : 0,
-            intent ? WrittenExportForm::Direct : WrittenExportForm::None});
+            intent ? WrittenExportForm::Direct : WrittenExportForm::None,fragment()});
     }
     if (global_fragment && pending.introducer.name.empty()) return fail();
     result = std::move(pending);

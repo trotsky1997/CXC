@@ -20,6 +20,7 @@
 #include "support/tool_errors.h"
 #include "support/tool_help_text.h"
 #include "syntax/ast_printer.h"
+#include "syntax/module_intent_printer.h"
 #include "syntax/syntax_unit.h"
 
 #include <chrono>
@@ -944,36 +945,68 @@ int run_emit_ast_mode(vector<string> args)
 	}
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, false);
 	SourcePreprocessors preprocessors(invocation);
-	// The output file's contents are unspecified after a failure.
-	ofstream out(invocation.outfile, ios::binary);
-	out << invocation.inputs.size() << " translation units\n";
-	for (size_t i = 0; i < invocation.inputs.size(); ++i)
+	// Do not open or truncate the requested output until every input has
+	// parsed. AST ownership must survive through the printing loop.
+	struct ParsedAST
+	{
+		unique_ptr<syntax::SyntaxUnit> unit;
+		syntax::ModuleIntentDocument module;
+		bool module_view = false;
+		double parse_ms = 0;
+	};
+	vector<ParsedAST> parsed;
+	parsed.reserve(invocation.inputs.size());
+	for (const string& path : invocation.inputs)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
-			const string& path = invocation.inputs[i];
-			syntax::SyntaxUnit unit(preprocessors.for_input(path), path, true);
-			if (!unit.parse())
+			const auto start = chrono::steady_clock::now();
+			ParsedAST item;
+			item.unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+			if (!item.unit->parse())
 			{
-				cerr << "ERROR: " << unit.error() << endl;
-				if (stats)
-					report_ast_stats(invocation.inputs[i], unit, milliseconds_since(parse_start), 0);
-				return EXIT_FAILURE;
+				if (item.unit->unsupported_module() == nullptr)
+				{
+					cerr << "ERROR: " << item.unit->error() << endl;
+					if (stats)
+						report_ast_stats(path, *item.unit, milliseconds_since(start), 0);
+					return EXIT_FAILURE;
+				}
+				// A fresh syntax owner borrows no state from the discarded
+				// ordinary parser; modules remain gated for semantic modes.
+				item.unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+				if (!item.unit->inspect_module_source(item.module, false))
+				{
+					cerr << "ERROR: " << item.unit->error() << endl;
+					return EXIT_FAILURE;
+				}
+				item.module_view = true;
 			}
-			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			syntax::PrintTranslationUnit(unit.tree(), out);
-			out << "end translation unit\n";
-			if (stats)
-				report_ast_stats(invocation.inputs[i], unit, parse_ms, milliseconds_since(print_start));
+			item.parse_ms = milliseconds_since(start);
+			parsed.push_back(std::move(item));
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
+			cerr << "ERROR: " << path << ": " << e.what() << endl;
 			return EXIT_FAILURE;
 		}
+	}
+	ofstream out(invocation.outfile, ios::binary);
+	if (!out)
+		return EXIT_FAILURE;
+	out << parsed.size() << " translation units\n";
+	for (size_t i = 0; i < parsed.size(); ++i)
+	{
+		const auto& item = parsed[i];
+		const auto print_start = chrono::steady_clock::now();
+		out << "start translation unit " << (i + 1) << "\n";
+		if (item.module_view)
+			syntax::PrintModuleIntentDocument(item.module, out);
+		else
+			syntax::PrintTranslationUnit(item.unit->tree(), out);
+		out << "end translation unit\n";
+		if (stats)
+			report_ast_stats(invocation.inputs[i], *item.unit, item.parse_ms, milliseconds_since(print_start));
 	}
 	out.flush();
 	return out ? EXIT_SUCCESS : EXIT_FAILURE;
