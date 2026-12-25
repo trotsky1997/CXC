@@ -1,5 +1,8 @@
 #include "driver/toolchain.h"
 #include "driver/interpret_module_report.h"
+#include "driver/native_strict_report.h"
+#include "sema/native_strict_scope.h"
+#include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -322,6 +325,8 @@ struct Invocation
 	// -S -emit-llvm).
 	bool emit_lowir = false;
 	std::string compile_facts_output;
+	bool native_strict = false;
+	std::string safety_report_output;
 	std::string link_facts_output;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
@@ -959,6 +964,14 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.compile_only = true;
 		else if (arg == "-S")
 			assembly_output = true;
+        else if (arg == "-fcx-safety=strict")
+            invocation.native_strict = true;
+        else if (starts_with(arg, "-fcx-safety-report=")) {
+            const auto file = arg.substr(sizeof("-fcx-safety-report=")-1);
+            if (file.empty() || file == "-" || !invocation.safety_report_output.empty())
+                throw InvocationError("Native safety report requires one explicit file");
+            invocation.safety_report_output = file;
+        }
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
         else if (starts_with(arg, "--emit-link-facts="))
@@ -1315,9 +1328,87 @@ void optimize_unit(
 
 void write_side_dependencies(
 	const Invocation& invocation, const std::string& path, const std::vector<std::string>& headers);
+std::string default_output_name(const Invocation& invocation, const Input& input);
+std::string side_dependencies_path(const Invocation& invocation, const std::string& path);
+
+bool strict_result(const Invocation& invocation, const NativeStrictReport& report)
+{
+    for (const auto& d : report.findings)
+        std::cerr << "ERROR: " << d.file << ':' << d.line << ':' << d.column
+                  << " [" << d.code << "] " << d.message << '\n';
+    if (!report.publish(invocation.safety_report_output)) {
+        std::cerr << "ERROR: cannot publish native safety report " << invocation.safety_report_output << '\n';
+        return false;
+    }
+    return report.accepted();
+}
+
+// Reuse the read-only, typed LowIR scalar initialization dataflow. A graph
+// failure, unsupported access or mismatch between checked source definitions
+// and actual lowering is a rejection, not an empty successful report.
+void check_strict_initialization(const lowir::Program& program, const std::string& path,
+    NativeStrictReport& report)
+{
+    using namespace cxc::gpu_compile;
+    const auto location = [&](const lowir::DebugLocation& loc, const std::string& code,
+                              const std::string& message, bool unsupported) {
+        return NativeStrictDiagnostic{code, message,
+            loc.file && loc.file < program.names.size() ? program.spelling(loc.file) : path,
+            loc.line, loc.column, unsupported};
+    };
+    std::size_t work_budget = 1u << 20;
+    for (const auto& function : program.functions) {
+        if (!function.body) continue;
+        const auto& body = *function.body;
+        // Bound the materialized partition graph *before* constructing it.
+        // One seed per graph, and at most one node per physical instruction.
+        const auto partitions = std::max<std::size_t>(1, (body.slots.size() + 63) / 64);
+        if (partitions > lowir_slot_init_max_partitions ||
+            body.instructions.size() >= work_budget / partitions) {
+            report.findings.push_back(location(function.location, "CXN0001",
+                "Native Strict initialization work budget exceeded", true));
+            break;
+        }
+        work_budget -= (body.instructions.size() + 1) * partitions;
+        const auto graphs = lower_slot_init_partitions(body);
+        if (!graphs.supported()) {
+            const auto loc = graphs.unsupported_inst < body.instructions.size()
+                ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
+            report.findings.push_back(location(loc, "CXN0001",
+                "unsupported native initialization coverage: " + graphs.unsupported, true));
+            continue;
+        }
+        std::vector<StrictFactsResult> results;
+        bool complete = true;
+        for (const auto& graph : graphs.partitions) {
+            auto result = analyze_init_facts(graph, Device::cpu, 4096);
+            if (!result) {
+                report.findings.push_back(location(function.location, "CXN0001",
+                    "native initialization analysis did not complete: " + result.error, true));
+                complete = false;
+                break;
+            }
+            ++report.initialization_partitions;
+            results.push_back(std::move(result.value));
+        }
+        if (!complete) continue;
+        ++report.initialized_functions;
+        for (const auto& d : slot_init_partition_diagnostics(graphs, results)) {
+            const auto name = d.slot < body.slots.size() ? body.slots[d.slot].name : 0;
+            report.findings.push_back(location(d.location, "CXN1003",
+                std::string("possibly uninitialized scalar read") +
+                (name && name < program.names.size() ? std::string(": ") + program.spelling(name) : ""),
+                false));
+        }
+    }
+    if (report.initialized_functions != report.functions || report.functions == 0)
+        report.findings.push_back(location({}, "CXN0001",
+            "Native Strict requires complete source and lowered-function coverage", true));
+}
 
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
-	double& front_ms, std::chrono::steady_clock::time_point start)
+	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
+    std::vector<std::string>* strict_dependencies = nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -1361,11 +1452,40 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		try
 		{
 			analyzer.analyze(unit.tree());
-			if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile)
-				write_side_dependencies(
-					invocation, path, unit.dependency_headers(invocation.dependencies.include_system));
+            if (strict) {
+                // Check all physically selected headers, even if their
+                // declarations become inactive, before publishing sidecars.
+                for (const auto& header : unit.dependency_headers(true)) {
+                    if ((!invocation.safety_report_output.empty() &&
+                        cxc::gpu_compile::same_compile_facts_path(header, invocation.safety_report_output)) ||
+                        (!invocation.syntax_only && cxc::gpu_compile::same_compile_facts_path(
+                            header,default_output_name(invocation,input))) ||
+                        (!invocation.compile_facts_output.empty() &&
+                         cxc::gpu_compile::same_compile_facts_path(header,invocation.compile_facts_output)) ||
+                        (invocation.dependencies.mode == MakeDependencies::Mode::SideFile &&
+                         cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
+                        throw InvocationError("Native Strict output is the same as a selected header");
+                }
+                const auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end());
+                strict->functions += result.functions;
+                strict->statements += result.statements;
+                strict->expressions += result.expressions;
+                strict->returns += result.returns;
+                strict->reference_bindings += result.reference_bindings;
+                strict->builtin_declarations_skipped += result.builtin_declarations_skipped;
+                for (const auto& d : result.findings)
+                    strict->findings.push_back({d.code,d.message,d.location ? unit.positions().file_of(d.location) : path,
+                        d.location ? unit.positions().line_of(d.location) : 0,
+                        d.location ? unit.positions().column_of(d.location) : 0,d.unsupported});
+                if (!strict->findings.empty()) return strict_result(invocation,*strict);
+            }
+			if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile) {
+                auto headers=unit.dependency_headers(invocation.dependencies.include_system);
+                if (strict_dependencies) *strict_dependencies=std::move(headers);
+                else write_side_dependencies(invocation,path,headers);
+            }
 			front_ms += milliseconds_since(start);
-			if (invocation.syntax_only && invocation.compile_facts_output.empty())
+			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
 			lowering.lower_unit(unit.tree(), graph, analyzer);
 			work.specializations += graph.specializations;
@@ -1448,13 +1568,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !invocation.native_strict && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
-	lowering.set_debug_locations(invocation.debug_info || !invocation.compile_facts_output.empty());
+	lowering.set_debug_locations(invocation.native_strict || invocation.debug_info || !invocation.compile_facts_output.empty());
 	lowering.set_debug_types(invocation.debug_types);
 	lowering.set_host_objects(eh_model == native::EhModel::Host);
 	lowering.set_macho_objects(target_model::is_darwin(invocation.target));
@@ -1470,17 +1590,26 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	try
 	{
 		auto unit_start = start;
+        NativeStrictReport strict;
+        std::vector<std::string> strict_dependencies;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
-			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start))
+			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, invocation.native_strict ? &strict : nullptr,
+                invocation.native_strict ? &strict_dependencies : nullptr))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
 		}
-        if (invocation.syntax_only && invocation.compile_facts_output.empty())
+        if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
             return true;
         lowering.finish();
+        if (invocation.native_strict) {
+            check_strict_initialization(program,sources.begin->name,strict);
+            if (!strict_result(invocation,strict)) return false;
+            if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile)
+                write_side_dependencies(invocation,sources.begin->name,strict_dependencies);
+        }
         if (!write_compile_facts(invocation,program,sources.begin->name,options.source_lex.compile_device))
             return false;
         if (invocation.syntax_only)
@@ -1687,6 +1816,13 @@ void write_side_dependencies(
 	if (file == output || (!invocation.preprocess_only && file == target))
 		throw InvocationError("dependency file is the same as the primary output");
 	check_output(invocation, file);
+    if (invocation.native_strict) {
+        NativeOutputTransaction transaction(file);
+        if (!transaction.open()) throw InputOutputError("cannot stage " + file);
+        write_make_rule(transaction.output(),options,target,source,headers);
+        if (!transaction.commit()) throw InputOutputError("cannot publish " + file);
+        return;
+    }
 	std::ofstream stream(file);
 	write_make_rule(stream, options, target, source, headers);
 	stream.close();
@@ -2439,6 +2575,49 @@ int debug_type_request(const std::string& arg)
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
     const Invocation invocation = parse(args, base);
+    if (!invocation.safety_report_output.empty() && !invocation.native_strict)
+        throw InvocationError("Native safety report requires strict mode");
+    if (invocation.native_strict) {
+        // A bounded, one-TU C++ source contract. Objects, LowIR text, C,
+        // syntax views, linking and accelerator paths carry no proven scope
+        // and must never be accepted as Strict by this entry point.
+        if (invocation.inputs.size() != 1 || invocation.inputs.front().kind != Input::Kind::Source ||
+            invocation.inputs.front().name == "-" ||
+            invocation.source_preprocessor(invocation.inputs.front()).language != SourceLanguage::Cxx ||
+            invocation.preprocessor.source_lex.compile_device != cxc::gpu_compile::Device::cpu ||
+            invocation.preprocess_only || invocation.emit_lowir ||
+            invocation.x86_code.assembly_text || invocation.whole_source_lto ||
+            invocation.zero_automatic_variables || invocation.ignore_narrowing ||
+            invocation.dependencies.mode == MakeDependencies::Mode::Only ||
+            !invocation.module_file.empty() || !invocation.module_format.empty() ||
+            !invocation.module_target.empty() || !invocation.link_facts_output.empty() ||
+            invocation.target != native::Target::Linux ||
+            (!invocation.compile_only && !invocation.syntax_only))
+            throw InvocationError("Native Strict requires one Linux x86-64 CPU C++ source with -c or -fsyntax-only");
+        const auto& report = invocation.safety_report_output;
+        if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile) {
+            const auto& input=invocation.inputs.front();
+            const auto dep=side_dependencies_path(invocation,input.name);
+            check_output(invocation,dep);
+            if (dep=="-" || cxc::gpu_compile::same_compile_facts_path(dep,input.name) ||
+                (!invocation.syntax_only && cxc::gpu_compile::same_compile_facts_path(
+                    dep,default_output_name(invocation,input))) ||
+                (!report.empty() && cxc::gpu_compile::same_compile_facts_path(dep,report)) ||
+                (!invocation.compile_facts_output.empty() && cxc::gpu_compile::same_compile_facts_path(
+                    dep,invocation.compile_facts_output)))
+                throw InvocationError("Native Strict dependency output must be a distinct file");
+        }
+        if (!report.empty()) {
+            check_output(invocation,report);
+            const auto& input = invocation.inputs.front();
+            if (cxc::gpu_compile::same_compile_facts_path(input.name,report) ||
+                (!invocation.syntax_only && cxc::gpu_compile::same_compile_facts_path(
+                    default_output_name(invocation,input),report)) ||
+                (!invocation.compile_facts_output.empty() &&
+                 cxc::gpu_compile::same_compile_facts_path(invocation.compile_facts_output,report)))
+                throw InvocationError("native safety report cannot replace the input, primary output or compile facts");
+        }
+    }
     if (!invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty()) {
         if (!invocation.preprocess_only || invocation.module_format!="p1689r5" ||
             invocation.module_file.empty() || invocation.module_file=="-" || invocation.module_target.empty() ||

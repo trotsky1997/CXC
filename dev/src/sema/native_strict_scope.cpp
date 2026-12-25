@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "sema/native_strict_scope.h"
+#include "sema/semantic_graph.h"
+#include "sema/entity_records.h"
+#include "sema/expression_facts.h"
+#include "sema/conversions.h"
+#include "syntax/ast.h"
+#include "lex/identifier_table.h"
+#include <string_view>
+
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace sema {
+namespace {
+using namespace syntax;
+
+bool reference(const Type* t) {
+    return t && (t->kind==TypeKind::LValueReference || t->kind==TypeKind::RValueReference);
+}
+bool scalar(const Type* t, bool allow_void=false) {
+    if (!t || t->kind!=TypeKind::Fundamental || (t->cv & (kVolatile|kAtomic))) return false;
+    return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
+           t->fundamental==FundamentalType::Bool || (allow_void && IsVoid(t));
+}
+const Expr* bare(const Expr* e) {
+    while(e && e->kind==ExprKind::Paren) e=static_cast<const ParenExpr*>(e)->inner;
+    return e;
+}
+const Entity* named(const Expr* e) {
+    e=bare(e);
+    return e && e->kind==ExprKind::Id && e->facts ? e->facts->entity : nullptr;
+}
+const Expr* initializer(const Initializer* init) {
+    if (!init) return nullptr;
+    if (init->kind==InitializerKind::Parenthesized)
+        return init->arguments.size==1 ? init->arguments[0] : nullptr;
+    const auto* e=init->expression;
+    if (e && e->kind==ExprKind::BracedInit) {
+        const auto& list=static_cast<const BracedInitList&>(*e);
+        if (list.has_c_designators || list.designators) return nullptr;
+        return list.elements.size==1 ? list.elements[0] : nullptr;
+    }
+    return init->kind==InitializerKind::Assign ? e : nullptr;
+}
+
+struct Local {
+    bool admitted = false;
+};
+struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
+
+class Check {
+    NativeStrictScopeResult out_;
+    std::unordered_map<const FunctionEntity*,const FunctionDecl*> definitions_;
+    std::vector<const FunctionEntity*> order_;
+    std::unordered_map<const Entity*,Local> locals_;
+    std::vector<Edge> edges_;
+    const FunctionEntity* function_=nullptr;
+    const Type* result_=nullptr;
+    std::size_t budget_=1u<<18;
+    bool exhausted_=false;
+    uint32_t builtin_begin_=0, builtin_end_=0;
+
+    void finding(uint32_t loc,const char* code,const char* message,bool unsupported) {
+        // The first bounded set suffices to reject; no unbounded diagnostics.
+        if (out_.findings.size()<64) out_.findings.push_back({code,message,loc,unsupported});
+    }
+    void unknown(uint32_t loc,const char* message) {finding(loc,"CXN0001",message,true);}
+    bool step(uint32_t loc) {
+        if(exhausted_) return false;
+        if(budget_==0) {
+            unknown(loc,"native scalar scope node budget exhausted");exhausted_=true;return false;
+        }
+        --budget_;return true;
+    }
+    const FunctionEntity* function(const Binding* binding) {
+        return binding && binding->entity && binding->entity->kind==EntityKind::Function
+            ? static_cast<const FunctionEntity*>(binding->entity) : nullptr;
+    }
+    bool automatic(const Entity* entity) {
+        if (!entity || !entity->type || !entity->owner) return false;
+        if (entity->kind==EntityKind::Parameter) return true;
+        if (entity->kind!=EntityKind::Variable ||
+            (entity->owner->kind!=ScopeKind::Block && entity->owner->kind!=ScopeKind::Function)) return false;
+        const auto& v=static_cast<const VariableEntity&>(*entity);
+        return !v.is_static && !v.is_extern && !v.is_thread_local && !v.member &&
+               !v.structured_binding && !v.init_capture;
+    }
+    bool readable(const Entity* e) {
+        if(!e || !e->type) return false;
+        if(e->kind==EntityKind::Parameter) return scalar(e->type);
+        auto it=locals_.find(e);
+        return it!=locals_.end() && it->second.admitted;
+    }
+    bool writeable(const Entity* e) {
+        return readable(e) && scalar(e->type) && !(e->type->cv & kConst);
+    }
+    // The initial arithmetic proof admits only builtin signed 32-bit
+    // integer literal addition. Values are Native typed facts, not source
+    // spellings. Check in unsigned wide arithmetic before anything can
+    // perform a potentially overflowing signed addition.
+    static bool int32(const Type* t) {
+        return scalar(t) && t->fundamental==FundamentalType::Int &&
+               FundamentalTypeSize(t->fundamental,t->target)==4;
+    }
+    static bool literal_int32(const Expr* operand,uint64_t& value) {
+        if(!operand || !operand->facts || !int32(operand->facts->type))return false;
+        const auto* e=bare(operand);
+        if(!e || e->kind!=ExprKind::Literal || !e->facts || !int32(e->facts->type) ||
+           e->facts->entity || e->facts->category!=ValueCategory::PRValue)return false;
+        const auto& l=static_cast<const LiteralExpr&>(*e);
+        if(l.floating || l.imaginary || l.bit_int || l.has_string_value)return false;
+        for(const auto* facts:{operand->facts,e->facts}) {
+            const auto* c=facts->conversion;
+            if(c && (c->form!=ConversionForm::Standard || c->constructor ||
+                     c->first!=LvalueTransform::None || c->second!=ValueConversion::None ||
+                     !int32(c->target)))return false;
+        }
+        value=e->facts->value;
+        return value<=2147483647u;
+    }
+    static bool proven_addition(const BinaryExpr& x) {
+        if(x.op!=TokenKind::OP_PLUS || !x.facts || !int32(x.facts->type))return false;
+        uint64_t left=0,right=0;
+        return literal_int32(x.left,left) && literal_int32(x.right,right) &&
+               left<=2147483647u-right;
+    }
+    bool comparison(TokenKind op) {
+        switch(op) {
+        case TokenKind::OP_EQ:case TokenKind::OP_NE:case TokenKind::OP_LT:case TokenKind::OP_GT:
+        case TokenKind::OP_LE:case TokenKind::OP_GE:case TokenKind::OP_LAND:case TokenKind::OP_LOR:
+        case TokenKind::OP_COMMA:return true;
+        default:return false;
+        }
+    }
+    void expr(const Expr* root,bool assignment_statement=false) {
+        if(!root) return;
+        std::vector<const Expr*> pending{root};
+        while(!pending.empty()) {
+            auto* e=pending.back();pending.pop_back();
+            if(!e) {unknown(root->location,"missing typed operand");continue;}
+            if(!step(e->location))return;
+            ++out_.expressions;
+            if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call)) {
+                unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
+            }
+            const auto* c=e->facts->conversion;
+            if ((e->facts->flags & kOperatorCall) ||
+                (c && (c->constructor || c->form==ConversionForm::Ellipsis ||
+                 c->first==LvalueTransform::ArrayToPointer || c->first==LvalueTransform::FunctionToPointer ||
+                 (c->second!=ValueConversion::None && c->second!=ValueConversion::IntegralPromotion &&
+                  c->second!=ValueConversion::Boolean) ||
+                 (c->target && !scalar(c->target))))) {
+                unknown(e->location,"native scalar scope does not prove this conversion/operator");continue;
+            }
+            switch(e->kind) {
+            case ExprKind::Literal:case ExprKind::KeywordLiteral:break;
+            case ExprKind::Id:
+                if(!readable(named(e)))unknown(e->location,"untracked or nonlocal scalar read");
+                break;
+            case ExprKind::Paren:pending.push_back(static_cast<const ParenExpr*>(e)->inner);break;
+            case ExprKind::Unary:{
+                const auto& u=static_cast<const UnaryExpr&>(*e);
+                if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS)
+                    unknown(e->location,"unproven unary arithmetic or borrow operation");
+                else pending.push_back(u.operand);
+                break;
+            }
+            case ExprKind::Assign:{
+                const auto& a=static_cast<const BinaryExpr&>(*e);
+                if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS || !writeable(named(a.left)))
+                    unknown(e->location,"unproven assignment target or operation");
+                else { pending.push_back(a.right); pending.push_back(a.left); }
+                break;
+            }
+            case ExprKind::Binary:{
+                const auto& x=static_cast<const BinaryExpr&>(*e);
+                if(!comparison(x.op) && !proven_addition(x))unknown(e->location,"unproven arithmetic or other binary operation");
+                else {pending.push_back(x.right);pending.push_back(x.left);}
+                break;
+            }
+            case ExprKind::Conditional:{
+                const auto& q=static_cast<const ConditionalExpr&>(*e);
+                pending.push_back(q.else_expr);pending.push_back(q.then_expr);pending.push_back(q.condition);
+                break;
+            }
+            case ExprKind::Call:{
+                const auto& call=static_cast<const CallExpr&>(*e);
+                auto* callee=e->facts->entity && e->facts->entity->kind==EntityKind::Function
+                    ? static_cast<const FunctionEntity*>(e->facts->entity):nullptr;
+                if(!(e->facts->flags & kDirectCall) || !callee || definitions_.count(callee)==0 ||
+                    !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id) {
+                    unknown(e->location,"call target is not a direct checked definition in this translation unit");
+                } else {
+                    edges_.push_back({function_,callee,e->location});
+                    for(uint32_t i=call.arguments.size;i>0;--i)pending.push_back(call.arguments[i-1]);
+                }
+                break;
+            }
+            default:unknown(e->location,"expression outside native scalar scope coverage");break;
+            }
+        }
+    }
+    void local(const Binding* binding,const Initializer* init,uint32_t loc) {
+        const auto* entity=binding ? binding->entity : nullptr;
+        if(!automatic(entity)) {unknown(loc,"untracked or nonautomatic local declaration");return;}
+        const auto* type=entity->type;
+        const auto* value=initializer(init);
+        if(reference(type)) {
+            ++out_.reference_bindings;
+            unknown(loc,"reference binding is outside the initial native scalar proof");
+            return;
+        }
+        if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
+        // No-read/uninitialized declarations are not condemned here.
+        // The independent LowIR reaching-initialization proof is mandatory.
+        locals_[entity]={true};
+        if(init && !value)unknown(loc,"unproven scalar initializer form");
+        if(value)expr(value);
+    }
+    void decl(const Decl* d) {
+        if(!d)return;
+        if(!step(d->location))return;
+        switch(d->kind) {
+        case DeclKind::Empty:case DeclKind::Alias:return;
+        case DeclKind::Simple:{
+            const auto& s=static_cast<const SimpleDecl&>(*d);
+            for(const auto& i:s.declarators)local(i.declared,i.initializer,d->location);
+            return;
+        }
+        default:unknown(d->location,"local declaration structure outside native scalar scope");return;
+        }
+    }
+    void condition(const Condition& c,uint32_t loc) {
+        if(c.declaration || !c.expression)
+            unknown(c.declaration && c.declaration->initializer ? c.declaration->initializer->location : loc,
+                    "condition declaration is outside the initial native scalar proof");
+        else expr(c.expression);
+    }
+    void returned(const ValueStmt& s) {
+        ++out_.returns;
+        expr(s.value);
+    }
+    void body(const CompoundStmt* root) {
+        if(!root)return;
+        std::vector<const Stmt*> pending{root};
+        while(!pending.empty()) {
+            const auto* s=pending.back();pending.pop_back();
+            if(!s)continue;
+            if(!step(s->location))return;
+            ++out_.statements;
+            switch(s->kind) {
+            case StmtKind::Compound:{
+                const auto& b=static_cast<const CompoundStmt&>(*s);
+                for(uint32_t i=b.items.size;i>0;--i)pending.push_back(b.items[i-1]);
+                break;
+            }
+            case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration);break;
+            case StmtKind::Expression:expr(static_cast<const ExpressionStmt*>(s)->expression,true);break;
+            case StmtKind::Return:returned(static_cast<const ValueStmt&>(*s));break;
+            case StmtKind::If:{
+                const auto& q=static_cast<const IfStmt&>(*s);
+                if(q.is_constexpr || q.consteval_kind!=IfStmt::Consteval::None) {
+                    unknown(s->location,"constant selection is outside the initial native scalar proof");break;
+                }
+                condition(q.condition,s->location);
+                pending.push_back(q.else_branch);pending.push_back(q.then_branch);break;
+            }
+            default:unknown(s->location,"statement outside native scalar scope coverage");break;
+            }
+        }
+    }
+    void collect(const TranslationUnit& tree) {
+        std::vector<const Decl*> pending;
+        for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back(tree.declarations[i-1]);
+        while(!pending.empty()) {
+            const auto* d=pending.back();pending.pop_back();
+            if(!d || !step(d->location))return;
+            if(builtin_begin_!=0 && d->location>=builtin_begin_ && d->location<builtin_end_) {
+                ++out_.builtin_declarations_skipped;
+                continue;
+            }
+            switch(d->kind) {
+            case DeclKind::Namespace:{
+                const auto& n=static_cast<const NamespaceDecl&>(*d);
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                break;
+            }
+            case DeclKind::Linkage:{
+                const auto& n=static_cast<const LinkageDecl&>(*d);
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                break;
+            }
+            case DeclKind::Function:{
+                const auto& f=static_cast<const FunctionDecl&>(*d);
+                const auto* entity=function(f.declared);
+                if(!f.body.body && !f.body.try_block)break;
+                if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
+                    f.body.try_block || f.body.ctor_initializer || !entity->type ||
+                    !entity->type->canonical || entity->type->canonical->kind!=TypeKind::Function) {
+                    unknown(d->location,"function definition outside native scalar scope");break;
+                }
+                if(definitions_.emplace(entity,&f).second)order_.push_back(entity);
+                break;
+            }
+            case DeclKind::Simple:{
+                const auto& s=static_cast<const SimpleDecl&>(*d);
+                for(const auto& i:s.declarators)
+                    if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                break;
+            }
+            case DeclKind::Empty:case DeclKind::Alias:break;
+            default:unknown(d->location,"declaration outside native scalar scope");break;
+            }
+        }
+    }
+    // Sufficient structural return-coverage proof for this slice. We
+    // deliberately decline more complex path/termination arguments rather
+    // than infer safety from an arbitrary trailing CFG block.
+    bool guaranteed_return(const Stmt* root) {
+        std::vector<const Stmt*> pending{root};
+        while(!pending.empty()) {
+            const auto* s=pending.back();pending.pop_back();
+            if(!s || !step(s->location))return false;
+            switch(s->kind) {
+            case StmtKind::Return:break;
+            case StmtKind::Compound:{
+                const auto& block=static_cast<const CompoundStmt&>(*s);
+                if(block.items.empty())return false;
+                pending.push_back(block.items[block.items.size-1]);break;
+            }
+            case StmtKind::If:{
+                const auto& branch=static_cast<const IfStmt&>(*s);
+                pending.push_back(branch.else_branch);pending.push_back(branch.then_branch);
+                break;
+            }
+            default:return false;
+            }
+        }
+        return true;
+    }
+    bool global_main(const FunctionEntity* function) {
+        return function->owner && function->owner->kind==ScopeKind::Namespace &&
+               !function->owner->parent && function->name &&
+               std::string_view(function->name->spelling,function->name->length)=="main";
+    }
+    void deny_cycles() {
+        std::unordered_map<const FunctionEntity*,std::size_t> incoming;
+        std::unordered_map<const FunctionEntity*,std::vector<const FunctionEntity*>> targets;
+        for(auto* f:order_)incoming[f]=0;
+        for(const auto& e:edges_){++incoming[e.to];targets[e.from].push_back(e.to);}
+        std::vector<const FunctionEntity*> work;
+        for(auto* f:order_)if(incoming[f]==0)work.push_back(f);
+        while(!work.empty()){
+            auto* f=work.back();work.pop_back();
+            for(auto* to:targets[f])if(--incoming[to]==0)work.push_back(to);
+        }
+        for(const auto& e:edges_)if(incoming[e.from] && incoming[e.to]){
+            unknown(e.loc,"recursive call graph outside native scalar scope");break;
+        }
+    }
+public:
+    NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
+        builtin_begin_=builtin_begin;builtin_end_=builtin_end;
+        collect(tree);
+        for(auto* f:order_) {
+            if(exhausted_)break;
+            function_=f;locals_.clear();
+            const auto* type=f->type->canonical;result_=type->element;
+            const auto* declaration=definitions_.at(f);
+            ++out_.functions;
+            if(!scalar(result_,true) || type->variadic)
+                unknown(declaration->location,"function result/arity outside native scalar scope");
+            for(uint32_t i=0;i<type->param_count;++i)
+                if(!scalar(type->params[i]))unknown(declaration->location,"parameter outside native scalar scope");
+            body(declaration->body.body);
+            if(result_ && !IsVoid(result_) && !global_main(f) &&
+               !guaranteed_return(declaration->body.body))
+                unknown(declaration->location,"nonvoid function return coverage not proved in native scalar scope");
+        }
+        deny_cycles();
+        if(out_.functions==0 && out_.findings.empty())unknown(0,"no checked native scalar definitions");
+        return std::move(out_);
+    }
+};
+}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {return Check().run(tree,builtin_begin,builtin_end);}
+}

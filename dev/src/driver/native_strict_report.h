@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "driver/native_output_transaction.h"
+#include "support/json_string.h"
+#include <cstdint>
+#include <ostream>
+#include <string>
+#include <vector>
+
+namespace driver {
+struct NativeStrictDiagnostic {
+    std::string code, message, file;
+    uint64_t line = 0, column = 0;
+    bool unsupported = false;
+};
+
+struct NativeStrictReport {
+    std::size_t functions = 0;
+    std::size_t statements = 0, expressions = 0, returns = 0, reference_bindings = 0, builtin_declarations_skipped = 0;
+    std::size_t initialized_functions = 0;
+    std::size_t initialization_partitions = 0;
+    std::vector<NativeStrictDiagnostic> findings;
+
+    bool accepted() const { return findings.empty() && functions != 0 &&
+        initialized_functions == functions; }
+
+    bool write(std::ostream& out) const {
+        out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-scalar-scope-v1\",\"fullStrict\":false}\n";
+        for (const auto& d : findings) {
+            out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
+            out << ",\"file\":"; support::write_json_string(out,d.file);
+            out << ",\"line\":" << d.line << ",\"column\":" << d.column;
+            out << ",\"message\":"; support::write_json_string(out,d.message);
+            out << ",\"unsupported\":" << (d.unsupported ? "true" : "false") << "}\n";
+        }
+        out << "{\"kind\":\"summary\",\"functions\":" << functions
+            << ",\"statements\":" << statements << ",\"expressions\":" << expressions
+            << ",\"returns\":" << returns << ",\"referenceBindings\":" << reference_bindings
+            << ",\"builtinDeclarationsSkipped\":" << builtin_declarations_skipped
+            << ",\"unsafe\":0,\"errors\":" << findings.size()
+            << ",\"initializedFunctions\":" << initialized_functions
+            << ",\"initializationPartitions\":" << initialization_partitions
+            << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
+        return !!out;
+    }
+    bool publish(const std::string& path) const {
+        if (path.empty()) return true;
+        NativeOutputTransaction file(path);
+        return file.open() && write(file.output()) && file.commit();
+    }
+};
+}
