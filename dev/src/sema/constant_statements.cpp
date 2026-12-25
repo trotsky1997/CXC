@@ -327,7 +327,7 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 		return e->kind == syntax::ExprKind::Literal
 			? user_literal(static_cast<const syntax::LiteralExpr&>(*e), result)
 			: fail(e->location, "a user-defined literal outside constant evaluation");
-	const syntax::Expr* operands[2] = { nullptr, nullptr };
+	std::vector<const syntax::Expr*> operands(2, nullptr);
 	uint32_t count = 0;
 	bool postfix = false;
 	switch (e->kind)
@@ -339,10 +339,20 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 		count = 2;
 		break;
 	case syntax::ExprKind::Subscript:
-		operands[0] = static_cast<const syntax::SubscriptExpr*>(e)->base;
-		operands[1] = static_cast<const syntax::SubscriptExpr*>(e)->index;
-		count = 2;
+	{
+		const auto& subscript = static_cast<const syntax::SubscriptExpr&>(*e);
+		operands[0] = subscript.base;
+		if (subscript.extended_subscript)
+		{
+			operands.resize(1);
+			for (const syntax::Expr* argument : subscript.multi_arguments)
+				operands.push_back(argument);
+		}
+		else
+			operands[1] = subscript.index;
+		count = static_cast<uint32_t>(operands.size());
 		break;
+	}
 	case syntax::ExprKind::Postfix:
 		postfix = true;
 		// fall through

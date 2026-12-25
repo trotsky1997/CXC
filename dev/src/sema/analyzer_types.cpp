@@ -1277,22 +1277,24 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 					info.name->last().kind == syntax::NameComponentKind::Operator &&
 					(info.name->last().op == TokenKind::OP_INC || info.name->last().op == TokenKind::OP_DEC) &&
 					(suffix.parameters->parameters.size == 1 || suffix.parameters->parameters.size == 2);
-				const bool named_receiver_only = info.name != nullptr && template_depth_ != 0 &&
-					info.name->last().kind == syntax::NameComponentKind::Identifier &&
-					suffix.parameters->parameters.size == 1;
+				const bool call_operator = info.name != nullptr &&
+                    info.name->last().kind == syntax::NameComponentKind::Operator &&
+                    info.name->last().op == TokenKind::OP_LPAREN;
+                const bool named_receiver = info.name != nullptr && template_depth_ != 0 &&
+                    (info.name->last().kind == syntax::NameComponentKind::Identifier || call_operator);
 				const bool compound_assignment = info.name != nullptr && template_depth_ != 0 &&
 					info.name->last().kind == syntax::NameComponentKind::Operator &&
 					IsAssignmentOperator(info.name->last().op) && info.name->last().op != TokenKind::OP_ASS &&
 					suffix.parameters->parameters.size == 2;
 				if (use == DeclaratorUse::Declaration && specifiers != nullptr &&
 					!specifiers->is_static && !specifiers->is_virtual && !specifiers->is_friend &&
-					!specifiers->is_typedef && (template_depth_ == 0 || named_receiver_only || increment_or_decrement || compound_assignment) &&
+					!specifiers->is_typedef && (template_depth_ == 0 || named_receiver || increment_or_decrement || compound_assignment) &&
 					info.qualifier == nullptr &&
 					owner->kind == ScopeKind::Class && owner->entity != nullptr &&
 					current == declarator && current->nested == nullptr && current->pointers.empty() &&
 					current->suffixes.size == 1 && info.name != nullptr &&
 					((info.name->last().kind == syntax::NameComponentKind::Identifier &&
-						info.name->last().identifier != owner->entity->name) || increment_or_decrement || compound_assignment))
+						info.name->last().identifier != owner->entity->name) || increment_or_decrement || compound_assignment || call_operator))
 					explicit_owner = static_cast<const ClassEntity*>(owner->entity);
 				if (explicit_owner == nullptr)
 					error(current->location, "explicit object parameters require a supported concrete non-static member");
@@ -1303,9 +1305,9 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 				return info;
 			if (explicit_owner != nullptr && template_depth_ != 0 &&
 				info.name->last().kind == syntax::NameComponentKind::Identifier &&
-				(type->param_count != 1 ||
+				(type->param_count == 0 ||
 					(type->params[0]->is_reference() ? type->params[0]->element : type->params[0])->unqualified->kind != TypeKind::TemplateParameter))
-				error(current->location, "named deduced explicit objects currently require a sole dependent receiver");
+				error(current->location, "named deduced explicit objects require a dependent receiver");
 			if (explicit_owner != nullptr &&
 				(type->function_cv != 0 || type->ref != RefQualifier::None || type->variadic))
 				error(current->location, "cv/ref qualifiers or variadic explicit-object members are unsupported");

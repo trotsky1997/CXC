@@ -996,7 +996,8 @@ FunctionEntity* Analyzer::deduce_for_operand(FunctionEntity* primary, const Expr
 }
 
 FunctionEntity* Analyzer::deduce_for_call(
-	FunctionEntity* primary, const syntax::Slice<syntax::Expr*>& call_arguments, const TypeList* explicit_arguments)
+	FunctionEntity* primary, const syntax::Slice<syntax::Expr*>& call_arguments, const TypeList* explicit_arguments,
+    const ExprFacts* receiver)
 {
 	// 14.8.2.1: each argument's type against its parameter's, where the
 	// parameter's type depends on a template parameter still to deduce; a
@@ -1103,10 +1104,17 @@ FunctionEntity* Analyzer::deduce_for_call(
 	for (uint32_t i = 0; i < prefixes.size(); ++i)
 		if (prefixes[i] != nullptr)
 			arguments[i] = nullptr;
-	const uint32_t total = static_cast<uint32_t>(parameters.size());
-	const bool trailing = total != 0 && parameters[total - 1]->kind == TypeKind::Expansion;
+	// Explicit object parameters participate in the same deduction as the written
+    // arguments. The receiver already has typed semantic facts; it is not another
+    // source expression and does not advance the written-argument pack offset.
+    const uint32_t first_written = receiver ? 1u : 0u;
+    if (receiver && (parameters.empty() || receiver->type == nullptr ||
+        !deduce_argument(parameters[0], receiver->type, receiver->category, depth, arguments)))
+        return nullptr;
+    const uint32_t total = static_cast<uint32_t>(parameters.size());
+    const bool trailing = total != 0 && parameters[total - 1]->kind == TypeKind::Expansion;
 	uint32_t fixed = 0;
-	for (uint32_t i = 0; i < total - (trailing ? 1 : 0); ++i)
+	for (uint32_t i = first_written; i < total - (trailing ? 1 : 0); ++i)
 	{
 		// 14.8.2.1p1: a braced-init-list argument is a non-deduced context,
 		// as is a function parameter pack that does not end the list
@@ -1286,7 +1294,8 @@ bool Analyzer::fixed_call_arguments(
 	const TemplateHead* head = HeadOf(primary);
 	const uint32_t depth = head->count != 0 ? head->parameters[0]->depth : 0;
 	uint32_t argument = 0;
-	for (uint32_t i = 0; i < type->param_count && argument < call_arguments.size; ++i)
+	const uint32_t first_written = primary->explicit_object && (!primary->is_operator || primary->operator_token==TokenKind::OP_LPAREN) ? 1u : 0u;
+	for (uint32_t i = first_written; i < type->param_count && argument < call_arguments.size; ++i)
 	{
 		const Type* parameter = type->params[i];
 		if (parameter->kind == TypeKind::Expansion)
@@ -1727,8 +1736,8 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 			if (type->param_count != 2 || type->params[1]->is_reference() || !IsIntegralType(type->params[1]))
 				return nullptr;
 		}
-		else if (primary->is_operator || primary->constructor || primary->conversion ||
-			type->param_count != 1)
+		else if ((primary->is_operator && primary->operator_token != TokenKind::OP_LPAREN) || primary->constructor || primary->conversion ||
+			type->param_count == 0)
 			return nullptr;
 		const Type* receiver = type->params[0];
 		if (receiver->is_reference())

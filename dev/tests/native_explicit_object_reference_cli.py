@@ -49,7 +49,6 @@ extern "C" int concrete(int x) {
         for name, invalid in {
             'non_member': 'int f(this int);',
             'wrong_object': 'struct S { int f(this int&); };',
-            'template_written_argument_unimplemented': 'struct S { template<class T> int f(this T&& self,int n); };',
             'lambda_unimplemented': 'auto f = [](this auto&& self){ return 1; };',
             'static_member': 'struct S { static void f(this S&); };',
             'virtual_member': 'struct S { virtual void f(this S&); };',

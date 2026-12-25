@@ -116,6 +116,36 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
             for (uint32_t n = intent->recognized_tokens; n; --n) next();
             continue;
         }
+        if (scan && !pending.introducer.name.empty() &&
+            (!pending.imports.empty() || pending.introducer.kind=="module-implementation"))
+        {
+            // Dependency scanning precedes loading any imported declaration.
+            // In a named module, imports precede ordinary declarations in
+            // each purview. Their bodies may contain types known only after
+            // those imports are resolved. Skip balanced ordinary tokens, but
+            // continue with the dependency prefix of a private fragment.
+            bool boundary=true;
+            while (!tok().is_end()) {
+                if (boundary && native_module_introducer(tok())) {
+                    const auto late=inspect_native_module_intent(tokens_);
+                    if(late && late->kind=="private-module-fragment") break;
+                    if(late && late->kind!="export-block" && late->kind!="export-declaration") return fail();
+                    if(!late && (tokens_.peek(1).is_identifier() ||
+                       tokens_.peek(1).is(TokenKind::OP_COLON) || tokens_.peek(1).is(TokenKind::OP_LT) ||
+                       (tokens_.peek(1).flags&kStringLiteral))) return fail();
+                }
+                if(at(TokenKind::OP_LPAREN)||at(TokenKind::OP_LSQUARE)||at(TokenKind::OP_LBRACE)) {
+                    const bool brace=at(TokenKind::OP_LBRACE);
+                    if(!skip_balanced())return false;
+                    boundary=brace;
+                } else {
+                    if(at(TokenKind::OP_RPAREN)||at(TokenKind::OP_RSQUARE)||at(TokenKind::OP_RBRACE))return fail();
+                    boundary=at(TokenKind::OP_SEMICOLON);
+                    next();
+                }
+            }
+            continue;
+        }
         if (intent && intent->kind == "export-block")
         {
             next(); next(); // export {

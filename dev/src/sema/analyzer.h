@@ -1153,7 +1153,7 @@ private:
 	bool deduce_argument(const Type* p, const Type* a, ValueCategory category, uint32_t depth, TypeList& arguments);
 	void deduce_overloaded(const Type* p, const FunctionList* functions, uint32_t depth, TypeList& arguments);
 	FunctionEntity* deduce_for_call(FunctionEntity* primary, const syntax::Slice<syntax::Expr*>& arguments,
-		const TypeList* explicit_arguments = nullptr);
+		const TypeList* explicit_arguments = nullptr, const ExprFacts* receiver = nullptr);
 	FunctionEntity* deduce_for_target(
 		FunctionEntity* primary, const Type* function, const Type* given, uint32_t location);
 	FunctionEntity* deduce_for_conversion(FunctionEntity* primary, const Type* required, bool named = false);

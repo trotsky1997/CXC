@@ -49,7 +49,7 @@ int main(int argc, char** argv)
 			return RunNotImplementedBatchMode();
 
 		const LanguageMode mode = ReadTokenToolMode(argc, argv);
-		SourceBuffer source = SourceBuffer::ReadFrom(cin);
+		SourceBuffer source = SourceBuffer::ReadFrom(cin, mode.source_translation());
 		PPLexer lexer(source, mode.lexer_options());
 		PostTokenizer tokens(lexer, nullptr, mode.literals, target_model::Target::Linux, false, mode.edition);
 		PostTokenWriter output(cout);

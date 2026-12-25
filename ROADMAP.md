@@ -4,26 +4,44 @@ This is the canonical assignment order for the active assignment buildout.
 Detailed contracts live in each `paN/README.md`; implementation is cumulative
 under `dev/` and `dev/src/`.
 
-## Milestone dependency stages (unique ownership)
+## Milestone dependency stages (32 sequential, non-overlapping scopes)
 
-Each A/B workstream belongs to exactly one stage. A stage opens only after the preceding stage passes; all its owned original roadmap requirements need implementation, actual tests, instrumentation where appropriate, and a draft. No later workstream is implicitly counted or moved forward by a tool bootstrap. Preserve already verified evidence without relabelling it as completion of its parent. The owner authorizes a scoped release and matching milestone only after the entire corresponding stage passes its gates. Track the working changes via PR; do not create or trigger GitHub workflows or auto-deploy.
+Each listed scope belongs to exactly one stage. For 03A and 18A, only the named subdomains belong to a stage. Open a stage only after its predecessor passes all original requirements in scope: implementation, test source (unit and appropriate instrumentation), documentation draft, and actual passing execution. Prerequisite tools and later evidence are not promoted to completion. Track changes through PRs. A stage-scoped release and milestone may be published only after that entire stage passes; no GitHub workflows or automatic deployment.
 
-- [ ] **01. Compiler frontend and core-library module A** (03A, 18A). Complete existing 03A and 18A functional leaves with positive/negative and independent instrumented evidence. A working compiler or hello program is only a prerequisite.
-- [ ] **02. IR/ABI and foundation libraries** (03B, 18B, 16A, 30A, 31A). Actual producer/library consumers.
-- [ ] **03. SDK/ABI, Strict and Cpp2 foundations** (07A, 06A, 12A). Real supported frontend and language-boundary checks.
-- [ ] **04. Language integration, typed facts and build roots** (12B, 33A, 15A, 01A, 28A). Real facts and build graph evidence.
-- [ ] **05. Installed SDK and CPS** (07B, 28B). Independent installed/relocated consumer.
-- [ ] **06. Application infrastructure** (16B, 29A, 30B, 31B). Exercise application and library integration.
-- [ ] **07. Application APIs and joint build** (29B, 32A, 04A). Fresh current CX/CXC build chain.
-- [ ] **08. Registry and API delivery** (01B, 32B). Resolve and consume real packages.
-- [ ] **09. Migration and semantic diagnostics** (09A/B, 13A/B, 15B, 33B). Real source/migration and typed diagnostic provenance.
-- [ ] **10. Editors and language services** (21A/B, 24A/B, 19A). Real sessions consuming actual facts.
-- [ ] **11. Debugging, interpreter and REPL** (22A/B, 19B, 27A/B). Real protocol and runtime evidence.
-- [ ] **12. Platforms and platform tooling** (02A/B, 20A/B). Actual target-specific tests.
-- [ ] **13. Platform integration and GUI** (10A/B, 23A/B). Run target UI/integration.
-- [ ] **14. Heterogeneous computing** (25A/B, 26A/B, 08A/B). Real supported device runs where claimed.
-- [ ] **15. Verification and optimization** (06B, 14A/B, 11A). Prove the claimed typed obligations.
-- [ ] **16. Release and delivery** (04B, 11B, 05A/B). Complete final integration, proofs, documentation and release artifacts.
+- [ ] **S01.** 03A PA1–4: preprocessing tokens, literals, conditional expressions, preprocessing and source dependency scanning; 18A Error/Result, shared ownership, allocator, and numeric policies.
+  - [x] Source-built pptoken, posttoken, ppexpr and preproc: all original tests pass without editing their inputs/references (67/67, 42/42, 21/21 and 125/125). Source-built CXC native also passes original lexer/driver positive and negative controls.
+  - [x] UTF-prefixed C++23 numeric character escapes use the representable code-unit range rather than Unicode scalar validity: actual preprocessing, native ELF/linked execution and five independent negative no-output cases passed; see [03A draft](docs/drafts/03A.md) and `native_numeric_utf_code_units_cli.py`.
+- [ ] **S02.** 03A structural syntax and AST only; remaining 18A concrete text, containers and Regex (excluding CLI/config consumers).
+- [ ] **S03.** 03A type semantics, templates, constexpr and C++23/26/29 feature semantics (excluding stages 01/02).
+- [ ] **S04.** 03B and 18B.
+- [ ] **S05.** 16A, 30A and 31A.
+- [ ] **S06.** 06A and 07A.
+- [ ] **S07.** 12A and 12B.
+- [ ] **S08.** 33A and 15A.
+- [ ] **S09.** 01A, 28A, and 18A CLI/config consumers only.
+- [ ] **S10.** 07B and 28B.
+- [ ] **S11.** 16B and 29A.
+- [ ] **S12.** 30B and 31B.
+- [ ] **S13.** 29B and 32A.
+- [ ] **S14.** 04A.
+- [ ] **S15.** 01B and 32B.
+- [ ] **S16.** 09A and 09B.
+- [ ] **S17.** 13A and 13B.
+- [ ] **S18.** 15B and 33B.
+- [ ] **S19.** 21A and 21B.
+- [ ] **S20.** 24A and 24B.
+- [ ] **S21.** 19A.
+- [ ] **S22.** 22A, 22B and 19B.
+- [ ] **S23.** 27A and 27B.
+- [ ] **S24.** 02A and 20A.
+- [ ] **S25.** 02B and 20B.
+- [ ] **S26.** 10A and 10B.
+- [ ] **S27.** 23A and 23B.
+- [ ] **S28.** 25A, 25B and 08A.
+- [ ] **S29.** 26A, 26B and 08B.
+- [ ] **S30.** 06B, 14A and 14B.
+- [ ] **S31.** 11A and 11B.
+- [ ] **S32.** 04B, 05A and 05B.
 
 **Four-part completion gate (2026-12-25, 03:55 SGT).** A functional checkbox requires implementation, corresponding positive/negative or regression test source, actual successful compilation/test execution, and the corresponding documentation draft. Prepare implementation, test source and draft before compiling or running tests; if prerequisites are not ready, write all three first, then compile and test after real dependencies are available. Source-ready, test-source-ready, draft-only, compile-only or untested platforms remain open. Record the test entry point, observed result, exact supported scope and draft path. Unverified examples and behavior must be explicitly pending. Preserve historical evidence only for its actual scope; do not count it as a new four-part acceptance without the draft, and fill missing documentation as work proceeds. A parent closes only after its required children and integration tests pass. Each of the 64 workstreams owns its [module documentation draft](docs/drafts/README.md), with 05A coordinating bilingual manuals/reference and 05B local site and docs CI integration. Use a PR to track work; only publish a stage-scoped release and milestone after that full stage's gates pass. No GitHub workflows or automatic deployment. No unrelated baselines, hash checks, cross-review or premature optimization. Use CX dogfooding when available.
 
@@ -55,6 +73,8 @@ Each A/B workstream belongs to exactly one stage. A stage opens only after the p
 Compile speed is a product goal for ordinary C++ programs; CX itself is one dogfooding workload. See [research, priorities, ownership and acceptance](docs/performance/user-project-compilation-roadmap.md).
 
 - [ ] P0 03A/01A: actual dependency scanner and header/module facts, P1689 interoperability, correct conditional/import/generated/search changes.
+  - [x] 03A module/import attributes: actual native module-intent unit plus native P1689 CLI recognizes provider and both qualified/partition imports with balanced attributes; two malformed attribute forms rejected without publishing report. [03A draft](docs/drafts/03A.md). Attribute semantics/BMI not claimed.
+  - [x] 03A native existence-probe dependencies: real successful __has_include and __has_include_next report selected path even without entering the header; duplicate/absent and system split, new CXC ELF, real Make dirty query, P1689 conditional selected → fallback on removal; direct Preprocessor unit + independent CLI instrumentation + prior header selection regression passed. [03A draft](docs/drafts/03A.md). Missing-header creation requires fresh rescan; no full build graph/Hosted/header-unit claim.
   - [x] Native multi-target depfile scoped: actual current CXC -M/-MF/-MP repeated and compound -MT, -MQ for spaces/#/$, actual GNU Make 12 independent fresh/unrelated/newer-or-deleted-header queries across three targets; two empty target rejections without output. Test source and 03A draft complete. P1689/modules/hosted remain open.
   - [x] Native forced-includes dependency scoped: actual ordered -D/-U and -include, cwd vs source decoys, nested selected leaf, actual -M/-MF and -MMD ELF/object+exact dependency paths, positive static_assert18/22, reverse/missing-header/missing-value rejection without usable output. Test source and 03A draft complete; P1689/modules/hosted remain open.
 - [ ] P0 03A/03B/07A: optional structured stage time and memory usable by CX build trace; separate preprocess, parsing, lookup/templates, LowIR, optimizer, codegen/link.
@@ -234,6 +254,7 @@ See the [research and joint delivery contract](docs/bun-docs-roadmap.zh.md). Kee
 
 - [x] C++23 static `operator[]` native single-index bracket call and qualified direct multi-arg function call: implementation, scoped native CLI test and [03A draft](docs/drafts/03A.md) ready before real native build. Actual ELF host runtime base-before-index evaluation, constexpr, template index and ordinary pointer, old-edition/multi-bracket/invalid negatives pass; multi-subscript syntax and nine regression suites pass. Mixed ranking and multi-index bracket semantics remain gated; actual SDK advances to `<compare>:62:20` missing `__SCHAR_MAX__`. No full SDK compatibility.
 - [ ] General multi-index/pack-expanded bracket semantics and mixed candidate ranking remain open.
+  - [x] 03A fixed-arity C++23 class subscripts: actual native constexpr and linked ELF exercise non-static reference return, overload selection and static receiver sequencing; actual LowIR records link both exact operator ABI identities to runtime caller; four real negative diagnostics (pointer/arity/conversion/ambiguity), plus parser/static prior regressions pass (3/3), test source and [03A draft](docs/drafts/03A.md). Pack expansion, defaults/empty lists and mixed ranking remain open.
 
 - [x] 12A Cpp2 native scalar core `CPP2_REQUIRES` / `CPP2_REQUIRES_` preserve real constraints: actual cppfront translation and current private-copy CXC C++29 syntax-only accepts true and rejects false, illegal namespace requires rejected; `cpp2_constraint_cli.py`, [12A draft](docs/drafts/12A.md). Does not claim hosted/Strict/ABI/runtime support.
 

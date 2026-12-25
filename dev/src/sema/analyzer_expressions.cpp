@@ -2317,7 +2317,42 @@ ExprFacts* Analyzer::increment(const syntax::UnaryExpr& expr, Scope* scope)
 ExprFacts* Analyzer::subscript(const syntax::SubscriptExpr& expr, Scope* scope)
 {
 	if (expr.extended_subscript)
-		error(expr.location, "multi-argument or pack-expansion subscript semantics are not yet implemented");
+	{
+		// [expr.sub]: an argument-list subscript is a member call,
+		// not a built-in comma expression. Keep packs explicitly gated.
+		for (const syntax::Expr* argument : expr.multi_arguments)
+			if (argument->kind == syntax::ExprKind::PackExpansion)
+				error(argument->location, "pack-expansion subscript semantics are not yet implemented");
+		ExprFacts* object = typed_value(*expr.base, scope);
+		if (object == nullptr)
+			return nullptr;
+		if (object->type == nullptr || ClassOf(object->type) == nullptr)
+		{
+			substitution_error(expr.location, expr.multi_arguments.empty() ?
+				"empty subscript requires a class object" : "multi-argument subscript requires a class object");
+			return nullptr;
+		}
+		std::vector<syntax::Expr*> arguments{expr.base};
+		for (syntax::Expr* argument : expr.multi_arguments)
+		{
+			if (argument->kind == syntax::ExprKind::BracedInit)
+				braced_argument(static_cast<const syntax::BracedInitList&>(*argument), scope);
+			else if (typed_value(*argument, scope) == nullptr)
+				return nullptr;
+			if (failed())
+				return nullptr;
+			arguments.push_back(argument);
+		}
+		syntax::Slice<syntax::Expr*> operands;
+		operands.data = arguments.data();
+		operands.size = static_cast<uint32_t>(arguments.size());
+		if (ExprFacts* overloaded = overloaded_operator(expr, TokenKind::OP_LSQUARE, operands, false, scope))
+			return overloaded;
+		if (!failed())
+			substitution_error(expr.location, expr.multi_arguments.empty() ?
+				"no viable empty subscript operator" : "no viable multi-argument subscript operator");
+		return nullptr;
+	}
 	// 5.2.1: E1[E2] is *((E1)+(E2)), one operand a pointer to an object
 	// type (arrays decay), the other of integral or unscoped enumeration
 	// type; an lvalue.

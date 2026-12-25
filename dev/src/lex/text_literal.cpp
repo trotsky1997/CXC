@@ -351,7 +351,14 @@ CharacterLiteralValue EvaluateCharacterLiteral(const char* text, uint32_t length
 		return parts.suffix_begin == length
 			? EvaluateMulticharacterLiteral(text, parts, c, pos, result, conditional_escapes, cxx_edition >= 23)
 			: result;
-	if (c.value > 0x10FFFF || !IsUniversalCharacterValue(static_cast<uint32_t>(c.value)))
+	// An encoded numeric escape denotes a code unit, not a Unicode scalar.
+	// Preserve the older course diagnostic and the ordinary/wide profile;
+	// UTF-8/16 bounds are checked below against their own code unit width.
+	const bool numeric_utf_unit = cxx_edition >= 23 && c.numeric &&
+		(parts.prefix == EncodingPrefix::Utf8 || parts.prefix == EncodingPrefix::Utf16 ||
+		 parts.prefix == EncodingPrefix::Utf32);
+	if (numeric_utf_unit ? c.value > UINT32_MAX :
+		(c.value > 0x10FFFF || !IsUniversalCharacterValue(static_cast<uint32_t>(c.value))))
 		return result;
 	result.code_point = static_cast<uint32_t>(c.value);
 	switch (parts.prefix)

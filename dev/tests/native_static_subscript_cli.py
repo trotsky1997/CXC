@@ -54,7 +54,7 @@ extern "C" int subscript_test(int x){
             ('c++23', 'struct S{static int operator[](int) const;};'),
             ('c++23', 'struct S{static virtual int operator[](int);};'),
             ('c++23', 'int operator[](int);'),
-            ('c++23', 'struct S{static int operator[](int,int);}; int f(S s){return s[1,2];}'),
+            ('c++23', 'struct S{static int operator[](int,int);}; int f(S s){return s[1,2,3];}'),
         ):
             source.write_text(invalid, encoding='ascii')
             result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std='+standard, str(source)],

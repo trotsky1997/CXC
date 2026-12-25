@@ -300,11 +300,12 @@ bool Preprocessor::MacroQuery::is_defined(const char* spelling, uint32_t length)
 static SourceTranslation TranslationOptions(const PreprocessorOptions& options)
 {
 	SourceTranslation translation;
-	translation.c_line_endings = options.language == SourceLanguage::C;
-	translation.spaced_splices = translation.c_line_endings;
+	const bool c_source = options.language == SourceLanguage::C;
+	translation.c_line_endings = true;
+	translation.spaced_splices = c_source || options.cxx_edition >= 23;
 	const SourceOption choice = options.source_lex.trigraphs;
 	translation.trigraphs = choice == SourceOption::Default
-		? !translation.c_line_endings || (options.strict && options.c_edition < CEdition::C23)
+		? (c_source ? options.strict && options.c_edition < CEdition::C23 : options.cxx_edition < 17)
 		: choice == SourceOption::Enabled;
 	return translation;
 }

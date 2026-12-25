@@ -48,7 +48,6 @@ extern "C" int exercise(int n){return check(n)?0:1;}
             'lvalue_only':'struct S{template<class T> int f(this T&);}; int g(){return S{}.f();}',
             'static':'struct S{template<class T> static int f(this T&&);};',
             'qualifier':'struct S{template<class T> int f(this T&&) const;};',
-            'written_arg_pending':'struct S{template<class T> int f(this T&&,int);};',
             'derived_pending':'struct B{template<class T> int f(this T&&);}; struct D:B{}; int g(D& d){return d.f();}'
         }.items():
             bad=d/(name+'.cpp');bad.write_text(body,encoding='ascii')

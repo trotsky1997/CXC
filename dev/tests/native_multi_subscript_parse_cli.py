@@ -36,13 +36,12 @@ template<class... T> int g(Matrix m, T... args) { return m[args...]; }
         assert old.returncode == 0 and 'subscript-argument-list' not in ast.read_text(encoding='utf8')
         new = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=c++23', str(source)],
                              text=True, capture_output=True)
-        assert new.returncode != 0 and 'multi-argument or pack-expansion subscript semantics' in new.stderr
+        assert new.returncode != 0 and 'multi-argument subscript requires a class object' in new.stderr
         source.write_text('int f(int* p){return p[(0, 1)];}', encoding='ascii')
         result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=c++23', str(source)],
                                 text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
-        for text in ('int f(int*p){return p[1,];}', 'int f(int*p){return p[,1];}',
-                     'int f(int*p){return p[];}'):
+        for text in ('int f(int*p){return p[1,];}', 'int f(int*p){return p[,1];}'):
             source.write_text(text, encoding='ascii')
             result = subprocess.run([profile[0], "emit", "ast", *profile[1:], '-std=c++23', str(source), '-o', str(ast)],
                                     text=True, capture_output=True)

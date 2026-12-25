@@ -64,7 +64,7 @@ void SourceStack::enter(SourceFile* file, std::string presumed_name, std::size_t
 	options.gnu_escapes = hosted_;
 	options.keyword_macros = hosted_;
 	options.dollar_identifiers = hosted_ && !assembler_;
-	options.crlf_splices = options.c_source || hosted_;
+	options.crlf_splices = file->buffer().translation().c_line_endings || hosted_;
 	if (options.c_source && report_splices_)
 		options.spaced_splice_offsets = &frame->spaced_splices;
 	frame->lexer.reset(new PPLexer(file->buffer(), options));

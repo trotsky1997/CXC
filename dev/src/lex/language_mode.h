@@ -13,12 +13,22 @@ struct LanguageMode
 	bool strict;
 	NumberDialect literals;
 
+	SourceTranslation source_translation() const
+	{
+		SourceTranslation translation;
+		translation.c_line_endings = true;
+		translation.trigraphs = edition < 17;
+		translation.spaced_splices = edition >= 23;
+		return translation;
+	}
+
 	PPLexerOptions lexer_options() const
 	{
 		PPLexerOptions options;
 		options.digit_separators = HasNumberSyntax(literals, number_syntax::Separators);
 		options.binary_exponents = HasNumberSyntax(literals, number_syntax::HexFloat);
 		options.cxx_edition = edition;
+		options.crlf_splices = true;
 		return options;
 	}
 };

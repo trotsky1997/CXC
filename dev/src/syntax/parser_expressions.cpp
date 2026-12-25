@@ -1187,27 +1187,30 @@ Expr* Parser::parse_postfix_suffixes(Expr* expr)
 				// comma expression remains available when parenthesized.
 				ListFrame<Expr*> indices(exprs_);
 				bool expansion = false;
-				do
+				if (!at(TokenKind::OP_RSQUARE))
 				{
-					const uint32_t mentions = pack_mentions_;
-					Expr* item = parse_initializer_clause();
-					if (item == nullptr)
+					do
 					{
-						angle_ = saved_angle;
-						return nullptr;
-					}
-					if (accept(TokenKind::OP_DOTS))
-					{
-						PackExpansionExpr* pack = make<PackExpansionExpr>(ExprKind::PackExpansion, item->location);
-						pack->pattern = item;
-						item = pack;
-						pack_mentions_ = mentions;
-						expansion = true;
-					}
-					indices.push(item);
-				} while (accept(TokenKind::OP_COMMA));
+						const uint32_t mentions = pack_mentions_;
+						Expr* item = parse_initializer_clause();
+						if (item == nullptr)
+						{
+							angle_ = saved_angle;
+							return nullptr;
+						}
+						if (accept(TokenKind::OP_DOTS))
+						{
+							PackExpansionExpr* pack = make<PackExpansionExpr>(ExprKind::PackExpansion, item->location);
+							pack->pattern = item;
+							item = pack;
+							pack_mentions_ = mentions;
+							expansion = true;
+						}
+						indices.push(item);
+					} while (accept(TokenKind::OP_COMMA));
+				}
 				const Slice<Expr*> list = indices.take(arena_);
-				subscript->index = list[0];
+				subscript->index = list.empty() ? nullptr : list[0];
 				if (list.size != 1 || expansion)
 				{
 					subscript->multi_arguments = list;
@@ -1217,7 +1220,7 @@ Expr* Parser::parse_postfix_suffixes(Expr* expr)
 			else
 				subscript->index = at(TokenKind::OP_LBRACE) ? parse_braced_init_list() : parse_expression();
 			angle_ = saved_angle;
-			if (subscript->index == nullptr || !expect(TokenKind::OP_RSQUARE))
+			if ((!subscript->extended_subscript && subscript->index == nullptr) || !expect(TokenKind::OP_RSQUARE))
 				return nullptr;
 			expr = subscript;
 		}

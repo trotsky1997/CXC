@@ -28,7 +28,7 @@ struct counter {
         assert ast.read_text(encoding='utf8').count('explicit-object this') == 2
         result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(source)],
                                 text=True, capture_output=True)
-        assert result.returncode != 0 and ('explicit object parameters require a supported concrete non-static member' in result.stderr or 'explicit object parameter semantics are not yet implemented' in result.stderr)
+        assert result.returncode == 0, result.stderr + result.stdout
         for invalid in (
             'struct S { void f(int x, this S& self); };',
             'struct S { void f(this S self = S{}); };',

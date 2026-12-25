@@ -172,10 +172,20 @@ bool Seeded(const syntax::Expr* e, uint32_t depth)
 			e = static_cast<const syntax::BinaryExpr*>(e)->right;
 			continue;
 		case syntax::ExprKind::Subscript:
-			if (Seeded(static_cast<const syntax::SubscriptExpr*>(e)->base, depth + 1))
+		{
+			const auto& subscript = static_cast<const syntax::SubscriptExpr&>(*e);
+			if (Seeded(subscript.base, depth + 1))
 				return true;
-			e = static_cast<const syntax::SubscriptExpr*>(e)->index;
+			if (subscript.extended_subscript)
+			{
+				for (const syntax::Expr* argument : subscript.multi_arguments)
+					if (Seeded(argument, depth + 1))
+						return true;
+				return false;
+			}
+			e = subscript.index;
 			continue;
+		}
 		case syntax::ExprKind::Member:
 			e = static_cast<const syntax::MemberExpr*>(e)->base;
 			continue;
@@ -314,6 +324,14 @@ void Analyzer::fixed_expression(const syntax::Expr& expr, Scope* scope, uint32_t
 	{
 		const syntax::SubscriptExpr& subscript = static_cast<const syntax::SubscriptExpr&>(*e);
 		fixed_expression(*subscript.base, scope, depth + 1, first);
+		if (subscript.extended_subscript)
+		{
+			// Extended subscripts need a class overload set. Validate the
+			// written arguments, leaving the call itself to instantiated lookup.
+			for (const syntax::Expr* argument : subscript.multi_arguments)
+				fixed_expression(*argument, scope, depth + 1, second);
+			return;
+		}
 		fixed_expression(*subscript.index, scope, depth + 1, second);
 		fixed_operator(*e, first, &second, out);
 		return;
