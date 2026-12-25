@@ -73,8 +73,10 @@ ProgramLowering::~ProgramLowering()
 {}
 
 void ProgramLowering::lower_unit(
-	const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer)
+	const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer,
+	std::vector<DefinitionIdentity>* definitions)
 {
+	definition_identities_ = definitions;
 	// TLS initialization is tied to the translation unit that defined it.
 	define_unit_thread_local_init();
 	// Entity identities are addresses in this unit's arena: the maps keyed
@@ -302,6 +304,7 @@ void ProgramLowering::lower_unit(
 	if (source_debug_)
 		source_debug_->finish(graph.global);
 	source_debug_.reset();
+	definition_identities_ = nullptr;
 	graph_ = nullptr;
 	analyzer_ = nullptr;
 	positions_ = nullptr;
@@ -923,6 +926,8 @@ void ProgramLowering::emit_definition(
 		FunctionLowering body(*this, symbol, function, variant);
 		body.lower_definition();
 	}
+	if (definition_identities_)
+		definition_identities_->push_back({function,program_.symbols[symbol].detail});
 	if (function->is_virtual && variant == EntryVariant::Complete)
 		definition_thunks(function, program_.symbols[symbol].metadata.binding);
 	// Preserve the course view's argument-only definitions. In object mode

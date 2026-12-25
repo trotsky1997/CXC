@@ -272,7 +272,20 @@ bool ConstantInterpreter::call(const syntax::CallExpr& expr, Result& result)
 			return invoke(function, nullptr, explicit_arguments.data(),
 				static_cast<uint32_t>(explicit_arguments.size()), result, expr.location);
 		}
-		return invoke(function, member ? &object : nullptr, arguments.data(), count, result, expr.location);
+		const bool done = invoke(function, member ? &object : nullptr, arguments.data(), count, result, expr.location);
+		// Record only successful actual evaluation of a direct concrete
+		// scalar function call. A witness does not make runtime calls
+		// constant, and a later different value invalidates stability.
+		const Type* value_type = done ? result.value.type : nullptr;
+		if (done && failure_ == nullptr && !member && !virtual_call &&
+			callee->kind == syntax::ExprKind::Id && function->denotes == nullptr &&
+			(function->is_constexpr || function->is_consteval) && function->builtin == BuiltinFunction::None &&
+			result.value.kind == ValueKind::Integer && value_type != nullptr &&
+			value_type->kind == TypeKind::Fundamental &&
+			(value_type->fundamental == FundamentalType::Int ||
+			 value_type->fundamental == FundamentalType::UnsignedInt || value_type->fundamental == FundamentalType::Bool))
+			analyzer_.graph_.note_constant_call(&expr, function, value_type->canonical, result.value.bits);
+		return done;
 	}
 	if ((callee->facts->flags & kBoundMember) != 0)
 	{
@@ -596,8 +609,10 @@ bool ConstantInterpreter::evaluable(const FunctionEntity* function, uint32_t loc
 		return fail(location, "a call of a deleted function");
 	if (!constexpr_candidate(function))
 		return fail(location, "a call of a function that is not constexpr");
-	if (frames_.size() - first_frame_ >= kCallDepth)
+	if (frames_.size() - first_frame_ >= kCallDepth) {
+		++analyzer_.graph_.constant_depth_rejections;
 		return fail(location, "constexpr calls nested too deeply");
+	}
 	if (!analyzer_.constexpr_definition(function))
 		return fail(location, "a constexpr function called before its definition");
 	// Instantiating a generic lambda's body settles its inferred constexpr
@@ -697,6 +712,7 @@ bool ConstantInterpreter::invoke(const FunctionEntity* function, const ConstPlac
 bool ConstantInterpreter::invoke_body(
 	const FunctionEntity* function, const ConstPlace* object, size_t first_local, Result& result, uint32_t location)
 {
+	++analyzer_.graph_.constant_call_body_requests;
 	const bool scalar = object == nullptr && ConstantMemo::scalar_signature(function);
 	if (scalar && !memo_)
 		memo_.reset(new ConstantMemo);
@@ -717,15 +733,19 @@ bool ConstantInterpreter::invoke_body(
 	const ConstantCallKey key{ function, arguments.data(), static_cast<uint32_t>(arguments.size()) };
 	if (eligible)
 	{
+		++analyzer_.graph_.constant_memo_requests;
 		if (const auto* known = memo_->calls.find(key))
 		{
+			++analyzer_.graph_.constant_memo_hits;
 			if (!reuse_call(known->steps, known->depth, location))
 				return false;
 			result.value = known->value;
 			++analyzer_.graph_.constant_call_reuses;
 			return true;
 		}
+		++analyzer_.graph_.constant_memo_misses;
 	}
+	++analyzer_.graph_.constant_call_body_executions;
 	Frame frame = Frame();
 	frame.function = function;
 	frame.has_this = object != nullptr;
@@ -738,6 +758,7 @@ bool ConstantInterpreter::invoke_body(
 	const uint64_t first_step = steps_;
 	const uint32_t source_uses = source_site_uses_;
 	frames_.push_back(frame);
+	telemetry::note_peak(analyzer_.graph_.constant_call_depth_peak, frames_.size() - first_frame_);
 	const size_t swaps = suspend_swaps();
 	const SourceSite lexical_site(source_site_, kNoSourceSite, true);
 	const bool done = body(function, result, location);
@@ -751,6 +772,8 @@ bool ConstantInterpreter::invoke_body(
 	{
 		if (memo_->remember(key, ConstantCallResult{ result.value, steps_ - first_step, peak - parent_depth }))
 			++analyzer_.graph_.constant_call_builds;
+		else
+			++analyzer_.graph_.constant_memo_saturated;
 	}
 	return done;
 }

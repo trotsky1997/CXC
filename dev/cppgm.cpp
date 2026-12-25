@@ -265,6 +265,7 @@ struct SourceOutputInvocation
 	bool debug_types = false;
 	bool debug_optimization = false;
 	bool optimize_size = false;
+	uint64_t constexpr_step_limit = sema::Analyzer::default_constexpr_step_limit;
 };
 
 // -O<level> as GCC reads it (see driver/toolchain.cpp); -1 for another
@@ -299,7 +300,7 @@ int optimization_level(const string& arg)
 }
 
 SourceOutputInvocation parse_source_output_invocation(const vector<string>& args, bool allow_lowir_options,
-	bool stdout_by_default = false)
+	bool stdout_by_default = false, bool allow_constexpr_limit = false)
 {
 	bool explicit_outfile = false;
 	string forced_includes;
@@ -407,6 +408,20 @@ SourceOutputInvocation parse_source_output_invocation(const vector<string>& args
 		}
 		if (driver::trivial_auto_var_init_option(args[i], invocation.zero_automatic_variables))
 			continue;
+		if (allow_constexpr_limit && starts_with(args[i], "-fconstexpr-ops-limit="))
+		{
+			const string value = args[i].substr(sizeof("-fconstexpr-ops-limit=") - 1);
+			uint64_t limit = 0;
+			if (value.empty()) throw InvocationError("missing operation limit in " + args[i]);
+			for (char c : value) {
+				const unsigned digit = static_cast<unsigned>(c - '0');
+				if (digit > 9 || limit > (UINT64_MAX - digit) / 10)
+					throw InvocationError("invalid operation limit in " + args[i]);
+				limit = limit * 10 + digit;
+			}
+			invocation.constexpr_step_limit = limit;
+			continue;
+		}
 		if (args[i] == "-fno-strict-aliasing" || args[i] == "-fstrict-aliasing")
 		{
 			invocation.strict_aliasing = args[i] == "-fstrict-aliasing";
@@ -1166,6 +1181,25 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 {
 #if CPPGM_TELEMETRY_ENABLED
 	cerr << "cppgm semantics " << path << ": expressions=" << graph.expressions << " conversions=" << graph.conversions
+		 << " constant_evaluations=" << graph.constant_evaluations
+		 << " constant_steps=" << graph.constant_steps
+		 << " constant_call_builds=" << graph.constant_call_builds
+		 << " constant_call_reuses=" << graph.constant_call_reuses
+		 << " constant_interpreter_runs=" << graph.constant_interpreter_runs
+		 << " constant_steps_executed=" << graph.constant_steps_executed
+		 << " constant_steps_reused=" << graph.constant_steps_reused
+		 << " constant_steps_forced=" << graph.constant_steps_forced
+		 << " constant_call_body_requests=" << graph.constant_call_body_requests
+		 << " constant_call_body_executions=" << graph.constant_call_body_executions
+		 << " constant_memo_requests=" << graph.constant_memo_requests
+		 << " constant_memo_hits=" << graph.constant_memo_hits
+		 << " constant_memo_misses=" << graph.constant_memo_misses
+		 << " constant_memo_saturated=" << graph.constant_memo_saturated
+		 << " constant_call_depth_peak=" << graph.constant_call_depth_peak
+		 << " constant_step_rejections=" << graph.constant_step_rejections
+		 << " constant_depth_rejections=" << graph.constant_depth_rejections
+		 << " constant_call_proof_sites=" << graph.constant_call_proof_sites
+		 << " constant_call_proof_observations=" << graph.constant_call_proof_observations
 		 << " resolutions=" << graph.resolutions << " candidates=" << graph.candidates
 		 << " overload_candidates=" << graph.overload_candidates << " overload_viable=" << graph.overload_viable
 		 << " conversion_sequences=" << graph.conversion_sequences
@@ -1230,7 +1264,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
     for (const auto& argument : args)
         if (argument.compare(0,17,"--compile-device=") == 0) editor_device = argument.substr(17);
 	const bool stats = consume_stats_flag(args);
-	const SourceOutputInvocation invocation = parse_source_output_invocation(args, editor_facts, editor_facts);
+	const SourceOutputInvocation invocation = parse_source_output_invocation(args, editor_facts, editor_facts, true);
 	if (editor_facts && invocation.inputs.size() != 1) {
 		cerr << "ERROR: --emit-editor-facts requires exactly one translation unit" << endl;
 		return EXIT_FAILURE;
@@ -1298,6 +1332,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 					analyzer.set_number_dialect(options.literals);
 				analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 				analyzer.set_exceptions(options.modes.exceptions);
+				analyzer.set_constexpr_step_limit(invocation.constexpr_step_limit);
 				analyzer.set_source_positions(&unit.positions());
 				analyzer.analyze(unit.tree());
 			}
@@ -1406,7 +1441,7 @@ int run_emit_lowir_mode(vector<string> args)
 	const vector<string> given = args;
 	const bool stats = consume_stats_flag(args);
 	const bool validate = consume_flag(args, "--validate");
-	SourceOutputInvocation invocation = parse_source_output_invocation(args, true);
+	SourceOutputInvocation invocation = parse_source_output_invocation(args, true, false, true);
 	invocation.optimizer.has_gnu_sincos = target_model::has_gnu_sincos(invocation.target);
 	// The LowIR half of an object compile: a `.lowir` output (the
 	// toolchain's LowIR object input, `-c x.lowir`) with the object
@@ -1478,6 +1513,7 @@ int run_emit_lowir_mode(vector<string> args)
 				analyzer.set_number_dialect(options.literals);
 			analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 			analyzer.set_exceptions(options.modes.exceptions);
+			analyzer.set_constexpr_step_limit(invocation.constexpr_step_limit);
 			analyzer.set_source_positions(&unit.positions());
 			try
 			{

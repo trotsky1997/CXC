@@ -426,7 +426,14 @@ public:
 	ProgramLowering& operator=(const ProgramLowering&) = delete;
 
 	// Lowers one analyzed translation unit. Throws LoweringError.
-	void lower_unit(const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer);
+	// Optional evidence for definitions actually lowered from source entities.
+	// Entity pointers are consumed before the caller releases this unit's graph.
+	struct DefinitionIdentity {
+		const sema::FunctionEntity* entity;
+		uint32_t function_index;
+	};
+	void lower_unit(const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer,
+		std::vector<DefinitionIdentity>* definitions = nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1498,6 +1505,7 @@ private:
 	std::unique_ptr<DebugInfo> source_debug_;
 	// Unit-scoped identities: entity -> symbol.
 	PointerMap symbols_;
+	std::vector<DefinitionIdentity>* definition_identities_ = nullptr;
 	struct CConstantDefinition
 	{
 		const sema::VariableEntity* variable;

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
 #include "sema/semantic_graph.h"
+#include "sema/semantic_unit.h"
 #include "sema/entity_records.h"
 #include "sema/expression_facts.h"
 #include "sema/conversions.h"
 #include "sema/template_records.h"
+#include "sema/constant_values.h"
+#include "sema/integral_arithmetic.h"
 #include "syntax/ast.h"
 #include "lex/identifier_table.h"
 #include <string_view>
@@ -58,6 +61,8 @@ struct Definition { const FunctionBody* body; uint32_t loc; };
 
 class Check {
     NativeStrictScopeResult out_;
+    const SemanticGraph& graph_;
+    std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
@@ -440,6 +445,68 @@ class Check {
         default:return false;
         }
     }
+    bool scalar_constant(const Type* type,uint64_t bits) {
+        IntegralKind kind{};
+        return scalar(type) && checked_type(type) && IntegralKindOf(type,kind) &&
+               ConvertIntegral(bits,kind)==bits;
+    }
+    const ConstantCallProof* witnessed_call(const Expr* e,const FunctionEntity* f) {
+        const auto* proof=graph_.constant_call_proof(e);
+        if(!proof || !proof->stable || proof->function!=f ||
+           !scalar_constant(proof->type,proof->bits) || !value_identity(proof->type,e->facts->type))return nullptr;
+        return proof;
+    }
+    void register_immediate(const FunctionDecl& declaration,const FunctionEntity* f) {
+        // Native lowering never emits consteval bodies as runtime functions.
+        // Register only a concrete same-TU source definition and scalar
+        // signature. The actual successful interpreter result at each
+        // selected invocation, not this declaration, is the proof.
+        if(!f || !f->is_consteval || f->member || f->templated || f->instantiated ||
+           f->explicit_specialization || !f->defined || f->unanalyzed_body || !f->scope || f->scope->entity!=f ||
+           !f->body || !f->body->body || f->body->body!=declaration.body.body || f->body->ctor_initializer ||
+           f->body->try_block || f->body->reserved_call || f->default_arguments || !binding_identity(declaration.declared) ||
+           !f->type || !f->type->canonical || f->type->canonical->kind!=TypeKind::Function) {
+            unknown(declaration.location,"immediate declaration outside native concrete scalar definition scope");return;
+        }
+        const auto* signature=f->type->canonical;
+        bool valid=!signature->variadic && scalar(signature->element) && checked_type(signature->element);
+        for(uint32_t i=0;i<signature->param_count;++i)
+            valid=scalar(signature->params[i]) && checked_type(signature->params[i]) && valid;
+        if(!valid) {unknown(declaration.location,"immediate definition has a non-scalar or unproved signature");return;}
+        immediate_definitions_.emplace(f,Definition{f->body,declaration.location});
+    }
+    bool immediate_call(const Expr* e,const CallExpr& call,const FunctionEntity* callee) {
+        if(!(e->facts->flags&kDirectCall) || !(e->facts->flags&kImmediateValue) ||
+           !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id ||
+           !immediate_definitions_.contains(callee))return false;
+        const auto* value=e->facts->immediate;
+        const auto* signature=callee->type->canonical;
+        if(!value || value->kind!=ValueKind::Integer || value->high!=0 ||
+           !scalar_constant(value->type,value->bits) || !value_identity(value->type,signature->element) ||
+           !value_identity(value->type,e->facts->type) || call.arguments.size!=signature->param_count)return false;
+        const auto* proof=witnessed_call(e,callee);
+        if(!proof || !value_identity(proof->type,value->type) || proof->bits!=value->bits)return false;
+        for(uint32_t i=0;i<call.arguments.size;++i) {
+            const auto* arg=bare(call.arguments[i]);
+            if(!arg || !arg->facts || !scalar(arg->facts->type) ||
+               !converted_to(call.arguments[i],signature->params[i]) || !check_conversion(arg))return false;
+        }
+        // This is a materialized, actually evaluated immediate result.
+        // Its arguments and body were evaluated by Native, not emitted as
+        // arbitrary runtime code by this proof; no runtime call edge.
+        ++out_.constant_value_checks;++out_.constant_call_checks;
+        ++out_.selected_call_checks;++out_.lookup_identity_checks;
+        return true;
+    }
+    static bool constant_binary(TokenKind op) {
+        switch(op) {
+        case TokenKind::OP_PLUS:case TokenKind::OP_MINUS:case TokenKind::OP_STAR:
+        case TokenKind::OP_DIV:case TokenKind::OP_MOD:case TokenKind::OP_AMP:
+        case TokenKind::OP_BOR:case TokenKind::OP_XOR:case TokenKind::OP_LSHIFT:
+        case TokenKind::OP_RSHIFT:return true;
+        default:return false;
+        }
+    }
     bool comparison(TokenKind op) {
         switch(op) {
         case TokenKind::OP_EQ:case TokenKind::OP_NE:case TokenKind::OP_LT:case TokenKind::OP_GT:
@@ -448,7 +515,7 @@ class Check {
         default:return false;
         }
     }
-    void expr(const Expr* root,bool assignment_statement=false) {
+    void expr(const Expr* root,bool assignment_statement=false,const Constant* constant_initializer=nullptr) {
         if(!root) return;
         std::vector<const Expr*> pending{root};
         while(!pending.empty()) {
@@ -486,7 +553,8 @@ class Check {
             }
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
-                if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS)
+                if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS &&
+                   !(constant_initializer && (u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_COMPL)))
                     unknown(e->location,"unproven unary arithmetic or borrow operation");
                 else pending.push_back(u.operand);
                 break;
@@ -504,7 +572,7 @@ class Check {
             }
             case ExprKind::Binary:{
                 const auto& x=static_cast<const BinaryExpr&>(*e);
-                if(!comparison(x.op) && !proven_addition(x))unknown(e->location,"unproven arithmetic or other binary operation");
+                if(!comparison(x.op) && !proven_addition(x) && !(constant_initializer && constant_binary(x.op)))unknown(e->location,"unproven arithmetic or other binary operation");
                 else {pending.push_back(x.right);pending.push_back(x.left);}
                 break;
             }
@@ -517,6 +585,10 @@ class Check {
                 const auto& call=static_cast<const CallExpr&>(*e);
                 auto* callee=e->facts->entity && e->facts->entity->kind==EntityKind::Function
                     ? static_cast<const FunctionEntity*>(e->facts->entity):nullptr;
+                if(callee && callee->is_consteval) {
+                    if(!immediate_call(e,call,callee))unknown(e->location,"immediate call lacks an actual proved scalar evaluator result");
+                    break;
+                }
                 if(!(e->facts->flags & kDirectCall) || !callee ||
                     !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id ||
                     !demanded_definition(callee,e->location)) {
@@ -533,6 +605,14 @@ class Check {
                             unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                     "selected direct call argument does not match actual parameter type");
                         }
+                    }
+                    if(matched && constant_initializer) {
+                        const auto* proof=callee->is_constexpr?witnessed_call(e,callee):nullptr;
+                        if(!proof || (e==bare(root) && (!value_identity(proof->type,constant_initializer->type) ||
+                                                       proof->bits!=constant_initializer->bits))) {
+                            unknown(e->location,"constexpr initializer call lacks a stable actual selected evaluator value");
+                            matched=false;
+                        } else ++out_.constant_call_checks;
                     }
                     if(matched) {
                         ++out_.selected_call_checks;
@@ -555,7 +635,7 @@ class Check {
     }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
         const auto* entity=binding ? binding->entity : nullptr;
-        if(!automatic(entity) || !binding_identity(binding)) {
+        if(!automatic(entity) || entity->kind!=EntityKind::Variable || !binding_identity(binding)) {
             unknown(loc,"untracked or nonautomatic local declaration or canonical type mismatch");return;
         }
         const auto* type=entity->type;
@@ -588,9 +668,22 @@ class Check {
         // The independent LowIR reaching-initialization proof is mandatory.
         remember(entity,{Origin::automatic,true,nullptr},loc);
         if(init && !value)unknown(loc,"unproven scalar initializer form");
+        const auto* variable=static_cast<const VariableEntity*>(entity);
+        const Constant* constant_initializer=nullptr;
+        if(variable->is_constexpr) {
+            // Native lowering consumes this published storable scalar
+            // constant. Allow arithmetic in this initializer only with
+            // the actual complete evaluator value; runtime bodies retain
+            // the earlier conservative arithmetic/borrow/CFG proof.
+            if(!value || !(type->cv&kConst) || variable->constant!=ConstantState::Value ||
+               !scalar_constant(variable->value.type,variable->value.bits) ||
+               !value_identity(variable->value.type,type))
+                unknown(loc,"constexpr initializer lacks an actual published scalar constant");
+            else {constant_initializer=&variable->value;++out_.constant_value_checks;}
+        }
         if(value) {
             if(!converted_to(value,type))unknown(value->location,"initializer result does not match actual destination type");
-            expr(value);
+            expr(value,false,constant_initializer);
         }
     }
     void decl(const Decl* d) {
@@ -703,6 +796,7 @@ class Check {
                 const auto& f=static_cast<const FunctionDecl&>(*d);
                 const auto* entity=function(f.declared);
                 if(!f.body.body && !f.body.try_block)break;
+                if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
                     !entity->type->canonical || entity->type->canonical->kind!=TypeKind::Function) {
@@ -775,6 +869,7 @@ class Check {
         }
     }
 public:
+    explicit Check(const SemanticGraph& graph):graph_(graph){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
@@ -787,6 +882,7 @@ public:
             // worklist and rehash the Entity-keyed definitions map.
             const auto definition=definitions_.at(f);
             ++out_.functions;
+            out_.checked_functions.push_back(f);
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
             if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
@@ -804,5 +900,5 @@ public:
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {return Check().run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph) {return Check(graph).run(tree,builtin_begin,builtin_end);}
 }

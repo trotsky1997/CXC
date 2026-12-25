@@ -14,12 +14,14 @@ ConstValue ConstantInterpreter::prefix_value(const Type* type, uint32_t depth, b
 {
 	if (subobjects_too_deep(depth) || steps_ >= step_limit_)
 	{
+		analyzer_.graph_.constant_steps_forced += step_limit_ - steps_;
 		steps_ = step_limit_;
 		return ConstValue();
 	}
 	if (type->kind == TypeKind::Array)
 	{
 		++steps_;
+		++analyzer_.graph_.constant_steps_executed;
 		ConstValue value = array_prefix(type);
 		if (zero)
 			value.flags |= kArrayTailZero;
@@ -29,6 +31,7 @@ ConstValue ConstantInterpreter::prefix_value(const Type* type, uint32_t depth, b
 	if (cls == nullptr)
 	{
 		++steps_;
+		++analyzer_.graph_.constant_steps_executed;
 		ConstValue value = ConstValue();
 		value.type = type->unqualified;
 		if (IsComplex(type) || LaneVector(type))
@@ -63,10 +66,12 @@ ConstValue ConstantInterpreter::prefix_value(const Type* type, uint32_t depth, b
 	value.count = cls->base_count + cls->member_count;
 	if (value.count > kValueBudget || value.count >= step_limit_ - steps_)
 	{
+		analyzer_.graph_.constant_steps_forced += step_limit_ - steps_;
 		steps_ = step_limit_;
 		return ConstValue();
 	}
 	++steps_;
+		++analyzer_.graph_.constant_steps_executed;
 	value.elements = class_storage().immutable_arena.allocate_array<ConstValue>(value.count);
 	value.flags = kSharedElements;
 	bool zero_class = zero && !cls->polymorphic;
