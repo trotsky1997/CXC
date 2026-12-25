@@ -411,6 +411,26 @@ static_promotion (tree fn)
   return item && TYPE_P (item) && CP_TYPE_CONST_P (item);
 }
 
+// [mem.res.global] new_delete_resource has static storage duration.
+// get_default_resource can be redirected to an arbitrary user resource.
+static bool
+pmr_resource_pointer (tree type)
+{
+  type = type && TYPE_P (type) ? non_reference (type) : NULL_TREE;
+  tree item = type && TYPE_PTR_P (type) ? TREE_TYPE (type) : NULL_TREE;
+  return item && CLASS_TYPE_P (item)
+         && !strcmp (type_name (item), "memory_resource")
+         && in_sdk_pmr (TYPE_NAME (TYPE_MAIN_VARIANT (item)));
+}
+
+static bool
+pmr_static_resource (tree f, tree call)
+{
+  return f && !DECL_IOBJ_MEMBER_FUNCTION_P (f) && !arg_count (call)
+         && in_sdk_pmr (f) && !strcmp (name_of (f), "new_delete_resource")
+         && pmr_resource_pointer (TREE_TYPE (TREE_TYPE (f)));
+}
+
 // The selected SDK constructor determines which expected alternative is
 // stored by value. An owning payload cannot retain the storage of its
 // temporary argument. Unknown expected conversions still carry both loans.
@@ -463,6 +483,10 @@ struct provenance {
   // This exact object is copied into a by-value destination. A reference
   // to the wrapper, or a nested unrelated conversion, keeps the old walk.
   tree expected_value_type = NULL_TREE;
+  // A checked allocator copy/move retains its resource, not the handle's
+  // temporary storage or the owning vector's element allocation.
+  bool resource_snapshot = false;
+
   bool temporary = false;
   bool extended = false;
   bool needs_parent = false;
@@ -484,6 +508,11 @@ struct provenance {
     if (storage (x))
       {
         values.insert (x);
+        if (pmr_storage (value_type (x)) && !resource_snapshot
+            && !(expected_value_type && pmr_storage (expected_value_type)
+                 && same_type_ignoring_top_level_qualifiers_p (
+                     expected_value_type, value_type (x))))
+          targets.push_back (x);
         return;
       }
     // A direct reference binding can extend a materialized local's
@@ -534,6 +563,64 @@ struct provenance {
           // input expressions and enforces their independent obligations.
           if (arg_count (x) == 1 && static_promotion (f))
             break;
+          if (pmr_static_resource (f, x))
+            break;
+          // A resource obtained from an opaque factory has no established
+          // lifetime; the current default can be replaced by user code.
+          if (resource_snapshot && f && !DECL_CONSTRUCTOR_P (f)
+              && pmr_resource_pointer (TREE_TYPE (TREE_TYPE (f)))
+              && arg_count (x) == 0)
+            {
+              exhausted = true;
+              break;
+            }
+          if (f && DECL_CONSTRUCTOR_P (f)
+              && in_system_header_at (DECL_SOURCE_LOCATION (f))
+              && (pmr_allocator (DECL_CONTEXT (f)) || pmr_vector (DECL_CONTEXT (f))))
+            {
+              tree product = DECL_CONTEXT (f);
+              int source = -1;
+              for (int i = 1; i < arg_count (x); ++i)
+                {
+                  tree param = parameter_type (f, i);
+                  if (pmr_allocator (param)
+                      || (pmr_allocator (product) && pmr_resource_pointer (param)))
+                    source = i;
+                }
+              if (source < 0 && pmr_vector (product))
+                {
+                  // The ordinary vector move transfers its allocator;
+                  // copying without an explicit allocator can select the
+                  // current default resource instead.
+                  tree param = parameter_type (f, 1);
+                  if (arg_count (x) == 2 && param && TYPE_REF_P (param)
+                      && TYPE_REF_IS_RVALUE (param) && pmr_vector (param))
+                    source = 1;
+                }
+              if (source < 0)
+                exhausted = true;
+              else
+                {
+                  bool saved = resource_snapshot;
+                  resource_snapshot = true;
+                  collect (arg (x, source), depth + 1);
+                  resource_snapshot = saved;
+                }
+              break;
+            }
+          if (f && DECL_IOBJ_MEMBER_FUNCTION_P (f) && arg_count (x) == 1
+              && pmr_vector (DECL_CONTEXT (f))
+              && pmr_allocator (TREE_TYPE (TREE_TYPE (f)))
+              && !strcmp (name_of (f), "get_allocator")
+              && in_system_header_at (DECL_SOURCE_LOCATION (f)))
+            {
+              bool saved = resource_snapshot;
+              resource_snapshot = true;
+              collect (arg (x, 0), depth + 1);
+              resource_snapshot = saved;
+              break;
+            }
+
           // [func.wrap.ref.ctor] copies a function pointer or a lone
           // constant wrapper. Object binding borrows the last argument,
           // including the two-operand constant-wrapper constructors.

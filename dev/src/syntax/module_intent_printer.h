@@ -30,8 +30,15 @@ inline void PrintModuleIntentDocument(const ModuleIntentDocument& doc,std::ostre
         for(std::string line;std::getline(lines,line);)out << "    " << line << '\n';
     };
     auto group=[&](WrittenModuleFragment p){
-        for(const auto& i:doc.imports)if(i.fragment==p)intent(i);
-        for(const auto& d:doc.declarations)if(d.fragment==p)declaration(d);
+        for(const auto& entry:doc.order) {
+            if(entry.import) {
+                const auto& i=doc.imports[entry.index];
+                if(i.fragment==p)intent(i);
+            } else {
+                const auto& d=doc.declarations[entry.index];
+                if(d.fragment==p)declaration(d);
+            }
+        }
     };
     out << "module-translation-unit\n";
     if(doc.has_global_fragment){out << "  global-module-fragment\n";group(WrittenModuleFragment::Global);}

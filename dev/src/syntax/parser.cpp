@@ -68,6 +68,27 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
     ModuleIntentDocument pending;
     auto first = inspect_native_module_intent(tokens_);
     bool global_fragment=false, private_fragment=false, ordinary_in_purview=false;
+    std::size_t spelling_bytes=0;
+    auto account_spelling=[&](const NativeModuleIntent& item){
+        auto add=[&](std::size_t count){
+            if(count>kModuleAstSpellingBudget-spelling_bytes)
+                throw ParseError(item.location,"module AST metadata spelling budget exceeded");
+            spelling_bytes+=count;
+        };
+        add(item.name.size());add(item.written_name.size());
+        for(const auto& group:item.attributes) for(const auto& token:group)add(token.size());
+    };
+    auto check_entry=[&](uint32_t where){
+        if(pending.order.size()>=kModuleAstEntryBudget)
+            throw ParseError(where,"module AST entry budget exceeded");
+    };
+    auto append_declaration=[&](const Decl* decl, uint32_t at, WrittenExportForm form, WrittenModuleFragment part){
+        pending.order.push_back({false,pending.declarations.size()});
+        pending.declarations.push_back({decl, at, form, part});
+    };
+    auto can_export=[&] {
+        return !private_fragment&&!pending.introducer.name.empty()&&pending.introducer.exported;
+    };
     if (!scan && (!first || !first->complete_introducer)) return fail();
     if (first && first->kind=="global-module-fragment" && !first->exported) {
         global_fragment=true;
@@ -96,6 +117,7 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
             if (!intent->complete_introducer || !pending.introducer.name.empty() ||
                 (!global_fragment && !pending.declarations.empty()) || !pending.imports.empty() ||
                 intent->name.empty() || intent->name.front()==':') return fail();
+            account_spelling(*intent);
             pending.introducer=*intent;
             ordinary_in_purview=false;
             for (uint32_t n=intent->recognized_tokens; n; --n) next();
@@ -117,13 +139,17 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
         {
             if (!intent->complete_introducer || (global_fragment && pending.introducer.name.empty()) ||
                 (!pending.introducer.name.empty() && ordinary_in_purview) ||
-                (private_fragment && intent->exported)) return fail();
+                (intent->exported && !can_export()))
+                throw ParseError(intent->location,"import or export is outside the permitted module prefix");
             auto dependency=*intent;
             dependency.fragment=fragment();
             if (dependency.kind=="partition-import") {
                 if (pending.introducer.name.empty()) return fail();
                 dependency.name=pending.introducer.name.substr(0,pending.introducer.name.find(':')) + dependency.name;
             } else if (dependency.kind!="header-unit-import" && dependency.name.find(':')!=std::string::npos) return fail();
+            check_entry(intent->location);
+            account_spelling(dependency);
+            pending.order.push_back({true,pending.imports.size()});
             pending.imports.push_back(std::move(dependency));
             for (uint32_t n = intent->recognized_tokens; n; --n) next();
             continue;
@@ -161,22 +187,28 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
         if(!pending.introducer.name.empty())ordinary_in_purview=true;
         if (intent && intent->kind == "export-block")
         {
-            if(private_fragment || fragment()==WrittenModuleFragment::Global) return fail();
+            if(!can_export())throw ParseError(intent->location,"export requires module interface purview");
             next(); next(); // export {
-            ListFrame<Decl*> block(decls_);
-            if (!parse_declaration_seq(block, true, DeclContext::Namespace) ||
-                !expect(TokenKind::OP_RBRACE)) return false;
-            for (uint32_t i = 0; i < block.size(); ++i)
-                pending.declarations.push_back({block[i], intent->location, WrittenExportForm::Block,fragment()});
+            while(!at(TokenKind::OP_RBRACE)) {
+                if(tok().is_end())return fail();
+                check_entry(location());
+                failed_template_lists_.clear();
+                angle_fences_.clear();
+                auto* decl=parse_declaration(DeclContext::Namespace);
+                if(!decl)return false;
+                append_declaration(decl,intent->location,WrittenExportForm::Block,fragment());
+            }
+            next();
             continue;
         }
         if (intent && intent->kind != "export-declaration") return fail();
-        if (intent && (private_fragment || fragment()==WrittenModuleFragment::Global)) return fail();
+        if (intent && !can_export())throw ParseError(intent->location,"export requires module interface purview");
+        check_entry(location());
         if (intent) next(); // export before a genuine declaration
         Decl* decl = parse_declaration(DeclContext::Namespace);
         if (!decl) return false;
-        pending.declarations.push_back({decl, intent ? intent->location : 0,
-            intent ? WrittenExportForm::Direct : WrittenExportForm::None,fragment()});
+        append_declaration(decl, intent ? intent->location : 0,
+            intent ? WrittenExportForm::Direct : WrittenExportForm::None,fragment());
     }
     if (global_fragment && pending.introducer.name.empty()) return fail();
     result = std::move(pending);

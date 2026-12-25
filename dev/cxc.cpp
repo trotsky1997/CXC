@@ -466,8 +466,11 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 		request.error = "safety options require strict or verified mode";
 	if (!request.safety.empty() && request.safety != "legacy")
 	{
-		if (request.engine != "gcc" || request.c_input)
-			request.error = "the strict C++ subset needs the CXC hosted C++ frontend";
+		if (request.c_input)
+			request.error = "the CXC safety subset requires C++ source";
+		if (request.engine == "native" && (request.safety != "strict" || request.portable ||
+				request.primary_emits || request.interpret || request.compile_device != "cpu"))
+			request.error = "Native Strict currently supports CPU C++ source compilation only, not verified, portable, interpretation or primary views";
 		if (request.no_defaults)
 			request.error = "pass strict compile arguments directly";
 		for (const auto& f : request.rest)
@@ -590,6 +593,7 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-fcx-safety=" + request.safety);
 		if (request.portable)
 			args.push_back("-fcx-portable");
+		if (!native) {
 		const char* checks[] = { "-D_GLIBCXX_ASSERTIONS=1", "-D__CXC_STRICT__=1", "-Werror=uninitialized",
 			"-Werror=maybe-uninitialized", "-Werror=return-type", "-Werror=return-local-addr", "-Werror=conversion",
 			"-Werror=sign-conversion", "-Werror=div-by-zero", "-Werror=array-bounds", "-Werror=shift-count-overflow",
@@ -600,6 +604,7 @@ Strings command(const std::string& engine, Request& request)
 		for (const char* check : checks)
 			if (std::find(args.begin(), args.end(), check) == args.end())
 				args.push_back(check);
+		}
 	}
 	if (request.runtime == "freestanding" && !request.compile_only)
 	{
@@ -1190,7 +1195,10 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"runtime\":" << quoted(request.runtime) << ",\"standard\":" << quoted(request.standard)
 			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
-			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "null" : "\"cxc.safety.v1\"")
+			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "\"cxc.native.safety.v1\"" : "\"cxc.safety.v1\"")
+            << ",\"frontend\":" << quoted(request.engine == "native" ? "CXCfronted" : "GNU C++ frontend")
+            << ",\"safetyScope\":" << (request.engine == "native" ? "\"native-scalar-scope-v1\"" : "\"hosted-subset\"")
+            << ",\"fullStrict\":false"
 			  << ",\"diagnosticFacts\":" << (reports.diagnostics ? "\"cxc.diagnostic-facts.v1\"" : "null")
 			  << ",\"overloadReport\":" << (reports.overloads ? "\"cxc.overload.v1\"" : "null")
 #ifdef CXC_CROSS_MINGW
