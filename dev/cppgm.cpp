@@ -1180,6 +1180,19 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 		 << " override_steps=" << graph.override_steps << " virtual_slots=" << graph.virtual_slots
 		 << " instantiated_classes=" << graph.instantiated_classes
 		 << " instantiated_functions=" << graph.instantiated_functions
+		 << " function_template_requests=" << graph.function_template_requests
+		 << " function_template_hits=" << graph.function_template_hits
+		 << " function_template_entities=" << graph.function_template_entities
+		 << " class_template_requests=" << graph.class_template_requests
+		 << " class_template_hits=" << graph.class_template_hits
+		 << " class_template_entities=" << graph.class_template_entities
+		 << " function_body_requests=" << graph.function_body_requests
+		 << " function_body_reuses=" << graph.function_body_reuses
+		 << " function_body_in_progress=" << graph.function_body_in_progress
+		 << " class_body_requests=" << graph.class_body_requests
+		 << " class_body_reuses=" << graph.class_body_reuses
+		 << " class_body_in_progress=" << graph.class_body_in_progress
+		 << " template_depth_peak=" << graph.template_depth_peak
 		 << " instantiated_arguments=" << graph.instantiated_arguments
 		 << " instantiated_variables=" << graph.instantiated_variables
 		 << " value_substitutions=" << graph.value_substitutions << " partial_candidates=" << graph.partial_candidates

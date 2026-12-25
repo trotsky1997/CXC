@@ -4,6 +4,7 @@
 #include "sema/entity_records.h"
 #include "sema/expression_facts.h"
 #include "sema/conversions.h"
+#include "sema/template_records.h"
 #include "syntax/ast.h"
 #include "lex/identifier_table.h"
 #include <string_view>
@@ -53,10 +54,12 @@ struct Local {
     const Entity* owner = nullptr;
 };
 struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
+struct Definition { const FunctionBody* body; uint32_t loc; };
 
 class Check {
     NativeStrictScopeResult out_;
-    std::unordered_map<const FunctionEntity*,const FunctionDecl*> definitions_;
+    std::unordered_map<const FunctionEntity*,Definition> definitions_;
+    std::unordered_set<const FunctionEntity*> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
     std::vector<std::vector<const Entity*>> scopes_;
@@ -82,6 +85,80 @@ class Check {
     const FunctionEntity* function(const Binding* binding) {
         return binding && binding->entity && binding->entity->kind==EntityKind::Function
             ? static_cast<const FunctionEntity*>(binding->entity) : nullptr;
+    }
+    // Template syntax registers only the concrete semantic primary identity;
+    // do not interpret or safety-certify its dependent body. We collect a
+    // narrow ordinary type-parameter head, no concepts/specializations or
+    // other future-stage template kinds.
+    void template_pattern(const TemplateDecl& t) {
+        const auto* list=t.parameters;
+        if(!list || list->parameters.empty() || TemplateConstraint(t)) {
+            unknown(t.location,"template head outside native basic function scope");return;
+        }
+        for(const auto* p:list->parameters) {
+            if(!step(p?p->location:t.location))return;
+            if(!p || p->kind!=TemplateParameterKind::Type || p->pack || p->default_type) {
+                unknown(p?p->location:t.location,"template parameter outside native basic type substitution");return;
+            }
+        }
+        const auto* d=t.declaration;
+        const FunctionEntity* primary=nullptr;
+        if(d && d->kind==DeclKind::Function)primary=function(static_cast<const FunctionDecl&>(*d).declared);
+        else if(d && d->kind==DeclKind::Simple) {
+            const auto& simple=static_cast<const SimpleDecl&>(*d);
+            if(simple.declarators.size==1 && !simple.declarators[0].initializer)
+                primary=function(simple.declarators[0].declared);
+        }
+        const auto* head=primary?HeadOf(primary):nullptr;
+        if(!primary || !head || !primary->templated || primary->member || primary->instantiated ||
+           primary->primary || primary->explicit_specialization || primary->is_constexpr || primary->is_consteval ||
+           !primary->owner || primary->owner->kind!=ScopeKind::Namespace ||
+           head->count!=list->parameters.size || head->trailing_pack!=head->count || !head->parameters) {
+            unknown(t.location,"template declaration outside native basic concrete function proof");return;
+        }
+        for(uint32_t i=0;i<head->count;++i) {
+            const auto* p=head->parameters[i];
+            if(!p || p->non_type || p->template_template || p->pack ||
+               (head->defaults && head->defaults[i]) || (head->default_values && head->default_values[i])) {
+                unknown(t.location,"semantic template head outside native basic concrete substitution");return;
+            }
+        }
+        template_patterns_.insert(primary);
+    }
+    // Called only with the actual selected typed FunctionEntity from a
+    // direct call. A demanded, completed same-TU instantiation must have
+    // its own typed cloned FunctionBody, distinct from the primary syntax.
+    // The worklist records it once by Entity identity; later actual calls
+    // reuse that proof obligation, not a text-based special-case or name.
+    bool demanded_definition(const FunctionEntity* f,uint32_t loc) {
+        if(!f)return false;
+        if(definitions_.contains(f)) {
+            if(f->instantiated)++out_.template_instance_reuses;
+            return true;
+        }
+        const auto* primary=f->primary;
+        if(!f->instantiated || f->templated || f->member || !primary ||
+           !template_patterns_.contains(primary) || f->owner!=primary->owner ||
+           f->explicit_specialization || f->explicit_instantiation || f->extern_instantiation ||
+           f->is_constexpr || f->is_consteval || PatternOf(f) || !f->definition_demanded ||
+           f->instantiation!=FactState::Done || !f->defined || f->unanalyzed_body ||
+           !f->scope || f->scope->kind!=ScopeKind::Function || f->scope->entity!=f ||
+           !f->body || !f->body->body || f->body->try_block || f->body->ctor_initializer || f->body->reserved_call ||
+           !primary->body || !primary->body->body || f->body==primary->body || f->body->body==primary->body->body ||
+           !f->type || !f->type->canonical || f->type->canonical->kind!=TypeKind::Function)return false;
+        const auto* head=HeadOf(primary);
+        const auto* arguments=ArgumentsOf(f);
+        if(!head || !arguments || !head->count)return false;
+        for(uint32_t i=0;i<head->count;++i) {
+            if(!step(loc))return false;
+            const auto* argument=arguments[i];
+            // Fundamental scalar Type shape is concrete, regardless of
+            // a lazy unset dependence cache; known dependence is excluded.
+            if(!scalar(argument) || argument->dependence==2 || !checked_type(argument))return false;
+        }
+        definitions_.emplace(f,Definition{f->body,f->definition_location});
+        order_.push_back(f);
+        return true;
     }
     bool automatic(const Entity* entity) {
         if (!entity || !entity->type || !entity->owner) return false;
@@ -375,9 +452,10 @@ class Check {
                 const auto& call=static_cast<const CallExpr&>(*e);
                 auto* callee=e->facts->entity && e->facts->entity->kind==EntityKind::Function
                     ? static_cast<const FunctionEntity*>(e->facts->entity):nullptr;
-                if(!(e->facts->flags & kDirectCall) || !callee || definitions_.count(callee)==0 ||
-                    !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id) {
-                    unknown(e->location,"call target is not a direct checked definition in this translation unit");
+                if(!(e->facts->flags & kDirectCall) || !callee ||
+                    !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id ||
+                    !demanded_definition(callee,e->location)) {
+                    unknown(e->location,"call target is not a concrete direct checked definition in this translation unit");
                 } else if(!callee->type || !value_identity(callee->type->canonical->element,e->facts->type)) {
                     unknown(e->location,"selected direct function has no matching canonical result type");
                 } else {
@@ -391,7 +469,10 @@ class Check {
                                     "selected direct call argument does not match actual parameter type");
                         }
                     }
-                    if(matched)++out_.selected_call_checks;
+                    if(matched) {
+                        ++out_.selected_call_checks;
+                        if(callee->instantiated)++out_.template_call_checks;
+                    }
                     ++out_.lookup_identity_checks;
                     edges_.push_back({function_,callee,e->location});
                     for(uint32_t i=call.arguments.size;i>0;--i)pending.push_back(call.arguments[i-1]);
@@ -557,7 +638,7 @@ class Check {
                     !entity->type->canonical || entity->type->canonical->kind!=TypeKind::Function) {
                     unknown(d->location,"function definition outside native scalar scope");break;
                 }
-                if(definitions_.emplace(entity,&f).second)order_.push_back(entity);
+                if(definitions_.emplace(entity,Definition{&f.body,d->location}).second)order_.push_back(entity);
                 break;
             }
             case DeclKind::Simple:{
@@ -569,6 +650,7 @@ class Check {
                 }
                 break;
             }
+            case DeclKind::Template:template_pattern(static_cast<const TemplateDecl&>(*d));break;
             case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
@@ -626,20 +708,24 @@ public:
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
-        for(auto* f:order_) {
+        for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
+            const auto* f=order_[index];
             function_=f;locals_.clear();scopes_.clear();
             const auto* type=f->type->canonical;result_=type->element;
-            const auto* declaration=definitions_.at(f);
+            // Copy the small descriptor: visiting calls can append to the
+            // worklist and rehash the Entity-keyed definitions map.
+            const auto definition=definitions_.at(f);
             ++out_.functions;
+            if(f->instantiated)++out_.template_instance_checks;
             if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
-                unknown(declaration->location,"function result/arity outside native scalar scope");
+                unknown(definition.loc,"function result/arity outside native scalar scope");
             for(uint32_t i=0;i<type->param_count;++i)
-                if(!scalar(type->params[i]) || !checked_type(type->params[i]))unknown(declaration->location,"parameter outside native scalar scope");
-            body(declaration->body.body);
+                if(!scalar(type->params[i]) || !checked_type(type->params[i]))unknown(definition.loc,"parameter outside native scalar scope");
+            body(definition.body->body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
-               !guaranteed_return(declaration->body.body))
-                unknown(declaration->location,"nonvoid function return coverage not proved in native scalar scope");
+               !guaranteed_return(definition.body->body))
+                unknown(definition.loc,"nonvoid function return coverage not proved in native scalar scope");
         }
         deny_cycles();
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
