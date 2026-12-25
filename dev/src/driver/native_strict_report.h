@@ -18,6 +18,10 @@ struct NativeStrictReport {
     std::size_t functions = 0;
     unsigned cxx_edition = 0;
     std::size_t edition_feature_checks = 0;
+    std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
+    std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
+    std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
+    bool validated_lowir = false;
     std::size_t source_functions_checked = 0, constant_only_functions = 0;
     // Actual function records associated with a checked source entity. Never
     // serialized as a count-only substitute for LowIR body verification.
@@ -34,11 +38,12 @@ struct NativeStrictReport {
 
     bool accepted() const { return findings.empty() && functions != 0 &&
         initialized_functions == functions &&
-        functions + constant_only_functions == source_functions_checked; }
+        functions + constant_only_functions == source_functions_checked &&
+        validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes; }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-language-edition-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-cfg-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -70,6 +75,16 @@ struct NativeStrictReport {
             << ",\"constantValueChecks\":" << constant_value_checks
             << ",\"constantCallChecks\":" << constant_call_checks
             << ",\"editionFeatureChecks\":" << edition_feature_checks
+            << ",\"loopProofChecks\":" << loop_proof_checks
+            << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"cfgNodes\":" << cfg_nodes
+            << ",\"cfgEdges\":" << cfg_edges
+            << ",\"cfgWorkSteps\":" << cfg_work_steps
+            << ",\"cfgEdgeWorkSteps\":" << cfg_edge_work_steps
+            << ",\"cfgRounds\":" << cfg_rounds
+            << ",\"cfgBlocks\":" << cfg_blocks
+            << ",\"cfgInstructions\":" << cfg_instructions
+            << ",\"validatedLowIR\":" << (validated_lowir ? "true" : "false")
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

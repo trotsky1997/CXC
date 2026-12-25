@@ -28,16 +28,37 @@ int main(int argc, char** argv) {
     report.normalized_constraint_selection_checks = 1;
     report.constant_value_checks = 3;
     report.constant_call_checks = 2;
+    assert(!report.accepted());
+    report.validated_lowir = true;
+    report.cfg_nodes = 8;
+    report.cfg_edges = 7;
+    report.cfg_work_steps = 24;
+    report.cfg_edge_work_steps = 21;
+    report.cfg_rounds = 3;
+    report.cfg_blocks = 4;
+    report.cfg_instructions = 6;
+    report.loop_proof_checks = 1;
+    report.control_transfer_checks = 2;
     assert(report.accepted());
+    --report.cfg_work_steps;
+    assert(report.accepted());
+    report.cfg_work_steps = 7;
+    assert(!report.accepted());
+    report.cfg_work_steps = 24;
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
     assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
     assert(out.str().find("\"cxxEdition\":26") != std::string::npos);
     assert(out.str().find("\"editionFeatureChecks\":3") != std::string::npos);
+    assert(out.str().find("\"validatedLowIR\":true") != std::string::npos);
+    assert(out.str().find("\"cfgWorkSteps\":24") != std::string::npos);
+    assert(out.str().find("\"cfgEdgeWorkSteps\":21") != std::string::npos);
+    assert(out.str().find("\"loopProofChecks\":1") != std::string::npos);
+    assert(out.str().find("\"controlTransferChecks\":2") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-language-edition-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-cfg-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);
@@ -61,4 +82,17 @@ int main(int argc, char** argv) {
     const auto alias = std::filesystem::path(argv[1]) / "alias.jsonl";
     std::filesystem::create_symlink(path,alias);
     assert(!report.publish(alias.string()));
+    const auto external = std::filesystem::path(argv[1]) / "external.lowir";
+    { std::ofstream old(external); old << "previous"; }
+    {
+        driver::NativeOutputTransaction tx(external.string());
+        std::string staged;
+        assert(tx.stage_external(staged));
+        assert(!tx.commit_external()); // no completed regular file
+        std::ofstream payload(staged); payload << "new"; payload.close();
+        assert(tx.commit_external());
+    }
+    std::ifstream committed(external);
+    std::string content; committed >> content;
+    assert(content == "new");
 }

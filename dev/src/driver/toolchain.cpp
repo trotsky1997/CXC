@@ -34,6 +34,7 @@
 #include "lower/program_lowering.h"
 #include "lowir/text_reader.h"
 #include "lowir/text_writer.h"
+#include "lowir/validator.h"
 #include "gpu_compile/native_compile_facts.hpp"
 #include "native/link/link_facts_json.h"
 #include "native/backend_error.h"
@@ -1407,6 +1408,24 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             loc.file && loc.file < program.names.size() ? program.spelling(loc.file) : path,
             loc.line, loc.column, unsupported};
     };
+    // The native producer's actual constructed IR must be structurally
+    // and type valid before any graph result counts as a Strict proof.
+    lowir::Diagnostic invalid;
+    if (!lowir::validate_constructed_program(program,invalid)) {
+        lowir::DebugLocation loc{};
+        if (invalid.function < program.symbols.size()) {
+            const auto& symbol = program.symbols[invalid.function];
+            if (symbol.kind == lowir::SymbolKind::FunctionDefinition && symbol.detail < program.functions.size()) {
+                const auto& function = program.functions[symbol.detail];
+                loc = function.location;
+                if (function.body && invalid.inst < function.body->instructions.size())
+                    loc = function.body->location_of(function.body->instructions[invalid.inst]);
+            }
+        }
+        report.findings.push_back(location(loc,"CXN0001","invalid constructed LowIR: " + lowir::describe(program,invalid),true));
+        return;
+    }
+    report.validated_lowir = true;
     std::size_t work_budget = 1u << 20;
     const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
                                                 report.runtime_function_indices.end());
@@ -1438,10 +1457,22 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             continue;
         }
         report.closed_alias_reads += graphs.closed_alias_reads;
+        report.cfg_blocks += body.layout.size();
+        // Each partition has an identical physical node mapping, with
+        // one entry seed. Count physical instructions exactly once.
+        report.cfg_instructions += graphs.partitions.front().nodes.size() - 1;
         std::vector<StrictFactsResult> results;
         bool complete = true;
         for (const auto& graph : graphs.partitions) {
+            report.cfg_nodes += graph.nodes.size();
+            for (const auto& node : graph.nodes)
+                report.cfg_edges += node.predecessors.size();
             auto result = analyze_init_facts(graph, Device::cpu, 4096);
+            // Measure actual CPU solver work, including work before a
+            // convergence-budget rejection; never present it as proof.
+            report.cfg_work_steps += result.value.node_visits;
+            report.cfg_edge_work_steps += result.value.edge_visits;
+            report.cfg_rounds += result.value.rounds;
             if (!result) {
                 report.findings.push_back(location(function.location, "CXN0001",
                     "native initialization analysis did not complete: " + result.error, true));
@@ -1531,6 +1562,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->source_functions_checked += result.functions;
                 strict->cxx_edition = options.cxx_edition;
                 strict->edition_feature_checks += result.edition_feature_checks;
+                strict->loop_proof_checks += result.loop_proof_checks;
+                strict->control_transfer_checks += result.control_transfer_checks;
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
@@ -1666,8 +1699,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 // encodes it).
 bool write_unit_lowir(const lowir::Program& program, lowir::DefinitionStream* definitions, const std::string& output)
 {
-	if (definitions != nullptr ? lowir::write_program_file(program, *definitions, output)
-							   : lowir::write_program_file(program, output))
+	NativeOutputTransaction transaction(output);
+	std::string staged;
+	if (transaction.stage_external(staged) &&
+		(definitions != nullptr ? lowir::write_program_file(program, *definitions, staged)
+							   : lowir::write_program_file(program, staged)) &&
+		transaction.commit_external())
 		return true;
 	std::cerr << "ERROR: cannot write " << output << std::endl;
 	return false;

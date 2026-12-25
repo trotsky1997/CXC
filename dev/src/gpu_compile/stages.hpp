@@ -34,6 +34,10 @@ struct FlowResult {
     // Number of synchronous sweeps, including the final unchanged sweep.
     // An empty graph converges without any sweeps.
     std::uint32_t rounds = 0;
+    // Actual CPU transfer evaluations and predecessor reads. No GPU
+    // measurement is claimed by these counters.
+    std::uint64_t node_visits = 0;
+    std::uint64_t edge_visits = 0;
 };
 
 bool valid_graph(const FlowGraph& graph, std::string& error);

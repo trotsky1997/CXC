@@ -31,10 +31,13 @@ Outcome<FlowResult> flow_cpu(const FlowGraph& graph, std::uint32_t maximum_round
         std::vector<std::uint64_t> next(n);
         bool changed = false;
         for (std::size_t node = 0; node < n; ++node) {
+            ++result.value.node_visits;
             std::uint64_t incoming = 0;
             for (std::uint32_t edge = graph.predecessor_offsets[node];
-                 edge < graph.predecessor_offsets[node + 1]; ++edge)
+                 edge < graph.predecessor_offsets[node + 1]; ++edge) {
+                ++result.value.edge_visits;
                 incoming |= result.value.values[graph.predecessors[edge]];
+            }
             next[node] = graph.generate[node] | (incoming & ~graph.kill[node]);
             changed |= next[node] != result.value.values[node];
         }

@@ -58,6 +58,11 @@ struct Local {
 };
 struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
 struct Definition { const FunctionBody* body; uint32_t loc; };
+struct LoopFrame {
+    const Stmt* statement;
+    const Entity* index;
+    std::size_t prior_multiplier;
+};
 
 class Check {
     NativeStrictScopeResult out_;
@@ -70,6 +75,11 @@ class Check {
     std::unordered_map<const Entity*,Local> locals_;
     std::vector<std::vector<const Entity*>> scopes_;
     std::vector<Edge> edges_;
+    std::vector<LoopFrame> loops_;
+    std::unordered_set<const Stmt*> active_loops_;
+    std::unordered_set<const Entity*> active_indices_;
+    static constexpr std::size_t loop_work_limit=1u<<20;
+    std::size_t loop_work_remaining_=loop_work_limit, loop_multiplier_=1;
     const FunctionEntity* function_=nullptr;
     const Type* result_=nullptr;
     std::size_t budget_=1u<<18;
@@ -582,7 +592,7 @@ class Check {
             }
             case ExprKind::Assign:{
                 const auto& a=static_cast<const BinaryExpr&>(*e);
-                if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS || !writeable(named(a.left)))
+                if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS || (!writeable(named(a.left)) || active_indices_.count(named(a.left))))
                     unknown(e->location,"unproven assignment target or operation");
                 else {
                     if(!converted_to(a.right,named(a.left)->type))
@@ -685,6 +695,13 @@ class Check {
             return;
         }
         if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
+        // A physical LowIR slot has no per-lifetime reset event yet.
+        // Require an actual initializer on every admitted loop-local
+        // scalar declaration, never use an earlier iteration's value as
+        // current-lifetime initialization. Outer merge remains CFG proof.
+        if(!loops_.empty() && !value) {
+            unknown(loc,"loop-local scalar lifetime has no actual initializer");return;
+        }
         // No-read/uninitialized declarations are not condemned here.
         // The independent LowIR reaching-initialization proof is mandatory.
         remember(entity,{Origin::automatic,true,nullptr},loc);
@@ -753,9 +770,85 @@ class Check {
             unknown(s.value->location,"return result does not match actual function result type");
         expr(s.value);
     }
+    bool false_condition(const Expr* operand) {
+        const auto* value=bare(operand);
+        return value && value->kind==ExprKind::KeywordLiteral && value->facts &&
+            static_cast<const KeywordLiteralExpr&>(*value).keyword==TokenKind::KW_FALSE &&
+            value->facts->type && value->facts->type->fundamental==FundamentalType::Bool &&
+            scalar(value->facts->type) && value->facts->category==ValueCategory::PRValue &&
+            value->facts->value==0;
+    }
+    bool enter_loop(const Stmt* stmt,const Entity* index,std::size_t bound) {
+        // Charge the statically bounded nesting work once per source loop;
+        // use at least one for unreachable bodies, which remain checked.
+        // This bounds the intraprocedural proof slice, not elapsed execution.
+        const auto factor=bound ? bound : 1;
+        if(factor>loop_work_remaining_/loop_multiplier_) {
+            unknown(stmt->location,"native bounded-loop work limit exceeded");return false;
+        }
+        const auto prior=loop_multiplier_;
+        loop_multiplier_*=factor;
+        loop_work_remaining_-=loop_multiplier_;
+        loops_.push_back({stmt,index,prior});
+        active_loops_.insert(stmt);
+        if(index)active_indices_.insert(index);
+        ++out_.loop_proof_checks;
+        return true;
+    }
+    void leave_loop() {
+        const auto frame=loops_.back();
+        active_loops_.erase(frame.statement);
+        if(frame.index)active_indices_.erase(frame.index);
+        loop_multiplier_=frame.prior_multiplier;
+        loops_.pop_back();
+    }
+    bool counted_loop(const ForStmt& loop,const Entity*& index,uint64_t& bound) {
+        // Actual typed int32 induction variable with exact zero initializer,
+        // same-entity < and built-in prefix increment. No general signed
+        // arithmetic admission, no guessed source name/range.
+        if(loop.init_expression || !loop.init_declaration ||
+           loop.init_declaration->kind!=DeclKind::Simple || !loop.condition ||
+           loop.condition->declaration || !loop.condition->expression || !loop.iteration)return false;
+        const auto& init=static_cast<const SimpleDecl&>(*loop.init_declaration);
+        if(init.decomposition || init.declarators.size!=1)return false;
+        const auto& declarator=init.declarators[0];
+        index=declarator.declared ? declarator.declared->entity : nullptr;
+        const auto* test=bare(loop.condition->expression);
+        const auto* increment=bare(loop.iteration);
+        uint64_t zero=1;
+        if(!index || index->kind!=EntityKind::Variable || !automatic(index) ||
+           !int32(index->type) || index->type->cv || active_indices_.count(index) ||
+           !literal_int32(initializer(declarator.initializer),zero) || zero!=0 ||
+           !test || test->kind!=ExprKind::Binary || !test->facts ||
+           !scalar(test->facts->type) || test->facts->type->fundamental!=FundamentalType::Bool ||
+           (test->facts->flags&kOperatorCall) ||
+           !increment || increment->kind!=ExprKind::Unary || !increment->facts ||
+           !int32(increment->facts->type) || (increment->facts->flags&kOperatorCall))return false;
+        const auto& binary=static_cast<const BinaryExpr&>(*test);
+        const auto& unary=static_cast<const UnaryExpr&>(*increment);
+        return binary.op==TokenKind::OP_LT && named(binary.left)==index &&
+            literal_int32(binary.right,bound) && bound<=loop_work_limit &&
+            converted_to(binary.left,index->type) && converted_to(binary.right,index->type) &&
+            unary.op==TokenKind::OP_INC && named(unary.operand)==index &&
+            unary.operand->facts && unary.operand->facts->category==ValueCategory::LValue &&
+            same_type(unary.operand->facts->type,index->type) &&
+            same_type(increment->facts->type,index->type);
+    }
+    bool control_transfer(const Stmt& stmt) {
+        const auto& jump=static_cast<const JumpStmt&>(stmt);
+        if(loops_.empty())return false;
+        // The actual semantic target identity comes from P3568 binding.
+        // Unnamed control selects the innermost supported loop; named
+        // targets must be active and cannot name an out-of-scope label.
+        if(jump.label) {
+            if(edition_<29 || !jump.target || !active_loops_.count(jump.target))return false;
+        } else if(jump.target) return false;
+        ++out_.control_transfer_checks;
+        return true;
+    }
     void body(const CompoundStmt* root) {
         if(!root)return;
-        enum class Action : uint8_t { Visit,Enter,Leave };
+        enum class Action : uint8_t { Visit,Enter,Leave,LeaveLoop };
         struct Work {const Stmt* stmt;Action action;bool selection_alias=false;};
         std::vector<Work> pending{{root,Action::Visit}};
         // Every explicit compound and implicit if-substatement block is
@@ -771,6 +864,7 @@ class Check {
             auto work=pending.back();pending.pop_back();
             if(work.action==Action::Enter){scopes_.emplace_back();continue;}
             if(work.action==Action::Leave){leave();continue;}
+            if(work.action==Action::LeaveLoop){leave_loop();continue;}
             const auto* s=work.stmt;
             if(!s)continue;
             if(!step(s->location))return;
@@ -785,6 +879,69 @@ class Check {
             case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration,work.selection_alias);break;
             case StmtKind::Expression:expr(static_cast<const ExpressionStmt*>(s)->expression,true);break;
             case StmtKind::Return:returned(static_cast<const ValueStmt&>(*s));break;
+            case StmtKind::While:{
+                const auto& loop=static_cast<const ConditionalLoopStmt&>(*s);
+                if(loop.condition.declaration || !false_condition(loop.condition.expression)) {
+                    unknown(s->location,"while loop has no proved finite false condition");break;
+                }
+                condition(loop.condition,s->location);
+                if(enter_loop(s,nullptr,0)) {
+                    pending.push_back({nullptr,Action::LeaveLoop});
+                    branch(loop.body);
+                }
+                break;
+            }
+            case StmtKind::Do:{
+                const auto& loop=static_cast<const DoStmt&>(*s);
+                if(!false_condition(loop.condition)) {
+                    unknown(s->location,"do loop has no proved single-trip condition");break;
+                }
+                expr(loop.condition);
+                if(enter_loop(s,nullptr,1)) {
+                    pending.push_back({nullptr,Action::LeaveLoop});
+                    branch(loop.body);
+                }
+                break;
+            }
+            case StmtKind::For:{
+                const auto& loop=static_cast<const ForStmt&>(*s);
+                const Entity* index=nullptr;uint64_t bound=0;
+                if(!counted_loop(loop,index,bound)) {
+                    unknown(s->location,"for loop has no proved bounded scalar induction");break;
+                }
+                scopes_.emplace_back();
+                decl(loop.init_declaration);
+                const auto* increment=bare(loop.iteration);
+                if(!writeable(index) || !check_conversion(increment)) {
+                    unknown(s->location,"loop induction state is not a proved writable automatic scalar");
+                    leave();break;
+                }
+                condition(*loop.condition,s->location);
+                // The one permitted ++ is independently proved to remain
+                // representable: 0..bound, with bound <= 2^20. The index
+                // cannot be mutated/rebound anywhere in the loop body.
+                ++out_.expressions;
+                expr(static_cast<const UnaryExpr&>(*increment).operand);
+                if(enter_loop(s,index,static_cast<std::size_t>(bound))) {
+                    pending.push_back({nullptr,Action::Leave});
+                    pending.push_back({nullptr,Action::LeaveLoop});
+                    branch(loop.body);
+                } else leave();
+                break;
+            }
+            case StmtKind::Labeled:{
+                const auto& label=static_cast<const LabeledStmt&>(*s);
+                // No arbitrary goto. Admit only genuine labels on loops;
+                // semantic named-transfer identity is tested independently.
+                if(!label.body || (label.body->kind!=StmtKind::For && label.body->kind!=StmtKind::While &&
+                                  label.body->kind!=StmtKind::Do && label.body->kind!=StmtKind::Labeled))
+                    unknown(s->location,"label outside the bounded loop scope");
+                else pending.push_back({label.body,Action::Visit});
+                break;
+            }
+            case StmtKind::Break:case StmtKind::Continue:
+                if(!control_transfer(*s))unknown(s->location,"control transfer has no checked active loop target");
+                break;
             case StmtKind::If:{
                 const auto& q=static_cast<const IfStmt&>(*s);
                 if(q.consteval_kind!=IfStmt::Consteval::None) {
@@ -931,6 +1088,8 @@ public:
             if(exhausted_)break;
             const auto* f=order_[index];
             function_=f;locals_.clear();scopes_.clear();
+            loops_.clear();active_loops_.clear();active_indices_.clear();
+            loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
             // Copy the small descriptor: visiting calls can append to the
             // worklist and rehash the Entity-keyed definitions map.

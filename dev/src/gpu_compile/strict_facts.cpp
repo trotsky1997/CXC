@@ -63,6 +63,9 @@ Outcome<StrictFactsResult> analyze_strict_facts(
     Outcome<FlowResult> solved = solve_flow(graph, requested, maximum_rounds);
     if (!solved) {
         result.error = solved.error;
+        result.value.rounds = solved.value.rounds;
+        result.value.node_visits = solved.value.node_visits;
+        result.value.edge_visits = solved.value.edge_visits;
         return result;
     }
     if (solved.value.values.size() != nodes.size()) {
@@ -73,6 +76,8 @@ Outcome<StrictFactsResult> analyze_strict_facts(
     StrictFactsResult analysis;
     analysis.used = solved.used;
     analysis.rounds = solved.value.rounds;
+    analysis.node_visits = solved.value.node_visits;
+    analysis.edge_visits = solved.value.edge_visits;
     analysis.out_facts = solved.value.values;
     analysis.in_facts.resize(nodes.size(), 0);
     for (std::size_t i = 0; i < nodes.size(); ++i) {
