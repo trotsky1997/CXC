@@ -1,6 +1,6 @@
 # CPPGM Assignment Roadmap
 
-> **M2 最新执行规则：** [64 阶段 Native-first / strict-safe-first / efficiency-first](docs/milestones/0.1.0-m2-native-strict-roadmap.md)。当前仅 S06；下方原任务和旧勾选是历史细分及证据，不代表新版阶段完成；与最新规则冲突的排期、兼容和 Hosted 条款均不再适用。
+> **M2 最新执行规则：** [64 阶段 Native-first / strict-safe-first / efficiency-first](docs/milestones/0.1.0-m2-native-strict-roadmap.md)。当前仅 S07；下方原任务和旧勾选是历史细分及证据，不代表新版阶段完成；与最新规则冲突的排期、兼容和 Hosted 条款均不再适用。
 
 This is the canonical assignment order for the active assignment buildout.
 Detailed contracts live in each `paN/README.md`; implementation is cumulative
@@ -8,7 +8,7 @@ under `dev/` and `dev/src/`.
 
 ## Active milestone sequence
 
-[Native-first / strict-safe-first / efficiency-first 64-stage plan](docs/milestones/0.1.0-m2-native-strict-roadmap.md). S06 is the only active stage. Historical tags remain unchanged; they do not satisfy the revised gates.
+[Native-first / strict-safe-first / efficiency-first 64-stage plan](docs/milestones/0.1.0-m2-native-strict-roadmap.md). S07 is the only active stage. Historical tags remain unchanged; they do not satisfy the revised gates.
 
 | Range | Milestones |
 | --- | --- |
