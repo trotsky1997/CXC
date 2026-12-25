@@ -29,11 +29,11 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-borrow-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-types-scope-v1" and policy["fullStrict"] is False,policy
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
-                assert summary["functions"]>0 and summary["initializedFunctions"]>0,summary
+                assert summary["functions"]>0 and summary["initializedFunctions"]>0 and summary["typeIdentityChecks"]>0,summary
                 assert obj.read_bytes()[:4]==b"\x7fELF"
                 linked=subprocess.run([*map(str,profile),str(obj),"-o",str(exe)],cwd=d,capture_output=True,timeout=60)
                 (d/(name+".link.stdout")).write_bytes(linked.stdout);(d/(name+".link.stderr")).write_bytes(linked.stderr)
@@ -50,7 +50,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
+        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -64,8 +64,14 @@ def main():
             assert observations[name]["summary"]["closedAliasReads"]>=1,observations[name]
         assert observations["lexical-shadow"]["summary"]["referenceBindings"]==2
         assert observations["branch-readonly"]["summary"]["referenceBindings"]==2
+        for name in ("named-alias","typedef-using","qualified-readonly","repeated-same-alias"):
+            summary=observations[name]["summary"]
+            assert summary["typeIdentityChecks"]>summary["lookupIdentityChecks"]>0,summary
+        assert observations["qualified-readonly"]["summary"]["closedAliasReads"]>=1
         for name,code,line,column in [
             ("first-byte-class","CXN0001",1,1),("no-definition","CXN0001",0,0),
+            ("shadow-uninitialized","CXN1003",5,28),("volatile-alias","CXN0001",3,1),
+            ("pointer-alias","CXN0001",2,1),("wrong-name-global","CXN0001",6,12),
             ("local-escape","CX2004",4,12),("alias-escape","CX2004",5,12),
             ("temp-escape","CX2004",3,12),("param-escape","CX2004",3,12),
             ("nested-escape","CX2004",6,16),("unknown-reference","CXN0001",3,12),
@@ -91,6 +97,21 @@ def main():
         for line,column in hazard_points.items():
             assert any(e["code"]=="CXN0001" and e["unsupported"] and
                        e["line"]==line and e["column"]==column for e in hazards),(line,column,hazards)
+        # A genuine frontend rejection must neither publish an ELF object
+        # nor publish an accepted safety report. Preserve the actual Native
+        # semantic diagnostic, rather than invent a Strict rule code.
+        for name,line in (("duplicate-type",3),("unknown-name",4)):
+            src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
+            obj=d/(name+".o");obj.unlink(missing_ok=True)
+            report=d/(name+".jsonl");report.unlink(missing_ok=True)
+            result=subprocess.run([*map(str,profile),"--strict","--safety-report="+str(report),str(src),"-c","-o",str(obj)],cwd=d,capture_output=True,timeout=60)
+            (d/(name+".stdout")).write_bytes(result.stdout);(d/(name+".stderr")).write_bytes(result.stderr)
+            assert result.returncode!=0 and not obj.exists(),(name,result.stderr)
+            diagnostic=result.stderr.decode(errors="replace")
+            assert f"{src}:{line}:" in diagnostic,(name,diagnostic)
+            events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
+            assert not any(e.get("accepted") is True for e in events),(name,events)
+            observations[name]={"frontendRejected":True,"returncode":result.returncode,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S02 lexical borrow, scalar admission, source diagnostics and independent initialization PASS")
+        print("actual Native Strict S03 canonical type/lookup identity, lexical borrow, scalar admission and independent initialization PASS")
 if __name__=="__main__":main()

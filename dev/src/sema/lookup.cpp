@@ -223,16 +223,22 @@ NameEntry* NameLookup::entry(const Scope* scope, const Identifier* name)
 
 const NameEntry* NameLookup::find(const Scope* scope, const Identifier* name) const
 {
+	++name_find_calls_;
 	if ((scope->name_bits & NameBit(name)) == 0)
+	{
+		++name_find_fast_misses_;
 		return nullptr;
+	}
 	const uint64_t key = key_of(scope, name);
 	const uint64_t mask = slot_mask_;
 	uint64_t index = Mix64(key) & mask;
+	++name_find_probes_;
 	while (slots_[index].key != 0)
 	{
 		if (slots_[index].key == key)
 			return &entries_[slots_[index].entry];
 		index = (index + 1) & mask;
+		++name_find_probes_;
 	}
 	return nullptr;
 }
@@ -1096,6 +1102,7 @@ void NameLookup::nominate(Scope* origin, Scope* nominated)
 		if (scope->visit == visit_)
 			continue;
 		scope->visit = visit_;
+		++namespace_visits_;
 		pending_.push_back(Pending{ scope, Depth(common_namespace(origin, scope)) });
 		std::push_heap(pending_.begin(), pending_.end(), shallower);
 		for (const NamespaceList* directive = directives(scope); directive != nullptr; directive = directive->next)
@@ -1223,6 +1230,7 @@ void NameLookup::search_inline_set(Scope* scope, const Identifier* name, LookupF
 		if (current->visit == visit_)
 			continue;
 		current->visit = visit_;
+		++namespace_visits_;
 		merge(result, own_declarations(current, name, filter));
 		const NamespaceEntity* entity = static_cast<const NamespaceEntity*>(current->entity);
 		for (NamespaceList* member = entity->inline_members; member != nullptr; member = member->next)

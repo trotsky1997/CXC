@@ -1197,7 +1197,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
 			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "\"cxc.native.safety.v1\"" : "\"cxc.safety.v1\"")
             << ",\"frontend\":" << quoted(request.engine == "native" ? "CXCfronted" : "GNU C++ frontend")
-            << ",\"safetyScope\":" << (request.engine == "native" ? "\"native-borrow-scope-v1\"" : "\"hosted-subset\"")
+            << ",\"safetyScope\":" << (request.engine == "native" ? "\"native-types-scope-v1\"" : "\"hosted-subset\"")
             << ",\"fullStrict\":false"
 			  << ",\"diagnosticFacts\":" << (reports.diagnostics ? "\"cxc.diagnostic-facts.v1\"" : "null")
 			  << ",\"overloadReport\":" << (reports.overloads ? "\"cxc.overload.v1\"" : "null")

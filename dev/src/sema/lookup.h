@@ -195,6 +195,14 @@ public:
 
 	telemetry::Counter lookups() const { return lookups_; }
 	telemetry::Counter limited_lookups() const { return limited_lookups_; }
+	// These observe real find() calls, definite bit-filter misses with no
+	// table probe, actual examined hash slots, and distinct namespace
+	// visits marked during transitive/inline search. Neither declaration
+	// registration nor a speculative search is counted as a query.
+	telemetry::Counter name_find_calls() const { return name_find_calls_; }
+	telemetry::Counter name_find_fast_misses() const { return name_find_fast_misses_; }
+	telemetry::Counter name_find_probes() const { return name_find_probes_; }
+	telemetry::Counter namespace_visits() const { return namespace_visits_; }
 	uint32_t names() const { return count_; }
 	uint32_t cached_member_lookups() const { return member_count_; }
 
@@ -351,6 +359,8 @@ private:
 	uint32_t visit_;
 	telemetry::Counter lookups_;
 	mutable telemetry::Counter limited_lookups_ = 0;
+	mutable telemetry::Counter name_find_calls_ = 0, name_find_fast_misses_ = 0, name_find_probes_ = 0;
+	telemetry::Counter namespace_visits_ = 0;
 	uint64_t dependent_uses_ = 0;
 	uint64_t value_parameter_uses_ = 0;
 	uint32_t limit_ = kNoLimit;

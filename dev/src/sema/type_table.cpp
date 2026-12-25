@@ -135,13 +135,19 @@ const Type* TypeTable::intern_array(const Type& key)
 const Type* TypeTable::intern_hashed(const Type& key, uint32_t hash)
 {
 	// Slots carry the hash, so a probe touches a type only on a hash match.
+	++intern_requests_;
 	const uint32_t mask = mask_;
 	uint32_t index = hash & mask;
+	++intern_probes_;
 	while (slots_[index].type != nullptr)
 	{
 		if (slots_[index].hash == hash && same(*slots_[index].type, key))
+		{
+			++intern_hits_;
 			return slots_[index].type;
+		}
 		index = (index + 1) & mask;
+		++intern_probes_;
 	}
 	return insert(key, hash, index);
 }

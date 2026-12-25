@@ -11,7 +11,11 @@
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
-    const Case cases[]={{"positive",nullptr,0},{"first-byte-safe",nullptr,0},{"first-byte-class","CXN0001",1},
+    const Case cases[]={{"positive",nullptr,0},{"named-alias",nullptr,0},{"typedef-using",nullptr,0},
+                         {"qualified-readonly",nullptr,0},{"repeated-same-alias",nullptr,0},
+                         {"shadow-uninitialized",nullptr,0},{"volatile-alias","CXN0001",3},
+                         {"pointer-alias","CXN0001",2},{"wrong-name-global","CXN0001",6},
+                         {"first-byte-safe",nullptr,0},{"first-byte-class","CXN0001",1},
                          {"no-definition","CXN0001",0},{"branch-initialized",nullptr,0},
                          {"direct-call",nullptr,0},{"safe-unary",nullptr,0},{"safe-addition",nullptr,0},{"readonly-local",nullptr,0},
                          {"scoped-readonly",nullptr,0},{"lexical-shadow",nullptr,0},{"branch-readonly",nullptr,0},
@@ -55,7 +59,10 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="no-definition")assert(result.functions==0);
         else assert(result.functions>0 && result.statements>0 && result.returns>0);
         if(c.code)assert(observed);
-        else assert(result.findings.empty());
+        else {assert(result.findings.empty());assert(result.type_identity_checks>0);}
+        if(std::string(c.name)=="named-alias" || std::string(c.name)=="typedef-using" ||
+           std::string(c.name)=="qualified-readonly" || std::string(c.name)=="repeated-same-alias")
+            assert(result.lookup_identity_checks>0 && result.type_identity_checks>result.lookup_identity_checks);
         if(std::string(c.name)=="arithmetic-hazards") {
             for(uint64_t line=2;line<=10;++line) {
                 bool hit=false;
@@ -70,5 +77,30 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
                  <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" PASS\n";
+    }
+    // Independent rejection by the real Native typed lookup producer, before
+    // Strict admission. Conflicting aliases and unresolved qualified names
+    // must not be relabelled as a proved source or evaluated.
+    struct FrontendCase { const char* name; uint64_t line; };
+    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4}}) {
+        const auto path=std::string(argv[1])+"/"+c.name+".cpp";
+        PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
+        options.literals=ReadLanguageMode("c++23").literals;
+        syntax::SyntaxUnit unit(options,path);
+        assert(unit.parse());
+        sema::SemanticGraph graph(options.plain_char_unsigned,options.target);
+        graph.names.reserve(unit.counters().bindings);
+        sema::Analyzer analyzer(graph,unit.identifiers(),sema::AnalysisMode::Semantics);
+        analyzer.set_source_language(options);analyzer.set_number_dialect(options.literals);
+        analyzer.set_cxx_edition(options.cxx_edition,options.diagnose_cxx_extensions());
+        analyzer.set_source_positions(&unit.positions());
+        bool rejected=false;
+        try { analyzer.analyze(unit.tree()); }
+        catch(const sema::SemanticError& e) {
+            assert(unit.positions().line_of(e.location())==c.line);
+            std::cout<<c.name<<" Native lookup rejection "<<unit.describe(e.location(),e.what())<<" PASS\n";
+            rejected=true;
+        }
+        assert(rejected);
     }
 }
