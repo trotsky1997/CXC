@@ -24,9 +24,9 @@ struct LowirMemoryInitializationCopy {
     std::string source_file;
 };
 
-// Uses the existing local instruction access facts and copy facts, together
-// with pointer origins, to observe direct fixed-range local writes. Only a
-// direct Slot or an exclusive pointer origin to a Slot is accepted. For a
+// Uses the shared exact local-address decoder, copy facts and pointer origins
+// to observe placed fixed-range local writes. A direct Slot or exclusive
+// origin to a Slot with proven constant in-slot offset and extent is required. For a
 // copyobj, source_known means only that its source operand is present and its
 // extent is fixed; it is not an initialization proof for the source.
 std::vector<LowirMemoryInitializationCopy> observe_lowir_memory_initialization_copies(

@@ -239,9 +239,27 @@ Decl* Parser::parse_structured_binding(Slice<DeclSpecifier> specifiers, const Sp
 
 bool Parser::at_deduction_guide()
 {
-	// C++17's deduction-guide: `explicit`? template-name ( parameter-
-	// declaration-clause ) -> simple-template-id ;
-	const uint32_t ahead = at(TokenKind::KW_EXPLICIT) ? 1 : 0;
+	// Deduction-guide: explicit-specifier? template-name ( parameter-
+	// declaration-clause ) -> simple-template-id ;. A conditional
+	// explicit-specifier has its own balanced parentheses before the name.
+	uint32_t ahead = at(TokenKind::KW_EXPLICIT) ? 1 : 0;
+	if (ahead != 0 && at(TokenKind::OP_LPAREN, ahead))
+	{
+		uint32_t depth = 0;
+		for (;; ++ahead)
+		{
+			const ParseToken token = tok(ahead);
+			if (token.is_end())
+				return false;
+			if (token.is(TokenKind::OP_LPAREN))
+				++depth;
+			else if (token.is(TokenKind::OP_RPAREN) && --depth == 0)
+			{
+				++ahead;
+				break;
+			}
+		}
+	}
 	if (!at_identifier(ahead) || !at(TokenKind::OP_LPAREN, ahead + 1) ||
 		scopes_.lookup(tok(ahead).identifier, false).category != NameCategory::TypeTemplate)
 		return false;
@@ -262,6 +280,14 @@ Decl* Parser::parse_deduction_guide(uint32_t start)
 {
 	DeductionGuideDecl* guide = make<DeductionGuideDecl>(DeclKind::DeductionGuide, start);
 	guide->is_explicit = accept(TokenKind::KW_EXPLICIT);
+	if (guide->is_explicit && at(TokenKind::OP_LPAREN))
+	{
+		if (!cxx20_)
+			require_cxx_extension(start, 20, "conditional explicit is a C++20 extension");
+		guide->explicit_condition = parse_decltype_operand();
+		if (guide->explicit_condition == nullptr)
+			return nullptr;
+	}
 	guide->name = tok().identifier;
 	next();
 	guide->parameters = parse_parameter_clause(nullptr, true);

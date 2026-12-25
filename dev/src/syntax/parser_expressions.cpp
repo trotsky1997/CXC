@@ -1181,7 +1181,41 @@ Expr* Parser::parse_postfix_suffixes(Expr* expr)
 			next();
 			const bool saved_angle = angle_;
 			angle_ = false;
-			subscript->index = at(TokenKind::OP_LBRACE) ? parse_braced_init_list() : parse_expression();
+			if (!c_source_ && cxx23_)
+			{
+				// C++23 [expr.sub]: a comma separates arguments; the old
+				// comma expression remains available when parenthesized.
+				ListFrame<Expr*> indices(exprs_);
+				bool expansion = false;
+				do
+				{
+					const uint32_t mentions = pack_mentions_;
+					Expr* item = parse_initializer_clause();
+					if (item == nullptr)
+					{
+						angle_ = saved_angle;
+						return nullptr;
+					}
+					if (accept(TokenKind::OP_DOTS))
+					{
+						PackExpansionExpr* pack = make<PackExpansionExpr>(ExprKind::PackExpansion, item->location);
+						pack->pattern = item;
+						item = pack;
+						pack_mentions_ = mentions;
+						expansion = true;
+					}
+					indices.push(item);
+				} while (accept(TokenKind::OP_COMMA));
+				const Slice<Expr*> list = indices.take(arena_);
+				subscript->index = list[0];
+				if (list.size != 1 || expansion)
+				{
+					subscript->multi_arguments = list;
+					subscript->extended_subscript = true;
+				}
+			}
+			else
+				subscript->index = at(TokenKind::OP_LBRACE) ? parse_braced_init_list() : parse_expression();
 			angle_ = saved_angle;
 			if (subscript->index == nullptr || !expect(TokenKind::OP_RSQUARE))
 				return nullptr;
@@ -1640,14 +1674,34 @@ Expr* Parser::parse_lambda()
 			return nullptr;
 	}
 	lambda->clause_token = static_cast<uint32_t>(tokens_.unit_position());
-	if (at(TokenKind::OP_LPAREN))
+	const bool written_parameters = at(TokenKind::OP_LPAREN);
+	// P1102R2: C++23 permits the empty parameter list to be omitted
+	// before a lambda specifier, exception specifier or trailing type.
+	// Use the same empty ParameterClause representation and scope as
+	// written parentheses, so its existing declarator semantics apply.
+	const bool omitted_parameters = cxx23_ && !written_parameters &&
+		(at(TokenKind::KW_MUTABLE) || at(TokenKind::KW_CONSTEXPR) ||
+			at(TokenKind::KW_CONSTEVAL) || at(TokenKind::KW_NOEXCEPT) ||
+			at(TokenKind::OP_ARROW));
+	if (written_parameters || omitted_parameters)
 	{
 		lambda->has_declarator = true;
-		lambda->parameters = parse_parameter_clause(nullptr, true);
-		if (lambda->parameters == nullptr)
-			return nullptr;
-		body_scope = parameter_scope_;
-		scopes_.set_current(body_scope);
+		if (written_parameters)
+		{
+			lambda->parameters = parse_parameter_clause(nullptr, true);
+			if (lambda->parameters == nullptr)
+				return nullptr;
+			body_scope = parameter_scope_;
+			scopes_.set_current(body_scope);
+		}
+		else
+		{
+			lambda->parameters = make<ParameterClause>();
+			*lambda->parameters = ParameterClause();
+			lambda->parameters->location = location();
+			body_scope = scopes_.push(ScopeKind::Function, nullptr);
+			parameter_scope_ = body_scope;
+		}
 		if (!invent_lambda_parameters(*lambda))
 			return nullptr;
 		// GNU attributes may come before the specifiers.

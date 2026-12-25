@@ -70,14 +70,15 @@ int run_tests() {
 
     // Incoming predecessors: 0 has none; 1 <- 0; 2 <- 1; 3 <- 1,2.
     // Each synchronous round computes generate[node] union predecessor values
-    // minus kill[node]. The fixed point is {1, 3, 7, 7} after three rounds.
+    // minus kill[node]. The fixed point is {1, 3, 7, 7} after three changing sweeps;
+    // a fourth, unchanged sweep confirms convergence.
     FlowGraph graph;
     graph.predecessor_offsets = {0, 0, 1, 2, 4};
     graph.predecessors = {0, 1, 1, 2};
     graph.generate = {1, 2, 4, 0};
     graph.kill = {0, 0, 0, 0};
 
-    const auto flowed = flow_gpu(graph, 8);
+    const auto flowed = flow_gpu(graph, 4);
     if (!flowed) {
         if (unavailable(flowed.error)) {
             std::cerr << "SKIP: " << flowed.error << '\n';
@@ -89,7 +90,7 @@ int run_tests() {
     ok &= expect(flowed.used == Device::gpu, "flow did not report GPU device");
     ok &= expect(flowed.value.values == std::vector<std::uint64_t>{1, 3, 7, 7},
                  "flow values differ from fixture");
-    ok &= expect(flowed.value.rounds == 3, "flow round count differs from fixture");
+    ok &= expect(flowed.value.rounds == 4, "flow round count differs from fixture");
 
     FlowGraph empty_graph;
     const auto empty_flow = flow_gpu(empty_graph, 0);
@@ -112,7 +113,11 @@ int run_tests() {
     ok &= expect(invalid_result.used == Device::gpu, "invalid graph did not report GPU device");
     ok &= expect(!invalid_result.error.empty(), "invalid graph error was empty");
 
-    const auto limited = flow_gpu(graph, 1);
+    const auto zero_budget = flow_gpu(graph, 0);
+    ok &= expect(!zero_budget && zero_budget.used == Device::gpu,
+                 "nonempty graph accepted zero round budget");
+
+    const auto limited = flow_gpu(graph, 3);
     ok &= expect(!limited, "insufficient maximum rounds was accepted");
     ok &= expect(limited.used == Device::gpu, "round-limit error did not report GPU device");
     ok &= expect(!limited.error.empty(), "round-limit error was empty");

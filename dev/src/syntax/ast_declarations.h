@@ -225,6 +225,7 @@ struct DeductionGuideDecl : Decl
 	ParameterClause* parameters;
 	TypeId* result;
 	bool is_explicit;
+	Expr* explicit_condition = nullptr;
 };
 
 // A constructor, destructor or conversion function declared without a

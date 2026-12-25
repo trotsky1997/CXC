@@ -46,13 +46,13 @@ Outcome<FlowResult> flow_gpu(const FlowGraph& graph, std::uint32_t maximum_round
         result.error = graph_error.empty() ? "invalid flow graph" : graph_error;
         return result;
     }
+    const std::size_t count = graph.generate.size();
+    if (count == 0) return result;
+
     if (maximum_rounds == 0) {
         result.error = "maximum_rounds must be greater than zero";
         return result;
     }
-
-    const std::size_t count = graph.generate.size();
-    if (count == 0) return result;
 
     std::uint32_t *d_offsets = nullptr, *d_predecessors = nullptr;
     std::uint64_t *d_generate = nullptr, *d_kill = nullptr;

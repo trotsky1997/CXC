@@ -1,0 +1,11 @@
+--- a/libstdc++-v3/include/std/mdspan
++++ b/libstdc++-v3/include/std/mdspan
+@@ -172,7 +172,7 @@
+       };
+ 
+     template<array _Extents>
+-      requires (__all_dynamic<_Extents>())
++      requires (__all_dynamic(_Extents))
+       class _StaticExtents<_Extents>
+       {
+       public:

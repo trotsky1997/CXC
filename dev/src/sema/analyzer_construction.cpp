@@ -107,7 +107,59 @@ void Analyzer::declare_destructor(ClassEntity* entity, uint32_t location)
 	if (const NameEntry* entry = names_.find(entity->scope, destructor_key_))
 	{
 		if (entry->functions != nullptr)
-			destructor = static_cast<FunctionEntity*>(entry->functions->binding->entity);
+		{
+			if (!cxx20_)
+				destructor = static_cast<FunctionEntity*>(entry->functions->binding->entity);
+			else
+			{
+				// C++20 [class.dtor], P0848R3: select the destructor
+				// from the prospective destructors of this complete class.
+				// A deleted or inaccessible winner is still the selected
+				// destructor; those properties are checked at use.
+				SmallList<FunctionEntity*, 4> viable;
+				for (const FunctionList* node = entry->functions; node != nullptr; node = node->next)
+				{
+					auto* candidate = static_cast<FunctionEntity*>(node->binding->entity);
+					if (function_constraints_satisfied(candidate))
+						viable.push_back(candidate);
+				}
+				if (viable.empty())
+					error(location, "no viable prospective destructor");
+				for (FunctionEntity* candidate : viable)
+				{
+					bool best = true;
+					for (const FunctionEntity* other : viable)
+					{
+						if (other == candidate)
+							continue;
+						if (!function_constraints_subsume(candidate, other) ||
+							function_constraints_subsume(other, candidate))
+						{
+							best = false;
+							break;
+						}
+					}
+					if (best)
+					{
+						destructor = candidate;
+						break;
+					}
+				}
+				if (destructor == nullptr)
+					error(location, "ambiguous prospective destructors");
+				// P0848R3 [dcl.fct.def.default]: a defaulted
+				// prospective destructor which is not selected is
+				// defined as deleted, even if its constraints hold.
+				// The selected destructor's subobject-based deletion
+				// is still determined below.
+				for (const FunctionList* node = entry->functions; node != nullptr; node = node->next)
+				{
+					auto* candidate = static_cast<FunctionEntity*>(node->binding->entity);
+					if (candidate != destructor && candidate->defaulted)
+						candidate->deleted = true;
+				}
+			}
+		}
 	}
 	bool trivial = true;
 	for (const BaseClass* base = entity->bases; base != nullptr; base = base->next)

@@ -2,11 +2,13 @@
 // enters the cppgm compiler in-process, including all --emit-* requests.
 #include "cxc_platform.h"
 #include "cxc_interpret.h"
+#include "src/driver/cli_value_options.h"
 #include <algorithm>
 #include <memory>
 #include <limits>
 #ifndef CXC_CROSS_MINGW
 #include "src/gpu_compile/stages.hpp"
+#include "src/native/target.h"
 #endif
 #ifdef CXC_LINK_GNU
 extern "C" int cxc_gnu_main(int argc, char** argv);
@@ -25,8 +27,16 @@ const char kUpstream[] = "4ce048f93c9e00461b22ef3942136948da35275e";
 struct Request
 {
 	std::string engine = "auto";
+	// Preserve the pre-normalized request for query metadata. The selected
+	// engine remains the existing dispatch value and legacy JSON field.
+	std::string engine_requested = "auto";
+	const char* engine_origin = "sdk-default";
+	const char* engine_reason = "hosted-sdk-default";
 	std::string compile_device = "cpu";
 	bool compile_device_explicit = false;
+	// Native target query facts use the same parser as native toolchain.cpp.
+	Strings requested_targets;
+	bool target_modifier_opaque = false;
 	std::string standard;
 	std::string runtime = "auto";
 	std::string safety;
@@ -54,6 +64,9 @@ struct Request
 	bool static_runtime = false;
 	bool custom_entry = false;
 	bool interpret = false, execution_mode_explicit = false;
+	size_t primary_emits = 0;
+	bool compile_facts = false, link_facts = false;
+	bool primary_stage_flag = false;
 	Strings interpreter_arguments;
 };
 
@@ -80,24 +93,6 @@ bool gpu_stage_built()
 #endif
 }
 
-bool takes_value(const std::string& arg)
-{
-	const char* options[] = { "-o", "-D", "-U", "-I", "-L", "-l", "-isystem", "-iquote", "-include", "-imacros",
-		"-isysroot", "--sysroot", "-MF", "-MT", "-MQ", "-B", "-Xclang", "-Xlinker", "-Xassembler", "-Xpreprocessor",
-		"-x", "--target", "-target", "-fmodule-mapper", "-idirafter", "-iprefix", "-include-pch", "-resource-dir", "-A",
-		"-F", "-e", "-R", "-T", "-Tbss", "-Tdata", "-Ttext", "-u", "-z", "-aux-info", "-dumpbase", "-dumpbase-ext",
-		"-dumpdir", "-imultiarch", "-imultilib", "-iwithprefix", "-iwithprefixbefore", "-specs", "-wrapper", "--assert",
-		"--define-macro", "--dump", "--dumpbase", "--dumpbase-ext", "--dumpdir", "--embed-directory", "--entry",
-		"--for-assembler", "--for-linker", "--force-link", "--imacros", "--include", "--include-directory",
-		"--include-directory-after", "--include-prefix", "--include-with-prefix", "--include-with-prefix-after",
-		"--include-with-prefix-before", "--language", "--library-directory", "--output", "--prefix",
-		"--print-file-name", "--print-prog-name", "--specs", "--undefine-macro", "--write-dependencies",
-		"--write-user-dependencies" };
-	for (const char* flag : options)
-		if (arg == flag)
-			return true;
-	return false;
-}
 
 void experiments(Request& request, const std::string& list)
 {
@@ -132,7 +127,18 @@ bool header_name(const std::string& value)
 		extension == ".h++" || extension == ".tcc";
 }
 
-void parse(Request& request, const Strings& args)
+std::string interpreter_option(const std::string& arg)
+{
+	// Only the explicit interpret subcommand owns these spellings.
+	const std::string name = arg.substr(0, arg.find('='));
+	const char* const options[] = {"--argv", "--entry", "--arg", "--program-name", "--program-arg",
+		"--max-steps", "--max-depth", "--max-memory", "--max-objects", "--max-output", "--max-input"};
+	for (const char* option : options)
+		if (name == option) return "--interpret-" + arg.substr(2);
+	return arg;
+}
+
+void parse(Request& request, const Strings& args, bool canonical_interpret)
 {
 	std::string language, interpreted_source;
 	bool header = false, other = false, inferred_c = false;
@@ -140,7 +146,7 @@ void parse(Request& request, const Strings& args)
 	size_t program_argument_count = 0, scalar_argument_count = 0;
 	for (size_t i = 1; i < args.size(); ++i)
 	{
-		const std::string& arg = args[i];
+		const std::string arg = canonical_interpret ? interpreter_option(args[i]) : args[i];
 		if (arg == "--interpret" || begins(arg, "--mode=") || begins(arg, "--execution-mode=") || arg == "--mode" || arg == "--execution-mode")
 		{
 			std::string mode = arg == "--interpret" ? "interpret" : arg.find('=') != std::string::npos ? arg.substr(arg.find('=') + 1) : i + 1 < args.size() ? args[++i] : "";
@@ -151,7 +157,8 @@ void parse(Request& request, const Strings& args)
 		}
 		if (arg == "--interpret-argv")
 		{
-			argv_mode = true; request.interpreter_arguments.push_back("--argv"); continue;
+			if (!argv_mode) request.interpreter_arguments.push_back("--argv");
+			argv_mode = true; continue;
 		}
 		if (begins(arg, "--interpret-entry") || begins(arg, "--interpret-max-") || begins(arg,"--interpret-arg") || begins(arg,"--interpret-program-"))
 		{
@@ -179,11 +186,45 @@ void parse(Request& request, const Strings& args)
 		}
 		if (arg == "--")
 		{
+			if (canonical_interpret)
+			{
+				if (!argv_mode) request.interpreter_arguments.push_back("--argv");
+				argv_mode = true;
+				for (++i; i < args.size(); ++i)
+				{
+					if (++program_argument_count > 256)
+					{
+						request.error = "program argument count exceeds 256";
+						break;
+					}
+					request.interpreter_arguments.push_back("--program-arg");
+					request.interpreter_arguments.push_back(args[i]);
+				}
+				break;
+			}
 			request.end_options = true;
 			request.rest.insert(request.rest.end(), args.begin() + i, args.end());
 			break;
 		}
-		if (begins(arg, "--backend="))
+		if (arg == "--compile-facts" || begins(arg, "--compile-facts=") ||
+			arg == "--link-facts" || begins(arg, "--link-facts=") ||
+			begins(arg, "--emit-compile-facts=") || begins(arg, "--emit-link-facts="))
+		{
+			const bool compile = arg == "--compile-facts" || begins(arg, "--compile-facts=") ||
+				begins(arg, "--emit-compile-facts=");
+			if (compile) request.compile_facts = true;
+			else request.link_facts = true;
+			request.native = true;
+			const auto equal = arg.find('=');
+			if (equal == std::string::npos && i + 1 == args.size())
+				request.error = "missing value for " + arg;
+			else
+			{
+				const std::string value = equal == std::string::npos ? args[++i] : arg.substr(equal + 1);
+				request.rest.push_back(std::string(compile ? "--emit-compile-facts=" : "--emit-link-facts=") + value);
+			}
+		}
+		else if (begins(arg, "--backend="))
 			request.engine = arg.substr(10);
 		else if (arg == "--backend" && i + 1 < args.size())
 			request.engine = args[++i];
@@ -227,9 +268,9 @@ void parse(Request& request, const Strings& args)
 				request.runtime != "freestanding")
 				request.error = "unsupported runtime selection '" + request.runtime + "'";
 		}
-		else if (arg == "--strict" || arg == "--verified" || begins(arg, "-fcx-safety="))
+		else if (arg == "--strict" || arg == "--verified" || begins(arg, "--safety=") || begins(arg, "-fcx-safety="))
 		{
-			std::string mode = arg == "--strict" ? "strict" : arg == "--verified" ? "verified" : arg.substr(12);
+			std::string mode = arg == "--strict" ? "strict" : arg == "--verified" ? "verified" : arg.substr(arg.find('=') + 1);
 			if (mode != "strict" && mode != "verified" && mode != "legacy")
 				request.error = "unknown CXC safety mode";
 			if (!request.safety.empty() && mode != request.safety)
@@ -262,10 +303,21 @@ void parse(Request& request, const Strings& args)
 			request.error = "missing -std value";
 		else
 		{
+			if (arg == "--emit-ast" || arg == "--emit-types" || arg == "--emit-semantics" ||
+				arg == "--emit-editor-facts" || arg == "--emit-lowir")
+				++request.primary_emits;
+			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
+				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
 			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
+			if (begins(arg, "--target="))
+				request.requested_targets.push_back(arg.substr(9));
+			// Do not predict the final target when additional target-changing
+			// options need the full toolchain invocation parser.
+			request.target_modifier_opaque |= arg == "-m16" || arg == "-m32" ||
+				arg == "-m64" || arg == "-target" || begins(arg, "-target=");
 			request.no_cxx_headers |= arg == "-nostdinc" || arg == "-nostdinc++";
 			request.compile_only |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-M" || arg == "-MM" ||
 				arg == "-fsyntax-only" || arg == "-fmodule-only" || arg == "-r" || begins(arg, "-print-") ||
@@ -297,7 +349,9 @@ void parse(Request& request, const Strings& args)
 					other = true;
 			}
 			request.rest.push_back(arg);
-			if (takes_value(arg) && i + 1 < args.size())
+			if (driver::takes_value(arg) && i + 1 == args.size())
+				request.error = "missing value for " + arg;
+			if (driver::takes_value(arg) && i + 1 < args.size())
 			{
 				const std::string& value = args[++i];
 				request.rest.push_back(value);
@@ -307,8 +361,12 @@ void parse(Request& request, const Strings& args)
 					request.c_input = value == "c" || value == "c-header" || value == "assembler" ||
 						value == "assembler-with-cpp";
 				}
-				if (arg == "--target" && begins(value, "wasm"))
-					request.native = true;
+				if (arg == "--target")
+				{
+					request.requested_targets.push_back(value);
+					if (begins(value, "wasm"))
+						request.native = true;
+				}
 			}
 		}
 	}
@@ -335,17 +393,39 @@ void parse(Request& request, const Strings& args)
 			request.c_input=true;
 	}
 	if (!request.interpreter_arguments.empty() && !request.interpret) request.error = "interpreter options require --interpret";
-	if (request.interpret && std::any_of(request.rest.begin(),request.rest.end(),[](const std::string& a) { return begins(a,"--emit-compile-facts="); }))
+	if (request.interpret && request.compile_facts)
 		request.error = "compile facts require native compilation mode";
-	if (request.interpret && std::any_of(request.rest.begin(), request.rest.end(),
-        [](const std::string& arg) { return begins(arg, "--emit-link-facts="); }))
-        request.error = "link facts require a native ELF executable link";
+	if (request.interpret && request.link_facts)
+		request.error = "link facts require a native ELF executable link";
+	if (request.primary_emits && (request.compile_facts || request.link_facts))
+		request.error = "compile/link facts are sidecars of compilation/linking, not a primary emit view";
     // A PCH is a compiler output. Link flags such as -static-libstdc++
 	// can otherwise give the GNU driver a spurious linker input.
 	if (header && !other)
 		request.compile_only = request.skip_runtime = true;
+	request.engine_requested = request.engine;
 	if (request.engine == "auto")
-		request.engine = request.native || !hosted() ? "native" : "gcc";
+	{
+		if (request.native)
+		{
+			request.engine = "native";
+			request.engine_origin = "action-requirement";
+			request.engine_reason = "native-action-required";
+		}
+		else if (!hosted())
+		{
+			request.engine = "native";
+			request.engine_origin = "sdk-default";
+			request.engine_reason = "hosted-backend-unavailable";
+		}
+		else
+			request.engine = "gcc";
+	}
+	else
+	{
+		request.engine_origin = "explicit";
+		request.engine_reason = request.engine == "gnu" ? "legacy-gnu-alias" : "explicit-backend";
+	}
 	if (request.engine == "gnu")
 		request.engine = "gcc";
 	if (request.engine != "native" && request.engine != "gcc")
@@ -362,6 +442,18 @@ void parse(Request& request, const Strings& args)
 		request.error = "this CXC build has no linked GNU driver";
 	if (request.native && request.engine != "native")
 		request.error = "this compilation requires --backend=native";
+#ifndef CXC_CROSS_MINGW
+	if (request.engine == "native" && (request.plan || request.version) && request.error.empty())
+		for (const auto& value : request.requested_targets)
+		{
+			native::Target target;
+			if (!native::parse_target(value, target))
+			{
+				request.error = "unsupported target: " + value;
+				break;
+			}
+		}
+#endif
 	if (!request.features.empty() && request.engine == "native")
 		request.error = "experimental features require the hosted backend";
 	if (request.runtime == "shared" && request.static_runtime)
@@ -1051,11 +1143,45 @@ struct Compilation
 	}
 };
 
+void describe_target_selection(const Request& request)
+{
+	std::cout << ",\"targetSelection\":{\"requested\":";
+	if (request.requested_targets.empty())
+		std::cout << "null";
+	else
+		std::cout << quoted(request.requested_targets.back());
+#ifndef CXC_CROSS_MINGW
+	if (request.engine == "native" && !request.no_defaults && !request.target_modifier_opaque)
+	{
+		native::Target selected = native::host_target();
+		if (request.requested_targets.empty() || native::parse_target(request.requested_targets.back(), selected))
+		{
+			const auto layout = target_model::data_layout(selected);
+			std::cout << ",\"selected\":" << quoted(native::target_name(selected))
+					  << ",\"origin\":" << quoted(request.requested_targets.empty() ? "sdk-default" : "explicit")
+					  << ",\"reason\":" << quoted(request.requested_targets.empty() ? "native-host-target" : "native-target-parser")
+					  << ",\"status\":\"known\",\"pointerBytes\":" << unsigned(layout.pointer_bytes)
+					  << ",\"longBytes\":" << unsigned(layout.long_bytes) << "}";
+			return;
+		}
+	}
+#endif
+	const char* reason = request.engine != "native" ? "hosted-target-delegated" :
+		request.no_defaults ? "opaque-response-file" :
+		request.target_modifier_opaque ? "target-modifier-unresolved" : "target-unavailable";
+	std::cout << ",\"selected\":null,\"origin\":null,\"reason\":" << quoted(reason)
+			  << ",\"status\":\"unknown\"}";
+}
+
 void describe(const Request& request, const Strings& argv, const std::string& self)
 {
 	const auto reports = request.engine == "gcc" ? frontend_reports(self) : FrontendReports{};
 	std::cout << "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":" << quoted(kVersion)
 			  << ",\"upstream\":" << quoted(kUpstream) << ",\"backend\":" << quoted(request.engine)
+			  << ",\"backendSelection\":{\"requested\":" << quoted(request.engine_requested)
+			  << ",\"selected\":" << quoted(request.engine)
+			  << ",\"origin\":" << quoted(request.engine_origin)
+			  << ",\"reason\":" << quoted(request.engine_reason) << "}"
 			  << ",\"compileDeviceRequested\":" << quoted(request.compile_device)
 			  << ",\"compileDevicePath\":" << quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification")
 			  << ",\"gpuStageBuilt\":" << (gpu_stage_built() ? "true" : "false")
@@ -1090,13 +1216,32 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 			first = false;
 		}
 	}
-	std::cout << "],\"argv\":[";
+	std::cout << "]";
+	describe_target_selection(request);
+	std::cout << ",\"argv\":[";
 	for (size_t i = 0; i < argv.size(); ++i)
 		std::cout << (i == 0 ? "" : ",") << quoted(argv[i]);
 	std::cout << "]}\n";
 }
 
+const char kInterpretUsage[] =
+	"Usage: cxc interpret [compiler options] input... [-- program-args...]\n"
+	"  --entry NAME --arg KIND:VALUE (repeatable): typed scalar entry\n"
+	"  --argv [--program-name NAME] [--program-arg ARG]: explicit owned main argv\n"
+	"  --max-steps N, --max-depth N, --max-memory N, --max-objects N,\n"
+	"  --max-output N, --max-input N: interpreter budgets\n"
+	"  --json, --print-plan, --version: report, query plan, query capabilities\n"
+	"  -- separates literal program arguments; mutually exclusive with typed --arg.\n";
+
+const char kEmitUsage[] = "Usage: cxc emit <ast|types|semantics|editor-facts|lowir> input... [-o output]\n"
+	"  ast, types, semantics, lowir: specify -o FILE.\n"
+	"  editor-facts: one input; defaults to stdout, or specify -o FILE.\n"
+	"  All kinds preserve the existing --emit-KIND output format.\n";
+
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
+					  "       cxc plan [driver options] input... [--json]\n"
+					  "       cxc emit <ast|types|semantics|editor-facts|lowir> input... [-o output]\n"
+					  "       cxc interpret input... [-- program-args...]\n"
 					  "  --interpret | --mode=interpret  native lowering to LowIR and bounded interpretation\n"
 					  "  --interpret-entry=NAME          explicit LowIR function entry (default main)\n"
 					  "  --interpret-arg=KIND:VALUE       explicit typed scalar entry argument (repeatable)\n"
@@ -1112,12 +1257,13 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
 					  "  --linker=cxclinker              native in-process link (also --internal-link)\n"
 					  "  --emit-ast|--emit-types|--emit-semantics|--emit-editor-facts|--emit-lowir  native compiler views\n"
-					  "  --emit-compile-facts=FILE        native LowIR analysis report, including GPU dataflow\n"
-					  "  --emit-link-facts=FILE           native ELF linker device report\n"
+					  "  --compile-facts FILE            native LowIR analysis sidecar (legacy --emit-compile-facts=FILE)\n"
+					  "  --link-facts FILE               native ELF linker facts sidecar (legacy --emit-link-facts=FILE)\n"
 #endif
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
 					  "  -std=c90|c99|c11|c17|c23        native C dialect (interpret .c defaults to c23)\n"
-					  "  --strict|--verified [--portable]   enforce the CXC safety subset\n"
+					  "  --safety=legacy|strict|verified (also --strict|--verified) [--portable]\n"
+					  "                                  enforce the CXC safety subset\n"
 					  "  --safety-report=FILE             write compiler safety events as JSON lines\n"
 					  "  --experimental[=features]       reflection,contracts,pattern-matching. Modules are opt-in.\n"
 					  "  --runtime=auto|static|shared    hosted C++ runtime (auto uses static for executables)\n"
@@ -1127,22 +1273,69 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 
-int run(const Strings& args)
+int run(const Strings& raw)
 {
-	if (args.size() > 1 && args[1] == "repl")
+	// Only a literal first token introduces a command. Normalize it to the
+	// shared driver planner before any capture or backend dispatch.
+	Strings args(raw);
+	if (args.size() >= 3 && args[1] == "help" && args[2] == "emit")
+	{
+		args[1] = "emit";
+		args[2] = "--help";
+	}
+	if (args.size() >= 3 && args[1] == "help" && args[2] == "interpret")
+	{
+		args[1] = "interpret";
+		args[2] = "--help";
+	}
+	const bool canonical_emit = args.size() > 1 && args[1] == "emit";
+	const bool canonical_interpret = args.size() > 1 && args[1] == "interpret";
+	if (canonical_interpret) args[1] = "--interpret";
+	std::string route_error;
+	if (canonical_emit)
+	{
+		if (args.size() == 2)
+			route_error = "emit requires an output kind";
+		else if (args[2] == "--help" || args[2] == "-h")
+			args.erase(args.begin() + 1);
+		else if (args[2] == "ast" || args[2] == "types" || args[2] == "semantics" ||
+			args[2] == "editor-facts" || args[2] == "lowir")
+		{
+			args[1] = "--emit-" + args[2];
+			args.erase(args.begin() + 2);
+		}
+		else
+		{
+			route_error = "unknown emit kind '" + args[2] + "'";
+			args.erase(args.begin() + 1, args.begin() + 3);
+		}
+	}
+	if (!canonical_emit && args.size() > 1 && args[1] == "plan")
+		args[1] = "--print-plan";
+
+	if (!canonical_emit && args.size() > 1 && args[1] == "repl")
 	{
 		Strings invocation(1, interpretation::component(program_path(args[0]), "cxc-repl"));
 		invocation.insert(invocation.end(), args.begin() + 2, args.end());
 		return interpretation::run_component(invocation);
 	}
 	Request request;
-	parse(request, args);
+	parse(request, args, canonical_interpret);
+	if (canonical_emit && (request.primary_emits > 1 || request.primary_stage_flag || request.interpret))
+		route_error = "emit selects one primary output; incompatible compilation or interpretation mode";
+	if (!route_error.empty())
+	{
+		request.error = route_error;
+		// A conflicting interpretation action must not bypass normal option
+		// diagnostics or choose the interpreter's result protocol.
+		request.interpret = false;
+	}
 	const std::string self = program_path(args[0]);
 	const std::string selected = choose(self, request);
 	Strings cmd = command(selected, request);
 	if (request.interpret)
 	{
-		if (request.help && request.error.empty()) { std::cout << kUsage; return 0; }
+		if (request.help && request.error.empty()) { std::cout << (canonical_interpret ? kInterpretUsage : kUsage); return 0; }
 #ifndef CXC_CROSS_MINGW
 		return interpretation::execute(request, cmd, self, cxc_native_main);
 #else
@@ -1186,7 +1379,7 @@ int run(const Strings& args)
 	else if (request.version)
 		std::cout << "CXC " << kVersion << " (cppgm, " << request.engine << ")\n";
 	else if (request.help || args.size() == 1)
-		std::cout << kUsage;
+		std::cout << (canonical_emit ? kEmitUsage : kUsage);
 	else
 	{
 		// Both compiler entry points can reorder arguments in place.

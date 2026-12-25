@@ -386,6 +386,11 @@ struct FunctionEntity : Entity
 	Scope* scope;
 	// A static member function (no implicit object parameter, 9.4.1).
 	bool is_static;
+	// Explicit-object member functions retain member lookup and access
+	// classification, but their object parameter is type->params[0],
+	// not a separate hidden ABI parameter.
+	bool explicit_object = false;
+	bool has_implicit_object() const { return member && !is_static && !explicit_object; }
 	bool is_constexpr;
 	// Implicitly declared (a special member function, 12p1).
 	bool implicit;

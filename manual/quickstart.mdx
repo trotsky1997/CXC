@@ -1,0 +1,61 @@
+---
+title: "Quickstart: compile, inspect, interpret"
+description: "Learn the compiler driver in a few minutes with a minimal program."
+---
+
+CXC compiles individual files; [CX](https://trotsky1997.github.io/CX/) manages projects, dependencies and builds. Choose your [installation](/setup): the complete hosted SDK or the smaller native development compiler.
+
+## 1. Compile and run
+
+Save `answer.cpp` in an empty directory.
+
+```cpp
+int main() { return 0; }
+```
+
+```bash
+cxc --version --json
+cxc plan --backend=native -c answer.cpp -o answer.o --json
+cxc --backend=native -c answer.cpp -o answer.o
+```
+
+The plan describes the invocation and does not create `answer.o`. The last command compiles the file to an object. With the full hosted SDK, use the traditional compile-and-link interface:
+
+```bash
+cxc --backend=gcc -std=c++23 answer.cpp -o answer
+./answer
+```
+
+The program should exit successfully. This hosted link/run example requires the SDK and has not been rerun for this guide. For Windows, use `answer.exe`.
+
+## 2. Inspect the native compiler
+
+```bash
+cxc emit lowir --backend=native answer.cpp -o answer.ir
+cxc emit editor-facts answer.cpp -o facts.json
+```
+
+The first file contains native IR; the second contains the editor facts document (`cxc.editor-facts.v1`). Inspect each artifact rather than assuming that producing a plan proves compilation succeeded.
+
+## 3. Interpret a scalar expression
+
+Save `scalar.cpp`:
+
+```cpp
+int add(int a, int b) { return a + b; }
+```
+
+With the interpreter sidecar installed alongside CXC:
+
+```bash
+cxc interpret --json -std=c++29 scalar.cpp --entry add --arg=i32:19 --arg i32:23 --max-steps=1000
+```
+
+The result is an interpretation report, with `value` equal to 42 and `type` equal to `i32`. This does not generate or run a native executable. The C++29 profile is experimental; this example is not a conformance claim.
+
+## What's next?
+
+- [Choose a compilation path](/driver)
+- [Use the compiler driver](/compiler-guide)
+- [Look up command syntax and output formats](/cli-reference)
+- [Understand strict safety checks](/safety)

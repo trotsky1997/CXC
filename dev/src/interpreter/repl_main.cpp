@@ -39,9 +39,14 @@ struct Options {
     cxc::Strings script_arguments;
 };
 bool parse(const cxc::Strings& arguments, Options& options, std::string& error) {
-    for (const auto& argument : arguments) {
-        if(argument=="--") break;
+    // Find the requested error protocol even when an earlier option is
+    // malformed. Only unowned flags and delimiters count: --eval and
+    // --script consume the following token, including option-shaped values.
+    for (std::size_t i = 1; i < arguments.size(); ++i) {
+        const auto& argument = arguments[i];
+        if (argument == "--") break;
         if (argument == "--json" || argument == "--jsonl") options.json = true;
+        if ((argument == "--eval" || argument == "--script") && i + 1 < arguments.size()) ++i;
     }
     for (std::size_t i = 1; i < arguments.size(); ++i) {
         const auto& argument = arguments[i];

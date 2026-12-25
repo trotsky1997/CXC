@@ -19,7 +19,14 @@
             "pages": [
               "index",
               "setup",
-              "driver"
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "driver",
+              "compiler-guide"
             ]
           },
           {
@@ -38,6 +45,12 @@
               "bootstrap",
               "contribute"
             ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "cli-reference"
+            ]
           }
         ]
       },
@@ -49,7 +62,14 @@
             "pages": [
               "zh/index",
               "zh/setup",
-              "zh/driver"
+              "zh/quickstart"
+            ]
+          },
+          {
+            "group": "操作指南",
+            "pages": [
+              "zh/driver",
+              "zh/compiler-guide"
             ]
           },
           {
@@ -67,6 +87,12 @@
             "pages": [
               "zh/bootstrap",
               "zh/contribute"
+            ]
+          },
+          {
+            "group": "参考手册",
+            "pages": [
+              "zh/cli-reference"
             ]
           }
         ]

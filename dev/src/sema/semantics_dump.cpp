@@ -882,7 +882,8 @@ void Printer::statement(const syntax::Stmt& stmt, unsigned depth)
 	{
 		const syntax::IfStmt& if_stmt = static_cast<const syntax::IfStmt&>(stmt);
 		simple_line(depth, "if-statement");
-		condition(if_stmt.condition, depth + 1);
+		if (if_stmt.consteval_kind == syntax::IfStmt::Consteval::None)
+			condition(if_stmt.condition, depth + 1);
 		simple_line(depth + 1, "then");
 		statement(*if_stmt.then_branch, depth + 2);
 		if (if_stmt.else_branch != nullptr)

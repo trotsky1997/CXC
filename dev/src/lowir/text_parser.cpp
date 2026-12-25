@@ -306,12 +306,97 @@ void Parser::parse_top_level_item()
 		fail("expected top-level LowIR item");
 }
 
-SymbolId Parser::begin_symbol(NameId name, Position position)
+namespace {
+bool compatible_external_metadata(const SymbolMetadata& a, const SymbolMetadata& b)
+{
+	// Strong, ordinary external entities only. Weak resolution, local names
+	// and special singleton roles need a separate linking policy.
+	return a.binding == ir_model::SBM_STRONG && b.binding == ir_model::SBM_STRONG &&
+		a.role == ir_model::SR_NONE && b.role == ir_model::SR_NONE &&
+		a.visibility != ir_model::SV_INTERNAL &&
+		a.linkage == b.linkage && a.storage == b.storage && a.visibility == b.visibility &&
+		a.flags == b.flags && a.no_builtin == b.no_builtin && a.object == b.object &&
+		a.section == b.section && a.tls_for == b.tls_for;
+}
+
+bool compatible_signature(const Program& program, SignatureId a_id, SignatureId b_id)
+{
+	if (!program.same_signature_abi(a_id, b_id)) return false;
+	const Signature& a = program.signatures[a_id];
+	const Signature& b = program.signatures[b_id];
+	if (a.boundary.effects != b.boundary.effects || a.boundary.unwind != b.boundary.unwind ||
+		a.boundary.returns != b.boundary.returns || a.boundary.repeatable != b.boundary.repeatable ||
+		a.boundary.noalias_result != b.boundary.noalias_result)
+		return false;
+	const Parameter* ap = program.parameters_of(a);
+	const Parameter* bp = program.parameters_of(b);
+	for (uint32_t i = 0; i < a.parameter_count; ++i)
+		if (ap[i].alias != bp[i].alias || ap[i].object_bytes != bp[i].object_bytes) return false;
+	return true;
+}
+}
+
+SymbolId Parser::begin_symbol(NameId name, Position position, SymbolKind kind)
 {
 	const SymbolId symbol = reference_symbol(name);
-	if (program_.symbols[symbol].kind != SymbolKind::Unresolved)
+	if (symbol >= symbol_units_.size()) symbol_units_.resize(symbol + 1, 0);
+	const SymbolKind previous = program_.symbols[symbol].kind;
+	const bool same_family = (is_function_kind(previous) && is_function_kind(kind)) ||
+		(is_global_kind(previous) && is_global_kind(kind));
+	const bool declaration_involved = previous == SymbolKind::FunctionDeclaration ||
+		previous == SymbolKind::GlobalDeclaration || kind == SymbolKind::FunctionDeclaration ||
+		kind == SymbolKind::GlobalDeclaration;
+	if (previous != SymbolKind::Unresolved &&
+		(symbol_units_[symbol] == source_ + 1 || !same_family || !declaration_involved))
 		fail_at(position, std::string("duplicate top-level symbol: ") + program_.spelling(name));
+	symbol_units_[symbol] = source_ + 1;
 	return symbol;
+}
+
+void Parser::merge_global(SymbolId id, SymbolKind kind, const Global& global,
+	const SymbolMetadata& metadata, Position position)
+{
+	Symbol& symbol = program_.symbols[id];
+	if (symbol.kind == SymbolKind::Unresolved)
+	{
+		program_.declare_global(id, kind, global);
+		symbol.metadata = metadata;
+		return;
+	}
+	Global& existing = program_.globals[symbol.detail];
+	if (!existing.typed || !global.typed || existing.type != global.type ||
+		!compatible_external_metadata(symbol.metadata, metadata))
+		fail_at(position, std::string("incompatible external global: ") + program_.spelling(symbol.name));
+	if (kind == SymbolKind::GlobalDefinition)
+	{
+		existing = global;
+		symbol.kind = kind;
+	}
+}
+
+void Parser::merge_function(SymbolId id, SymbolKind kind, SignatureId signature,
+	const SymbolMetadata& metadata, Position position)
+{
+	Symbol& symbol = program_.symbols[id];
+	if (symbol.kind == SymbolKind::Unresolved)
+	{
+		program_.declare_function(id, kind, signature);
+		symbol.metadata = metadata;
+		return;
+	}
+	Function& existing = program_.functions[symbol.detail];
+	if (!compatible_signature(program_, existing.signature, signature) ||
+		!compatible_external_metadata(symbol.metadata, metadata))
+		fail_at(position, std::string("incompatible external function: ") + program_.spelling(symbol.name));
+	if (kind == SymbolKind::FunctionDefinition)
+	{
+		// Preserve the symbol id, presentation order, and all prior references.
+		// The body's parameter names belong to its defining translation unit.
+		existing.signature = signature;
+		existing.body.reset(new FunctionBody());
+		existing.body->pointer_bytes = target_model::data_layout(program_.target).pointer_bytes;
+		symbol.kind = kind;
+	}
 }
 
 SymbolId Parser::reference_symbol(NameId name)
@@ -337,7 +422,7 @@ void Parser::parse_storage_keyword(SymbolMetadata& metadata)
 void Parser::parse_global_declaration()
 {
 	const Position position = here();
-	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "global name"), position);
+	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "global name"), position, SymbolKind::GlobalDeclaration);
 	SymbolMetadata metadata;
 	parse_storage_keyword(metadata);
 	Global global = Global();
@@ -350,14 +435,13 @@ void Parser::parse_global_declaration()
 		global.type = parse_type();
 	}
 	parse_metadata(MetadataContext::GlobalDeclaration, &metadata, nullptr);
-	program_.declare_global(symbol, SymbolKind::GlobalDeclaration, global);
-	program_.symbols[symbol].metadata = metadata;
+	merge_global(symbol, SymbolKind::GlobalDeclaration, global, metadata, position);
 }
 
 void Parser::parse_global_definition()
 {
 	const Position position = here();
-	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "global name"), position);
+	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "global name"), position, SymbolKind::GlobalDefinition);
 	SymbolMetadata metadata;
 	parse_storage_keyword(metadata);
 	Global global = Global();
@@ -408,8 +492,7 @@ void Parser::parse_global_definition()
 	if (global.init == GlobalInit::Data && global.item_count == 0 && metadata.storage != ir_model::GSM_METADATA &&
 		metadata.storage != ir_model::GSM_METADATA_STRINGS)
 		fail("structured global must contain data");
-	program_.declare_global(symbol, SymbolKind::GlobalDefinition, global);
-	program_.symbols[symbol].metadata = metadata;
+	merge_global(symbol, SymbolKind::GlobalDefinition, global, metadata, position);
 }
 
 void Parser::parse_global_data(Global& global)
@@ -459,7 +542,8 @@ void Parser::parse_global_data(Global& global)
 void Parser::parse_function(bool definition)
 {
 	const Position position = here();
-	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "function name"), position);
+	const SymbolKind kind = definition ? SymbolKind::FunctionDefinition : SymbolKind::FunctionDeclaration;
+	const SymbolId symbol = begin_symbol(expect_name(TokenKind::Global, "function name"), position, kind);
 	SymbolMetadata metadata;
 	SignatureId signature = kNoId;
 	if (definition || at(TokenKind::LParen))
@@ -467,9 +551,7 @@ void Parser::parse_function(bool definition)
 			definition ? MetadataContext::FunctionDefinition : MetadataContext::FunctionDeclaration, &metadata);
 	else
 		parse_metadata(MetadataContext::FunctionDeclaration, &metadata, nullptr);
-	program_.declare_function(
-		symbol, definition ? SymbolKind::FunctionDefinition : SymbolKind::FunctionDeclaration, signature);
-	program_.symbols[symbol].metadata = metadata;
+	merge_function(symbol, kind, signature, metadata, position);
 	if (!definition)
 		return;
 	if (at(TokenKind::Debug) || at(TokenKind::Invalid))

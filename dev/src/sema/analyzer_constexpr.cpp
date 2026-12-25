@@ -734,10 +734,31 @@ void Analyzer::check_constexpr_function(const FunctionEntity* function, const Ty
 		check_cxx11_constexpr_body(*function->body->body, function->constructor);
 	if (cxx20_ && function->destructor)
 	{
-		if (!constexpr_destructor(static_cast<const ClassEntity*>(function->owner->entity), 0))
+		// P2448R2: C++23 destructor declaration suitability does not
+		// require constexpr member destruction. Keep the virtual-base
+		// restriction; actual destruction is evaluated separately.
+		// Defaulted compatibility is checked after class completion.
+		const ClassEntity* cls = static_cast<const ClassEntity*>(function->owner->entity);
+		if (cxx_edition_ >= 23)
+		{
+			if (function->defaulted)
+				return;
+			if (VirtualBaseCount(cls) != 0)
+				error(location, "a constexpr destructor of a class with a virtual base");
+			for (const BaseClass* base = cls->bases; base != nullptr; base = base->next)
+				if (base->is_virtual)
+					error(location, "a constexpr destructor of a class with a virtual base");
+			return;
+		}
+		if (!constexpr_destructor(cls, 0))
 			error(location, "a constexpr destructor requires constexpr subobject destruction");
 		return;
 	}
+	// P2448R2: literal parameter and result type requirements no
+	// longer constrain a C++23 constexpr function declaration.
+	// Actual constant evaluation still checks the executed operations.
+	if (cxx_edition_ >= 23)
+		return;
 	const Type* canonical = type->canonical;
 	if (!function->constructor)
 	{
@@ -758,9 +779,11 @@ void Analyzer::check_constexpr_function(const FunctionEntity* function, const Ty
 void Analyzer::finish_constexpr_lambda(FunctionEntity* function, const BodyContext& body, uint32_t location)
 {
 	const Type* type = function->type->canonical;
+	// P2448R2 removes literal parameter/result declaration
+	// suitability restrictions, including lambda call operators.
 	bool eligible = !body.constexpr_lambda_ineligible && !body.undeduced &&
-		(IsVoid(type->element) || literal_type(type->element));
-	for (uint32_t i = 0; eligible && i < type->param_count; ++i)
+		(cxx_edition_ >= 23 || IsVoid(type->element) || literal_type(type->element));
+	for (uint32_t i = 0; cxx_edition_ < 23 && eligible && i < type->param_count; ++i)
 		eligible = literal_type(type->params[i]);
 	if (body.lambda->expr->is_constexpr && !eligible && !function->instantiated && !function->templated)
 		error(location, "a constexpr lambda does not satisfy the constexpr function requirements");
@@ -775,8 +798,13 @@ void Analyzer::constexpr_lambda_local(
 	bool initialized = initializer != nullptr;
 	if (!initialized && variable->constructor != nullptr)
 		initialized = !variable->constructor->trivial || constexpr_constructor(variable->constructor, location);
-	body_->constexpr_lambda_ineligible = body_->constexpr_lambda_ineligible || variable->is_static ||
-		variable->is_thread_local || !literal_type(variable->type) || !initialized;
+	// C++23 lambda call operators use the relaxed constexpr function
+	// declaration suitability rules. A block static declaration alone
+	// no longer disqualifies a lambda; actual constant evaluation
+	// checks whether executed static declarations are usable.
+	body_->constexpr_lambda_ineligible = body_->constexpr_lambda_ineligible ||
+		(cxx_edition_ < 23 && (variable->is_static || !literal_type(variable->type) || !initialized)) ||
+		variable->is_thread_local;
 }
 
 void Analyzer::check_constexpr_constructor(const FunctionEntity* constructor, uint32_t location)
@@ -788,13 +816,24 @@ void Analyzer::check_constexpr_constructor(const FunctionEntity* constructor, ui
 	if (!constructor->is_constexpr || constructor->instantiated || constructor->deleted || constructor->implicit ||
 		constructor->defaulted)
 		return;
+	const ClassEntity* cls = static_cast<const ClassEntity*>(constructor->owner->entity);
+	// P2448R2 keeps the virtual-base restriction, but no longer
+	// requires each selected subobject or delegating constructor to
+	// be constexpr at declaration time. The constant interpreter
+	// rejects non-constexpr construction when actually evaluated.
+	if (cxx_edition_ >= 23)
+	{
+		for (const BaseClass* base = cls->bases; base != nullptr; base = base->next)
+			if (base->is_virtual)
+				error(location, "a constexpr constructor of a class with a virtual base");
+		return;
+	}
 	if (constructor->delegation != nullptr)
 	{
 		if (constructor->delegate != nullptr && !constexpr_constructor(constructor->delegate, 0))
 			error(location, "a constexpr constructor delegates to a constructor that is not constexpr");
 		return;
 	}
-	const ClassEntity* cls = static_cast<const ClassEntity*>(constructor->owner->entity);
 	for (const BaseClass* base = cls->bases; base != nullptr; base = base->next)
 	{
 		if (base->is_virtual)
@@ -881,6 +920,30 @@ void Analyzer::check_defaulted_constexpr(FunctionEntity* function, uint32_t loca
 	if (!function->is_constexpr || function->deleted ||
 		(function->is_operator && IsComparisonOperatorToken(function->operator_token)))
 		return;
+	// P2448R2: copy/move assignment is constexpr-compatible in
+	// C++23 even when the selected subobject assignment is not.
+	// The constant interpreter invokes those actual selected functions,
+	// so a runtime-only operation remains unusable during evaluation.
+	if (cxx_edition_ >= 23 &&
+		(function->copy_kind == CopyKind::CopyAssignment ||
+			function->copy_kind == CopyKind::MoveAssignment))
+		return;
+	// P2448R2: a defaulted constructor or destructor is constexpr-
+	// compatible in C++23 if its class has no virtual bases.
+	// Non-constexpr member operations are checked when evaluated.
+	if (cxx_edition_ >= 23 && (function->constructor || function->destructor))
+	{
+		const ClassEntity* cls = static_cast<const ClassEntity*>(function->owner->entity);
+		const char* message = function->constructor
+			? "a constexpr constructor of a class with a virtual base"
+			: "a constexpr destructor of a class with a virtual base";
+		if (VirtualBaseCount(cls) != 0)
+			error(location, message);
+		for (const BaseClass* base = cls->bases; base != nullptr; base = base->next)
+			if (base->is_virtual)
+				error(location, message);
+		return;
+	}
 	bool implicit_constexpr = false;
 	if (function->constructor && function->copy_kind != CopyKind::None)
 		implicit_constexpr = constexpr_copy(function, 0);

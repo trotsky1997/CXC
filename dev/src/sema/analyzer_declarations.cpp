@@ -22,6 +22,197 @@ const char* LiteralOperatorSuffix(const FunctionEntity* function)
 
 namespace {
 
+// A name walk shared with the existing template dependency collectors:
+// identify a directly named enclosing template parameter, rather than
+// treating any dependence on the friend template's own parameters as
+// outer dependence. The collector does not expand anything.
+class OuterFriendParameterNames : public syntax::PackExpander
+{
+public:
+	OuterFriendParameterNames(NameLookup& names, Arena& arena, Scope* lookup, const Scope* own,
+		bool follow_types = true)
+		: names_(names), arena_(arena), lookup_(lookup), own_(own), follow_types_(follow_types) {}
+
+	int32_t pack_length(const Identifier* name) override
+	{
+		const LookupResult result = names_.unqualified(lookup_, name, LookupFilter::Ordinary);
+		if (!result.found() || result.ambiguous)
+			return -1;
+		const Binding* binding = result.binding;
+		if (binding->entity != nullptr && binding->entity->kind == EntityKind::TemplateParameter)
+		{
+			for (const Scope* outer = own_->parent; outer != nullptr; outer = outer->parent)
+				if (outer->kind == ScopeKind::TemplateParameters && binding->declared_in == outer)
+					found_ = true;
+		}
+		// An alias or a named function parameter may carry an enclosing
+		// template parameter through its type without spelling it in
+		// the constraint. Only proven parameter identity is counted,
+		// not general dependence (which can be on the friend's own
+		// parameters instead).
+		else if (follow_types_ && (binding->kind == BindingKind::TypeAlias || binding->kind == BindingKind::Parameter) &&
+			binding->type != nullptr)
+			found_ = found_ || outer_parameter_type(binding->type);
+		else if (follow_types_ && binding->kind == BindingKind::Variable && binding->entity != nullptr &&
+			binding->entity->kind == EntityKind::Variable)
+			found_ = found_ || outer_constexpr_member(binding);
+		return -1;
+	}
+	const Identifier* element_name(const Identifier* name, uint32_t) override { return name; }
+	void mismatch(uint32_t) override {}
+	void observe_sizeof_pack(const Identifier* name) override { (void)pack_length(name); }
+	bool found() const { return found_; }
+
+private:
+	bool outer_constexpr_member(const Binding* binding) const
+	{
+		// A constexpr static data member in an enclosing class can
+		// derive its value from a template parameter without naming it
+		// in the friend constraint. Examine its retained in-class
+		// initializer for direct outer names, not a speculative
+		// constant evaluation or a recursive chain of member values.
+		const auto* variable = static_cast<const VariableEntity*>(binding->entity);
+		if (!variable->is_constexpr || !variable->is_static || variable->owner == nullptr ||
+			variable->owner->kind != ScopeKind::Class || variable->member_initializer == nullptr)
+			return false;
+		bool enclosing = false;
+		for (const Scope* scope = own_->parent; scope != nullptr; scope = scope->parent)
+			enclosing = enclosing || scope == variable->owner;
+		if (!enclosing)
+			return false;
+		OuterFriendParameterNames observer(names_, arena_, variable->owner, own_, false);
+		syntax::SyntaxCloner cloner(arena_, true, &observer);
+		std::vector<const Identifier*> direct, nested;
+		const auto* init = variable->member_initializer;
+		const uint32_t saved = names_.limit();
+		names_.set_limit(binding->ordinal);
+		if (init->kind == syntax::InitializerKind::Assign || init->kind == syntax::InitializerKind::Braced)
+			cloner.collect_packs(init->expression, direct, &nested);
+		else if (init->kind == syntax::InitializerKind::Parenthesized)
+			for (const syntax::Expr* expr : init->arguments)
+				cloner.collect_packs(expr, direct, &nested);
+		names_.set_limit(saved);
+		return observer.found();
+	}
+
+	bool outer_placeholder_expression(const TemplateParameterEntity* parameter) const
+	{
+		// An unresolved decltype or value placeholder retains the
+		// defining expression and its lookup scope. Check direct outer
+		// names there, not the scope of the later alias use. A pending
+		// substitution may already have changed those dependencies;
+		// do not infer a dependency from that placeholder's old scope.
+		if (parameter->expression == nullptr || parameter->expression_scope == nullptr ||
+			parameter->pending != nullptr || parameter->fixed)
+			return false;
+		OuterFriendParameterNames observer(names_, arena_, parameter->expression_scope, own_, false);
+		syntax::SyntaxCloner cloner(arena_, true, &observer);
+		std::vector<const Identifier*> direct, nested;
+		const uint32_t saved = names_.limit();
+		names_.set_limit(parameter->ordinal);
+		cloner.collect_packs(parameter->expression, direct, &nested);
+		names_.set_limit(saved);
+		return observer.found();
+	}
+
+	bool outer_parameter_type(const Type* type) const
+	{
+		// A named type can also retain a dependent class-template-id,
+		// including type argument packs and nested specializations.
+		// Follow its actual argument graph, not its definition or any
+		// arbitrary dependence flag. Dependent member qualifiers
+		// retain a type link; unresolved expression placeholders
+		// retain a definition-scope name walk. Do not recursively
+		// infer indirect value dependencies from that name walk.
+		SmallList<const Type*, 16> pending;
+		PointerMap visited;
+		pending.push_back(type);
+		while (!pending.empty())
+		{
+			type = pending.back();
+			pending.pop_back();
+			if (type == nullptr)
+				continue;
+			type = type->unqualified;
+			if (visited.find(type) != PointerMap::kMissing)
+				continue;
+			visited.set(type, 1);
+			switch (type->kind)
+			{
+			case TypeKind::Pointer:
+			case TypeKind::LValueReference:
+			case TypeKind::RValueReference:
+			case TypeKind::Array:
+			case TypeKind::Expansion:
+			case TypeKind::BoundPack:
+				pending.push_back(type->element);
+				break;
+			case TypeKind::Pack:
+				for (uint32_t i = 0; i < type->param_count; ++i)
+					pending.push_back(type->params[i]);
+				break;
+			case TypeKind::Class:
+			{
+				const auto* cls = static_cast<const ClassEntity*>(type->entity);
+				const ClassTemplateFacts* facts = cls != nullptr ? cls->templ : nullptr;
+				if (facts != nullptr && !facts->alias_stand_in && facts->arguments != nullptr)
+					for (uint32_t i = 0; i < facts->argument_count; ++i)
+						pending.push_back(facts->arguments[i]);
+				break;
+			}
+			case TypeKind::TemplateParameter:
+			case TypeKind::TemplateTemplateParameter:
+			{
+				const auto* parameter = static_cast<const TemplateParameterEntity*>(type->entity);
+				if (parameter == nullptr)
+					break;
+				// A dependent member type (typename T::member) carries
+				// its qualifier as a type placeholder. Follow that
+				// existing qualifier identity, including nested member
+				// qualifiers, without attempting member lookup or
+				// substituting a decltype/expression placeholder.
+				if (parameter->qualifier != nullptr)
+				{
+					pending.push_back(parameter->qualifier);
+					break;
+				}
+				if (IsPlaceholder(parameter))
+				{
+					if (outer_placeholder_expression(parameter))
+						return true;
+					break;
+				}
+				for (const Scope* outer = own_->parent; outer != nullptr; outer = outer->parent)
+				{
+					if (outer->kind != ScopeKind::TemplateParameters)
+						continue;
+					for (const Binding* binding = outer->bindings; binding != nullptr; binding = binding->next)
+					{
+						if (binding->entity == nullptr || binding->entity->kind != EntityKind::TemplateParameter)
+							continue;
+						const auto* candidate = static_cast<const TemplateParameterEntity*>(binding->entity);
+						if (candidate == parameter ||
+							(parameter->canonical != nullptr && candidate->canonical == parameter->canonical))
+							return true;
+					}
+				}
+				break;
+			}
+			default:
+				break;
+			}
+		}
+		return false;
+	}
+
+	NameLookup& names_;
+	Arena& arena_;
+	Scope* lookup_;
+	const Scope* own_;
+	bool follow_types_;
+	bool found_ = false;
+};
+
 // A local class, including a class nested in it, inhabits this block.
 // Namespace-scope classes have no such enclosing block.
 Scope* LocalFriendBlock(Scope* scope)
@@ -2481,6 +2672,52 @@ Binding* Analyzer::declare_function(const Specifiers& specifiers, const Declarat
 		return member_template_specialization(info, scope, definition, location);
 	if (explicit_specialization_ && !specifiers.is_friend)
 		return explicit_function_specialization(specifiers, info, scope, definition, location, deleted);
+	// C++20 [temp.friend]: a non-template friend with a trailing
+	// requires-clause must be a definition. Being a member of an
+	// enclosing class template does not make the friend a function
+	// template; an actual (including abbreviated) template has its own
+	// parameter scope here. An explicitly deleted definition counts.
+	if (cxx20_ && specifiers.is_friend && !definition && !deleted &&
+		!(scope->kind == ScopeKind::TemplateParameters && scope == template_scope_) &&
+		syntax::RequiresClause(info.function_suffix) != nullptr)
+		error(location, "a constrained non-template friend must be a definition");
+	// [temp.friend]: a constrained friend function template which
+	// depends on an enclosing template parameter must also be defined.
+	// Check the three written constraint forms for direct parameter
+	// names (including sizeof... operands) and named aliases/parameters
+	// with proven enclosing parameter types. General dependence on the friend's own parameters
+	// and unclassified expression/value dependencies are distinct.
+	if (cxx20_ && specifiers.is_friend && !definition && !deleted &&
+		scope->kind == ScopeKind::TemplateParameters && scope == template_scope_ && template_list_ != nullptr)
+	{
+		const auto outer_use = [&](const syntax::Expr* expr, Scope* lookup) {
+			if (expr == nullptr)
+				return false;
+			OuterFriendParameterNames names(names_, arena_, lookup, scope);
+			syntax::SyntaxCloner cloner(arena_, true, &names);
+			std::vector<const Identifier*> direct, nested;
+			cloner.collect_packs(expr, direct, &nested);
+			return names.found();
+		};
+		bool outer = outer_use(current_template_constraint(), scope);
+		if (const syntax::Expr* trailing = syntax::RequiresClause(info.function_suffix);
+			!outer && trailing != nullptr)
+			outer = outer_use(trailing, constraint_prototype(info));
+		for (uint32_t i = 0; !outer && i < template_list_->parameters.size; ++i)
+		{
+			const syntax::Name* constraint = syntax::TypeParameterConstraint(*template_list_->parameters[i]);
+			if (constraint == nullptr)
+				continue;
+			syntax::IdExpr reference = {};
+			reference.kind = syntax::ExprKind::Concept;
+			reference.location = constraint->location;
+			reference.name = const_cast<syntax::Name*>(constraint);
+			NameLookup::ParameterPrefix visible(names_, scope, scope, i);
+			outer = outer_use(&reference, scope);
+		}
+		if (outer)
+			error(location, "a friend function template constrained by an enclosing parameter must be a definition");
+	}
 	// 8.3.6p4 (CWG136): a friend supplying defaults is a definition.
 	if (specifiers.is_friend && info.parameters != nullptr && info.parameters->has_defaults && !definition && !deleted)
 		error(location, "a friend supplying defaults must be a definition");
@@ -2989,6 +3226,8 @@ FunctionEntity* Analyzer::new_function(const Specifiers& specifiers, const Decla
 		note_placeholder_constraint(function, result_placeholder(specifiers.type_specifier, info.function_suffix));
 	function->member = where->kind == ScopeKind::Class;
 	function->is_static = function->member && specifiers.is_static;
+	function->explicit_object = info.parameters != nullptr && !info.parameters->parameters.empty() &&
+		info.parameters->parameters[0]->explicit_object;
 	function->is_constexpr = specifiers.is_constexpr;
 	function->is_consteval = specifiers.is_consteval;
 	function->is_virtual = specifiers.is_virtual;
@@ -3073,10 +3312,12 @@ FunctionEntity* Analyzer::new_function(const Specifiers& specifiers, const Decla
 		if (function->member &&
 			(function->operator_token == TokenKind::KW_NEW || function->operator_token == TokenKind::KW_DELETE))
 			function->is_static = true;
-		// 13.5p6: any other operator function that is a member is a
-		// non-static one; C++23's static operator() is an extension of
-		// hosted compilations (its calls are a static member's, 13.3.1p4).
-		else if (function->is_static && !(hosted_ && function->operator_token == TokenKind::OP_LPAREN))
+		// C++23 static call and subscript operators have ordinary
+		// function types and no hidden ABI object. Preserve only the
+		// pre-C++23 hosted call-operator extension.
+		else if (function->is_static &&
+			!((function->operator_token == TokenKind::OP_LPAREN && (hosted_ || cxx_edition_ >= 23)) ||
+				(function->operator_token == TokenKind::OP_LSQUARE && cxx_edition_ >= 23)))
 			error(location, "a static member operator function");
 	}
 	function->nothrow = NonThrowingSpecification(info.function_suffix);
@@ -3142,8 +3383,10 @@ void Analyzer::check_member_overload(
 	Scope* scope, const Identifier* key, const Type* type, bool is_static, uint32_t location)
 {
 	// 13.1p2: member functions of one name and parameter-type-list cannot
-	// overload when one is static, or when some but not all have a
-	// ref-qualifier (cv-qualifiers aside). The overload index is probed
+	// overload when one is static, or (before C++23) when some but not
+	// all have a ref-qualifier (cv-qualifiers aside). C++23 corresponding
+	// object parameters compare cv as well when exactly one has no
+	// ref-qualifier ([basic.scope.scope], P0847R7). The overload index is probed
 	// with each qualification of the parameter-type-list (a conversion
 	// function's signature keeps its type, which is part of its name,
 	// 12.3.2p1); a signature no declaration formed is not interned.
@@ -3172,7 +3415,8 @@ void Analyzer::check_member_overload(
 				continue;
 			if (other->is_static != is_static)
 				error(location, "a static and a non-static member function with the same parameters");
-			if ((ref == RefQualifier::None) != (canonical->ref == RefQualifier::None))
+			if ((ref == RefQualifier::None) != (canonical->ref == RefQualifier::None) &&
+				(cxx_edition_ < 23 || cv == canonical->function_cv))
 				error(
 					location, "member functions with the same parameters, some with a ref-qualifier and some without");
 		}

@@ -111,6 +111,20 @@ cxc: $(CXC_ENTRY_OBJS) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE) $(TOOLCHAIN_STAMP)
 	$(call quiet,LINK,$(CXC_OUTPUT))
 	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_LINK_FLAGS) -o $(CXC_OUTPUT).tmp $(CXC_ENTRY_OBJS) $(CXC_ENGINE_OBJS) $(CXC_RESOURCE)
 	@mv -f $(CXC_OUTPUT).tmp $(CXC_OUTPUT)
+# Semantic graph regression: inspect real parsed/instantiated special members,
+# including unselected prospective destructors not denotable by a user call.
+.PHONY: native-prospective-defaulted-deletion-test
+native-prospective-defaulted-deletion-test: $(CXC_ENGINE_OBJS)
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_LINK_FLAGS) -o $(OBJDIR)/native_prospective_defaulted_deletion_unit tests/native_prospective_defaulted_deletion_unit.cpp $(CXC_ENGINE_OBJS)
+	$(Q)$(OBJDIR)/native_prospective_defaulted_deletion_unit tests/fixtures/native_prospective_defaulted_deletion.cpp
+
+# Graph regression for noneligible defaulted default constructors, which
+# may still participate as deleted candidates in ordinary overload lookup.
+.PHONY: native-defaulted-default-deletion-test
+native-defaulted-default-deletion-test: $(CXC_ENGINE_OBJS)
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_LINK_FLAGS) -o $(OBJDIR)/native_defaulted_default_deletion_unit tests/native_defaulted_default_deletion_unit.cpp $(CXC_ENGINE_OBJS)
+	$(Q)$(OBJDIR)/native_defaulted_default_deletion_unit tests/fixtures/native_defaulted_default_deletion.cpp
+
 -include $(DEPDIR)/entry/cxc.d $(DEPDIR)/entry/cxc_native.d $(DEPDIR)/entry/cxc_gnu.d
 
 # Distribution profile. Link the C++ driver from the configured GCC

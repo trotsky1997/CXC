@@ -1,4 +1,5 @@
 #include "lowir_copy_lifetime_effect.hpp"
+#include "lowir_local_address.hpp"
 
 #include <algorithm>
 
@@ -13,32 +14,41 @@ LowirCopyLocalRange local_range(lowir::Value value,
     range.bytes = bytes;
     using V = lowir::ValueKind;
     if (value.is(V::Slot)) {
-        if (value.index < body.slots.size()) {
-            range.slot = value.index;
-            range.offset = 0;
+        if (value.index < body.slots.size()) range.slot = value.index;
+    } else if (value.is(V::Temp)) {
+        // Require an exclusive origin. Multiple records for the same temp
+        // are accepted only when they all identify the same slot.
+        bool found = false;
+        for (const auto& row : origins.rows) {
+            if (row.temp != value.index) continue;
+            if (row.unknown || row.origins.size() != 1 ||
+                row.origins[0].kind != PointerOriginKind::slot ||
+                row.origins[0].id >= body.slots.size()) {
+                range.slot = lowir::kNoId;
+                return range;
+            }
+            const auto slot = row.origins[0].id;
+            if (found && range.slot != slot) {
+                range.slot = lowir::kNoId;
+                return range;
+            }
+            found = true;
+            range.slot = slot;
         }
-        return range;
     }
-    if (!value.is(V::Temp)) return range;
-
-    // Require an exclusive origin. Multiple records for the same temp are
-    // accepted only when they all identify the same slot.
-    bool found = false;
-    for (const auto& row : origins.rows) {
-        if (row.temp != value.index) continue;
-        if (row.unknown || row.origins.size() != 1 ||
-            row.origins[0].kind != PointerOriginKind::slot ||
-            row.origins[0].id >= body.slots.size()) {
-            range.slot = lowir::kNoId;
-            return range;
-        }
-        const auto slot = row.origins[0].id;
-        if (found && range.slot != slot) {
-            range.slot = lowir::kNoId;
-            return range;
-        }
-        found = true;
-        range.slot = slot;
+    // An exclusive root is not an offset proof. Require the same root
+    // through the exact local address decoder, and bounds-check any known
+    // extent before publishing a byte range. Keep root identity when the
+    // offset or extent cannot be proved to be in the slot.
+    lowir::SlotId decoded = lowir::kNoId;
+    std::int64_t offset = 0;
+    if (range.slot != lowir::kNoId &&
+        decode_local_slot_address(body, value, decoded, offset) &&
+        decoded == range.slot && offset >= 0) {
+        const auto slot_bytes = lowir_model::storage_bytes(body.slots[range.slot].type);
+        const auto start = static_cast<std::uint64_t>(offset);
+        if (start <= slot_bytes && (!bytes || *bytes <= slot_bytes - start))
+            range.offset = start;
     }
     return range;
 }

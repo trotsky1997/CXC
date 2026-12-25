@@ -51,6 +51,15 @@ public:
 // describes type ranges or domains and makes no claim about the value.
 bool ClassifyEditorConversion(const ExprFacts&, EditorConversionLint&);
 
+// A typed observation, not a whole-function optional-state proof.
+enum class EditorOptionalState : uint8_t { Unknown, DisengagedTemporary };
+struct EditorOptionalValueAccess {
+    const syntax::Expr* member = nullptr;
+    const Type* receiver_type = nullptr;
+    EditorOptionalState state = EditorOptionalState::Unknown;
+};
+bool ObserveEditorOptionalValueAccess(const syntax::Expr&, EditorOptionalValueAccess&);
+
 // Root expression of a written expression statement. Parentheses are transparent.
 const syntax::Expr* DiscardedDirectNonvoidCall(const syntax::ExpressionStmt&);
 

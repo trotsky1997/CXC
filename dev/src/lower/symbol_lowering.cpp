@@ -2132,7 +2132,7 @@ AbiNode ProgramLowering::function_encoding(const sema::FunctionEntity* function,
 	{
 		// A member's implicit object is an operand (`V::operator+(long)` is
 		// binary `pl`, `V::operator*()` unary `de`).
-		const uint32_t operands = type->param_count + (function->member && !function->is_static ? 1 : 0);
+		const uint32_t operands = type->param_count + (function->has_implicit_object() ? 1 : 0);
 		const abi_mangle::AbiTerminalKind kind = abi_mangle::abi_terminal_for_operands(
 			OperatorTerminal(function->operator_token, function->operator_array), operands);
 		if (kind == abi_mangle::ABI_TERMINAL_NONE)
@@ -2896,6 +2896,9 @@ bool ProgramLowering::copied_trivially(const sema::ClassEntity* entity)
 	// deleted. A by-value parameter of a function no call in the unit
 	// reaches may be the first demand of the class's implicit members.
 	analyzer_->implicit_copy_members(entity);
+	bool constrained_trivial = false;
+	if (analyzer_->constrained_copy_call_trivial(entity, constrained_trivial))
+		return constrained_trivial;
 	bool trivial = true, usable = false;
 	const auto admit = [&trivial, &usable](const sema::FunctionEntity* function) {
 		if (function == nullptr || function->deleted)
@@ -3414,7 +3417,7 @@ lowir::SignatureId ProgramLowering::function_signature(
 	// 9.3.2: a non-static member function's object is its hidden first
 	// parameter (after an indirect result's destination), the address of an
 	// object of its class.
-	if (function->member && !function->is_static)
+	if (function->has_implicit_object())
 	{
 		lowir::Parameter self = lowir::Parameter();
 		self.name = named ? this_name_ : 0;

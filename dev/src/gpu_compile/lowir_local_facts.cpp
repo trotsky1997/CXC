@@ -1,4 +1,5 @@
 #include "lowir_local_facts.hpp"
+#include "lowir_local_address.hpp"
 #include <limits>
 
 namespace cxc { namespace gpu_compile {
@@ -43,6 +44,19 @@ const LowirPointerOriginRow* origin_of(const LowirPointerOrigins& origins,lowir:
     return nullptr;
 }
 }
+bool decode_local_slot_address(const lowir::FunctionBody& body, lowir::Value value,
+                               lowir::SlotId& slot, std::int64_t& offset) {
+    if (value.is(ValueKind::Slot)) {
+        if (value.index >= body.slots.size()) return false;
+        slot=value.index; offset=0;
+        return true;
+    }
+    Address decoded;
+    if (!address_of(body,value,decoded,body.temps.size()+1)) return false;
+    slot=decoded.slot; offset=decoded.offset;
+    return true;
+}
+
 LocalInstructionFacts collect_local_instruction_facts(const lowir::Program& program,
     const lowir::FunctionBody& body,const LowirPointerOrigins& origins) {
     LocalInstructionFacts result;

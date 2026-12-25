@@ -706,7 +706,14 @@ bool Analyzer::decltype_words(const syntax::Expr* expr, Scope* scope)
 	{
 		const syntax::SubscriptExpr* subscript = static_cast<const syntax::SubscriptExpr*>(expr);
 		words.push_back(Word(kWordNode, kind));
-		return decltype_words(subscript->base, scope) && decltype_words(subscript->index, scope);
+		if (!decltype_words(subscript->base, scope))
+			return false;
+		if (!subscript->extended_subscript)
+			return decltype_words(subscript->index, scope);
+		for (const syntax::Expr* argument : subscript->multi_arguments)
+			if (!decltype_words(argument, scope))
+				return false;
+		return true;
 	}
 	case syntax::ExprKind::Member:
 	{

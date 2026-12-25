@@ -1966,7 +1966,7 @@ private:
 	lowir::Type result_type(const sema::FunctionEntity* function);
 	void copy_result(const RValue& value, const sema::Type* type, lowir::Value destination, uint32_t location);
 	void arguments(const syntax::Slice<syntax::Expr*>& written, const sema::Type* function,
-		const sema::FunctionEntity* callee, uint32_t location);
+		const sema::FunctionEntity* callee, uint32_t location, uint32_t parameter_offset = 0);
 	lowir::Value bind_reference(
 		const syntax::Expr& expr, const sema::Type* reference, ConversionContext context, bool persistent = false);
 	// 12.2p5 for a local reference or aggregate reference member: the

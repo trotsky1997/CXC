@@ -46,6 +46,14 @@ void Analyzer::deduction_guide_declaration(const syntax::DeductionGuideDecl& dec
 	guide->parameters = decl.parameters;
 	guide->is_explicit = decl.is_explicit;
 	guide->templated = template_list_ != nullptr && scope == template_scope_;
+	if (decl.explicit_condition != nullptr && template_depth_ == 0)
+		guide->is_explicit = explicit_value(*decl.explicit_condition, scope, true);
+	else if (decl.explicit_condition != nullptr)
+	{
+		guide->is_explicit = false;
+		explicit_index_.set(guide, static_cast<uint32_t>(explicits_.size()));
+		explicits_.push_back(PendingExplicit{ decl.explicit_condition, scope });
+	}
 	if (guide->templated)
 	{
 		FunctionTemplateFacts* facts = function_template_facts(guide);

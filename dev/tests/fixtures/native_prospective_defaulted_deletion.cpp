@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+template<bool B> struct D { ~D() = default; ~D() requires B {} };
+template<bool B> struct R { ~R() requires B = default; ~R() {} };
+template<bool B> struct F { ~F() = default; ~F() requires B = delete; };
+struct Plain { ~Plain() = default; };
+using DFalse = D<false>;
+using DTrue = D<true>;
+using RFalse = R<false>;
+using RTrue = R<true>;
+using FFalse = F<false>;
+using FTrue = F<true>;
+using PlainAlias = Plain;
+static_assert(sizeof(DFalse)>0 && sizeof(DTrue)>0);
+static_assert(sizeof(RFalse)>0 && sizeof(RTrue)>0);
+static_assert(sizeof(FFalse)>0 && sizeof(FTrue)>0);
+static_assert(__is_trivially_destructible(DFalse));
+static_assert(!__is_trivially_destructible(DTrue));
+static_assert(!__is_trivially_destructible(RFalse));
+static_assert(__is_trivially_destructible(RTrue));
+static_assert(__is_destructible(FFalse));
+static_assert(!__is_destructible(FTrue));
+static_assert(__is_trivially_destructible(Plain));

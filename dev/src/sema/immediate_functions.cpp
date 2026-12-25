@@ -8,6 +8,8 @@ bool Analyzer::immediate_context() const
 {
 	if (body_ == nullptr)
 		return false;
+	if (body_->consteval_immediate_arm)
+		return true;
 	if (body_->function != nullptr)
 		return body_->function->is_consteval;
 	return default_argument_scope_ != nullptr && body_->closure_context != nullptr &&

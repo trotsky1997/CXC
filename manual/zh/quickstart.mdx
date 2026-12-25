@@ -1,0 +1,61 @@
+---
+title: "快速入门：编译、查看、解释"
+description: "用最小程序快速熟悉编译器驱动。"
+---
+
+CXC 编译源文件，[CX](https://trotsky1997.github.io/CX/zh/) 管理项目、依赖和构建。先选择适用的[安装方式](/zh/setup)：完整宿主 SDK 或较小的原生开发版编译器。
+
+## 1. 编译并运行
+
+在空目录保存 `answer.cpp`：
+
+```cpp
+int main() { return 0; }
+```
+
+```bash
+cxc --version --json
+cxc plan --backend=native -c answer.cpp -o answer.o --json
+cxc --backend=native -c answer.cpp -o answer.o
+```
+
+计划描述调用，不生成 `answer.o`；最后一条命令编译对象文件。使用完整宿主 SDK，可按传统驱动方式编译并链接：
+
+```bash
+cxc --backend=gcc -std=c++23 answer.cpp -o answer
+./answer
+```
+
+程序预期成功退出。此宿主链接运行示例需要完整 SDK，本指南未重新执行验证；Windows 使用 `answer.exe`。
+
+## 2. 查看原生编译器产物
+
+```bash
+cxc emit lowir --backend=native answer.cpp -o answer.ir
+cxc emit editor-facts answer.cpp -o facts.json
+```
+
+第一个文件包含原生 IR，第二个包含编辑器事实文档（`cxc.editor-facts.v1`）。查看实际产物，不要把计划生成成功当作编译成功。
+
+## 3. 解释标量函数
+
+保存 `scalar.cpp`：
+
+```cpp
+int add(int a, int b) { return a + b; }
+```
+
+安装配套解释器后执行：
+
+```bash
+cxc interpret --json -std=c++29 scalar.cpp --entry add --arg=i32:19 --arg i32:23 --max-steps=1000
+```
+
+解释报告的 `value` 为 42，`type` 为 `i32`。此操作不生成或运行原生可执行文件。C++29 配置仍是实验性的，本例不代表完整标准支持。
+
+## 下一步
+
+- [选择编译路径](/zh/driver)
+- [使用编译器驱动](/zh/compiler-guide)
+- [查询命令与输出格式](/zh/cli-reference)
+- [理解严格安全检查](/zh/safety)

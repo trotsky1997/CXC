@@ -227,6 +227,14 @@ void Analyzer::push_override_bases(
 void Analyzer::overrides(
 	FunctionEntity* function, const FunctionEntity* found, bool primary, ClassEntity* cls, uint32_t location)
 {
+	// [class.virtual]: overriding a virtual base member makes this
+	// member virtual even when neither virtual nor override was written.
+	// Matching the base ignores trailing requires-clauses; once a match
+	// is found, a trailing clause is forbidden regardless of satisfaction.
+	if (cxx20_)
+		if (const ConstraintPredicate* predicate = function_constraint(function);
+			predicate != nullptr && predicate->trailing != nullptr)
+			error(predicate->trailing->location, "a virtual function cannot have a requires-clause");
 	// 9.4.1p2: a static member function cannot be virtual.
 	if (function->is_static)
 		error(location, "a static member function overrides a virtual function");

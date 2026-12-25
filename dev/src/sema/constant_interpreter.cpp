@@ -1375,7 +1375,11 @@ void ConstantInterpreter::variant_step(ConstPlace& place, const VariableEntity* 
 	const ClassEntity* owner = static_cast<const ClassEntity*>(member->owner->entity);
 	if (owner->key != TokenKind::KW_UNION || member->data_member == nullptr || member->bit_field)
 		return;
-	if (cxx20_ && place.root == RootKind::Variable)
+	// A pointer may designate one of several same-offset, same-type
+	// union members. As for static variable storage, retain the named
+	// selection path for evaluation-local objects across PointerTo/
+	// PlaceOf, including a nested union's enclosing selected member.
+	if (cxx20_ && (place.root == RootKind::Variable || place.root == RootKind::Object))
 	{
 		const UnionSelection* outer = place.selected_union_path ? static_cast<const UnionSelection*>(place.variant)
 																: nullptr;

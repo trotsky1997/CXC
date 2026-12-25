@@ -1,0 +1,80 @@
+---
+title: "CLI 参考手册"
+description: "查询编译器调用、主操作、兼容参数及报告格式。"
+---
+
+本索引描述传统驱动与里程碑分支已测试的 plan、emit、interpret 显式入口，不是 roadmap 上所有拟议命令的清单。较旧的二进制可能只认识兼容参数。
+
+## 命令索引
+
+| 调用 | 用途 |
+| --- | --- |
+| `cxc [driver arguments]` | 传统编译驱动。 |
+| `cxc --version --json` | 已安装驱动的信息。 |
+| `cxc plan [driver arguments] --json` | 描述请求但不执行。 |
+| `cxc emit KIND INPUT [-o FILE]` | 生成一个原生编译器产物。 |
+| `cxc interpret INPUT [options]` | 使用配套解释器有界执行。 |
+| `cxc emit --help`、`cxc interpret --help` | 查询这些显式操作的帮助。 |
+
+## 传统驱动参数
+
+| 参数 | 用途 |
+| --- | --- |
+| `-c` | 编译但不链接。 |
+| `-S` | 生成汇编。 |
+| `-E` | 预处理。 |
+| `-fsyntax-only` | 检查语法语义，不生成代码。 |
+| `-o FILE` | 指定主产物名称。 |
+| `-std=VERSION` | 选择受支持的语言版本。 |
+| `--backend=auto\|native\|gcc` | 选择引擎，详见[后端指南](/zh/driver)。 |
+| `--strict`、`--verified`、`--portable` | 选择受支持的[安全检查](/zh/safety)。 |
+
+以上为驱动约定，具体可用性取决于后端、目标与已安装组件。保留编译器及链接器参数顺序。例如 `-o --json` 中的 `--json` 是输出文件名，不是另一选项。
+
+## plan
+
+```text
+cxc plan [driver arguments...] [--json]
+```
+
+兼容写法：`--print-plan`。普通 JSON 计划的 schema 是 `cxc.driver.v1`；解释计划的格式是 `cxc.interpret.plan.v1`。两者均不执行底层操作。
+
+## emit
+
+```text
+cxc emit KIND INPUT [-o FILE]
+```
+
+| KIND | 产物 | 兼容参数 |
+| --- | --- | --- |
+| ast | 语法树 | `--emit-ast` |
+| types | 类型信息 | `--emit-types` |
+| semantics | 语义信息 | `--emit-semantics` |
+| editor-facts | 编辑器事实 | `--emit-editor-facts` |
+| lowir | 原生 LowIR | `--emit-lowir` |
+
+直接输出至 stdout 的编辑器事实格式为 `cxc.editor-facts.v1`。显式加驱动参数 `--json` 则得到 `cxc.compile.v1` 包装文档，内部 `stdout` 包含事实文档。两者接口不同。
+
+## interpret
+
+```text
+cxc interpret INPUT [--entry NAME] [--arg KIND:VALUE] [--max-steps N]
+cxc interpret INPUT [--argv] [--program-name NAME] -- [program arguments...]
+```
+
+| 选项 | 兼容写法 |
+| --- | --- |
+| `interpret` | `--interpret` |
+| `--entry NAME` | `--interpret-entry NAME` |
+| `--arg KIND:VALUE` | `--interpret-arg KIND:VALUE` |
+| `--max-steps N` | `--interpret-max-steps N` |
+| `--argv` | `--interpret-argv` |
+| `--` 后跟实参 | 旧 argv 模式下重复 `--interpret-program-arg=VALUE` |
+
+`cxc interpret --version --json` 查询解释器能力报告（`cxc.interpret.capabilities/1`）。执行报告使用 `cxc.interpret.v1`，标量解释结果记录于报告中，与进程退出状态不同。检查退出状态及报告的成功字段。解释执行能力有界且处于实验阶段，包括多翻译单元行为；需要兼容的配套二进制。
+
+## 排查问题
+
+- 如果显式入口不被识别，先查看安装版本，再尝试受支持的兼容参数。
+- 未生成产物或 sidecar 不是成功证据，应查看退出状态及诊断。
+- 能生成计划不代表语言特性已支持，参见[语言实验](/zh/experiments)及[安全指南](/zh/safety)。

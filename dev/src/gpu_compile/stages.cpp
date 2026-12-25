@@ -48,12 +48,18 @@ bool valid_graph(const FlowGraph& graph, std::string& error) {
 
 Outcome<std::vector<ByteClass>> classify(const std::string& source, Device requested) {
     if (requested == Device::cpu) return classify_cpu(source);
+    if (requested != Device::gpu && requested != Device::automatic) {
+        Outcome<std::vector<ByteClass>> result;
+        result.error = "invalid execution device";
+        return result;
+    }
 #ifdef CXC_GPU_CUDA
     auto accelerated = classify_gpu(source);
     if (requested == Device::gpu || accelerated) return accelerated;
 #else
     if (requested == Device::gpu) {
         Outcome<std::vector<ByteClass>> result;
+        result.used = Device::gpu;
         result.error = "GPU backend unavailable";
         return result;
     }
@@ -66,12 +72,18 @@ Outcome<std::vector<ByteClass>> classify(const std::string& source, Device reque
 Outcome<FlowResult> solve_flow(const FlowGraph& graph, Device requested,
                                std::uint32_t maximum_rounds) {
     if (requested == Device::cpu) return flow_cpu(graph, maximum_rounds);
+    if (requested != Device::gpu && requested != Device::automatic) {
+        Outcome<FlowResult> result;
+        result.error = "invalid execution device";
+        return result;
+    }
 #ifdef CXC_GPU_CUDA
     auto accelerated = flow_gpu(graph, maximum_rounds);
     if (requested == Device::gpu || accelerated) return accelerated;
 #else
     if (requested == Device::gpu) {
         Outcome<FlowResult> result;
+        result.used = Device::gpu;
         result.error = "GPU backend unavailable";
         return result;
     }

@@ -57,11 +57,15 @@ const char* unsupported_detail_text(StackLifetimeUnsupportedKind kind) noexcept
     return "Unsupported stack lifetime construct";
 }
 
-bool stage_is_trusted(const FactStage& stage) noexcept
+bool stage_is_trusted(const FactStage& stage, bool no_observations) noexcept
 {
-    const bool state_ok =
-        stage.state == FactState::computed || stage.state == FactState::empty;
-    return state_ok && stage.completed && !stage.fallback;
+    if (stage.fallback) return false;
+    // The producer deliberately represents proven no-work as empty, with
+    // completed=false. Never confuse an absent/error stage with that outcome,
+    // or accept contradictory empty metadata if observations actually exist.
+    if (stage.state == FactState::empty)
+        return no_observations && stage.message.empty();
+    return stage.state == FactState::computed && stage.attempted && stage.completed;
 }
 
 bool has_complete_access_ids(lowir::InstId instruction,
@@ -203,7 +207,9 @@ void append_epoch_accesses(NativeStrictLifetimeFunctionReport& report,
 void check_stage_completeness(NativeStrictLifetimeFunctionReport& report,
                               const LowirFunctionFacts& facts)
 {
-    if (!stage_is_trusted(facts.stack_lifetime_stage)) {
+    if (!stage_is_trusted(facts.stack_lifetime_stage,
+                          facts.stack_lifetime.observations.empty() &&
+                          facts.stack_lifetime.unsupported.empty())) {
         std::string detail =
             "CFG stack lifetime analysis stage did not complete cleanly";
         if (!facts.stack_lifetime_stage.message.empty()) {
@@ -218,7 +224,8 @@ void check_stage_completeness(NativeStrictLifetimeFunctionReport& report,
                          facts.source_file, std::move(detail)));
     }
 
-    if (!stage_is_trusted(facts.pointer_origin_stage)) {
+    if (!stage_is_trusted(facts.pointer_origin_stage, facts.pointer_origins.rows.empty() &&
+                          facts.pointer_dereferences.empty())) {
         std::string detail =
             "Pointer-origin analysis stage did not complete cleanly";
         if (!facts.pointer_origin_stage.message.empty()) {
@@ -367,6 +374,8 @@ NativeStrictLifetimePolicyResult evaluate_native_strict_lifetime_policy(
         result.proven_violation_count += fn_report.proven_violation_count;
         result.advisory_count += fn_report.advisory_count;
         result.unsupported_count += fn_report.unsupported_count;
+        // Program metadata cannot override an incomplete owning policy stage.
+        if (fn_report.unsupported_count != 0) result.facts_complete = false;
         result.status = combine_status(result.status, fn_report.status);
         result.functions.push_back(std::move(fn_report));
     }

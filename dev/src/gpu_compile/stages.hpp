@@ -31,6 +31,8 @@ struct FlowGraph {
 
 struct FlowResult {
     std::vector<std::uint64_t> values;
+    // Number of synchronous sweeps, including the final unchanged sweep.
+    // An empty graph converges without any sweeps.
     std::uint32_t rounds = 0;
 };
 

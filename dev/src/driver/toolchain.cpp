@@ -1639,15 +1639,10 @@ std::string output_name(const std::string& source, const char* suffix)
 	return name + suffix;
 }
 
-void write_side_dependencies(
-	const Invocation& invocation, const std::string& path, const std::vector<std::string>& headers)
+std::string side_dependencies_path(const Invocation& invocation, const std::string& path)
 {
-	const MakeDependencies& options = invocation.dependencies;
-	const std::string source = path == "-" ? std::string() : path;
-	const std::string default_target = output_name(path, compile_output_suffix(invocation));
-	const std::string& output = invocation.output;
-	const std::string& target = output.empty() || invocation.preprocess_only ? default_target : output;
-	std::string file = options.file;
+	const auto& output = invocation.output;
+	std::string file = invocation.dependencies.file;
 	if (file.empty())
 	{
 		if (output.empty())
@@ -1659,6 +1654,18 @@ void write_side_dependencies(
 			file = output.substr(0, prefix) + output_name(output, ".d");
 		}
 	}
+	return file;
+}
+
+void write_side_dependencies(
+	const Invocation& invocation, const std::string& path, const std::vector<std::string>& headers)
+{
+	const MakeDependencies& options = invocation.dependencies;
+	const std::string source = path == "-" ? std::string() : path;
+	const std::string default_target = output_name(path, compile_output_suffix(invocation));
+	const std::string& output = invocation.output;
+	const std::string& target = output.empty() || invocation.preprocess_only ? default_target : output;
+	const std::string file = side_dependencies_path(invocation, path);
 	if (file == "-")
 	{
 		write_make_rule(std::cout, options, target, source, headers);
@@ -2394,6 +2401,19 @@ int debug_type_request(const std::string& arg)
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
     const Invocation invocation = parse(args, base);
+    if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile &&
+        (!invocation.compile_facts_output.empty() || !invocation.link_facts_output.empty()))
+    {
+        const std::string& facts = invocation.compile_facts_output.empty() ?
+            invocation.link_facts_output : invocation.compile_facts_output;
+        for (const Input& input : invocation.inputs)
+        {
+            if (input.kind != Input::Kind::Source && input.kind != Input::Kind::Assembly) continue;
+            const std::string file = side_dependencies_path(invocation, input.name);
+            if (file != "-" && cxc::gpu_compile::same_compile_facts_path(file, facts))
+                throw InvocationError("facts path is the same as the dependency output");
+        }
+    }
     if (!invocation.link_facts_output.empty())
     {
         const bool native_elf = invocation.target == native::Target::Linux ||

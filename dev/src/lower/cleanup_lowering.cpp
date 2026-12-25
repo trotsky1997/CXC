@@ -376,15 +376,34 @@ bool FunctionLowering::invokes_caller_destroyed(const syntax::Expr& e, const sem
 	{
 	case syntax::ExprKind::Call:
 	{
-		if (invoked != nullptr)
-			return caller_destroys(invoked);
-		const syntax::Expr* callee = WithoutParentheses(static_cast<const syntax::CallExpr&>(e).callee);
-		const sema::Type* type = callee->facts != nullptr ? callee->facts->type : nullptr;
+		const auto& call = static_cast<const syntax::CallExpr&>(e);
+		const syntax::Expr* callee = WithoutParentheses(call.callee);
+		const sema::Type* type = invoked != nullptr ? invoked->type :
+			callee->facts != nullptr ? callee->facts->type : nullptr;
 		if (type != nullptr &&
 			(type->kind == sema::TypeKind::Pointer || type->kind == sema::TypeKind::MemberPointer ||
 				type->is_reference()))
 			type = type->element;
-		return type != nullptr && caller_destroys(type->canonical);
+		if (type == nullptr || type->kind != sema::TypeKind::Function)
+			return false;
+		type = type->canonical;
+		if (caller_destroys(type))
+			return true;
+		// The declared parameter list alone cannot describe a class
+		// temporary copied into the ellipsis. Include the actual written
+		// argument types, accounting for the explicit receiver slot.
+		const uint32_t receiver = invoked != nullptr && invoked->explicit_object ? 1u : 0u;
+		if (type->variadic)
+			for (uint32_t i = 0; i < call.arguments.size; ++i)
+			{
+				if (i + receiver < type->param_count)
+					continue;
+				const sema::ExprFacts* argument = WithoutParentheses(call.arguments[i])->facts;
+				if (argument != nullptr && argument->type != nullptr &&
+					!conversion_function(argument->conversion) && caller_destroyed(argument->type))
+					return true;
+			}
+		return false;
 	}
 	case syntax::ExprKind::FunctionalCast:
 	case syntax::ExprKind::BracedInit:
@@ -1268,7 +1287,7 @@ bool FunctionLowering::creates_temporaries(
 			const sema::FunctionEntity* function = (facts->flags & sema::kOperatorCall) != 0
 				? static_cast<const sema::FunctionEntity*>(facts->entity)
 				: nullptr;
-			const bool member = function != nullptr && function->member && !function->is_static;
+			const bool member = function != nullptr && function->has_implicit_object();
 			const syntax::Expr* operands[2] = { binary->right, binary->left };
 			for (uint32_t k = 0; k < 2; ++k)
 			{
@@ -1297,8 +1316,15 @@ bool FunctionLowering::creates_temporaries(
 		}
 		case syntax::ExprKind::Unary:
 		case syntax::ExprKind::Postfix:
+		{
 			work.push_back(static_cast<const syntax::UnaryExpr*>(e)->operand);
+			const sema::FunctionEntity* function = (facts->flags & sema::kOperatorCall) != 0 && facts->entity != nullptr
+				? static_cast<const sema::FunctionEntity*>(facts->entity) : nullptr;
+			if (function != nullptr && function->explicit_object &&
+				!function->type->canonical->params[0]->is_reference())
+				work.push_back(&parameter_object);
 			break;
+		}
 		case syntax::ExprKind::Call:
 		{
 			const syntax::CallExpr* call = static_cast<const syntax::CallExpr*>(e);
@@ -1310,25 +1336,30 @@ bool FunctionLowering::creates_temporaries(
 				? static_cast<const sema::FunctionEntity*>(facts->entity)
 				: nullptr;
 			const sema::Type* function = callee != nullptr ? callee->type->canonical : nullptr;
+			const uint32_t receiver = callee != nullptr && callee->explicit_object ? 1u : 0u;
+			if (receiver != 0 && !function->params[0]->is_reference())
+				work.push_back(&parameter_object);
 			if (record_clean_ && call->arguments.size != 0)
 			{
 				// Its written arguments, each walked as a whole (none a class
 				// parameter's object), are clean if the walk ends clean.
 				bool whole = true;
-				for (uint32_t i = 0; i < call->arguments.size && function != nullptr && i < function->param_count; ++i)
+				for (uint32_t i = 0; i < call->arguments.size && function != nullptr && i + receiver < function->param_count; ++i)
 					whole = whole &&
-						(function->params[i]->is_reference() || sema::ClassOf(function->params[i]) == nullptr);
+						(function->params[i + receiver]->is_reference() ||
+							sema::ClassOf(function->params[i + receiver]) == nullptr);
 				if (whole)
 					clean_scratch_.push_back(call->arguments[0]);
 			}
 			// 8.3.6p9: default arguments are evaluated at each call, their
 			// temporaries the call's full-expression's (12.2p3).
-			scan_default_temporaries(callee, call->arguments.size, &parameter_object);
+			scan_default_temporaries(callee, call->arguments.size + receiver, &parameter_object);
 			for (uint32_t i = 0; i < call->arguments.size; ++i)
 			{
 				work.push_back(call->arguments[i]);
-				if (function != nullptr && i < function->param_count && !function->params[i]->is_reference() &&
-					sema::ClassOf(function->params[i]) != nullptr)
+				if (function != nullptr && i + receiver < function->param_count &&
+					!function->params[i + receiver]->is_reference() &&
+					sema::ClassOf(function->params[i + receiver]) != nullptr)
 					work.push_back(&parameter_object);
 			}
 			break;
@@ -2014,11 +2045,18 @@ bool FunctionLowering::statement_may_throw(const syntax::Stmt& first)
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& branch = static_cast<const syntax::IfStmt&>(stmt);
+		if (branch.consteval_kind != syntax::IfStmt::Consteval::None)
+		{
+			const syntax::Stmt* selected = syntax::RuntimeThen(branch);
+			if (selected == nullptr)
+				selected = syntax::RuntimeElse(branch);
+			return selected != nullptr && statement_may_throw(*selected);
+		}
 		return (branch.condition.declaration != nullptr
 					   ? initializer_may_throw(branch.condition.declaration->initializer)
 					   : may_throw(branch.condition.expression)) ||
-			(syntax::LiveThen(branch) != nullptr && statement_may_throw(*branch.then_branch)) ||
-			(syntax::LiveElse(branch) != nullptr && statement_may_throw(*branch.else_branch));
+			(syntax::RuntimeThen(branch) != nullptr && statement_may_throw(*branch.then_branch)) ||
+			(syntax::RuntimeElse(branch) != nullptr && statement_may_throw(*branch.else_branch));
 	}
 	case syntax::StmtKind::While:
 	case syntax::StmtKind::Switch:

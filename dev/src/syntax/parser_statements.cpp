@@ -152,9 +152,13 @@ Stmt* Parser::parse_statement(Stmt** declaration_after_label)
 	for (;;)
 	{
 		const ParseToken following = tok();
-		if (first != nullptr && c_source_ && declaration_after_label != nullptr && following.is(TokenKind::OP_RBRACE))
+		if (first != nullptr && (c_source_ || cxx23_) &&
+			declaration_after_label != nullptr && following.is(TokenKind::OP_RBRACE))
 		{
-			require_c_extension(following, CEdition::C23, "a label at the end of a compound statement requires C23");
+			// P2324R2: in C++23, like C23, a trailing label in a
+			// compound statement labels an implicit null statement.
+			if (c_source_)
+				require_c_extension(following, CEdition::C23, "a label at the end of a compound statement requires C23");
 		}
 		else
 		{
@@ -211,7 +215,7 @@ Stmt* Parser::parse_statement(Stmt** declaration_after_label)
 			require_c_extension(following, CEdition::C23, "a label before a declaration requires C23");
 			*declaration_after_label = body;
 		}
-		// A C23 free label ends in an implicit null statement. A following
+		// A C23 or terminal C++23 label ends in an implicit null statement. A following
 		// declaration is a separate item in the same block.
 		ExpressionStmt* empty = make<ExpressionStmt>(StmtKind::Expression, following.location);
 		empty->expression = nullptr;
@@ -906,7 +910,8 @@ bool Parser::parse_selection_head(Stmt*& init, Condition& condition)
 		Decl* alias = parse_using();
 		if (alias == nullptr || alias->kind != DeclKind::Alias)
 			return false;
-		require_cxx_extension(start, 23, "a selection alias initializer is a C++23 extension");
+		if (!cxx23_)
+			require_cxx_extension(start, 23, "a selection alias initializer is a C++23 extension");
 		DeclarationStmt* declaration = make<DeclarationStmt>(StmtKind::Declaration, start);
 		declaration->declaration = alias;
 		init = declaration;
@@ -979,6 +984,30 @@ Stmt* Parser::parse_if()
 	stmt->else_branch = nullptr;
 	next();
 	stmt->is_constexpr = !c_source_ && at(TokenKind::KW_CONSTEXPR);
+	if (!c_source_ && (at(TokenKind::KW_CONSTEVAL) || at(TokenKind::OP_LNOT)))
+	{
+		const bool negate = accept(TokenKind::OP_LNOT);
+		if (!expect(TokenKind::KW_CONSTEVAL))
+			return nullptr;
+		if (!cxx23_)
+			require_cxx_extension(start, 23, "if consteval is a C++23 extension");
+		stmt->consteval_kind = negate ? IfStmt::Consteval::Negated : IfStmt::Consteval::Positive;
+		stmt->condition = Condition{};
+		if (!at(TokenKind::OP_LBRACE))
+			return nullptr;
+		stmt->then_branch = parse_control_body();
+		if (stmt->then_branch == nullptr)
+			return nullptr;
+		if (accept(TokenKind::KW_ELSE))
+		{
+			if (!at(TokenKind::OP_LBRACE))
+				return nullptr;
+			stmt->else_branch = parse_control_body();
+			if (stmt->else_branch == nullptr)
+				return nullptr;
+		}
+		return stmt;
+	}
 	if (stmt->is_constexpr)
 	{
 		if (!cxx17_)
@@ -1059,6 +1088,39 @@ Stmt* Parser::parse_for()
 		scopes_.set_current(saved);
 		return nullptr;
 	}
+	// P2360R0: an alias-declaration can be an init-statement. Parse
+	// and bind it before distinguishing a range declaration from the
+	// traditional for condition. Its written semicolon is consumed by
+	// parse_using, and its name is in the loop's existing lexical scope.
+	Decl* alias_init = nullptr;
+	if (!c_source_ && attributes == nullptr && at(TokenKind::KW_USING))
+	{
+		alias_init = parse_using();
+		if (alias_init == nullptr || alias_init->kind != DeclKind::Alias)
+		{
+			fail();
+			scopes_.set_current(saved);
+			return nullptr;
+		}
+		if (!cxx23_)
+			require_cxx_extension(alias_init->location, 23, "a for alias initializer is a C++23 extension");
+	}
+	// The existing range-for equivalent has no init-statement field.
+	// A declaration-only outer scope models the equivalent compound:
+	// { alias; for (range-declaration : range-initializer) body; }.
+	auto with_range_alias = [&](Stmt* loop) -> Stmt*
+	{
+		if (loop == nullptr || alias_init == nullptr)
+			return loop;
+		DeclarationStmt* declaration = make<DeclarationStmt>(StmtKind::Declaration, alias_init->location);
+		declaration->declaration = alias_init;
+		CompoundStmt* block = make<CompoundStmt>(StmtKind::Compound, start);
+		Stmt** items = arena_.allocate_array<Stmt*>(2);
+		items[0] = declaration;
+		items[1] = loop;
+		block->items = Slice<Stmt*>{items, 2};
+		return block;
+	};
 	bool tentative = false;
 	if (!c_source_ && statement_starts_declaration(tentative))
 	{
@@ -1106,7 +1168,7 @@ Stmt* Parser::parse_for()
 					result = stmt;
 				}
 				scopes_.set_current(saved);
-				return result;
+				return with_range_alias(result);
 			}
 		}
 		else if (specified)
@@ -1127,12 +1189,12 @@ Stmt* Parser::parse_for()
 						result = stmt;
 				}
 				scopes_.set_current(saved);
-				return result;
+				return with_range_alias(result);
 			}
 		}
 	}
 	ForStmt* stmt = make<ForStmt>(StmtKind::For, start);
-	stmt->init_declaration = nullptr;
+	stmt->init_declaration = alias_init;
 	stmt->init_expression = nullptr;
 	stmt->condition = nullptr;
 	stmt->iteration = nullptr;
@@ -1141,7 +1203,7 @@ Stmt* Parser::parse_for()
 	// parse_declaration_or_expression_statement) precedes the loop in a
 	// block, as 6.5.3p1's equivalent has it.
 	Stmt* readings = nullptr;
-	if (!accept(TokenKind::OP_SEMICOLON))
+	if (alias_init == nullptr && !accept(TokenKind::OP_SEMICOLON))
 	{
 		// Pre-C99 for has no block scope. Keep the C99 scope when its
 		// declaration form is used as an extension.

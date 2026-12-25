@@ -330,6 +330,8 @@ void SyntaxRenderer::parameters(const ParameterClause& clause)
 		const ParameterDeclaration& parameter = *clause.parameters[i];
 		if (i != 0)
 			text(",");
+		if (parameter.explicit_object)
+			text("this ");
 		specifiers(parameter.specifiers);
 		if (parameter.declarator != nullptr)
 			declarator(*parameter.declarator);
@@ -504,10 +506,16 @@ void SyntaxRenderer::chain_rest(const Expr& expr)
 		text(")");
 		break;
 	case ExprKind::Subscript:
+	{
+		const auto& subscript = static_cast<const SubscriptExpr&>(expr);
 		text("[");
-		expression(*static_cast<const SubscriptExpr&>(expr).index);
+		if (subscript.extended_subscript)
+			expression_list(subscript.multi_arguments);
+		else
+			expression(*subscript.index);
 		text("]");
 		break;
+	}
 	case ExprKind::Member:
 	{
 		const MemberExpr& member = static_cast<const MemberExpr&>(expr);
@@ -941,9 +949,14 @@ void SyntaxRenderer::statement(const Stmt& stmt)
 	case StmtKind::If:
 	{
 		const IfStmt& branch = static_cast<const IfStmt&>(stmt);
-		text("if(");
-		condition(branch.condition);
-		text(")");
+		if (branch.consteval_kind != IfStmt::Consteval::None)
+			text(branch.consteval_kind == IfStmt::Consteval::Negated ? "if ! consteval " : "if consteval ");
+		else
+		{
+			text("if(");
+			condition(branch.condition);
+			text(")");
+		}
 		statement(*branch.then_branch);
 		if (branch.else_branch != nullptr)
 		{
@@ -1345,7 +1358,16 @@ void SyntaxRenderer::declaration(const Decl& decl)
 	{
 		const DeductionGuideDecl& guide = static_cast<const DeductionGuideDecl&>(decl);
 		if (guide.is_explicit)
-			text("explicit ");
+		{
+			text("explicit");
+			if (guide.explicit_condition != nullptr)
+			{
+				text("(");
+				expression(*guide.explicit_condition);
+				text(")");
+			}
+			text(" ");
+		}
 		identifier(guide.name);
 		parameters(*guide.parameters);
 		text("->");

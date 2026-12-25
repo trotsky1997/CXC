@@ -150,8 +150,10 @@ bool unite(const Test& a, const Test& b, Test& out)
 	out = a;
 	if (a.kind == Test::Masked)
 	{
-		// Any masked bit set, or any masked bit clear: of either mask. (One
-		// bit equal to a literal differs from the other literal.)
+		// Either inequality holds exactly when the union mask differs
+		// from the combined bit pattern, provided the two equality
+		// patterns agree on shared bits. A one-bit equality can first
+		// be written as the opposite inequality.
 		Test x = a, y = b;
 		for (Test* t : { &x, &y })
 			if (!t->differs && (t->mask & (t->mask - 1)) == 0)
@@ -159,11 +161,10 @@ bool unite(const Test& a, const Test& b, Test& out)
 				t->bits ^= t->mask;
 				t->differs = true;
 			}
-		const bool none = x.bits == 0 && y.bits == 0, full = x.bits == x.mask && y.bits == y.mask;
-		if (!x.differs || !y.differs || (!none && !full))
+		if (!x.differs || !y.differs || ((x.bits ^ y.bits) & x.mask & y.mask) != 0)
 			return false;
 		out.mask = x.mask | y.mask;
-		out.bits = none ? 0 : out.mask;
+		out.bits = x.bits | y.bits;
 		out.differs = true;
 		return true;
 	}
@@ -294,7 +295,7 @@ bool TestMerging::literal_bits(Value v, uint64_t all, uint64_t& out) const
 // The test `v` computes: a compare of a value against a literal, or as a
 // condition (`truth`) any other value against zero. The value compared may
 // be the tested one less a literal step, or its masked bits (against zero
-// or the mask).
+// or any literal contained in the mask).
 bool TestMerging::test_of(Value v, bool truth, Test& out) const
 {
 	if (!v.is(ValueKind::Temp))
@@ -321,7 +322,7 @@ bool TestMerging::test_of(Value v, bool truth, Test& out) const
 		literal_bits(inner->ops[1], out.all, step);
 	const BinaryOp op = stepped ? static_cast<BinaryOp>(inner->sub) : BinaryOp::Mul;
 	if (op == BinaryOp::And && step != 0 && (predicate == ComparePredicate::Eq || predicate == ComparePredicate::Ne) &&
-		(literal == 0 || literal == step))
+		(literal & ~step) == 0)
 	{
 		out.kind = Test::Masked;
 		out.value = inner->ops[0];

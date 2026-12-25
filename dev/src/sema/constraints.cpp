@@ -142,7 +142,23 @@ bool Analyzer::requirements_satisfied(const syntax::RequiresExpr& expr, Scope* s
 			continue;
 		}
 		if (template_depth_ != 0 && instantiation_dependent(*requirement.expression, scope, true))
+		{
+			// A deferred simple qualified operand can skip the ordinary
+			// expression-name walk. Preserve whether its actual qualifier
+			// is dependent before substitution, rather than treating every
+			// name in an instantiation-dependent requirement as dependent
+			// (contextual access makes some nondependent names defer too).
+			const syntax::Expr* operand = requirement.expression;
+			while (operand->kind == syntax::ExprKind::Paren)
+				operand = static_cast<const syntax::ParenExpr*>(operand)->inner;
+			if (operand->kind == syntax::ExprKind::Id)
+			{
+				const syntax::Name& name = *static_cast<const syntax::IdExpr*>(operand)->name;
+				if (name.qualified() && !name.last().has_arguments && name_prefix(name, scope).dependent != nullptr)
+					name.dependent_qualifier = true;
+			}
 			return defer();
+		}
 		if (requirement.kind == syntax::RequirementKind::Nested)
 		{
 			if (!constraint_satisfied(*requirement.expression, scope))

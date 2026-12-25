@@ -70,7 +70,18 @@ const Type* Analyzer::initializer_list_element(const Type* type) const
 		return nullptr;
 	const ClassEntity* cls = static_cast<const ClassEntity*>(type->entity);
 	const ClassTemplateFacts* facts = cls->templ;
-	if (facts == nullptr || facts->role != TemplateRole::Specialization || facts->argument_count != 1 ||
+	if (facts == nullptr)
+		return nullptr;
+	// The injected class name of the primary template denotes
+	// initializer_list<E> too. In particular the hypothetical copy
+	// deduction candidate takes that current instantiation by value.
+	// Recognize E so list overload resolution can deduce it from the
+	// whole nonempty initializer list, rather than its separate clauses.
+	if (facts->role == TemplateRole::Template && is_initializer_list_template(cls) &&
+		facts->head != nullptr && facts->head->count == 1 && !facts->head->parameters[0]->non_type &&
+		!facts->head->parameters[0]->template_template && !facts->head->parameters[0]->pack)
+		return facts->head->parameters[0]->canonical->type;
+	if (facts->role != TemplateRole::Specialization || facts->argument_count != 1 ||
 		!is_initializer_list_template(facts->pattern))
 		return nullptr;
 	return facts->arguments[0];

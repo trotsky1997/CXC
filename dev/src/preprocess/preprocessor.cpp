@@ -10,6 +10,7 @@
 #include "lex/text_literal.h"
 #include "lex/gnu_builtins.h"
 #include "preprocess/lexer/pp_lexer.h"
+#include "types/fundamental_type.h"
 
 namespace {
 
@@ -120,6 +121,109 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 	const bool freestanding = options.language == SourceLanguage::C ? options.c_freestanding
 																	: target_model::is_bare_wasm(options.target);
 	text += freestanding ? "#define __STDC_HOSTED__ 0\n" : "#define __STDC_HOSTED__ 1\n";
+	// The native Linux LP64 route does not load the hosted compiler's
+	// target integer predefines. Supply its pointer-width ABI roles from its
+	// concrete target layout without importing host ABI assumptions.
+	// AArch64 and other configured targets retain their existing driver
+	// integer predefines and are not overridden here.
+	const auto layout = target_model::data_layout(options.target);
+	if (!options.hosted && options.target == target_model::Target::Linux &&
+		layout.pointer_bytes == 8 && layout.long_bytes == layout.pointer_bytes)
+	{
+		text += "#define __SIZE_TYPE__ unsigned long int\n#define __PTRDIFF_TYPE__ long int\n"
+				"#define __UINTPTR_TYPE__ unsigned long int\n#define __INTPTR_TYPE__ long int\n";
+		// Byte-order selector from the native target layout, matching the
+		// existing AArch64/wasm driver macro spelling without host inference.
+		text += "#define __ORDER_LITTLE_ENDIAN__ 1234\n#define __ORDER_BIG_ENDIAN__ 4321\n";
+		text += layout.byte_order == target_model::ByteOrder::Little
+				? "#define __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__\n"
+				: "#define __BYTE_ORDER__ __ORDER_BIG_ENDIAN__\n";
+		// Derive signed-char range from the target fundamental integer
+		// model (as the target integer predefines do), not host limits.
+		const unsigned char_bits = FundamentalTypeSize(FundamentalType::SignedChar, options.target) * 8;
+		text += "#define __CHAR_BIT__ " + std::to_string(char_bits) + "\n";
+		text += "#define __SCHAR_WIDTH__ " + std::to_string(char_bits) + "\n";
+		// The signed maxima use the target widths, with suffixes matching
+		// their promoted fundamental types (short is promoted to int).
+		const auto signed_max = [&](const char* name, FundamentalType type, const char* suffix) {
+			const unsigned bits = FundamentalTypeSize(type, options.target) * char_bits;
+			if (bits >= 2 && bits <= 64)
+				text += "#define " + std::string(name) + " " +
+					std::to_string(uint64_t(-1) >> (65 - bits)) + suffix + '\n';
+		};
+		signed_max("__SCHAR_MAX__", FundamentalType::SignedChar, "");
+		signed_max("__SHRT_MAX__", FundamentalType::ShortInt, "");
+		signed_max("__INT_MAX__", FundamentalType::Int, "");
+		signed_max("__LONG_MAX__", FundamentalType::LongInt, "L");
+		signed_max("__LONG_LONG_MAX__", FundamentalType::LongLongInt, "LL");
+		// Exact Linux LP64 fixed-width integer ABI roles. Use the same
+		// fundamental types as target_integer_predefines; verify their
+		// target widths before emitting names. In particular, 64-bit
+		// long must not silently become the same-width long long.
+		const auto fixed_type = [&](const char* name, FundamentalType type, unsigned bits) {
+			if (FundamentalTypeSize(type, options.target) * char_bits == bits)
+			{
+				text += "#define ";
+				text += name;
+				text += ' ';
+				text += FundamentalTypeName(type);
+				text += '\n';
+			}
+		};
+		fixed_type("__INT16_TYPE__", FundamentalType::ShortInt, 16);
+		fixed_type("__UINT16_TYPE__", FundamentalType::UnsignedShortInt, 16);
+		fixed_type("__INT32_TYPE__", FundamentalType::Int, 32);
+		fixed_type("__UINT32_TYPE__", FundamentalType::UnsignedInt, 32);
+		fixed_type("__INT64_TYPE__", FundamentalType::LongInt, 64);
+		fixed_type("__UINT64_TYPE__", FundamentalType::UnsignedLongInt, 64);
+		// Native Linux SysV x86-64: only the numeric_traits precision
+		// and decimal-exponent macros of the actual binary32, binary64
+		// and x87 extended formats, including format selection exponents.
+		// The x87 precision is 64, not 113
+		// even though its storage is 16 bytes. Other target environments
+		// retain the existing target-specific floating predefines.
+		const auto floating_traits = [&](const char* prefix, unsigned mantissa, unsigned digits, int min_exp, int max_exp,
+									 int min_exp10, unsigned max_exp10) {
+			text += "#define __" + std::string(prefix) + "_MANT_DIG__ " + std::to_string(mantissa) + '\n';
+			text += "#define __" + std::string(prefix) + "_DIG__ " + std::to_string(digits) + '\n';
+			text += "#define __" + std::string(prefix) + "_MAX_10_EXP__ " + std::to_string(max_exp10) + '\n';
+			text += "#define __" + std::string(prefix) + "_MIN_10_EXP__ (" + std::to_string(min_exp10) + ")\n";
+			text += "#define __" + std::string(prefix) + "_MIN_EXP__ (" + std::to_string(min_exp) + ")\n";
+			text += "#define __" + std::string(prefix) + "_MAX_EXP__ " + std::to_string(max_exp) + '\n';
+			// Each of the guarded binary formats represents infinities,
+			// quiet NaNs and subnormal values.
+			text += "#define __" + std::string(prefix) + "_HAS_INFINITY__ 1\n";
+			text += "#define __" + std::string(prefix) + "_HAS_QUIET_NAN__ 1\n";
+			text += "#define __" + std::string(prefix) + "_HAS_DENORM__ 1\n";
+		};
+		if (FundamentalTypeSize(FundamentalType::Float, options.target) == 4 &&
+			FundamentalTypeSize(FundamentalType::Double, options.target) == 8 &&
+			layout.long_double_format == target_model::ExtendedFloat::X87 && layout.long_double_bytes == 16)
+		{
+			// All three validated floating formats have binary radix; the
+			// SDK uses this common value even for double and long double.
+			text += "#define __FLT_RADIX__ 2\n";
+			floating_traits("FLT", 24, 6, -125, 128, -37, 38);
+			floating_traits("DBL", 53, 15, -1021, 1024, -307, 308);
+			floating_traits("LDBL", 64, 18, -16381, 16384, -4931, 4932);
+			// Exact finite endpoints and unit spacing, spelled as typed
+			// hexadecimal literals so the target bits are unambiguous.
+			// x87 has explicit integer/significand bits and exponent
+			// range distinct from its 16-byte object storage.
+			text += "#define __FLT_MIN__ 0x1p-126F\n"
+					"#define __FLT_MAX__ 0x1.fffffep127F\n"
+					"#define __FLT_EPSILON__ 0x1p-23F\n"
+					"#define __FLT_DENORM_MIN__ 0x1p-149F\n"
+					"#define __DBL_MIN__ 0x1p-1022\n"
+					"#define __DBL_MAX__ 0x1.fffffffffffffp1023\n"
+					"#define __DBL_EPSILON__ 0x1p-52\n"
+					"#define __DBL_DENORM_MIN__ 0x1p-1074\n"
+					"#define __LDBL_MIN__ 0x1p-16382L\n"
+					"#define __LDBL_MAX__ 0x1.fffffffffffffffep16383L\n"
+					"#define __LDBL_EPSILON__ 0x1p-63L\n"
+					"#define __LDBL_DENORM_MIN__ 0x1p-16445L\n";
+		}
+	}
 	text += "#define __x86_64__ 1\n#define __linux__ 1\n";
 	text += "#define __CPPGM_AUTHOR__ ";
 	AppendQuoted(text, options.author);
@@ -373,7 +477,22 @@ void Preprocessor::define_builtin_macros()
 			define_c_probe("__has_embed", sizeof("__has_embed") - 1, BuiltinMacro::HasEmbed);
 	}
 	if (!hosted_)
+	{
+		// Native mode supports the constant-evaluation query directly, even
+		// without the hosted builtin declarations. C++17's header-existence
+		// operator uses the ordinary include resolver, independent of these
+		// declarations; other hosted compatibility probes stay unavailable.
+		constexpr char spelling[] = "__has_builtin";
+		Identifier* name = identifiers_.intern(spelling, sizeof(spelling) - 1);
+		name->macro = MakeBuiltinMacro(arena_, name, BuiltinMacro::HasBuiltin);
+		if (modes_.language >= 17)
+		{
+			constexpr char header_probe[] = "__has_include";
+			Identifier* include = identifiers_.intern(header_probe, sizeof(header_probe) - 1);
+			include->macro = MakeBuiltinMacro(arena_, include, BuiltinMacro::HasInclude);
+		}
 		return;
+	}
 	constexpr char base_file[] = "__BASE_FILE__";
 	Identifier* name = identifiers_.intern(base_file, sizeof(base_file) - 1);
 	name->macro = MakeBuiltinMacro(arena_, name, BuiltinMacro::BaseFile);
@@ -756,6 +875,24 @@ bool Preprocessor::has_feature(const char* spelling, uint32_t length, bool exten
 
 uint32_t Preprocessor::builtin_version(const char* spelling, uint32_t length, uint32_t location)
 {
+	if (!hosted_)
+	{
+		// Only advertise builtins proven available to native source. The
+		// hosted registry also includes names that depend on declarations
+		// supplied exclusively by the hosted driver.
+		const auto matches = [&](const char* name) {
+			const size_t size = std::strlen(name);
+			return length == size && std::memcmp(spelling, name, length) == 0;
+		};
+		const bool constant_evaluated = modes_.language >= 11 && matches("__builtin_is_constant_evaluated");
+		// C++23 reference-from-temporary traits already have native
+		// parser and semantic implementations. Advertise only these
+		// verified names so real SDK headers can expose their wrappers.
+		const bool reference_temporary = modes_.language >= 23 &&
+			(matches("__reference_constructs_from_temporary") ||
+				matches("__reference_converts_from_temporary"));
+		return (constant_evaluated || reference_temporary) && ProvidedBuiltinVersion(spelling, length);
+	}
 	// Native GCC-compatible system headers can select their GCC fallback
 	// independently of probing this Clang-only builtin. Keep the two
 	// decisions consistent. Direct uses still name the supported builtin.

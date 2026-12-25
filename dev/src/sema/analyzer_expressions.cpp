@@ -436,7 +436,11 @@ ExprFacts* Analyzer::typed_form(const syntax::Expr& expr, Scope* scope)
 		error(expr.location, "unsupported type trait");
 	}
 	case syntax::ExprKind::Fold:
-		// Instantiation expands it (syntax/ast_clone.cpp).
+		// Instantiation expands it (syntax/ast_clone.cpp). A concrete
+		// empty unary fold lacking an identity is a substitution
+		// failure in a requirement, not a hard no-pack diagnostic.
+		if (static_cast<const syntax::FoldExpr&>(expr).invalid_empty)
+			return substitution_error(expr.location, "an empty unary fold has no identity"), nullptr;
 		error(expr.location, "a fold-expression without a pack to expand");
 	default:
 		error(expr.location, "unsupported expression");
@@ -585,7 +589,19 @@ ExprFacts* Analyzer::id_expression(const syntax::IdExpr& expr, Scope* scope)
 		return nullptr;
 	// A variable template's name alone names no variable (14.2, 14.5).
 	if (variable_template_of(result.binding) != nullptr)
+	{
+		// A dependent qualified operand may find a member variable
+		// template instead of an ordinary variable only after substitution.
+		// In a constraint or other immediate context this invalid operand
+		// fails substitution only when its original qualified name was
+		// dependent. Nondependent names remain hard errors.
+		if (name.dependent_qualifier)
+		{
+			substitution_error(name.location, "a variable template named without template arguments");
+			return nullptr;
+		}
 		error(name.location, "a variable template named without template arguments");
+	}
 	return binding_expression(expr, &name, result, scope);
 }
 
@@ -852,7 +868,7 @@ ExprFacts* Analyzer::binding_expression(
 		ExprFacts* facts = new_facts(expr, several ? nullptr : function->type->canonical, ValueCategory::LValue);
 		facts->entity = function;
 		facts->functions = result.functions;
-		if (!callee_name_ && !several && function->member && !function->is_static)
+		if (!callee_name_ && !several && function->has_implicit_object())
 			facts->flags |= kBoundMember;
 		if (several)
 			facts->flags |= kOverloadSet;
@@ -1204,7 +1220,7 @@ FunctionEntity* Analyzer::select_overloaded(
 	for (const FunctionList* node = facts->functions; node != nullptr; node = node->next)
 	{
 		FunctionEntity* function = static_cast<FunctionEntity*>(node->binding->entity);
-		const bool nonstatic_member = function->member && !function->is_static;
+		const bool nonstatic_member = function->has_implicit_object();
 		if (nonstatic_member != (owner != nullptr))
 			continue;
 		if ((owner != nullptr && function->owner->entity->type != owner &&
@@ -1236,7 +1252,7 @@ FunctionEntity* Analyzer::select_overloaded(
 		if (!primary->templated && primary->primary != nullptr && node->binding->type != nullptr &&
 			node->binding->type->kind == TypeKind::Pack)
 			primary = primary->primary;
-		if (!primary->templated || (primary->member && !primary->is_static) != (owner != nullptr))
+		if (!primary->templated || primary->has_implicit_object() != (owner != nullptr))
 			continue;
 		// A template-id's template with its explicit arguments (see
 		// explicit_specializations).
@@ -1288,7 +1304,7 @@ void Analyzer::resolve_overloaded(const syntax::Expr& expr, FunctionEntity* func
 		inner->type = function->type->canonical;
 		inner->entity = function;
 		inner->flags &= static_cast<uint32_t>(~kOverloadSet);
-		const bool member = function->member && !function->is_static;
+		const bool member = function->has_implicit_object();
 		facts->type = member ? types_.member_pointer(function->owner->entity->type, function->type->canonical)
 							 : types_.pointer(function->type->canonical);
 		// 11.2p5, 11.4p1: the selected member's access through `&C::f`'s
@@ -2146,7 +2162,7 @@ ExprFacts* Analyzer::address_of(const syntax::UnaryExpr& expr, Scope* scope)
 					check_not_deleted(function, name.location);
 				if (!several && !require_deduced(function, name.location))
 					return nullptr;
-				if (!several && (!function->member || function->is_static))
+				if (!several && !function->has_implicit_object())
 				{
 					check_access(binding, naming, naming, scope, name.location);
 					if (failed())
@@ -2230,8 +2246,7 @@ ExprFacts* Analyzer::address_of(const syntax::UnaryExpr& expr, Scope* scope)
 	// specialization is a pointer to member too (5.3.1p3).
 	if (operand->kind == syntax::ExprKind::Id && static_cast<const syntax::IdExpr*>(operand)->name->qualified() &&
 		inner->entity != nullptr && inner->entity->kind == EntityKind::Function &&
-		static_cast<const FunctionEntity*>(inner->entity)->member &&
-		!static_cast<const FunctionEntity*>(inner->entity)->is_static)
+		static_cast<const FunctionEntity*>(inner->entity)->has_implicit_object())
 	{
 		const FunctionEntity* function = static_cast<const FunctionEntity*>(inner->entity);
 		ExprFacts* facts = new_facts(expr,
@@ -2301,6 +2316,8 @@ ExprFacts* Analyzer::increment(const syntax::UnaryExpr& expr, Scope* scope)
 
 ExprFacts* Analyzer::subscript(const syntax::SubscriptExpr& expr, Scope* scope)
 {
+	if (expr.extended_subscript)
+		error(expr.location, "multi-argument or pack-expansion subscript semantics are not yet implemented");
 	// 5.2.1: E1[E2] is *((E1)+(E2)), one operand a pointer to an object
 	// type (arrays decay), the other of integral or unscoped enumeration
 	// type; an lvalue.
@@ -2981,6 +2998,43 @@ ExprFacts* Analyzer::functional_cast(const syntax::FunctionalCastExpr& expr, Sco
 		this->specifiers(expr.type, scope, specifiers, false);
 	if (failed())
 		return nullptr;
+	if (specifiers.type == auto_placeholder_ && cxx_edition_ >= 23 &&
+		expr.type.size == 1 && expr.type[0].keyword == TokenKind::KW_AUTO)
+	{
+		// P0849R8: deduce from one expression as for an invented
+		// direct-initialized auto variable, then initialize the resulting
+		// prvalue using the written parentheses or braces.
+		const auto& elements = expr.braced != nullptr ? expr.braced->elements : expr.arguments;
+		if (elements.size != 1 || elements[0]->kind == syntax::ExprKind::BracedInit)
+		{
+			substitution_error(expr.location, "auto cast requires exactly one expression");
+			return nullptr;
+		}
+		const syntax::Expr& operand = *elements[0];
+		ExprFacts* from = typed_value(operand, scope);
+		if (from == nullptr)
+			return nullptr;
+		from = facts_of(operand);
+		if (from->type == nullptr || IsVoid(from->type))
+		{
+			substitution_error(expr.location, "auto cast cannot deduce a value type");
+			return nullptr;
+		}
+		if (template_depth_ != 0 && dependent_type(from->type))
+			return new_facts(expr, dependent_decltype(expr, scope), ValueCategory::PRValue);
+		TypeList deduced;
+		deduced.push_back(nullptr);
+		if (!deduce_argument(auto_placeholder_, from->type, from->category, 0, deduced) ||
+			deduced[0] == nullptr)
+		{
+			substitution_error(expr.location, "auto cast cannot deduce a value type");
+			return nullptr;
+		}
+		specifiers.type = deduced[0];
+		// The normal class or scalar initialization below consumes the
+		// already-typed operand and records its usual conversions.
+		from->flags |= kImplicit;
+	}
 	if (specifiers.type == nullptr || specifiers.type == auto_placeholder_)
 		error(expr.location, "functional cast without a type");
 	const Type* target = specifiers.type;

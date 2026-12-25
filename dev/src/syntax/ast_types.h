@@ -355,6 +355,9 @@ struct ParameterDeclaration
 	// lookup after substitution supplies its concrete type.
 	mutable bool requirement_type_dependent = false;
 	mutable bool c_register_storage = false;
+	// C++23 explicit object parameter. Never treat this parameter as an
+	// ordinary implicit-object member argument.
+	bool explicit_object = false;
 };
 
 enum class TemplateParameterKind : uint8_t

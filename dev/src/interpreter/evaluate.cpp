@@ -154,10 +154,12 @@ Result<std::optional<RuntimeValue>> evaluate_instruction(Frame& frame, const low
             return fail(ErrorCode::bounds, "invalid object copy length");
         const auto bytes = static_cast<std::size_t>(i.immediate);
         if (!bytes) return Evaluation::success(std::nullopt);
-        auto destination = address_operand(frame, i.ops[0]);
-        if (!destination) return Evaluation::failure(destination.error);
-        auto source = address_operand(frame, i.ops[1]);
+        // LowIR copyobj orders source before destination (like store).
+        // The Memory helper takes destination first.
+        auto source = address_operand(frame, i.ops[0]);
         if (!source) return Evaluation::failure(source.error);
+        auto destination = address_operand(frame, i.ops[1]);
+        if (!destination) return Evaluation::failure(destination.error);
         return effect(memory_copy(frame.memory, *destination, *source, bytes));
     }
     case Op::ZeroInit: {

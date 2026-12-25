@@ -103,9 +103,10 @@ FunctionEntity* Analyzer::implicit_constructor(ClassEntity* entity)
 	// 12.1p5): the constructor overload resolution chooses for an empty
 	// argument list (13.3.1.3), else the implicitly declared one, created
 	// once per class. Without arguments no candidate's conversions are
-	// better (13.3.3p1): a non-template callable without arguments wins
-	// over the templates, two of them are ambiguous (a substitution's
-	// failure, 14.8.2p8, where that is a result).
+	// better by conversions (13.3.3p1): a viable non-template wins
+	// over templates; in C++20 its associated constraints can order
+	// otherwise tied candidates. Ambiguity is a substitution's failure
+	// (14.8.2p8, where that is a result).
 	FunctionEntity*& slot = entity->default_constructor;
 	if (slot != nullptr)
 	{
@@ -117,6 +118,7 @@ FunctionEntity* Analyzer::implicit_constructor(ClassEntity* entity)
 	if (entity->scope != nullptr)
 	{
 		const NameEntry* entry = names_.find(entity->scope, constructor_key_);
+		SmallList<Candidate, 4> concrete;
 		for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr;
 			node = node->next)
 		{
@@ -127,12 +129,32 @@ FunctionEntity* Analyzer::implicit_constructor(ClassEntity* entity)
 				matches = function->default_arguments != nullptr && function->default_arguments[i] != nullptr;
 			if (!matches || function->templated)
 				continue;
+			if (cxx20_)
+			{
+				if (function_constraints_satisfied(function))
+					concrete.push_back(Candidate{ function, 0, false, 0, false });
+				continue;
+			}
 			if (found != nullptr)
 			{
 				substitution_error(0, "ambiguous default constructor");
 				return nullptr;
 			}
 			found = function;
+		}
+		if (!concrete.empty())
+		{
+			// No conversion sequences for the empty argument list. Use
+			// ordinary overload ordering, including constraint subsumption
+			// on otherwise tied non-template functions. A deleted winner
+			// remains selected; callers diagnose its use.
+			Candidate chosen = {};
+			if (select_candidate(concrete.data(), concrete.size(), 0, false, chosen) == Resolution::Ambiguous)
+			{
+				substitution_error(0, "ambiguous default constructor");
+				return nullptr;
+			}
+			found = chosen.function;
 		}
 		if (entry != nullptr && found == nullptr)
 		{

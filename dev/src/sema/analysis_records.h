@@ -82,6 +82,11 @@ struct BodyContext
 	// (labels, jumps, bypassed initializations) are checked; the rest wait
 	// for its instantiations.
 	bool pattern;
+	// The immediate arm of a C++23 consteval-if grants immediate context
+	// only to expressions in this function body. Nested bodies start fresh.
+	bool consteval_immediate_arm = false;
+	bool contains_consteval_if = false;
+	bool contains_computed_goto = false;
 	bool static_local_initializer;
 	// A lambda's body whose return statements deduce its result (5.1.2p4,
 	// as CWG 975 extends it to any body), or a function's whose declared

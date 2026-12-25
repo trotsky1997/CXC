@@ -658,7 +658,17 @@ void Analyzer::using_declarator(const syntax::UsingDecl& decl, Scope* scope)
 		// A dependent base list is checked when its specialization repeats
 		// this declaration, just as ordinary dependent member using-declarations.
 		if (!templated_class(where) && base_specifier(derived, base) == nullptr)
+		{
+			// A local class in a function template can have a dependent
+			// direct base omitted from the pattern's concrete base list
+			// (base_classes). Its constructor using-declaration is
+			// replayed in the instantiated local class; do not record a
+			// concrete inherited constructor edge before that replay.
+			if (template_depth_ != 0 && derived->dependent_bases &&
+				dependent_type(base->type))
+				return;
 			error(decl.location, "a constructor using-declaration must name a direct base");
+		}
 		InheritedConstructorBase** link = &derived->inherits_constructors;
 		while (*link != nullptr)
 		{
@@ -1078,6 +1088,10 @@ void Analyzer::template_declaration(const syntax::TemplateDecl& decl, Scope* sco
 	template_entities_.swap(entities);
 	template_list_ = decl.parameters;
 	template_scope_ = parameters;
+	// Keep the declaration head associated with its own scope. An
+	// out-of-class member template may have a distinct inner head.
+	template_list_index_.set(parameters, static_cast<uint32_t>(template_lists_.size()));
+	template_lists_.push_back(decl.parameters);
 	if (const syntax::Expr* clause = syntax::TemplateConstraint(decl))
 	{
 		template_clause_index_.set(parameters, static_cast<uint32_t>(template_clauses_.size()));

@@ -144,7 +144,13 @@ const Type* Analyzer::deduce_class_type(ClassEntity* templ, const syntax::Slice<
 		}
 	}
 	if (resolution == Resolution::NoViable)
+	{
+		// A declared guide's dependent explicit condition is evaluated
+		// during deduction. Copy-initialization must filter the specialized
+		// result, not merely the template's pre-deduction explicit flag.
+		converting_only_ = copy_initialization && list == nullptr;
 		resolution = resolve(arguments, candidates, nullptr, chosen);
+	}
 	if (resolution != Resolution::Selected)
 	{
 		substitution_error(location, "class template argument deduction has no unique viable candidate");

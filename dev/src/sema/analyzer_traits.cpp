@@ -643,7 +643,7 @@ bool Analyzer::trait_value(
 			(entity != nullptr && IsAggregateClass(entity));
 		break;
 	case GnuTrait::IsTrivial:
-		value = trivially_copyable(type) && trivially_default_constructible(type);
+		value = trivially_copyable(type) && eligible_default_constructors_trivial(type);
 		break;
 	case GnuTrait::IsTriviallyCopyable:
 		value = trivially_copyable(type);
@@ -656,7 +656,7 @@ bool Analyzer::trait_value(
 		break;
 	case GnuTrait::IsPod:
 		// 9p10, 3.9p9: trivial and standard-layout.
-		value = trivially_copyable(type) && trivially_default_constructible(type) && standard_layout(type);
+		value = trivially_copyable(type) && eligible_default_constructors_trivial(type) && standard_layout(type);
 		break;
 	case GnuTrait::IsLiteralType:
 		value = trait_literal_type(type);
@@ -1199,11 +1199,67 @@ bool Analyzer::trivially_copyable(const Type* type)
 	ClassEntity* entity = ClassType(type);
 	if (entity == nullptr || type->is_reference() || !require_complete(entity) || entity->scope == nullptr)
 		return false;
-	if (entity->destructor != nullptr && !entity->destructor->trivial)
+	// [class.prop] in C++20 (P0848R3): the selected destructor must
+	// be both trivial and non-deleted. A defaulted enclosing destructor
+	// can be deleted by a constrained base/member selection even when
+	// the enclosing class has no constrained declarations of its own.
+	if (entity->destructor != nullptr &&
+		(!entity->destructor->trivial || (cxx20_ && entity->destructor->deleted)))
 		return false;
 	SmallList<const FunctionEntity*, 8> members;
 	copy_members(entity, false, members);
 	copy_members(entity, true, members);
+	// C++20 P0848R3, with CWG 2595: trivially copyable requires a
+	// nonempty eligible copy/move set, all of whose members are trivial.
+	// A constrained base/member can delete every implicit operation of
+	// an otherwise unconstrained class. Unconstrained declarations have
+	// satisfied constraints and no strict subsumption relation, so the
+	// same eligibility path applies. Preserve the historical GNU trait
+	// path for older language modes only.
+	if (cxx20_)
+	{
+		SmallList<const FunctionEntity*, 8> satisfied;
+		for (const FunctionEntity* member : members)
+			if (function_constraints_satisfied(member))
+				satisfied.push_back(member);
+		const auto same_kind = [](const FunctionEntity* first, const FunctionEntity* second) {
+			if (first->copy_kind != second->copy_kind)
+				return false;
+			const Type* a = first->type->canonical;
+			const Type* b = second->type->canonical;
+			if (a->param_count == 0 || b->param_count == 0 ||
+				a->params[0]->canonical != b->params[0]->canonical)
+				return false;
+			const bool assignment = first->copy_kind == CopyKind::CopyAssignment ||
+				first->copy_kind == CopyKind::MoveAssignment;
+			return !assignment || (a->function_cv == b->function_cv && a->ref == b->ref);
+		};
+		bool any_eligible = false;
+		for (const FunctionEntity* candidate : satisfied)
+		{
+			if (candidate->deleted)
+				continue;
+			bool eligible = true;
+			for (const FunctionEntity* other : satisfied)
+			{
+				// A satisfied more-constrained deleted overload also
+				// prevents the less-constrained one from being eligible.
+				if (candidate != other && same_kind(candidate, other) &&
+					function_constraints_subsume(other, candidate) &&
+					!function_constraints_subsume(candidate, other))
+				{
+					eligible = false;
+					break;
+				}
+			}
+			if (!eligible)
+				continue;
+			any_eligible = true;
+			if (!copy_member_trivial(candidate, entity))
+				return false;
+		}
+		return any_eligible;
+	}
 	for (const FunctionEntity* function : members)
 	{
 		if (!copy_member_trivial(function, entity))
@@ -1327,6 +1383,56 @@ void Analyzer::copy_members(ClassEntity* entity, bool assignment, SmallList<cons
 		if (function != nullptr && std::find(out.begin(), out.end(), function) == out.end())
 			out.push_back(function);
 	}
+}
+
+bool Analyzer::constrained_copy_call_trivial(const ClassEntity* cls, bool& trivial)
+{
+	if (!cxx20_ || cls == nullptr || cls->scope == nullptr)
+		return false;
+	auto* entity = const_cast<ClassEntity*>(cls);
+	SmallList<const FunctionEntity*, 8> members;
+	copy_members(entity, false, members);
+	if (!std::any_of(members.begin(), members.end(), [&](const FunctionEntity* member) {
+			return function_constraint(member) != nullptr;
+		}))
+		return false;
+	// P0848R3 [class.temporary], corrected by CWG 2595: all eligible
+	// copy/move constructors must be trivial and at least one must exist.
+	// Assignment members do not participate in the by-value call decision.
+	SmallList<const FunctionEntity*, 8> satisfied;
+	for (const FunctionEntity* member : members)
+		if (function_constraints_satisfied(member))
+			satisfied.push_back(member);
+	bool usable = false;
+	trivial = false;
+	for (const FunctionEntity* member : satisfied)
+	{
+		if (member->deleted)
+			continue;
+		bool eligible = true;
+		for (const FunctionEntity* other : satisfied)
+		{
+			if (member == other || member->copy_kind != other->copy_kind)
+				continue;
+			const Type* a = member->type->canonical;
+			const Type* b = other->type->canonical;
+			if (a->param_count != 0 && b->param_count != 0 &&
+				a->params[0]->canonical == b->params[0]->canonical &&
+				function_constraints_subsume(other, member) &&
+				!function_constraints_subsume(member, other))
+			{
+				eligible = false;
+				break;
+			}
+		}
+		if (!eligible)
+			continue;
+		usable = true;
+		if (!member->trivial)
+			return true;
+	}
+	trivial = usable;
+	return true;
 }
 
 bool Analyzer::copy_member_trivial(const FunctionEntity* function, ClassEntity* entity)
@@ -1682,6 +1788,69 @@ bool Analyzer::trait_literal_type(const Type* type)
 	}
 	trait_literal_classes_.set(entity, literal ? 1 : 0);
 	return literal;
+}
+
+bool Analyzer::eligible_default_constructors_trivial(const Type* type)
+{
+	// P0848R3 [class.prop]: being a trivial class is independent of
+	// whether default initialization of that class is unambiguous.
+	// All default constructors are of the same special-member kind,
+	// including declarations with differing defaulted parameter lists.
+	// Keep the expression constructibility query separate.
+	ClassEntity* entity = ClassType(WithoutArrays(type));
+	if (!cxx20_ || entity == nullptr || type->is_reference() ||
+		!require_complete(entity) || entity->scope == nullptr)
+		return trivially_default_constructible(type);
+	const NameEntry* entry = names_.find(entity->scope, constructor_key_);
+	SmallList<FunctionEntity*, 4> defaults;
+	bool constrained = false;
+	for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr; node = node->next)
+	{
+		auto* function = static_cast<FunctionEntity*>(node->binding->entity);
+		if (function->implicit || function->templated || function->inherited != nullptr)
+			continue;
+		const Type* signature = function->type->canonical;
+		bool matches = true;
+		for (uint32_t i = 0; matches && i < signature->param_count; ++i)
+			matches = function->default_arguments != nullptr && function->default_arguments[i] != nullptr;
+		if (!matches)
+			continue;
+		constrained = constrained || function_constraint(function) != nullptr;
+		defaults.push_back(function);
+	}
+	if (!constrained)
+		return trivially_default_constructible(type);
+	SmallList<FunctionEntity*, 4> satisfied;
+	for (FunctionEntity* function : defaults)
+		if (function_constraints_satisfied(function))
+			satisfied.push_back(function);
+	bool any_eligible = false;
+	for (FunctionEntity* candidate : satisfied)
+	{
+		if (candidate->deleted)
+			continue;
+		bool eligible = true;
+		for (const FunctionEntity* other : satisfied)
+			if (candidate != other && function_constraints_subsume(other, candidate) &&
+				!function_constraints_subsume(candidate, other))
+			{
+				eligible = false;
+				break;
+			}
+		if (!eligible)
+			continue;
+		if (candidate->defaulted && candidate->inits == nullptr && semantic())
+		{
+			SoftSubstitution soft(*this);
+			implicit_default_facts(entity, candidate);
+		}
+		if (candidate->deleted)
+			continue;
+		any_eligible = true;
+		if (!candidate->trivial)
+			return false;
+	}
+	return any_eligible;
 }
 
 bool Analyzer::trivially_default_constructible(const Type* type)

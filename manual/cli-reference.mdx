@@ -1,0 +1,80 @@
+---
+title: "CLI reference"
+description: "Find compiler invocations, primary actions, compatibility spellings and report formats."
+---
+
+This index documents the traditional driver and the tested explicit plan, emit and interpret routes on the milestone branch. It is not a list of all proposed roadmap commands. Older binaries may only recognize the compatibility spellings.
+
+## Command index
+
+| Invocation | Purpose |
+| --- | --- |
+| `cxc [driver arguments]` | Traditional compiler driver. |
+| `cxc --version --json` | Installed driver information. |
+| `cxc plan [driver arguments] --json` | Describe a request without performing it. |
+| `cxc emit KIND INPUT [-o FILE]` | Produce one native compiler artifact. |
+| `cxc interpret INPUT [options]` | Bounded interpretation with the companion interpreter. |
+| `cxc emit --help`, `cxc interpret --help` | Help for these explicit actions. |
+
+## Traditional driver flags
+
+| Flag | Intent |
+| --- | --- |
+| `-c` | Compile without linking. |
+| `-S` | Generate assembly. |
+| `-E` | Preprocess. |
+| `-fsyntax-only` | Check syntax and semantics without generating code. |
+| `-o FILE` | Name the primary output. |
+| `-std=VERSION` | Select a supported language dialect. |
+| `--backend=auto\|native\|gcc` | Select the compilation engine; see [backend guide](/driver). |
+| `--strict`, `--verified`, `--portable` | Select supported [safety checks](/safety). |
+
+These are driver conventions; exact availability depends on backend, target and installed components. Preserve compiler/linker argument order. An option value such as `-o --json` is the output filename, not a second option.
+
+## plan
+
+```text
+cxc plan [driver arguments...] [--json]
+```
+
+Compatibility: `--print-plan`. Normal JSON plans report schema `cxc.driver.v1`. An interpretation plan has its own format, `cxc.interpret.plan.v1`. Neither executes the underlying action.
+
+## emit
+
+```text
+cxc emit KIND INPUT [-o FILE]
+```
+
+| KIND | Artifact | Compatibility |
+| --- | --- | --- |
+| ast | Syntax tree | `--emit-ast` |
+| types | Type information | `--emit-types` |
+| semantics | Semantic information | `--emit-semantics` |
+| editor-facts | Editor facts | `--emit-editor-facts` |
+| lowir | Native LowIR | `--emit-lowir` |
+
+Editor facts emitted directly to stdout are a document with format `cxc.editor-facts.v1`. Explicit driver `--json` instead returns a `cxc.compile.v1` envelope whose `stdout` contains the emitted document. These are different interfaces.
+
+## interpret
+
+```text
+cxc interpret INPUT [--entry NAME] [--arg KIND:VALUE] [--max-steps N]
+cxc interpret INPUT [--argv] [--program-name NAME] -- [program arguments...]
+```
+
+| Option | Compatibility |
+| --- | --- |
+| `interpret` | `--interpret` |
+| `--entry NAME` | `--interpret-entry NAME` |
+| `--arg KIND:VALUE` | `--interpret-arg KIND:VALUE` |
+| `--max-steps N` | `--interpret-max-steps N` |
+| `--argv` | `--interpret-argv` |
+| `--` followed by arguments | Repeated `--interpret-program-arg=VALUE` in legacy argv mode |
+
+`cxc interpret --version --json` queries the interpreter capability record (`cxc.interpret.capabilities/1`). Execution reports use `cxc.interpret.v1`; an interpreted scalar result is in the report, distinct from the process exit status. Check both status and the report's success field. Interpreter support is bounded and experimental, including multi-translation-unit behavior. It requires a compatible companion binary.
+
+## Troubleshooting
+
+- If an explicit action is unrecognized, check the installed version, then use the documented compatibility spelling when supported.
+- A missing output file or sidecar is not evidence of success. Check the exit status and diagnostics.
+- Unsupported language features remain unsupported even if a plan can be produced. See [language experiments](/experiments) and [safety](/safety).

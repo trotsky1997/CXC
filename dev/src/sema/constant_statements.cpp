@@ -16,6 +16,7 @@
 #include "sema/constant_memo.h"
 #include "sema/integral_arithmetic.h"
 #include "sema/statement_facts.h"
+#include "sema/vtable_records.h"
 #include "support/small_list.h"
 
 // Calls and function bodies in constant evaluation (5.19p2, 7.1.5): the
@@ -145,11 +146,14 @@ bool ConstantInterpreter::call(const syntax::CallExpr& expr, Result& result)
 	if ((facts->flags & kDirectCall) != 0)
 	{
 		const FunctionEntity* function = static_cast<const FunctionEntity*>(facts->entity);
-		if ((facts->flags & kVirtualCall) != 0)
+		const bool virtual_call = (facts->flags & kVirtualCall) != 0;
+		if (virtual_call && (!cxx20_ || function->destructor || (facts->flags & kOperatorCall) != 0))
 			return fail(expr.location, "a virtual function call in a constant expression");
 		ConstPlace object;
 		const bool member = function->member && !function->is_static;
-		if (member)
+		const bool value_receiver = member && function->explicit_object &&
+			!function->type->canonical->params[0]->is_reference();
+		if (member && !value_receiver)
 		{
 			const ClassEntity* home = ClassOf(function->owner->entity->type);
 			bool located = false;
@@ -169,15 +173,104 @@ bool ConstantInterpreter::call(const syntax::CallExpr& expr, Result& result)
 			if (!located || (ClassOf(object.type) != home && !to_base(object, home, expr.location)))
 				return false;
 		}
-		else if (callee->kind == syntax::ExprKind::Member &&
-			!member_object(static_cast<const syntax::MemberExpr&>(*callee)))
-			return false;
+		else if (!value_receiver)
+		{
+			if (function->is_static && (facts->flags & kOperatorCall) != 0)
+			{
+				if (!discard(*callee))
+					return false;
+			}
+			else if (callee->kind == syntax::ExprKind::Member &&
+				!member_object(static_cast<const syntax::MemberExpr&>(*callee)))
+				return false;
+		}
+		if (virtual_call)
+		{
+			// P1064R0: a C++20 constant evaluation can dispatch when
+			// the dynamic type is known. Initial slice is an initialized
+			// complete evaluation-local object, single nonvirtual
+			// primary chain, no covariant result or construction-phase
+			// dispatch. Unknown objects and other layouts remain rejected.
+			if (!member || object.root != RootKind::Object || object.offset != 0 ||
+				object.variant != nullptr || (object.flags & (kPastEnd | kInvalidView)) != 0)
+				return fail(expr.location, "a virtual function call in a constant expression");
+			for (const Frame& frame : frames_)
+				if (frame.has_this && (frame.function->constructor || frame.function->destructor) &&
+					frame.self.root == object.root && frame.self.object == object.object &&
+					frame.self.generation == object.generation)
+					return fail(expr.location, "a virtual function call during construction or destruction in a constant expression");
+			ConstValue* live = nullptr;
+			const Type* root = nullptr;
+			if (!locate(object, false, live, expr.location) ||
+				!root_type(object, root, expr.location))
+				return false;
+			if (live == nullptr || live->kind == ValueKind::OutsideLifetime)
+				return fail(expr.location, "a virtual call outside an object's lifetime");
+			const ClassEntity* dynamic = ClassOf(root);
+			const ClassEntity* home = ClassOf(function->owner->entity->type);
+			if (dynamic == nullptr || home == nullptr)
+				return fail(expr.location, "a virtual function call with unknown dynamic type");
+			const VirtualSlot* complete_slots = analyzer_.virtual_slots(dynamic);
+			const VirtualSlot* home_slots = analyzer_.virtual_slots(home);
+			if (complete_slots == nullptr || home_slots == nullptr || dynamic->virtuals == nullptr ||
+				home->virtuals == nullptr || dynamic->virtuals->secondary_bases || VirtualBaseCount(dynamic) != 0)
+				return fail(expr.location, "a virtual function call outside the supported constant-expression primary chain");
+			const ClassEntity* chain = dynamic;
+			while (chain != home && chain != nullptr)
+			{
+				const BaseClass* primary = chain->virtuals != nullptr ? chain->virtuals->primary_base : nullptr;
+				chain = primary != nullptr && !primary->is_virtual && primary->offset == 0
+					? static_cast<const ClassEntity*>(primary->base) : nullptr;
+			}
+			const uint32_t slot = function->vtable_slot;
+			if (chain != home || slot >= home->virtuals->vtable_size ||
+				slot >= dynamic->virtuals->vtable_size ||
+				home_slots[slot].function != function ||
+				complete_slots[slot].introducer != home_slots[slot].introducer ||
+				complete_slots[slot].kind != SlotKind::Function)
+				return fail(expr.location, "a virtual function call outside the supported constant-expression primary chain");
+			const FunctionEntity* overrider = complete_slots[slot].function;
+			if (overrider == nullptr || overrider->pure ||
+				overrider->type->canonical->element != function->type->canonical->element)
+				return fail(expr.location, "a virtual function call with unsupported final overrider in a constant expression");
+			object.type = analyzer_.types_.qualified(root->unqualified, object.type->cv);
+			const ClassEntity* final_home = ClassOf(overrider->owner->entity->type);
+			if (final_home == nullptr || (dynamic != final_home && !to_base(object, final_home, expr.location)))
+				return false;
+			function = overrider;
+		}
 		if (function->destructor)
 		{
 			if (cxx20_)
 				return end_lifetime(object, expr.location);
 			if (function->trivial)
 				return true;
+		}
+		if (function->explicit_object && member)
+		{
+			// Explicit receiver is ordinary argument zero. A value receiver
+			// supplies its expression (not an already evaluated place) for
+			// normal copy initialization, so it is evaluated exactly once.
+			SmallList<Argument, 5> explicit_arguments;
+			Argument receiver = Argument();
+			if (value_receiver)
+			{
+				if (callee->kind != syntax::ExprKind::Member ||
+					static_cast<const syntax::MemberExpr*>(callee)->op != TokenKind::OP_DOT)
+					return fail(expr.location, "by-value explicit object requires a dot receiver");
+				receiver.expr = static_cast<const syntax::MemberExpr*>(callee)->base;
+				receiver.conversion = WithoutParentheses(receiver.expr)->facts->conversion;
+			}
+			else
+			{
+				receiver.bound = true;
+				receiver.place = object;
+			}
+			explicit_arguments.push_back(receiver);
+			for (const Argument& argument : arguments)
+				explicit_arguments.push_back(argument);
+			return invoke(function, nullptr, explicit_arguments.data(),
+				static_cast<uint32_t>(explicit_arguments.size()), result, expr.location);
 		}
 		return invoke(function, member ? &object : nullptr, arguments.data(), count, result, expr.location);
 	}
@@ -216,7 +309,7 @@ bool ConstantInterpreter::call(const syntax::CallExpr& expr, Result& result)
 	if (place.root != RootKind::Function)
 		return fail(expr.location, "a call of an object that is no function");
 	const FunctionEntity* function = static_cast<const FunctionEntity*>(place.entity);
-	if (function->member && !function->is_static)
+	if (function->has_implicit_object())
 		return fail(expr.location, "a member function called without its object");
 	return invoke(function, nullptr, arguments.data(), count, result, expr.location);
 }
@@ -262,10 +355,17 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 	default:
 		return fail(e->location, "an operator call outside constant evaluation");
 	}
-	const bool member = function->member && !function->is_static;
+	const bool member = function->has_implicit_object();
+	const bool static_subscript = function->is_static && function->operator_token == TokenKind::OP_LSQUARE;
 	ConstPlace object;
 	uint32_t first = 0;
-	if (member)
+	if (static_subscript)
+	{
+		if (!discard(*operands[0]))
+			return false;
+		first = 1;
+	}
+	else if (member)
 	{
 		const ClassEntity* home = ClassOf(function->owner->entity->type);
 		if (!object_place(*operands[0], object) ||
@@ -274,8 +374,25 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 		first = 1;
 	}
 	SmallList<Argument, 3> arguments;
+	// Explicit-object compound assignment's supported integral value RHS
+	// is evaluated before the receiver, as assignment syntax requires.
+	// The already evaluated scalar is then bound as ABI parameter one.
+	Argument ordered_rhs = Argument();
+	const bool ordered = function->explicit_object && IsAssignmentOperator(function->operator_token) &&
+		function->operator_token != TokenKind::OP_ASS && count == 2;
+	if (ordered)
+	{
+		ordered_rhs.valued = true;
+		if (!operand(*operands[1], ordered_rhs.value))
+			return false;
+	}
 	for (uint32_t i = first; i < count; ++i)
 	{
+		if (ordered && i == 1)
+		{
+			arguments.push_back(ordered_rhs);
+			continue;
+		}
 		Argument argument = Argument();
 		argument.expr = operands[i];
 		argument.conversion = WithoutParentheses(operands[i])->facts->conversion;
@@ -1158,7 +1275,11 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 	{
 		const syntax::IfStmt& branch = static_cast<const syntax::IfStmt&>(stmt);
 		bool selected = false;
-		bool done = condition(branch.condition, selected, stmt.location);
+		bool done = true;
+		if (branch.consteval_kind == syntax::IfStmt::Consteval::None)
+			done = condition(branch.condition, selected, stmt.location);
+		else
+			selected = branch.consteval_kind == syntax::IfStmt::Consteval::Positive;
 		if (done && selected)
 			done = execute_substatement(*branch.then_branch, flow);
 		else if (done && syntax::LiveElse(branch) != nullptr)
@@ -1425,10 +1546,24 @@ bool ConstantInterpreter::local_variable(
 	// There is no definition or lifetime to start in this frame.
 	if (variable->is_extern || variable->owner->kind == ScopeKind::Namespace)
 		return true;
-	// 7.1.5p3 (C++14): a variable of automatic storage duration; not a
-	// static or thread_local one.
+	// P2647R1: C++23 permits control flow through a block static
+	// declaration if the variable is usable in constant expressions.
+	// That value is already evaluated and attached to its declaration;
+	// do not create a fresh per-call automatic object or rerun its
+	// initializer. Ordinary constant storage and identity remain intact.
 	if (variable->is_static || variable->is_thread_local)
+	{
+		const Type* type = variable->type;
+		const bool const_integral = !type->is_reference() &&
+			(type->cv & kConst) != 0 && (type->cv & kVolatile) == 0 &&
+			(IsIntegralType(type) || type->kind == TypeKind::Enum);
+		if (analyzer_.cxx_edition_ >= 23 && variable->is_static &&
+			!variable->is_thread_local && (type->cv & kVolatile) == 0 &&
+			(variable->is_constexpr || const_integral) &&
+			analyzer_.variable_value(variable) != nullptr)
+			return true;
 		return fail(location, "a static or thread_local variable in a constant expression");
+	}
 	Local local = Local();
 	local.entity = variable;
 	const Type* type = variable->type;

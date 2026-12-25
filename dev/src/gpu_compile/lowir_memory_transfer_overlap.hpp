@@ -41,8 +41,9 @@ struct LowirMemoryTransferOverlap {
     LowirTransferOverlapResult overlap;
 };
 
-// Observe CopyObject instructions. Exclusive slot origins identify a slot,
-// but do not establish an offset for temporary pointers. ZeroInit is omitted.
+// Observe CopyObject instructions. Exclusive slot origins identify a slot;
+// exact decoded and bounds-checked intervals are required for overlap
+// classification. Uncertain offsets preserve unknown. ZeroInit is omitted.
 std::vector<LowirMemoryTransferOverlap> observe_lowir_memory_transfer_overlaps(
     const lowir::FunctionBody& body, const LowirPointerOrigins& origins);
 

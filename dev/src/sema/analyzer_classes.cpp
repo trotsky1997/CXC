@@ -619,6 +619,18 @@ void Analyzer::check_c_record_member(
 
 void Analyzer::class_body(ClassEntity* entity, const syntax::ClassSpecifier& specifier, Scope* parent, Scope* print)
 {
+	// The class-head has named its class. An out-of-class nested
+	// class definition can be entered while its enclosing declaration's
+	// specifiers are being processed, but its own base/member declarations
+	// are not before that declarator-id. Restore the caller's phase after
+	// leaving the class, including deferred class work.
+	struct RestoreOwnerSpecifierPhase
+	{
+		bool& phase;
+		bool saved;
+		~RestoreOwnerSpecifierPhase() { phase = saved; }
+	} restore_owner{ owner_specifiers_, owner_specifiers_ };
+	owner_specifiers_ = false;
 	Scope* scope = new_scope(ScopeKind::Class, parent, print, entity, entity->label);
 	entity->scope = scope;
 	entity->is_final = specifier.final;
@@ -711,6 +723,55 @@ void Analyzer::class_body(ClassEntity* entity, const syntax::ClassSpecifier& spe
 	if (semantic() && template_depth_ == 0)
 	{
 		declare_destructor(entity, specifier.location);
+		if (cxx20_)
+		{
+			// P0848R3 [dcl.fct.def.default]: defaulted special members
+			// which are not eligible are defined as deleted. All
+			// default constructors are of the same eligibility kind
+			// even when their parameter lists (with defaults) differ.
+			// CWG 2595: consider only satisfied stronger constraints.
+			const NameEntry* entry = names_.find(entity->scope, constructor_key_);
+			SmallList<FunctionEntity*, 4> defaults;
+			bool constrained = false, defaulted = false;
+			for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr;
+				node = node->next)
+			{
+				auto* function = static_cast<FunctionEntity*>(node->binding->entity);
+				if (function->implicit || function->templated || function->inherited != nullptr)
+					continue;
+				const Type* type = function->type->canonical;
+				bool matches = true;
+				for (uint32_t i = 0; matches && i < type->param_count; ++i)
+					matches = function->default_arguments != nullptr && function->default_arguments[i] != nullptr;
+				if (!matches)
+					continue;
+				defaulted = defaulted || function->defaulted;
+				constrained = constrained || function_constraint(function) != nullptr;
+				defaults.push_back(function);
+			}
+			if (constrained && defaulted)
+			{
+				SmallList<FunctionEntity*, 4> satisfied;
+				for (FunctionEntity* function : defaults)
+					if (function_constraints_satisfied(function))
+						satisfied.push_back(function);
+				for (FunctionEntity* function : defaults)
+				{
+					if (!function->defaulted || function->deleted)
+						continue;
+					bool eligible = false;
+					for (const FunctionEntity* other : satisfied)
+						eligible = eligible || other == function;
+					for (const FunctionEntity* other : satisfied)
+						if (eligible && other != function &&
+							function_constraints_subsume(other, function) &&
+							!function_constraints_subsume(function, other))
+							eligible = false;
+					if (!eligible)
+						function->deleted = true;
+				}
+			}
+		}
 		if (entity->inherits_constructors != nullptr)
 			declare_inherited_constructors(entity);
 		// The implicit copy and move members wait for a demand, but

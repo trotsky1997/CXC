@@ -1,4 +1,5 @@
 #include "syntax/parser.h"
+#include "syntax/module_intent_document.h"
 
 #include "lex/identifier_table.h"
 #include "preprocess/preprocessor.h"
@@ -6,8 +7,8 @@
 namespace syntax {
 
 Parser::Parser(ParseTokenStream& tokens, IdentifierTable& identifiers, Arena& arena, bool hosted, bool cxx14,
-	bool cxx17, bool c_source, bool lexical_hints, bool cxx20, bool cxx29)
-	: ParserState(tokens, identifiers, arena, hosted, cxx14, cxx17, c_source, lexical_hints, cxx20, cxx29)
+	bool cxx17, bool c_source, bool lexical_hints, bool cxx20, bool cxx29, bool cxx23)
+	: ParserState(tokens, identifiers, arena, hosted, cxx14, cxx17, c_source, lexical_hints, cxx20, cxx29), cxx23_(cxx23 || cxx29)
 {}
 
 void Parser::require_cxx_extension(
@@ -56,6 +57,58 @@ TranslationUnit* Parser::parse_translation_unit()
 	unit->assembly_declarations = assembly_environment_;
 	unit->has_inline_assembly = has_inline_assembly_;
 	return unit;
+}
+
+bool Parser::parse_module_intent_document(ModuleIntentDocument& result)
+{
+    result = {};
+    if (c_source_ || !cxx20_) return fail();
+    char marker;
+    stack_base_ = reinterpret_cast<uintptr_t>(&marker);
+    ModuleIntentDocument pending;
+    auto first = inspect_native_module_intent(tokens_);
+    if (!first || first->kind != "module-interface" ||
+        !first->complete_introducer) return fail();
+    pending.introducer = *first;
+    for (uint32_t n = first->recognized_tokens; n; --n) next();
+
+    while (!tok().is_end())
+    {
+        failed_template_lists_.clear();
+        angle_fences_.clear();
+        const auto token = tok();
+        const auto category = token.is_identifier()
+            ? scopes_.lookup(token.identifier, false).category : NameCategory::None;
+        const auto intent = native_module_introducer(token) &&
+            category != NameCategory::Type && category != NameCategory::TypeTemplate
+            ? inspect_native_module_intent(tokens_) : std::nullopt;
+        if (intent && (intent->kind == "module-import" ||
+                       intent->kind == "standard-library-import"))
+        {
+            if (!intent->complete_introducer) return fail();
+            pending.imports.push_back(*intent);
+            for (uint32_t n = intent->recognized_tokens; n; --n) next();
+            continue;
+        }
+        if (intent && intent->kind == "export-block")
+        {
+            next(); next(); // export {
+            ListFrame<Decl*> block(decls_);
+            if (!parse_declaration_seq(block, true, DeclContext::Namespace) ||
+                !expect(TokenKind::OP_RBRACE)) return false;
+            for (uint32_t i = 0; i < block.size(); ++i)
+                pending.declarations.push_back({block[i], intent->location, WrittenExportForm::Block});
+            continue;
+        }
+        if (intent && intent->kind != "export-declaration") return fail();
+        if (intent) next(); // export before a genuine declaration
+        Decl* decl = parse_declaration(DeclContext::Namespace);
+        if (!decl) return false;
+        pending.declarations.push_back({decl, intent ? intent->location : 0,
+            intent ? WrittenExportForm::Direct : WrittenExportForm::None});
+    }
+    result = std::move(pending);
+    return true;
 }
 
 bool Parser::parse_declaration_seq(ListFrame<Decl*>& list, bool until_brace, DeclContext context)

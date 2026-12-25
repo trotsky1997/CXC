@@ -1265,8 +1265,56 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 			Scope* const saved_home = placeholder_home_;
 			if (friend_namespace != nullptr)
 				placeholder_home_ = friend_namespace;
-			type = apply_suffix(
-				suffix, type, after, current->location, &suffix == member_suffix ? member : nullptr, use);
+			// Initial reference-only slice: named non-template member
+			// declarations in their defining class, with a single direct
+			// function suffix. Other contexts remain explicitly rejected.
+			const ClassEntity* explicit_owner = nullptr;
+			if (suffix.kind == syntax::DeclaratorSuffixKind::Function &&
+				!suffix.parameters->parameters.empty() && suffix.parameters->parameters[0]->explicit_object)
+			{
+				const Scope* owner = declaration_scope(scope);
+				const bool increment_or_decrement = info.name != nullptr &&
+					info.name->last().kind == syntax::NameComponentKind::Operator &&
+					(info.name->last().op == TokenKind::OP_INC || info.name->last().op == TokenKind::OP_DEC) &&
+					(suffix.parameters->parameters.size == 1 || suffix.parameters->parameters.size == 2);
+				const bool named_receiver_only = info.name != nullptr && template_depth_ != 0 &&
+					info.name->last().kind == syntax::NameComponentKind::Identifier &&
+					suffix.parameters->parameters.size == 1;
+				const bool compound_assignment = info.name != nullptr && template_depth_ != 0 &&
+					info.name->last().kind == syntax::NameComponentKind::Operator &&
+					IsAssignmentOperator(info.name->last().op) && info.name->last().op != TokenKind::OP_ASS &&
+					suffix.parameters->parameters.size == 2;
+				if (use == DeclaratorUse::Declaration && specifiers != nullptr &&
+					!specifiers->is_static && !specifiers->is_virtual && !specifiers->is_friend &&
+					!specifiers->is_typedef && (template_depth_ == 0 || named_receiver_only || increment_or_decrement || compound_assignment) &&
+					info.qualifier == nullptr &&
+					owner->kind == ScopeKind::Class && owner->entity != nullptr &&
+					current == declarator && current->nested == nullptr && current->pointers.empty() &&
+					current->suffixes.size == 1 && info.name != nullptr &&
+					((info.name->last().kind == syntax::NameComponentKind::Identifier &&
+						info.name->last().identifier != owner->entity->name) || increment_or_decrement || compound_assignment))
+					explicit_owner = static_cast<const ClassEntity*>(owner->entity);
+				if (explicit_owner == nullptr)
+					error(current->location, "explicit object parameters require a supported concrete non-static member");
+			}
+			type = apply_suffix(suffix, type, after, current->location,
+				&suffix == member_suffix ? member : nullptr, use, explicit_owner);
+			if (failed())
+				return info;
+			if (explicit_owner != nullptr && template_depth_ != 0 &&
+				info.name->last().kind == syntax::NameComponentKind::Identifier &&
+				(type->param_count != 1 ||
+					(type->params[0]->is_reference() ? type->params[0]->element : type->params[0])->unqualified->kind != TypeKind::TemplateParameter))
+				error(current->location, "named deduced explicit objects currently require a sole dependent receiver");
+			if (explicit_owner != nullptr &&
+				(type->function_cv != 0 || type->ref != RefQualifier::None || type->variadic))
+				error(current->location, "cv/ref qualifiers or variadic explicit-object members are unsupported");
+			if (explicit_owner != nullptr && info.name->last().kind == syntax::NameComponentKind::Operator &&
+				(info.name->last().op == TokenKind::OP_INC || info.name->last().op == TokenKind::OP_DEC) &&
+				type->param_count == 2 &&
+				(type->params[1]->canonical != types_.fundamental(FundamentalType::Int) ||
+					suffix.parameters->parameters[1]->default_argument != nullptr))
+				error(current->location, "explicit-object postfix increment/decrement requires a plain int dummy parameter");
 			if (friend_namespace != nullptr)
 				placeholder_home_ = saved_home;
 			if (failed())
@@ -1541,7 +1589,7 @@ const Type* Analyzer::checked_array(const Type* element, uint64_t bound, uint32_
 }
 
 const Type* Analyzer::apply_suffix(const syntax::DeclaratorSuffix& suffix, const Type* type, Scope* scope,
-	uint32_t location, const ClassEntity* member, DeclaratorUse use)
+	uint32_t location, const ClassEntity* member, DeclaratorUse use, const ClassEntity* explicit_owner)
 {
 	if (suffix.kind == syntax::DeclaratorSuffixKind::Array)
 	{
@@ -1630,7 +1678,8 @@ const Type* Analyzer::apply_suffix(const syntax::DeclaratorSuffix& suffix, const
 		if (id != nullptr && id->last().kind == syntax::NameComponentKind::Identifier)
 			check_template_parameter_name(scope, id->last().identifier, parameter->location);
 		const Type* parameter_type = this->parameter_type(
-			*parameter, earlier != nullptr ? earlier : scope, c_definition ? next_parameter_bound : nullptr);
+			*parameter, earlier != nullptr ? earlier : scope, c_definition ? next_parameter_bound : nullptr,
+			index == 0 ? explicit_owner : nullptr);
 		if (failed())
 		{
 			parameter_scratch_.resize(base);
@@ -1868,8 +1917,14 @@ Binding* Analyzer::declare_parameter(
 }
 
 const Type* Analyzer::parameter_type(
-	const syntax::ParameterDeclaration& parameter, Scope* scope, RuntimeTypeEvaluation** runtime_bounds)
+	const syntax::ParameterDeclaration& parameter, Scope* scope, RuntimeTypeEvaluation** runtime_bounds,
+	const ClassEntity* explicit_owner)
 {
+	// This syntax requires explicit-object overload resolution and calling
+	// convention support. Reject it until the complete path is available;
+	// treating it as an ordinary member parameter would miscompile calls.
+	if (parameter.explicit_object && explicit_owner == nullptr)
+		error(parameter.location, "explicit object parameter semantics are not yet implemented in this context");
 	Specifiers specifiers;
 	this->specifiers(parameter.specifiers, scope, specifiers, false);
 	if (c_source_)
@@ -1909,6 +1964,10 @@ const Type* Analyzer::parameter_type(
 		error(parameter.location, "a parameter declarator-id must be an unqualified identifier");
 	if (info.virt_suffix != nullptr)
 		error(parameter.location, "a virt-specifier in a parameter declaration");
+	const Type* receiver = info.type->is_reference() ? info.type->element : info.type;
+	if (parameter.explicit_object && ClassOf(receiver) != explicit_owner &&
+		!(template_depth_ != 0 && receiver->kind == TypeKind::TemplateParameter))
+		error(parameter.location, "only concrete-class or deduced template explicit objects are supported");
 	return info.type;
 }
 

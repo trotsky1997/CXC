@@ -239,6 +239,27 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
             observations << ",\"expectedContext\":";
             editor_dump_detail::WriteString(observations,expected_context);
         }
+        EditorOptionalValueAccess optional_access;
+        if (observation.source_expression &&
+            ObserveEditorOptionalValueAccess(*observation.source_expression, optional_access)) {
+            const auto& member = *static_cast<const syntax::MemberExpr*>(optional_access.member);
+            if (member.member && member.member->components.size) {
+                const auto& last = member.member->components[member.member->components.size-1];
+                if (last.kind == syntax::NameComponentKind::Identifier && last.identifier) {
+                    const auto point = editor_identifier_location(positions, last.location,
+                        std::string(last.identifier->spelling,last.identifier->length));
+                    observations << ",\"optionalValueAccess\":{\"state\":";
+                    editor_dump_detail::WriteString(observations,
+                        optional_access.state==EditorOptionalState::DisengagedTemporary ?
+                        "disengaged-temporary" : "unknown");
+                    observations << ",\"receiverTypeId\":";
+                    WriteTypeId(observations,types,optional_access.receiver_type);
+                    observations << ",\"member\":{";
+                    WriteLocation(observations,point);
+                    observations << "}}";
+                }
+            }
+        }
         EditorConversionLint conversion_kind;
         if (expr && ClassifyEditorConversion(*expr, conversion_kind)) {
             const char* kind = conversion_kind == EditorConversionLint::IntegerRangeExclusion ? "integer-range-exclusion" :

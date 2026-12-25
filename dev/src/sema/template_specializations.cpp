@@ -499,16 +499,68 @@ FunctionEntity* Analyzer::instantiated_function(const DeclaratorInfo& info, Scop
 	// function of a class template specialization of the declared type,
 	// else a function template's (or member template's) specialization.
 	const syntax::NameComponent& last = info.name->last();
+	bool unsatisfied_member = false;
 	if (info.qualifier != nullptr && instance_class(info.qualifier) && !last.has_arguments)
 	{
 		const DeclaredName name = declared_name(*info.name, info.qualifier);
 		implicit_members_for(info.qualifier, name.key);
 		const Type* signature = name.kind == syntax::NameComponentKind::Conversion ? info.type->canonical
 																				   : signature_of(info.type);
-		const FunctionList* same = names_.overload(info.qualifier, name.key, signature);
-		if (same != nullptr && same->binding->entity->owner == info.qualifier)
+		// P0848R3 [temp.explicit]: a named prospective destructor
+		// instantiation must name the class's selected destructor, not
+		// whichever overload with the same signature is first in lookup.
+		if (cxx20_ && name.kind == syntax::NameComponentKind::Destructor)
 		{
-			FunctionEntity* function = static_cast<FunctionEntity*>(same->binding->entity);
+			auto* cls = static_cast<ClassEntity*>(info.qualifier->entity);
+			FunctionEntity* selected = cls->destructor;
+			if (selected == nullptr || selected->owner != info.qualifier ||
+				signature_of(selected->type) != signature ||
+				selected->type->canonical->element != info.type->canonical->element)
+				error(location, "an explicit instantiation matches no selected destructor");
+			if (!selected->instantiated && !selected->explicit_specialization)
+				error(location, "an explicit instantiation of a member that is not instantiated");
+			return selected;
+		}
+		const FunctionList* same = names_.overload(info.qualifier, name.key, signature);
+		FunctionEntity* function = same != nullptr && same->binding->entity->owner == info.qualifier
+			? static_cast<FunctionEntity*>(same->binding->entity) : nullptr;
+		if (cxx20_ && function != nullptr)
+		{
+			// A named explicit instantiation must satisfy its member's
+			// associated constraints. A signature can have disjoint
+			// constrained declarations: select the sole satisfied match,
+			// rather than the overload index's arbitrary first node.
+			const NameEntry* entry = names_.find(info.qualifier, name.key);
+			SmallList<FunctionEntity*, 4> matching;
+			bool constrained = false;
+			for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr;
+				node = node->next)
+			{
+				auto* member = static_cast<FunctionEntity*>(node->binding->entity);
+				if (member->owner != info.qualifier || member->templated || member->primary != nullptr ||
+					member->signature != signature ||
+					member->type->canonical->element != info.type->canonical->element)
+					continue;
+				constrained = constrained || function_constraint(member) != nullptr;
+				matching.push_back(member);
+			}
+			if (constrained)
+			{
+				FunctionEntity* selected = nullptr;
+				for (FunctionEntity* member : matching)
+				{
+					if (!function_constraints_satisfied(member))
+						continue;
+					if (selected != nullptr && selected != member)
+						error(location, "explicit instantiation of multiple satisfied constrained members is unsupported");
+					selected = member;
+				}
+				unsatisfied_member = selected == nullptr;
+				function = selected;
+			}
+		}
+		if (function != nullptr)
+		{
 			if (function->type->canonical->element != info.type->canonical->element)
 				error(location, "an explicit instantiation's return type differs from the member's");
 			if (!function->instantiated && !function->explicit_specialization)
@@ -518,7 +570,8 @@ FunctionEntity* Analyzer::instantiated_function(const DeclaratorInfo& info, Scop
 	}
 	FunctionEntity* function = declared_specialization(info, scope, location);
 	if (function == nullptr)
-		error(location, "an explicit instantiation matches no function template specialization");
+		error(location, unsatisfied_member ? "an explicit instantiation has unsatisfied member constraints"
+										   : "an explicit instantiation matches no function template specialization");
 	return function;
 }
 
@@ -1148,7 +1201,8 @@ void Analyzer::indexed_partials(
 }
 
 ClassEntity* Analyzer::partial_of_arguments(
-	ClassEntity* templ, const Type* const* arguments, uint32_t count, Scope* scope, bool redeclaration)
+	ClassEntity* templ, const Type* const* arguments, uint32_t count, Scope* scope, bool redeclaration,
+	Scope* redeclaration_head)
 {
 	// The partial specialization declared with this canonical argument list
 	// (a redeclaration's; the current instantiation a dependent template-id
@@ -1159,11 +1213,25 @@ ClassEntity* Analyzer::partial_of_arguments(
 	ClassEntity* entity = found == nullptr ? nullptr : *found;
 	if (!cxx20_ || scope == nullptr)
 		return entity;
+	const syntax::TemplateParameterList* list = template_list_;
+	const syntax::Expr* clause = current_template_constraint();
+	Scope* constraint_scope = scope;
+	if (redeclaration && redeclaration_head != nullptr)
+	{
+		// Match the enclosing partial specialization's declared head
+		// (including type-constraints), never a nested member's clause.
+		const uint32_t list_index = template_list_index_.find(redeclaration_head);
+		if (list_index == PointerMap::kMissing)
+			return nullptr;
+		list = template_lists_[list_index];
+		const uint32_t clause_index = template_clause_index_.find(redeclaration_head);
+		clause = clause_index == PointerMap::kMissing ? nullptr : template_clauses_[clause_index];
+		constraint_scope = redeclaration_head;
+	}
 	while (entity != nullptr)
 	{
-		if (redeclaration ? template_constraints_equivalent(
-								entity->templ->head, current_template_constraint(), template_list_, scope)
-						  : current_instantiation(entity, scope))
+		if (redeclaration ? template_constraints_equivalent(entity->templ->head, clause, list, constraint_scope)
+					  : current_instantiation(entity, scope))
 			return entity;
 		const uint32_t previous = partial_argument_predecessor_index_.find(entity);
 		entity = previous == PointerMap::kMissing ? nullptr : partial_argument_predecessors_[previous];

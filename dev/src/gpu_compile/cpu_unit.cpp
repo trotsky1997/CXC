@@ -19,6 +19,13 @@ int main() {
     FlowGraph chain{{0, 0, 1, 2}, {0, 1}, {1, 0, 0}, {0, 0, 0}};
     auto flow = solve_flow(chain, Device::cpu, 4);
     assert(flow && flow.used == Device::cpu && flow.value.values == std::vector<std::uint64_t>({1, 1, 1}));
+    // Same fixture as device-unit; the fourth sweep confirms convergence.
+    const FlowGraph diamond{{0, 0, 1, 2, 4}, {0, 1, 1, 2}, {1, 2, 4, 0}, {0, 0, 0, 0}};
+    auto diamond_flow = flow_cpu(diamond, 4);
+    assert(diamond_flow && diamond_flow.value.rounds == 4);
+    assert(diamond_flow.value.values == std::vector<std::uint64_t>({1, 3, 7, 7}));
+    assert(!flow_cpu(diamond, 3));
+    assert(!flow_cpu(diamond, 0));
     FlowGraph cycle{{0, 1, 2}, {1, 0}, {0, 0}, {0, 0}};
     flow = flow_cpu(cycle, 3);
     assert(flow && flow.value.values == std::vector<std::uint64_t>({0, 0}));

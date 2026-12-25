@@ -15,5 +15,22 @@
   "subtitle": [
     "The compiler for CX",
     "CX 的 C++ 编译器"
-  ]
+  ],
+  "manualSections": {
+    "guides": [
+      "setup",
+      "cpp2",
+      "modules",
+      "bootstrap",
+      "contribute",
+      "driver",
+      "compiler-guide"
+    ],
+    "reference": [
+      "experiments",
+      "safety",
+      "runtime",
+      "cli-reference"
+    ]
+  }
 }

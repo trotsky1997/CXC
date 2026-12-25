@@ -19,9 +19,53 @@ FactIndex index_facts(const std::vector<LowirFunctionConstProp>& facts)
     return index;
 }
 
-ConstFact argument_fact(const lowir::FunctionBody& body, lowir::Value argument,
-                        const ConstPropResult* facts)
+// A direct literal has no temporary whose propagation can establish its
+// value. Use only a known named parameter boundary to interpret its bits.
+ConstFact integer_literal_fact(const lowir::Program& program, const lowir::FunctionBody& body,
+                               const lowir::Signature* signature, lowir::InstId call,
+                               std::uint32_t ordinal, lowir::Value argument)
 {
+    if (argument.index >= body.literals.size()) return {ConstState::invalid, {}};
+    if (!signature || ordinal >= signature->parameter_count) return {};
+    const std::size_t first = signature->first_parameter;
+    if (first > program.parameters.size() ||
+        signature->parameter_count > program.parameters.size() - first)
+        return {ConstState::invalid, {}};
+    const auto kind = program.parameters[first + ordinal].type.kind();
+    unsigned width = 0;
+    switch (kind) {
+    case lowir::TypeKind::I8: case lowir::TypeKind::U8: width = 8; break;
+    case lowir::TypeKind::I16: case lowir::TypeKind::U16: width = 16; break;
+    case lowir::TypeKind::I32: case lowir::TypeKind::U32: width = 32; break;
+    case lowir::TypeKind::I64: width = 64; break;
+    default: return {ConstState::unsupported, {}};
+    }
+    // Do not guess if an explicit passed-view fact conflicts with the
+    // named parameter type or describes an aggregate ABI.
+    for (const auto& fact : body.argument_facts) {
+        if (fact.call != call || fact.argument != ordinal) continue;
+        if ((fact.type() != lowir::TypeKind::Void && fact.type() != kind) ||
+            fact.classes != 0 || fact.shape().element != ir_model::AggregateElement::None)
+            return {ConstState::unsupported, {}};
+    }
+    const auto& literal = body.literals[argument.index];
+    // LowIR integer_literal(int64_t) sign-extends the *bit pattern*
+    // to its 128-bit carrier, including unsigned i64 high-bit values.
+    // Both the zero-high representation and canonical sign extension
+    // denote the same low 64 bits at the supported named boundary.
+    // Other high words are outside this bounded literal observation.
+    const bool sign_extended = literal.high == ~std::uint64_t(0) && (literal.low >> 63) != 0;
+    if (literal.high != 0 && !sign_extended) return {ConstState::unsupported, {}};
+    const std::uint64_t mask = width == 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << width) - 1;
+    return {ConstState::known, literal.low & mask};
+}
+
+ConstFact argument_fact(const lowir::Program& program, const lowir::FunctionBody& body,
+                        const lowir::Signature* signature, lowir::InstId call,
+                        std::uint32_t ordinal, lowir::Value argument, const ConstPropResult* facts)
+{
+    if (argument.is(lowir::ValueKind::Integer))
+        return integer_literal_fact(program, body, signature, call, ordinal, argument);
     if (!argument.is(lowir::ValueKind::Temp)) return {};
     const auto temp = argument.index;
     if (temp >= body.temps.size()) return {ConstState::invalid, {}};
@@ -76,7 +120,7 @@ LowirDirectCallConstants analyze_lowir_direct_call_constants(
             row.location = location;
             row.argument = body.operands[first + ordinal];
             if (row.argument.is(lowir::ValueKind::Temp)) row.temp = row.argument.index;
-            row.fact = argument_fact(body, row.argument, caller);
+            row.fact = argument_fact(program, body, signature, edge.instruction, ordinal, row.argument, caller);
             result.arguments.push_back(row);
         }
     }

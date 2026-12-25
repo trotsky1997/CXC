@@ -663,15 +663,29 @@ ExprFacts* Analyzer::overloaded_operator(
 				sequences_.resize(first);
 		}
 	}
+	// Static single-index subscript: every viable candidate must be a
+	// static member in this initial slice. Mixed viable built-in or
+	// non-static candidate ordering remains explicitly unsupported.
+	bool static_subscript = false, other_subscript = false;
+	if (op == TokenKind::OP_LSQUARE)
+		for (const Candidate& candidate : candidates_)
+		{
+			if (candidate.function != nullptr && candidate.function->is_static)
+				static_subscript = true;
+			else
+				other_subscript = true;
+		}
+	if (static_subscript && other_subscript)
+		error(expr.location, "mixed static/non-static subscript overloads are not yet supported");
 	size_t best = 0;
 	for (size_t i = 1; i < candidates_.size(); ++i)
 	{
-		if (compare_candidates(candidates_[i], candidates_[best], count, false) > 0)
+		if (compare_candidates(candidates_[i], candidates_[best], count, static_subscript) > 0)
 			best = i;
 	}
 	for (size_t i = 0; i < candidates_.size(); ++i)
 	{
-		if (i != best && compare_candidates(candidates_[best], candidates_[i], count, false) <= 0)
+		if (i != best && compare_candidates(candidates_[best], candidates_[i], count, static_subscript) <= 0)
 		{
 			substitution_error(expr.location, "ambiguous overloaded operator");
 			return nullptr;
@@ -710,12 +724,12 @@ ExprFacts* Analyzer::selected_operator(const syntax::Expr& expr, TokenKind op,
 	// Clause 11: a member operator function is named in the left operand's
 	// class (13.3.1.2p3, 11.2p5), its member of an unambiguous base
 	// subobject there (10.2, 5.2.5p5).
-	if (member)
+	if (member || (selected->is_static && op == TokenKind::OP_LSQUARE))
 	{
 		const ClassEntity* cls = ClassOf(operands[0]->facts->type);
 		const LookupResult members = names_.qualified(cls->scope, operator_key(op), LookupFilter::Ordinary);
 		check_function_access(selected, members.found() ? members.functions : nullptr, cls, cls, scope, expr.location);
-		if (!member_subobject(expr, selected, cls, cls, expr.location))
+		if (member && !member_subobject(expr, selected, cls, cls, expr.location))
 			return nullptr;
 	}
 	operator_conversions(operands, selected, chosen, scope);
@@ -758,9 +772,17 @@ bool Analyzer::operator_function_candidates(TokenKind op, const syntax::Slice<sy
 		// Filter a fixed parameter count before deduction can instantiate an
 		// unusable candidate's return type (13.3.2p2). In particular, prefix
 		// and postfix increment/decrement have different arities (13.5.7).
-		const bool member = candidate->member && !candidate->is_static;
-		const uint32_t expected = count - (member ? 1 : 0) + (postfix ? 1 : 0);
+		const bool member = candidate->has_implicit_object();
+		const bool static_subscript = candidate->is_static && op == TokenKind::OP_LSQUARE;
+		const bool receiver_slot = member || static_subscript;
+		const uint32_t expected = count - (receiver_slot ? 1 : 0) + (postfix ? 1 : 0);
 		if (!PossibleOperatorArity(candidate->type->canonical, expected))
+			continue;
+		// [over.match.viable]: a non-template operator (including a
+		// non-template member of a class template) must satisfy its
+		// associated constraints, just as in ordinary call resolution.
+		// A function template's constraints are checked by deduction below.
+		if (cxx20_ && !candidate->templated && !function_constraints_satisfied(candidate))
 			continue;
 		// A function template's candidate is the specialization its operands
 		// deduce (13.3.1p7, 14.8.2.1; a member's from those after the
@@ -769,7 +791,7 @@ bool Analyzer::operator_function_candidates(TokenKind op, const syntax::Slice<sy
 		if (candidate->templated)
 		{
 			syntax::Slice<syntax::Expr*> arguments = operands;
-			if (candidate->member && !candidate->is_static)
+			if (receiver_slot)
 			{
 				++arguments.data;
 				--arguments.size;
@@ -811,10 +833,12 @@ bool Analyzer::operator_function_candidates(TokenKind op, const syntax::Slice<sy
 			// object's owner for ranking (13.3.1p4). The selected call still
 			// converts to the declaring base. Other operators compete with
 			// non-members using their own class.
-			if (i == 0 && member)
+			if (i == 0 && static_subscript)
+				slot = Conversion();
+			else if (i == 0 && member)
 				viable = object_sequence(operands[0]->facts, function, members_only, slot);
 			else
-				viable = implicit_sequence(*operands[i], type->params[i - (member ? 1 : 0)], slot);
+				viable = implicit_sequence(*operands[i], type->params[i - (receiver_slot ? 1 : 0)], slot);
 		}
 		if (!viable)
 		{
@@ -830,7 +854,9 @@ void Analyzer::operator_conversions(
 	const syntax::Slice<syntax::Expr*>& operands, FunctionEntity* selected, const Candidate& chosen, Scope* scope)
 {
 	const uint32_t count = operands.size;
-	const bool member = selected->member && !selected->is_static;
+	const bool member = selected->has_implicit_object();
+	const bool static_subscript = selected->is_static && selected->operator_token == TokenKind::OP_LSQUARE;
+	const uint32_t receiver_slot = member || static_subscript ? 1u : 0u;
 	// The operands' conversions: the object's to the member's class, each
 	// argument's to its parameter (the sequences taken out of the scratch
 	// first: a class parameter's copy resolves its constructor).
@@ -839,11 +865,13 @@ void Analyzer::operator_conversions(
 		argument_scratch_.push_back(sequences_[chosen.first + i]);
 	for (uint32_t i = 0; i < count; ++i)
 	{
+		if (i == 0 && static_subscript)
+			continue; // sequencing only; no implicit ABI parameter
 		Conversion conversion = argument_scratch_[scratch + i];
 		if (operands[i]->kind == syntax::ExprKind::BracedInit)
 		{
 			list_argument(static_cast<const syntax::BracedInitList&>(*operands[i]),
-				selected->type->canonical->params[i - (member ? 1 : 0)], scope, operands[i]->location);
+				selected->type->canonical->params[i - receiver_slot], scope, operands[i]->location);
 			continue;
 		}
 		if (i == 0 && member)
@@ -856,7 +884,7 @@ void Analyzer::operator_conversions(
 			// An overloaded function name: resolved to its parameter's target
 			// (13.4), as a call argument is.
 			expression_scope_ = scope;
-			convert(*operands[i], selected->type->canonical->params[i - (member ? 1 : 0)], false);
+			convert(*operands[i], selected->type->canonical->params[i - receiver_slot], false);
 			continue;
 		}
 		conversion.initialization = true;
@@ -883,7 +911,7 @@ void Analyzer::operator_conversions(
 		// derived one) is initialized by the constructor it selects.
 		if (i == 0 && member)
 			continue;
-		const Type* parameter = selected->type->canonical->params[i - (member ? 1 : 0)];
+		const Type* parameter = selected->type->canonical->params[i - receiver_slot];
 		ClassEntity* cls = parameter->is_reference() ? nullptr : const_cast<ClassEntity*>(ClassOf(parameter));
 		// 5.2.2p4: a class parameter is destroyed in the caller's context.
 		if (cls != nullptr)

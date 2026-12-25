@@ -1704,6 +1704,38 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	specializing_.pop_back();
 	if (type == nullptr || type->kind != TypeKind::Function)
 		return nullptr;
+	if (primary->explicit_object)
+	{
+		// The bounded increment/decrement slice supports a deduced receiver of the
+		// member's own class. The postfix dummy parameter must be int;
+		// it does not participate in deducing the receiver.
+		const bool increment_or_decrement =
+			primary->operator_token == TokenKind::OP_INC || primary->operator_token == TokenKind::OP_DEC;
+		const bool compound_assignment = IsAssignmentOperator(primary->operator_token) &&
+			primary->operator_token != TokenKind::OP_ASS;
+		if (increment_or_decrement)
+		{
+			if ((type->param_count != 1 && type->param_count != 2) ||
+				(type->param_count == 2 && type->params[1]->canonical != types_.fundamental(FundamentalType::Int)))
+				return nullptr;
+		}
+		else if (compound_assignment)
+		{
+			// This ordered-evaluation slice handles integral by-value RHS
+			// parameters. A reference or class RHS needs its own lifetime
+			// staging; do not emit it using the scalar shortcut.
+			if (type->param_count != 2 || type->params[1]->is_reference() || !IsIntegralType(type->params[1]))
+				return nullptr;
+		}
+		else if (primary->is_operator || primary->constructor || primary->conversion ||
+			type->param_count != 1)
+			return nullptr;
+		const Type* receiver = type->params[0];
+		if (receiver->is_reference())
+			receiver = receiver->element;
+		if (ClassOf(receiver) != ClassOf(primary->owner->entity->type))
+			return nullptr;
+	}
 	if (Entity** found = specializations_.find(probe))
 		return static_cast<FunctionEntity*>(*found);
 	FunctionEntity* function = new_entity<FunctionEntity>(EntityKind::Function, primary->name, primary->owner, type);
@@ -1711,6 +1743,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	function->member = primary->member;
 	function->public_special_access = primary->public_special_access;
 	function->is_static = primary->is_static;
+	function->explicit_object = primary->explicit_object;
 	function->constructor = primary->constructor;
 	function->conversion = primary->conversion;
 	function->is_operator = primary->is_operator;
@@ -1723,7 +1756,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	if (pending != PointerMap::kMissing)
 	{
 		const bool earlier = failed();
-		function->is_explicit = specialized_explicit(explicits_[pending], arguments);
+		function->is_explicit = specialized_explicit(explicits_[pending], arguments, primary);
 		if (!earlier && failed())
 			return nullptr;
 	}

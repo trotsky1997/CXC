@@ -177,7 +177,7 @@ bool Analyzer::function_body(FunctionEntity* function, const Type* type, const s
 				}
 			}
 		}
-		else if (function->member && !function->is_static && function->owner->entity != nullptr &&
+		else if (function->has_implicit_object() && function->owner->entity != nullptr &&
 			graph_.closure_call(static_cast<const ClassEntity*>(function->owner->entity)) != function)
 			context.this_type = types_.pointer(types_.qualified(function->owner->entity->type, type->function_cv));
 		body_ = &context;
@@ -216,7 +216,7 @@ bool Analyzer::function_body(FunctionEntity* function, const Type* type, const s
 				}
 			}
 		}
-		else if (function->member && !function->is_static && function->owner->entity != nullptr &&
+		else if (function->has_implicit_object() && function->owner->entity != nullptr &&
 			graph_.closure_call(static_cast<const ClassEntity*>(function->owner->entity)) != function)
 			context.this_type = types_.pointer(types_.qualified(function->owner->entity->type, type->function_cv));
 		body_ = &context;
@@ -653,6 +653,48 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& if_stmt = static_cast<const syntax::IfStmt&>(stmt);
+		if (if_stmt.consteval_kind != syntax::IfStmt::Consteval::None)
+		{
+			// Both arms are checked; only evaluation chooses the branch.
+			// The immediate arm grants its expressions immediate context.
+			if (body_ != nullptr)
+			{
+				body_->contains_consteval_if = true;
+				if (body_->contains_computed_goto)
+					error(stmt.location, "computed goto with if consteval is unsupported");
+			}
+			const auto check_arm = [&](const syntax::Stmt* arm, bool immediate) {
+				if (arm == nullptr)
+					return;
+				Scope* block = new_scope(ScopeKind::Block, scope, scope, nullptr, nullptr);
+				block->consteval_branch = true;
+				struct RestoreArmContext
+				{
+					BodyContext* context;
+					bool prior;
+					~RestoreArmContext()
+					{
+						if (context != nullptr)
+						{
+							context->consteval_immediate_arm = prior;
+							--context->handled;
+						}
+					}
+				};
+				BodyContext* context = body_;
+				RestoreArmContext restore{context, context != nullptr && context->consteval_immediate_arm};
+				if (context != nullptr)
+				{
+					context->consteval_immediate_arm |= immediate;
+					++context->handled; // a case label may not enter this arm
+				}
+				substatement(*arm, block);
+			};
+			const bool positive = if_stmt.consteval_kind == syntax::IfStmt::Consteval::Positive;
+			check_arm(if_stmt.then_branch, positive);
+			check_arm(if_stmt.else_branch, !positive);
+			return;
+		}
 		Scope* block = scope;
 		if (!c_before_c99_)
 		{
@@ -894,6 +936,12 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 		const syntax::GotoStmt& jump = static_cast<const syntax::GotoStmt&>(stmt);
 		if (jump.target != nullptr)
 		{
+			if (body_ != nullptr)
+			{
+				body_->contains_computed_goto = true;
+				if (body_->contains_consteval_if)
+					error(stmt.location, "computed goto with if consteval is unsupported");
+			}
 			if (semantic() && body == nullptr)
 				error(stmt.location, "computed goto requires a function body");
 			// A template's operand is typed where it is instantiated; a type
@@ -1024,8 +1072,13 @@ bool Analyzer::bypasses_initialization(const PendingGoto& jump, const PendingLab
 		--l;
 	}
 	// label_chain_[l] (if any) is the innermost block both are in.
+	for (size_t i = 0; i < g; ++i)
+		if (goto_chain_[i]->consteval_branch)
+			error(jump.location, "goto out of a consteval-if branch");
 	for (size_t i = 0; i < l; ++i)
 	{
+		if (label_chain_[i]->consteval_branch)
+			error(jump.location, "goto into a consteval-if branch");
 		if (label_chain_[i]->handles)
 			error(jump.location, "goto into a try block, handler (15p2) or statement expression");
 	}
@@ -1283,6 +1336,16 @@ void Analyzer::return_statement(const syntax::ValueStmt& stmt, Scope* scope)
 	ExprFacts* facts = typed(*stmt.value, scope);
 	if (facts == nullptr)
 		return;
+	// P2266R3: in a C++23 return operand a move-eligible id-expression
+	// is an xvalue, not merely an lvalue with a special overload trial.
+	// Set its category before placeholder return deduction and keep it
+	// through reference binding and the ordinary initialization path.
+	if (!c_source_ && cxx_edition_ >= 23 && body_->function != nullptr &&
+		facts->category == ValueCategory::LValue && names_automatic_object(*stmt.value))
+	{
+		facts->category = ValueCategory::XValue;
+		facts_of(*WithoutParentheses(stmt.value))->category = ValueCategory::XValue;
+	}
 	if (body_->deduce_result)
 	{
 		if (!check_resolved(*stmt.value))
@@ -1310,7 +1373,8 @@ void Analyzer::return_statement(const syntax::ValueStmt& stmt, Scope* scope)
 			// CWG 1579 and P1825: an eligible entity can initialize a
 			// different result class through a constructor or conversion
 			// function. Keep the successful rvalue conversion's typed facts.
-			if (!names_automatic_object(*stmt.value) || !move_return_conversion(*stmt.value, result))
+			if (cxx_edition_ >= 23 || !names_automatic_object(*stmt.value) ||
+				!move_return_conversion(*stmt.value, result))
 				convert(*stmt.value, result, false);
 			return;
 		}
@@ -1318,7 +1382,8 @@ void Analyzer::return_statement(const syntax::ValueStmt& stmt, Scope* scope)
 		// selection; only a failed resolution retries as an lvalue.
 		ExprFacts* inner = facts_of(*WithoutParentheses(stmt.value));
 		Candidate chosen = Candidate();
-		const bool as_rvalue = names_automatic_object(*stmt.value) && moves_from(cls, *stmt.value, chosen);
+		const bool as_rvalue = cxx_edition_ < 23 &&
+			names_automatic_object(*stmt.value) && moves_from(cls, *stmt.value, chosen);
 		const ValueCategory category = inner->category;
 		if (as_rvalue)
 			inner->category = ValueCategory::XValue;
@@ -1487,6 +1552,16 @@ const Binding* Analyzer::check_id_expression(
 	}
 	if (IsDependentMember(result.binding))
 		return nullptr;
+	// Validate a nondependent bare variable template during the name
+	// walk itself. Contextual access can conservatively defer later
+	// expression typing, but cannot make this invalid template name a
+	// value or postpone its declaration-time diagnostic.
+	if (!last.has_arguments && variable_template_of(result.binding) != nullptr)
+	{
+		if (name.dependent_qualifier)
+			return substitution_error(name.location, "a variable template named without template arguments"), nullptr;
+		error(name.location, "a variable template named without template arguments");
+	}
 	const BindingKind kind = result.binding->kind;
 	if (kind == BindingKind::Namespace || kind == BindingKind::NamespaceAlias)
 		error(name.location, "namespace name used as a value");
@@ -1847,7 +1922,11 @@ void Analyzer::expression_walk(const syntax::Expr* expr, Scope* scope, bool unev
 	{
 		const PendingExpr pending = expression_work_.back();
 		expression_work_.pop_back();
-		expression_names(*pending.expr, scope, pending.unevaluated);
+		const size_t before = expression_work_.size();
+		expression_names(*pending.expr, scope, pending.unevaluated, pending.pack_pattern);
+		if (pending.pack_pattern)
+			for (size_t i = before; i < expression_work_.size(); ++i)
+				expression_work_[i].pack_pattern = true;
 	}
 }
 
@@ -1902,7 +1981,7 @@ bool Analyzer::dependent_object(const syntax::Expr& object, bool arrow, Scope* s
 	return true;
 }
 
-void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool unevaluated)
+void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool unevaluated, bool pack_pattern)
 {
 	// One node; operands go on the work list, so left-nested chains of any
 	// length take constant stack.
@@ -1917,8 +1996,48 @@ void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool une
 		return;
 	case syntax::ExprKind::Id:
 	{
-		const Binding* binding = check_id_expression(
-			*static_cast<const syntax::IdExpr&>(expr).name, scope, false, unevaluated);
+		const syntax::Name& name = *static_cast<const syntax::IdExpr&>(expr).name;
+		// A generic lambda can retain a fold over an already instantiated
+		// enclosing function parameter pack and its own not-yet-bound pack.
+		// The enclosing frame's hidden type-list alias records the length;
+		// the actual variables are the generated function parameters. During
+		// capture discovery capture those variables, not their type alias.
+		// Only accept this in an actual expansion pattern and only when
+		// each generated name resolves to a real parameter.
+		if (pack_pattern && capture_scan_ != nullptr && capture_scan_->expr->has_default &&
+			!name.qualified() && !name.last().has_arguments &&
+			name.last().kind == syntax::NameComponentKind::Identifier)
+		{
+			const LookupResult found = unqualified(scope, name.last().identifier, LookupFilter::Ordinary);
+			const Binding* pack = found.found() && !found.ambiguous ? found.binding : nullptr;
+			if (pack != nullptr && pack->kind == BindingKind::TypeAlias && pack->hidden &&
+				pack->entity == nullptr && pack->type != nullptr && pack->type->kind == TypeKind::Pack &&
+				pack->declared_in != nullptr && pack->declared_in->has_parameter_packs)
+			{
+				std::vector<const Binding*> elements;
+				bool complete = true;
+				for (uint32_t i = 0; i < pack->type->param_count; ++i)
+				{
+					const LookupResult element = unqualified(scope, pack_element_name(pack->name, i),
+						LookupFilter::Ordinary);
+					if (!element.found() || element.ambiguous || element.binding->kind != BindingKind::Parameter ||
+						element.binding->entity == nullptr)
+					{
+						complete = false;
+						break;
+					}
+					elements.push_back(element.binding);
+				}
+				if (complete)
+				{
+					if (!unevaluated)
+						for (const Binding* element : elements)
+							scan_capture(element, expr.location);
+					return;
+				}
+			}
+		}
+		const Binding* binding = check_id_expression(name, scope, false, unevaluated);
 		if (capture_scan_ != nullptr && binding != nullptr && !unevaluated)
 			scan_capture(binding, expr.location);
 		return;
@@ -1971,7 +2090,11 @@ void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool une
 	case syntax::ExprKind::Subscript:
 	{
 		const syntax::SubscriptExpr& subscript = static_cast<const syntax::SubscriptExpr&>(expr);
-		work.push_back(PendingExpr{ subscript.index, unevaluated });
+		if (!subscript.extended_subscript)
+			work.push_back(PendingExpr{ subscript.index, unevaluated });
+		else
+			for (const syntax::Expr* argument : subscript.multi_arguments)
+				work.push_back(PendingExpr{ argument, unevaluated });
 		work.push_back(PendingExpr{ subscript.base, unevaluated });
 		return;
 	}
@@ -2042,12 +2165,12 @@ void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool une
 		return;
 	}
 	case syntax::ExprKind::PackExpansion:
-		work.push_back(PendingExpr{ static_cast<const syntax::PackExpansionExpr&>(expr).pattern, unevaluated });
+		work.push_back(PendingExpr{ static_cast<const syntax::PackExpansionExpr&>(expr).pattern, unevaluated, true });
 		return;
 	case syntax::ExprKind::Fold:
 	{
 		const syntax::FoldExpr& fold = static_cast<const syntax::FoldExpr&>(expr);
-		work.push_back(PendingExpr{ fold.pattern, unevaluated });
+		work.push_back(PendingExpr{ fold.pattern, unevaluated, true });
 		if (fold.init != nullptr)
 			work.push_back(PendingExpr{ fold.init, unevaluated });
 		return;

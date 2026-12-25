@@ -1,4 +1,5 @@
 #include "lowir_memory_transfer_overlap.hpp"
+#include "lowir_local_address.hpp"
 
 namespace cxc { namespace gpu_compile {
 
@@ -39,24 +40,43 @@ LowirTransferOverlapResult classify_lowir_transfer_overlap(
 
 namespace {
 LowirTransferRange transfer_range(lowir::Value value, const LowirPointerOrigins& origins,
+                                  const lowir::FunctionBody& body,
                                   const LowirMemoryCopyFact& copy) {
     LowirTransferRange range;
     if (copy.extent_known)
         range.bytes = copy.bytes;
     using V = lowir::ValueKind;
     if (value.is(V::Slot)) {
-        range.slot = value.index;
-        if (range.slot != lowir::kNoId)
-            range.offset = 0;
+        if (value.index < body.slots.size())
+            range.slot = value.index;
     } else if (value.is(V::Temp)) {
+        bool found = false;
         for (const auto& row : origins.rows) {
             if (row.temp != value.index)
                 continue;
-            if (!row.unknown && row.origins.size() == 1 &&
-                row.origins[0].kind == PointerOriginKind::slot)
-                range.slot = row.origins[0].id;
-            break;
+            if (row.unknown || row.origins.size() != 1 ||
+                row.origins[0].kind != PointerOriginKind::slot ||
+                row.origins[0].id >= body.slots.size() ||
+                (found && range.slot != row.origins[0].id)) {
+                range.slot = lowir::kNoId;
+                return range;
+            }
+            range.slot = row.origins[0].id;
+            found = true;
         }
+    }
+    // A slot origin does not determine the interval. Derive exact offsets
+    // through the same local-address decoder as the initialization report,
+    // and only publish a fixed range when it fits its proven local slot.
+    lowir::SlotId decoded = lowir::kNoId;
+    std::int64_t offset = 0;
+    if (range.slot != lowir::kNoId &&
+        decode_local_slot_address(body, value, decoded, offset) &&
+        decoded == range.slot && offset >= 0) {
+        const auto start = static_cast<std::uint64_t>(offset);
+        const auto slot_bytes = lowir_model::storage_bytes(body.slots[range.slot].type);
+        if (start <= slot_bytes && (!range.bytes || *range.bytes <= slot_bytes - start))
+            range.offset = offset;
     }
     return range;
 }
@@ -73,9 +93,16 @@ std::vector<LowirMemoryTransferOverlap> observe_lowir_memory_transfer_overlaps(
         LowirMemoryTransferOverlap row;
         row.instruction = copy.instruction;
         row.policy = LowirTransferPolicy::copy;
-        row.source = transfer_range(copy.source, origins, copy);
-        row.destination = transfer_range(copy.destination, origins, copy);
-        row.overlap = classify_lowir_transfer_overlap(row.source, row.destination);
+        row.source = transfer_range(copy.source, origins, body, copy);
+        row.destination = transfer_range(copy.destination, origins, body, copy);
+        // Keep root identity if known, but classify only two proven local
+        // intervals. Unknown offsets can include out-of-slot accesses;
+        // even distinct root identities alone do not prove disjointness here.
+        if (row.source.offset && row.destination.offset)
+            row.overlap = classify_lowir_transfer_overlap(row.source, row.destination);
+        else
+            row.overlap.same_slot = row.source.slot != lowir::kNoId &&
+                row.source.slot == row.destination.slot;
         result.push_back(row);
     }
     return result;

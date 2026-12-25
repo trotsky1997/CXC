@@ -99,7 +99,14 @@ bool Analyzer::type_dependent(const syntax::Expr* expr, Scope* scope)
 	case syntax::ExprKind::Subscript:
 	{
 		const syntax::SubscriptExpr* subscript = static_cast<const syntax::SubscriptExpr*>(expr);
-		return type_dependent(subscript->base, scope) || type_dependent(subscript->index, scope);
+		if (type_dependent(subscript->base, scope))
+			return true;
+		if (!subscript->extended_subscript)
+			return type_dependent(subscript->index, scope);
+		for (const syntax::Expr* argument : subscript->multi_arguments)
+			if (type_dependent(argument, scope))
+				return true;
+		return false;
 	}
 	case syntax::ExprKind::Member:
 	{

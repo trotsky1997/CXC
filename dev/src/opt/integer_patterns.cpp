@@ -250,12 +250,7 @@ bool IntegerPatterns::round_power_alignment(BlockId block, InstId& prev, InstId 
 			}
 			if (!divided)
 				continue;
-			const Instruction* sub = producer(quotient->ops[0]);
-			if (sub == nullptr || sub->op != Opcode::Binary || sub->type != inst.type ||
-				static_cast<BinaryOp>(sub->sub) != BinaryOp::Sub || !(resolve(sub->ops[1]) == flag) ||
-				uses_[sub->result] != 1)
-				continue;
-			const Value x = resolve(sub->ops[0]);
+			Value x = resolve(quotient->ops[0]);
 			const Instruction* truth = producer(flag);
 			for (unsigned depth = 0;
 				truth != nullptr && depth < 4 && (truth->op == Opcode::Copy || truth->op == Opcode::Convert); ++depth)
@@ -272,9 +267,41 @@ bool IntegerPatterns::round_power_alignment(BlockId block, InstId& prev, InstId 
 			}
 			Constant zero;
 			if (truth == nullptr || truth->op != Opcode::Compare || truth->type != inst.type ||
-				static_cast<ComparePredicate>(truth->sub) != ComparePredicate::Ne || !(resolve(truth->ops[0]) == x) ||
+				static_cast<ComparePredicate>(truth->sub) != ComparePredicate::Ne ||
 				!constant(truth->ops[1], inst.type, zero) || !is_integer(inst.type, zero, 0))
 				continue;
+			const Value tested = resolve(truth->ops[0]);
+			const Instruction* sub = producer(x);
+			if (sub != nullptr && sub->op == Opcode::Binary && sub->type == inst.type &&
+				static_cast<BinaryOp>(sub->sub) == BinaryOp::Sub && resolve(sub->ops[1]) == flag &&
+				uses_[sub->result] == 1 && resolve(sub->ops[0]) == tested)
+			{
+				// (x - (x != 0))/d + (x != 0).
+				x = tested;
+			}
+			else
+			{
+				// x/d + (x%d != 0): for a constant power-of-two divisor,
+				// the remainder may also have become x & (d-1).
+				// Match the same dividend and exact corresponding literal.
+				Constant alignment, operand;
+				Literal d, remainder_bits;
+				if (scaled)
+					d = Literal{ uint64_t(1) << scale, 0 };
+				else if (!constant(divisor, inst.type, alignment) || !integer_bits(inst.type, alignment, d))
+					continue;
+				const Instruction* remainder = producer(tested);
+				if (d.high != 0 || d.low == 0 || (d.low & (d.low - 1)) != 0 ||
+					remainder == nullptr || remainder->op != Opcode::Binary || remainder->type != inst.type ||
+					!(resolve(remainder->ops[0]) == x) ||
+					!constant(remainder->ops[1], inst.type, operand) ||
+					!integer_bits(inst.type, operand, remainder_bits) || remainder_bits.high != 0)
+					continue;
+				const BinaryOp rop = static_cast<BinaryOp>(remainder->sub);
+				if (!((rop == BinaryOp::UMod && remainder_bits.low == d.low) ||
+					(rop == BinaryOp::And && remainder_bits.low == d.low - 1)))
+					continue;
+			}
 			unsigned budget = 128;
 			if (!scaled && !power_of_two(divisor, inst.type, budget))
 				continue;
@@ -779,7 +806,22 @@ bool IntegerPatterns::unmasked_truncation(Instruction& inst)
 	const unsigned width = lowir::integer_bits(from.kind()), narrow = lowir::integer_bits(inst.type.kind());
 	if (narrow >= width)
 		return false;
-	const Value v = unmasked(inst.ops[0], width, (uint64_t(1) << narrow) - 1);
+	const uint64_t kept = (uint64_t(1) << narrow) - 1;
+	Value v = inst.ops[0];
+	for (;;)
+	{
+		v = unmasked(v, width, kept);
+		// OR and XOR with no set bit in the retained projection also
+		// leave the result of the truncation unchanged. Revisit the
+		// AND chain after each erased operation to handle mixed chains.
+		uint64_t bits = 0;
+		const Instruction* neutral = binary(v, width, BinaryOp::Or, bits);
+		if (neutral == nullptr)
+			neutral = binary(v, width, BinaryOp::Xor, bits);
+		if (neutral == nullptr || (bits & kept) != 0)
+			break;
+		v = neutral->ops[0];
+	}
 	if (v == inst.ops[0] || !v.is(ValueKind::Temp) || !body_.temps[v.index].type.is_integer() ||
 		lowir::integer_bits(body_.temps[v.index].type.kind()) != width)
 		return false;
@@ -839,6 +881,13 @@ unsigned IntegerPatterns::sign_copies(Value v, Type type, unsigned& budget) cons
 			: op == ConvertOp::ZExt  ? added
 									 : 1;
 	}
+	// An in-range arithmetic right shift replicates the input sign bit
+	// and moves its existing sign copies toward the retained low bits.
+	// Logical and variable/out-of-range shifts give no such fact here.
+	if (def->op == Opcode::Binary && static_cast<BinaryOp>(def->sub) == BinaryOp::Shr &&
+		literal_constant(body_, def->ops[1], c) && integer_bits(def->type, c, bits) &&
+		bits.high == 0 && bits.low < width)
+		return std::min(width, static_cast<unsigned>(bits.low) + sign_copies(def->ops[0], def->type, budget));
 	const bool bitwise = def->op == Opcode::Binary &&
 		(static_cast<BinaryOp>(def->sub) == BinaryOp::And || static_cast<BinaryOp>(def->sub) == BinaryOp::Or ||
 			static_cast<BinaryOp>(def->sub) == BinaryOp::Xor);

@@ -111,6 +111,25 @@ void Analyzer::classify_copy_members(ClassEntity* entity)
 	// reads (a move defined as deleted is ignored).
 	uint8_t declared = 0;
 	const Identifier* keys[2] = { constructor_key_, assign_key_ };
+	// Preserve the existing declaration/fact path for ordinary classes.
+	// Constrained first-declaration defaulted members need to know every
+	// competing declaration before their implicit definitions are planned.
+	bool constrained = false;
+	if (cxx20_)
+	{
+		for (const Identifier* key : keys)
+		{
+			const NameEntry* entry = names_.find(entity->scope, key);
+			for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr;
+				node = node->next)
+			{
+				const auto* function = static_cast<const FunctionEntity*>(node->binding->entity);
+				if (copy_kind(function, entity) != CopyKind::None && function_constraint(function) != nullptr)
+					constrained = true;
+			}
+		}
+	}
+	SmallList<FunctionEntity*, 8> members;
 	for (const Identifier* key : keys)
 	{
 		const NameEntry* entry = names_.find(entity->scope, key);
@@ -123,11 +142,53 @@ void Analyzer::classify_copy_members(ClassEntity* entity)
 				continue;
 			function->copy_kind = kind;
 			declared = static_cast<uint8_t>(declared | KindBit(kind));
-			if (function->defaulted && !function->deleted)
+			if (constrained)
+				members.push_back(function);
+			else if (function->defaulted && !function->deleted)
 				defaulted_copy_facts(function, entity, kind);
 		}
 	}
 	entity->declared_copy_kinds = declared;
+	if (!constrained)
+		return;
+	// [dcl.fct.def.default] (P0848R3) and CWG 2595: defaulted
+	// special members that are not eligible are defined as deleted.
+	// The satisfied set includes deleted blockers; whether a stronger
+	// candidate itself is deleted does not reinstate the weaker member.
+	SmallList<FunctionEntity*, 8> satisfied;
+	for (FunctionEntity* member : members)
+		if (function_constraints_satisfied(member))
+			satisfied.push_back(member);
+	const auto same_kind = [](const FunctionEntity* first, const FunctionEntity* second) {
+		if (first->copy_kind != second->copy_kind)
+			return false;
+		const Type* a = first->type->canonical;
+		const Type* b = second->type->canonical;
+		if (a->param_count == 0 || b->param_count == 0 ||
+			a->params[0]->canonical != b->params[0]->canonical)
+			return false;
+		return !IsAssignment(first->copy_kind) || (a->function_cv == b->function_cv && a->ref == b->ref);
+	};
+	for (FunctionEntity* member : members)
+	{
+		if (!member->defaulted || member->deleted)
+			continue;
+		bool eligible = false;
+		for (FunctionEntity* candidate : satisfied)
+			eligible = eligible || candidate == member;
+		for (const FunctionEntity* other : satisfied)
+		{
+			if (eligible && member != other && same_kind(member, other) &&
+				function_constraints_subsume(other, member) &&
+				!function_constraints_subsume(member, other))
+				eligible = false;
+		}
+		if (!eligible)
+			member->deleted = true;
+	}
+	for (FunctionEntity* member : members)
+		if (member->defaulted && !member->deleted)
+			defaulted_copy_facts(member, entity, member->copy_kind);
 }
 
 void Analyzer::implicit_copy_members(const ClassEntity* cls)

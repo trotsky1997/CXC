@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+template<bool B> struct D { int n; D()=default; D() requires B:n(1){} };
+template<bool B> struct R { int n; R() requires B=default; R():n(2){} };
+template<bool B> struct A { int n; A()=default; A(int x=3) requires B:n(x){} };
+template<bool B> struct F { int n; F()=default; F() requires B = delete; };
+struct Plain { int n; Plain()=default; };
+using DFalse=D<false>; using DTrue=D<true>;
+using RFalse=R<false>; using RTrue=R<true>;
+using AFalse=A<false>; using ATrue=A<true>;
+using FFalse=F<false>; using FTrue=F<true>;
+using PlainAlias=Plain;
+static_assert(sizeof(DFalse)>0 && sizeof(DTrue)>0);
+static_assert(sizeof(RFalse)>0 && sizeof(RTrue)>0);
+static_assert(sizeof(AFalse)>0 && sizeof(ATrue)>0);
+static_assert(sizeof(FFalse)>0 && sizeof(FTrue)>0);
+static_assert(__is_trivial(DFalse) && !__is_trivial(DTrue));
+static_assert(!__is_trivial(RFalse) && __is_trivial(RTrue));
+static_assert(__is_trivial(AFalse) && !__is_trivial(ATrue));
+static_assert(__is_constructible(AFalse) && !__is_constructible(ATrue));
+static_assert(__is_trivial(FFalse) && !__is_trivial(FTrue));
+static_assert(__is_constructible(FFalse) && !__is_constructible(FTrue));
+static_assert(__is_trivial(Plain));

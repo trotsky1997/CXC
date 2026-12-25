@@ -998,14 +998,35 @@ ExprFacts* Analyzer::resolved_call(const syntax::CallExpr& expr, const FunctionL
 	// (13.3.1p4) is the member callee's (a callee is never converted
 	// otherwise).
 	const bool object_slot = object != nullptr;
-	if (object_slot && selected->member && !selected->is_static)
+	const uint32_t receiver_parameter = selected->explicit_object && object_slot ? 1u : 0u;
+	const bool value_receiver = receiver_parameter != 0 && !type->params[0]->is_reference();
+	if (value_receiver)
 	{
-		Conversion conversion = Conversion();
-		object_sequence(object, selected, false, conversion);
-		record_conversion(facts_of(*expr.callee), conversion);
+		// A dot receiver is an ordinary argument zero: process all the
+		// chosen conversions together before copy construction can reuse
+		// overload scratch. Arrow, implicit-this and operator forms remain
+		// gated pending a real expression/lifetime representation.
+		if (implicit_this || operator_object || access->kind != syntax::ExprKind::Member ||
+			static_cast<const syntax::MemberExpr*>(access)->op != TokenKind::OP_DOT)
+			error(expr.location, "by-value explicit object requires a dot receiver");
+		syntax::Expr** written = arena_.allocate_array<syntax::Expr*>(expr.arguments.size + 1);
+		written[0] = static_cast<const syntax::MemberExpr*>(access)->base;
+		for (uint32_t i = 0; i < expr.arguments.size; ++i)
+			written[i + 1] = expr.arguments[i];
+		convert_arguments(syntax::Slice<syntax::Expr*>{written, expr.arguments.size + 1}, type, &chosen, 0);
 	}
-	convert_arguments(expr.arguments, type, &chosen, object_slot ? 1 : 0);
-	for (uint32_t i = expr.arguments.size; selected->default_arguments != nullptr && i < type->param_count; ++i)
+	else
+	{
+		if (object_slot && selected->member && !selected->is_static)
+		{
+			Conversion conversion = Conversion();
+			object_sequence(object, selected, false, conversion);
+			record_conversion(facts_of(*expr.callee), conversion);
+		}
+		convert_arguments(expr.arguments, type, &chosen, object_slot ? 1 : 0, receiver_parameter);
+	}
+	for (uint32_t i = expr.arguments.size + receiver_parameter; selected->default_arguments != nullptr &&
+		i < type->param_count; ++i)
 		instantiate_default_argument(selected, i);
 	odr_use(selected, true);
 	// The callee designates the selected function now (found by
@@ -1156,6 +1177,14 @@ bool Analyzer::object_sequence(const ExprFacts* object, const FunctionEntity* fu
 	// 13.3.1p4-p5: `cv X&&` for a member declared with `&&`, else `cv X&`;
 	// only a member without a ref-qualifier binds an rvalue object to a
 	// non-const lvalue reference.
+	if (function->explicit_object)
+	{
+		// Concrete explicit receiver: ordinary conversion to parameter zero,
+		// with the object's real category and qualifiers. No implicit-object
+		// lvalue relaxation or synthetic naming-class type.
+		const Type* parameter = function->type->canonical->params[0];
+		return conversions_.implicit(operand_of(object), parameter, false, out);
+	}
 	const Type* owner = ranking ? object->type->unqualified : function->owner->entity->type;
 	const RefQualifier ref = function->type->canonical->ref;
 	const Type* parameter = types_.reference(
@@ -1433,18 +1462,30 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 			// (14.8.1p3, 14.8.2.5p5): the specialization's parameters are
 			// counted.
 			const Type* declared = candidate->type->canonical;
-			uint32_t parameters = declared->param_count;
+			const uint32_t receiver_parameter = candidate->explicit_object && with_object ? 1u : 0u;
+			// The sole dependent named receiver can use existing
+			// single-operand template deduction directly on the object facts.
+			// Keep written arguments, explicit template arguments and
+			// operator-call syntax in their existing bounded paths.
+			const bool deduced_receiver_only = candidate->explicit_object && candidate->templated &&
+				with_object && !candidate->is_operator && !candidate->constructor && !candidate->conversion &&
+				declared->param_count == 1 &&
+				arguments == 0 && explicit_arguments == nullptr;
+			if (candidate->explicit_object && (!with_object || (candidate->templated && !deduced_receiver_only)))
+				continue;
+			uint32_t parameters = declared->param_count - receiver_parameter;
 			const bool pack = candidate->templated && parameters != 0 &&
-				declared->params[parameters - 1]->kind == TypeKind::Expansion;
+				declared->params[parameters + receiver_parameter - 1]->kind == TypeKind::Expansion;
 			if (pack)
 				--parameters;
 			bool inner_pack = false;
 			for (uint32_t i = 0; candidate->templated && i < parameters; ++i)
-				inner_pack = inner_pack || declared->params[i]->kind == TypeKind::Expansion;
+				inner_pack = inner_pack || declared->params[i + receiver_parameter]->kind == TypeKind::Expansion;
 			bool viable = arguments <= parameters || declared->variadic || pack || inner_pack;
 			for (uint32_t i = arguments; viable && !inner_pack && i < parameters; ++i)
-				viable = candidate->default_arguments != nullptr && candidate->default_arguments[i] != nullptr &&
-					default_argument_visible(candidate, i);
+				viable = candidate->default_arguments != nullptr &&
+					candidate->default_arguments[i + receiver_parameter] != nullptr &&
+					default_argument_visible(candidate, i + receiver_parameter);
 			if (!viable)
 				continue;
 			if (cxx20_ && !candidate->templated && !function_constraints_satisfied(candidate))
@@ -1454,7 +1495,8 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 				// 13.3.1.4p1: copy-initialization's constructors are converting
 				// ones, so not a specialization explicit(condition) makes
 				// explicit (see constructor_candidates).
-				function = deduce_for_call(candidate, call_arguments, explicit_arguments);
+				function = deduced_receiver_only ? deduce_for_operand(candidate, object) :
+					deduce_for_call(candidate, call_arguments, explicit_arguments);
 				if (function == nullptr || (converting && function->is_explicit))
 					continue;
 			}
@@ -1463,11 +1505,11 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 				excluded_inherited_constructor(function, constructed))
 				continue;
 			const Type* type = function->type->canonical;
-			parameters = type->param_count;
+			parameters = type->param_count - receiver_parameter;
 			if (arguments > parameters && !type->variadic)
 				continue;
 			for (uint32_t i = arguments; viable && inner_pack && i < parameters; ++i)
-				viable = function->default_arguments != nullptr && function->default_arguments[i] != nullptr;
+				viable = function->default_arguments != nullptr && function->default_arguments[i + receiver_parameter] != nullptr;
 			if (!viable)
 				continue;
 			const uint32_t first = static_cast<uint32_t>(sequences_.size());
@@ -1485,7 +1527,7 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 				Conversion& slot = sequences_[first + (with_object ? 1 : 0) + i];
 				if (i < parameters)
 				{
-					const Type* parameter = type->params[i];
+					const Type* parameter = type->params[i + receiver_parameter];
 					if (nested != nullptr &&
 						ClassOf(parameter->is_reference() ? parameter->element : parameter) == constructed)
 					{
@@ -1574,22 +1616,23 @@ bool Analyzer::PerfectSequence(const Conversion& conversion, const ExprFacts* ar
 }
 
 void Analyzer::convert_arguments(
-	const syntax::Slice<syntax::Expr*>& arguments, const Type* function, const Candidate* chosen, uint32_t offset)
+	const syntax::Slice<syntax::Expr*>& arguments, const Type* function, const Candidate* chosen, uint32_t offset,
+	uint32_t parameter_offset)
 {
 	// The chosen candidate's sequences, taken out of the scratch first: a
 	// class parameter's copy-initialization resolves its constructor.
 	const size_t first = argument_scratch_.size();
-	for (uint32_t i = 0; chosen != nullptr && i < arguments.size && i < function->param_count; ++i)
+	for (uint32_t i = 0; chosen != nullptr && i < arguments.size && i + parameter_offset < function->param_count; ++i)
 		argument_scratch_.push_back(sequences_[chosen->first + offset + i]);
 	for (uint32_t i = 0; i < arguments.size; ++i)
 	{
 		const syntax::Expr& argument = *arguments[i];
-		if (i < function->param_count)
+		if (i + parameter_offset < function->param_count)
 		{
 			// A resolved call records its candidate's sequence; an
 			// overloaded function argument is resolved to its parameter's
 			// target first (13.4).
-			const Type* parameter = function->params[i];
+			const Type* parameter = function->params[i + parameter_offset];
 			// 5.2.2p4: a class parameter is destroyed in the caller's
 			// context (12.4p11: its destructor not deleted, accessible);
 			// 10.4p3: it is no abstract class (checked at the call, not
@@ -1706,11 +1749,22 @@ void Analyzer::convert_arguments(
 		conversion.rank = ConversionRank::Ellipsis;
 		odr_use_constants(argument, &conversion);
 		record_conversion(facts, conversion);
-		// 4.1p2: an evaluated class glvalue copy-initializes the temporary
-		// used by its lvalue-to-rvalue conversion (5.2.2p7).
-		if (type->unqualified->kind == TypeKind::Class && !c_source_ && unevaluated_ == 0 &&
-			facts->category != ValueCategory::PRValue)
-			record_copy(const_cast<ClassEntity*>(ClassOf(type)), type, argument, argument.location);
+		// A class glvalue copy-initializes the temporary used by its
+		// lvalue-to-rvalue conversion. C++20 [class.temporary] preserves
+		// semantic restrictions on a temporary even in an unevaluated
+		// operand, including a requires-expression. Copy analysis
+		// itself honors unevaluated_ (no odr-use or body demand).
+		if (type->unqualified->kind == TypeKind::Class && !c_source_ && (unevaluated_ == 0 || cxx20_))
+		{
+			if (facts->category != ValueCategory::PRValue)
+				record_copy(const_cast<ClassEntity*>(ClassOf(type)), type, argument, argument.location);
+			// The temporary's selected destructor must be usable, even
+			// when no declared parameter names its type. Copy analysis
+			// above has completed a glvalue's class. A prvalue already
+			// denotes the result object.
+			if (!failed())
+				check_destruction(type, expression_scope_, argument.location);
+		}
 	}
 	argument_scratch_.resize(first);
 }

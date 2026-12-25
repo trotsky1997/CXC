@@ -271,8 +271,13 @@ struct FunctionalCastExpr : Expr
 struct SubscriptExpr : Expr
 {
 	Expr* base;
-	// An expression or braced-init-list.
+	// An expression or braced-init-list in the historical single-index
+	// representation. C++23 multi-argument/expansion syntax is retained
+	// separately; index names its first written argument for legacy
+	// syntax visitors. Such a list is rejected before semantic lowering.
 	Expr* index;
+	Slice<Expr*> multi_arguments = {};
+	bool extended_subscript = false;
 };
 
 struct MemberExpr : Expr
@@ -463,6 +468,10 @@ struct FoldExpr : Expr
 	Expr* init;
 	// The pattern is the left operand (a right fold: E1 op (... op En)).
 	bool right;
+	// Substitution has proved that a unary fold has no elements and
+	// its operator has no empty-pack identity. Distinguish it from a
+	// fold not yet expanded, or one which never named a pack.
+	bool invalid_empty = false;
 };
 
 struct ThrowExpr : Expr

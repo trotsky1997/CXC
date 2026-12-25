@@ -1,6 +1,7 @@
 // Student-facing scaffold for the PA5+ `cppgm` binary.
 
 #include "driver/host_environment.h"
+#include "driver/cli_value_options.h"
 #include "driver/host_link.h"
 #include "driver/aarch64_environment.h"
 #include "driver/wasm_environment.h"
@@ -78,6 +79,8 @@ bool has_arg(const vector<string>& args, const string& needle)
 {
 	for (size_t i = 0; i < args.size(); ++i)
 	{
+		if (args[i] == "--") break;
+		if (driver::takes_value(args[i])) { if (i + 1 < args.size()) ++i; continue; }
 		if (args[i] == needle)
 		{
 			return true;
@@ -166,6 +169,17 @@ void consume_emit_flag(vector<string>& args, const string& flag, EmitMode value,
 	bool found = false;
 	for (size_t i = 0; i < args.size(); ++i)
 	{
+		if (args[i] == "--")
+		{
+			kept.insert(kept.end(), args.begin() + i, args.end());
+			break;
+		}
+		if (driver::takes_value(args[i]))
+		{
+			kept.push_back(args[i]);
+			if (i + 1 < args.size()) kept.push_back(args[++i]);
+			continue;
+		}
 		if (args[i] == flag)
 		{
 			found = true;
@@ -619,7 +633,8 @@ bool consume_dependency_option(const vector<string>& args, size_t& i)
 
 bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
-	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts="))
+	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
+		starts_with(args[i], "--emit-compile-facts="))
 		return true;
 	if (args[i] == "-trigraphs" || args[i] == "--trigraphs")
 		return true;

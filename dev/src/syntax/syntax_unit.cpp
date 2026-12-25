@@ -1,4 +1,5 @@
 #include "syntax/syntax_unit.h"
+#include "syntax/module_intent_document.h"
 
 namespace syntax {
 
@@ -8,7 +9,7 @@ SyntaxUnit::SyntaxUnit(const PreprocessorOptions& options, const std::string& pa
 	  tokens_(post_tokens_, spellings_, options.language == SourceLanguage::C),
 	  parser_(tokens_, preprocessor_.identifiers(), arena_, options.hosted, options.cxx_edition >= 14,
 		  options.cxx_edition >= 17, options.language == SourceLanguage::C, syntax_only, options.cxx_edition >= 20,
-		  options.cxx_edition >= 29),
+		  options.cxx_edition >= 29, options.cxx_edition >= 23),
 	  tree_(nullptr)
 {
 	post_tokens_.defer_imaginary_values();
@@ -59,6 +60,22 @@ bool SyntaxUnit::parse()
 		throw locate(e);
 	}
 	return tree_ != nullptr;
+}
+
+bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document)
+{
+    document = {};
+    try
+    {
+        if (parser_.parse_module_intent_document(document)) return true;
+        error_ = preprocessor_.describe(parser_.error_location(), "unsupported or invalid module inspection syntax");
+    }
+    catch (const ParseError& e) { error_ = preprocessor_.describe(e.location(), e.what()); }
+    catch (const PreprocessError& e) { error_ = preprocessor_.describe(e); }
+    catch (const SourceError& e) { error_ = preprocessor_.describe(e); }
+    catch (const InternalError& e) { throw locate(e); }
+    document = {};
+    return false;
 }
 
 InternalError SyntaxUnit::locate(const InternalError& error) const

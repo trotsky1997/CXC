@@ -283,14 +283,21 @@ bool FunctionLowering::body_unwinds(const syntax::Stmt& first, bool& alive)
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& branch = static_cast<const syntax::IfStmt&>(stmt);
+		if (branch.consteval_kind != syntax::IfStmt::Consteval::None)
+		{
+			const syntax::Stmt* selected = syntax::RuntimeThen(branch);
+			if (selected == nullptr)
+				selected = syntax::RuntimeElse(branch);
+			return selected != nullptr && body_unwinds(*selected, alive);
+		}
 		if (alive &&
 			(branch.condition.declaration != nullptr ? initializer_may_throw(branch.condition.declaration->initializer)
 													 : may_throw(branch.condition.expression)))
 			return true;
 		bool then_alive = alive;
 		bool else_alive = alive;
-		return (syntax::LiveThen(branch) != nullptr && body_unwinds(*branch.then_branch, then_alive)) ||
-			(syntax::LiveElse(branch) != nullptr && body_unwinds(*branch.else_branch, else_alive));
+		return (syntax::RuntimeThen(branch) != nullptr && body_unwinds(*branch.then_branch, then_alive)) ||
+			(syntax::RuntimeElse(branch) != nullptr && body_unwinds(*branch.else_branch, else_alive));
 	}
 	case syntax::StmtKind::While:
 	case syntax::StmtKind::Switch:

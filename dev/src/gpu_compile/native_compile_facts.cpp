@@ -47,8 +47,14 @@ bool same_compile_facts_path(const std::string& first, const std::string& second
     if (path_identity::read(first,a) && path_identity::read(second,b) && a == b)
         return true;
     std::error_code a_error, b_error;
-    auto a_path = std::filesystem::weakly_canonical(first,a_error);
-    auto b_path = std::filesystem::weakly_canonical(second,b_error);
+    // weakly_canonical can keep a relative path relative if no prefix
+    // exists (e.g. "new.o"), but resolve "./new.o" against an existing
+    // current directory. Compare both in the same absolute frame first.
+    auto a_absolute = std::filesystem::absolute(first,a_error);
+    auto b_absolute = std::filesystem::absolute(second,b_error);
+    if (a_error || b_error) return false;
+    auto a_path = std::filesystem::weakly_canonical(a_absolute,a_error);
+    auto b_path = std::filesystem::weakly_canonical(b_absolute,b_error);
     return !a_error && !b_error && a_path == b_path;
 }
 } }

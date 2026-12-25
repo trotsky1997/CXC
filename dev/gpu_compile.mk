@@ -202,7 +202,7 @@ $(GPU_STAGE_UNIT_DIR)/strict-facts: $(SRC)/gpu_compile/strict_facts_unit.cpp \
 	$(Q)$(CXX) $(GPU_STAGE_UNIT_CXXFLAGS) $(INC) -o $@ $^
 
 $(GPU_STAGE_CUDA_DIR)/device-unit: $(SRC)/gpu_compile/device_unit.cpp \
-	$(filter-out $(GPU_STAGE_CUDA_DIR)/gpu_compile/stage_main.o,$(GPU_STAGE_CUDA_OBJECTS))
+	$(filter-out $(GPU_STAGE_CUDA_DIR)/gpu_compile/stage_main.o,$(GPU_STAGE_CUDA_OBJECTS)) $(GPU_STAGE_MODEL_OBJS)
 	@test -n '$(GPU_NVCC)' || { echo 'Set GPU_NVCC to the explicit CUDA nvcc executable.' >&2; exit 2; }
 	$(Q)"$(GPU_NVCC)" $(GPU_CUDA_FLAGS) -ccbin "$(GPU_CUDA_HOST_CXX)" $(INC) -DCXC_GPU_CUDA -o $@ $^
 cxc-gpu-device-unit-build: $(GPU_STAGE_CUDA_DIR)/device-unit

@@ -137,7 +137,7 @@ void FunctionLowering::lower_definition()
 	uint32_t index = 0;
 	if (lowering_.indirect_result(function_))
 		result_destination_ = lowir::Value::temp(builder_.parameter(index++));
-	if (function_->member && !function_->is_static)
+	if (function_->has_implicit_object())
 	{
 		const lowir::Type pointer = program_.pointer_type();
 		this_slot_ = new_slot(lowering_.this_name(), pointer);

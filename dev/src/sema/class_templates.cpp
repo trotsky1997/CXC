@@ -290,15 +290,34 @@ void Analyzer::merge_template_head(
 		// bound to that declaration's parameters, so that constraints
 		// written alike have one key.
 		Scope* keyed = scope;
-		if (head->count != 0 && template_entities_.size() == head->count &&
-			template_entities_[0]->depth != head->parameters[0]->depth)
+		// A namespace declaration (or an instantiated friend) can rebase
+		// a friend-introduced class head's canonical parameters to a lower
+		// depth. The predicate still owns its original lexical parameter
+		// scope. Compare against the parameter identities actually used by
+		// that predicate, not the subsequently rebased class head.
+		SmallList<TemplateParameterEntity*, 8> original;
+		for (uint32_t i = 0; i < head->count; ++i)
+			original.push_back(head->parameters[i]);
+		if (const ConstraintPredicate* predicate = template_constraint(head))
+			for (Binding* binding = predicate->parameters != nullptr ? predicate->parameters->bindings : nullptr;
+				binding != nullptr; binding = binding->next)
+				if (binding->entity != nullptr && binding->entity->kind == EntityKind::TemplateParameter)
+				{
+					auto* parameter = static_cast<TemplateParameterEntity*>(binding->entity);
+					if (parameter->index < head->count)
+						original[parameter->index] = parameter;
+				}
+		bool remap = false;
+		for (uint32_t i = 0; template_entities_.size() == head->count && i < head->count; ++i)
+			remap = remap || template_entities_[i]->depth != original[i]->depth;
+		if (remap)
 		{
 			keyed = new_scope(ScopeKind::TemplateParameters, scope->parent, nullptr, nullptr, nullptr);
 			keyed->dumped = false;
 			for (uint32_t i = 0; i < head->count; ++i)
 			{
 				const Identifier* name = template_entities_[i]->name;
-				TemplateParameterEntity* earlier = head->parameters[i];
+				TemplateParameterEntity* earlier = original[i];
 				if (name == nullptr)
 					continue;
 				Binding* binding = earlier->non_type
@@ -1709,14 +1728,13 @@ ClassEntity* Analyzer::qualifying_template(const syntax::Decl& decl, Scope* scop
 	// the ones the declared heads give belong to the heads still to come
 	// (one per enclosing class template or partial specialization, outermost
 	// first, 14.5.2p1, 14.5.5.3p1), whose parameters they may name.
-	uint32_t heads = ~0u;
-	if (syntax::IsTemplateDeclaration(decl.kind))
-	{
-		heads = 0;
-		for (const Scope* current = scope; current != nullptr && current->kind == ScopeKind::TemplateParameters;
-			current = current->parent)
-			++heads;
-	}
+	SmallList<Scope*, 4> declared_heads;
+	for (Scope* current = scope; current != nullptr && current->kind == ScopeKind::TemplateParameters;
+		current = current->parent)
+		declared_heads.push_back(current);
+	uint32_t heads = syntax::IsTemplateDeclaration(decl.kind)
+		? static_cast<uint32_t>(declared_heads.size()) : ~0u;
+	size_t next_head = declared_heads.size();
 	for (uint32_t i = 0; i + 1 < name->components.size; ++i)
 	{
 		const syntax::NameComponent& component = name->components[i];
@@ -1764,7 +1782,11 @@ ClassEntity* Analyzer::qualifying_template(const syntax::Decl& decl, Scope* scop
 					return owner;
 				--heads;
 				owner = cls;
-				if (ClassEntity* partial = named_partial(cls, component, scope))
+				// A dependent class qualifier consumes its *own* outer
+				// template-head, not the innermost member's head. Concrete
+				// enclosing specializations consume no head.
+				Scope* class_head = next_head != 0 ? declared_heads[--next_head] : nullptr;
+				if (ClassEntity* partial = named_partial(cls, component, scope, class_head))
 					owner = cls = partial;
 			}
 		}
@@ -1829,7 +1851,8 @@ Scope* Analyzer::member_template_home(const syntax::TemplateDecl& decl, Scope* s
 	return home;
 }
 
-ClassEntity* Analyzer::named_partial(ClassEntity* templ, const syntax::NameComponent& component, Scope* scope)
+ClassEntity* Analyzer::named_partial(
+	ClassEntity* templ, const syntax::NameComponent& component, Scope* scope, Scope* class_head)
 {
 	// The partial specialization of a class template whose argument list a
 	// template-id in a template declaration's qualifier gives (14.5.5.3p1),
@@ -1847,7 +1870,7 @@ ClassEntity* Analyzer::named_partial(ClassEntity* templ, const syntax::NameCompo
 	if (!match_template_arguments(templ->templ->head, given.data(), static_cast<uint32_t>(given.size()), canonical,
 			false, component.location))
 		return nullptr;
-	return partial_of_arguments(templ, canonical.data(), static_cast<uint32_t>(canonical.size()), scope, true);
+	return partial_of_arguments(templ, canonical.data(), static_cast<uint32_t>(canonical.size()), scope, true, class_head);
 }
 
 bool Analyzer::dependent_type(const Type* type) const
@@ -3101,6 +3124,10 @@ void Analyzer::explicitly_instantiate_members(ClassEntity* cls)
 		if (binding->kind == BindingKind::Function)
 		{
 			FunctionEntity* function = static_cast<FunctionEntity*>(member);
+			// Prospective destructors that are not selected are not
+			// explicit-instantiation roots, even if their bodies exist.
+			if (cxx20_ && function->destructor && function != cls->destructor)
+				continue;
 			if (cls->templ->explicit_specialization && !function->instantiated)
 			{
 				function->explicit_instantiation = true;
@@ -3112,6 +3139,11 @@ void Analyzer::explicitly_instantiate_members(ClassEntity* cls)
 			// Without that definition their subobject plans are still absent.
 			if (!function->instantiated || function->explicit_instantiation || pattern == nullptr ||
 				!pattern->defined || function->defaulted || Excluded(function))
+				continue;
+			// C++20 [temp.explicit]: the class definition instantiates
+			// only direct non-template members whose associated
+			// constraints are satisfied by this specialization.
+			if (cxx20_ && (function->templated || !function_constraints_satisfied(function)))
 				continue;
 			function->explicit_instantiation = true;
 			explicit_instantiations_.push_back(function);

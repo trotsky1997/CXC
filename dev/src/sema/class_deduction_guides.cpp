@@ -89,6 +89,19 @@ FunctionEntity* Analyzer::class_deduction_guide(ClassEntity* cls, const Function
 	guide->signature = guide->type;
 	guide->templated = true;
 	guide->is_explicit = constructor != nullptr && constructor->is_explicit;
+	if (constructor != nullptr)
+	{
+		// Its implicit guide has the same explicit-specifier. Keep the
+		// original condition and lexical scope until guide deduction
+		// supplies both the class and the constructor template arguments.
+		const uint32_t pending = explicit_index_.find(constructor);
+		if (pending != PointerMap::kMissing)
+		{
+			const PendingExplicit condition = explicits_[pending];
+			explicit_index_.set(guide, static_cast<uint32_t>(explicits_.size()));
+			explicits_.push_back(condition);
+		}
+	}
 	guide->default_arguments = constructor != nullptr ? constructor->default_arguments : nullptr;
 	guide->parameters = constructor != nullptr ? constructor->parameters : nullptr;
 	if (constructor != nullptr)

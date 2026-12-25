@@ -1,0 +1,52 @@
+---
+title: "Use the compiler driver"
+description: "Select a compilation action, inspect the plan and pass arguments without ambiguity."
+---
+
+## Compile in a build system
+
+Keep the established driver interface when calling CXC from CX, Make or another build system. The new inspection subcommands do not replace normal compiler flags.
+
+```bash
+cxc -std=c++23 -c source.cpp -o source.o
+cxc source.o -o app
+```
+
+The first invocation compiles an object; the second links an executable. Supply the required runtime, library and target arguments for your installed backend. Hosted linking requires a complete SDK; consult [the backend guide](/driver). These generic commands describe traditional driver usage, not certification of every toolchain/target combination.
+
+## Diagnose backend selection
+
+```bash
+cxc plan --backend=native -c source.cpp -o source.o --json
+```
+
+Use the plan to inspect argument order and backend selection before compilation. It neither compiles nor checks source validity. Explicit backend selection cannot be treated as proof that the backend supports your input.
+
+## Choose a compiler artifact
+
+```bash
+cxc emit --help
+cxc emit ast source.cpp -o source.ast
+cxc emit types source.cpp -o source.types
+cxc emit semantics source.cpp -o source.semantics
+cxc emit editor-facts source.cpp -o facts.json
+cxc emit lowir source.cpp -o source.ir
+```
+
+Choose one primary output per invocation. Do not combine an emit action with `-c` or interpretation. Use `-o` to select its file; editor facts can also be emitted directly to stdout, including via `-o -`.
+
+## Pass arguments literally to the interpreter
+
+If a supported C entry point accepts argc/argv, use `--` to delimit its program arguments:
+
+```bash
+cxc interpret --json -std=c23 args.c -- --json "" -- "x y"
+```
+
+The second `--json` belongs to the interpreted program, not the driver. Empty strings and spaces are preserved. Typed `--arg` inputs belong to scalar entry mode and may not be combined with the program-argument boundary. See the [reference](/cli-reference).
+
+Interpretation is a bounded LowIR execution facility, not an isolation boundary for untrusted inputs or a substitute for running a compiled program.
+
+## Choose language safety separately
+
+Use `--strict`, `--verified` and `--portable` according to the [safety guide](/safety). They are language-policy switches, not network or package-manager settings. An emitted artifact or a successful plan does not establish safety; inspect actual diagnostics and status. Do not infer complete C++ conformance or whole-program guarantees from a successful result.

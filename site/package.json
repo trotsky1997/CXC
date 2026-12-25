@@ -6,7 +6,9 @@
     "node": ">=22.20.0"
   },
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node test.mjs",
+    "test:browser": "node browser-test.mjs"
   },
   "dependencies": {
     "marked": "18.4.2",

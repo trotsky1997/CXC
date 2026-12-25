@@ -228,8 +228,8 @@ bool FunctionLowering::reachable_label(const syntax::Stmt& stmt)
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& if_stmt = static_cast<const syntax::IfStmt&>(stmt);
-		return (syntax::LiveThen(if_stmt) != nullptr && reachable_label(*if_stmt.then_branch)) ||
-			(syntax::LiveElse(if_stmt) != nullptr && reachable_label(*if_stmt.else_branch));
+		return (syntax::RuntimeThen(if_stmt) != nullptr && reachable_label(*if_stmt.then_branch)) ||
+			(syntax::RuntimeElse(if_stmt) != nullptr && reachable_label(*if_stmt.else_branch));
 	}
 	case syntax::StmtKind::While:
 	case syntax::StmtKind::Switch:
@@ -1056,10 +1056,12 @@ void FunctionLowering::if_statement(const syntax::IfStmt& stmt)
 	// block (present even without an else, jumping to the end); the end
 	// block exists only if control reaches it. An `if constexpr` is its
 	// selected branch alone.
-	if (stmt.constexpr_value != 0)
+	if (stmt.constexpr_value != 0 || stmt.consteval_kind != syntax::IfStmt::Consteval::None)
 	{
 		const size_t depth = cleanups_.size();
-		const syntax::Stmt* selected = stmt.constexpr_value == 2 ? stmt.then_branch : stmt.else_branch;
+		const syntax::Stmt* selected = syntax::RuntimeThen(stmt);
+		if (selected == nullptr)
+			selected = syntax::RuntimeElse(stmt);
 		if (selected != nullptr)
 			substatement(*selected);
 		leave_scope(depth);
@@ -1318,9 +1320,9 @@ void FunctionLowering::scan_switch_labels(const syntax::Stmt& first, std::vector
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& if_stmt = static_cast<const syntax::IfStmt&>(stmt);
-		if (syntax::LiveThen(if_stmt) != nullptr)
+		if (syntax::RuntimeThen(if_stmt) != nullptr)
 			scan_switch_labels(*if_stmt.then_branch, out);
-		if (syntax::LiveElse(if_stmt) != nullptr)
+		if (syntax::RuntimeElse(if_stmt) != nullptr)
 			scan_switch_labels(*if_stmt.else_branch, out);
 		return;
 	}
@@ -1693,9 +1695,9 @@ void FunctionLowering::returned_local(const syntax::Stmt& first, const sema::Ent
 	case syntax::StmtKind::If:
 	{
 		const syntax::IfStmt& branch = static_cast<const syntax::IfStmt&>(stmt);
-		if (syntax::LiveThen(branch) != nullptr)
+		if (syntax::RuntimeThen(branch) != nullptr)
 			returned_local(*branch.then_branch, local, single);
-		if (syntax::LiveElse(branch) != nullptr)
+		if (syntax::RuntimeElse(branch) != nullptr)
 			returned_local(*branch.else_branch, local, single);
 		return;
 	}
@@ -2041,9 +2043,9 @@ uint32_t FunctionLowering::count_returns(const syntax::Stmt& first, uint32_t liv
 		const syntax::ConditionDeclaration* condition = branch.condition.declaration;
 		const uint32_t inner = condition != nullptr ? declared_live(condition->declared, condition->initializer, live)
 													: live;
-		if (syntax::LiveThen(branch) != nullptr)
+		if (syntax::RuntimeThen(branch) != nullptr)
 			count_returns(*branch.then_branch, inner);
-		if (syntax::LiveElse(branch) != nullptr)
+		if (syntax::RuntimeElse(branch) != nullptr)
 			count_returns(*branch.else_branch, inner);
 		return live;
 	}

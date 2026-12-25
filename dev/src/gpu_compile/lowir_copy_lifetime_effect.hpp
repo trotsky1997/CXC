@@ -45,8 +45,9 @@ struct LowirCopyLifetimeEffect {
 };
 
 // Projects existing copy, local initialization and stack epoch observations.
-// Temporary pointer origins establish a slot only when exclusive. They do not
-// establish a byte offset. ZeroInit has no source range.
+// Temporary pointer origins establish a slot only when exclusive. A separately
+// decoded, matching fixed local address and in-slot interval are needed for
+// a byte offset. ZeroInit has no source range.
 std::vector<LowirCopyLifetimeEffect> observe_lowir_copy_lifetime_effects(
     const lowir::Program& program, const lowir::FunctionBody& body,
     const LowirPointerOrigins& origins, const LocalInstructionFacts& local_facts);

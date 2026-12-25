@@ -27,7 +27,7 @@ FRONTEND_PHASE_BASENAMES_preprocess := preprocess/preprocessor_names preprocess/
 # the dump view.
 FRONTEND_PHASE_BASENAMES_syntax := syntax/parse_token_stream syntax/name_scopes syntax/parser_state syntax/parser syntax/parser_names syntax/parser_declarators syntax/parser_c_functions syntax/parser_specifiers syntax/parser_declarations syntax/parser_statements syntax/parser_expressions syntax/parser_c_expressions syntax/parser_constraints syntax/generic_parameters syntax/syntax_unit
 
-FRONTEND_PHASE_BASENAMES_syntax += syntax/module_probe
+FRONTEND_PHASE_BASENAMES_syntax += syntax/module_probe syntax/module_source_graph syntax/module_declaration_origins syntax/module_export_constraint
 
 # PA6's semantic layer: interned types, scopes and lookup, the declaration
 # analyzer and integral constant evaluation; PA7's expression typing,
@@ -112,7 +112,9 @@ CXC_NATIVE_ANALYSIS_IDS += $(addprefix gpu_compile/,horizontal_whitespace_runs p
 CXC_NATIVE_ANALYSIS_IDS += gpu_compile/coff_leaf_codegen gpu_compile/coff_lowir_leaf gpu_compile/coff_native_symbol_material gpu_compile/coff_link_candidate_report gpu_compile/coff_native_archive_link_plan gpu_compile/native_cross_object_symbol_batches gpu_compile/lowir_dead_value_rewrite gpu_compile/lowir_known_branch_rewrite gpu_compile/native_strict_lifetime_policy gpu_compile/native_strict_exception_flow
 CXC_NATIVE_ANALYSIS_IDS += gpu_compile/lowir_interprocedural_effects gpu_compile/aarch64_integer_leaf gpu_compile/lowir_local_store_liveness gpu_compile/lowir_affine_loop_bounds gpu_compile/lowir_known_bits gpu_compile/lowir_unsigned_branch_ranges gpu_compile/lowir_slot_overlap gpu_compile/type_shape_equal gpu_compile/lowir_cleanup_exit_paths gpu_compile/lowir_return_origins gpu_compile/lowir_call_argument_origins gpu_compile/lowir_signed_branch_ranges gpu_compile/lowir_null_branch_refinement gpu_compile/lowir_release_acquire_candidates gpu_compile/lowir_mixed_atomic_accesses gpu_compile/lowir_memory_transfer_overlap
 CXC_NATIVE_ANALYSIS_IDS += gpu_compile/lowir_phi_edge_range_join gpu_compile/lowir_direct_call_constants gpu_compile/lowir_direct_return_alias gpu_compile/lowir_stack_address_store gpu_compile/lowir_branch_index_bounds gpu_compile/lowir_copy_lifetime_effect gpu_compile/lowir_unwind_call_summary gpu_compile/lowir_call_effect_coverage gpu_compile/lowir_phi_constants gpu_compile/lowir_signed_cast_range
-FRONTEND_OBJ_BASENAMES_cppgm += $(CXC_NATIVE_ANALYSIS_IDS)
+# Some lexical GPU dispatch helpers also belong to the CUDA analysis set.
+# Keep that set intact for GPU replacement, but link their CPU objects once.
+FRONTEND_OBJ_BASENAMES_cppgm += $(filter-out $(CXC_NATIVE_LEX_HINT_IDS),$(CXC_NATIVE_ANALYSIS_IDS))
 CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm)
 
 # Execution components reuse the actual typed LowIR model and reader. They do

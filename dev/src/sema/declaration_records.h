@@ -252,6 +252,9 @@ struct PendingExpr
 	const syntax::Expr* expr;
 	// An unevaluated operand (5p8): names are checked, nothing is odr-used.
 	bool unevaluated;
+	// Within the pattern of an actual pack expansion or fold, not its
+	// independent initializer.
+	bool pack_pattern = false;
 };
 
 } // namespace sema

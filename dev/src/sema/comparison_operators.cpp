@@ -1,5 +1,7 @@
 #include "sema/analyzer.h"
 
+#include <algorithm>
+
 namespace sema {
 
 ExprFacts* Analyzer::overloaded_comparison(const syntax::Expr& expr, TokenKind op,
@@ -15,6 +17,47 @@ ExprFacts* Analyzer::overloaded_comparison(const syntax::Expr& expr, TokenKind o
 	const TokenKind rewriting = relational ? TokenKind::OP_SPACESHIP : op == TokenKind::OP_NE ? TokenKind::OP_EQ : op;
 	const auto collect = [&](TokenKind token, const syntax::Slice<syntax::Expr*>& arguments, uint8_t kind) {
 		operator_candidates(operator_key(token), arguments, false, scope);
+		// P2468R2: only an equality rewrite target contributes a
+		// synthesized/reversed candidate. For plain non-template
+		// unconstrained declarations, use the corresponding ordinary
+		// inequality in the same class/namespace and exact signature.
+		// Leave template/friend/inherited correspondence to its own
+		// dependency; do not suppress direct candidates.
+		if (cxx_edition_ >= 23 && token == TokenKind::OP_EQ && kind != 0)
+		{
+			const auto not_rewrite_target = [&](const FunctionEntity* eq) {
+				if (eq->templated || eq->primary != nullptr || eq->befriending != nullptr ||
+					eq->explicit_object || eq->owner == nullptr || function_constraint(eq) != nullptr)
+					return false;
+				if (eq->member)
+				{
+					const ClassEntity* cls = ClassOf(arguments[0]->facts->type);
+					if (cls == nullptr || cls->scope != eq->owner)
+						return false;
+				}
+				else if (eq->owner->kind != ScopeKind::Namespace)
+					return false;
+				const LookupResult matches = names_.qualified(eq->owner, operator_key(TokenKind::OP_NE),
+					LookupFilter::Ordinary);
+				if (matches.ambiguous)
+					return false;
+				for (const FunctionList* node = matches.found() ? matches.functions : nullptr;
+					node != nullptr; node = node->next)
+				{
+					if (node->binding->invisible)
+						continue;
+					const auto* ne = static_cast<const FunctionEntity*>(node->binding->entity);
+					if (ne->owner == eq->owner && ne->member == eq->member &&
+						!ne->templated && ne->primary == nullptr && ne->befriending == nullptr &&
+						!ne->explicit_object && function_constraint(ne) == nullptr &&
+						signature_of(ne->type) == signature_of(eq->type))
+						return true;
+				}
+				return false;
+			};
+			operator_set_.erase(std::remove_if(operator_set_.begin(), operator_set_.end(),
+				not_rewrite_target), operator_set_.end());
+		}
 		graph_.candidates += operator_set_.size();
 		const uint32_t first_candidate = static_cast<uint32_t>(candidates_.size());
 		const bool same_enum = operator_function_candidates(token, arguments, false, false, class_operand, kind);

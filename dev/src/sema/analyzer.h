@@ -118,6 +118,8 @@ public:
 	// members (ClassEntity::copy_constructor and the others), declared on
 	// first demand; every reader of them demands them first.
 	void implicit_copy_members(const ClassEntity* entity);
+	// True means C++20 constrained constructor eligibility determined the result.
+	bool constrained_copy_call_trivial(const ClassEntity* entity, bool& trivial);
 	// A polymorphic class's virtual table: each slot's final overrider
 	// (10.3p2), built once on first demand (null for none).
 	const VirtualSlot* virtual_slots(const ClassEntity* entity);
@@ -304,7 +306,7 @@ private:
 	void indexed_partials(const Entity* templ, uint64_t positions, const Type* const* arguments, uint32_t count,
 		SmallList<Entity*, 4>& lists);
 	ClassEntity* partial_of_arguments(ClassEntity* templ, const Type* const* arguments, uint32_t count,
-		Scope* scope = nullptr, bool redeclaration = false);
+		Scope* scope = nullptr, bool redeclaration = false, Scope* redeclaration_head = nullptr);
 	Entity* class_partial_specialization(const syntax::ClassSpecifier& specifier, Scope* scope, Specifiers& out);
 	ClassEntity* member_partial_pattern(const syntax::ClassSpecifier& specifier);
 	ClassEntity* matching_partial(ClassEntity* templ, const Type* const* arguments, uint32_t count, TypeList& deduced,
@@ -542,7 +544,8 @@ private:
 		const Specifiers* specifiers = nullptr, DeclaratorUse use = DeclaratorUse::Declaration);
 	const Type* ptr_operator(const syntax::PtrOperator& pointer, const Type* type, Scope* scope, uint32_t location);
 	const Type* apply_suffix(const syntax::DeclaratorSuffix& suffix, const Type* type, Scope* scope, uint32_t location,
-		const ClassEntity* member = nullptr, DeclaratorUse use = DeclaratorUse::Declaration);
+		const ClassEntity* member = nullptr, DeclaratorUse use = DeclaratorUse::Declaration,
+		const ClassEntity* explicit_owner = nullptr);
 	Scope* prototype_scope(
 		const syntax::ParameterClause& clause, const Type* const* types, uint32_t count, Scope* scope);
 	// A parameter's object type: an array's or function's adjusted to a
@@ -555,7 +558,8 @@ private:
 	Scope* qualified_lookup_scope(Scope* qualifier, Scope* scope);
 	bool member_hides_parameter(Scope* qualifier, const Identifier* name);
 	const Type* parameter_type(
-		const syntax::ParameterDeclaration& parameter, Scope* scope, RuntimeTypeEvaluation** runtime_bounds = nullptr);
+		const syntax::ParameterDeclaration& parameter, Scope* scope, RuntimeTypeEvaluation** runtime_bounds = nullptr,
+		const ClassEntity* explicit_owner = nullptr);
 	const Type* type_id(const syntax::TypeId& type, Scope* scope, bool allow_placeholder = false,
 		const RuntimeTypeEvaluation** runtime_bounds = nullptr, DeclaratorUse use = DeclaratorUse::TypeId);
 	const Type* c_type_query(const syntax::TypeId& type, Scope* scope);
@@ -651,7 +655,7 @@ private:
 	void fixed_operator(const syntax::Expr& expr, const FixedFacts& left, const FixedFacts* right, FixedFacts& out);
 	void fixed_call(const syntax::CallExpr& call, Scope* scope, uint32_t depth, FixedFacts& out);
 	const Type* fixed_decayed(const FixedFacts& facts);
-	void expression_names(const syntax::Expr& expr, Scope* scope, bool unevaluated);
+	void expression_names(const syntax::Expr& expr, Scope* scope, bool unevaluated, bool pack_pattern);
 	bool dependent_object(const syntax::Expr& object, bool arrow, Scope* scope);
 	void new_expression(const syntax::NewExpr& expr, Scope* scope, bool unevaluated);
 	void initializer_names(const syntax::Initializer* initializer, Scope* scope, bool constructs_class);
@@ -959,7 +963,7 @@ private:
 	bool current_instantiation(const ClassEntity* templ, const Scope* scope) const;
 	ClassEntity* qualifying_template(const syntax::Decl& decl, Scope* scope, Scope** named = nullptr);
 	Scope* member_template_home(const syntax::TemplateDecl& decl, Scope* scope);
-	ClassEntity* named_partial(ClassEntity* templ, const syntax::NameComponent& component, Scope* scope);
+	ClassEntity* named_partial(ClassEntity* templ, const syntax::NameComponent& component, Scope* scope, Scope* class_head);
 	ClassEntity* named_specialization(ClassEntity* templ, const syntax::NameComponent& component, Scope* scope);
 	bool dependent_type(const Type* type) const;
 	bool leaf_dependent(const Type* type) const;
@@ -1093,7 +1097,8 @@ private:
 		const syntax::Expr* condition;
 		Scope* scope;
 	};
-	bool specialized_explicit(const PendingExplicit& pending, const TypeList& arguments);
+	bool specialized_explicit(
+		const PendingExplicit& pending, const TypeList& arguments, const FunctionEntity* primary);
 	const Type* pending_alias_specialization(
 		const AliasTemplateEntity* alias, const TypeList& arguments, uint32_t location);
 	const Type* alias_specialization(const AliasTemplateEntity* alias, TypeList& arguments, uint32_t location);
@@ -1430,7 +1435,8 @@ private:
 	// (the implicit object's, if any, first, then `offset` on), or for an
 	// indirect call the conversions to the function type's parameters.
 	void convert_arguments(
-		const syntax::Slice<syntax::Expr*>& arguments, const Type* function, const Candidate* chosen, uint32_t offset);
+		const syntax::Slice<syntax::Expr*>& arguments, const Type* function, const Candidate* chosen, uint32_t offset,
+		uint32_t parameter_offset = 0);
 	// A function type with a member's implicit object parameter (the
 	// --emit-semantics spelling of member functions).
 	const Type* result_category(const Type* result, ValueCategory& category);
@@ -1817,6 +1823,7 @@ private:
 	bool legacy_trait(GnuTrait trait, const Type* type);
 	bool trait_literal_type(const Type* type);
 	bool trivially_default_constructible(const Type* type);
+	bool eligible_default_constructors_trivial(const Type* type);
 	bool standard_layout(const Type* type);
 	bool standard_layout_class(ClassEntity* entity, uint32_t depth);
 	static bool has_data_members(const ClassEntity* entity);
@@ -3110,6 +3117,8 @@ private:
 	std::vector<const NameLookup::OverloadVariant*> indexed_constraint_overloads_;
 	FlatMap<ConstraintOverloadKey, ConstraintOverload*, ConstraintOverloadHash> constraint_overloads_;
 	FlatMap<EntityPair, bool, EntityPairHash> constraint_subsumptions_;
+	PointerMap template_list_index_;
+	std::vector<const syntax::TemplateParameterList*> template_lists_;
 	PointerMap template_clause_index_;
 	std::vector<const syntax::Expr*> template_clauses_;
 	// The function template specializations whose types are being

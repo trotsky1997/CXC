@@ -397,7 +397,14 @@ Expr* SyntaxCloner::expanded_fold(const FoldExpr* fold)
 			return cast;
 		}
 		if (fold->op != TokenKind::OP_LAND && fold->op != TokenKind::OP_LOR)
-			return nullptr;
+		{
+			// The actual expansion length is zero, not unknown. Keep
+			// provenance until semantic analysis can distinguish an
+			// immediate-context substitution failure from a hard error.
+			FoldExpr* invalid = copy(fold);
+			invalid->invalid_empty = true;
+			return invalid;
+		}
 		KeywordLiteralExpr* literal = static_cast<KeywordLiteralExpr*>(
 			arena_.allocate(sizeof(KeywordLiteralExpr), alignof(KeywordLiteralExpr)));
 		*literal = KeywordLiteralExpr();
@@ -1089,7 +1096,13 @@ Expr* SyntaxCloner::call_like(const Expr* expr)
 	{
 		SubscriptExpr* result = copy(static_cast<const SubscriptExpr*>(expr));
 		result->base = this->expr(result->base);
-		result->index = this->expr(result->index);
+		if (result->extended_subscript)
+		{
+			result->multi_arguments = exprs(result->multi_arguments);
+			result->index = result->multi_arguments.empty() ? nullptr : result->multi_arguments[0];
+		}
+		else
+			result->index = this->expr(result->index);
 		return result;
 	}
 	case ExprKind::Member:
@@ -1239,7 +1252,20 @@ Expr* SyntaxCloner::expr(const Expr* expr)
 	case ExprKind::SizeofPack:
 		result = copy(static_cast<const SizeofPackExpr*>(expr));
 		if (collecting_ != nullptr)
+		{
 			++pack_sizes_;
+			// Observe the bound name separately: sizeof... consumes a
+			// pack, so it must not add one to the unexpanded pack set.
+			// A local declaration/expanded clause can shadow the name.
+			const Identifier* pack = static_cast<const SizeofPackExpr*>(expr)->pack;
+			bool local = false;
+			for (const auto& shadow : shadows_)
+				local = local || shadow.first == pack;
+			for (const auto& parameter : parameter_packs_)
+				local = local || parameter.first == pack;
+			if (expander_ != nullptr && !local)
+				expander_->observe_sizeof_pack(pack);
+		}
 		break;
 	case ExprKind::Paren:
 	{
@@ -1329,7 +1355,7 @@ Expr* SyntaxCloner::expr(const Expr* expr)
 		// Expanded where its packs are known; a nested fold's packs are its
 		// own, as an expansion's.
 		const FoldExpr* fold = static_cast<const FoldExpr*>(expr);
-		if (expander_ != nullptr && collecting_ == nullptr)
+		if (!fold->invalid_empty && expander_ != nullptr && collecting_ == nullptr)
 		{
 			if (Expr* expanded = expanded_fold(fold))
 			{
@@ -1502,7 +1528,8 @@ Stmt* SyntaxCloner::stmt(const Stmt* stmt)
 	{
 		const size_t shadows = shadows_.size();
 		IfStmt* result = copy(static_cast<const IfStmt*>(stmt));
-		condition(static_cast<const IfStmt*>(stmt)->condition, result->condition);
+		if (result->consteval_kind == IfStmt::Consteval::None)
+			condition(static_cast<const IfStmt*>(stmt)->condition, result->condition);
 		result->then_branch = this->stmt(result->then_branch);
 		result->else_branch = this->stmt(result->else_branch);
 		shadows_.resize(shadows);
@@ -1887,6 +1914,7 @@ Decl* SyntaxCloner::decl(const Decl* decl)
 	{
 		const size_t packs = parameter_packs_.size();
 		DeductionGuideDecl* result = copy(static_cast<const DeductionGuideDecl*>(decl));
+		result->explicit_condition = expr(result->explicit_condition);
 		result->parameters = parameter_clause(result->parameters);
 		result->result = type_id(result->result);
 		parameter_packs_.resize(packs);

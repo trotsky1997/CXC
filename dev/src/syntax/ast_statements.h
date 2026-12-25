@@ -121,6 +121,10 @@ struct IfStmt : Stmt
 	// `if constexpr` (C++17 6.4.1p2, a GNU extension in C++11 that hosted
 	// headers use).
 	bool is_constexpr;
+	// C++23 consteval-if has no expression condition. Both arms are
+	// compound statements; the immediate arm is not a discarded statement.
+	enum class Consteval : uint8_t { None, Positive, Negated };
+	Consteval consteval_kind = Consteval::None;
 	// Set by semantic analysis of an `if constexpr` outside a template
 	// definition: its condition's value (1 false, 2 true). The branch it
 	// does not select is discarded: neither analyzed (instantiated) nor
@@ -137,6 +141,17 @@ inline const Stmt* LiveThen(const IfStmt& stmt)
 inline const Stmt* LiveElse(const IfStmt& stmt)
 {
 	return stmt.constexpr_value == 2 ? nullptr : stmt.else_branch;
+}
+
+// Runtime scans must exclude the immediate branch of a consteval-if,
+// unlike semantic analysis: both branches still need to be checked.
+inline const Stmt* RuntimeThen(const IfStmt& stmt)
+{
+	return stmt.consteval_kind == IfStmt::Consteval::Positive ? nullptr : LiveThen(stmt);
+}
+inline const Stmt* RuntimeElse(const IfStmt& stmt)
+{
+	return stmt.consteval_kind == IfStmt::Consteval::Negated ? nullptr : LiveElse(stmt);
 }
 
 // switch and while.

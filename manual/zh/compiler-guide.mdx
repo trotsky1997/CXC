@@ -1,0 +1,52 @@
+---
+title: "使用编译器驱动"
+description: "选择编译操作、查看计划并准确传递实参。"
+---
+
+## 在构建系统中编译
+
+CX、Make 等构建系统仍可采用传统驱动接口；新增的查看子命令并不替代正常编译参数。
+
+```bash
+cxc -std=c++23 -c source.cpp -o source.o
+cxc source.o -o app
+```
+
+第一条编译对象文件，第二条链接可执行文件。按所安装的后端传递运行库、库和目标参数。宿主链接依赖完整 SDK，参见[后端指南](/zh/driver)。以上描述传统驱动用法，不代表每个工具链和目标组合均已认证。
+
+## 诊断后端选择
+
+```bash
+cxc plan --backend=native -c source.cpp -o source.o --json
+```
+
+用计划查看参数顺序与后端选择，不执行编译，也不检查源码有效性。显式选择后端不代表后端一定支持输入。
+
+## 选择编译器产物
+
+```bash
+cxc emit --help
+cxc emit ast source.cpp -o source.ast
+cxc emit types source.cpp -o source.types
+cxc emit semantics source.cpp -o source.semantics
+cxc emit editor-facts source.cpp -o facts.json
+cxc emit lowir source.cpp -o source.ir
+```
+
+每次调用选择一个主产物，不要同时使用 emit 与 `-c` 或解释操作。用 `-o` 指定输出文件；编辑器事实也可直接输出至 stdout，包括使用 `-o -`。
+
+## 向解释器原样传递实参
+
+当受支持的 C 入口接受 argc/argv 时，使用 `--` 分隔程序实参：
+
+```bash
+cxc interpret --json -std=c23 args.c -- --json "" -- "x y"
+```
+
+第二个 `--json` 属于被解释程序而非驱动。空字符串和空格保留。带类型的 `--arg` 属于标量入口模式，不可与程序实参分隔符混用。详见[参考手册](/zh/cli-reference)。
+
+解释执行是有界的 LowIR 执行能力，不是隔离不可信输入的安全边界，也不替代运行编译后的程序。
+
+## 独立选择语言安全策略
+
+按照[安全指南](/zh/safety)使用 `--strict`、`--verified`、`--portable`。这些是语言检查策略开关，不是网络或包管理选项。生成产物或计划成功不能证明安全，仍需查看实际诊断与退出状态。单个例子成功不代表完整 C++ 标准支持或全程序保证。

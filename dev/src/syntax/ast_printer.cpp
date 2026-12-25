@@ -253,7 +253,11 @@ void AstDumper::declaration(const Decl& decl)
 		open("deduction-guide");
 		line("name", guide.name->spelling);
 		if (guide.is_explicit)
+		{
 			line("explicit");
+			if (guide.explicit_condition != nullptr)
+				expression(*guide.explicit_condition);
+		}
 		parameter_clause(*guide.parameters);
 		type_id(*guide.result);
 		close();
@@ -675,6 +679,8 @@ void AstDumper::parameter_clause(const ParameterClause& clause)
 	for (const ParameterDeclaration* parameter : clause.parameters)
 	{
 		open("parameter-declaration");
+		if (parameter->explicit_object)
+			line("explicit-object", "this");
 		decl_specifier_seq(parameter->specifiers);
 		const bool pack = trailing && parameter == clause.parameters[clause.parameters.size - 1];
 		if (parameter->declarator != nullptr)
@@ -806,7 +812,10 @@ void AstDumper::statement(const Stmt& stmt)
 	{
 		const IfStmt& branch = static_cast<const IfStmt&>(stmt);
 		open("if-statement");
-		condition(branch.condition);
+		if (branch.consteval_kind != IfStmt::Consteval::None)
+			line("consteval", branch.consteval_kind == IfStmt::Consteval::Negated ? "negated" : "positive");
+		else
+			condition(branch.condition);
 		open("then");
 		statement(*branch.then_branch);
 		close();
@@ -1121,8 +1130,14 @@ void AstDumper::chain_rest(const Expr& expr)
 		expression_list("argument-list", static_cast<const CallExpr&>(expr).arguments);
 		break;
 	case ExprKind::Subscript:
-		expression(*static_cast<const SubscriptExpr&>(expr).index);
+	{
+		const auto& subscript = static_cast<const SubscriptExpr&>(expr);
+		if (subscript.extended_subscript)
+			expression_list("subscript-argument-list", subscript.multi_arguments);
+		else
+			expression(*subscript.index);
 		break;
+	}
 	case ExprKind::Member:
 	{
 		std::string name;

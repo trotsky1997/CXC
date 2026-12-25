@@ -11,6 +11,8 @@ class SourcePositions;
 
 namespace syntax {
 
+struct ModuleIntentDocument;
+
 // The PA5 parser: recursive descent over the shared source grammar
 // (pa5.gram), building the syntax tree directly while it tracks the name
 // categories that choose between syntactic alternatives (parsing.md).
@@ -27,10 +29,14 @@ class Parser : public ParserState
 public:
 	Parser(ParseTokenStream& tokens, IdentifierTable& identifiers, Arena& arena, bool hosted = false,
 		bool cxx14 = false, bool cxx17 = false, bool c_source = false, bool lexical_hints = true, bool cxx20 = false,
-		bool cxx29 = false);
+		bool cxx29 = false, bool cxx23 = false);
 
 	// The translation unit, or null after a syntax error.
 	TranslationUnit* parse_translation_unit();
+    // Internal syntax-only subset: one named module interface followed by
+    // named imports and namespace declarations. Does not return a TranslationUnit.
+    // Unsupported forms fail; ordinary parse_translation_unit keeps its gate.
+    bool parse_module_intent_document(ModuleIntentDocument&);
 	void set_c_contract_default(bool enabled) { c_contract_by_default_ = enabled; }
 	void set_c_edition(CEdition edition)
 	{
@@ -55,6 +61,7 @@ private:
 	CFloatPragmas c_float_pragmas_;
 	bool c_contract_by_default_ = false;
 	bool c_before_c99_ = false;
+	const bool cxx23_;
 	const Identifier* c23_va_start_ = nullptr;
 	void consume_c_extensions();
 	const SourcePositions* source_positions_ = nullptr;

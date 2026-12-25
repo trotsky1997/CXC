@@ -616,6 +616,13 @@ ParameterClause* Parser::parse_parameter_clause(
 			parsed = false;
 			break;
 		}
+		if (parameter->explicit_object && (parameters.size() != 0 ||
+			parameter->default_argument != nullptr ||
+			(parameter->declarator != nullptr && parameter->declarator->pack != PackPosition::None)))
+		{
+			parsed = false;
+			break;
+		}
 		definite = true;
 		if (parameter->default_argument != nullptr)
 			clause->has_defaults = true;
@@ -651,6 +658,12 @@ ParameterDeclaration* Parser::parse_parameter_declaration(
 	Attribute* leading = c_prefix != nullptr ? c_prefix->attributes : nullptr;
 	if (c_prefix == nullptr && !collect_attributes(leading))
 		return nullptr;
+	if (!c_source_ && accept(TokenKind::KW_THIS))
+	{
+		if (!cxx23_)
+			require_cxx_extension(parameter->location, 23, "explicit object parameters are a C++23 extension");
+		parameter->explicit_object = true;
+	}
 	const uint32_t enclosing_mentions = parameter_mentions_;
 	parameter_mentions_ = pack_mentions_;
 	{

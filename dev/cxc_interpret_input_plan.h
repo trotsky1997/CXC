@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "src/driver/cli_value_options.h"
 #include <cstddef>
 #include <ostream>
 #include <string>
@@ -26,22 +27,7 @@ inline bool input_plan_starts(const std::string& s, const char* prefix) {
 }
 
 inline bool input_plan_value_option(const std::string& s) {
-    // Match the native driver's separate-operand options. Their operands must
-    // remain attached to the option even when they resemble source paths.
-    static const char* const options[] = {
-        "-o", "-D", "-U", "-I", "-L", "-l", "-isystem", "-iquote", "-include", "-imacros",
-        "-isysroot", "--sysroot", "-MF", "-MT", "-MQ", "-B", "-Xclang", "-Xlinker", "-Xassembler", "-Xpreprocessor",
-        "-x", "--target", "-target", "-fmodule-mapper", "-idirafter", "-iprefix", "-include-pch", "-resource-dir", "-A",
-        "-F", "-e", "-R", "-T", "-Tbss", "-Tdata", "-Ttext", "-u", "-z", "-aux-info", "-dumpbase", "-dumpbase-ext",
-        "-dumpdir", "-imultiarch", "-imultilib", "-iwithprefix", "-iwithprefixbefore", "-specs", "-wrapper", "--assert",
-        "--define-macro", "--dump", "--dumpbase", "--dumpbase-ext", "--dumpdir", "--embed-directory", "--entry",
-        "--for-assembler", "--for-linker", "--force-link", "--imacros", "--include", "--include-directory",
-        "--include-directory-after", "--include-prefix", "--include-with-prefix", "--include-with-prefix-after",
-        "--include-with-prefix-before", "--language", "--library-directory", "--output", "--prefix",
-        "--print-file-name", "--print-prog-name", "--specs", "--undefine-macro", "--write-dependencies", "--write-user-dependencies"
-    };
-    for (const char* option : options) if (s == option) return true;
-    return false;
+    return driver::takes_value(s);
 }
 
 inline bool input_plan_forbidden(const std::string& s) {

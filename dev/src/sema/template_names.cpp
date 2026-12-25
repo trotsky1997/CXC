@@ -1090,7 +1090,7 @@ bool Analyzer::explicit_value(const syntax::Expr& condition, Scope* scope, bool 
 	// grammar): a contextually converted constant expression of type bool;
 	// a noexcept-specification's constant expression contextually converted
 	// to bool (15.4p1).
-	Constant value;
+	Constant value{};
 	if (semantic())
 	{
 		BodyContext* saved = body_;
@@ -1098,6 +1098,14 @@ bool Analyzer::explicit_value(const syntax::Expr& condition, Scope* scope, bool 
 		if (body_ == nullptr)
 			body_ = &context;
 		const ExprFacts* facts = typed_value(condition, scope);
+		// An invalid substituted explicit-specifier is immediate-context
+		// deduction failure. Do not perform a contextual conversion on
+		// an expression whose semantic typing failed.
+		if (facts == nullptr || failed())
+		{
+			body_ = saved;
+			return false;
+		}
 		// `converted` (an explicit-specifier's, C++20 [dcl.fct.spec]p3 and
 		// [expr.const]p10 as 5.19p3 has it): the conversion to bool takes an
 		// integral or unscoped enumeration value bool represents (no
@@ -1117,19 +1125,51 @@ bool Analyzer::explicit_value(const syntax::Expr& condition, Scope* scope, bool 
 			if (constant_value(condition, scope, before, true) && !Representable(before, kind))
 				error(condition.location, "an explicit-specifier's condition narrowed by conversion to bool (8.5.4p7)");
 		}
-		convert_to_bool(condition);
+		if (!failed())
+			convert_to_bool(condition);
 		body_ = saved;
-		if (failed())
+		if (failed() || !converted_constant(condition, value, true))
 			return false;
-		converted_constant(condition, value, true);
 	}
-	else
-		constant_value(condition, scope, value, true);
+	else if (!constant_value(condition, scope, value, true))
+		return false;
 	return value.bits != 0;
 }
 
-bool Analyzer::specialized_explicit(const PendingExplicit& pending, const TypeList& arguments)
+bool Analyzer::specialized_explicit(
+	const PendingExplicit& pending, const TypeList& arguments, const FunctionEntity* primary)
 {
+	// A synthesized deduction guide joins the class and constructor
+	// template heads. The condition still names the original parameters
+	// at their respective lexical depths, not the joined guide indices.
+	if (primary != nullptr && primary->templ != nullptr &&
+		(primary->templ->deduction_guide == DeductionGuideKind::Constructor ||
+			primary->templ->deduction_guide == DeductionGuideKind::TemplateConstructor))
+	{
+		const TemplateHead* head = HeadOf(primary);
+		const DeductionHeadOrigins* combined = head->deduction_origins;
+		// A joined constructor head retains the mutable class template
+		// origin directly. Otherwise recover the owning class template
+		// through the semantic entity API, not a cast from a const type.
+		ClassEntity* owner = combined != nullptr ? combined->owner
+			: class_template_of(ClassOf(primary->type->element));
+		if (owner == nullptr)
+			return substitution_error(pending.condition->location, "a synthesized guide lost its class template");
+		const DeductionHeadOrigins origins{ owner, owner->templ->head,
+			combined != nullptr ? combined->inner : nullptr };
+		const syntax::Expr* condition = pending.condition;
+		Scope* scope = pending.scope;
+		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, condition->location), true);
+		Scope* frame = enclosing_frame(scope, substitution_of(origins.outer, arguments.data()));
+		if (origins.inner != nullptr)
+			frame = enclosing_frame(frame, substitution_of(origins.inner, arguments.data() + origins.outer->count));
+		// As with a deduction guide's constructor-template defaults, resolve
+		// a named class helper in its actual enclosing specialization.
+		DeductionDefaultContext lookup(*this, origins, arguments.data(), frame);
+		FrameExpander expander(*this, frame);
+		syntax::SyntaxCloner cloner(arena_, true, expander.get());
+		return explicit_value(*cloner.expr(condition), frame, true);
+	}
 	// A function template's explicit(condition) for a specialization: the
 	// condition copied into the frame of its template parameters.
 	Scope* frame = instantiation_frame(

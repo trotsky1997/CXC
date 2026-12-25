@@ -1,5 +1,7 @@
 # CXC
 
+[0.1.0-m2 source-development milestone and handoff](docs/milestones/0.1.0-m2-handoff.md) · [Release notes](docs/milestones/0.1.0-m2-release.md)
+
 [Project](https://trotsky1997.github.io/CXC/) · [Handbook](https://trotsky1997.github.io/CXC/guide/) · [中文文档](https://trotsky1997.github.io/CXC/zh/guide/) · [Mintlify source](manual/) · [CX](https://github.com/trotsky1997/CX)
 
 CXC is the compiler shipped with [CX](https://github.com/trotsky1997/CX). It builds C++23 projects by default. A project can select C++26 or the C++29 working profile and opt into individual experiments.

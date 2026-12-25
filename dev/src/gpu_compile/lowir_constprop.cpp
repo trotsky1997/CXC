@@ -30,12 +30,15 @@ ConstFact known(std::uint64_t bits, unsigned width)
 ConstFact state(ConstState s) { return {s, std::nullopt}; }
 
 ConstFact operand(const lowir::FunctionBody& body, lowir::Value value,
-                  unsigned width, const std::vector<ConstFact>& temps)
+                  unsigned width, const std::vector<ConstFact>& temps,
+                  bool accept_signed_carrier = false)
 {
     if (value.kind == lowir::ValueKind::Integer) {
         if (value.index >= body.literals.size()) return state(ConstState::invalid);
         const auto& lit = body.literals[value.index];
-        if (lit.high != 0) return state(ConstState::unsupported);
+        const bool canonical_carrier = accept_signed_carrier &&
+            lit.high == ~std::uint64_t(0) && (lit.low >> 63) != 0;
+        if (lit.high != 0 && !canonical_carrier) return state(ConstState::unsupported);
         return known(lit.low, width);
     }
     if (value.kind == lowir::ValueKind::Temp) {
@@ -45,6 +48,12 @@ ConstFact operand(const lowir::FunctionBody& body, lowir::Value value,
         return temps[value.index];
     }
     return state(ConstState::unsupported);
+}
+
+bool integer_neg(const lowir::Instruction& inst)
+{
+    return inst.op == lowir::Opcode::Unary &&
+        inst.sub == static_cast<std::uint8_t>(lowir::UnaryOp::Neg);
 }
 
 // Arithmetic and bitwise operations wrap at the result width. Signedness is
@@ -137,7 +146,7 @@ ConstPropResult constprop_lowir(const lowir::FunctionBody& body,
         const auto& inst = body.instructions[i];
         const unsigned width = integer_width(inst.type);
         if (inst.op != lowir::Opcode::Const && inst.op != lowir::Opcode::Copy &&
-            inst.op != lowir::Opcode::Binary && inst.op != lowir::Opcode::Phi) {
+            inst.op != lowir::Opcode::Binary && inst.op != lowir::Opcode::Phi && !integer_neg(inst)) {
             publish(i, state(ConstState::unsupported));
             continue;
         }
@@ -190,6 +199,17 @@ ConstPropResult constprop_lowir(const lowir::FunctionBody& body,
                 updates.push_back({i, operand(body, inst.ops[0], width, previous)});
             } else if (inst.op == lowir::Opcode::Phi) {
                 updates.push_back({i, phi_fact(body, inst, width, previous)});
+            } else if (integer_neg(inst)) {
+                // Plain LowIR integer neg is modular at the result
+                // width (opt::fold_unary computes 0-x). Reuse the
+                // shared subtraction batch with unsigned bit semantics.
+                // Flagged/unsupported types were excluded above.
+                const auto a = operand(body, inst.ops[0], width, previous, true);
+                if (a.state == ConstState::known && a.value)
+                    pending.push_back({i, FoldInput{FoldOp::sub, static_cast<FoldWidth>(width),
+                        false, 0, *a.value}});
+                else if (a.state != ConstState::unknown && a.state != ConstState::known)
+                    updates.push_back({i, state(a.state)});
             } else if (inst.op == lowir::Opcode::Binary) {
                 FoldInput input;
                 if (!binary_input(inst, width, 0, 0, input)) {
@@ -238,6 +258,10 @@ ConstPropResult constprop_lowir(const lowir::FunctionBody& body,
                 ready = operand(body, inst.ops[0], width, out.temps).state != ConstState::unknown;
             else if (inst.op == lowir::Opcode::Phi)
                 ready = phi_fact(body, inst, width, out.temps).state != ConstState::unknown;
+            else if (integer_neg(inst)) {
+                const auto a = operand(body, inst.ops[0], width, out.temps, true);
+                ready = a.state != ConstState::unknown && (a.state != ConstState::known || a.value.has_value());
+            }
             else if (inst.op == lowir::Opcode::Binary) {
                 FoldInput input;
                 const auto a = operand(body, inst.ops[0], width, out.temps);

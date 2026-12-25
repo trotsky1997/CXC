@@ -27,9 +27,9 @@ bool append_name(ParseTokenStream& tokens,uint32_t& next,std::string& name) {
 bool native_module_introducer(const ParseToken& token) {
     return token.is(TokenKind::KW_EXPORT) || word(token,"module") || word(token,"import");
 }
-void reject_native_module_declaration(ParseTokenStream& tokens) {
+std::optional<NativeModuleIntent> inspect_native_module_intent(ParseTokenStream& tokens) {
     uint32_t next=0;
-    NativeModuleSyntax result;
+    NativeModuleIntent result;
     result.location=tokens.peek().location;
     if(tokens.peek().is(TokenKind::KW_EXPORT)) {result.exported=true;++next;}
     const auto first=tokens.peek(next);
@@ -37,14 +37,17 @@ void reject_native_module_declaration(ParseTokenStream& tokens) {
     if(!module && !import) {
         if(result.exported) {
             result.kind=tokens.peek(next).is(TokenKind::OP_LBRACE)?"export-block":"export-declaration";
-            throw UnsupportedNativeModule(std::move(result));
+            result.recognized_tokens = next + (result.kind=="export-block" ? 1 : 0);
+            return result;
         }
-        return;
+        return std::nullopt;
     }
     ++next;
     if(module && tokens.peek(next).is(TokenKind::OP_SEMICOLON)) {
         result.kind="global-module-fragment";
-        throw UnsupportedNativeModule(std::move(result));
+        result.recognized_tokens = next + 1;
+        result.complete_introducer = true;
+        return result;
     }
     if(import && (tokens.peek(next).flags&kStringLiteral)!=0) {
         const auto token=tokens.peek(next++);
@@ -54,29 +57,35 @@ void reject_native_module_declaration(ParseTokenStream& tokens) {
         result.name='<';++next;
         for(;next<256 && !tokens.peek(next).is_end() && !tokens.peek(next).is(TokenKind::OP_GT);++next) {
             const auto token=tokens.peek(next);
-            if(token.is(TokenKind::OP_SEMICOLON) || result.name.size()>4096)return;
+            if(token.is(TokenKind::OP_SEMICOLON) || result.name.size()>4096)return std::nullopt;
             result.name.append(token.spelling.text,token.spelling.length);
         }
-        if(!tokens.peek(next).is(TokenKind::OP_GT))return;
+        if(!tokens.peek(next).is(TokenKind::OP_GT))return std::nullopt;
         result.name+='>';++next;result.kind="header-unit-import";
     } else if(tokens.peek(next).is(TokenKind::OP_COLON)) {
         ++next;result.name=':';
         if(module && tokens.peek(next).is(TokenKind::KW_PRIVATE)) {
             ++next;result.name+= "private";result.kind="private-module-fragment";
         } else {
-            if(!append_name(tokens,next,result.name))return;
+            if(!append_name(tokens,next,result.name))return std::nullopt;
             result.kind=import?"partition-import":"module-partition";
         }
     } else {
-        if(!append_name(tokens,next,result.name))return;
+        if(!append_name(tokens,next,result.name))return std::nullopt;
         if(tokens.peek(next).is(TokenKind::OP_COLON)) {
             result.name+=':';++next;
-            if(!append_name(tokens,next,result.name))return;
+            if(!append_name(tokens,next,result.name))return std::nullopt;
             result.kind=module?"module-partition":"module-import";
         } else if(module) result.kind=result.exported?"module-interface":"module-implementation";
         else result.kind=result.name=="std" || result.name=="std.compat"?"standard-library-import":"module-import";
     }
-    if(!tokens.peek(next).is(TokenKind::OP_SEMICOLON))return;
-    throw UnsupportedNativeModule(std::move(result));
+    if(!tokens.peek(next).is(TokenKind::OP_SEMICOLON))return std::nullopt;
+    result.recognized_tokens = next + 1;
+    result.complete_introducer = true;
+    return result;
+}
+void reject_native_module_declaration(ParseTokenStream& tokens) {
+    if (auto intent = inspect_native_module_intent(tokens))
+        throw UnsupportedNativeModule(std::move(*intent));
 }
 }

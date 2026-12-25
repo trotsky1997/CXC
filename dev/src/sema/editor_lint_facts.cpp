@@ -1,6 +1,9 @@
 #include "sema/editor_lint_facts.h"
 
 #include <string>
+#include <string_view>
+#include "lex/identifier_table.h"
+#include "sema/template_records.h"
 
 #include "sema/semantic_dump.h"
 #include "types/fundamental_type.h"
@@ -217,6 +220,75 @@ bool ClassifyEditorConversion(const ExprFacts& facts, EditorConversionLint& kind
 	default:
 		return false;
 	}
+}
+
+namespace {
+bool Named(const Entity* entity, std::string_view name)
+{
+    return entity && entity->name &&
+        std::string_view(entity->name->spelling,entity->name->length)==name;
+}
+bool InStd(const Entity* entity)
+{
+    const auto* scope=entity ? entity->owner : nullptr;
+    return scope && scope->kind==ScopeKind::Namespace &&
+        scope->entity && scope->entity->kind==EntityKind::Namespace &&
+        Named(scope->entity,"std") &&
+        static_cast<const NamespaceEntity*>(scope->entity)->depth==1;
+}
+const syntax::Expr* Transparent(const syntax::Expr* e)
+{
+    while(e && e->kind==syntax::ExprKind::Paren)
+        e=static_cast<const syntax::ParenExpr*>(e)->inner;
+    return e;
+}
+const ClassEntity* Class(const Type* type)
+{
+    return type && type->kind==TypeKind::Class && type->entity &&
+        type->entity->kind==EntityKind::Class
+        ? static_cast<const ClassEntity*>(type->entity) : nullptr;
+}
+bool StdOptional(const ClassEntity* cls)
+{
+    if(!cls || !cls->templ || cls->templ->role!=TemplateRole::Specialization ||
+       cls->templ->explicit_specialization || cls->templ->dependent) return false;
+    const auto* pattern=cls->templ->pattern;
+    return pattern && Named(pattern,"optional") && InStd(pattern);
+}
+bool StdNullopt(const syntax::Expr* expr)
+{
+    expr=Transparent(expr);
+    if(!expr || !expr->facts) return false;
+    const auto* cls=Class(expr->facts->type);
+    return cls && Named(cls,"nullopt_t") && InStd(cls);
+}
+}
+bool ObserveEditorOptionalValueAccess(const syntax::Expr& expr, EditorOptionalValueAccess& result)
+{
+    result={};
+    if(expr.kind!=syntax::ExprKind::Call || !expr.facts ||
+       !(expr.facts->flags & kDirectCall) || !expr.facts->entity ||
+       expr.facts->entity->kind!=EntityKind::Function || !Named(expr.facts->entity,"value"))
+        return false;
+    const auto& call=static_cast<const syntax::CallExpr&>(expr);
+    const auto* callee=Transparent(call.callee);
+    if(!callee || callee->kind!=syntax::ExprKind::Member || !call.arguments.empty()) return false;
+    const auto& member=static_cast<const syntax::MemberExpr&>(*callee);
+    if(member.op!=TokenKind::OP_DOT) return false;
+    const auto* receiver=Transparent(member.base);
+    if(!receiver || !receiver->facts) return false;
+    const auto* cls=Class(receiver->facts->type);
+    if(!StdOptional(cls) || !expr.facts->entity->owner ||
+       expr.facts->entity->owner->entity!=cls) return false;
+    result.member=callee;
+    result.receiver_type=receiver->facts->type;
+    if(receiver->facts->category!=ValueCategory::PRValue ||
+       receiver->kind!=syntax::ExprKind::FunctionalCast) return true;
+    const auto& init=static_cast<const syntax::FunctionalCastExpr&>(*receiver);
+    const auto args=init.braced ? init.braced->elements : init.arguments;
+    if(args.empty() || (args.size==1 && StdNullopt(args[0])))
+        result.state=EditorOptionalState::DisengagedTemporary;
+    return true;
 }
 
 const syntax::Expr* DiscardedDirectNonvoidCall(const syntax::ExpressionStmt& statement)

@@ -139,7 +139,9 @@ private:
 	uint32_t scope_base_ = 0;
 	void finish_debug();
 	uint32_t debug_base_ = 0;
-	SymbolId begin_symbol(NameId name, Position position);
+	SymbolId begin_symbol(NameId name, Position position, SymbolKind kind);
+	void merge_global(SymbolId symbol, SymbolKind kind, const Global& global, const SymbolMetadata& metadata, Position position);
+	void merge_function(SymbolId symbol, SymbolKind kind, SignatureId signature, const SymbolMetadata& metadata, Position position);
 	SymbolId reference_symbol(NameId name);
 	void parse_global_declaration();
 	void parse_global_definition();
@@ -211,6 +213,8 @@ private:
 	std::string scratch_;
 	// First reference of each symbol, for undefined-symbol diagnostics.
 	std::vector<Position> symbol_uses_;
+	// Last input unit containing the declaration or definition, plus one.
+	std::vector<uint32_t> symbol_units_;
 	// Object alias spellings already defined, by name.
 	std::vector<bool> alias_defined_;
 	// Parameter names of the signature being read, by name.

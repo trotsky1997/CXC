@@ -277,7 +277,9 @@ private:
             expr(x.callee);
             break;
         }
-		case ExprKind::Subscript: { const auto& x=static_cast<const SubscriptExpr&>(e); expr(x.index); expr(x.base); break; }
+		case ExprKind::Subscript: { const auto& x=static_cast<const SubscriptExpr&>(e);
+			if (!x.extended_subscript) expr(x.index); else for (const auto* a:x.multi_arguments) expr(a);
+			expr(x.base); break; }
 		case ExprKind::Member: expr(static_cast<const MemberExpr&>(e).base); break;
 		case ExprKind::Cast: expr(static_cast<const CastExpr&>(e).operand); break;
 		case ExprKind::Sizeof: { const auto& x=static_cast<const SizeofExpr&>(e); expr_inert(x.operand); break; }

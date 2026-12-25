@@ -2,6 +2,7 @@
 #pragma once
 #include "syntax/parse_token_stream.h"
 #include <string>
+#include <optional>
 #include <utility>
 
 namespace syntax {
@@ -11,6 +12,13 @@ struct NativeModuleSyntax {
     std::string kind, name;
     uint32_t location = 0;
     bool exported = false;
+};
+// Keep the existing diagnostic payload/exception ABI unchanged.
+struct NativeModuleIntent : NativeModuleSyntax {
+    // How many genuine preprocessed tokens comprise the recognition.
+    // Export-declaration and export-block are prefixes only, not parsed ASTs.
+    uint32_t recognized_tokens = 0;
+    bool complete_introducer = false;
 };
 class UnsupportedNativeModule : public ParseError {
 public:
@@ -27,5 +35,8 @@ private:
 // Comments, inactive preprocessing branches, strings and function-local names
 // are handled by the existing preprocessor/parser rather than a text scan.
 bool native_module_introducer(const ParseToken&);
+// Non-consuming recognizer. The result is purely syntactic and carries no
+// semantic identity; the caller must still enforce the unsupported gate.
+std::optional<NativeModuleIntent> inspect_native_module_intent(ParseTokenStream&);
 void reject_native_module_declaration(ParseTokenStream&);
 }

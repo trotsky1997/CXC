@@ -28,6 +28,9 @@ public:
 	// described by error().
 	bool parse();
 
+    // Internal, single-use syntax inspection; does not populate tree_.
+    bool inspect_module_source(ModuleIntentDocument&);
+
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }
 	const NativeModuleSyntax* unsupported_module() const { return has_unsupported_module_ ? &unsupported_module_ : nullptr; }

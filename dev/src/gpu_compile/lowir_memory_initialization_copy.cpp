@@ -1,7 +1,6 @@
 #include "lowir_memory_initialization_copy.hpp"
+#include "lowir_local_address.hpp"
 
-#include <algorithm>
-#include <limits>
 
 namespace cxc { namespace gpu_compile {
 namespace {
@@ -29,22 +28,32 @@ std::vector<LowirMemoryInitializationCopy> observe_lowir_memory_initialization_c
     const lowir::Program& program, const lowir::FunctionBody& body,
     const LowirPointerOrigins& origins, const LocalInstructionFacts& local_facts) {
     const auto copies = lowir_memory_copy_facts(body, origins);
+    // As with the scalar local-access decoder, only placed instructions
+    // belong to this report. A removed/unplaced copy must not contribute.
+    std::vector<bool> placed(body.instructions.size());
+    for (auto block : body.layout) {
+        if (block >= body.blocks.size()) continue;
+        auto id = body.blocks[block].first;
+        while (id != lowir::kNoId && id < body.instructions.size() && !placed[id]) {
+            placed[id] = true;
+            if (id == body.blocks[block].last) break;
+            id = body.instructions[id].next;
+        }
+    }
     std::vector<LowirMemoryInitializationCopy> result;
     for (const auto& copy : copies) {
-        if (!copy.extent_known || copy.bytes == 0 || copy.instruction >= body.instructions.size()) continue;
-        lowir::SlotId slot = lowir::kNoId;
-        if (!exclusive_local_slot(copy.destination, origins, &slot) || slot >= body.slots.size()) continue;
-
-        // The local fact collection must contain a decoded access record for
-        // this very instruction and local slot. This keeps the observation
-        // coupled to the shared direct-local fact decoder without inferring
-        // additional addressing or alias facts here.
-        const auto access = std::find_if(local_facts.accesses.begin(), local_facts.accesses.end(),
-            [id = copy.instruction, slot](const LowirMemoryAccessRangeInput& row) {
-                return row.instruction == id && row.known_slot_base && row.slot_id == slot;
-            });
-        if (access == local_facts.accesses.end()) continue;
-
+        if (!copy.extent_known || copy.bytes == 0 || copy.instruction >= placed.size() ||
+            !placed[copy.instruction]) continue;
+        lowir::SlotId slot = lowir::kNoId, decoded = lowir::kNoId;
+        std::int64_t offset = 0;
+        if (!exclusive_local_slot(copy.destination, origins, &slot) || slot >= body.slots.size() ||
+            !decode_local_slot_address(body, copy.destination, decoded, offset) ||
+            decoded != slot || offset < 0) continue;
+        const std::uint64_t slot_bytes = body.slots[slot].type.is_object()
+            ? body.slots[slot].type.bytes : lowir_model::storage_bytes(body.slots[slot].type);
+        const auto start = static_cast<std::uint64_t>(offset);
+        // Check the complete interval without overflowing a byte-end sum.
+        if (start > slot_bytes || copy.bytes > slot_bytes - start) continue;
         const auto& inst = body.instructions[copy.instruction];
         LowirMemoryInitializationCopy row;
         row.instruction = copy.instruction;
@@ -53,18 +62,16 @@ std::vector<LowirMemoryInitializationCopy> observe_lowir_memory_initialization_c
         row.bytes = copy.bytes;
         row.zero_init = copy.zero_init;
         row.source_known = copy.zero_init || !copy.source.is(lowir::ValueKind::None);
-        const std::uint64_t slot_bytes = body.slots[slot].type.is_object()
-            ? body.slots[slot].type.bytes : lowir_model::storage_bytes(body.slots[slot].type);
-        row.byte_offset = 0; // copyobj and zeroinit destination operands denote the slot base.
-        row.complete_slot = copy.bytes == slot_bytes;
-        row.partial_write = copy.bytes < slot_bytes;
-        // Extents larger than the local object's extent cannot establish a
-        // complete in-slot initialization and are omitted as malformed or
-        // unsupported representation.
-        if (copy.bytes > slot_bytes || slot_bytes > std::numeric_limits<std::uint64_t>::max()) continue;
+        row.byte_offset = start;
+        row.complete_slot = start == 0 && copy.bytes == slot_bytes;
+        row.partial_write = !row.complete_slot;
         result.push_back(row);
     }
-    (void)program; // retained in the API for caller symmetry with local facts.
+    // Keep the existing caller interface. Scalar Load/Store access records
+    // alone cannot describe copyobj/zeroinit; both use the shared exact
+    // address decoder instead.
+    (void)program;
+    (void)local_facts;
     return result;
 }
 

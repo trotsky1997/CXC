@@ -195,6 +195,32 @@ bool Analyzer::constraints_equivalent(const syntax::Expr* first, Scope* earlier,
 		return first == next;
 	if (first == next && earlier == scope)
 		return true;
+	// Compare the ordered logical structure before forming any keys for
+	// its suffix. Two different left operands already distinguish two
+	// constrained declarations; forming the right operand's key may
+	// substitute a constrained alias that is invalid in the enclosing
+	// class specialization, even though its constraint will never need
+	// that operand. This is structural equality, not satisfaction,
+	// normalization, or a commutative comparison.
+	while (first->kind == syntax::ExprKind::Paren)
+		first = static_cast<const syntax::ParenExpr*>(first)->inner;
+	while (next->kind == syntax::ExprKind::Paren)
+		next = static_cast<const syntax::ParenExpr*>(next)->inner;
+	const auto logical = [](const syntax::Expr* expression) -> const syntax::BinaryExpr* {
+		if (expression->kind != syntax::ExprKind::Binary)
+			return nullptr;
+		const auto* binary = static_cast<const syntax::BinaryExpr*>(expression);
+		return binary->op == TokenKind::OP_LAND || binary->op == TokenKind::OP_LOR ? binary : nullptr;
+	};
+	const syntax::BinaryExpr* a = logical(first);
+	const syntax::BinaryExpr* b = logical(next);
+	if (a != nullptr || b != nullptr)
+	{
+		check_stack(first->location);
+		return a != nullptr && b != nullptr && a->op == b->op &&
+			constraints_equivalent(a->left, earlier, b->left, scope) &&
+			constraints_equivalent(a->right, earlier, b->right, scope);
+	}
 	// The existing structural key resolves template parameters by their
 	// canonical positions and names by lexical declaration identity.
 	std::vector<uint64_t>& words = decltype_words_;

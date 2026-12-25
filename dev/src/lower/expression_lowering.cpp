@@ -906,7 +906,7 @@ Place FunctionLowering::variable_place(const sema::Entity* entity, const sema::T
 	{
 		// A static member function is an ordinary function (9.4.1).
 		const sema::FunctionEntity* function = static_cast<const sema::FunctionEntity*>(entity);
-		if (function->member && !function->is_static)
+		if (function->has_implicit_object())
 			throw LoweringError(location, "member functions are outside the procedural lowering slice");
 		lowering_.demand(function);
 		place.storage = lowir::Value::symbol(lowering_.function_symbol(function));
@@ -2659,21 +2659,35 @@ RValue FunctionLowering::call(const syntax::CallExpr& expr, lowir::Value destina
 		}
 		else if (function->member && !function->is_static)
 		{
-			object = call_object(expr, function);
-			arguments_.push_back(object);
+			if (function->explicit_object && !function->type->canonical->params[0]->is_reference())
+			{
+				if (callee_expr->kind != syntax::ExprKind::Member ||
+					static_cast<const syntax::MemberExpr*>(callee_expr)->op != TokenKind::OP_DOT)
+					throw LoweringError(expr.location, "by-value explicit object requires a dot receiver");
+				// Same path as an ordinary class value argument: uses the
+				// selected copy/move/conversion, ABI shape and destruction.
+				push_argument(*static_cast<const syntax::MemberExpr*>(callee_expr)->base,
+					function->type->canonical->params[0]);
+			}
+			else
+			{
+				object = call_object(expr, function);
+				arguments_.push_back(object);
+			}
+		}
+		else if (function->member && (facts->flags & sema::kOperatorCall) != 0)
+		{
+			// A static operator() (C++23): evaluate the full object
+			// expression for its effects, including a member expression.
+			if (!side_effect_free(callee_expr, false, 0))
+				discard(*callee_expr);
 		}
 		else if (callee_expr->kind == syntax::ExprKind::Member)
 			member_object(static_cast<const syntax::MemberExpr&>(*callee_expr));
-		else if (function->member && (facts->flags & sema::kOperatorCall) != 0 &&
-			!side_effect_free(callee_expr, false, 0))
-		{
-			// A static operator() (C++23, hosted): its object is evaluated
-			// for its effects, as a static member's access's is (9.4p2).
-			discard(*callee_expr);
-		}
 		if (!invoked)
 		{
-			arguments(expr.arguments, function->type->canonical, function, expr.location);
+			arguments(expr.arguments, function->type->canonical, function, expr.location,
+				function->explicit_object ? 1u : 0u);
 			if (arguments_.size() == base + 2 && copy_assignment(function, object, arguments_[base + 1], expr.location))
 			{
 				RValue copied;
@@ -2923,7 +2937,7 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		throw LoweringError(e->location, "an operator call outside the supported forms");
 	}
 	const sema::Type* type = function->type->canonical;
-	const bool member = function->member && !function->is_static;
+	const bool member = function->has_implicit_object();
 	const size_t base = arguments_.size();
 	const bool throws = call_may_throw(function);
 	begin_call(throws);
@@ -2931,7 +2945,14 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		arguments_.push_back(destination);
 	uint32_t first = 0;
 	lowir::Value object_value;
-	if (member)
+	if (function->is_static && function->operator_token == TokenKind::OP_LSQUARE)
+	{
+		// The object expression is sequenced before the index but
+		// supplies no implicit ABI parameter to a static subscript.
+		discard(*operands[0]);
+		first = 1;
+	}
+	else if (member)
 	{
 		const syntax::Expr* object = WithoutParentheses(operands[0]);
 		object_value = to_base(object_address(*object), sema::ClassOf(object->facts->type),
@@ -2939,8 +2960,19 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		arguments_.push_back(object_value);
 		first = 1;
 	}
-	for (uint32_t i = first; i < count; ++i)
-		push_argument(*operands[i], type->params[i - first]);
+	if (function->explicit_object && IsAssignmentOperator(function->operator_token) &&
+		function->operator_token != TokenKind::OP_ASS && count == 2)
+	{
+		// C++17 assignment syntax sequences RHS before LHS, even for an
+		// overloaded operator. Materialize the ordinary arguments in
+		// that order, then arrange the ABI sequence receiver/RHS.
+		push_argument(*operands[1], type->params[1]);
+		push_argument(*operands[0], type->params[0]);
+		std::swap(arguments_[arguments_.size() - 2], arguments_.back());
+	}
+	else
+		for (uint32_t i = first; i < count; ++i)
+			push_argument(*operands[i], type->params[i - first]);
 	if (postfix)
 		arguments_.push_back(integer(lowir::Type::scalar(lowir::TypeKind::I32), 0).value);
 	if (arguments_.size() == base + 2 && copy_assignment(function, object_value, arguments_[base + 1], e->location))
@@ -2979,16 +3011,16 @@ void FunctionLowering::variadic_argument_fact(uint8_t classes, lowir::TypeKind t
 }
 
 void FunctionLowering::arguments(const syntax::Slice<syntax::Expr*>& written, const sema::Type* function,
-	const sema::FunctionEntity* callee, uint32_t location)
+	const sema::FunctionEntity* callee, uint32_t location, uint32_t parameter_offset)
 {
 	// Each argument initializes its parameter (5.2.2p4): a reference binds
 	// to it; `...` arguments are promoted (5.2.2p7). Missing trailing
 	// arguments are the callee's default arguments (8.3.6).
-	const uint32_t given = written.size;
+	const uint32_t given = written.size + parameter_offset;
 	const uint32_t count = function->param_count > given ? function->param_count : given;
-	for (uint32_t i = 0; i < count; ++i)
+	for (uint32_t i = parameter_offset; i < count; ++i)
 	{
-		const syntax::Expr* argument = i < given ? written[i] : nullptr;
+		const syntax::Expr* argument = i < given ? written[i - parameter_offset] : nullptr;
 		if (argument == nullptr)
 		{
 			if (callee == nullptr || callee->default_arguments == nullptr || callee->default_arguments[i] == nullptr)
@@ -3096,10 +3128,22 @@ void FunctionLowering::push_converted(
 		// bytes, classified as such a parameter (psABI 3.2.3, as host
 		// compilers pass it).
 		const sema::Type* type = WithoutParentheses(&argument)->facts->type->unqualified;
+		const bool caller = caller_destroyed(type);
+		if (caller)
+			temporary_region();
 		Place temporary = Place();
-		temporary.storage = lowir::Value::slot(generated_slot(lowir::SlotKind::Arg, lowering_.storage_type(type)));
+		const lowir::Type storage = lowering_.storage_type(type);
+		temporary.storage = lowir::Value::slot(caller ? argument_slot(storage, lowir::SlotKind::Arg)
+													 : generated_slot(lowir::SlotKind::Arg, storage));
 		const lowir::Value object = address_of(temporary);
+		if (caller)
+			region_event();
 		initialize_from(argument, conversion, object, argument.location);
+		// As for a named by-address parameter, the caller's temporary
+		// becomes live only after successful initialization and is
+		// destroyed at the full-expression boundary or on an unwind.
+		if (caller)
+			temporary_alive(element_sharing_ && element_scopes_ == 1 ? temporary.storage : object, type);
 		if ((lowering_.object_mode() || target_model::needs_aggregate_shape(program_.target)) &&
 			lowering_.passed_directly(sema::ClassOf(type)))
 		{

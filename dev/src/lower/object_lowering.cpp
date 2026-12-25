@@ -2176,6 +2176,14 @@ void FunctionLowering::immediate_construction(const void* key, lowir::Value obje
 	const sema::ConstValue* value = lowering_.immediate_construction(key);
 	if (value == nullptr)
 		throw LoweringError(location, "an immediate subobject without a constant result");
+	// The immediate constructor has already been evaluated. An empty
+	// potentially-overlapping member owns no bytes: its complete-object
+	// representation includes a padding byte that may alias a live
+	// sibling member. Do not copy it over that member's value.
+	const sema::ClassEntity* cls = value->type->kind == sema::TypeKind::Array
+		? nullptr : sema::ClassOf(value->type);
+	if (overlapping_empty_ && cls != nullptr && cls->empty)
+		return;
 	Place source = Place();
 	source.storage = lowir::Value::symbol(lowering_.constant_temporary(value, location));
 	copy_span(address_of(source), object, bytes, lowering_.alignment_of(value->type, location));

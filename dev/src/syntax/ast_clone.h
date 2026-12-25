@@ -33,6 +33,10 @@ public:
 	// An expansion whose packs have different lengths (14.5.3p7): an
 	// error of the instantiation (does not return).
 	virtual void mismatch(uint32_t location) = 0;
+	// Observers of names may need the operand of sizeof... without
+	// treating it as an unexpanded pack in the containing expression.
+	// The default keeps all existing expansion collectors unchanged.
+	virtual void observe_sizeof_pack(const Identifier*) {}
 
 protected:
 	~PackExpander() {}

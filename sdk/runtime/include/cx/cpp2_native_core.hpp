@@ -7,6 +7,11 @@
 #ifndef CPP2_CPP2UTIL_H
 #define CPP2_CPP2UTIL_H
 
+// Match the hosted Cpp2 support macros for a compiler that supports requires.
+// Never erase the constraint when using the experimental native scalar profile.
+#define CPP2_REQUIRES(...) requires (__VA_ARGS__)
+#define CPP2_REQUIRES_(...) requires (__VA_ARGS__)
+
 namespace cpp2::impl {
 
 template<class T> struct native_core_in;

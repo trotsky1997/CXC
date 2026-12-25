@@ -13,6 +13,32 @@ bool scalar_slot(Type type)
     return type.is_integer() || type.is_float() || type.is_pointer();
 }
 
+// The local-only initialization graph allows a direct call with numeric
+// values, never a local address/pointer/object argument or an indirect
+// signature. The surrounding whole-body validation still rejects address
+// taking, non-slot memory and exception-handler instructions.
+bool numeric_value_call(const lowir::FunctionBody& body, const lowir::Instruction& inst)
+{
+    if (inst.ops[0].kind != ValueKind::Symbol || inst.flags != 0 ||
+        inst.ops[1].kind != ValueKind::None || inst.ops[2].kind != ValueKind::None ||
+        (!inst.type.is_void() && !inst.type.is_integer() && !inst.type.is_float()) ||
+        (inst.extra_count != 0 && static_cast<std::uint64_t>(inst.extra_first) +
+            inst.extra_count > body.operands.size()))
+        return false;
+    for (std::uint32_t k = 0; k < inst.extra_count; ++k) {
+        const auto arg = body.operands[inst.extra_first + k];
+        if (arg.kind == ValueKind::Temp) {
+            if (arg.index >= body.temps.size() ||
+                (!body.temps[arg.index].type.is_integer() && !body.temps[arg.index].type.is_float()))
+                return false;
+        } else if ((arg.kind != ValueKind::Integer && arg.kind != ValueKind::Float) ||
+                   arg.index >= body.literals.size()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ordinary_op(Opcode op)
 {
     switch (op) {
@@ -25,6 +51,8 @@ bool ordinary_op(Opcode op)
     case Opcode::Convert:
     case Opcode::Jump:
     case Opcode::Branch:
+    case Opcode::Switch:
+    case Opcode::Call:
     case Opcode::Return:
     case Opcode::Unreachable:
         return true;
@@ -106,7 +134,29 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
                 fail("invalid debug location", id);
                 return out;
             }
-            if (inst.extra_count != 0) {
+            if (inst.op == Opcode::Switch) {
+                // Switch case operands are literal/target pairs, not memory
+                // effects. Reject malformed lists before reading any case.
+                if (inst.extra_count % 2 != 0 ||
+                    (inst.extra_count != 0 && static_cast<std::uint64_t>(inst.extra_first) +
+                        inst.extra_count > body.operands.size())) {
+                    fail("invalid switch case operands", id);
+                    return out;
+                }
+                for (std::uint32_t k = 0; k < inst.extra_count; k += 2) {
+                    const auto key = body.operands[inst.extra_first + k];
+                    if (key.kind != ValueKind::Integer || key.index >= body.literals.size() ||
+                        body.operands[inst.extra_first + k + 1].kind != ValueKind::Block) {
+                        fail("invalid switch case operands", id);
+                        return out;
+                    }
+                }
+            } else if (inst.op == Opcode::Call) {
+                if (!numeric_value_call(body, inst)) {
+                    fail("unsupported call or possible alias escape", id);
+                    return out;
+                }
+            } else if (inst.extra_count != 0) {
                 fail("extended operands are unsupported", id);
                 return out;
             }
@@ -210,6 +260,19 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
         if (term.op == Opcode::Branch && (!edge(term.ops[1]) || !edge(term.ops[2]))) {
             fail("invalid branch target", id);
             return out;
+        }
+        if (term.op == Opcode::Switch) {
+            // Every possible target contributes to may-uninitialized facts.
+            if (!edge(term.ops[1])) {
+                fail("invalid switch target", id);
+                return out;
+            }
+            for (std::uint32_t k = 1; k < term.extra_count; k += 2) {
+                if (!edge(body.operands[term.extra_first + k])) {
+                    fail("invalid switch target", id);
+                    return out;
+                }
+            }
         }
     }
     return out;

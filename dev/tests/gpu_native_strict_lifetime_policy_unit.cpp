@@ -245,6 +245,42 @@ void test_clean_verified_and_program_aggregation()
     assert(adv_result.advisory_count == 1);
 }
 
+void test_actual_empty_stage_and_inconsistent_coverage()
+{
+    LowirFacts facts{};
+    facts.ok = facts.complete = true;
+    auto fn = make_base_function_facts(lowir::SymbolId{30}, "empty", "empty.cx");
+    // The real LowIR producer uses completed(false) for no-work, e.g. a
+    // function without temporaries has an empty pointer-origin stage.
+    fn.pointer_origin_stage.state = FactState::empty;
+    fn.pointer_origin_stage.attempted = false;
+    fn.pointer_origin_stage.completed = false;
+    facts.functions = {fn};
+    auto result = evaluate_native_strict_lifetime_policy(facts);
+    assert(result.facts_complete && result.lifetime_guarantee);
+    // Computed without an attempted analysis is not trusted.
+    facts.functions[0].stack_lifetime_stage.attempted = false;
+    result = evaluate_native_strict_lifetime_policy(facts);
+    assert(!result.facts_complete && !result.lifetime_guarantee);
+    assert(result.status == StrictLifetimeStatus::unsupported);
+    facts.functions[0] = fn;
+    facts.functions[0].stack_lifetime_stage.state = FactState::empty;
+    LowirStackLifetimeObservation observation;
+    observation.instruction = lowir::InstId{4};
+    observation.block = lowir::BlockId{1};
+    observation.address_temp = lowir::TempId{2};
+    observation.allocation = lowir::InstId{1};
+    observation.restore = lowir::InstId{3};
+    facts.functions[0].stack_lifetime.observations.push_back(observation);
+    result = evaluate_native_strict_lifetime_policy(facts);
+    assert(!result.facts_complete && !result.lifetime_guarantee);
+    assert(result.status == StrictLifetimeStatus::unsupported);
+    facts.functions[0] = fn;
+    facts.functions[0].pointer_origin_stage.message = "unavailable";
+    result = evaluate_native_strict_lifetime_policy(facts);
+    assert(!result.facts_complete && !result.lifetime_guarantee);
+}
+
 } // namespace
 
 int main()
@@ -254,5 +290,6 @@ int main()
     test_cfg_only_observation_is_advisory_no_false_guarantee();
     test_unsupported_constructs_and_incomplete_stages();
     test_clean_verified_and_program_aggregation();
+    test_actual_empty_stage_and_inconsistent_coverage();
     return 0;
 }
