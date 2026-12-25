@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "native/object/native_strict_machine.h"
+#include "native/object/object_file.h"
+
+#include <algorithm>
+#include <utility>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace native {
+namespace {
+using namespace object;
+constexpr std::size_t kMaxEntries=1u<<20;
+constexpr uint64_t kMaxBytes=64u<<20;
+constexpr uint32_t kNone=UINT32_MAX;
+
+bool fits(uint64_t offset,uint64_t size,uint64_t limit) {
+    return offset<=limit && size<=limit-offset;
+}
+bool power_two(uint64_t n) {return n && !(n&(n-1));}
+uint64_t entry_key(uint32_t section,uint64_t offset) {
+    // The aggregate byte budget is much smaller than UINT32_MAX.
+    return (uint64_t(section)<<32)|offset;
+}
+unsigned relocation_width(uint32_t type) {
+    switch(type) {
+    case R_X86_64_64:case R_X86_64_PC64:case R_X86_64_GOTOFF64:case R_X86_64_GOTPC64:return 8;
+    case R_X86_64_PC32:case R_X86_64_PLT32:case R_X86_64_GOTPCREL:
+    case R_X86_64_32:case R_X86_64_32S:case R_X86_64_GOTTPOFF:
+    case R_X86_64_TPOFF32:case R_X86_64_GOTPC32:case R_X86_64_GOTPCRELX:
+    case R_X86_64_REX_GOTPCRELX:return 4;
+    case R_X86_64_16:case R_X86_64_PC16:return 2;
+    case R_X86_64_8:case R_X86_64_PC8:return 1;
+    default:return 0;
+    }
+}
+
+// The exact inert padding forms the x64 assembler itself emits. Recognize
+// multibyte NOPs only in these forms; no arbitrary segment-prefix or
+// memory operation is a padding instruction.
+unsigned nop_size(const std::vector<uint8_t>& bytes,uint64_t at,uint64_t end) {
+    static constexpr uint8_t nops[][10]={
+        {0x90},
+        {0x66,0x90},
+        {0x0f,0x1f,0x00},
+        {0x0f,0x1f,0x40,0x00},
+        {0x0f,0x1f,0x44,0x00,0x00},
+        {0x66,0x0f,0x1f,0x44,0x00,0x00},
+        {0x0f,0x1f,0x80,0x00,0x00,0x00,0x00},
+        {0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00},
+        {0x66,0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00},
+        {0x66,0x2e,0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00}
+    };
+    if(at>=end)return 0;
+    const auto first=bytes[at];
+    if(first!=0x90 && first!=0x66 && first!=0x0f)return 0;
+    for(unsigned len=10;len>0;--len)
+        if(fits(at,len,end) && std::equal(nops[len-1],nops[len-1]+len,bytes.begin()+at))
+            return len;
+    return 0;
+}
+
+enum class Transfer : uint8_t { None,Conditional,Jump,Call,Return };
+struct Decoded {
+    uint64_t next=0, displacement=0;
+    unsigned displacement_width=0;
+    int64_t relative=0;
+    Transfer transfer=Transfer::None;
+};
+
+// This decoder is for the closed scalar machine shape of Native Strict,
+// not a general x86 emulator. It reads actual emitted bytes, proves every
+// instruction has one complete supported encoding in the owning range,
+// and returns direct control fields for independent target validation.
+class Decoder {
+    const std::vector<uint8_t>& bytes_;
+    const uint64_t start_,end_;
+    uint64_t at_;
+    bool operand16_=false,rex_present_=false;
+    uint8_t rex_=0;
+    bool take(uint8_t& value) {
+        if(at_>=end_ || at_-start_>=15)return false;
+        value=bytes_[at_++];return true;
+    }
+    bool skip(unsigned count) {
+        if(!fits(at_,count,end_) || count>15-(at_-start_))return false;
+        at_+=count;return true;
+    }
+    bool rex_w() const {return (rex_&8)!=0;}
+    bool no_prefix() const {return !operand16_&&!rex_present_;}
+    unsigned immediate_width() const {return operand16_ ? 2 : 4;}
+    bool data_width(bool byte) const {
+        // The producer uses canonical scalar width prefixes. A REX low
+        // byte register selector is allowed, but never REX.W / 66 on byte.
+        return byte ? !operand16_&&!rex_w() : !(operand16_&&rex_w());
+    }
+    struct RM {uint8_t mod=0,reg=0,rm=0;};
+    bool modrm(RM& m,bool memory_only=false) {
+        uint8_t raw=0;if(!take(raw))return false;
+        m={uint8_t(raw>>6),uint8_t((raw>>3)&7),uint8_t(raw&7)};
+        if(m.mod==3)return !memory_only;
+        // No absolute or RIP-relative memory in this initial closed source
+        // scope: actual frame/owner addresses have a register base. Calls
+        // have their own PC-relative relocation contract.
+        if(m.mod==0 && m.rm==5)return false;
+        if(m.rm==4) {
+            uint8_t sib=0;if(!take(sib))return false;
+            const unsigned index=(sib>>3)&7,base=sib&7,scale=sib>>6;
+            if(m.mod==0 && base==5)return false; // no owned base
+            if(index==4 && !(rex_&2) && scale!=0)return false; // no index, noncanonical scale
+        }
+        return m.mod==1 ? skip(1) : m.mod==2 ? skip(4) : true;
+    }
+    bool binary(bool byte,bool memory_only=false) {
+        RM m;return data_width(byte)&&modrm(m,memory_only);
+    }
+    bool group(RM& m,bool byte) {
+        return data_width(byte) && !(rex_&4) && modrm(m);
+    }
+    bool relative(Decoded& d,Transfer transfer,unsigned n) {
+        if(!no_prefix() || !fits(at_,n,end_))return false;
+        d.transfer=transfer;d.displacement=at_;d.displacement_width=n;
+        uint64_t v=0;
+        for(unsigned i=0;i<n;++i) {uint8_t b=0;if(!take(b))return false;v|=uint64_t(b)<<(8*i);}
+        const uint64_t sign=uint64_t(1)<<(8*n-1);
+        d.relative=(v&sign) ? int64_t(v)-int64_t(sign*2) : int64_t(v);
+        return true;
+    }
+    bool decode_body(Decoded& d,uint8_t op) {
+        // GPR push/pop. All physical register identities are encoded by
+        // the low 3 bits and optional REX.B; other prefix bits are not a
+        // current-producer encoding of this instruction.
+        if(op>=0x50 && op<=0x5f)return !operand16_ && !(rex_&0x0e);
+        if(op>=0xb0 && op<=0xb7)return data_width(true) && !(rex_&6) && skip(1);
+        if(op>=0xb8 && op<=0xbf)return data_width(false) && !(rex_&6) && skip(rex_w()?8:immediate_width());
+        if(op>=0x70 && op<=0x7f)return relative(d,Transfer::Conditional,1);
+        // x86 integer ALU register/memory forms and accumulator immediates.
+        if(op<0x40 && (op&7)<=5) {
+            const unsigned form=op&7;
+            if(form<=3)return binary((form&1)==0);
+            return data_width(form==4) && !(rex_&7) && skip(form==4?1:immediate_width());
+        }
+        RM m;
+        switch(op) {
+        case 0x63: // movsxd: the actual 64-bit extension selected by Native
+            return rex_w() && !operand16_ && modrm(m);
+        case 0x69:case 0x6b:
+            return binary(false)&&skip(op==0x69?immediate_width():1);
+        case 0x80:case 0x81:case 0x83:
+            return group(m,op==0x80)&&skip(op==0x81?immediate_width():1);
+        case 0x84:case 0x88:case 0x8a:return binary(true);
+        case 0x85:case 0x89:case 0x8b:return binary(false);
+        case 0x8d:return !operand16_ && binary(false,true);
+        case 0xa8:return data_width(true)&&!(rex_&7)&&skip(1);
+        case 0xa9:return data_width(false)&&!(rex_&7)&&skip(immediate_width());
+        case 0xc0:case 0xc1:case 0xd0:case 0xd1:case 0xd2:case 0xd3:
+            // Defined shift/rotate group encodings; invalid extension 6
+            // rejected. Source-level arithmetic proof remains independent.
+            return group(m,op==0xc0||op==0xd0||op==0xd2)&&m.reg!=6 &&
+                ((op==0xc0||op==0xc1)?skip(1):true);
+        case 0xc6:case 0xc7:
+            return group(m,op==0xc6)&&m.reg==0 && skip(op==0xc6?1:immediate_width());
+        case 0xc3:
+            if(!no_prefix())return false;
+            d.transfer=Transfer::Return;return true;
+        case 0xc9:return no_prefix(); // leave
+        case 0xe8:return relative(d,Transfer::Call,4);
+        case 0xe9:return relative(d,Transfer::Jump,4);
+        case 0xeb:return relative(d,Transfer::Jump,1);
+        case 0xf6:case 0xf7:
+            if(!group(m,op==0xf6))return false;
+            // test, not, neg are the closed scalar forms. The other
+            // multiply/divide groups are not current supported machine shape.
+            return m.reg==0 ? skip(op==0xf6?1:immediate_width()) : m.reg==2||m.reg==3;
+        case 0xfe:return group(m,true)&&m.reg<=1;
+        case 0xff:
+            // Inc/dec and ordinary register/memory push only; explicitly
+            // no indirect call, jump or far transfer.
+            return group(m,false)&&(m.reg<=1||(m.reg==6&&!operand16_&&!rex_w()));
+        case 0x0f:{
+            uint8_t second=0;if(!take(second))return false;
+            if(second>=0x80&&second<=0x8f)return relative(d,Transfer::Conditional,4);
+            if(second>=0x40&&second<=0x4f)return binary(false); // cmovcc
+            if(second>=0x90&&second<=0x9f)return group(m,true)&&m.reg==0;
+            if(second==0xb6||second==0xb7||second==0xbe||second==0xbf||second==0xaf)
+                return binary(false);
+            return false;
+        }
+        default:return false;
+        }
+    }
+public:
+    Decoder(const std::vector<uint8_t>& bytes,uint64_t start,uint64_t end):bytes_(bytes),start_(start),end_(end),at_(start){}
+    bool run(Decoded& d) {
+        if(const auto n=nop_size(bytes_,start_,end_)) {
+            d.next=start_+n;return true;
+        }
+        uint8_t op=0;if(!take(op))return false;
+        if(op==0x66) {operand16_=true;if(!take(op))return false;}
+        if(op>=0x40&&op<=0x4f) {rex_present_=true;rex_=op;if(!take(op))return false;}
+        if(!decode_body(d,op))return false;
+        d.next=at_;return true;
+    }
+};
+
+class Validator {
+    const ObjectFile& object_;
+    const std::vector<MachineFunctionRange>& ranges_;
+    NativeStrictMachineResult out_;
+    std::vector<std::vector<const MachineFunctionRange*>> by_section_;
+    std::vector<std::vector<const Relocation*>> relocs_;
+    std::unordered_map<uint64_t,const MachineFunctionRange*> entries_;
+    std::unordered_map<uint32_t,const MachineFunctionRange*> symbols_;
+    bool reject(const char* message,uint32_t symbol=kNone,uint64_t offset=0) {
+        out_.unsupported=message;out_.object_symbol=symbol;out_.offset=offset;return false;
+    }
+    bool check_object() {
+        if(object_.architecture!=target_model::Architecture::X86_64 ||
+           object_.assembly_text || !object_.assembly_fragments.empty())
+            return reject("unsupported native Strict machine target or assembly shape");
+        if(object_.sections.empty()||object_.symbols.empty()||object_.strings.empty()||
+           object_.strings.front()!='\0'||object_.strings.back()!='\0'||
+           object_.strings.size()>kMaxBytes||object_.sections.size()>kMaxEntries||
+           object_.symbols.size()>kMaxEntries||object_.groups.size()>kMaxEntries||
+           ranges_.empty()||ranges_.size()>kMaxEntries)
+            return reject("native machine object resource or null table boundary");
+        if(object_.sections[0].kind!=SectionKind::Null||object_.sections[0].size||
+           !object_.sections[0].bytes.empty()||!object_.sections[0].relocations.empty()||
+           object_.symbols[0].section!=kUndefinedSection||
+           object_.symbols[0].name||object_.symbols[0].value||object_.symbols[0].size)
+            return reject("native machine object invalid null entry");
+        by_section_.resize(object_.sections.size());relocs_.resize(object_.sections.size());
+        uint64_t remaining=kMaxBytes;std::size_t reloc_remaining=kMaxEntries;
+        for(uint32_t i=1;i<object_.sections.size();++i) {
+            const auto& sec=object_.sections[i];++out_.section_checks;
+            const bool zerofill=sec.kind==SectionKind::Bss||sec.kind==SectionKind::TlsBss;
+            if(sec.kind==SectionKind::Null||unsigned(sec.kind)>unsigned(SectionKind::MetadataStrings)||
+               sec.name>=object_.strings.size()||!power_two(sec.align)||sec.align>kMaxBytes||
+               sec.size>remaining|| (zerofill ? !sec.bytes.empty() : sec.size!=sec.bytes.size())||
+               (sec.group!=kNoGroup&&sec.group>=object_.groups.size())||
+               sec.relocations.size()>reloc_remaining||(zerofill&&!sec.relocations.empty()))
+                return reject("native machine object section bounds or resource limit");
+            remaining-=sec.size;reloc_remaining-=sec.relocations.size();
+            auto& ordered=relocs_[i];ordered.reserve(sec.relocations.size());
+            for(const auto& reloc:sec.relocations)ordered.push_back(&reloc);
+            std::sort(ordered.begin(),ordered.end(),[](auto* a,auto* b){return a->offset<b->offset;});
+            uint64_t prior_end=0;
+            for(const auto* reloc:ordered) {
+                ++out_.relocation_checks;
+                const auto width=relocation_width(reloc->type);
+                if(!width||!reloc->symbol||reloc->symbol>=object_.symbols.size()||
+                   reloc->offset<prior_end||!fits(reloc->offset,width,sec.bytes.size()))
+                    return reject("native machine relocation bounds, type or overlap",reloc->symbol,reloc->offset);
+                prior_end=reloc->offset+width;
+            }
+        }
+        for(uint32_t i=1;i<object_.symbols.size();++i) {
+            const auto& symbol=object_.symbols[i];++out_.symbol_checks;
+            if(symbol.name>=object_.strings.size()||unsigned(symbol.binding)>unsigned(Binding::Weak)||
+               unsigned(symbol.type)>unsigned(SymbolType::Tls)||unsigned(symbol.visibility)>unsigned(Visibility::Protected))
+                return reject("native machine symbol encoding or name bounds",i);
+            if(symbol.section==kUndefinedSection||symbol.section==kAbsoluteSection||symbol.section==kCommonSection)continue;
+            if(symbol.section>=object_.sections.size()||!fits(symbol.value,symbol.size,object_.sections[symbol.section].size))
+                return reject("native machine symbol outside owned section",i,symbol.value);
+        }
+        std::size_t group_remaining=kMaxEntries;
+        for(const auto& group:object_.groups) {
+            if(!group.signature||group.signature>=object_.symbols.size()||group.sections.size()>group_remaining)
+                return reject("native machine object group bounds");
+            group_remaining-=group.sections.size();
+            for(auto section:group.sections)if(!section||section>=object_.sections.size())
+                return reject("native machine object group member bounds");
+        }
+        return true;
+    }
+    bool check_ranges() {
+        std::unordered_set<uint32_t> lowir;
+        for(const auto& r:ranges_) {
+            if(r.lowir_symbol==kNone||!r.object_symbol||r.object_symbol>=object_.symbols.size()||
+               !r.section||r.section>=object_.sections.size()||
+               object_.sections[r.section].kind!=SectionKind::Text||!r.size||
+               !fits(r.offset,r.size,object_.sections[r.section].size)||
+               !lowir.insert(r.lowir_symbol).second||!symbols_.emplace(r.object_symbol,&r).second||
+               !entries_.emplace(entry_key(r.section,r.offset),&r).second)
+                return reject("native machine function ownership/range coverage mismatch",r.object_symbol,r.offset);
+            const auto& s=object_.symbols[r.object_symbol];
+            if(s.type!=SymbolType::Function||s.section!=r.section||s.value!=r.offset||s.size!=r.size)
+                return reject("native machine function symbol does not own emitted range",r.object_symbol,r.offset);
+            by_section_[r.section].push_back(&r);
+        }
+        for(uint32_t i=1;i<object_.symbols.size();++i) {
+            const auto& s=object_.symbols[i];
+            if(s.type!=SymbolType::Function||s.section==kUndefinedSection||s.section==kAbsoluteSection||s.section==kCommonSection)continue;
+            // A defined alias may name the exact same complete code region;
+            // no hidden executable object/function bytes are admitted.
+            auto entry=entries_.find(entry_key(s.section,s.value));
+            if(entry==entries_.end()||entry->second->size!=s.size)
+                return reject("native machine defined function lacks emitted range",i,s.value);
+        }
+        for(auto& list:by_section_) {
+            std::sort(list.begin(),list.end(),[](auto* a,auto* b){return a->offset<b->offset;});
+            uint64_t prior_end=0;
+            for(auto* r:list) {
+                if(r->offset<prior_end)return reject("native machine overlapping emitted functions",r->object_symbol,r->offset);
+                prior_end=r->offset+r->size;
+            }
+        }
+        return true;
+    }
+    bool pad(const Section& section,uint64_t at,uint64_t end) {
+        while(at<end) {
+            if(section.bytes[at]==0xcc) {++at;continue;}
+            const auto n=nop_size(section.bytes,at,end);
+            if(!n)return reject("native machine unowned executable bytes",kNone,at);
+            at+=n;
+        }
+        return true;
+    }
+    bool relocation_target(const Relocation& reloc) {
+        if(reloc.type!=R_X86_64_PC32&&reloc.type!=R_X86_64_PLT32)return false;
+        const auto& target=object_.symbols[reloc.symbol];
+        if(!target.section||target.section>=object_.sections.size()||
+           object_.sections[target.section].kind!=SectionKind::Text)return false;
+        // The actual x86 rel32 field is based four bytes before the next
+        // instruction. The common direct function reloc owns exactly -4.
+        // A section symbol plus offset can also identify an actual entry.
+        if(target.type==SymbolType::Function)
+            return reloc.addend==-4&&entries_.count(entry_key(target.section,target.value))!=0;
+        if(target.type!=SymbolType::Section||reloc.addend< -4 ||
+           reloc.addend>int64_t(kMaxBytes))return false;
+        const uint64_t delta=uint64_t(reloc.addend+4);
+        return fits(target.value,delta,object_.sections[target.section].size)&&
+            entries_.count(entry_key(target.section,target.value+delta))!=0;
+    }
+    bool function(const Section& sec,const MachineFunctionRange& range,
+                  const std::vector<const Relocation*>& relocs,std::size_t& ri) {
+        const uint64_t end=range.offset+range.size;
+        std::vector<uint8_t> starts(static_cast<std::size_t>(range.size),0);
+        std::vector<uint64_t> local_targets;
+        Transfer final=Transfer::None;
+        for(uint64_t at=range.offset;at<end;) {
+            starts[at-range.offset]=1;
+            Decoded decoded;
+            if(!Decoder(sec.bytes,at,end).run(decoded))
+                return reject("unsupported or truncated native scalar machine instruction",range.object_symbol,at);
+            if(ri<relocs.size()&&relocs[ri]->offset<decoded.next) {
+                const auto& reloc=*relocs[ri];
+                if((decoded.transfer!=Transfer::Call&&decoded.transfer!=Transfer::Jump)||
+                   decoded.displacement_width!=4||reloc.offset!=decoded.displacement||
+                   !relocation_target(reloc)||decoded.relative!=0)
+                    return reject("native machine relocation not a closed direct transfer field",range.object_symbol,reloc.offset);
+                ++ri;++out_.branch_checks;
+                if(ri<relocs.size()&&relocs[ri]->offset<decoded.next)
+                    return reject("native machine multiple relocation sites in instruction",range.object_symbol,relocs[ri]->offset);
+            } else if(decoded.displacement_width) {
+                // The section resource bound keeps this signed arithmetic
+                // far inside int64 and allows a genuine backwards target.
+                const int64_t target=int64_t(decoded.next)+decoded.relative;
+                if(target<0 || uint64_t(target)>=sec.size)
+                    return reject("native machine branch leaves executable section",range.object_symbol,at);
+                const auto to=uint64_t(target);
+                if(decoded.transfer==Transfer::Call) {
+                    if(!entries_.count(entry_key(range.section,to)))
+                        return reject("native machine call target lacks owned function entry",range.object_symbol,at);
+                } else if(to>=range.offset&&to<end)
+                    local_targets.push_back(to);
+                else if(decoded.transfer!=Transfer::Jump||!entries_.count(entry_key(range.section,to)))
+                    return reject("native machine branch leaves owned function range",range.object_symbol,at);
+                ++out_.branch_checks;
+            }
+            final=decoded.transfer;++out_.instructions;out_.code_bytes+=decoded.next-at;
+            at=decoded.next;
+        }
+        for(auto target:local_targets)if(!starts[target-range.offset])
+            return reject("native machine branch target not an instruction boundary",range.object_symbol,target);
+        if(final!=Transfer::Return&&final!=Transfer::Jump)
+            return reject("native machine function can fall through its owned range",range.object_symbol,end);
+        ++out_.functions;return true;
+    }
+public:
+    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges):object_(obj),ranges_(ranges){}
+    NativeStrictMachineResult run() {
+        if(!check_object()||!check_ranges())return std::move(out_);
+        for(uint32_t section=1;section<object_.sections.size();++section) {
+            const auto& sec=object_.sections[section];
+            if(sec.kind!=SectionKind::Text)continue;
+            const auto& ranges=by_section_[section];
+            const auto& relocs=relocs_[section];
+            uint64_t at=0;std::size_t ri=0;
+            for(const auto* range:ranges) {
+                if(!pad(sec,at,range->offset))return std::move(out_);
+                if(ri<relocs.size()&&relocs[ri]->offset<range->offset) {
+                    reject("native machine relocation in executable padding",range->object_symbol,relocs[ri]->offset);return std::move(out_);
+                }
+                if(!function(sec,*range,relocs,ri))return std::move(out_);
+                at=range->offset+range->size;
+            }
+            if(!pad(sec,at,sec.size))return std::move(out_);
+            if(ri!=relocs.size()) {
+                reject("native machine relocation lacks owned instruction",kNone,relocs[ri]->offset);return std::move(out_);
+            }
+        }
+        return std::move(out_);
+    }
+};
+}
+NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
+                                                       const std::vector<MachineFunctionRange>& ranges) {
+    return Validator(object,ranges).run();
+}
+}

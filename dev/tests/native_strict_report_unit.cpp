@@ -39,6 +39,11 @@ int main(int argc, char** argv) {
     report.cfg_schedule_edge_steps = 12;
     report.cfg_blocks = 4;
     report.cfg_instructions = 6;
+    assert(report.source_accepted() && !report.accepted());
+    report.validated_machine=true;report.validated_object=true;
+    report.machine_functions=2;report.machine_instructions=8;report.machine_code_bytes=24;
+    report.machine_branch_checks=2;report.machine_relocation_checks=1;report.machine_section_checks=3;
+    report.machine_symbol_checks=4;report.machine_mir_instructions=7;report.object_bytes=400;
     report.loop_proof_checks = 1;
     report.control_transfer_checks = 2;
     assert(report.accepted());
@@ -70,9 +75,12 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"controlTransferChecks\":2") != std::string::npos);
     assert(out.str().find("\"objectMemoryRegions\":2") != std::string::npos);
     assert(out.str().find("\"objectFieldReads\":1") != std::string::npos);
+    assert(out.str().find("\"validatedMachine\":true") != std::string::npos);
+    assert(out.str().find("\"validatedObject\":true") != std::string::npos);
+    assert(out.str().find("\"objectBytes\":400") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-object-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-machine-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);

@@ -7,6 +7,7 @@
 #include "lowir/program.h"
 #include "gpu_compile/stages.hpp"
 #include "native/object/object_file.h"
+#include "native/object/native_strict_machine.h"
 #include "native/select/selector.h"
 #include "native/x86/emitter.h"
 
@@ -77,6 +78,12 @@ struct ObjectStats
 	telemetry::Counter lsdas = 0;
 	telemetry::Counter unwind_bytes = 0;     // .eh_frame and .gcc_except_table
 	telemetry::Counter pruned_functions = 0; // unreferenced unit-local functions left out
+    telemetry::Counter retained_functions=0;
+    // Actual post-placement code range identities. Collected only for the
+    // Native Strict validator, not a parallel source-to-machine guess.
+    bool strict_machine=false;
+    std::vector<MachineFunctionRange> retained_machine_ranges;
+    std::vector<uint32_t> pruned_machine_symbols;
 	// Execution-device stages never change the selected target or writer.
 	uint64_t device_leaf_cpu = 0;
 	uint64_t device_leaf_gpu = 0;

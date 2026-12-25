@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as d:
         r=run("--backend=native","--compile-device=cpu","-std=c++23","--strict",
               "-c",src,"-o",obj,f"--safety-report={report}")
         records=[json.loads(line) for line in report.read_text().splitlines()]
-        assert records[0]["scope"]=="native-object-scope-v1",records
+        assert records[0]["scope"]=="native-machine-scope-v1",records
         summary=records[-1]
         print(summary)
         if expected:

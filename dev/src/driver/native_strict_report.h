@@ -24,7 +24,10 @@ struct NativeStrictReport {
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
     std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
-    bool validated_lowir = false;
+    bool validated_lowir = false, validated_machine = false, validated_object = false;
+    std::uint64_t machine_functions=0, machine_instructions=0, machine_code_bytes=0, machine_branch_checks=0;
+    std::uint64_t machine_relocation_checks=0, machine_section_checks=0, machine_symbol_checks=0;
+    std::uint64_t machine_mir_instructions=0, machine_pruned_functions=0, object_bytes=0;
     std::size_t source_functions_checked = 0, constant_only_functions = 0;
     // Actual function records associated with a checked source entity. Never
     // serialized as a count-only substitute for LowIR body verification.
@@ -39,15 +42,19 @@ struct NativeStrictReport {
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::vector<NativeStrictDiagnostic> findings;
 
-    bool accepted() const { return findings.empty() && functions != 0 &&
+    bool source_accepted() const { return findings.empty() && functions != 0 &&
         initialized_functions == functions &&
         functions + constant_only_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || (object_layout_checks && object_lifetime_checks)); }
+    bool accepted() const { return source_accepted() && validated_machine && validated_object &&
+        machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
+        machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
+        machine_section_checks && machine_symbol_checks>=machine_functions; }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-object-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-machine-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -98,6 +105,18 @@ struct NativeStrictReport {
             << ",\"cfgBlocks\":" << cfg_blocks
             << ",\"cfgInstructions\":" << cfg_instructions
             << ",\"validatedLowIR\":" << (validated_lowir ? "true" : "false")
+            << ",\"machineFunctions\":" << machine_functions
+            << ",\"machineInstructions\":" << machine_instructions
+            << ",\"machineCodeBytes\":" << machine_code_bytes
+            << ",\"machineBranchChecks\":" << machine_branch_checks
+            << ",\"machineRelocationChecks\":" << machine_relocation_checks
+            << ",\"machineSectionChecks\":" << machine_section_checks
+            << ",\"machineSymbolChecks\":" << machine_symbol_checks
+            << ",\"machineMirInstructions\":" << machine_mir_instructions
+            << ",\"machinePrunedFunctions\":" << machine_pruned_functions
+            << ",\"objectBytes\":" << object_bytes
+            << ",\"validatedMachine\":" << (validated_machine ? "true" : "false")
+            << ",\"validatedObject\":" << (validated_object ? "true" : "false")
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }
