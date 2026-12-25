@@ -22,6 +22,8 @@ struct NativeStrictScopeResult
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
     std::size_t conversion_checks = 0, selected_call_checks = 0;
     std::size_t template_instance_checks = 0, template_call_checks = 0, template_instance_reuses = 0;
+    std::size_t constraint_selection_checks = 0, specialization_checks = 0;
+    std::size_t normalized_constraint_selection_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs

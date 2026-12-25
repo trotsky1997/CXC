@@ -1326,7 +1326,8 @@ ClassEntity* Analyzer::member_partial_pattern(const syntax::ClassSpecifier& spec
 }
 
 ClassEntity* Analyzer::matching_partial(
-	ClassEntity* templ, const Type* const* arguments, uint32_t count, TypeList& deduced, const ClassEntity* instance)
+	ClassEntity* templ, const Type* const* arguments, uint32_t count, TypeList& deduced, uint32_t location,
+	const ClassEntity* instance)
 {
 	// 14.5.5.1: the partial specializations whose argument lists deduce
 	// from the specialization's arguments (every parameter deduced, a pack
@@ -1358,6 +1359,7 @@ ClassEntity* Analyzer::matching_partial(
 			TypeList trial;
 			if (!deduce_partial(partial, arguments, count, trial, instance))
 				continue;
+			++graph_.partial_matches;
 			matches.push_back(partial);
 			if (best == nullptr ||
 				(partial_at_least_as_specialized(partial, best) && !partial_at_least_as_specialized(best, partial)))
@@ -1371,8 +1373,10 @@ ClassEntity* Analyzer::matching_partial(
 	{
 		if (other != best &&
 			(!partial_at_least_as_specialized(best, other) || partial_at_least_as_specialized(other, best)))
-			error(0, "a specialization matches several partial specializations, none more specialized");
+			error(location, "a specialization matches several partial specializations, none more specialized");
 	}
+	if (best != nullptr)
+		++graph_.partial_selections;
 	return best;
 }
 
@@ -1475,8 +1479,12 @@ bool Analyzer::partial_ordered(const Entity* first, const TemplateHead* head, co
 	// as the second (14.5.5.2): a function of their declarations, computed
 	// once per ordered pair that selections compare.
 	const EntityPair key = EntityPair{ first, second };
-	if (const bool* known = partial_orderings_.find(key))
+	++graph_.partial_order_requests;
+	if (const bool* known = partial_orderings_.find(key)) {
+		++graph_.partial_order_hits;
 		return *known;
+	}
+	++graph_.partial_order_evaluations;
 	bool ordered = arguments_at_least_as_specialized(head, pattern, count, other, other_pattern, other_count);
 	if (ordered && cxx20_ && (template_constraint(head) != nullptr || template_constraint(other) != nullptr) &&
 		arguments_at_least_as_specialized(other, other_pattern, other_count, head, pattern, count))

@@ -5,7 +5,25 @@
 namespace sema {
 namespace {
 
-bool FormValue(const ConstraintNode* node, const PointerMap& atoms)
+// A partial-order query can require exponentially many clauses. Bound
+// real work and diagnose exhaustion rather than caching a false answer.
+struct SubsumptionWork
+{
+	static constexpr uint64_t Limit = uint64_t(1) << 22;
+	uint64_t steps = 0;
+	bool exhausted = false;
+	bool step()
+	{
+		if (steps == Limit) {
+			exhausted = true;
+			return false;
+		}
+		++steps;
+		return true;
+	}
+};
+
+bool FormValue(const ConstraintNode* node, const PointerMap& atoms, SubsumptionWork& work)
 {
 	struct Work
 	{
@@ -18,6 +36,7 @@ bool FormValue(const ConstraintNode* node, const PointerMap& atoms)
 	bool result = false;
 	while (!pending.empty())
 	{
+		if (!work.step()) return false;
 		Work& current = pending.back();
 		node = current.node;
 		if (current.stage == 0)
@@ -58,12 +77,13 @@ struct ConstraintStep
 	uint8_t variable;
 };
 
-uint32_t AppendConstraint(const ConstraintNode* root, SmallList<ConstraintStep, 32>& steps, PointerMap& indices)
+uint32_t AppendConstraint(const ConstraintNode* root, SmallList<ConstraintStep, 32>& steps, PointerMap& indices, SubsumptionWork& work)
 {
 	SmallList<const ConstraintNode*, 16> pending;
 	pending.push_back(root);
 	while (!pending.empty())
 	{
+		if (!work.step()) return 0;
 		const ConstraintNode* node = pending.back();
 		if (indices.find(node) != PointerMap::kMissing)
 		{
@@ -88,7 +108,7 @@ uint32_t AppendConstraint(const ConstraintNode* root, SmallList<ConstraintStep, 
 	return indices.find(root);
 }
 
-bool TryBitwiseSubsumption(const ConstraintNode* first, const ConstraintNode* second, bool& subsumes)
+bool TryBitwiseSubsumption(const ConstraintNode* first, const ConstraintNode* second, bool& subsumes, SubsumptionWork& work)
 {
 	// A counterexample makes the first form true and the second false.
 	// The forms are monotone in their atoms. Set first-only atoms true
@@ -97,13 +117,15 @@ bool TryBitwiseSubsumption(const ConstraintNode* first, const ConstraintNode* se
 	constexpr uint8_t kFirst = 1, kSecond = 2;
 	SmallList<ConstraintStep, 32> steps;
 	PointerMap indices;
-	const uint32_t premise = AppendConstraint(first, steps, indices);
-	const uint32_t conclusion = AppendConstraint(second, steps, indices);
+	const uint32_t premise = AppendConstraint(first, steps, indices, work);
+	const uint32_t conclusion = AppendConstraint(second, steps, indices, work);
+	if (work.exhausted) return false;
 	steps[premise].roles |= kFirst;
 	steps[conclusion].roles |= kSecond;
 	uint8_t variables = 0;
 	for (size_t i = steps.size(); i-- != 0;)
 	{
+		if (!work.step()) return false;
 		ConstraintStep& step = steps[i];
 		if (step.kind != ConstraintNodeKind::Atom)
 		{
@@ -126,6 +148,7 @@ bool TryBitwiseSubsumption(const ConstraintNode* first, const ConstraintNode* se
 	{
 		for (size_t i = 0; i < steps.size(); ++i)
 		{
+			if (!work.step()) return false;
 			const ConstraintStep& step = steps[i];
 			if (step.kind == ConstraintNodeKind::Conjunction)
 				values[i] = values[step.left] & values[step.right];
@@ -147,7 +170,7 @@ bool TryBitwiseSubsumption(const ConstraintNode* first, const ConstraintNode* se
 	return true;
 }
 
-bool IncludesOperand(const ConstraintNode* form, const ConstraintNode* operand, ConstraintNodeKind connective)
+bool IncludesOperand(const ConstraintNode* form, const ConstraintNode* operand, ConstraintNodeKind connective, SubsumptionWork& work)
 {
 	if (form->kind != connective)
 		return false;
@@ -160,6 +183,7 @@ bool IncludesOperand(const ConstraintNode* form, const ConstraintNode* operand, 
 	pending.push_back(form);
 	while (!pending.empty())
 	{
+		if (!work.step()) return false;
 		const ConstraintNode* node = pending.back();
 		pending.pop_back();
 		if (node == operand)
@@ -174,7 +198,7 @@ bool IncludesOperand(const ConstraintNode* form, const ConstraintNode* operand, 
 	return false;
 }
 
-bool Subsumes(const ConstraintNode* first, const ConstraintNode* second)
+bool Subsumes(const ConstraintNode* first, const ConstraintNode* second, SubsumptionWork& budget)
 {
 	if (second == nullptr || first == second)
 		return true;
@@ -182,9 +206,10 @@ bool Subsumes(const ConstraintNode* first, const ConstraintNode* second)
 		return false;
 	// Shared concept mappings can prove implication directly through a
 	// conjunction or disjunction, without expanding the shared operand.
-	if (IncludesOperand(first, second, ConstraintNodeKind::Conjunction) ||
-		IncludesOperand(second, first, ConstraintNodeKind::Disjunction))
+	if (IncludesOperand(first, second, ConstraintNodeKind::Conjunction, budget) ||
+		IncludesOperand(second, first, ConstraintNodeKind::Disjunction, budget))
 		return true;
+	if (budget.exhausted) return false;
 	// Stream the first form's DNF clauses. Testing the second form with
 	// just one clause's atoms set is equivalent to checking that clause
 	// against every clause of the second form's CNF. No expanded CNF or
@@ -214,6 +239,7 @@ bool Subsumes(const ConstraintNode* first, const ConstraintNode* second)
 	{
 		while (next != end)
 		{
+			if (!budget.step()) return false;
 			const Pending current = work[next];
 			next = current.next;
 			const ConstraintNode* node = current.node;
@@ -236,7 +262,7 @@ bool Subsumes(const ConstraintNode* first, const ConstraintNode* second)
 				next = static_cast<uint32_t>(work.size() - 1);
 			}
 		}
-		if (!FormValue(second, atoms))
+		if (!FormValue(second, atoms, budget))
 			return false;
 		if (choices.empty())
 			return true;
@@ -245,13 +271,15 @@ bool Subsumes(const ConstraintNode* first, const ConstraintNode* second)
 		if (clauses < 128 && ++clauses == 128)
 		{
 			bool result;
-			if (TryBitwiseSubsumption(first, second, result))
+			if (TryBitwiseSubsumption(first, second, result, budget))
 				return result;
+			if (budget.exhausted) return false;
 		}
 		const Choice choice = choices.back();
 		choices.pop_back();
 		while (trail.size() != choice.atoms)
 		{
+			if (!budget.step()) return false;
 			atoms.set(trail.back(), 0);
 			trail.pop_back();
 		}
@@ -267,10 +295,14 @@ const ConstraintNode* Analyzer::normalized_constraint(const ConstraintPredicate*
 {
 	if (predicate == nullptr)
 		return nullptr;
+	++graph_.constraint_normalization_requests;
 	if (predicate->normalization_state == FactState::InProgress)
 		error(predicate->location, "recursive constraint normalization");
-	if (predicate->normalization_state == FactState::Done)
+	if (predicate->normalization_state == FactState::Done) {
+		++graph_.constraint_normalization_hits;
 		return predicate->normalized;
+	}
+	++graph_.constraint_normalization_builds;
 	predicate->normalization_state = FactState::InProgress;
 	TypeList arguments;
 	for (uint32_t i = 0; predicate->head != nullptr && i < predicate->head->count; ++i)
@@ -361,12 +393,15 @@ ConstraintNormalization* Analyzer::constraint_normalization(
 	const ConceptEntity* definition, const TypeList& arguments, uint32_t location)
 {
 	SpecializationKey key{ definition, arguments.data(), static_cast<uint32_t>(arguments.size()) };
+	++graph_.constraint_normalization_requests;
 	if (ConstraintNormalization** known = constraint_normalizations_.find(key))
 	{
 		if ((*known)->state == FactState::InProgress)
 			error(location, "recursive concept normalization");
+		++graph_.constraint_normalization_hits;
 		return *known;
 	}
+	++graph_.constraint_normalization_builds;
 	ConstraintNormalization* normalization = arena_.allocate_array<ConstraintNormalization>(1);
 	normalization->state = FactState::NotStarted;
 	normalization->node = nullptr;
@@ -472,8 +507,11 @@ const ConstraintNode* Analyzer::normalize_constraint(const syntax::Expr& express
 		if (!constraint_words(cloner.expr(expr), current.scope))
 			error(expr->location, "unsupported atomic constraint structure");
 		DecltypeKey key{ decltype_words_.data() + base, static_cast<uint32_t>(decltype_words_.size() - base) };
-		if (const ConstraintNode* const* known = constraint_atoms_.find(key))
+		++graph_.constraint_atom_requests;
+		if (const ConstraintNode* const* known = constraint_atoms_.find(key)) {
+			++graph_.constraint_atom_hits;
 			result = *known;
+		}
 		else
 		{
 			ConstraintNode* node = arena_.allocate_array<ConstraintNode>(1);
@@ -501,9 +539,17 @@ bool Analyzer::predicates_subsume(const ConstraintPredicate* from, const Constra
 	if (from == nullptr)
 		return false;
 	const EntityPair key{ from, to };
-	if (const bool* known = constraint_subsumptions_.find(key))
+	++graph_.constraint_subsumption_requests;
+	if (const bool* known = constraint_subsumptions_.find(key)) {
+		++graph_.constraint_subsumption_hits;
 		return *known;
-	const bool result = Subsumes(normalized_constraint(from), normalized_constraint(to));
+	}
+	++graph_.constraint_subsumption_evaluations;
+	SubsumptionWork work;
+	const bool result = Subsumes(normalized_constraint(from), normalized_constraint(to), work);
+	graph_.constraint_subsumption_steps += work.steps;
+	if (work.exhausted)
+		error(from->location, "constraint subsumption work limit exceeded");
 	constraint_subsumptions_.insert(key, result);
 	return result;
 }

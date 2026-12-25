@@ -237,6 +237,7 @@ bool Analyzer::constraint_satisfied(const syntax::Expr& expr, Scope* scope)
 
 bool Analyzer::atomic_constraint_satisfied(const syntax::Expr& expr, Scope* scope)
 {
+	++graph_.constraint_atomic_checks;
 	const ExprFacts* facts = typed(expr, scope);
 	if (facts == nullptr || failed())
 		return false;

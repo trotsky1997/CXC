@@ -227,6 +227,9 @@ struct ClassTemplateFacts
 	ClassEntity* enclosing;
 	const Type* const* arguments;
 	uint32_t argument_count;
+	// Physical location of the first canonical specialization request;
+	// a partial-selection diagnostic must identify that template-id.
+	uint32_t specialization_location;
 	// A templated class's definition: the declaration ordinal where it is
 	// (its definition context, 14.6.4.2).
 	uint32_t definition_ordinal;

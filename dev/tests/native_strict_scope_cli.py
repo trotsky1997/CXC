@@ -29,10 +29,10 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-template-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-constraint-scope-v1" and policy["fullStrict"] is False,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
-            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses"):
+            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
@@ -54,7 +54,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias","conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped","template-identity","template-reuse","template-two-types","template-transitive","template-readonly"):
+        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias","conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped","template-identity","template-reuse","template-two-types","template-transitive","template-readonly","constrained-type","constrained-head","constrained-trailing","constraint-subsumption","explicit-specialization","constrained-specialization"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -83,7 +83,16 @@ def main():
             summary=observations[name]["summary"]
             assert (summary["templateInstanceChecks"],summary["templateCallChecks"],summary["templateInstanceReuses"])==(instances,calls,reuses),summary
         assert observations["template-readonly"]["summary"]["closedAliasReads"]>=1
+        for name,checks,instances,specializations in (("constrained-type",2,1,0),("constrained-head",1,1,0),
+                                                      ("constrained-trailing",1,1,0),("constraint-subsumption",1,1,0),
+                                                      ("explicit-specialization",0,1,1),("constrained-specialization",1,0,1)):
+            summary=observations[name]["summary"]
+            assert (summary["constraintSelectionChecks"],summary["templateInstanceChecks"],summary["specializationChecks"])==(checks,instances,specializations),summary
+        assert observations["constrained-type"]["summary"]["templateInstanceReuses"]==1
+        assert observations["constraint-subsumption"]["summary"]["normalizedConstraintSelectionChecks"]==1
         for name,code,line,column in [
+            ("constraint-unsafe-body","CXN1003",5,12),("specialization-unsafe","CXN1003",5,12),
+            ("constraint-escape","CX2004",5,12),("constraint-unsupported-arg","CXN0001",6,12),
             ("template-uninit","CXN1003",4,12),("template-unsafe-arithmetic","CXN0001",3,12),
             ("template-escape","CX2004",4,12),("template-recursion","CXN0001",3,12),
             ("template-pointer-argument","CXN0001",5,12),("template-generic-only","CXN0001",0,0),
@@ -107,6 +116,11 @@ def main():
             ("branch-uninitialized","CXN1003",5,12),("borrow-uninitialized","CXN1003",3,21),
         ]:run(name,code,line,column)
         assert observations["runtime-call-conversion"]["summary"]["selectedCallChecks"]==1
+        assert observations["constraint-unsafe-body"]["summary"]["constraintSelectionChecks"]==1
+        assert observations["constraint-unsafe-body"]["summary"]["templateInstanceChecks"]==1
+        assert observations["specialization-unsafe"]["summary"]["specializationChecks"]==1
+        assert observations["constraint-escape"]["summary"]["templateInstanceChecks"]==1
+        assert observations["constraint-unsupported-arg"]["summary"]["templateInstanceChecks"]==0
         for name in ("template-uninit","template-unsafe-arithmetic","template-escape","template-recursion"):
             assert observations[name]["summary"]["templateInstanceChecks"]==1,observations[name]
         for name in ("template-pointer-argument","template-generic-only"):
@@ -127,7 +141,7 @@ def main():
         # A genuine frontend rejection must neither publish an ELF object
         # nor publish an accepted safety report. Preserve the actual Native
         # semantic diagnostic, rather than invent a Strict rule code.
-        for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4),("template-wrong-arg",3),("template-deduced-mismatch",3)):
+        for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4),("template-wrong-arg",3),("template-deduced-mismatch",3),("constraint-unsatisfied",4),("constraint-ambiguous",6)):
             src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
             obj=d/(name+".o");obj.unlink(missing_ok=True)
             report=d/(name+".jsonl");report.unlink(missing_ok=True)
@@ -140,5 +154,5 @@ def main():
             assert not any(e.get("accepted") is True for e in events),(name,events)
             observations[name]={"frontendRejected":True,"returncode":result.returncode,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S05 completed concrete template instances, selected calls, lexical borrow, scalar admission and independent initialization PASS")
+        print("actual Native Strict S06 concrete constraint and specialization proof, selected typed bodies and independent initialization PASS")
 if __name__=="__main__":main()

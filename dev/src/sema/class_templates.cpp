@@ -1493,6 +1493,7 @@ ClassEntity* Analyzer::class_specialization(
 	}
 	ClassEntity* entity = new_class(templ->key, templ->name, templ->owner);
 	ClassTemplateFacts* facts = class_template_facts(entity, TemplateRole::Specialization);
+	facts->specialization_location = location;
 	facts->pattern = templ;
 	facts->arguments = arena_.copy_array(canonical.data(), canonical.size());
 	facts->argument_count = static_cast<uint32_t>(canonical.size());
@@ -2441,7 +2442,7 @@ void Analyzer::instantiate_class(ClassEntity* entity)
 	TypeList deduced;
 	ClassEntity* partial = facts->role == TemplateRole::Specialization &&
 			(pattern->partials != nullptr || pattern->partial_positions != 0)
-		? matching_partial(facts->pattern, facts->arguments, facts->argument_count, deduced)
+		? matching_partial(facts->pattern, facts->arguments, facts->argument_count, deduced, facts->specialization_location)
 		: nullptr;
 	// An instance's member template's partial specializations declared
 	// outside the class template are the class template's member
@@ -2472,7 +2473,7 @@ void Analyzer::instantiate_class(ClassEntity* entity)
 	}
 	ClassEntity* outside_match = member != nullptr &&
 			(member->templ->partials != nullptr || member->templ->partial_positions != 0)
-		? matching_partial(member, facts->arguments, facts->argument_count, deduced, instance)
+		? matching_partial(member, facts->arguments, facts->argument_count, deduced, facts->specialization_location, instance)
 		: nullptr;
 	const bool outside_partial = deferred_partial != nullptr || outside_match != nullptr;
 	if (outside_match != nullptr)

@@ -1673,13 +1673,23 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	if (!match_template_arguments(
 			HeadOf(primary), given.data(), static_cast<uint32_t>(given.size()), arguments, false, 0))
 		return nullptr;
-	if (cxx20_ && !template_constraints_satisfied(HeadOf(primary), arguments, 0))
+	const ConstraintPredicate* predicate = template_constraint(HeadOf(primary));
+	const ConstraintStatus status = predicate != nullptr
+		? predicate_result(predicate, arguments, 0) : ConstraintStatus::Satisfied;
+	if (status == ConstraintStatus::Unsatisfied)
 		return nullptr;
+	// Retain actual producer proof on the existing canonical instance,
+	// not a second evaluation of the constraint in a downstream checker.
+	const auto retain_constraint = [&](FunctionEntity* function) {
+		function->constraint_predicate = predicate;
+		function->constraint_satisfaction_proved = predicate != nullptr && status == ConstraintStatus::Satisfied;
+		return function;
+	};
 	SpecializationKey probe = SpecializationKey{ primary, arguments.data(), static_cast<uint32_t>(arguments.size()) };
 	++graph_.function_template_requests;
 	if (Entity** found = specializations_.find(probe)) {
 		++graph_.function_template_hits;
-		return static_cast<FunctionEntity*>(*found);
+		return retain_constraint(static_cast<FunctionEntity*>(*found));
 	}
 	// A substitution needing the specialization it is forming (its result
 	// type's default template argument calling it again) fails, as the
@@ -1741,7 +1751,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	}
 	if (Entity** found = specializations_.find(probe)) {
 		++graph_.function_template_hits;
-		return static_cast<FunctionEntity*>(*found);
+		return retain_constraint(static_cast<FunctionEntity*>(*found));
 	}
 	FunctionEntity* function = new_entity<FunctionEntity>(EntityKind::Function, primary->name, primary->owner, type);
 	function->label = primary->label;
@@ -1818,7 +1828,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	specializations_.insert(key, function);
 	++graph_.function_template_entities;
 	++graph_.specializations;
-	return function;
+	return retain_constraint(function);
 }
 
 void Analyzer::substitute_throw_specification(FunctionEntity* function)
