@@ -1,6 +1,8 @@
 // Student-facing scaffold for the PA5+ `cppgm` binary.
 
 #include "driver/host_environment.h"
+#include "driver/ast_output_transaction.h"
+#include "gpu_compile/native_compile_facts.hpp"
 #include "driver/cli_value_options.h"
 #include "driver/host_link.h"
 #include "driver/aarch64_environment.h"
@@ -945,45 +947,72 @@ int run_emit_ast_mode(vector<string> args)
 	}
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, false);
 	SourcePreprocessors preprocessors(invocation);
-	// Do not open or truncate the requested output until every input has
-	// parsed. AST ownership must survive through the printing loop.
-	struct ParsedAST
-	{
-		unique_ptr<syntax::SyntaxUnit> unit;
-		syntax::ModuleIntentDocument module;
-		bool module_view = false;
-		double parse_ms = 0;
+	const auto aliases_output = [&](const string& path) {
+		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile, path);
 	};
-	vector<ParsedAST> parsed;
-	parsed.reserve(invocation.inputs.size());
-	for (const string& path : invocation.inputs)
+	for (const auto& path : invocation.inputs)
+		if (aliases_output(path))
+		{
+			cerr << "ERROR: AST output aliases source input: " << path << endl;
+			return EXIT_FAILURE;
+		}
+	driver::AstOutputTransaction transaction(invocation.outfile);
+	if (!transaction.open())
 	{
+		cerr << "ERROR: cannot stage AST output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
+	}
+	auto& out = transaction.output();
+	out << invocation.inputs.size() << " translation units\n";
+	// Retain just one syntax owner at a time. The staged view cannot reach
+	// the requested destination until every TU has succeeded.
+	for (size_t i = 0; i < invocation.inputs.size(); ++i)
+	{
+		const auto& path = invocation.inputs[i];
 		try
 		{
 			const auto start = chrono::steady_clock::now();
-			ParsedAST item;
-			item.unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
-			if (!item.unit->parse())
+			unique_ptr<syntax::SyntaxUnit> unit(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+			syntax::ModuleIntentDocument document;
+			bool module_view = false;
+			if (!unit->parse())
 			{
-				if (item.unit->unsupported_module() == nullptr)
+				if (unit->unsupported_module() == nullptr)
 				{
-					cerr << "ERROR: " << item.unit->error() << endl;
+					cerr << "ERROR: " << unit->error() << endl;
 					if (stats)
-						report_ast_stats(path, *item.unit, milliseconds_since(start), 0);
+						report_ast_stats(path, *unit, milliseconds_since(start), 0);
 					return EXIT_FAILURE;
 				}
-				// A fresh syntax owner borrows no state from the discarded
-				// ordinary parser; modules remain gated for semantic modes.
-				item.unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
-				if (!item.unit->inspect_module_source(item.module, false))
+				unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+				if (!unit->inspect_module_source(document, false))
 				{
-					cerr << "ERROR: " << item.unit->error() << endl;
+					cerr << "ERROR: " << unit->error() << endl;
 					return EXIT_FAILURE;
 				}
-				item.module_view = true;
+				module_view = true;
 			}
-			item.parse_ms = milliseconds_since(start);
-			parsed.push_back(std::move(item));
+			for (const auto& header : unit->dependency_headers(true))
+				if (aliases_output(header))
+				{
+					cerr << "ERROR: AST output aliases included header: " << header << endl;
+					return EXIT_FAILURE;
+				}
+			const auto parse_ms = milliseconds_since(start);
+			const auto print_start = chrono::steady_clock::now();
+			out << "start translation unit " << (i + 1) << "\n";
+			if (module_view)
+				syntax::PrintModuleIntentDocument(document, out);
+			else
+				syntax::PrintTranslationUnit(unit->tree(), out);
+			out << "end translation unit\n";
+			if (!out)
+			{
+				cerr << "ERROR: cannot write staged AST output" << endl;
+				return EXIT_FAILURE;
+			}
+			if (stats)
+				report_ast_stats(path, *unit, parse_ms, milliseconds_since(print_start));
 		}
 		catch (const PreprocessError& e)
 		{
@@ -991,25 +1020,12 @@ int run_emit_ast_mode(vector<string> args)
 			return EXIT_FAILURE;
 		}
 	}
-	ofstream out(invocation.outfile, ios::binary);
-	if (!out)
-		return EXIT_FAILURE;
-	out << parsed.size() << " translation units\n";
-	for (size_t i = 0; i < parsed.size(); ++i)
+	if (!transaction.commit())
 	{
-		const auto& item = parsed[i];
-		const auto print_start = chrono::steady_clock::now();
-		out << "start translation unit " << (i + 1) << "\n";
-		if (item.module_view)
-			syntax::PrintModuleIntentDocument(item.module, out);
-		else
-			syntax::PrintTranslationUnit(item.unit->tree(), out);
-		out << "end translation unit\n";
-		if (stats)
-			report_ast_stats(invocation.inputs[i], *item.unit, item.parse_ms, milliseconds_since(print_start));
+		cerr << "ERROR: cannot publish AST output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
 	}
-	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+	return EXIT_SUCCESS;
 }
 
 bool consume_stats_flag(vector<string>& args)

@@ -44,6 +44,71 @@ specialization_args (tree type)
   return INNERMOST_TEMPLATE_ARGS (args);
 }
 
+// A polymorphic allocator is a copied handle, not an owning allocation
+// resource. Recognize its real SDK namespace/type, not a project lookalike.
+static bool
+in_sdk_pmr (tree decl)
+{
+  if (!decl || !DECL_P (decl)
+      || !in_system_header_at (DECL_SOURCE_LOCATION (decl)))
+    return false;
+  tree ns = decl_namespace_context (decl);
+  while (ns && TREE_CODE (ns) == NAMESPACE_DECL
+         && DECL_NAMESPACE_INLINE_P (ns))
+    ns = CP_DECL_CONTEXT (ns);
+  if (!ns || TREE_CODE (ns) != NAMESPACE_DECL
+      || strcmp (name_of (ns), "pmr"))
+    return false;
+  tree parent = CP_DECL_CONTEXT (ns);
+  while (parent && TREE_CODE (parent) == NAMESPACE_DECL
+         && DECL_NAMESPACE_INLINE_P (parent))
+    parent = CP_DECL_CONTEXT (parent);
+  return parent && DECL_NAMESPACE_STD_P (parent);
+}
+
+static bool
+pmr_allocator (tree type)
+{
+  type = type && TYPE_P (type) ? non_reference (type) : NULL_TREE;
+  return type && CLASS_TYPE_P (type)
+         && !strcmp (type_name (type), "polymorphic_allocator")
+         && in_sdk_pmr (TYPE_NAME (TYPE_MAIN_VARIANT (type)));
+}
+
+static bool
+pmr_vector (tree type)
+{
+  type = type && TYPE_P (type) ? non_reference (type) : NULL_TREE;
+  if (!class_in_std (type) || strcmp (type_name (type), "vector")
+      || !in_system_header_at (DECL_SOURCE_LOCATION (TYPE_NAME (TYPE_MAIN_VARIANT (type)))))
+    return false;
+  tree args = specialization_args (type);
+  return args && TREE_VEC_LENGTH (args) == 2
+         && pmr_allocator (TREE_VEC_ELT (args, 1));
+}
+
+// Owning storage may contain a resource-bound vector; taking its data
+// view keeps the owner itself alive, not only its allocation resource.
+// Follow direct project fields conservatively, in a bounded walk.
+static bool
+pmr_storage (tree type, unsigned depth = 0)
+{
+  type = type && TYPE_P (type) ? non_reference (type) : NULL_TREE;
+  if (!type || !CLASS_TYPE_P (type) || depth > 16)
+    return false;
+  if (pmr_vector (type))
+    return true;
+  tree name = TYPE_NAME (TYPE_MAIN_VARIANT (type));
+  if (!name || !DECL_P (name) || in_system_header_at (DECL_SOURCE_LOCATION (name)))
+    return false;
+  for (tree field = TYPE_FIELDS (type); field; field = DECL_CHAIN (field))
+    if (TREE_CODE (field) == FIELD_DECL && !DECL_ARTIFICIAL (field)
+        && !TYPE_REF_P (TREE_TYPE (field))
+        && pmr_storage (TREE_TYPE (field), depth + 1))
+      return true;
+  return false;
+}
+
 static bool
 range_class (tree t)
 {
@@ -203,6 +268,8 @@ struct borrow_query {
             }
         return false;
       }
+    if (pmr_allocator (type) || pmr_vector (type))
+      return !captures_only;
     if (tuple_like_wrapper (type))
       return inspect (specialization_args (type), depth + 1);
     if (!strcmp (name, "__normal_iterator"))

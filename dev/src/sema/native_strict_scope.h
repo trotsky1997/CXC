@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+namespace syntax { struct TranslationUnit; }
+namespace sema {
+struct NativeStrictScopeFinding
+{
+    std::string code;
+    std::string message;
+    uint32_t location = 0;
+    bool unsupported = false;
+};
+struct NativeStrictScopeResult
+{
+    std::vector<NativeStrictScopeFinding> findings;
+    std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
+    std::size_t builtin_declarations_skipped = 0;
+};
+// Closed typed scalar scope admission, after native semantics. This is one
+// explicitly bounded policy, not all Strict semantics. Unknown constructs
+// and borrow origins produce unsupported findings. LowIR initialization
+// coverage is a separate required obligation; this pass does not infer it.
+// builtin_begin/end is the source manager's physical compiler-owned range,
+// not a presumed path or #line spelling. Zero denotes no generated prelude.
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
+                                               uint32_t builtin_begin, uint32_t builtin_end);
+}

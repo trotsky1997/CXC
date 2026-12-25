@@ -39,6 +39,9 @@ public:
 	IdentifierTable& identifiers() { return preprocessor_.identifiers(); }
 	// The presumed file and line of tree locations.
 	const SourcePositions& positions() const { return preprocessor_; }
+	// The compiler-owned physical prelude range, not a presumed #line name.
+	uint32_t builtin_begin() const { return preprocessor_.builtin_begin(); }
+	uint32_t builtin_end() const { return preprocessor_.builtin_end(); }
 	std::vector<std::string> dependency_headers(bool include_system) const
 	{
 		return preprocessor_.dependency_headers(include_system);

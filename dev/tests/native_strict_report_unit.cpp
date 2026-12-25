@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "driver/native_strict_report.h"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    driver::NativeStrictReport report;
+    assert(!report.accepted());
+    report.functions = 2;
+    report.initialized_functions = 1;
+    assert(!report.accepted());
+    report.initialized_functions = 2;
+    report.initialization_partitions = 2;
+    assert(report.accepted());
+    std::ostringstream out;
+    assert(report.write(out));
+    assert(out.str().find("\"accepted\":true") != std::string::npos);
+    assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
+    assert(out.str().find("\"fullStrict\":false") != std::string::npos);
+    report.findings.push_back({"CXN0001","unknown \"quoted\"\nfield","x\\name.cpp",5,9,true});
+    assert(!report.accepted());
+    const auto path = std::filesystem::path(argv[1]) / "strict.jsonl";
+    assert(report.publish(path.string()));
+    std::ifstream input(path);
+    std::string all{std::istreambuf_iterator<char>(input),{}};
+    assert(all.find("\"unsupported\":true") != std::string::npos);
+    assert(all.find("unknown \\\"quoted\\\"\\u000afield") != std::string::npos);
+    assert(all.find("\"accepted\":false") != std::string::npos);
+    const auto alias = std::filesystem::path(argv[1]) / "alias.jsonl";
+    std::filesystem::create_symlink(path,alias);
+    assert(!report.publish(alias.string()));
+}

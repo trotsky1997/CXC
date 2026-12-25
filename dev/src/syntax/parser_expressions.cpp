@@ -105,6 +105,10 @@ Expr* Parser::parse_initializer_clause()
 
 Expr* Parser::parse_assignment_expression()
 {
+	// Assignment, throw and co_yield recurse before a cast operand need be
+	// visited. Bound the right-recursive entry itself so a deep chain cannot
+	// bypass the normal syntactic stack budget or its nesting accounting.
+	NestingGuard nesting(*this);
 	const ParseToken token = tok();
 	if (token.is(TokenKind::KW_THROW))
 	{
