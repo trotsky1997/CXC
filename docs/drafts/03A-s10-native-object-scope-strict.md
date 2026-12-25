@@ -74,3 +74,50 @@ bitfield, selected ctor/dtor, virtual/slicing, repeated uninitialized
 object and incomplete brace negative cases. No negative is executed
 or may publish an accepted object. Actual receipt pending the unique
 shared candidate compile and run.
+
+## Actual exact S10 receipt
+
+Initial actual Native CXC linked successfully in 166199.931ms. Initial
+direct typed scope passed 143/143 (private compile/link/run 5.468s).
+The first actual CLI ran the inherited legal cases, then rejected the
+new double-owner positive at 3:5 in the actual LowIR projection, not
+in source: source layout=1/lifetimes=2/member accesses=6, validated
+LowIR=true, but `object field address escapes or access width differs`.
+Actual typed load/store width flag IF_TYPED64 was being rejected as
+unsupported, despite a closed direct field region. The genuine
+projection correction accepts that actual typed flag only, preserving
+exact access byte width/offset and no-escape checks. Combined with
+current-stage layout work improvement, the final 2-TU actual shared
+increment linked in 5802.509ms, exit 0. No scope-rule shortcuts or test
+weakening.
+
+Final exact current scope passed **143/143 direct typed units and
+150/150 actual CLI** observations: 55 valid actual Native ELF,
+internal CXC link and executable result; 75 real Strict rejections,
+20 frontend rejections. No negative executed or published accepted
+output. Final private unit link+run 5.566s, final CLI suite 3.448s.
+
+| Actual positive | Layout | Lifetimes | Member sites | Physical regions | Field reads | Field writes | CFG nodes/edges/work/rounds |
+|---|---:|---:|---:|---:|---:|---:|---|
+| two distinct live owners | 1 | 2 | 6 | 4 | 4 | 6 | 46/45/60/15 |
+| default object + explicit one-field store | 1 | 1 | 2 | 2 | 1 | 1 | 9/8/17/10 |
+| const int/bool object | 1 | 1 | 2 | 2 | 2 | 2 | 18/17/25/8 |
+| loop-local full fresh initializer | 1 | 1 | 1 | 2 | 1 | 2 | 25/25/40/14 |
+| former first-byte class | 1 | 1 | 1 | 1 | 1 | 1 | 9/8/13/5 |
+
+The first four actual runs returned 42, the former first-byte class
+returned its expected 7. Zero runtime object call checks in every
+accepted example, as specified, not fabricated ctor/dtor/virtual
+coverage. Real CFG rejected untouched `box.tag` at 5:12 CXN1003
+(regions2/read1/write1, graph9/8/17/10) and conditional `box.value`
+at 5:12 CXN1003 (regions2/read1/write1, graph17/16/31/12).
+
+Actual returned local member lifetime escape CX2004 at 4:12; object
+copy unsupported 4:5, member borrow unsupported 4:5, union and
+bitfield rejected 1:1, user constructor/destructor and virtual class
+1:1, derived/slicing declaration 2:1, repeated uninitialized object
+4:9, incomplete brace list 3:5. The first-byte union direct unit
+verified actual physical source offset zero, not missing position.
+Source unsupported cases publish no usable lowered runtime CFG or
+accepted object. Initial failure, initial passing direct unit, final
+unit/actual CLI and observation JSON preserved separately.

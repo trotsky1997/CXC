@@ -26,10 +26,10 @@ int main(){
     auto field=lowir::make_instruction(Opcode::Index,byte);field.sub=ir_model::IPK_FIELD;
     field.set_index_bounds(IndexBounds::InBounds);field.ops[0]=Value::temp(0);field.ops[1]=literal(0);
     append(field,ptr);
-    auto store=lowir::make_instruction(Opcode::Store,i32);store.ops[0]=literal(2);store.ops[1]=Value::temp(1);
+    auto store=lowir::make_instruction(Opcode::Store,i32);store.flags=IF_TYPED;store.ops[0]=literal(2);store.ops[1]=Value::temp(1);
     append(store);
     field.ops[1]=literal(1);append(field,ptr);
-    auto load=lowir::make_instruction(Opcode::Load,i32);load.ops[0]=Value::temp(2);
+    auto load=lowir::make_instruction(Opcode::Load,i32);load.flags=IF_TYPED;load.ops[0]=Value::temp(2);
     const auto read=append(load,i32);
     auto ret=lowir::make_instruction(Opcode::Return,i32);ret.ops[0]=Value::temp(3);append(ret);
     lowir::Block block{};block.first=0;block.last=b.instructions.size()-1;b.blocks.push_back(block);b.layout={0};
@@ -49,6 +49,9 @@ int main(){
     b.instructions[read].type=Type::scalar(TypeKind::I16);
     assert(!lower_closed_object_slot_init_partitions(b,regions).supported());
     b.instructions[read].type=i32;
+    b.instructions[read].flags=IF_TYPED|IF_VOLATILE;
+    assert(!lower_closed_object_slot_init_partitions(b,regions).supported());
+    b.instructions[read].flags=IF_TYPED;
     b.instructions.back().ops[0]=Value::temp(2);
     assert(!lower_closed_object_slot_init_partitions(b,regions).supported());
     b.instructions.back().ops[0]=Value::temp(3);

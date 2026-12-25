@@ -195,18 +195,34 @@ static_assert(sizeof(Mixed)==16 && alignof(Mixed)==8);
         assert layout["class_layout_requests"]>=EMPTY_FIELDS and layout["class_layout_builds"]<=8,layout
         assert layout["class_layout_hits"]>=EMPTY_FIELDS,layout
         assert layout["class_layout_fields"]>=EMPTY_FIELDS+8,layout
-        assert 0<layout["empty_layout_conflict_checks"]<=4*EMPTY_FIELDS*EMPTY_FIELDS,layout
-        assert layout["empty_layout_probes"]>0,layout
+        # Initial actual repeated conflict walk was 131,852 candidate checks
+        # and 170,369 table slot inspections for this identical source.
+        # Same-type contiguous empty-prefix placement avoids rescanning it,
+        # but each real candidate is still checked and charged.
+        assert 0<layout["empty_layout_conflict_checks"]<=8*EMPTY_FIELDS,layout
+        assert 0<layout["empty_layout_probes"]<=64*EMPTY_FIELDS,layout
+        assert layout["layout_work_steps"]>=layout["empty_layout_conflict_checks"],layout
+
+        # Alternate two distinct types so no contiguous same-type prefix
+        # can be reused across placements. This specifically exercises the
+        # new actual direct-candidate budget; no unbounded initial run.
+        budget_source="struct E{}; struct F{};\nstruct Alternating{\n"
+        for i in range(1050):
+            budget_source+=f"  [[no_unique_address]] E e{i}; [[no_unique_address]] F f{i};\n"
+        budget_source+="};\nint probe(){return sizeof(Alternating)==0;}\n"
+        budget,_=semantic("layout-budget",budget_source,
+            r"layout-budget\.cpp:1054:20:.*class layout needs more work than this implementation allows",keep=True)
+        assert budget["layout_work_steps"]==LAYOUT_WORK_LIMIT and budget["empty_layout_conflict_checks"]==LAYOUT_WORK_LIMIT+1,budget
 
         # A genuine impossible layout (original PA11 resource shape), and
         # an ambiguous inherited member must not publish semantic output.
         semantic("size-overflow",
             "struct C0 { long v[1L << 59]; };\nstruct C1 { C0 a; C0 b; };\n"
             "struct C2 { C1 a; C1 b; };\nint f(){return sizeof(C2)==0;}\n",
-            r"size-overflow\.cpp:[1234]:\d+:.*(?:size|large|overflow)",keep=True)
+            r"size-overflow\.cpp:4:16:.*a class too large \(its size reaches 2\^60 bytes\)",keep=True)
         semantic("ambiguous-base",
             "struct A{int value;}; struct L:A{}; struct R:A{}; struct D:L,R{};\n"
-            "int f(D& d){return d.value;}\n",r"ambiguous-base\.cpp:2:\d+:.*ambiguous")
+            "int f(D& d){return d.value;}\n",r"ambiguous-base\.cpp:2:22:.*a non-static member of an ambiguous base class subobject")
 
         # Actual ordinary typed ctor/dtor, base slicing, virtual dispatch
         # and genuine RTTI dynamic cast helper declaration. No substitute
@@ -260,7 +276,7 @@ static_assert(sizeof(Mixed)==16 && alignof(Mixed)==8);
         assert positive["objectMemoryRegions"]==FIELD_COUNT and positive["objectFieldReads"]==1 and positive["objectFieldWrites"]==3,positive
         src,line=flat_fields(True)
         negative,rows=strict("field-uninit",src,
-            rf"field-uninit\.cpp:{line}:\d+:.*\[CXN1003\].*possibly uninitialized", "field-uninit.o")
+            rf"field-uninit\.cpp:{line}:10 .*\[CXN1003\].*possibly uninitialized scalar read: a\.f69", "field-uninit.o")
         assert not (work/"field-uninit.o").exists()
         assert negative["validatedLowIR"] and negative["initializationPartitions"]==2,negative
         assert negative["objectMemoryRegions"]==FIELD_COUNT and negative["objectFieldReads"]==1 and negative["objectFieldWrites"]==2,negative

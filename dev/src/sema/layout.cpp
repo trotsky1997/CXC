@@ -592,8 +592,17 @@ bool Analyzer::class_layout(ClassEntity* entity, uint32_t location)
 		}
 	}
 	uint64_t union_size = 0;
+    // A consecutive run of identical simple empty subobjects has monotone
+    // occupied offsets, with the same search start and stride. Retain the
+    // previous proven conflict prefix; all skipped positions were occupied
+    // and the immediately preceding placement just occupied its result.
+    // Different types, alignment, data starts or other members invalidate.
+    const ClassEntity* previous_empty = nullptr;
+    uint64_t previous_start=0, previous_stride=0, previous_offset=0;
 	for (DataMember* member = entity->members; member != nullptr; member = member->next)
 	{
+        const auto* prior_empty=previous_empty;
+        previous_empty=nullptr;
 		uint64_t member_size = 0, natural = 1;
 		this->member_size(member->variable->type, member_size, natural, location);
 		check_class_size(member_size | size, location);
@@ -689,8 +698,33 @@ bool Analyzer::class_layout(ClassEntity* entity, uint32_t location)
 			// (GCC: neither GNU packed nor #pragma pack caps it).
 			if (ClassOf(member->variable->type)->empty)
 				member_alignment = requested != 0 ? member_alignment : natural;
-			place_overlapping_member(member, member_alignment, natural, data_bits, location);
-			if (!ClassOf(member->variable->type)->empty)
+            const auto* cls=ClassOf(member->variable->type);
+            const bool simple=cls->empty && !cls->bases && !cls->members && !c_source_;
+            const uint64_t start=RoundUp(RoundUp(data_bits,8)/8,natural);
+            if(simple && prior_empty==cls && previous_start==start && previous_stride==member_alignment)
+            {
+                if(!(previous_offset==0 && start!=0) && previous_offset>UINT64_MAX-member_alignment)
+                    error(location,"class size overflow");
+                uint64_t offset=previous_offset==0 && start!=0 ? start : previous_offset+member_alignment;
+                check_class_size(offset,location);
+                while(empty_subobjects(cls,offset,EmptyWalk::Conflict,location,true))
+                {
+                    if(offset>UINT64_MAX-member_alignment)
+                        error(location,"class size overflow");
+                    offset+=member_alignment;
+                    check_class_size(offset,location);
+                }
+                empty_subobjects(cls,offset,EmptyWalk::Record,location,true);
+                member->offset=offset*8;
+            }
+            else
+                place_overlapping_member(member, member_alignment, natural, data_bits, location);
+            if(simple)
+            {
+                previous_empty=cls;previous_start=start;previous_stride=member_alignment;
+                previous_offset=member->offset/8;
+            }
+			if (!cls->empty)
 				end_bit_run(bit_first, member->offset / 8);
 			size = std::max(size, member->offset / 8 + member_size);
 			alignment = std::max(alignment, member_alignment);
@@ -1148,6 +1182,9 @@ bool Analyzer::empty_subobjects(
 	if (walk == EmptyWalk::Conflict)
 	{
 		++graph_.empty_layout_conflict_checks;
+        // Charge the actual attempted candidate, including direct empty
+        // roots that formerly walked no descendants and spent no budget.
+        spend_layout_work(location);
 		if (empty_count_ == 0)
 			return false;
 		// A class moved on by a conflict usually meets the same subobject

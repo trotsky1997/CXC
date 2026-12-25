@@ -212,7 +212,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             if (field[operand.index]!=kNoId) {
                 const auto r=field[operand.index];
                 if (((inst.op==Opcode::Load && i==0)||(inst.op==Opcode::Store && i==1)) &&
-                    inst.type==regions[r].type && !inst.flags && !inst.extra_count &&
+                    inst.type==regions[r].type && !(inst.flags & ~IF_TYPED) && !inst.extra_count &&
                     inst.ops[2].kind==ValueKind::None) {
                     out.field_access[id]=r; continue;
                 }
