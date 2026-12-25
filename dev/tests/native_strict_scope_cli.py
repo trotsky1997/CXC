@@ -29,7 +29,9 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-types-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-conversion-scope-v1" and policy["fullStrict"] is False,policy
+            assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
+            assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
@@ -50,7 +52,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias"):
+        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias","conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -68,7 +70,16 @@ def main():
             summary=observations[name]["summary"]
             assert summary["typeIdentityChecks"]>summary["lookupIdentityChecks"]>0,summary
         assert observations["qualified-readonly"]["summary"]["closedAliasReads"]>=1
+        for name in ("conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped"):
+            assert observations[name]["summary"]["conversionChecks"]>0,observations[name]
+        assert observations["overload-exact"]["summary"]["selectedCallChecks"]==3
+        assert observations["overload-converted-literal"]["summary"]["selectedCallChecks"]==1
+        assert observations["conversion-unwrapped"]["summary"]["conversionChecks"]==observations["conversion-wrapped"]["summary"]["conversionChecks"]
         for name,code,line,column in [
+            ("narrow-constant","CXN0001",3,11),("unknown-sign","CXN0001",4,28),
+            ("negative-to-unsigned","CXN0001",3,25),("runtime-call-conversion","CXN0001",3,44),
+            ("runtime-return-conversion","CXN0001",2,42),("pointer-conversion","CXN0001",4,16),
+            ("assignment-conversion","CXN0001",5,15),
             ("first-byte-class","CXN0001",1,1),("no-definition","CXN0001",0,0),
             ("shadow-uninitialized","CXN1003",5,28),("volatile-alias","CXN0001",3,1),
             ("pointer-alias","CXN0001",2,1),("wrong-name-global","CXN0001",6,12),
@@ -84,6 +95,7 @@ def main():
             ("uninitialized","CXN1003",4,12),
             ("branch-uninitialized","CXN1003",5,12),("borrow-uninitialized","CXN1003",3,21),
         ]:run(name,code,line,column)
+        assert observations["runtime-call-conversion"]["summary"]["selectedCallChecks"]==1
         run("spoof-builtin","CXN0001",17,1,"<built-in>")
         # The whole unsupported arithmetic slice is checked from actual
         # direct native source positions, never executed. Unknown division
@@ -100,7 +112,7 @@ def main():
         # A genuine frontend rejection must neither publish an ELF object
         # nor publish an accepted safety report. Preserve the actual Native
         # semantic diagnostic, rather than invent a Strict rule code.
-        for name,line in (("duplicate-type",3),("unknown-name",4)):
+        for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4)):
             src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
             obj=d/(name+".o");obj.unlink(missing_ok=True)
             report=d/(name+".jsonl");report.unlink(missing_ok=True)
@@ -113,5 +125,5 @@ def main():
             assert not any(e.get("accepted") is True for e in events),(name,events)
             observations[name]={"frontendRejected":True,"returncode":result.returncode,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S03 canonical type/lookup identity, lexical borrow, scalar admission and independent initialization PASS")
+        print("actual Native Strict S04 actual scalar conversions and selected call identity, lexical borrow, scalar admission and independent initialization PASS")
 if __name__=="__main__":main()

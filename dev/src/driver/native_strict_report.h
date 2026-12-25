@@ -20,6 +20,7 @@ struct NativeStrictReport {
     std::size_t initialized_functions = 0;
     std::size_t initialization_partitions = 0, closed_alias_reads = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
+    std::size_t conversion_checks = 0, selected_call_checks = 0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool accepted() const { return findings.empty() && functions != 0 &&
@@ -27,7 +28,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-types-scope-v1\",\"fullStrict\":false}\n";
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-conversion-scope-v1\",\"fullStrict\":false}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
             out << ",\"file\":"; support::write_json_string(out,d.file);
@@ -45,6 +46,8 @@ struct NativeStrictReport {
             << ",\"closedAliasReads\":" << closed_alias_reads
             << ",\"typeIdentityChecks\":" << type_identity_checks
             << ",\"lookupIdentityChecks\":" << lookup_identity_checks
+            << ",\"conversionChecks\":" << conversion_checks
+            << ",\"selectedCallChecks\":" << selected_call_checks
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

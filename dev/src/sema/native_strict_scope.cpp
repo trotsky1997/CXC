@@ -238,6 +238,66 @@ class Check {
         return literal_int32(x.left,left) && literal_int32(x.right,right) &&
                left<=2147483647u-right;
     }
+    bool value_identity(const Type* a,const Type* b) {
+        return scalar(a,true) && scalar(b,true) && checked_type(a) && checked_type(b) &&
+               a->unqualified->canonical==b->unqualified->canonical;
+    }
+    bool converted_to(const Expr* e,const Type* destination) {
+        if(!e || !e->facts)return false;
+        const auto* c=e->facts->conversion;
+        // Read the already selected sequence's result; its actual safety
+        // is validated once when the operand itself is visited.
+        return c ? value_identity(c->target,destination) && value_identity(c->result,destination)
+                 : value_identity(e->facts->type,destination);
+    }
+    static bool uint32(const Type* t) {
+        return scalar(t) && t->fundamental==FundamentalType::UnsignedInt &&
+               FundamentalTypeSize(t->fundamental,t->target)==4;
+    }
+    static bool representable_literal(const Expr* operand,const Type* source,const Type* target) {
+        const auto* e=bare(operand);
+        if(!e || e->kind!=ExprKind::Literal || !e->facts || !e->facts->type || e->facts->entity ||
+           e->facts->category!=ValueCategory::PRValue ||
+           e->facts->type->unqualified!=source->unqualified)return false;
+        const auto& l=static_cast<const LiteralExpr&>(*e);
+        if(l.floating || l.imaginary || l.bit_int || l.has_string_value)return false;
+        const auto value=e->facts->value;
+        // Both operations are the actual target's 32-bit integer types.
+        // A negative expression is not an integer literal in this proof.
+        if(int32(source) && uint32(target))return value<=2147483647u;
+        if(uint32(source) && int32(target))return value<=2147483647u;
+        return false;
+    }
+    bool check_conversion(const Expr* e) {
+        const auto& facts=*e->facts;
+        const auto* c=facts.conversion;
+        if(!c)return true;
+        ++out_.conversion_checks;
+        const auto* source=facts.type;
+        const auto* target=c->target;
+        // This stage proves only real standard scalar value sequences.
+        // Reference bindings are separately proved by local() as before.
+        if(c->form!=ConversionForm::Standard || c->constructor || c->argument || c->after ||
+           c->ambiguous || c->qualification || c->temporary || c->rvalue_reference ||
+           c->function_lvalue || c->implicit_object || c->initializer_list || c->array_list ||
+           c->c_array_extension!=CArrayPointerExtension::None || !scalar(source) ||
+           !scalar(target) || !scalar(c->result) || !value_identity(target,c->result) ||
+           c->first!=(facts.category==ValueCategory::PRValue ? LvalueTransform::None : LvalueTransform::LvalueToRvalue))return false;
+        const auto from=source->fundamental,to=target->fundamental;
+        switch(c->second) {
+        case ValueConversion::None:
+            return c->rank==ConversionRank::Exact && value_identity(source,target);
+        case ValueConversion::IntegralPromotion:
+            return c->rank==ConversionRank::Promotion && from==FundamentalType::Bool && to==FundamentalType::Int;
+        case ValueConversion::Boolean:
+            return c->rank==ConversionRank::Conversion && (from==FundamentalType::Int || from==FundamentalType::UnsignedInt) && to==FundamentalType::Bool;
+        case ValueConversion::IntegralConversion:
+            return c->rank==ConversionRank::Conversion &&
+                   ((from==FundamentalType::Bool && to==FundamentalType::UnsignedInt) ||
+                    representable_literal(e,source,target));
+        default:return false;
+        }
+    }
     bool comparison(TokenKind op) {
         switch(op) {
         case TokenKind::OP_EQ:case TokenKind::OP_NE:case TokenKind::OP_LT:case TokenKind::OP_GT:
@@ -257,14 +317,11 @@ class Check {
             if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call) || !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
             }
-            const auto* c=e->facts->conversion;
-            if ((e->facts->flags & kOperatorCall) ||
-                (c && (c->constructor || c->form==ConversionForm::Ellipsis ||
-                 c->first==LvalueTransform::ArrayToPointer || c->first==LvalueTransform::FunctionToPointer ||
-                 (c->second!=ValueConversion::None && c->second!=ValueConversion::IntegralPromotion &&
-                  c->second!=ValueConversion::Boolean) ||
-                 (c->target && !scalar(c->target))))) {
-                unknown(e->location,"native scalar scope does not prove this conversion/operator");continue;
+            // Parentheses share their operand's actual ExprFacts. Check
+            // that single sequence at the underlying expression, not at
+            // every syntactic wrapper or every overload candidate.
+            if(e->kind!=ExprKind::Paren && ((e->facts->flags&kOperatorCall) || !check_conversion(e))) {
+                unknown(e->location,"native scalar conversion sequence is not proved safe");continue;
             }
             switch(e->kind) {
             case ExprKind::Literal:case ExprKind::KeywordLiteral:break;
@@ -279,7 +336,12 @@ class Check {
                 }
                 break;
             }
-            case ExprKind::Paren:pending.push_back(static_cast<const ParenExpr*>(e)->inner);break;
+            case ExprKind::Paren:{
+                const auto* inner=static_cast<const ParenExpr*>(e)->inner;
+                if(!inner || inner->facts!=e->facts)unknown(e->location,"parenthesized operand has no shared typed sequence");
+                else pending.push_back(inner);
+                break;
+            }
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
                 if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS)
@@ -291,7 +353,11 @@ class Check {
                 const auto& a=static_cast<const BinaryExpr&>(*e);
                 if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS || !writeable(named(a.left)))
                     unknown(e->location,"unproven assignment target or operation");
-                else { pending.push_back(a.right); pending.push_back(a.left); }
+                else {
+                    if(!converted_to(a.right,named(a.left)->type))
+                        unknown(a.right?a.right->location:e->location,"assignment result does not match actual target type");
+                    pending.push_back(a.right);pending.push_back(a.left);
+                }
                 break;
             }
             case ExprKind::Binary:{
@@ -312,9 +378,20 @@ class Check {
                 if(!(e->facts->flags & kDirectCall) || !callee || definitions_.count(callee)==0 ||
                     !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id) {
                     unknown(e->location,"call target is not a direct checked definition in this translation unit");
-                } else if(!callee->type || !same_type(callee->type->canonical->element,e->facts->type)) {
+                } else if(!callee->type || !value_identity(callee->type->canonical->element,e->facts->type)) {
                     unknown(e->location,"selected direct function has no matching canonical result type");
                 } else {
+                    const auto* signature=callee->type->canonical;
+                    bool matched=!signature->variadic && call.arguments.size==signature->param_count;
+                    if(!matched)unknown(e->location,"selected direct call lacks a complete actual argument list");
+                    else for(uint32_t i=0;i<call.arguments.size;++i) {
+                        if(!converted_to(call.arguments[i],signature->params[i])) {
+                            matched=false;
+                            unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                    "selected direct call argument does not match actual parameter type");
+                        }
+                    }
+                    if(matched)++out_.selected_call_checks;
                     ++out_.lookup_identity_checks;
                     edges_.push_back({function_,callee,e->location});
                     for(uint32_t i=call.arguments.size;i>0;--i)pending.push_back(call.arguments[i-1]);
@@ -360,7 +437,10 @@ class Check {
         // The independent LowIR reaching-initialization proof is mandatory.
         remember(entity,{Origin::automatic,true,nullptr},loc);
         if(init && !value)unknown(loc,"unproven scalar initializer form");
-        if(value)expr(value);
+        if(value) {
+            if(!converted_to(value,type))unknown(value->location,"initializer result does not match actual destination type");
+            expr(value);
+        }
     }
     void decl(const Decl* d) {
         if(!d)return;
@@ -399,6 +479,8 @@ class Check {
                          "reference return origin outside native lexical coverage");
             return;
         }
+        if(s.value && !converted_to(s.value,result_))
+            unknown(s.value->location,"return result does not match actual function result type");
         expr(s.value);
     }
     void body(const CompoundStmt* root) {

@@ -78,6 +78,20 @@ struct SemanticGraph
 	telemetry::Counter conversions;
 	telemetry::Counter resolutions;
 	telemetry::Counter candidates;
+	// S04 actual procedural resolver work: visited candidates, viable
+	// records, attempted argument sequences and ranking comparisons.
+	telemetry::Counter overload_candidates = 0;
+	telemetry::Counter overload_viable = 0;
+	telemetry::Counter conversion_sequences = 0;
+	telemetry::Counter overload_comparisons = 0;
+	telemetry::Counter conversion_rank_comparisons = 0;
+	// Interning of retained conversion records, excluding rehash work
+	// from lookup probes (rehash has its own counter).
+	telemetry::Counter conversion_intern_requests = 0;
+	telemetry::Counter conversion_intern_hits = 0;
+	telemetry::Counter conversion_intern_probes = 0;
+	telemetry::Counter conversion_intern_records = 0;
+	telemetry::Counter conversion_rehash_probes = 0;
 	telemetry::Counter specializations;
 	telemetry::Counter demands;
 	// Virtual functions: the base classes overriding searches probed, the
