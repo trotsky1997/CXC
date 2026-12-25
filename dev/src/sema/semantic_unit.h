@@ -105,6 +105,12 @@ struct SemanticGraph
 	telemetry::Counter instantiated_functions;
 	telemetry::Counter instantiated_arguments;
 	telemetry::Counter instantiated_variables;
+	// S05 canonical template-key lookup and actual lazy definition work.
+	telemetry::Counter function_template_requests = 0, function_template_hits = 0, function_template_entities = 0;
+	telemetry::Counter class_template_requests = 0, class_template_hits = 0, class_template_entities = 0;
+	telemetry::Counter function_body_requests = 0, function_body_reuses = 0, function_body_in_progress = 0;
+	telemetry::Counter class_body_requests = 0, class_body_reuses = 0, class_body_in_progress = 0;
+	telemetry::Counter template_depth_peak = 0;
 	// Metaprogramming: value-dependent template arguments of
 	// substituted types evaluated (instantiated bodies evaluate theirs in
 	// the frame), and partial specializations tried for a specialization

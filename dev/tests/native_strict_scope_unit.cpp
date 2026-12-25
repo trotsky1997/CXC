@@ -12,6 +12,12 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"template-identity",nullptr,0},{"template-reuse",nullptr,0},
+                         {"template-two-types",nullptr,0},{"template-transitive",nullptr,0},
+                         {"template-readonly",nullptr,0},{"template-uninit",nullptr,0},
+                         {"template-unsafe-arithmetic","CXN0001",3},{"template-escape","CX2004",4},
+                         {"template-recursion","CXN0001",3},{"template-pointer-argument","CXN0001",5},
+                         {"template-generic-only","CXN0001",0},
                          {"conversion-literals",nullptr,0},{"conversion-bool",nullptr,0},
                          {"overload-exact",nullptr,0},{"overload-converted-literal",nullptr,0},
                          {"conversion-unwrapped",nullptr,0},{"conversion-wrapped",nullptr,0},
@@ -62,9 +68,9 @@ int main(int argc,char** argv) {
             if(std::string(c.name)=="first-byte-class" && line==1) {
                 assert(finding.location==0 && unit.positions().column_of(finding.location)==1);
             }
-            if(std::string(c.name)=="no-definition")assert(finding.location==UINT32_MAX);
+            if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(finding.location==UINT32_MAX);
         }
-        if(std::string(c.name)=="no-definition")assert(result.functions==0);
+        if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(result.functions==0);
         else assert(result.functions>0 && result.statements>0 && result.returns>0);
         if(c.code)assert(observed);
         else {assert(result.findings.empty());assert(result.type_identity_checks>0);}
@@ -80,6 +86,14 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
+        if(std::string(c.name)=="template-identity" || std::string(c.name)=="template-readonly" || std::string(c.name)=="template-uninit")
+            assert(result.template_instance_checks==1 && result.template_call_checks==1 && result.template_instance_reuses==0);
+        if(std::string(c.name)=="template-reuse")assert(result.template_instance_checks==1 && result.template_call_checks==3 && result.template_instance_reuses==2);
+        if(std::string(c.name)=="template-two-types" || std::string(c.name)=="template-transitive")
+            assert(result.template_instance_checks==2 && result.template_call_checks==2 && result.template_instance_reuses==0);
+        if(std::string(c.name)=="template-unsafe-arithmetic" || std::string(c.name)=="template-escape" || std::string(c.name)=="template-recursion")
+            assert(result.template_instance_checks==1);
+        if(std::string(c.name)=="template-pointer-argument" || std::string(c.name)=="template-generic-only")assert(result.template_instance_checks==0);
         if(std::string(c.name)=="conversion-unwrapped")plain_conversion_checks=result.conversion_checks;
         if(std::string(c.name)=="conversion-wrapped")assert(plain_conversion_checks>0 && result.conversion_checks==plain_conversion_checks);
         if(std::string(c.name)=="overload-exact")assert(result.selected_call_checks==3 && result.conversion_checks>0);
@@ -89,13 +103,13 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names
     // must not be relabelled as a proved source or evaluated.
     struct FrontendCase { const char* name; uint64_t line; };
-    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4},FrontendCase{"list-narrowing",3},FrontendCase{"ambiguous-overload",4}}) {
+    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4},FrontendCase{"list-narrowing",3},FrontendCase{"ambiguous-overload",4},FrontendCase{"template-wrong-arg",3},FrontendCase{"template-deduced-mismatch",3}}) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
         options.literals=ReadLanguageMode("c++23").literals;

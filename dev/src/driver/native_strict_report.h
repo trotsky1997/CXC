@@ -21,6 +21,7 @@ struct NativeStrictReport {
     std::size_t initialization_partitions = 0, closed_alias_reads = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
     std::size_t conversion_checks = 0, selected_call_checks = 0;
+    std::size_t template_instance_checks = 0, template_call_checks = 0, template_instance_reuses = 0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool accepted() const { return findings.empty() && functions != 0 &&
@@ -28,7 +29,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-conversion-scope-v1\",\"fullStrict\":false}\n";
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-template-scope-v1\",\"fullStrict\":false}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
             out << ",\"file\":"; support::write_json_string(out,d.file);
@@ -48,6 +49,9 @@ struct NativeStrictReport {
             << ",\"lookupIdentityChecks\":" << lookup_identity_checks
             << ",\"conversionChecks\":" << conversion_checks
             << ",\"selectedCallChecks\":" << selected_call_checks
+            << ",\"templateInstanceChecks\":" << template_instance_checks
+            << ",\"templateCallChecks\":" << template_call_checks
+            << ",\"templateInstanceReuses\":" << template_instance_reuses
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

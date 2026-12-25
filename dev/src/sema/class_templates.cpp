@@ -178,6 +178,7 @@ uint32_t Analyzer::enter_instantiation(uint32_t depth, uint32_t location) const
 {
 	// Annex B: at least 1024 recursively nested instantiations (a class's
 	// and its members' bodies count one level each here).
+	telemetry::note_peak(graph_.template_depth_peak, depth);
 	if (depth > kInstantiationDepthLimit)
 		error(location, "template instantiation nested too deeply");
 	return depth;
@@ -1485,8 +1486,11 @@ ClassEntity* Analyzer::class_specialization(
 	const bool own = !stand_in && own_arguments(head, canonical.data(), static_cast<uint32_t>(canonical.size()));
 	const SpecializationKey probe = SpecializationKey{ templ, canonical.data(),
 		static_cast<uint32_t>(canonical.size()) };
-	if (Entity** found = specializations_.find(probe))
+	++graph_.class_template_requests;
+	if (Entity** found = specializations_.find(probe)) {
+		++graph_.class_template_hits;
 		return static_cast<ClassEntity*>(*found);
+	}
 	ClassEntity* entity = new_class(templ->key, templ->name, templ->owner);
 	ClassTemplateFacts* facts = class_template_facts(entity, TemplateRole::Specialization);
 	facts->pattern = templ;
@@ -1511,6 +1515,7 @@ ClassEntity* Analyzer::class_specialization(
 	SpecializationKey key = probe;
 	key.arguments = facts->arguments;
 	specializations_.insert(key, entity);
+	++graph_.class_template_entities;
 	++graph_.specializations;
 	return entity;
 }
@@ -2417,8 +2422,14 @@ void Analyzer::instantiate_class(ClassEntity* entity)
 	// copied and analyzed in its frame; a recursive demand while it is under
 	// way sees the class still incomplete.
 	ClassTemplateFacts* facts = entity->templ;
-	if (facts->definition_state != FactState::NotStarted)
+	++graph_.class_body_requests;
+	if (facts->definition_state != FactState::NotStarted) {
+		if (facts->definition_state == FactState::Done)
+			++graph_.class_body_reuses;
+		else if (facts->definition_state == FactState::InProgress)
+			++graph_.class_body_in_progress;
 		return;
+	}
 	const ClassTemplateFacts* pattern = facts->pattern->templ;
 	if (pattern == nullptr)
 		return;
@@ -3315,10 +3326,15 @@ bool Analyzer::instantiate_definition(const FunctionEntity* entity)
 	FunctionEntity* function = const_cast<FunctionEntity*>(entity);
 	if (!function->instantiated)
 		return function->defined && function->body != nullptr;
-	if (function->instantiation == FactState::Done)
+	++graph_.function_body_requests;
+	if (function->instantiation == FactState::Done) {
+		++graph_.function_body_reuses;
 		return true;
-	if (function->instantiation == FactState::InProgress)
+	}
+	if (function->instantiation == FactState::InProgress) {
+		++graph_.function_body_in_progress;
 		return true;
+	}
 	if (!class_instantiations_.empty())
 		link_declared_member_patterns(function);
 	// The template's definition: the pattern member's (in its class or out

@@ -1676,8 +1676,11 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	if (cxx20_ && !template_constraints_satisfied(HeadOf(primary), arguments, 0))
 		return nullptr;
 	SpecializationKey probe = SpecializationKey{ primary, arguments.data(), static_cast<uint32_t>(arguments.size()) };
-	if (Entity** found = specializations_.find(probe))
+	++graph_.function_template_requests;
+	if (Entity** found = specializations_.find(probe)) {
+		++graph_.function_template_hits;
 		return static_cast<FunctionEntity*>(*found);
+	}
 	// A substitution needing the specialization it is forming (its result
 	// type's default template argument calling it again) fails, as the
 	// hosts' (GCC's) does, rather than recursing without end (14.7.1p15).
@@ -1736,8 +1739,10 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 		if (ClassOf(receiver) != ClassOf(primary->owner->entity->type))
 			return nullptr;
 	}
-	if (Entity** found = specializations_.find(probe))
+	if (Entity** found = specializations_.find(probe)) {
+		++graph_.function_template_hits;
 		return static_cast<FunctionEntity*>(*found);
+	}
 	FunctionEntity* function = new_entity<FunctionEntity>(EntityKind::Function, primary->name, primary->owner, type);
 	function->label = primary->label;
 	function->member = primary->member;
@@ -1811,6 +1816,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	SpecializationKey key = probe;
 	key.arguments = ArgumentsOf(function);
 	specializations_.insert(key, function);
+	++graph_.function_template_entities;
 	++graph_.specializations;
 	return function;
 }
