@@ -24,6 +24,11 @@ def main():
         for kind in ("ast", "types", "semantics", "editor-facts", "lowir"):
             new = run("emit", kind, "--backend=native", "good.cpp", "-o", "new.out")
             old = run("--emit-" + kind, "--backend=native", "good.cpp", "-o", "old.out")
+            if kind in ("ast", "types", "semantics"):
+                assert new.returncode == 0 and (cwd / "new.out").stat().st_size
+                assert old.returncode != 0 and not (cwd / "old.out").exists()
+                assert run("emit", kind, "bad.cpp", "-o", "bad.new").returncode != 0
+                continue
             assert new.returncode == old.returncode == 0, (kind, new, old)
             actual = (cwd / "new.out").read_bytes()
             expected = (cwd / "old.out").read_bytes()

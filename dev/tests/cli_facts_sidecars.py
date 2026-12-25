@@ -20,7 +20,9 @@ def main():
         original = "int main() { int n = 42; return n; }\n"
         source.write_text(original, encoding="utf8")
         def run(*argv, success=True):
-            result = subprocess.run([cxc, "--backend=native", "--compile-device=cpu", *argv],
+            flags = ["--backend=native", "--compile-device=cpu"]
+            command = [cxc, *argv[:2], *flags, *argv[2:]] if argv[:1]==("emit",) else [cxc, *flags, *argv]
+            result = subprocess.run(command,
                                     cwd=cwd, capture_output=True, text=True, timeout=60)
             assert (result.returncode == 0) is success, (argv, result)
             return result
@@ -56,7 +58,7 @@ def main():
             ("-fsyntax-only", "source.cpp", "--compile-facts", "-"),
             ("-fsyntax-only", "source.cpp", "--compile-facts", "a.json", "--emit-compile-facts=b.json"),
             ("-E", "source.cpp", "--compile-facts", "bad.json"),
-            ("--emit-ast", "source.cpp", "-o", "bad.ast", "--compile-facts", "bad.json"),
+            ("emit", "ast", "source.cpp", "-o", "bad.ast", "--compile-facts", "bad.json"),
             ("--interpret", "source.cpp", "--compile-facts", "bad.json"),
             ("-c", "source.cpp", "-o", "collision.o", "--compile-facts", "./collision.o"),
             ("-c", "source.cpp", "--compile-facts", "source.cpp", "-o", "collision.o"),

@@ -40,7 +40,7 @@ def main():
         run([args.elf_host_linker.resolve(), "-std=c++11", "main.cpp", "original.o", "-o", "main"])
         run([d/"main"])
         p = run([*native, "-fsyntax-only", "out-of-range.cpp"], reject=True)
-        assert "out-of-range.cpp:4:3: static assertion failed" in p.stderr, p.stderr
+        assert "out-of-range.cpp:4:3: static assertion failed: index must be in range" in p.stderr, p.stderr
         assert not (d/"out-of-range.o").exists()
         print("NATIVE_EXPLICIT_ID_TRAILING_PACK_ORIGINAL_PASS")
 

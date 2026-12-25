@@ -98,6 +98,34 @@ bool StringLiteralUnits(const TokenSpelling& spelling, StringLiteralFacts& out, 
 	return DecodeStringLiteral(spelling, out, &units);
 }
 
+std::string StaticAssertionDiagnostic(const TokenSpelling* spelling)
+{
+	std::string text = "static assertion failed";
+	StringLiteralFacts facts{};
+	std::vector<uint64_t> units;
+	if (!spelling || !StringLiteralUnits(*spelling, facts, units) ||
+		facts.element != FundamentalType::Char || units.size() < 2) return text;
+	std::string bytes(units.begin(), units.end() - 1); // discard the terminator, not embedded NULs
+	text += ": ";
+	for (size_t i = 0; i < bytes.size();)
+	{
+		const auto byte = static_cast<unsigned char>(bytes[i]);
+		const auto u = DecodeUtf8(reinterpret_cast<const unsigned char*>(bytes.data()+i), bytes.size()-i);
+		if (u.status == Utf8DecodeStatus::Ok && u.code_point >= 0x20 &&
+			!(u.code_point >= 0x7f && u.code_point <= 0x9f))
+		{
+			text.append(bytes, i, u.length);
+			i += u.length;
+		}
+		else
+		{
+			constexpr char hex[] = "0123456789abcdef";
+			text += "\\x"; text += hex[byte >> 4]; text += hex[byte & 15]; ++i;
+		}
+	}
+	return text;
+}
+
 namespace {
 
 StringLiteralFacts FactsOfStringValue(const StringLiteralValue& value)

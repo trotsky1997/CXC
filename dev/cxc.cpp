@@ -138,7 +138,7 @@ std::string interpreter_option(const std::string& arg)
 	return arg;
 }
 
-void parse(Request& request, const Strings& args, bool canonical_interpret)
+void parse(Request& request, const Strings& args, bool canonical_interpret, bool canonical_emit)
 {
 	std::string language, interpreted_source;
 	bool header = false, other = false, inferred_c = false;
@@ -303,7 +303,12 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 			request.error = "missing -std value";
 		else
 		{
-			if (arg == "--emit-ast" || arg == "--emit-types" || arg == "--emit-semantics" ||
+			if ((arg == "--emit-ast" || arg == "--emit-types" || arg == "--emit-semantics") &&
+                !(canonical_emit && i == 1)) {
+                request.error = "unknown option '" + arg + "'; use cxc emit " + arg.substr(7);
+                continue;
+            }
+            if (arg == "--emit-ast" || arg == "--emit-types" || arg == "--emit-semantics" ||
 				arg == "--emit-editor-facts" || arg == "--emit-lowir")
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
@@ -1256,7 +1261,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 #else
 					  "  --backend=auto|native|gcc        select the compiler engine\n"
 					  "  --linker=cxclinker              native in-process link (also --internal-link)\n"
-					  "  --emit-ast|--emit-types|--emit-semantics|--emit-editor-facts|--emit-lowir  native compiler views\n"
+					  "  cxc emit ast|types|semantics|editor-facts|lowir  native compiler views\n"
 					  "  --compile-facts FILE            native LowIR analysis sidecar (legacy --emit-compile-facts=FILE)\n"
 					  "  --link-facts FILE               native ELF linker facts sidecar (legacy --emit-link-facts=FILE)\n"
 #endif
@@ -1320,7 +1325,7 @@ int run(const Strings& raw)
 		return interpretation::run_component(invocation);
 	}
 	Request request;
-	parse(request, args, canonical_interpret);
+	parse(request, args, canonical_interpret, canonical_emit);
 	if (canonical_emit && (request.primary_emits > 1 || request.primary_stage_flag || request.interpret))
 		route_error = "emit selects one primary output; incompatible compilation or interpretation mode";
 	if (!route_error.empty())

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "lex/string_literal_value.h"
@@ -57,6 +58,8 @@ struct StringLiteralFacts
 bool AnalyzeStringLiteral(const TokenSpelling& spelling, StringLiteralFacts& out, bool cxx20 = false);
 
 bool AnalyzeStringLiteral(const syntax::LiteralExpr& literal, StringLiteralFacts& out, bool cxx20 = false);
+
+std::string StaticAssertionDiagnostic(const TokenSpelling* message);
 
 // Also the code units' values, the terminating null included.
 bool StringLiteralUnits(const TokenSpelling& spelling, StringLiteralFacts& out, std::vector<uint64_t>& units);

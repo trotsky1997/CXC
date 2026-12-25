@@ -117,9 +117,13 @@ See [compiler driver CLI design](docs/cli-driver-redesign.zh.md) and the approve
 - [x] Approved detailed contract: exact legacy option routing, token-value ownership, mode conflicts, output/diagnostic and priority rules, P0.1–P2.3 executable acceptance matrix.
 - [ ] P0.1–P0.4: true compile/link/run, preprocess/assembly/syntax-only modes, option-valued `--json`, linker order and no-output plan.
 - [ ] P0.5–P0.8: registered help/version/capability/plan routes, selected backend/target/device/runtime clarity and unsupported/missing-value rejection.
-- [ ] P1.1–P1.4: explicit emit kinds and facts sidecars via same handlers; actual native outputs, legacy equivalence and incompatible stage rejection.
+- [ ] P1.1–P1.4: explicit emit kinds and facts sidecars via same handlers; actual native outputs, current command contract and incompatible stage rejection (no compatibility aliases).
+  - [ ] Remove redundant public compiler routes; migrate CX, editor, tests and reference to the modern interface; retain standard C/C++ compiler options and explicitly private backend implementation details. Reject retired spellings without touching output.
+  - [ ] Compiler-backed multi-unit module batching: retain separate translation-unit identities, BMI/object paths and diagnostics, reject unsupported backends; no source-text concatenation.
+  - [ ] P1689 single-translation-unit dependency tracking for primary interfaces, partitions, implementations and non-module consumers; compare independent actual frontend rules, depfiles and selected source outputs.
+  - [ ] Retire the old public AST/types/semantics switches; test the modern verbs and old-route rejection on the rebuilt compiler.
 - [ ] P1.5–P1.7: interpret argv exact boundary, typed entry args and no-execution plan; positive/negative fixtures.
-- [ ] P1.8–P1.11: old JSON/exit compatibility, Strict policy preservation, REPL framing and output collision prevention.
+- [ ] P1.8–P1.11: documented current JSON/exit contract, Strict policy preservation, REPL framing and output collision prevention.
   - [x] P1.11 scoped native output identity refusal: test-owned direct/dot-path/symlink/hardlink input aliases protected; original bytes and identity preserved, real independent native object and compile-facts positive controls; actual stable native CXC pass, 03A draft. Not all emit/hosted or filesystem race acceptance.
 - [ ] P2.1–P2.3: real CMake/Ninja/Make/xmake driver calls, CX and IDE facts negotiation/dogfooding, supported ABI/target/runtime/device testing; GPU only after CPU readiness.
 - [x] Exact-first `cxc plan` route with legacy `--print-plan` JSON equivalence, ordinary `-o --json` literal output, `-Xlinker --json` and `-l` order, missing-value errors, plan+interpret non-execution, `--safety=legacy` alias and invalid-value rejection. Rebuilt native CXC and actual `dev/tests/cli_plan_route.py` passed; combined P0 remains unchecked.
