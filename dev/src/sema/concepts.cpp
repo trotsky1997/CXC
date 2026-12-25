@@ -96,8 +96,10 @@ ConstraintStatus Analyzer::predicate_result(
 	const ConstraintPredicate* definition, const TypeList& arguments, uint32_t location)
 {
 	for (const Type* argument : arguments)
-		if (dependent_type(argument))
+		if (dependent_type(argument)) {
+			++graph_.constraint_predicate_dependent;
 			return ConstraintStatus::Dependent;
+		}
 	return predicate_satisfied(definition, arguments, location) ? ConstraintStatus::Satisfied
 																: ConstraintStatus::Unsatisfied;
 }
@@ -125,12 +127,15 @@ ConstraintStatus Analyzer::concept_constraint(const syntax::Name& name, const Ty
 bool Analyzer::predicate_satisfied(const ConstraintPredicate* definition, const TypeList& arguments, uint32_t location)
 {
 	SpecializationKey key = { definition, arguments.data(), static_cast<uint32_t>(arguments.size()) };
+	++graph_.constraint_predicate_requests;
 	if (ConceptEvaluation** known = concept_evaluations_.find(key))
 	{
 		if ((*known)->state == FactState::InProgress)
 			error(location, "recursive concept satisfaction");
+		++graph_.constraint_predicate_hits;
 		return (*known)->satisfied;
 	}
+	++graph_.constraint_predicate_evaluations;
 	ConceptEvaluation* evaluation = arena_.allocate_array<ConceptEvaluation>(1);
 	evaluation->state = FactState::InProgress;
 	key.arguments = arena_.copy_array(arguments.data(), arguments.size());

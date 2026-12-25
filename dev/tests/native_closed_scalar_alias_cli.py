@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rows=[json.loads(x) for x in rep.read_text().splitlines()]
         print(name,result.returncode,rows,result.stderr,flush=True)
         assert (result.returncode==0)==success
-        assert rows[0]["scope"]=="native-template-scope-v1" and rows[0]["frontend"]=="CXCfronted"
+        assert rows[0]["scope"]=="native-constraint-scope-v1" and rows[0]["frontend"]=="CXCfronted"
         assert rows[-1]["accepted"]==success
         if success:
             assert rows[-1]["closedAliasReads"]>=required

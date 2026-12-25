@@ -59,7 +59,7 @@ struct Definition { const FunctionBody* body; uint32_t loc; };
 class Check {
     NativeStrictScopeResult out_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
-    std::unordered_set<const FunctionEntity*> template_patterns_;
+    std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
     std::vector<std::vector<const Entity*>> scopes_;
@@ -86,28 +86,103 @@ class Check {
         return binding && binding->entity && binding->entity->kind==EntityKind::Function
             ? static_cast<const FunctionEntity*>(binding->entity) : nullptr;
     }
-    // Template syntax registers only the concrete semantic primary identity;
-    // do not interpret or safety-certify its dependent body. We collect a
-    // narrow ordinary type-parameter head, no concepts/specializations or
-    // other future-stage template kinds.
+    static bool written_requires(const Declarator* d) {
+        // Only mark the existence of a written obligation. Its truth is
+        // never decided from the source syntax by this pass.
+        for(;d;d=d->nested)
+            for(const auto& suffix:d->suffixes)if(RequiresClause(&suffix))return true;
+        return false;
+    }
+    bool constraint_proved(const FunctionEntity* f) {
+        if(!f || !f->primary)return false;
+        auto pattern=template_patterns_.find(f->primary);
+        if(pattern==template_patterns_.end())return false;
+        const auto* predicate=f->constraint_predicate;
+        if(!pattern->second && !predicate)return true;
+        // Real satisfaction was already evaluated/cached by the Native
+        // specialization producer, for these exact semantic arguments.
+        // Unresolved/dependent acceptance or a missing predicate is not
+        // a proof; do not normalize or query satisfaction again in Strict.
+        return predicate && f->constraint_satisfaction_proved &&
+               predicate->kind==EntityKind::ConstraintPredicate &&
+               predicate->head==HeadOf(f->primary) &&
+               predicate->normalization_state!=FactState::InProgress;
+    }
+    bool concrete_arguments(const FunctionEntity* f,uint32_t loc) {
+        const auto* head=f&&f->primary?HeadOf(f->primary):nullptr;
+        const auto* arguments=f?ArgumentsOf(f):nullptr;
+        if(!head || !arguments || !head->count)return false;
+        for(uint32_t i=0;i<head->count;++i) {
+            if(!step(loc))return false;
+            const auto* argument=arguments[i];
+            if(!scalar(argument) || argument->dependence==2 || !checked_type(argument))return false;
+        }
+        return true;
+    }
+    void explicit_specialization(const TemplateDecl& t) {
+        // This is a source-defined, independently typed concrete function,
+        // not an implicitly instantiated copy of the primary body. It can
+        // be an emission root even when no admitted caller names it.
+        const auto* d=t.declaration;
+        if(TemplateConstraint(t) || !d) {unknown(t.location,"unsupported explicit specialization");return;}
+        if(d->kind==DeclKind::Simple) {
+            const auto& simple=static_cast<const SimpleDecl&>(*d);
+            const auto* f=simple.declarators.size==1 && !simple.declarators[0].initializer
+                ?function(simple.declarators[0].declared):nullptr;
+            if(!f || !f->explicit_specialization || !f->primary || !template_patterns_.contains(f->primary))
+                unknown(t.location,"explicit specialization declaration has no checked primary identity");
+            // Declaration only: actual definition/argument checks are done
+            // once, if a same-TU concrete definition is present.
+            return;
+        }
+        if(d->kind!=DeclKind::Function) {unknown(t.location,"explicit specialization outside native function scope");return;}
+        const auto& declaration=static_cast<const FunctionDecl&>(*d);
+        const auto* f=function(declaration.declared);
+        if(!f || !f->explicit_specialization || f->instantiated || f->templated || f->member ||
+           !f->primary || !template_patterns_.contains(f->primary) || f->owner!=f->primary->owner ||
+           f->is_constexpr || f->is_consteval || f->explicit_instantiation || f->extern_instantiation ||
+           PatternOf(f) || !f->defined || f->unanalyzed_body || !f->scope || f->scope->entity!=f ||
+           !f->body || !f->body->body || f->body->body!=declaration.body.body ||
+           f->body->try_block || f->body->ctor_initializer || f->body->reserved_call ||
+           !binding_identity(declaration.declared) || !f->type || !f->type->canonical ||
+           f->type->canonical->kind!=TypeKind::Function || !concrete_arguments(f,t.location) || !constraint_proved(f)) {
+            unknown(t.location,"explicit specialization lacks a checked concrete definition or constraint identity");return;
+        }
+        if(definitions_.emplace(f,Definition{f->body,d->location}).second)order_.push_back(f);
+    }
     void template_pattern(const TemplateDecl& t) {
         const auto* list=t.parameters;
-        if(!list || list->parameters.empty() || TemplateConstraint(t)) {
-            unknown(t.location,"template head outside native basic function scope");return;
-        }
+        if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
+        if(list->parameters.empty()){explicit_specialization(t);return;}
+        bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
-            if(!p || p->kind!=TemplateParameterKind::Type || p->pack || p->default_type) {
+            if(!p || (p->kind!=TemplateParameterKind::Type && p->kind!=TemplateParameterKind::ConstrainedType) ||
+               p->pack || p->default_type) {
                 unknown(p?p->location:t.location,"template parameter outside native basic type substitution");return;
             }
+            constrained=constrained || p->kind==TemplateParameterKind::ConstrainedType;
         }
         const auto* d=t.declaration;
+        if(d && d->kind==DeclKind::Concept) {
+            // Native concept declaration has no runtime emission, and its
+            // selected uses need real predicate evidence. No generic body
+            // or concept's source text is treated as a safety proof.
+            if(!static_cast<const ConceptDecl&>(*d).constraint)
+                unknown(d->location,"concept declaration lacks a Native constraint definition");
+            return;
+        }
         const FunctionEntity* primary=nullptr;
-        if(d && d->kind==DeclKind::Function)primary=function(static_cast<const FunctionDecl&>(*d).declared);
-        else if(d && d->kind==DeclKind::Simple) {
+        if(d && d->kind==DeclKind::Function) {
+            const auto& f=static_cast<const FunctionDecl&>(*d);
+            primary=function(f.declared);
+            constrained=constrained || written_requires(f.declarator);
+        } else if(d && d->kind==DeclKind::Simple) {
             const auto& simple=static_cast<const SimpleDecl&>(*d);
-            if(simple.declarators.size==1 && !simple.declarators[0].initializer)
+            if(simple.declarators.size==1 && !simple.declarators[0].initializer) {
                 primary=function(simple.declarators[0].declared);
+                constrained=constrained || written_requires(simple.declarators[0].declarator);
+            }
         }
         const auto* head=primary?HeadOf(primary):nullptr;
         if(!primary || !head || !primary->templated || primary->member || primary->instantiated ||
@@ -123,13 +198,12 @@ class Check {
                 unknown(t.location,"semantic template head outside native basic concrete substitution");return;
             }
         }
-        template_patterns_.insert(primary);
+        auto [it,inserted]=template_patterns_.emplace(primary,constrained);
+        if(!inserted)it->second=it->second || constrained;
     }
     // Called only with the actual selected typed FunctionEntity from a
     // direct call. A demanded, completed same-TU instantiation must have
     // its own typed cloned FunctionBody, distinct from the primary syntax.
-    // The worklist records it once by Entity identity; later actual calls
-    // reuse that proof obligation, not a text-based special-case or name.
     bool demanded_definition(const FunctionEntity* f,uint32_t loc) {
         if(!f)return false;
         if(definitions_.contains(f)) {
@@ -145,17 +219,8 @@ class Check {
            !f->scope || f->scope->kind!=ScopeKind::Function || f->scope->entity!=f ||
            !f->body || !f->body->body || f->body->try_block || f->body->ctor_initializer || f->body->reserved_call ||
            !primary->body || !primary->body->body || f->body==primary->body || f->body->body==primary->body->body ||
-           !f->type || !f->type->canonical || f->type->canonical->kind!=TypeKind::Function)return false;
-        const auto* head=HeadOf(primary);
-        const auto* arguments=ArgumentsOf(f);
-        if(!head || !arguments || !head->count)return false;
-        for(uint32_t i=0;i<head->count;++i) {
-            if(!step(loc))return false;
-            const auto* argument=arguments[i];
-            // Fundamental scalar Type shape is concrete, regardless of
-            // a lazy unset dependence cache; known dependence is excluded.
-            if(!scalar(argument) || argument->dependence==2 || !checked_type(argument))return false;
-        }
+           !f->type || !f->type->canonical || f->type->canonical->kind!=TypeKind::Function ||
+           !concrete_arguments(f,loc) || !constraint_proved(f))return false;
         definitions_.emplace(f,Definition{f->body,f->definition_location});
         order_.push_back(f);
         return true;
@@ -472,6 +537,11 @@ class Check {
                     if(matched) {
                         ++out_.selected_call_checks;
                         if(callee->instantiated)++out_.template_call_checks;
+                        if(const auto* predicate=callee->constraint_predicate) {
+                            ++out_.constraint_selection_checks;
+                            if(predicate->normalization_state==FactState::Done && predicate->normalized)
+                                ++out_.normalized_constraint_selection_checks;
+                        }
                     }
                     ++out_.lookup_identity_checks;
                     edges_.push_back({function_,callee,e->location});
@@ -650,7 +720,7 @@ class Check {
                 }
                 break;
             }
-            case DeclKind::Template:template_pattern(static_cast<const TemplateDecl&>(*d));break;
+            case DeclKind::Template:case DeclKind::ConstrainedTemplate:template_pattern(static_cast<const TemplateDecl&>(*d));break;
             case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
@@ -718,6 +788,7 @@ public:
             const auto definition=definitions_.at(f);
             ++out_.functions;
             if(f->instantiated)++out_.template_instance_checks;
+            if(f->explicit_specialization)++out_.specialization_checks;
             if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             for(uint32_t i=0;i<type->param_count;++i)

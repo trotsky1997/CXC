@@ -1193,6 +1193,25 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 		 << " class_body_reuses=" << graph.class_body_reuses
 		 << " class_body_in_progress=" << graph.class_body_in_progress
 		 << " template_depth_peak=" << graph.template_depth_peak
+		 << " constraint_predicate_requests=" << graph.constraint_predicate_requests
+		 << " constraint_predicate_hits=" << graph.constraint_predicate_hits
+		 << " constraint_predicate_evaluations=" << graph.constraint_predicate_evaluations
+		 << " constraint_predicate_dependent=" << graph.constraint_predicate_dependent
+		 << " constraint_atomic_checks=" << graph.constraint_atomic_checks
+		 << " constraint_normalization_requests=" << graph.constraint_normalization_requests
+		 << " constraint_normalization_hits=" << graph.constraint_normalization_hits
+		 << " constraint_normalization_builds=" << graph.constraint_normalization_builds
+		 << " constraint_atom_requests=" << graph.constraint_atom_requests
+		 << " constraint_atom_hits=" << graph.constraint_atom_hits
+		 << " constraint_subsumption_requests=" << graph.constraint_subsumption_requests
+		 << " constraint_subsumption_hits=" << graph.constraint_subsumption_hits
+		 << " constraint_subsumption_evaluations=" << graph.constraint_subsumption_evaluations
+		 << " constraint_subsumption_steps=" << graph.constraint_subsumption_steps
+		 << " partial_order_requests=" << graph.partial_order_requests
+		 << " partial_order_hits=" << graph.partial_order_hits
+		 << " partial_order_evaluations=" << graph.partial_order_evaluations
+		 << " partial_matches=" << graph.partial_matches
+		 << " partial_selections=" << graph.partial_selections
 		 << " instantiated_arguments=" << graph.instantiated_arguments
 		 << " instantiated_variables=" << graph.instantiated_variables
 		 << " value_substitutions=" << graph.value_substitutions << " partial_candidates=" << graph.partial_candidates

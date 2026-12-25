@@ -1481,6 +1481,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->template_instance_checks += result.template_instance_checks;
                 strict->template_call_checks += result.template_call_checks;
                 strict->template_instance_reuses += result.template_instance_reuses;
+                strict->constraint_selection_checks += result.constraint_selection_checks;
+                strict->specialization_checks += result.specialization_checks;
+                strict->normalized_constraint_selection_checks += result.normalized_constraint_selection_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,

@@ -111,6 +111,18 @@ struct SemanticGraph
 	telemetry::Counter function_body_requests = 0, function_body_reuses = 0, function_body_in_progress = 0;
 	telemetry::Counter class_body_requests = 0, class_body_reuses = 0, class_body_in_progress = 0;
 	telemetry::Counter template_depth_peak = 0;
+	// S06 real constraint state/key work, normalized atom interning,
+	// ordered-pair subsumption, and partial-specialization resolution.
+	telemetry::Counter constraint_predicate_requests = 0, constraint_predicate_hits = 0;
+	telemetry::Counter constraint_predicate_evaluations = 0, constraint_predicate_dependent = 0;
+	telemetry::Counter constraint_atomic_checks = 0;
+	telemetry::Counter constraint_normalization_requests = 0, constraint_normalization_hits = 0;
+	telemetry::Counter constraint_normalization_builds = 0;
+	telemetry::Counter constraint_atom_requests = 0, constraint_atom_hits = 0;
+	telemetry::Counter constraint_subsumption_requests = 0, constraint_subsumption_hits = 0;
+	telemetry::Counter constraint_subsumption_evaluations = 0, constraint_subsumption_steps = 0;
+	telemetry::Counter partial_order_requests = 0, partial_order_hits = 0, partial_order_evaluations = 0;
+	telemetry::Counter partial_matches = 0, partial_selections = 0;
 	// Metaprogramming: value-dependent template arguments of
 	// substituted types evaluated (instantiated bodies evaluate theirs in
 	// the frame), and partial specializations tried for a specialization

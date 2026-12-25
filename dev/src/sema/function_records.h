@@ -9,6 +9,7 @@
 namespace sema {
 
 struct TemplateHead;
+struct ConstraintPredicate;
 struct FunctionEntity;
 
 enum class DeductionGuideKind : uint8_t
@@ -611,6 +612,10 @@ struct FunctionEntity : Entity
 	// definition, whose body is copied and analyzed once on demand
 	// (`instantiation`); its template facts (null for none).
 	FunctionTemplateFacts* templ;
+	// A concrete instance's associated predicate and actual satisfaction
+	// result from specialization viability. Dependent is never proof.
+	const ConstraintPredicate* constraint_predicate;
+	bool constraint_satisfaction_proved;
 };
 
 inline TemplateHead* HeadOf(const FunctionEntity* function)

@@ -310,7 +310,7 @@ private:
 	Entity* class_partial_specialization(const syntax::ClassSpecifier& specifier, Scope* scope, Specifiers& out);
 	ClassEntity* member_partial_pattern(const syntax::ClassSpecifier& specifier);
 	ClassEntity* matching_partial(ClassEntity* templ, const Type* const* arguments, uint32_t count, TypeList& deduced,
-		const ClassEntity* instance = nullptr);
+		uint32_t location, const ClassEntity* instance = nullptr);
 	bool deduce_partial(const ClassEntity* partial, const Type* const* arguments, uint32_t count, TypeList& deduced,
 		const ClassEntity* instance = nullptr);
 	bool deduce_partial_arguments(const TemplateHead* head, const Type* const* pattern, uint32_t pattern_count,
