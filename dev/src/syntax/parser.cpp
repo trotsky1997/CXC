@@ -7,8 +7,8 @@
 namespace syntax {
 
 Parser::Parser(ParseTokenStream& tokens, IdentifierTable& identifiers, Arena& arena, bool hosted, bool cxx14,
-	bool cxx17, bool c_source, bool lexical_hints, bool cxx20, bool cxx29, bool cxx23)
-	: ParserState(tokens, identifiers, arena, hosted, cxx14, cxx17, c_source, lexical_hints, cxx20, cxx29), cxx23_(cxx23 || cxx29)
+	bool cxx17, bool c_source, bool lexical_hints, bool cxx20, bool cxx29, bool cxx23, bool cxx26)
+	: ParserState(tokens, identifiers, arena, hosted, cxx14, cxx17, c_source, lexical_hints, cxx20, cxx29), cxx23_(cxx23 || cxx26 || cxx29), cxx26_(cxx26 || cxx29)
 {}
 
 void Parser::require_cxx_extension(

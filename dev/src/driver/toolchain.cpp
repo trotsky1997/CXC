@@ -1266,6 +1266,10 @@ struct UnitWork
 	telemetry::Counter constant_depth_rejections = 0;
 	telemetry::Counter constant_call_proof_sites = 0;
 	telemetry::Counter constant_call_proof_observations = 0;
+	telemetry::Counter named_jump_requests = 0, named_jump_label_probes = 0;
+	telemetry::Counter named_jump_matches = 0, named_jump_rejections = 0, named_jump_depth_peak = 0;
+	telemetry::Counter named_jump_cache_hits = 0, named_jump_cache_misses = 0;
+	telemetry::Counter deleted_reason_declarations = 0, deleted_reason_uses = 0;
 	telemetry::Counter resolutions = 0;
 	telemetry::Counter candidates = 0;
 };
@@ -1308,6 +1312,15 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 			  << " constant_depth_rejections=" << work.constant_depth_rejections
 			  << " constant_call_proof_sites=" << work.constant_call_proof_sites
 			  << " constant_call_proof_observations=" << work.constant_call_proof_observations
+		 << " named_jump_requests=" << work.named_jump_requests
+		 << " named_jump_label_probes=" << work.named_jump_label_probes
+		 << " named_jump_matches=" << work.named_jump_matches
+		 << " named_jump_rejections=" << work.named_jump_rejections
+		 << " named_jump_depth_peak=" << work.named_jump_depth_peak
+		 << " named_jump_cache_hits=" << work.named_jump_cache_hits
+		 << " named_jump_cache_misses=" << work.named_jump_cache_misses
+		 << " deleted_reason_declarations=" << work.deleted_reason_declarations
+		 << " deleted_reason_uses=" << work.deleted_reason_uses
 			  << " resolutions=" << work.resolutions
 			  << " candidates=" << work.candidates << " section_bytes=" << bytes << " front_ms=" << front_ms
 			  << " lower_and_object_ms=" << back_ms << " select_ms=" << stats.select_ms
@@ -1514,8 +1527,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph);
+                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition);
                 strict->source_functions_checked += result.functions;
+                strict->cxx_edition = options.cxx_edition;
+                strict->edition_feature_checks += result.edition_feature_checks;
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
@@ -1616,6 +1631,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			work.constant_depth_rejections += graph.constant_depth_rejections;
 			work.constant_call_proof_sites += graph.constant_call_proof_sites;
 			work.constant_call_proof_observations += graph.constant_call_proof_observations;
+			work.named_jump_requests += graph.named_jump_requests;
+			work.named_jump_label_probes += graph.named_jump_label_probes;
+			work.named_jump_matches += graph.named_jump_matches;
+			work.named_jump_rejections += graph.named_jump_rejections;
+			work.deleted_reason_declarations += graph.deleted_reason_declarations;
+			work.deleted_reason_uses += graph.deleted_reason_uses;
+			work.named_jump_depth_peak = std::max(work.named_jump_depth_peak,graph.named_jump_depth_peak);
+			work.named_jump_cache_hits += graph.named_jump_cache_hits;
+			work.named_jump_cache_misses += graph.named_jump_cache_misses;
 			work.resolutions += graph.resolutions;
 			work.candidates += graph.candidates;
 		}

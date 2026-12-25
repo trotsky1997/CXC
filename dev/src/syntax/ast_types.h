@@ -338,7 +338,7 @@ struct Initializer
 	mutable bool array_copy = false;
 	bool explicit_c_extension = false;
 	uint32_t location;
-	// Assign: the clause; Braced: the list.
+	// Assign: the clause; Braced: the list; Delete: optional unevaluated reason literal.
 	Expr* expression;
 	Slice<Expr*> arguments;
 	// The typed operand for an element constructor.

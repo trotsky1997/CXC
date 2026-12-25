@@ -62,6 +62,7 @@ struct Definition { const FunctionBody* body; uint32_t loc; };
 class Check {
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
+    const unsigned edition_;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
@@ -279,16 +280,17 @@ class Check {
         return t && t->kind==TypeKind::LValueReference && t->cv==0 &&
                scalar(t->element) && (t->element->cv&kConst) && checked_type(t->element);
     }
-    void type_alias(const Binding* binding,uint32_t loc) {
+    bool type_alias(const Binding* binding,uint32_t loc) {
         // The actual alias/typedef binding must point to the same interned
         // type as its entity. Unknown runtime storage types and special
         // aligned/dependent aliases are not in this narrow proof.
         if(!binding || binding->kind!=BindingKind::TypeAlias || binding->aligned_alias ||
            !binding->entity || binding->entity->kind!=EntityKind::Typedef ||
            !binding_identity(binding) || !alias_type(binding->type)) {
-            unknown(loc,"type alias outside the checked native scalar type identity");return;
+            unknown(loc,"type alias outside the checked native scalar type identity");return false;
         }
         ++out_.lookup_identity_checks;
+        return true;
     }
     static bool plain_name(const Name* n) {
         if(!n || n->components.empty() || n->dependent_qualifier)return false;
@@ -551,6 +553,25 @@ class Check {
                 else pending.push_back(inner);
                 break;
             }
+            case ExprKind::FunctionalCast:{
+                const auto& cast=static_cast<const FunctionalCastExpr&>(*e);
+                // P0849: the deduced value must be an actual same-type scalar
+                // prvalue. No class construction, pointer decay, reference
+                // cast, or conversion guessed from the written auto token.
+                const auto elements=cast.braced ? cast.braced->elements : cast.arguments;
+                const auto* operand=elements.size==1 ? elements[0] : nullptr;
+                if(edition_<23 || cast.type.size!=1 || cast.type[0].keyword!=TokenKind::KW_AUTO ||
+                   cast.compound_type || cast.aggregate ||
+                   (cast.braced && (cast.braced->has_c_designators || cast.braced->designators)) ||
+                   !operand || !operand->facts || !operand->facts->conversion ||
+                   e->facts->category!=ValueCategory::PRValue || e->facts->entity ||
+                   (e->facts->flags&kReferenceCast) || !value_identity(operand->facts->type,e->facts->type) ||
+                   !converted_to(operand,e->facts->type)) {
+                    unknown(e->location,"auto decay-copy has no proved scalar value identity");break;
+                }
+                ++out_.edition_feature_checks;
+                pending.push_back(operand);break;
+            }
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
                 if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS &&
@@ -686,12 +707,17 @@ class Check {
             expr(value,false,constant_initializer);
         }
     }
-    void decl(const Decl* d) {
+    void decl(const Decl* d,bool selection_alias=false) {
         if(!d)return;
         if(!step(d->location))return;
         switch(d->kind) {
         case DeclKind::Empty:return;
-        case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);return;
+        case DeclKind::Alias:
+            if(selection_alias && edition_<23) {
+                unknown(d->location,"selection alias initializer requires C++23");return;
+            }
+            if(type_alias(static_cast<const AliasDecl&>(*d).declared,d->location) && selection_alias) ++out_.edition_feature_checks;
+            return;
         case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));return;
         case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));return;
         case DeclKind::Simple:{
@@ -730,7 +756,7 @@ class Check {
     void body(const CompoundStmt* root) {
         if(!root)return;
         enum class Action : uint8_t { Visit,Enter,Leave };
-        struct Work {const Stmt* stmt;Action action;};
+        struct Work {const Stmt* stmt;Action action;bool selection_alias=false;};
         std::vector<Work> pending{{root,Action::Visit}};
         // Every explicit compound and implicit if-substatement block is
         // independently active. Queue exit markers so the traversal stays
@@ -753,15 +779,24 @@ class Check {
             case StmtKind::Compound:{
                 const auto& b=static_cast<const CompoundStmt&>(*s);
                 scopes_.emplace_back();pending.push_back({nullptr,Action::Leave});
-                for(uint32_t i=b.items.size;i>0;--i)pending.push_back({b.items[i-1],Action::Visit});
+                for(uint32_t i=b.items.size;i>0;--i)pending.push_back({b.items[i-1],Action::Visit,b.selection_init && i==1});
                 break;
             }
-            case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration);break;
+            case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration,work.selection_alias);break;
             case StmtKind::Expression:expr(static_cast<const ExpressionStmt*>(s)->expression,true);break;
             case StmtKind::Return:returned(static_cast<const ValueStmt&>(*s));break;
             case StmtKind::If:{
                 const auto& q=static_cast<const IfStmt&>(*s);
-                if(q.is_constexpr || q.consteval_kind!=IfStmt::Consteval::None) {
+                if(q.consteval_kind!=IfStmt::Consteval::None) {
+                    if(edition_<23) {unknown(s->location,"consteval-if requires C++23");break;}
+                    // Both arms were typed, but native runtime lowering
+                    // selects exactly the non-immediate arm. Any executed
+                    // immediate arm needs the real constant evaluator proof
+                    // at its call/constant use (S07); never execute it here.
+                    ++out_.edition_feature_checks;
+                    branch(RuntimeElse(q));branch(RuntimeThen(q));break;
+                }
+                if(q.is_constexpr) {
                     unknown(s->location,"constant selection is outside the native lexical proof");break;
                 }
                 condition(q.condition,s->location);
@@ -810,7 +845,21 @@ class Check {
                 for(const auto& i:s.declarators) {
                     if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
                         type_alias(i.declared,d->location);
-                    else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                    else if(i.initializer && i.initializer->kind==InitializerKind::Delete &&
+                            i.initializer->expression) {
+                        const auto* entity=function(i.declared);
+                        const auto* reason=i.initializer->expression;
+                        const auto* sig=entity && entity->type ? entity->type->canonical : nullptr;
+                        bool valid=edition_>=26 && entity && entity->deleted && entity->deletion_diagnostic &&
+                            !entity->member && !entity->templated && binding_identity(i.declared) &&
+                            reason->kind==ExprKind::Literal &&
+                            sig && sig->kind==TypeKind::Function && !sig->variadic &&
+                            scalar(sig->element,true) && checked_type(sig->element);
+                        if(valid) for(uint32_t j=0;j<sig->param_count;++j)
+                            valid=scalar(sig->params[j]) && checked_type(sig->params[j]) && valid;
+                        if(!valid)unknown(d->location,"deleted-reason declaration has no proved inert scalar identity");
+                        else ++out_.edition_feature_checks;
+                    } else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
                 }
                 break;
             }
@@ -840,7 +889,12 @@ class Check {
             }
             case StmtKind::If:{
                 const auto& branch=static_cast<const IfStmt&>(*s);
-                pending.push_back(branch.else_branch);pending.push_back(branch.then_branch);
+                if(branch.consteval_kind!=IfStmt::Consteval::None) {
+                    const auto* runtime=branch.consteval_kind==IfStmt::Consteval::Positive ? RuntimeElse(branch) : RuntimeThen(branch);
+                    pending.push_back(runtime);
+                } else {
+                    pending.push_back(branch.else_branch);pending.push_back(branch.then_branch);
+                }
                 break;
             }
             default:return false;
@@ -869,7 +923,7 @@ class Check {
         }
     }
 public:
-    explicit Check(const SemanticGraph& graph):graph_(graph){}
+    explicit Check(const SemanticGraph& graph,unsigned edition):graph_(graph),edition_(edition){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
@@ -900,5 +954,5 @@ public:
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph) {return Check(graph).run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition) {return Check(graph,edition).run(tree,builtin_begin,builtin_end);}
 }

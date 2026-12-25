@@ -39,6 +39,11 @@ enum ParseTokenFlag : uint8_t
 	kQuietSystemToken = 32,
 	// A string literal or a concatenation of string literals.
 	kStringLiteral = 128,
+	// String-only low bits preserve the phase-7 tokenizer's actual
+	// encoding and numeric-escape facts without storing decoded C++
+	// strings in every parse token.
+	kPrefixedStringLiteral = 1,
+	kNumericStringEscape = 2,
 	// ImaginaryLiteral uses the low five bits for the component type.
 	kImaginaryTypeMask = 31,
 	kWideImaginaryLiteral = 64,

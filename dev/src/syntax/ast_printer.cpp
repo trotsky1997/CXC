@@ -721,6 +721,12 @@ void AstDumper::initializer(const Initializer& initializer)
 		break;
 	case InitializerKind::Delete:
 		line("special-initializer", "delete");
+		if (initializer.expression != nullptr)
+		{
+			open("deleted-reason");
+			expression(*initializer.expression);
+			close();
+		}
 		break;
 	}
 	close();

@@ -29,6 +29,7 @@ struct NativeStrictScopeResult
     std::size_t constraint_selection_checks = 0, specialization_checks = 0;
     std::size_t normalized_constraint_selection_checks = 0;
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
+    std::size_t edition_feature_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
@@ -37,5 +38,5 @@ struct NativeStrictScopeResult
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
-                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph);
+                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition);
 }

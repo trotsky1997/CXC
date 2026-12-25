@@ -1780,6 +1780,7 @@ FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& gi
 	// refers to the deleted function; its failure in a substitution,
 	// 14.8.2p8).
 	function->deleted = primary->deleted;
+	function->deletion_diagnostic = primary->deletion_diagnostic;
 	function->is_constexpr = primary->is_constexpr;
 	function->is_consteval = primary->is_consteval;
 	function->nothrow = primary->nothrow;

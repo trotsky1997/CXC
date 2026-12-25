@@ -29,7 +29,7 @@ class Parser : public ParserState
 public:
 	Parser(ParseTokenStream& tokens, IdentifierTable& identifiers, Arena& arena, bool hosted = false,
 		bool cxx14 = false, bool cxx17 = false, bool c_source = false, bool lexical_hints = true, bool cxx20 = false,
-		bool cxx29 = false, bool cxx23 = false);
+		bool cxx29 = false, bool cxx23 = false, bool cxx26 = false);
 
 	// The translation unit, or null after a syntax error.
 	TranslationUnit* parse_translation_unit();
@@ -62,6 +62,7 @@ private:
 	bool c_contract_by_default_ = false;
 	bool c_before_c99_ = false;
 	const bool cxx23_;
+	const bool cxx26_;
 	const Identifier* c23_va_start_ = nullptr;
 	void consume_c_extensions();
 	const SourcePositions* source_positions_ = nullptr;
@@ -274,7 +275,7 @@ private:
 	bool defined_later(const NameBinding& binding, const Identifier* name) const;
 	bool parse_base_clause(ListFrame<BaseSpecifier>& bases, Scope* class_scope, bool primary_template);
 	EnumSpecifier* parse_enum_specifier(TypeIdContext context);
-	Initializer* parse_initializer(bool allow_parenthesized);
+	Initializer* parse_initializer(bool allow_parenthesized, bool function_declaration = false);
 	void declare_declarator(const Declarator* declarator, const SpecifierInfo& info);
 	bool parse_function_body(FunctionBody& body, bool allow_ctor_initializer);
 	bool defer_function_body(FunctionBody& body, bool allow_ctor_initializer, Scope* scope);
