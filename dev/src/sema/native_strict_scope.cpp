@@ -21,7 +21,7 @@ bool reference(const Type* t) {
     return t && (t->kind==TypeKind::LValueReference || t->kind==TypeKind::RValueReference);
 }
 bool scalar(const Type* t, bool allow_void=false) {
-    if (!t || t->kind!=TypeKind::Fundamental || (t->cv & (kVolatile|kAtomic))) return false;
+    if (!t || t->kind!=TypeKind::Fundamental || (t->cv & ~kConst)) return false;
     return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
            t->fundamental==FundamentalType::Bool || (allow_void && IsVoid(t));
 }
@@ -92,6 +92,78 @@ class Check {
         return !v.is_static && !v.is_extern && !v.is_thread_local && !v.member &&
                !v.structured_binding && !v.init_capture;
     }
+    // Verify the actual interned graph records and canonical identity.
+    // This is a check of the semantic producer's type identity, not a
+    // comparison of written spellings (aliases, qualifiers or names).
+    bool checked_type(const Type* t) {
+        if(!t || !t->canonical || !t->unqualified ||
+           t->canonical->canonical!=t->canonical || t->canonical->kind!=t->kind ||
+           t->unqualified->cv!=0 || t->unqualified->kind!=t->kind ||
+           t->canonical->target!=t->target || t->unqualified->target!=t->target)return false;
+        ++out_.type_identity_checks;
+        return true;
+    }
+    bool same_type(const Type* a,const Type* b) {
+        return checked_type(a) && checked_type(b) && a->canonical==b->canonical;
+    }
+    bool binding_identity(const Binding* b) {
+        if(!b || !b->entity)return false;
+        // Analyzer::declare_in conservatively marks every block binding
+        // dependent, including ordinary nested non-template declarations.
+        // That flag alone cannot invalidate a concrete Native type. Only
+        // resolve that particular marker for an actual checked function's
+        // own lexical block, with a concrete scalar or scalar referent.
+        if(b->dependent) {
+            const auto* home=b->declared_in;
+            const auto* type=b->type;
+            // Type::dependence: 0 unknown cache, 1 no, 2 yes. A concrete
+            // scalar/referent shape itself proves the unknown cache case.
+            constexpr uint8_t known_dependent=2;
+            const bool concrete=type && type->dependence!=known_dependent &&
+                (scalar(type,true) || (reference(type) && scalar(type->element) &&
+                    type->element->dependence!=known_dependent));
+            if(!function_ || function_->templated || !home || home->kind!=ScopeKind::Block ||
+               home!=b->entity->owner || !enclosing_scope(function_->scope,home) || !concrete)return false;
+        }
+        return same_type(b->type,b->entity->type);
+    }
+    bool alias_type(const Type* t) {
+        if(scalar(t,true))return true;
+        return t && t->kind==TypeKind::LValueReference && t->cv==0 &&
+               scalar(t->element) && (t->element->cv&kConst) && checked_type(t->element);
+    }
+    void type_alias(const Binding* binding,uint32_t loc) {
+        // The actual alias/typedef binding must point to the same interned
+        // type as its entity. Unknown runtime storage types and special
+        // aligned/dependent aliases are not in this narrow proof.
+        if(!binding || binding->kind!=BindingKind::TypeAlias || binding->aligned_alias ||
+           !binding->entity || binding->entity->kind!=EntityKind::Typedef ||
+           !binding_identity(binding) || !alias_type(binding->type)) {
+            unknown(loc,"type alias outside the checked native scalar type identity");return;
+        }
+        ++out_.lookup_identity_checks;
+    }
+    static bool plain_name(const Name* n) {
+        if(!n || n->components.empty() || n->dependent_qualifier)return false;
+        for(const auto& part:n->components)
+            if(part.kind!=NameComponentKind::Identifier || part.has_arguments || part.template_keyword)return false;
+        return true;
+    }
+    void namespace_alias(const NamespaceAliasDecl& d) {
+        // Native semantic analysis has already resolved this declaration
+        // or failed. No runtime storage is admitted here; actual selected
+        // entity IDs are checked at every subsequent use.
+        if(!plain_name(d.target))unknown(d.location,"namespace alias outside the checked named lookup scope");
+    }
+    void using_declaration(const UsingDecl& d) {
+        for(const auto* part=&d;part;part=part->following) {
+            if(!step(part->location))return;
+            if(part->pack || part->expanded_pack || part->using_enum || part->if_exists ||
+               !plain_name(part->target) || !part->target->qualified()) {
+                unknown(part->location,"using declaration outside the checked named lookup scope");return;
+            }
+        }
+    }
     Origin origin(const Expr* e) {
         if(!e || !e->facts)return Origin::unknown;
         const auto* c=e->facts->conversion;
@@ -123,7 +195,8 @@ class Check {
     }
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
-        if(e->kind==EntityKind::Parameter)return scalar(e->type);
+        if(e->kind==EntityKind::Parameter)return scalar(e->type) && function_ &&
+            enclosing_scope(function_->scope,e->owner);
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -181,7 +254,7 @@ class Check {
             if(!e) {unknown(root->location,"missing typed operand");continue;}
             if(!step(e->location))return;
             ++out_.expressions;
-            if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call)) {
+            if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call) || !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
             }
             const auto* c=e->facts->conversion;
@@ -195,9 +268,17 @@ class Check {
             }
             switch(e->kind) {
             case ExprKind::Literal:case ExprKind::KeywordLiteral:break;
-            case ExprKind::Id:
-                if(!readable(named(e)))unknown(e->location,"untracked or nonlocal scalar read");
+            case ExprKind::Id:{
+                const auto* entity=named(e);
+                if(!readable(entity))unknown(e->location,"untracked or nonlocal scalar read");
+                else {
+                    const auto* type=reference(entity->type)?entity->type->element:entity->type;
+                    if(!same_type(type,e->facts->type))
+                        unknown(e->location,"selected scalar name has no matching canonical type identity");
+                    else ++out_.lookup_identity_checks;
+                }
                 break;
+            }
             case ExprKind::Paren:pending.push_back(static_cast<const ParenExpr*>(e)->inner);break;
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
@@ -231,7 +312,10 @@ class Check {
                 if(!(e->facts->flags & kDirectCall) || !callee || definitions_.count(callee)==0 ||
                     !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id) {
                     unknown(e->location,"call target is not a direct checked definition in this translation unit");
+                } else if(!callee->type || !same_type(callee->type->canonical->element,e->facts->type)) {
+                    unknown(e->location,"selected direct function has no matching canonical result type");
                 } else {
+                    ++out_.lookup_identity_checks;
                     edges_.push_back({function_,callee,e->location});
                     for(uint32_t i=call.arguments.size;i>0;--i)pending.push_back(call.arguments[i-1]);
                 }
@@ -243,7 +327,9 @@ class Check {
     }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
         const auto* entity=binding ? binding->entity : nullptr;
-        if(!automatic(entity)) {unknown(loc,"untracked or nonautomatic local declaration");return;}
+        if(!automatic(entity) || !binding_identity(binding)) {
+            unknown(loc,"untracked or nonautomatic local declaration or canonical type mismatch");return;
+        }
         const auto* type=entity->type;
         const auto* value=initializer(init);
         if(reference(type)) {
@@ -259,7 +345,7 @@ class Check {
             const bool admitted=type->kind==TypeKind::LValueReference &&
                 scalar(type->element) && (type->element->cv&kConst) &&
                 scalar(owner_type) && (owner_type->cv&kConst) &&
-                owner_type->fundamental==type->element->fundamental &&
+                same_type(owner_type,type->element) &&
                 owner && owner->kind==EntityKind::Variable && readable(owner) &&
                 o==Origin::automatic && enclosing_scope(owner->owner,entity->owner) &&
                 conversion && conversion->form==ConversionForm::Reference &&
@@ -280,10 +366,17 @@ class Check {
         if(!d)return;
         if(!step(d->location))return;
         switch(d->kind) {
-        case DeclKind::Empty:case DeclKind::Alias:return;
+        case DeclKind::Empty:return;
+        case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);return;
+        case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));return;
+        case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));return;
         case DeclKind::Simple:{
             const auto& s=static_cast<const SimpleDecl&>(*d);
-            for(const auto& i:s.declarators)local(i.declared,i.initializer,d->location);
+            for(const auto& i:s.declarators) {
+                if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
+                    type_alias(i.declared,d->location);
+                else local(i.declared,i.initializer,d->location);
+            }
             return;
         }
         default:unknown(d->location,"local declaration structure outside native scalar scope");return;
@@ -378,7 +471,7 @@ class Check {
                 const auto* entity=function(f.declared);
                 if(!f.body.body && !f.body.try_block)break;
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
-                    f.body.try_block || f.body.ctor_initializer || !entity->type ||
+                    f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
                     !entity->type->canonical || entity->type->canonical->kind!=TypeKind::Function) {
                     unknown(d->location,"function definition outside native scalar scope");break;
                 }
@@ -387,11 +480,17 @@ class Check {
             }
             case DeclKind::Simple:{
                 const auto& s=static_cast<const SimpleDecl&>(*d);
-                for(const auto& i:s.declarators)
-                    if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                for(const auto& i:s.declarators) {
+                    if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
+                        type_alias(i.declared,d->location);
+                    else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                }
                 break;
             }
-            case DeclKind::Empty:case DeclKind::Alias:break;
+            case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);break;
+            case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
+            case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
+            case DeclKind::Empty:break;
             default:unknown(d->location,"declaration outside native scalar scope");break;
             }
         }
@@ -451,10 +550,10 @@ public:
             const auto* type=f->type->canonical;result_=type->element;
             const auto* declaration=definitions_.at(f);
             ++out_.functions;
-            if(!scalar(result_,true) || type->variadic)
+            if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
                 unknown(declaration->location,"function result/arity outside native scalar scope");
             for(uint32_t i=0;i<type->param_count;++i)
-                if(!scalar(type->params[i]))unknown(declaration->location,"parameter outside native scalar scope");
+                if(!scalar(type->params[i]) || !checked_type(type->params[i]))unknown(declaration->location,"parameter outside native scalar scope");
             body(declaration->body.body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
                !guaranteed_return(declaration->body.body))

@@ -1052,6 +1052,13 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 	cerr << "cppgm stats " << path << ": tokens=" << unit.counters().tokens << " scopes=" << graph.scopes
 		 << " bindings=" << graph.bindings << " entities=" << graph.entities << " types=" << graph.types.size()
 		 << " names=" << graph.names.names() << " lookups=" << graph.names.lookups()
+         << " type_intern_requests=" << graph.types.intern_requests()
+         << " type_intern_hits=" << graph.types.intern_hits()
+         << " type_intern_probes=" << graph.types.intern_probes()
+         << " name_find_calls=" << graph.names.name_find_calls()
+         << " name_find_fast_misses=" << graph.names.name_find_fast_misses()
+         << " name_find_probes=" << graph.names.name_find_probes()
+         << " namespace_visits=" << graph.names.namespace_visits()
 		 << " member_cache=" << graph.names.cached_member_lookups()
 		 << " parser_kept_searches=" << unit.counters().kept_searches
 		 << " constant_evaluations=" << graph.constant_evaluations << " constant_steps=" << graph.constant_steps
@@ -1073,9 +1080,21 @@ int run_emit_types_mode(vector<string> args)
 	const bool stats = consume_stats_flag(args);
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, false);
 	SourcePreprocessors preprocessors(invocation);
-	// The output file's contents are unspecified after a failure.
-	ofstream out(invocation.outfile, ios::binary);
-	out << invocation.inputs.size() << " translation units\n";
+    const auto aliases_output = [&](const string& path) {
+        return cxc::gpu_compile::same_compile_facts_path(invocation.outfile,path);
+    };
+    for(const auto& path:invocation.inputs)
+        if(aliases_output(path)) {
+            cerr << "ERROR: type output aliases source input: " << path << endl;
+            return EXIT_FAILURE;
+        }
+    driver::NativeOutputTransaction transaction(invocation.outfile);
+    if(!transaction.open()) {
+        cerr << "ERROR: cannot stage type output: " << invocation.outfile << endl;
+        return EXIT_FAILURE;
+    }
+    auto& out=transaction.output();
+    out << invocation.inputs.size() << " translation units\n";
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1088,6 +1107,11 @@ int run_emit_types_mode(vector<string> args)
 				cerr << "ERROR: " << unit.error() << endl;
 				return EXIT_FAILURE;
 			}
+            for(const auto& header:unit.dependency_headers(true))
+                if(aliases_output(header)) {
+                    cerr << "ERROR: type output aliases included header: " << header << endl;
+                    return EXIT_FAILURE;
+                }
 			const double parse_ms = milliseconds_since(parse_start);
 			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
@@ -1130,8 +1154,11 @@ int run_emit_types_mode(vector<string> args)
 			return EXIT_FAILURE;
 		}
 	}
-	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+    if(!transaction.commit()) {
+        cerr << "ERROR: cannot publish type output: " << invocation.outfile << endl;
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
 }
 
 // `--stats` for --emit-semantics: the semantics mode's work counters.

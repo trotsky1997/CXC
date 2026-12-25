@@ -19,6 +19,7 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictScopeFinding> findings;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
+    std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs

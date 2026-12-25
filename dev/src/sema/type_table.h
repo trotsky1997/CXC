@@ -8,6 +8,7 @@
 #include "support/flat_map.h"
 #include "support/memory/arena.h"
 #include "support/memory/zeroed_allocator.h"
+#include "support/telemetry.h"
 
 namespace sema {
 
@@ -91,6 +92,12 @@ public:
 	const Type* adjusted_parameter(const Type* type);
 
 	uint32_t size() const { return count_; }
+	// Actual structural interning calls, successful existing-type reuse,
+	// and occupied/empty table positions examined. Trivial fundamental
+	// access and cv no-op do not enter the table and are not counted.
+	telemetry::Counter intern_requests() const { return intern_requests_; }
+	telemetry::Counter intern_hits() const { return intern_hits_; }
+	telemetry::Counter intern_probes() const { return intern_probes_; }
 
 private:
 	const Type* intern(const Type& key);
@@ -114,6 +121,7 @@ private:
 	// slots_.size() - 1, the probes' index mask.
 	uint32_t mask_ = 255;
 	uint32_t count_;
+	telemetry::Counter intern_requests_ = 0, intern_hits_ = 0, intern_probes_ = 0;
 	const Type* fundamentals_[kFundamentalTypeCount];
 	// Scratch for canonical function parameters and array qualifier removal.
 	std::vector<const Type*> scratch_;
