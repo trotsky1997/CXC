@@ -10,7 +10,8 @@ struct NativeStrictScopeFinding
 {
     std::string code;
     std::string message;
-    uint32_t location = 0;
+    // SourceFiles starts at physical offset zero; UINT32_MAX is absent.
+    uint32_t location = UINT32_MAX;
     bool unsupported = false;
 };
 struct NativeStrictScopeResult
@@ -19,9 +20,9 @@ struct NativeStrictScopeResult
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
 };
-// Initial closed typed scalar scope admission, after native semantics. This is one
+// Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
-// including reference declarations produce unsupported findings. LowIR initialization
+// and unproved reference origins produce unsupported findings. LowIR initialization
 // coverage is a separate required obligation; this pass does not infer it.
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.

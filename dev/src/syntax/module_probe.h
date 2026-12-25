@@ -14,7 +14,11 @@ struct NativeModuleSyntax {
     bool exported = false;
 };
 // Keep the existing diagnostic payload/exception ABI unchanged.
+enum class WrittenModuleFragment : uint8_t { Global, Purview, Private };
 struct NativeModuleIntent : NativeModuleSyntax {
+    std::string written_name;
+    std::vector<std::vector<std::string>> attributes;
+    WrittenModuleFragment fragment = WrittenModuleFragment::Purview;
     // How many genuine preprocessed tokens comprise the recognition.
     // Export-declaration and export-block are prefixes only, not parsed ASTs.
     uint32_t recognized_tokens = 0;

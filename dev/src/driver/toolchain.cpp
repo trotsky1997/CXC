@@ -1370,7 +1370,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             break;
         }
         work_budget -= (body.instructions.size() + 1) * partitions;
-        const auto graphs = lower_slot_init_partitions(body);
+        const auto graphs = lower_closed_scalar_slot_init_partitions(body);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1378,6 +1378,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 "unsupported native initialization coverage: " + graphs.unsupported, true));
             continue;
         }
+        report.closed_alias_reads += graphs.closed_alias_reads;
         std::vector<StrictFactsResult> results;
         bool complete = true;
         for (const auto& graph : graphs.partitions) {
@@ -1473,10 +1474,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->returns += result.returns;
                 strict->reference_bindings += result.reference_bindings;
                 strict->builtin_declarations_skipped += result.builtin_declarations_skipped;
-                for (const auto& d : result.findings)
-                    strict->findings.push_back({d.code,d.message,d.location ? unit.positions().file_of(d.location) : path,
-                        d.location ? unit.positions().line_of(d.location) : 0,
-                        d.location ? unit.positions().column_of(d.location) : 0,d.unsupported});
+                for (const auto& d : result.findings) {
+                    // SourceFiles assigns the first physical input byte the
+                    // real location 0. The absence sentinel is kNoLocation,
+                    // not zero; keep the true spelling/presumed coordinates.
+                    const bool located=d.location!=kNoLocation;
+                    strict->findings.push_back({d.code,d.message,located ? unit.positions().file_of(d.location) : path,
+                        located ? unit.positions().line_of(d.location) : 0,
+                        located ? unit.positions().column_of(d.location) : 0,d.unsupported});
+                }
                 if (!strict->findings.empty()) return strict_result(invocation,*strict);
             }
 			if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile) {

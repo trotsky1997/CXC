@@ -15,6 +15,7 @@
 namespace sema {
 namespace {
 using namespace syntax;
+enum class Origin : uint8_t { unknown, automatic, temporary, stable };
 
 bool reference(const Type* t) {
     return t && (t->kind==TypeKind::LValueReference || t->kind==TypeKind::RValueReference);
@@ -46,7 +47,10 @@ const Expr* initializer(const Initializer* init) {
 }
 
 struct Local {
+    Origin origin = Origin::unknown;
     bool admitted = false;
+    // A proved readonly view is tied to its actual immutable local owner.
+    const Entity* owner = nullptr;
 };
 struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
 
@@ -55,6 +59,7 @@ class Check {
     std::unordered_map<const FunctionEntity*,const FunctionDecl*> definitions_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    std::vector<std::vector<const Entity*>> scopes_;
     std::vector<Edge> edges_;
     const FunctionEntity* function_=nullptr;
     const Type* result_=nullptr;
@@ -87,11 +92,45 @@ class Check {
         return !v.is_static && !v.is_extern && !v.is_thread_local && !v.member &&
                !v.structured_binding && !v.init_capture;
     }
+    Origin origin(const Expr* e) {
+        if(!e || !e->facts)return Origin::unknown;
+        const auto* c=e->facts->conversion;
+        if(c && c->form==ConversionForm::Reference && c->temporary)return Origin::temporary;
+        const auto* entity=named(e);
+        if(!entity || !entity->type)return Origin::unknown;
+        if(reference(entity->type)) {
+            auto it=locals_.find(entity);
+            return it==locals_.end() ? Origin::unknown : it->second.origin;
+        }
+        if(automatic(entity))return Origin::automatic;
+        if(entity->kind==EntityKind::Variable)return Origin::stable;
+        return Origin::unknown;
+    }
+    static bool enclosing_scope(const Scope* owner,const Scope* view) {
+        for(unsigned depth=0;view && depth<256;++depth,view=view->parent)
+            if(view==owner)return true;
+        return false;
+    }
+    void remember(const Entity* e,Local state,uint32_t loc) {
+        if(scopes_.empty() || !locals_.emplace(e,state).second) {
+            unknown(loc,"local declaration has no distinct active lexical scope");return;
+        }
+        scopes_.back().push_back(e);
+    }
+    void leave() {
+        for(auto* e:scopes_.back())locals_.erase(e);
+        scopes_.pop_back();
+    }
     bool readable(const Entity* e) {
-        if(!e || !e->type) return false;
-        if(e->kind==EntityKind::Parameter) return scalar(e->type);
+        if(!e || !e->type)return false;
+        if(e->kind==EntityKind::Parameter)return scalar(e->type);
         auto it=locals_.find(e);
-        return it!=locals_.end() && it->second.admitted;
+        if(it==locals_.end() || !it->second.admitted)return false;
+        if(!reference(e->type))return true;
+        const auto* owner=it->second.owner;
+        auto own=locals_.find(owner);
+        return owner && own!=locals_.end() && own->second.admitted &&
+               scalar(owner->type) && (owner->type->cv&kConst);
     }
     bool writeable(const Entity* e) {
         return readable(e) && scalar(e->type) && !(e->type->cv & kConst);
@@ -209,13 +248,31 @@ class Check {
         const auto* value=initializer(init);
         if(reference(type)) {
             ++out_.reference_bindings;
-            unknown(loc,"reference binding is outside the initial native scalar proof");
+            const auto o=origin(value);
+            const auto* owner=named(value);
+            const auto* owner_type=owner ? owner->type : nullptr;
+            const auto* conversion=value && value->facts ? value->facts->conversion : nullptr;
+            // Direct immutable scalar automatic owner only. The concrete
+            // owner must already be active and its semantic lexical scope
+            // must enclose the view. No mutable loan, temporary extension,
+            // reference chain or interprocedural alias is inferred.
+            const bool admitted=type->kind==TypeKind::LValueReference &&
+                scalar(type->element) && (type->element->cv&kConst) &&
+                scalar(owner_type) && (owner_type->cv&kConst) &&
+                owner_type->fundamental==type->element->fundamental &&
+                owner && owner->kind==EntityKind::Variable && readable(owner) &&
+                o==Origin::automatic && enclosing_scope(owner->owner,entity->owner) &&
+                conversion && conversion->form==ConversionForm::Reference &&
+                !conversion->temporary && !conversion->constructor;
+            remember(entity,{o,admitted,admitted?owner:nullptr},loc);
+            if(!admitted)unknown(loc,"reference binding outside immutable active lexical scalar coverage");
+            else ++out_.expressions;
             return;
         }
         if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
         // No-read/uninitialized declarations are not condemned here.
         // The independent LowIR reaching-initialization proof is mandatory.
-        locals_[entity]={true};
+        remember(entity,{Origin::automatic,true,nullptr},loc);
         if(init && !value)unknown(loc,"unproven scalar initializer form");
         if(value)expr(value);
     }
@@ -240,20 +297,44 @@ class Check {
     }
     void returned(const ValueStmt& s) {
         ++out_.returns;
+        if(reference(result_)) {
+            const auto o=origin(s.value);
+            if(o==Origin::automatic || o==Origin::temporary)
+                finding(s.value ? s.value->location : s.location,"CX2004",
+                        "returning a reference to a local or temporary object",false);
+            else unknown(s.value ? s.value->location : s.location,
+                         "reference return origin outside native lexical coverage");
+            return;
+        }
         expr(s.value);
     }
     void body(const CompoundStmt* root) {
         if(!root)return;
-        std::vector<const Stmt*> pending{root};
+        enum class Action : uint8_t { Visit,Enter,Leave };
+        struct Work {const Stmt* stmt;Action action;};
+        std::vector<Work> pending{{root,Action::Visit}};
+        // Every explicit compound and implicit if-substatement block is
+        // independently active. Queue exit markers so the traversal stays
+        // iterative and declarations cannot survive sibling or inner scope.
+        auto branch=[&](const Stmt* stmt) {
+            if(!stmt)return;
+            pending.push_back({nullptr,Action::Leave});
+            pending.push_back({stmt,Action::Visit});
+            pending.push_back({nullptr,Action::Enter});
+        };
         while(!pending.empty()) {
-            const auto* s=pending.back();pending.pop_back();
+            auto work=pending.back();pending.pop_back();
+            if(work.action==Action::Enter){scopes_.emplace_back();continue;}
+            if(work.action==Action::Leave){leave();continue;}
+            const auto* s=work.stmt;
             if(!s)continue;
             if(!step(s->location))return;
             ++out_.statements;
             switch(s->kind) {
             case StmtKind::Compound:{
                 const auto& b=static_cast<const CompoundStmt&>(*s);
-                for(uint32_t i=b.items.size;i>0;--i)pending.push_back(b.items[i-1]);
+                scopes_.emplace_back();pending.push_back({nullptr,Action::Leave});
+                for(uint32_t i=b.items.size;i>0;--i)pending.push_back({b.items[i-1],Action::Visit});
                 break;
             }
             case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration);break;
@@ -262,12 +343,12 @@ class Check {
             case StmtKind::If:{
                 const auto& q=static_cast<const IfStmt&>(*s);
                 if(q.is_constexpr || q.consteval_kind!=IfStmt::Consteval::None) {
-                    unknown(s->location,"constant selection is outside the initial native scalar proof");break;
+                    unknown(s->location,"constant selection is outside the native lexical proof");break;
                 }
                 condition(q.condition,s->location);
-                pending.push_back(q.else_branch);pending.push_back(q.then_branch);break;
+                branch(q.else_branch);branch(q.then_branch);break;
             }
-            default:unknown(s->location,"statement outside native scalar scope coverage");break;
+            default:unknown(s->location,"statement outside native lexical scope coverage");break;
             }
         }
     }
@@ -366,7 +447,7 @@ public:
         collect(tree);
         for(auto* f:order_) {
             if(exhausted_)break;
-            function_=f;locals_.clear();
+            function_=f;locals_.clear();scopes_.clear();
             const auto* type=f->type->canonical;result_=type->element;
             const auto* declaration=definitions_.at(f);
             ++out_.functions;
@@ -380,7 +461,7 @@ public:
                 unknown(declaration->location,"nonvoid function return coverage not proved in native scalar scope");
         }
         deny_cycles();
-        if(out_.functions==0 && out_.findings.empty())unknown(0,"no checked native scalar definitions");
+        if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }
 };

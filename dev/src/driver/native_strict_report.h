@@ -18,7 +18,7 @@ struct NativeStrictReport {
     std::size_t functions = 0;
     std::size_t statements = 0, expressions = 0, returns = 0, reference_bindings = 0, builtin_declarations_skipped = 0;
     std::size_t initialized_functions = 0;
-    std::size_t initialization_partitions = 0;
+    std::size_t initialization_partitions = 0, closed_alias_reads = 0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool accepted() const { return findings.empty() && functions != 0 &&
@@ -26,7 +26,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-scalar-scope-v1\",\"fullStrict\":false}\n";
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-borrow-scope-v1\",\"fullStrict\":false}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
             out << ",\"file\":"; support::write_json_string(out,d.file);
@@ -41,6 +41,7 @@ struct NativeStrictReport {
             << ",\"unsafe\":0,\"errors\":" << findings.size()
             << ",\"initializedFunctions\":" << initialized_functions
             << ",\"initializationPartitions\":" << initialization_partitions
+            << ",\"closedAliasReads\":" << closed_alias_reads
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

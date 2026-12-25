@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
     assert(report.write(out));
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-borrow-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     report.findings.push_back({"CXN0001","unknown \"quoted\"\nfield","x\\name.cpp",5,9,true});
     assert(!report.accepted());

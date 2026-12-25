@@ -1,6 +1,8 @@
 // Student-facing scaffold for the PA5+ `cppgm` binary.
 
 #include "driver/host_environment.h"
+#include "driver/native_output_transaction.h"
+#include "gpu_compile/native_compile_facts.hpp"
 #include "driver/cli_value_options.h"
 #include "driver/host_link.h"
 #include "driver/aarch64_environment.h"
@@ -20,6 +22,7 @@
 #include "support/tool_errors.h"
 #include "support/tool_help_text.h"
 #include "syntax/ast_printer.h"
+#include "syntax/module_intent_printer.h"
 #include "syntax/syntax_unit.h"
 
 #include <chrono>
@@ -944,39 +947,85 @@ int run_emit_ast_mode(vector<string> args)
 	}
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, false);
 	SourcePreprocessors preprocessors(invocation);
-	// The output file's contents are unspecified after a failure.
-	ofstream out(invocation.outfile, ios::binary);
+	const auto aliases_output = [&](const string& path) {
+		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile, path);
+	};
+	for (const auto& path : invocation.inputs)
+		if (aliases_output(path))
+		{
+			cerr << "ERROR: AST output aliases source input: " << path << endl;
+			return EXIT_FAILURE;
+		}
+	driver::NativeOutputTransaction transaction(invocation.outfile);
+	if (!transaction.open())
+	{
+		cerr << "ERROR: cannot stage AST output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
+	}
+	auto& out = transaction.output();
 	out << invocation.inputs.size() << " translation units\n";
+	// Retain just one syntax owner at a time. The staged view cannot reach
+	// the requested destination until every TU has succeeded.
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
+		const auto& path = invocation.inputs[i];
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
-			const string& path = invocation.inputs[i];
-			syntax::SyntaxUnit unit(preprocessors.for_input(path), path, true);
-			if (!unit.parse())
+			const auto start = chrono::steady_clock::now();
+			unique_ptr<syntax::SyntaxUnit> unit(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+			syntax::ModuleIntentDocument document;
+			bool module_view = false;
+			if (!unit->parse())
 			{
-				cerr << "ERROR: " << unit.error() << endl;
-				if (stats)
-					report_ast_stats(invocation.inputs[i], unit, milliseconds_since(parse_start), 0);
+				if (unit->unsupported_module() == nullptr)
+				{
+					cerr << "ERROR: " << unit->error() << endl;
+					if (stats)
+						report_ast_stats(path, *unit, milliseconds_since(start), 0);
+					return EXIT_FAILURE;
+				}
+				unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
+				if (!unit->inspect_module_source(document, false))
+				{
+					cerr << "ERROR: " << unit->error() << endl;
+					return EXIT_FAILURE;
+				}
+				module_view = true;
+			}
+			for (const auto& header : unit->dependency_headers(true))
+				if (aliases_output(header))
+				{
+					cerr << "ERROR: AST output aliases included header: " << header << endl;
+					return EXIT_FAILURE;
+				}
+			const auto parse_ms = milliseconds_since(start);
+			const auto print_start = chrono::steady_clock::now();
+			out << "start translation unit " << (i + 1) << "\n";
+			if (module_view)
+				syntax::PrintModuleIntentDocument(document, out);
+			else
+				syntax::PrintTranslationUnit(unit->tree(), out);
+			out << "end translation unit\n";
+			if (!out)
+			{
+				cerr << "ERROR: cannot write staged AST output" << endl;
 				return EXIT_FAILURE;
 			}
-			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			syntax::PrintTranslationUnit(unit.tree(), out);
-			out << "end translation unit\n";
 			if (stats)
-				report_ast_stats(invocation.inputs[i], unit, parse_ms, milliseconds_since(print_start));
+				report_ast_stats(path, *unit, parse_ms, milliseconds_since(print_start));
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
+			cerr << "ERROR: " << path << ": " << e.what() << endl;
 			return EXIT_FAILURE;
 		}
 	}
-	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+	if (!transaction.commit())
+	{
+		cerr << "ERROR: cannot publish AST output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
 }
 
 bool consume_stats_flag(vector<string>& args)

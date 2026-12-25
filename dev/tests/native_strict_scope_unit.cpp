@@ -11,15 +11,22 @@
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
-    const Case cases[]={{"positive",nullptr,0},{"branch-initialized",nullptr,0},
-                         {"direct-call",nullptr,0},{"safe-unary",nullptr,0},{"safe-addition",nullptr,0},{"readonly-local","CXN0001",4},
+    const Case cases[]={{"positive",nullptr,0},{"first-byte-safe",nullptr,0},{"first-byte-class","CXN0001",1},
+                         {"no-definition","CXN0001",0},{"branch-initialized",nullptr,0},
+                         {"direct-call",nullptr,0},{"safe-unary",nullptr,0},{"safe-addition",nullptr,0},{"readonly-local",nullptr,0},
+                         {"scoped-readonly",nullptr,0},{"lexical-shadow",nullptr,0},{"branch-readonly",nullptr,0},
+                         {"local-escape","CX2004",4},{"alias-escape","CX2004",5},
+                         {"temp-escape","CX2004",3},{"param-escape","CX2004",3},
+                         {"nested-escape","CX2004",6},{"unknown-reference","CXN0001",3},
+                         {"mutable-owner","CXN0001",4},{"mutable-reference","CXN0001",4},
+                         {"alias-chain","CXN0001",5},{"temporary-binding","CXN0001",3},
                          {"arithmetic","CXN0001",3},{"external","CXN0001",4},
                          {"recurse","CXN0001",3},{"fallthrough","CXN0001",2},
                          {"spoof-builtin","CXN0001",17},{"loop-unsupported","CXN0001",3},
                          {"global-read","CXN0001",2},{"unsequenced","CXN0001",4},
                          {"arithmetic-hazards","CXN0001",2},
                          // CFG initialization is independently required.
-                         {"uninitialized",nullptr,0},{"branch-uninitialized",nullptr,0}};
+                         {"uninitialized",nullptr,0},{"branch-uninitialized",nullptr,0},{"borrow-uninitialized",nullptr,0}};
     for(const auto& c:cases) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
@@ -37,11 +44,16 @@ int main(int argc,char** argv) {
         const auto result=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end());
         bool observed=false;
         for(const auto& finding:result.findings){
-            std::cout<<c.name<<" "<<finding.code<<" "<<unit.positions().line_of(finding.location)
-                     <<" "<<finding.message<<"\n";
-            if(c.code && finding.code==c.code && unit.positions().line_of(finding.location)==c.line) observed=true;
+            const auto line=finding.location==UINT32_MAX ? 0 : unit.positions().line_of(finding.location);
+            std::cout<<c.name<<" "<<finding.code<<" "<<line<<" "<<finding.message<<"\n";
+            if(c.code && finding.code==c.code && line==c.line) observed=true;
+            if(std::string(c.name)=="first-byte-class" && line==1) {
+                assert(finding.location==0 && unit.positions().column_of(finding.location)==1);
+            }
+            if(std::string(c.name)=="no-definition")assert(finding.location==UINT32_MAX);
         }
-        assert(result.functions>0 && result.statements>0 && result.returns>0);
+        if(std::string(c.name)=="no-definition")assert(result.functions==0);
+        else assert(result.functions>0 && result.statements>0 && result.returns>0);
         if(c.code)assert(observed);
         else assert(result.findings.empty());
         if(std::string(c.name)=="arithmetic-hazards") {
@@ -53,7 +65,8 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
-        if(std::string(c.name)=="readonly-local")assert(result.reference_bindings==1);
+        if(std::string(c.name)=="readonly-local" || std::string(c.name)=="scoped-readonly")assert(result.reference_bindings==1);
+        if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
                  <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" PASS\n";

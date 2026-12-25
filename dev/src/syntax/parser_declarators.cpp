@@ -754,7 +754,11 @@ bool Parser::parse_throw_types(Slice<TypeId*>& out)
 
 bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers, Attribute** attributes)
 {
-	bool ref_qualified = false;
+	// [dcl.fct]: cv, ref, exception specification, trailing result.
+	unsigned cv_seen = 0;
+	enum class Position { Cv, Ref, Exception, Trailing, Virt };
+	Position position = Position::Cv;
+	bool final_seen = false, override_seen = false;
 	for (;;)
 	{
 		// A named declarator's GNU attributes among them appertain to the
@@ -776,21 +780,28 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		qualifier.location = location();
 		if (at(TokenKind::KW_CONST) || at(TokenKind::KW_VOLATILE))
 		{
+			const unsigned bit = at(TokenKind::KW_CONST) ? 1u : 2u;
+			if (position != Position::Cv || (cv_seen & bit) != 0)
+				return fail();
+			cv_seen |= bit;
 			qualifier.kind = FunctionQualifierKind::Cv;
 			qualifier.token = tok().simple;
 			next();
 		}
 		else if (at(TokenKind::OP_AMP) || at(TokenKind::OP_LAND))
 		{
-			if (ref_qualified)
+			if (position != Position::Cv)
 				return fail();
-			ref_qualified = true;
+			position = Position::Ref;
 			qualifier.kind = FunctionQualifierKind::Ref;
 			qualifier.token = tok().simple;
 			next();
 		}
 		else if (accept(TokenKind::KW_NOEXCEPT))
 		{
+			if (position >= Position::Exception)
+				return fail();
+			position = Position::Exception;
 			qualifier.kind = FunctionQualifierKind::Noexcept;
 			if (at(TokenKind::OP_LPAREN))
 			{
@@ -806,12 +817,18 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		}
 		else if (accept(TokenKind::KW_THROW))
 		{
+			if (position >= Position::Exception)
+				return fail();
+			position = Position::Exception;
 			qualifier.kind = FunctionQualifierKind::Throw;
 			if (!parse_throw_types(qualifier.throw_types))
 				return false;
 		}
 		else if (accept(TokenKind::OP_ARROW))
 		{
+			if (position >= Position::Trailing)
+				return fail();
+			position = Position::Trailing;
 			qualifier.kind = FunctionQualifierKind::TrailingReturn;
 			qualifier.trailing = parse_type_id(DeclaratorMode::Abstract, true, nullptr, TypeIdContext::TrailingReturn);
 			if (qualifier.trailing == nullptr)
@@ -819,6 +836,8 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		}
 		else if (cxx20_ && accept(TokenKind::KW_REQUIRES))
 		{
+			if (position == Position::Virt)
+				return fail();
 			qualifier.kind = FunctionQualifierKind::Requires;
 			qualifier.noexcept_operand = parse_constraint_expression();
 			if (qualifier.noexcept_operand == nullptr)
@@ -828,6 +847,11 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		}
 		else if (at_identifier(final_) || at_identifier(override_))
 		{
+			bool& seen = at_identifier(final_) ? final_seen : override_seen;
+			if (seen)
+				return fail();
+			seen = true;
+			position = Position::Virt;
 			qualifier.kind = FunctionQualifierKind::Virt;
 			qualifier.virt = tok().identifier;
 			next();
