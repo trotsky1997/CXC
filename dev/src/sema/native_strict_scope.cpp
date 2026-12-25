@@ -461,7 +461,7 @@ public:
                 unknown(declaration->location,"nonvoid function return coverage not proved in native scalar scope");
         }
         deny_cycles();
-        if(out_.functions==0 && out_.findings.empty())unknown(0,"no checked native scalar definitions");
+        if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }
 };

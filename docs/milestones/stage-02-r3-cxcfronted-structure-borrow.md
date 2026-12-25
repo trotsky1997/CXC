@@ -122,3 +122,35 @@ CXN0001 at 2:3 without ELF. Cloud ptrace is not observed; real
 Thinkbook exec audit remains the independent joint-stage gate.
 The actual pure-CX consumer execution/audit uses the same final
 Native binary and is not claimed by this standalone compiler patch.
+
+## Exact first physical source byte (joint integration correction)
+
+The actual pure CX default Native Strict integration exposed a declaration
+diagnostic at file main.cpp but 0:0 for an unsupported class at the first
+source byte, while subsequent source points were accurate. SourceFiles
+assigns each inclusion a real uint32 physical range beginning with the
+main file at offset zero; its absence sentinel is kNoLocation (UINT32_MAX).
+The actual AST location for the first class-key token is therefore 0,
+not absent. The report boundary now distinguishes the real absence
+sentinel from a genuine zero-byte position and uses the same SourcePositions
+physical/presumed coordinate resolution as every other source diagnostic.
+This is not a guessed location, a weakened fixture or a change in the
+class/aggregate admission contract. Unsupported class compilation still
+fails before object publication.
+
+The dedicated direct typed unit and public Strict fixture now include
+a source starting with an aggregate class-key at byte zero; actual
+CXN0001 must refer to line1,column1, with no published object. Any
+genuinely unlocated whole-unit finding retains 0:0 by explicit sentinel.
+The original joint failure is preserved. Actual corrected exact compiler
+result: the only production increment (scope and driver TUs) linked.
+The direct actual first-byte class compile exits 1, reports CXN0001 at
+1:1, and does not publish object. The updated direct typed unit and
+actual public CLI each pass all 34 cases (previous 31 plus three).
+The raw typed first-byte source location is actually zero and resolves
+to 1:1; a genuine no-definition unlocated proof remains raw UINT32_MAX
+and reports 0:0. First-byte safe scalar produces ELF and executes 0.
+Ten actual legal programs run and 24 rejected compilations publish
+no object. Parser/AST production and earlier original PA5/resource
+tests are unchanged; no redundant full PA5 rebuild. The final pure CX
+position and necessary positive rerun is the remaining joint evidence.

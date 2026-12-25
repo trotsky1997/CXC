@@ -10,7 +10,8 @@ struct NativeStrictScopeFinding
 {
     std::string code;
     std::string message;
-    uint32_t location = 0;
+    // SourceFiles starts at physical offset zero; UINT32_MAX is absent.
+    uint32_t location = UINT32_MAX;
     bool unsupported = false;
 };
 struct NativeStrictScopeResult

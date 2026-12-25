@@ -50,7 +50,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
+        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -65,6 +65,7 @@ def main():
         assert observations["lexical-shadow"]["summary"]["referenceBindings"]==2
         assert observations["branch-readonly"]["summary"]["referenceBindings"]==2
         for name,code,line,column in [
+            ("first-byte-class","CXN0001",1,1),("no-definition","CXN0001",0,0),
             ("local-escape","CX2004",4,12),("alias-escape","CX2004",5,12),
             ("temp-escape","CX2004",3,12),("param-escape","CX2004",3,12),
             ("nested-escape","CX2004",6,16),("unknown-reference","CXN0001",3,12),

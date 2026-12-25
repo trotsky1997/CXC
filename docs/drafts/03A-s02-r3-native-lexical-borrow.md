@@ -57,3 +57,21 @@ at 3:21 (`unsupported: false`), proving alias admission does not bypass
 initialization. All positive reports carried zero unsafe/error counts,
 real initialized-function counts, `native-borrow-scope-v1`, and
 `fullStrict: false`.
+
+Source identity correction: physical source offset zero is a real first
+byte, including a class-key at `main.cpp:1:1`. The location sentinel is
+`UINT32_MAX`, matching the actual SourceFiles no-location contract. The
+typed checker retains zero for the real class declaration and only uses
+the absent sentinel for a proof without a source point (no checked
+definitions). The independent direct unit and actual Native object-report
+fixtures distinguish first-byte unsupported aggregate declaration 1:1 from
+a locationless no-definition rejection 0:0. A first-byte scalar program
+remains a real positive. None of the changes admit aggregate operations.
+Final matching Native location-tranche actual results: 34/34 direct typed
+unit and 34/34 independent public CLI cases passed. The real first-byte
+class declaration is CXN0001 at 1:1, its raw typed source location is 0,
+and no object is emitted. The no-definition proof is CXN0001 at 0:0,
+with raw UINT32_MAX, also no object. The first-byte safe scalar produces
+ELF and executes with exit 0. Ten total safe programs ran natively and
+24 rejected compilations published no object; all earlier 31 cases were
+retained. Aggregate admission remains unsupported.
