@@ -550,11 +550,11 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 	source_.end_line_input();
 
 	std::string name;
-	const bool c_source = modes_.language == 0;
+	const bool raw_header_spelling = hosted_ || modes_.language == 0;
 	if (line_tokens_.size() == 1)
 	{
 		const PPToken& token = line_tokens_.front();
-		if (c_source)
+		if (raw_header_spelling)
 		{
 			if (token.kind == PPTokenKind::StringLiteral && token.length > 2 && token.spelling[0] == '"')
 				return std::string(token.spelling + 1, token.length - 2);
@@ -572,7 +572,7 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 	{
 		for (std::size_t i = 1; i + 1 < line_tokens_.size(); ++i)
 		{
-			if ((c_source || i != 1) && (line_tokens_[i].flags & kLeadingSpace) != 0)
+			if ((modes_.language == 0 || i != 1) && (line_tokens_[i].flags & kLeadingSpace) != 0)
 				name.push_back(' ');
 			name.append(line_tokens_[i].spelling, line_tokens_[i].length);
 		}
@@ -604,13 +604,13 @@ SourceFile* Preprocessor::find_include(
 		const int32_t found_in = source_.current().search_index;
 		return search(found_in < 0 ? start : static_cast<size_t>(found_in) + 1);
 	}
-	const bool c_source = modes_.language == 0;
-	if (c_source && !name.empty() && name.front() == '/')
+	const bool physical_search = hosted_ || modes_.language == 0;
+	if (physical_search && !name.empty() && name.front() == '/')
 		return files_.open(path = name);
 	if (angle)
 	{
 		SourceFile* match = search(start);
-		if (match != nullptr || c_source)
+		if (match != nullptr || physical_search)
 			return match;
 	}
 
@@ -618,7 +618,7 @@ SourceFile* Preprocessor::find_include(
 	// to the working directory. The C profile uses the path that named
 	// this inclusion and searches the configured quote and angle paths.
 	const SourceInclusion& inclusion = source_.current_inclusion();
-	const std::string& current = c_source ? inclusion.entry_name() : inclusion.presumed_name;
+	const std::string& current = physical_search ? inclusion.entry_name() : inclusion.presumed_name;
 	const std::size_t slash = current.rfind('/');
 	path.assign(current, 0, slash == std::string::npos ? 0 : slash + 1);
 	path.append(name);
@@ -627,14 +627,22 @@ SourceFile* Preprocessor::find_include(
 	if (!angle)
 		if (SourceFile* match = search(start))
 			return match;
-	return c_source || slash == std::string::npos ? nullptr : files_.open(path = name);
+	return physical_search || slash == std::string::npos ? nullptr : files_.open(path = name);
 }
 
 bool Preprocessor::can_include(const std::string& name, bool angle, bool next)
 {
 	std::string path;
 	int32_t index;
-	return find_include(name, angle, next, path, index) != nullptr;
+	if (find_include(name, angle, next, path, index) == nullptr)
+		return false;
+	// A successful existence probe can select a different preprocessing or
+	// named-module branch even without entering the file. Record the real
+	// selected resource, using the same side-dependency list as #embed.
+	const bool system = source_.current_inclusion().is_system(source_.directive_location()) ||
+		(index >= 0 && static_cast<size_t>(index) >= system_paths_);
+	embed_dependencies_.emplace_back(std::move(path), system);
+	return true;
 }
 
 void Preprocessor::include_file(const PPToken& directive, const std::string& name, bool angle, bool next)

@@ -62,12 +62,12 @@ bool SyntaxUnit::parse()
 	return tree_ != nullptr;
 }
 
-bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document)
+bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan)
 {
     document = {};
     try
     {
-        if (parser_.parse_module_intent_document(document)) return true;
+        if (parser_.parse_module_intent_document(document, scan)) return true;
         error_ = preprocessor_.describe(parser_.error_location(), "unsupported or invalid module inspection syntax");
     }
     catch (const ParseError& e) { error_ = preprocessor_.describe(e.location(), e.what()); }

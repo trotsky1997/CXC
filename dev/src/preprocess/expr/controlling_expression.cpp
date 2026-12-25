@@ -29,6 +29,19 @@ bool IsUnsignedLiteralType(FundamentalType type)
 	}
 }
 
+// [cpp.cond] performs integral type selection with intmax_t/uintmax_t
+// representations, not the candidate type widths of ordinary phase 7.
+// A validated integral spelling contains U/u only in an unsigned suffix.
+bool IsUnsignedPPInteger(const PPToken& pp, const NumberLiteral& number)
+{
+    if (number.integer > (UINT64_MAX >> 1))
+        return true;
+    for (uint32_t i = 0; i < pp.length; ++i)
+        if (pp.spelling[i] == 'u' || pp.spelling[i] == 'U')
+            return true;
+    return false;
+}
+
 bool SpellingIs(const PPToken& pp, const char* text)
 {
 	const size_t length = std::strlen(text);
@@ -258,7 +271,7 @@ void ControllingExpressionEvaluator::classify_number(const PPToken& pp)
 	if (number.binary && binary_literal_diagnostics_ != nullptr)
 		binary_literal_diagnostics_->diagnose_c23_binary_literal(pp);
 	token_.kind = TokenClass::Operand;
-	token_.value = PPValue{ number.integer, IsUnsignedLiteralType(number.type) };
+	token_.value = PPValue{ number.integer, IsUnsignedPPInteger(pp, number) };
 }
 
 void ControllingExpressionEvaluator::classify_character(const PPToken& pp)
@@ -279,6 +292,10 @@ void ControllingExpressionEvaluator::classify_character(const PPToken& pp)
 	const bool unsigned_char = character.type == FundamentalType::Char && plain_char_unsigned_;
 	if (character.type == FundamentalType::Char && !unsigned_char && bits >= 0x80)
 		bits |= ~static_cast<uint64_t>(0xFF);
+    // The normal wide code unit is a signed 32-bit value in the target
+    // model. A short wchar uses UnsignedShortInt and is never sign-extended.
+    if (character.type == FundamentalType::WcharT && (bits & UINT64_C(0x80000000)))
+        bits |= UINT64_C(0xFFFFFFFF00000000);
 	token_.value = PPValue{ bits, unsigned_char || IsUnsignedLiteralType(character.type) };
 }
 

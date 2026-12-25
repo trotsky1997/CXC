@@ -42,8 +42,8 @@ struct ControllingExpressionResult
 
 // Evaluates controlling expressions ([cpp.cond] 16.1) in one pass over the
 // pp-tokens, which are converted as they arrive: integer and character
-// literals of integral type become intmax_t or uintmax_t values (course
-// rule: the signedness of the phase-7 type decides), `true` and `false` are
+// literals of integral type are interpreted with intmax_t/uintmax_t ranges
+// after lexical validation; character code units retain their target signedness, `true` and `false` are
 // 1 and 0, `defined` asks the MacroDefinitionQuery, every other identifier
 // is 0, and operators and punctuators take their phase-7 meaning.
 //

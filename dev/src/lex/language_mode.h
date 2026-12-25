@@ -12,6 +12,17 @@ struct LanguageMode
 	uint8_t edition;
 	bool strict;
 	NumberDialect literals;
+	// Unqualified assignment tools consume the course-defined LF physical input.
+	bool course_source = false;
+
+	SourceTranslation source_translation() const
+	{
+		SourceTranslation translation;
+		translation.c_line_endings = !course_source;
+		translation.trigraphs = edition < 17;
+		translation.spaced_splices = edition >= 23;
+		return translation;
+	}
 
 	PPLexerOptions lexer_options() const
 	{
@@ -19,6 +30,7 @@ struct LanguageMode
 		options.digit_separators = HasNumberSyntax(literals, number_syntax::Separators);
 		options.binary_exponents = HasNumberSyntax(literals, number_syntax::HexFloat);
 		options.cxx_edition = edition;
+		options.crlf_splices = !course_source;
 		return options;
 	}
 };
@@ -47,6 +59,7 @@ inline LanguageMode ReadLanguageMode(const std::string& standard)
 inline LanguageMode ReadTokenToolMode(int argc, char** argv)
 {
 	LanguageMode mode = ReadLanguageMode("c++11");
+	mode.course_source = argc == 1;
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string argument(argv[i]);

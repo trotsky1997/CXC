@@ -4,7 +4,48 @@ This is the canonical assignment order for the active assignment buildout.
 Detailed contracts live in each `paN/README.md`; implementation is cumulative
 under `dev/` and `dev/src/`.
 
-**Four-part completion gate (2026-12-25, 03:55 SGT).** A functional checkbox requires implementation, corresponding positive/negative or regression test source, actual successful compilation/test execution, and the corresponding documentation draft. Prepare implementation, test source and draft before compiling or running tests; if prerequisites are not ready, write all three first, then compile and test after real dependencies are available. Source-ready, test-source-ready, draft-only, compile-only or untested platforms remain open. Record the test entry point, observed result, exact supported scope and draft path. Unverified examples and behavior must be explicitly pending. Preserve historical evidence only for its actual scope; do not count it as a new four-part acceptance without the draft, and fill missing documentation as work proceeds. A parent closes only after its required children and integration tests pass. Each of the 64 workstreams owns its [module documentation draft](docs/drafts/README.md), with 05A coordinating bilingual manuals/reference and 05B local site and docs CI integration. Do not publish, deploy or push. No unrelated baselines, hash checks, cross-review or premature optimization. Use CX dogfooding when available.
+## Milestone dependency stages (32 sequential, non-overlapping scopes)
+
+Each listed scope belongs to exactly one stage. For 03A and 18A, only the named subdomains belong to a stage. Open a stage only after its predecessor passes all original requirements in scope: implementation, test source (unit and appropriate instrumentation), documentation draft, and actual passing execution. Prerequisite tools and later evidence are not promoted to completion. Track changes through PRs. A stage-scoped release and milestone may be published only after that entire stage passes; no GitHub workflows or automatic deployment.
+
+- [x] **S01.** 03A PA1–4: preprocessing tokens, literals, conditional expressions, preprocessing and source dependency scanning; 18A Error/Result, shared ownership, allocator, and numeric policies.
+  - [x] Source-built pptoken, posttoken, ppexpr and preproc: all original tests pass without editing their inputs/references (67/67, 42/42, 21/21 and 125/125). Source-built CXC native also passes original lexer/driver positive and negative controls.
+  - [x] UTF-prefixed C++23 numeric character escapes use the representable code-unit range rather than Unicode scalar validity: actual preprocessing, native ELF/linked execution and five independent negative no-output cases passed; see [03A draft](docs/drafts/03A.md) and `native_numeric_utf_code_units_cli.py`.
+  - [x] PA3 phase-four signed/unsigned integer representation, signed wide numeric units, UTF code-unit types, ternary type and short-circuit arithmetic. Actual native preprocessing, compiled/linked program=42, and 6 diagnosed invalid expressions; 03A draft.
+  - [x] 03A stage-01 compiler half: separate original milestone tree with only stage-scoped changes, 255/255 original PA1–4 cases, six direct units and eleven actual user-entry fixtures pass (including source dependency scans). Earlier CRLF default regression corrected without changing original references. [Scope and evidence](docs/milestones/stage-01-compiler.md). The joint stage remains separate from this compiler result.
+- [ ] **S02.** 03A structural syntax and AST only; remaining 18A concrete text, containers and Regex (excluding CLI/config consumers).
+- [ ] **S03.** 03A type semantics, templates, constexpr and C++23/26/29 feature semantics (excluding stages 01/02).
+- [ ] **S04.** 03B and 18B.
+- [ ] **S05.** 16A, 30A and 31A.
+- [ ] **S06.** 06A and 07A.
+- [ ] **S07.** 12A and 12B.
+- [ ] **S08.** 33A and 15A.
+- [ ] **S09.** 01A, 28A, and 18A CLI/config consumers only.
+- [ ] **S10.** 07B and 28B.
+- [ ] **S11.** 16B and 29A.
+- [ ] **S12.** 30B and 31B.
+- [ ] **S13.** 29B and 32A.
+- [ ] **S14.** 04A.
+- [ ] **S15.** 01B and 32B.
+- [ ] **S16.** 09A and 09B.
+- [ ] **S17.** 13A and 13B.
+- [ ] **S18.** 15B and 33B.
+- [ ] **S19.** 21A and 21B.
+- [ ] **S20.** 24A and 24B.
+- [ ] **S21.** 19A.
+- [ ] **S22.** 22A, 22B and 19B.
+- [ ] **S23.** 27A and 27B.
+- [ ] **S24.** 02A and 20A.
+- [ ] **S25.** 02B and 20B.
+- [ ] **S26.** 10A and 10B.
+- [ ] **S27.** 23A and 23B.
+- [ ] **S28.** 25A, 25B and 08A.
+- [ ] **S29.** 26A, 26B and 08B.
+- [ ] **S30.** 06B, 14A and 14B.
+- [ ] **S31.** 11A and 11B.
+- [ ] **S32.** 04B, 05A and 05B.
+
+**Four-part completion gate (2026-12-25, 03:55 SGT).** A functional checkbox requires implementation, corresponding positive/negative or regression test source, actual successful compilation/test execution, and the corresponding documentation draft. Prepare implementation, test source and draft before compiling or running tests; if prerequisites are not ready, write all three first, then compile and test after real dependencies are available. Source-ready, test-source-ready, draft-only, compile-only or untested platforms remain open. Record the test entry point, observed result, exact supported scope and draft path. Unverified examples and behavior must be explicitly pending. Preserve historical evidence only for its actual scope; do not count it as a new four-part acceptance without the draft, and fill missing documentation as work proceeds. A parent closes only after its required children and integration tests pass. Each of the 64 workstreams owns its [module documentation draft](docs/drafts/README.md), with 05A coordinating bilingual manuals/reference and 05B local site and docs CI integration. Use a PR to track work; only publish a stage-scoped release and milestone after that full stage's gates pass. No GitHub workflows or automatic deployment. No unrelated baselines, hash checks, cross-review or premature optimization. Use CX dogfooding when available.
 
 | Range | Milestones |
 | --- | --- |
