@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
         assert(later && later.used == Device::gpu && !later.value.host_copy_performed);
         assert((later.value.bytes == std::vector<ByteClass>{ByteClass::space, ByteClass::digit}));
         assert(device_session.close(error));
+        assert(device_session.resident_bytes()==0);
         return 0;
     }
     assert(argc == 1);

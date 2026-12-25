@@ -68,7 +68,7 @@ def main():
         for name,source in [('default','constexpr Box a;'),('copy','static_assert(bad_copy());'),('move','static_assert(bad_move());'),('virtual_base','struct V{}; struct D:virtual V{constexpr D()=default;};'),('indirect_virtual_base','struct V{}; struct I:virtual V{}; struct D:I{constexpr D()=default;};')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('constant expression' in r.stderr or 'constexpr' in r.stderr or 'virtual base' in r.stderr),(name,r.stderr)
         print('NATIVE_CONSTEXPR_DEFAULTED_CONSTRUCTOR_PASS')
 if __name__=='__main__':

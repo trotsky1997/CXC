@@ -59,7 +59,7 @@ def main():
         for name,source in [('deleted','void bad(Noncopy& a){(void)auto(a);}'),('multiple','void bad(){(void)auto{1,2};}'),('empty','void bad(){(void)auto();}'),('void','void f(); void bad(){(void)auto(f());}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('auto cast' in r.stderr or 'deleted' in r.stderr),(name,r.stderr)
         print('NATIVE_AUTO_DECAY_COPY_PASS')
 if __name__=='__main__':

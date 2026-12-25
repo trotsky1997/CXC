@@ -45,6 +45,8 @@
 #include "support/tool_errors.h"
 #include "support/version.h"
 #include "syntax/syntax_unit.h"
+#include "driver/named_module_rule.h"
+#include <sstream>
 #include "wasm/backend.h"
 #include "wasm/assembly.h"
 
@@ -340,6 +342,7 @@ struct Invocation
 	bool function_sections = false;
 	bool preprocess_only = false;
 	bool preprocess_text = false;
+	std::string module_format, module_file, module_target;
 	bool dump_macros = false;
 	bool trace_includes = false;
 	bool assembler_version = false;
@@ -713,7 +716,15 @@ bool preprocess_option(const std::string& arg, Invocation& invocation)
 {
 	if (arg == "-E")
 		invocation.preprocess_only = true;
-	else if (arg == "-P")
+	else if (starts_with(arg,"-fdeps-format=") || starts_with(arg,"-fdeps-file=") || starts_with(arg,"-fdeps-target=")) {
+        auto& field = starts_with(arg,"-fdeps-format=") ? invocation.module_format :
+            starts_with(arg,"-fdeps-file=") ? invocation.module_file : invocation.module_target;
+        const auto value=arg.substr(arg.find('=')+1);
+        if (value.empty() || !field.empty()) throw InvocationError("empty or duplicate module dependency option: "+arg);
+        field=value;
+        invocation.preprocess_text=true;
+    }
+    else if (arg == "-P")
 		invocation.preprocess_text = true;
 	else if (arg == "-C")
 	{
@@ -2356,6 +2367,28 @@ int preprocess_mode(const Invocation& invocation)
 		else if (only_dependencies || input.kind != Input::Kind::Library)
 			throw InvocationError("preprocessing requires source inputs: " + input.name);
 	}
+	std::string rule_text;
+	if (!invocation.module_format.empty()) {
+		if (sources.size()!=1 || sources[0]->kind!=Input::Kind::Source || sources[0]->name=="-")
+			throw InvocationError("P1689 requires one named C++ source");
+		const auto& src=*sources[0];
+		const auto same = [&](const std::string& other) {
+			return !other.empty() && other!="-" &&
+				cxc::gpu_compile::same_compile_facts_path(invocation.module_file, other);
+		};
+		if (same(src.name) || same(path) || same(invocation.module_target) ||
+			(dependencies.mode==MakeDependencies::Mode::SideFile && same(side_dependencies_path(invocation,src.name))))
+			throw InvocationError("P1689 dependency output aliases another input or output");
+		syntax::SyntaxUnit unit(invocation.source_preprocessor(src),src.name);
+		syntax::ModuleIntentDocument doc;
+		if (!unit.inspect_module_source(doc,true))
+			throw InvocationError(unit.error());
+		for (const auto& header:unit.dependency_headers(true))
+			if (same(header)) throw InvocationError("P1689 dependency output aliases an included file");
+		std::ostringstream buffer;
+		write_named_module_rule(buffer,doc,invocation.module_target);
+		rule_text=buffer.str();
+	}
 	if (!only_dependencies && sources.size() != 1 && !path.empty())
 		throw InvocationError("cannot specify -o with -E and several inputs");
 	std::ofstream file;
@@ -2375,7 +2408,12 @@ int preprocess_mode(const Invocation& invocation)
 			return EXIT_FAILURE;
 	output.flush();
 	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (!out) return EXIT_FAILURE;
+    if (!rule_text.empty()) {
+        std::ofstream ddi(invocation.module_file,std::ios::binary);
+        if (!ddi || !(ddi << rule_text).flush()) throw InputOutputError("cannot write "+invocation.module_file);
+    }
+    return EXIT_SUCCESS;
 }
 
 } // namespace
@@ -2401,6 +2439,12 @@ int debug_type_request(const std::string& arg)
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
     const Invocation invocation = parse(args, base);
+    if (!invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty()) {
+        if (!invocation.preprocess_only || invocation.module_format!="p1689r5" ||
+            invocation.module_file.empty() || invocation.module_file=="-" || invocation.module_target.empty() ||
+            invocation.dump_macros || invocation.dependencies.mode==MakeDependencies::Mode::Only)
+            throw InvocationError("P1689 scan requires -E, -fdeps-format=p1689r5, -fdeps-file=PATH, -fdeps-target=OUTPUT");
+    }
     if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile &&
         (!invocation.compile_facts_output.empty() || !invocation.link_facts_output.empty()))
     {

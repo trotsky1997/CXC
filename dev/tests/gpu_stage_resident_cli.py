@@ -62,6 +62,20 @@ class ResidentSessionCLI(unittest.TestCase):
         self.assertIn(3, ops[7]["dirty"])
         self.assertFalse(ops[8]["ok"])
 
+    def test_batch_statuses_and_input_transfer_provenance(self):
+        status, doc = self.invoke(
+            "budget 8\nput 7 1 6162\nput 7 2 3362\n"
+            "classify-batch 7 2 7 1 9 1\ncancel\nclassify-batch 7 2\n"
+            "clear-cancel\ndrop 7\nclose\n")
+        self.assertNotEqual(status, 0)
+        operations = doc["operations"]
+        rows = operations[2]["items"]
+        self.assertEqual([r["status"] for r in rows], ["classified","stale-generation","missing-material"])
+        self.assertEqual((rows[0]["execution"],rows[0]["allocation"],rows[0]["byteCount"]), ("cpu","cpu",2))
+        self.assertIs(rows[0]["hostCopyPerformed"], True)
+        self.assertEqual(operations[4]["items"][0]["status"], "cancelled")
+        self.assertEqual(doc["retainedBytes"], 0)
+
     def test_missing_budget(self):
         status, doc = self.invoke("put 1 2 61\n")
         self.assertNotEqual(status, 0)

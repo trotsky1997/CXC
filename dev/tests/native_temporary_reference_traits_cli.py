@@ -39,7 +39,7 @@ static_assert(!constructs<const int&, int&>);
 """, encoding='ascii')
         profile = [str(args.compiler.resolve()), '--backend=native', '--compile-device=cpu']
         for standard in ('c++23', 'c++29'):
-            result = subprocess.run(profile + ['-std=' + standard, '--emit-editor-facts', str(source)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=' + standard, str(source)],
                                     text=True, capture_output=True)
             assert result.returncode == 0, result.stderr + result.stdout
         source.write_text("""
@@ -48,7 +48,7 @@ static_assert(!constructs<const int&, int&>);
 #endif
 int older_edition;
 """, encoding='ascii')
-        result = subprocess.run(profile + ['-std=c++20', '--emit-editor-facts', str(source)],
+        result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=c++20', str(source)],
                                 text=True, capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
 

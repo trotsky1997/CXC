@@ -34,7 +34,7 @@ def main():
         assert subprocess.run([str(exe), 'negative'], timeout=20).returncode == 2
         source = d / 'wrong-layout.cpp'
         source.write_text('#include "abi.h"\nstatic_assert(sizeof(Mixed)==8);\n', encoding='ascii')
-        result = subprocess.run(profile + ['-I', str(fixtures), '--emit-editor-facts', str(source)],
+        result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-I', str(fixtures), str(source)],
                                 text=True, capture_output=True, timeout=60)
         assert result.returncode != 0 and 'static assertion' in result.stderr, result.stderr
 

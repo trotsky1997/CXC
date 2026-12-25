@@ -121,7 +121,7 @@ int main(int argc, char** argv)
 			return RunNotImplementedBatchMode();
 
 		const LanguageMode mode = ReadTokenToolMode(argc, argv);
-		SourceBuffer source = SourceBuffer::ReadFrom(cin);
+		SourceBuffer source = SourceBuffer::ReadFrom(cin, mode.source_translation());
 		PPLexer lexer(source, mode.lexer_options());
 		MockMacroDefinitions macros;
 		ControllingExpressionEvaluator evaluator(macros, mode.literals);

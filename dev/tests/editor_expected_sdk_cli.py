@@ -18,10 +18,10 @@ def main():
         parser.error('actual SDK <expected> required')
     if not (args.target_include/'bits/c++config.h').is_file():
         parser.error('actual target SDK c++config.h required')
-    profile = [str(args.compiler.resolve()), '--backend=native', '--compile-device=cpu',
+    profile = [str(args.compiler.resolve()), "emit", "editor-facts", '--backend=native', '--compile-device=cpu',
                '--target=linux', '-std=c++29', '-D_POSIX_C_SOURCE=200809L',
                '-I'+str(args.cxx_include.resolve()), '-I'+str(args.target_include.resolve()),
-               *('-I'+str(p.resolve()) for p in args.include), '--emit-editor-facts']
+               *('-I'+str(p.resolve()) for p in args.include)]
     prefix = """#include <expected>
 #ifndef __cpp_lib_expected
 #error "actual SDK expected feature not enabled"

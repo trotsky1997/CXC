@@ -30,7 +30,7 @@ def main():
         report=root/"facts.json"
         source.write_text(SOURCE)
         proc=subprocess.run([str(a.compiler.resolve(strict=True)),"--backend=native","--compile-device=cpu",
-            "--target=linux","-std=c++23","-fsyntax-only","--emit-compile-facts="+str(report),str(source)],
+            "--target=linux","-std=c++23","-fsyntax-only","--compile-facts", str(report),str(source)],
             cwd=root,capture_output=True,text=True,timeout=40)
         print("actual native compile-facts",proc.returncode,repr(proc.stdout),repr(proc.stderr),flush=True)
         assert proc.returncode==0

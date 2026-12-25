@@ -15,8 +15,8 @@ def main():
     source = directory / 'facts.cpp'
     source.write_text('int double_value(int x) { return 2*x; }\n'
                       'int main() { int values[3] = {1,2,3}; return double_value(values[1]); }\n', encoding='utf8')
-    args = [str(options.compiler.resolve()), '--backend=native', '--compile-device=cpu',
-            '-std=c++29', '--emit-editor-facts', str(source)]
+    args = [str(options.compiler.resolve()), "emit", "editor-facts", '--backend=native', '--compile-device=cpu',
+            '-std=c++29',  str(source)]
     run = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert run.returncode == 0, run.stderr
     report = json.loads(run.stdout)

@@ -16,15 +16,15 @@ def main():
 constexpr int f() { if consteval { return 1; } else { return 2; } }
 constexpr int g() { if ! consteval { return 3; } else { return 4; } }
 """, encoding='ascii')
-        profile = [str(args.compiler.resolve()), '--backend=native', '-std=c++23']
+        profile = [str(args.compiler.resolve()), 'emit', 'ast', '--backend=native', '-std=c++23']
         ast = Path(tmp) / 'ast.txt'
-        run = subprocess.run(profile + ['--emit-ast', str(source), '-o', str(ast)],
+        run = subprocess.run(profile + [str(source), '-o', str(ast)],
                              text=True, capture_output=True)
         assert run.returncode == 0, run.stderr + run.stdout
         dump = ast.read_text(encoding='utf8')
         assert 'consteval positive' in dump and 'consteval negated' in dump, dump
         source.write_text('int bad(){ if consteval return 1; }', encoding='ascii')
-        run = subprocess.run(profile + ['--emit-ast', str(source), '-o', str(ast)],
+        run = subprocess.run(profile + [str(source), '-o', str(ast)],
                              text=True, capture_output=True)
         assert run.returncode != 0, run.stdout
 

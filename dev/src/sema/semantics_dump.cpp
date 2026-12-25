@@ -1282,9 +1282,18 @@ void Printer::node(const Item& item, std::vector<Item>& stack)
 		const syntax::SubscriptExpr& subscript = static_cast<const syntax::SubscriptExpr&>(*expr);
 		header("subscript-expression", category, type);
 		end();
-		const bool commuted = (facts->flags & kCommuted) != 0;
-		push(stack, commuted ? subscript.base : subscript.index, depth + 1);
-		push(stack, commuted ? subscript.index : subscript.base, depth + 1);
+		if (subscript.extended_subscript)
+		{
+			for (uint32_t i = subscript.multi_arguments.size; i > 0; --i)
+				push(stack, subscript.multi_arguments[i - 1], depth + 1);
+			push(stack, subscript.base, depth + 1);
+		}
+		else
+		{
+			const bool commuted = (facts->flags & kCommuted) != 0;
+			push(stack, commuted ? subscript.base : subscript.index, depth + 1);
+			push(stack, commuted ? subscript.index : subscript.base, depth + 1);
+		}
 		return;
 	}
 	case syntax::ExprKind::Member:

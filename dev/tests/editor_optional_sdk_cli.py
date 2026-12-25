@@ -32,13 +32,13 @@ int other() { return foreign::optional<int>{}.value(); }
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / 'optional-sdk.cpp'
         path.write_text(source, encoding='ascii')
-        command = [str(args.compiler.resolve()), '--backend=native', '--compile-device=cpu',
+        command = [str(args.compiler.resolve()), "emit", "editor-facts", '--backend=native', '--compile-device=cpu',
                    '-std=c++29',
                    *(['-D_POSIX_C_SOURCE=200809L'] if args.posix_2008 else []),
                    '-I' + str(args.cxx_include.resolve()),
                    '-I' + str(args.target_include.resolve()),
                    *('-I' + str(include.resolve()) for include in args.include),
-                   '--emit-editor-facts', str(path)]
+                    str(path)]
         run = subprocess.run(command, text=True, stdout=subprocess.PIPE)
         if run.returncode:
             raise SystemExit(run.returncode)

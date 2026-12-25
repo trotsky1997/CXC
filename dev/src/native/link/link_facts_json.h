@@ -1,6 +1,7 @@
 #pragma once
 
 #include "native/link/linker.h"
+#include "support/json_string.h"
 
 #include <cstdint>
 #include <ostream>
@@ -9,26 +10,8 @@
 namespace native { namespace link {
 namespace link_facts_json_detail {
 
-inline void write_string(std::ostream& out, const std::string& value)
-{
-    static const char hex[] = "0123456789abcdef";
-    out.put('"');
-    for (unsigned char c : value) {
-        switch (c) {
-        case '"': out << "\\\""; break;
-        case '\\': out << "\\\\"; break;
-        default:
-            if (c < 0x20) {
-                out << "\\u00";
-                out.put(hex[c >> 4]);
-                out.put(hex[c & 15]);
-            } else {
-                out.put(static_cast<char>(c));
-            }
-        }
-    }
-    out.put('"');
-}
+using support::write_json_string;
+inline void write_string(std::ostream& out, const std::string& value) { write_json_string(out,value); }
 
 inline const char* device_name(RelocationDevice device)
 {

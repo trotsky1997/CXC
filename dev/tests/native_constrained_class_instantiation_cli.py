@@ -26,7 +26,7 @@ template struct X<true>;
 extern "C" void exercise(){ X<true> a; X<false> b; a.needs_true();b.needs_false(); }
 """,encoding='ascii')
         ir=d/'good.lowir'
-        r=subprocess.run(profile+['--emit-lowir',str(src),'-o',str(ir)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(src), '-o', str(ir)],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,r.stderr
         definitions=[line for line in ir.read_text().splitlines() if line.startswith('function @')]
         assert sum('needs_true' in line for line in definitions)==1,definitions
@@ -45,7 +45,7 @@ extern "C" void exercise(){ X<true> a; X<false> b; a.needs_true();b.needs_false(
 template<bool B> struct X {void bad() requires B {static_assert(!B);} };
 template struct X<true>;
 """,encoding='ascii')
-        r=subprocess.run(profile+['--emit-lowir',str(bad),'-o',str(d/'bad.lowir')],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(bad), '-o', str(d/'bad.lowir')],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'static assertion failed' in r.stderr,r.stderr
 
 if __name__=='__main__':

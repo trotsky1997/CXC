@@ -11,6 +11,27 @@ bool word(const ParseToken& token,const char* text) {
     return token.is_identifier() && token.identifier->length==size &&
         std::memcmp(token.identifier->spelling,text,size)==0;
 }
+// A module/import declaration permits an attribute-specifier-seq.
+// Scan balanced token groups without interpreting attribute semantics: that
+// belongs to the actual compilation, not the dependency discovery pass.
+bool skip_attributes(ParseTokenStream& tokens,uint32_t& next) {
+    while(tokens.peek(next).is(TokenKind::OP_LSQUARE) &&
+          tokens.peek(next+1).is(TokenKind::OP_LSQUARE)) {
+        std::vector<TokenKind> close{TokenKind::OP_RSQUARE,TokenKind::OP_RSQUARE};
+        next+=2;
+        while(!close.empty()) {
+            const auto token=tokens.peek(next++);
+            if(token.is_end() || next>8192)return false;
+            if(token.is(close.back())) {close.pop_back();continue;}
+            if(token.is(TokenKind::OP_LSQUARE))close.push_back(TokenKind::OP_RSQUARE);
+            else if(token.is(TokenKind::OP_LPAREN))close.push_back(TokenKind::OP_RPAREN);
+            else if(token.is(TokenKind::OP_LBRACE))close.push_back(TokenKind::OP_RBRACE);
+            else if(token.is(TokenKind::OP_RSQUARE)||token.is(TokenKind::OP_RPAREN)||
+                    token.is(TokenKind::OP_RBRACE)||(close.size()<=2&&token.is(TokenKind::OP_SEMICOLON)))return false;
+        }
+    }
+    return true;
+}
 bool append_name(ParseTokenStream& tokens,uint32_t& next,std::string& name) {
     auto token=tokens.peek(next);
     if(!token.is_identifier())return false;
@@ -79,7 +100,7 @@ std::optional<NativeModuleIntent> inspect_native_module_intent(ParseTokenStream&
         } else if(module) result.kind=result.exported?"module-interface":"module-implementation";
         else result.kind=result.name=="std" || result.name=="std.compat"?"standard-library-import":"module-import";
     }
-    if(!tokens.peek(next).is(TokenKind::OP_SEMICOLON))return std::nullopt;
+    if(!skip_attributes(tokens,next)||!tokens.peek(next).is(TokenKind::OP_SEMICOLON))return std::nullopt;
     result.recognized_tokens = next + 1;
     result.complete_introducer = true;
     return result;

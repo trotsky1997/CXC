@@ -269,6 +269,7 @@ bool FunctionLowering::side_effect_free(const syntax::Expr* expr, bool read, uin
 {
 	const syntax::Expr* e = WithoutParentheses(expr);
 	if (depth > 64 || e->facts == nullptr || e->facts->type == nullptr ||
+		(e->facts->flags & sema::kOperatorCall) != 0 ||
 		(read && (e->facts->type->cv & (sema::kVolatile | sema::kAtomic)) != 0))
 		return false;
 	switch (e->kind)
@@ -2910,7 +2911,7 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 	// parameter takes zero (13.5.7).
 	const syntax::Expr* e = WithoutParentheses(&expr);
 	const sema::FunctionEntity* function = static_cast<const sema::FunctionEntity*>(e->facts->entity);
-	const syntax::Expr* operands[2] = { nullptr, nullptr };
+	std::vector<const syntax::Expr*> operands(2, nullptr);
 	uint32_t count = 0;
 	bool postfix = false;
 	switch (e->kind)
@@ -2922,10 +2923,20 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		count = 2;
 		break;
 	case syntax::ExprKind::Subscript:
-		operands[0] = static_cast<const syntax::SubscriptExpr*>(e)->base;
-		operands[1] = static_cast<const syntax::SubscriptExpr*>(e)->index;
-		count = 2;
+	{
+		const auto& subscript = static_cast<const syntax::SubscriptExpr&>(*e);
+		operands[0] = subscript.base;
+		if (subscript.extended_subscript)
+		{
+			operands.resize(1);
+			for (const syntax::Expr* argument : subscript.multi_arguments)
+				operands.push_back(argument);
+		}
+		else
+			operands[1] = subscript.index;
+		count = static_cast<uint32_t>(operands.size());
 		break;
+	}
 	case syntax::ExprKind::Postfix:
 		postfix = true;
 		// fall through

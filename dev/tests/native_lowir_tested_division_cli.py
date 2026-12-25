@@ -25,8 +25,8 @@ def main():
         d = Path(tmp)
         lowir = d / 'probe.lowir'
         obj = d / 'probe.o'
-        for output, option in ((lowir, '--emit-lowir'), (obj, '-c')):
-            result = subprocess.run(profile + [option, str(fixtures/'probe.cpp'), '-o', str(output)],
+        for output, option in ((lowir, [profile[0], "emit", "lowir", *profile[1:]]), (obj, [*profile, "-c"])):
+            result = subprocess.run([*option, str(fixtures/'probe.cpp'), '-o', str(output)],
                                     text=True, capture_output=True, timeout=60)
             assert result.returncode == 0, result.stderr + result.stdout
         emitted = lowir.read_text()

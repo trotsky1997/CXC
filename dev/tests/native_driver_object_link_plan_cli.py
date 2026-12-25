@@ -29,9 +29,9 @@ def main():
         tail=['good.o','-Xlinker','--json','-lfoo','-lbar','-o','app']
         canonical=run('plan',*common,*tail,'--json')
         legacy=run('--print-plan',*common,*tail,'--json')
-        assert canonical.returncode==legacy.returncode==0,(canonical.stderr,legacy.stderr)
+        assert canonical.returncode==0 and legacy.returncode==2,(canonical.stderr,legacy.stderr)
         doc=json.loads(canonical.stdout)
-        assert doc==json.loads(legacy.stdout),doc
+        assert not json.loads(legacy.stdout)["ok"]
         assert doc['schema']=='cxc.driver.v1' and doc['backend']=='native',doc
         assert doc['linker']=='native-auto' and doc['argv'][-len(tail):]==tail,doc
         assert {x.name for x in d.iterdir()}==before and not (d/'app').exists()

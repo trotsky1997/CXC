@@ -62,7 +62,7 @@ def main():
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(PREFIX+'void bad(const P& x,const P& y){x=y;}\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'no viable assignment operator' in r.stderr,r.stderr
         print('NATIVE_SDK_PAIR_CONST_ASSIGN_PASS')
 if __name__=='__main__':

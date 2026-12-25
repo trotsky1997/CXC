@@ -42,7 +42,7 @@ extern "C" sdk_size_t abi_probe(sdk_ptrdiff_t x) { return static_cast<sdk_size_t
             invalid = d / 'invalid.cpp'
             invalid.write_text('typedef __SIZE_TYPE__ S; static_assert(__is_same(S,unsigned long long));\n',
                                encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(invalid)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(invalid)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr
 

@@ -54,7 +54,7 @@ extern "C" int exercise(){return g<S>(3)+h(E<S>{},1);}
         for name,source in bad.items():
             f=d/(name+'.cpp')
             f.write_text('struct S{static int make();};template<int N> struct Box{int a[N];};\n'+source,encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(f)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(f)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diagnostic in r.stderr,(name,r.stderr)
 
 if __name__=='__main__':

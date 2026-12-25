@@ -47,13 +47,13 @@ int present_and_not_absent;
         profile = [str(args.compiler.resolve()), '--backend=native', '--compile-device=cpu',
                    '-I' + str(includes)]
         for standard in ('c++17', 'c++23'):
-            result = subprocess.run(profile + ['-std=' + standard, '--emit-editor-facts', str(source)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=' + standard, str(source)],
                                     text=True, capture_output=True)
             assert result.returncode == 0, result.stderr
             names = {e.get('name') for e in json.loads(result.stdout)['entities']}
             assert {'hosted_or_present', 'hosted_or_absent', 'present_and_not_absent'} <= names
         source.write_text('#if 1 || __has_include(123)\nint x;\n#endif\n', encoding='ascii')
-        invalid = subprocess.run(profile + ['-std=c++23', '--emit-editor-facts', str(source)],
+        invalid = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=c++23', str(source)],
                                  text=True, capture_output=True)
         assert invalid.returncode != 0 and 'expected a header name' in invalid.stderr
 

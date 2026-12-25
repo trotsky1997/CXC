@@ -88,7 +88,7 @@ long double ld_limits[] = {__LDBL_MIN__, __LDBL_MAX__, __LDBL_EPSILON__, __LDBL_
                             (0, 0x3f8f000000000000), (1, 0)]
                 assert ld == b''.join(struct.pack('<QQ', *v) for v in expected)
             src.write_text('static_assert(__FLT_MIN__ == __FLT_DENORM_MIN__);\n', encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(src)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(src)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr, result.stderr
 

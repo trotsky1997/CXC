@@ -11,7 +11,7 @@ constexpr int32_t kEndOfSource = -1;
 // One character of the translated source together with the physical bytes
 // it came from. `begin` is after any line splices deleted in front of the
 // character, so `end - begin` differs from the character's UTF-8 length
-// exactly when phase 1 replaced a trigraph or mapped a Windows-1252 byte.
+// exactly when translation replaced a trigraph or deleted physical bytes.
 struct SourceChar
 {
 	int32_t code_point;
@@ -40,7 +40,7 @@ public:
 	bool spliced_new_line(uint32_t from, uint32_t newline, bool consumed = false) const;
 
 	// The next character at or after `offset` with physical characters
-	// mapped (UTF-8, or Windows-1252 for a stray continuation byte),
+	// decoded from UTF-8,
 	// trigraphs replaced and backslash-new-line splices deleted.
 	// `comment` is the hosted lexer's opaque comment-byte view. It keeps
 	// ASCII delimiters and phase 1-2 translation while ignoring byte encoding.

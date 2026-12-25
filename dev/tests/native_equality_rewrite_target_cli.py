@@ -67,7 +67,7 @@ def main():
         for name,source in [('member_eq','bool bad(){return 1==Match{1};}'),('member_ne','bool bad(){return 1!=Match{1};}'),('namespace_eq','bool bad(){return 1==Ns::M{1};}'),('namespace_ne','bool bad(){return 1!=Ns::M{1};}'),('deleted_ne','bool bad(){return 1==Deleted{};}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('operands' in r.stderr or 'overload' in r.stderr or 'comparison' in r.stderr),(name,r.stderr)
         print('NATIVE_EQUALITY_REWRITE_TARGET_PASS')
 if __name__=='__main__':

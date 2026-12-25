@@ -26,7 +26,7 @@ def main():
         assert len(literals)==256
         name='--json'
         # Canonical exact limit with option-looking and non-ASCII literals.
-        r,current=run('interpret','--print-plan','--json','-std=c23','bad.c',
+        r,current=run("plan", 'interpret','--json','-std=c23','bad.c',
                       '--program-name',name,'--argv','--',*literals)
         assert r.returncode==0 and current['format']=='cxc.interpret.plan.v1',current
         assert current['sourceCount']==1 and current['language']=='c' and current['machineCode'] is False
@@ -37,12 +37,12 @@ def main():
         assert current['interpreterArgv'][1:-2]==expected,current['interpreterArgv']
         assert current['interpreterArgv'][-2:] == ['--json','<temporary>/program-0.lowir']
         # The old argv spelling must preserve exactly the same plan.
-        r,legacy=run('--interpret','--print-plan','--json','-std=c23','bad.c',
-                     '--interpret-program-name',name,'--interpret-argv',
-                     *['--interpret-program-arg='+v for v in literals])
+        r,legacy=run("plan", 'interpret','--json','-std=c23','bad.c',
+                     '--program-name',name,'--argv',
+                     *['--program-arg='+v for v in literals])
         assert r.returncode==0 and current==legacy,(r.returncode,legacy)
         # The next argument is rejected by the driver, not by a missing engine.
-        r,overflow=run('interpret','--print-plan','--json','-std=c23','bad.c',
+        r,overflow=run("plan", 'interpret','--json','-std=c23','bad.c',
                        '--',*literals,'extra')
         assert r.returncode!=0 and overflow['format']=='cxc.interpret.v1' and not overflow['ok'],overflow
         assert 'program argument count exceeds 256' in overflow['error']['message'],overflow

@@ -46,7 +46,7 @@ extern "C" int move_indirect(M<false> w) {return w.n;}
 extern "C" int distinct_indirect(Different<true> w) {return w.n;}
 """, encoding='ascii')
         ir=d/'native.lowir'
-        result=subprocess.run(profile+['--emit-lowir',str(src),'-o',str(ir)],capture_output=True,text=True,timeout=120)
+        result=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(src), '-o', str(ir)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0,result.stderr
         text=ir.read_text()
         def sig(name):

@@ -48,7 +48,7 @@ def main():
         for name,source in [('primary','Unsupported<long> bad;'),('branch','auto bad=only_int(3L);'),('function','auto bad=never_call<int>();'),('outside','static_assert(false,"outside");')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'static assertion' in r.stderr,(name,r.stderr)
         print('NATIVE_TEMPLATE_STATIC_ASSERT_FALSE_PASS')
 if __name__=='__main__':

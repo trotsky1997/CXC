@@ -20,7 +20,7 @@ def main():
         d = Path(tmp)
         obj, material = d/'probe.o', d/'facts.json'
         result = subprocess.run(common + ['--compile-device=cpu', '-O2', '-c',
-                                          '--emit-compile-facts='+str(material),
+                                          '--compile-facts',str(material),
                                           str(fixtures/'probe.cpp'), '-o', str(obj)],
                                 text=True, capture_output=True, timeout=60)
         assert result.returncode == 0, result.stderr + result.stdout

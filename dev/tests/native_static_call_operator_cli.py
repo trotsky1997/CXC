@@ -63,7 +63,7 @@ extern "C" int call_static(int x) {
             ('c++23', 'int operator()(int);'),
         ):
             source.write_text(invalid, encoding='ascii')
-            result = subprocess.run(profile + ['-std=' + standard, '--emit-editor-facts', str(source)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std=' + standard, str(source)],
                                     text=True, capture_output=True)
             assert result.returncode != 0, (standard, invalid, result.stdout)
 

@@ -60,7 +60,7 @@ extern "C" int exercise() {
                             ('fallback','void bad(){R<false> x;}')]:
             invalid=d/(name+'.cpp')
             invalid.write_text(CLASSES+source,encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(invalid)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(invalid)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'deleted' in r.stderr,(name,r.stderr)
 
 if __name__=='__main__':

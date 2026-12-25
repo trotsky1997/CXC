@@ -40,8 +40,8 @@ def main():
     )
 
     result = subprocess.run(
-        [str(args.cxc.resolve()), "--backend=native", "-std=c++23",
-         "--compile-device=gpu", "--emit-editor-facts", str(source)],
+        [str(args.cxc.resolve()), "emit", "editor-facts", "--backend=native", "-std=c++23",
+         "--compile-device=gpu",  str(source)],
         cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -59,7 +59,7 @@ def main():
         for name,source in [('outside','void bad(){if(true) done: }'),('cross_init','void bad(){goto done; int x=1; done:}'),('case_outside','void bad(){case 1:}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('syntax error' in r.stderr or 'case' in r.stderr or 'initializ' in r.stderr or 'jump' in r.stderr),(name,r.stderr)
         print('NATIVE_TERMINAL_LABEL_PASS')
 if __name__=='__main__':

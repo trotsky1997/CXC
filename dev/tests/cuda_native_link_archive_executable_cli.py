@@ -93,7 +93,7 @@ def main():
             run([cc, "-m64", "-c", f"{name}.s", "-o", f"{name}.o"], directory)
         run([ar, "rcs", "libfixture.a", "provider.o", "unused.o"], directory)
         run([
-            cxc, "--internal-link", "-nostdlib", "--compile-device=gpu", "--emit-link-facts=link.json",
+            cxc, "--internal-link", "-nostdlib", "--compile-device=gpu", "--link-facts", "link.json",
             "start.o", "libfixture.a", "-o", "fixture-exe",
         ], directory)
         facts = json.loads((directory / "link.json").read_text(encoding="utf-8"))

@@ -21,7 +21,7 @@ class NativeEditorFacts(unittest.TestCase):
                 (root / name).write_bytes(contents.encode("utf-8"))
                 images[name] = contents.encode("utf-8")
             process = subprocess.run(
-                [self.compiler, "--backend=native", "--emit-editor-facts",
+                [self.compiler, "emit", "editor-facts", "--backend=native", 
                  "--compile-device=cpu", str(source), "-o", str(output)],
                 cwd=root, capture_output=True, text=True, check=False,
             )
@@ -39,7 +39,7 @@ class NativeEditorFacts(unittest.TestCase):
                 encoding="utf-8",
             )
             process = subprocess.run(
-                [self.compiler, "--backend=native", "--emit-editor-facts",
+                [self.compiler, "emit", "editor-facts", "--backend=native", 
                  "--compile-device=" + device, str(source), "-o", str(output)],
                 cwd=root, capture_output=True, text=True, check=False,
             )

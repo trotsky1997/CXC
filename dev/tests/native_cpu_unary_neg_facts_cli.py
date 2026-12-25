@@ -27,7 +27,7 @@ extern "C" unsigned neg_unknown(unsigned x) {return accept32(-x);}
 """, encoding='ascii')
         obj, material = d/'neg.o', d/'facts.json'
         result = subprocess.run(profile + ['-O2', '-c', str(src), '-o', str(obj),
-                                            '--emit-compile-facts='+str(material)], text=True,
+                                            "--compile-facts", str(material)], text=True,
                                 capture_output=True, timeout=60)
         assert result.returncode == 0, result.stderr + result.stdout
         report = json.loads(material.read_text())

@@ -30,9 +30,16 @@ def main():
         args = ("-c", "good.cpp", "-o", "never.o")
         canonical = plan(*args)
         legacy = run("--print-plan", "--backend=native", *args, "--json")
-        assert legacy.returncode == 0, legacy.stderr
-        assert canonical == json.loads(legacy.stdout)
+        assert legacy.returncode == 2 and not json.loads(legacy.stdout)["ok"]
         assert not (cwd / "never.o").exists()
+
+        for spelling in ("--plan","--print-config","--print-plan"):
+            rejected = run(spelling,"--backend=native","-c","good.cpp","-o","untouched","--json")
+            assert rejected.returncode == 2 and not json.loads(rejected.stdout)["ok"]
+            assert not (cwd/"untouched").exists()
+        assert run("plan","repl","--json").returncode == 2
+        assert "Usage: cxc plan" in run("help","plan").stdout
+        assert "Usage: cxc plan" in run("plan","--help").stdout
 
         # Value tokens that look like top-level flags stay opaque.
         forwarded = plan("good.cpp", "-Xlinker", "--json", "-lfirst", "-lsecond",
@@ -56,7 +63,7 @@ def main():
         # This must stay a query even when the underlying action is interpret.
         # A malformed actual source would fail interpretation or compilation.
         (cwd / "broken.cpp").write_text("not valid C++\n", encoding="utf8")
-        result = run("plan", "--backend=native", "--interpret", "broken.cpp", "--json")
+        result = run("plan", "interpret", "--backend=native", "broken.cpp", "--json")
         assert result.returncode == 0, result.stderr or result.stdout
         interp = json.loads(result.stdout)
         assert interp["format"] == "cxc.interpret.plan.v1"

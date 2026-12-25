@@ -57,7 +57,7 @@ def main():
             ('c++23','static','struct S{static int f(int);int f(int) const&&;};','static and a non-static')]:
             bad=d/(name+'.cpp')
             bad.write_text(source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['-std='+standard,'--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std='+standard, str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diag in r.stderr,(name,r.stderr)
         print('MIXED_CV_REF_OVERLOAD_PASS')
 if __name__=='__main__':

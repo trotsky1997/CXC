@@ -23,12 +23,12 @@ def main():
                    "int main() { int values[3] = {2,3,4}; int& x=values[1]; x+=4; return square(x)+values[0]; }\n",
                    encoding="utf8")
     compiler = options.compiler.resolve()
-    flags = ["--backend=native","--interpret","--json"]
+    flags = ["--backend=native","interpret","--json"]
     result = json.loads(run(compiler, flags + ["-std=c++29", str(cxx)], root))
     assert result["ok"] and result["value"] == 51, result
     c = root / "arguments.c"
     c.write_text("int main(int argc,char** argv) { return argc + (argv[1][0]=='a' ? 10 : 0); }\n", encoding="utf8")
-    result = json.loads(run(compiler, flags + ["--interpret-argv", "--interpret-program-arg=alpha",
+    result = json.loads(run(compiler, flags + ["--argv", "--program-arg=alpha",
                        "-std=c23", str(c)], root))
     assert result["ok"] and result["value"] == 12 and result["argv"][1] == "alpha", result
     repl = root / "session.repl"

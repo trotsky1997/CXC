@@ -44,7 +44,7 @@ int main(int argc, char** argv)
 			return RunNotImplementedBatchMode();
 
 		const LanguageMode mode = ReadTokenToolMode(argc, argv);
-		SourceBuffer source = SourceBuffer::ReadFrom(cin);
+		SourceBuffer source = SourceBuffer::ReadFrom(cin, mode.source_translation());
 		DebugPPTokenStream output;
 		try
 		{

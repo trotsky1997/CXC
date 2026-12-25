@@ -38,23 +38,22 @@ def main():
         current = record("interpret", "--json", "-std=c++29", "scalar.cpp",
                          "--entry", "add", "--arg=i32:19", "--arg", "i32:23",
                          "--max-steps=1000")
-        legacy = record("--interpret", "--json", "-std=c++29", "scalar.cpp",
-                        "--interpret-entry", "add", "--interpret-arg=i32:19",
-                        "--interpret-arg", "i32:23", "--interpret-max-steps=1000")
-        assert current["value"] == legacy["value"] == 42
-        assert current["type"] == legacy["type"] == "i32"
-
+        assert current["value"]==42 and current["type"]=="i32"
+        for removed in ("--interpret","--mode=interpret","--execution-mode=interpret"):
+            rejected=run(removed,"--json","scalar.cpp")
+            assert rejected.returncode==2 and not json.loads(rejected.stdout)["ok"]
+        invalid=run("interpret","--json","scalar.cpp","--interpret-entry=add")
+        assert invalid.returncode!=0 and not json.loads(invalid.stdout)["ok"]
         literal = ["--json", "", "--", "x y"]
         current = record("interpret", "--json", "-std=c23", "args.c", "--", *literal)
-        legacy = record("--interpret", "--json", "-std=c23", "args.c", "--interpret-argv",
-                        *["--interpret-program-arg=" + item for item in literal])
-        assert current["value"] == legacy["value"] == 42
-        assert current["argv"] == legacy["argv"] == ["args.c", *literal]
+        explicit = record("interpret","--json","-std=c23","args.c","--argv",
+                          *["--program-arg="+item for item in literal])
+        assert current["value"]==explicit["value"]==42 and current["argv"]==explicit["argv"]==["args.c",*literal]
         overridden = record("interpret", "--json", "args.c", "--program-name", "--",
                             "--argv", "--", *literal)
         assert overridden["value"] == 42 and overridden["argv"] == ["--", *literal]
 
-        plan = record("interpret", "--json", "--print-plan", "broken.cpp",
+        plan = record("plan", "interpret", "--json",  "broken.cpp",
                       "--", "--json", "", "--",
                       schema="cxc.interpret.plan.v1")
         assert "broken.cpp" in plan["frontendArgv"] and "--argv" not in plan["frontendArgv"]
@@ -62,12 +61,7 @@ def main():
         assert argv[argv.index("--program-arg")+1] == "--json"
         extracted = [argv[i+1] for i,x in enumerate(argv[:-1]) if x == "--program-arg"]
         assert extracted == ["--json", "", "--"]
-        legacy = record("--interpret", "--json", "--print-plan", "broken.cpp",
-                        "--interpret-argv", "--interpret-program-arg=--json",
-                        "--interpret-program-arg=", "--interpret-program-arg=--",
-                        schema="cxc.interpret.plan.v1")
-        assert plan == legacy
-        value_plan = record("interpret", "--json", "--print-plan", "-D", "--",
+        value_plan = record("plan", "interpret", "--json",  "-D", "--",
                             "broken.cpp", schema="cxc.interpret.plan.v1")
         argv = value_plan["frontendArgv"]
         assert argv[argv.index("-D")+1] == "--"

@@ -80,7 +80,7 @@ def main():
         for name,source in [('missing','#if 0\n#elifdef\n#endif'),('trailing','#if 0\n#elifndef MISSING EXTRA\n#endif'),('duplicate_else','#if 0\n#else\n#elifdef KNOWN\n#endif')]:
             bad=d/(name+'.cpp')
             bad.write_text(source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and bool(r.stderr),(name,r.stderr)
         print('NATIVE_ELIFDEF_PASS')
 if __name__=='__main__':

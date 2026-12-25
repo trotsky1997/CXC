@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include "sema/string_literals.h"
 
 #include <algorithm>
 #include <cstring>
@@ -1329,7 +1330,7 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
 	if (value.type->kind == TypeKind::Enum && static_cast<const EnumEntity*>(value.type->entity)->scoped)
 		error(decl.condition->location, "a scoped enumeration value does not convert to bool");
 	if (value.bits == 0)
-		error(decl.location, "static assertion failed");
+		error(decl.location, StaticAssertionDiagnostic(decl.has_message ? &decl.message : nullptr).c_str());
 	if (semantic() && decl.independent_condition)
 		decl.condition_checked = true;
 }

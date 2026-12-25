@@ -52,11 +52,11 @@ def main():
     runtime = options.runtime_include.resolve()
     profile = ['-I', runtime, '-include', 'cx/cpp2_native_core.hpp']
     facts = json.loads(run([
-        compiler,
+        compiler, "emit", "editor-facts",
         '--backend=native',
         '-std=c++29',
         *profile,
-        '--emit-editor-facts',
+        
         '-I', include,
         generated,
     ], directory))
@@ -65,11 +65,11 @@ def main():
     assert any(row.get('name') == 'square' for row in facts['entities']), facts
 
     result = json.loads(run([
-        compiler,
+        compiler, "interpret",
         '--backend=native',
         '-std=c++29',
         *profile,
-        '--interpret',
+        
         '--json',
         '-I', include,
         generated,

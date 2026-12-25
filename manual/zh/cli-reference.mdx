@@ -47,11 +47,11 @@ cxc emit KIND INPUT [-o FILE]
 
 | KIND | 产物 | 兼容参数 |
 | --- | --- | --- |
-| ast | 语法树 | `--emit-ast` |
-| types | 类型信息 | `--emit-types` |
-| semantics | 语义信息 | `--emit-semantics` |
-| editor-facts | 编辑器事实 | `--emit-editor-facts` |
-| lowir | 原生 LowIR | `--emit-lowir` |
+| ast | 语法树 | `cxc emit ast` |
+| types | 类型信息 | `cxc emit types` |
+| semantics | 语义信息 | `cxc emit semantics` |
+| editor-facts | 编辑器事实 | `cxc emit editor-facts` |
+| lowir | 原生 LowIR | `cxc emit lowir` |
 
 直接输出至 stdout 的编辑器事实格式为 `cxc.editor-facts.v1`。显式加驱动参数 `--json` 则得到 `cxc.compile.v1` 包装文档，内部 `stdout` 包含事实文档。两者接口不同。
 

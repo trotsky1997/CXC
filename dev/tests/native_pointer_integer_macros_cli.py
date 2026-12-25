@@ -45,7 +45,7 @@ extern "C" void* signed_roundtrip(void* p) {
             invalid = d / 'invalid.cpp'
             invalid.write_text('typedef __UINTPTR_TYPE__ U; static_assert(__is_same(U,unsigned long long));\n',
                                encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(invalid)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(invalid)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr
         harness = d / 'harness.cpp'

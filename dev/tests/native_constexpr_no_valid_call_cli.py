@@ -51,7 +51,7 @@ def main():
         for name,source in [('call','static_assert(no_const_call(3)==5);'),('return','constexpr Runtime r=make(3);'),('param','static_assert(read(make(3))==4);'),('ctor','constexpr Wrap w(3);'),('delegate','constexpr Wrap w(static_cast<char>(1));'),('virtual_base','struct Base{}; struct D:virtual Base{constexpr D(){}};')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('constant expression' in r.stderr or 'constexpr' in r.stderr or 'literal type' in r.stderr or 'virtual base' in r.stderr),(name,r.stderr)
         print('NATIVE_CONSTEXPR_NO_VALID_CALL_PASS')
 if __name__=='__main__':

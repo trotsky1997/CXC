@@ -49,7 +49,7 @@ extern "C" int span_test(){
 }
 """
         src.write_text(contents,encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(src)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(src)],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,r.stderr
         report=json.loads(r.stdout)
         assert report['format']=='cxc.editor-facts.v1'
@@ -63,7 +63,7 @@ extern "C" int span_test(){
         # complete padding byte over the span pointer. Check the specific
         # fixed-extent lowering before executing any pointer accesses.
         ir=d/'span.lowir'
-        r=subprocess.run(profile+['--emit-lowir',str(src),'-o',str(ir)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(src), '-o', str(ir)],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,r.stderr
         for name in ('std__span_int_3___span','std__span_int_3___subspan'):
             block=next(x for x in ir.read_text().split('\nfunction @') if x.startswith(name+'('))
@@ -78,7 +78,7 @@ extern "C" int span_test(){
         subprocess.run([str(exe)],check=True,timeout=20)
         invalid=d/'bad.cpp'
         invalid.write_text(prefix+'void bad(){S s;}\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(invalid)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(invalid)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'no default constructor' in r.stderr,r.stderr
         print('NATIVE_SDK_SPAN_PASS')
 if __name__=='__main__':

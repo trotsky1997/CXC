@@ -31,19 +31,19 @@ def main():
         tail=('-c','bad.cpp','-o','never.o')
         explicit=doc('plan','--backend=native',*tail)
         select(explicit,'native','native','explicit','explicit-backend')
-        assert explicit==doc('--print-plan','--backend=native',*tail)
+        assert run('--print-plan','--backend=native',*tail).returncode==2
         assert explicit['argv'][-4:]==list(tail)
         auto=doc('plan','--backend=auto',*tail)
         if auto['gnuDriver'] is None:
             select(auto,'auto','native','sdk-default','hosted-backend-unavailable')
         else:
             select(auto,'auto','gcc','sdk-default','hosted-sdk-default')
-            alias=doc('plan','--backend=gnu',*tail)
-            select(alias,'gnu','gcc','explicit','legacy-gnu-alias')
+        retired=run('plan','--backend=gnu',*tail,'--json')
+        assert retired.returncode==2 and json.loads(retired.stdout)['schema']=='cxc.error.v1'
         # A native action requires native even when auto would prefer hosted.
-        action=doc('emit','ast','--print-plan','--backend=auto','bad.cpp','-o','never.ast')
+        action=doc("plan", 'emit','ast','--backend=auto','bad.cpp','-o','never.ast')
         select(action,'auto','native','action-requirement','native-action-required')
-        explicit_action=doc('emit','ast','--print-plan','--backend=native','bad.cpp','-o','never.ast')
+        explicit_action=doc("plan", 'emit','ast','--backend=native','bad.cpp','-o','never.ast')
         select(explicit_action,'native','native','explicit','explicit-backend')
         version=doc('--version','--backend=native')
         select(version,'native','native','explicit','explicit-backend')

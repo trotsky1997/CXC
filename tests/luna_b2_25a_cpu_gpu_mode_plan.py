@@ -27,8 +27,8 @@ def main() -> None:
         source.write_text("int main() { return 0; }\n", encoding="utf-8")
 
         for descriptor in ("cpu", "gpu", "auto"):
-            result = run(compiler, "--backend=native",
-                         "--compile-device=" + descriptor, "--print-plan",
+            result = run(compiler, "plan", "--backend=native",
+                         "--compile-device=" + descriptor, 
                          "--json", str(source), "-c")
             assert result.returncode == 0, result.stderr or result.stdout
             plan = json.loads(result.stdout)
@@ -44,8 +44,8 @@ def main() -> None:
                     "native-link-relocations",
                 ]
 
-        unknown = run(compiler, "--backend=native", "--compile-device=unknown",
-                      "--print-plan", "--json", str(source), "-c")
+        unknown = run(compiler, "plan", "--backend=native", "--compile-device=unknown",
+                       "--json", str(source), "-c")
         assert unknown.returncode == 2
         assert "cpu, gpu or auto" in (unknown.stdout + unknown.stderr)
 

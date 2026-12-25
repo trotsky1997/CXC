@@ -29,7 +29,7 @@ public:
 	bool parse();
 
     // Internal, single-use syntax inspection; does not populate tree_.
-    bool inspect_module_source(ModuleIntentDocument&);
+    bool inspect_module_source(ModuleIntentDocument&, bool scan = false);
 
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }

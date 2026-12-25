@@ -72,7 +72,7 @@ extern "C" void exercise() {
         for name,(source,diagnostic) in negatives.items():
             bad=d/(name+'.cpp')
             bad.write_text('extern void sink(int,...);\n'+source,encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diagnostic in r.stderr,(name,r.stderr)
 
 if __name__=='__main__':

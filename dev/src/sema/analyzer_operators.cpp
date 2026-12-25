@@ -74,6 +74,8 @@ bool ConvertedBuiltin(TokenKind op, uint32_t count)
 {
 	switch (op)
 	{
+	case TokenKind::OP_LSQUARE:
+		return count == 2;
 	case TokenKind::OP_LAND:
 	case TokenKind::OP_LOR:
 	case TokenKind::OP_LNOT:
@@ -663,20 +665,23 @@ ExprFacts* Analyzer::overloaded_operator(
 				sequences_.resize(first);
 		}
 	}
-	// Static single-index subscript: every viable candidate must be a
-	// static member in this initial slice. Mixed viable built-in or
-	// non-static candidate ordering remains explicitly unsupported.
-	bool static_subscript = false, other_subscript = false;
+	// [over.best.ics] makes a static member's implicit object conversion
+	// neutral against other member object conversions. compare_candidates
+	// implements that same rule for ordinary member calls. Do not skip
+	// non-static receivers when comparing two non-static candidates.
+	bool static_subscript = false, builtin_subscript = false;
 	if (op == TokenKind::OP_LSQUARE)
 		for (const Candidate& candidate : candidates_)
 		{
-			if (candidate.function != nullptr && candidate.function->is_static)
+			if (candidate.function == nullptr)
+				builtin_subscript = true;
+			else if (candidate.function->is_static)
 				static_subscript = true;
-			else
-				other_subscript = true;
 		}
-	if (static_subscript && other_subscript)
-		error(expr.location, "mixed static/non-static subscript overloads are not yet supported");
+	// A builtin can have a user-defined conversion on the indexed object;
+	// a static member's neutral standard conversion is not a universal tie.
+	if (static_subscript && builtin_subscript)
+		error(expr.location, "mixed static/built-in subscript overloads are not yet supported");
 	size_t best = 0;
 	for (size_t i = 1; i < candidates_.size(); ++i)
 	{

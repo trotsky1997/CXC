@@ -39,6 +39,8 @@ void check(const std::string& source, const std::string& kind,
 int main() {
     check("export module sample.math;\n","module-interface","sample.math",6,true);
     check("export import sample.math;\n","module-import","sample.math",6,true);
+    check("export module sample [[vendor::tag]];\n","module-interface","sample",11,true);
+    check("import :part [[vendor::tag]];\n","partition-import",":part",11,true);
     check("module;\n","global-module-fragment","",2,true);
     check("module : private;\n","private-module-fragment",":private",4,true);
     check("import :detail;\n","partition-import",":detail",4,true);

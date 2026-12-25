@@ -58,7 +58,7 @@ def main():
         for name,source in [('if_scope','void bad(){if(using K=int;true){} K x=1;}'),('range_scope','void bad(){int a[1]={1};for(using I=int;I x:a){} I y=1;}'),('switch_scope','void bad(){switch(using S=int;0){} S x=1;}'),('ordinary_scope','void bad(){for(using I=int;false;){} I y=1;}'),('not_alias','namespace X{} void bad(){for(using namespace X;false;){}}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and bool(r.stderr),(name,r.stderr)
         print('NATIVE_ALIAS_INIT_STATEMENT_PASS')
 if __name__=='__main__':

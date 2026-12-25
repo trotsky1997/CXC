@@ -26,8 +26,8 @@ def main():
     source.write_bytes(b'extern "C" int cxc_win64_arith(int a, int b, int c, int d) { return a + b*c - d; }\n')
     emitted = directory / "arithmetic.lowir"
     object_file = directory / "arithmetic.obj"
-    run([options.cxc.resolve(), "--backend=native", "-std=c++29", "-O2",
-         "--emit-lowir", "-o", emitted, source], directory)
+    run([options.cxc.resolve(), "emit", "lowir", "--backend=native", "-std=c++29", "-O2",
+          "-o", emitted, source], directory)
     report = json.loads(run([options.stage.resolve(), "coff-lowir", "--device", "cpu",
                              "--symbol", "cxc_win64_arith", "--output", object_file, emitted], directory))
     assert report["ok"] and report["device"] == "cpu", report

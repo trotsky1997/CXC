@@ -1463,15 +1463,12 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 			// counted.
 			const Type* declared = candidate->type->canonical;
 			const uint32_t receiver_parameter = candidate->explicit_object && with_object ? 1u : 0u;
-			// The sole dependent named receiver can use existing
-			// single-operand template deduction directly on the object facts.
-			// Keep written arguments, explicit template arguments and
-			// operator-call syntax in their existing bounded paths.
-			const bool deduced_receiver_only = candidate->explicit_object && candidate->templated &&
-				with_object && !candidate->is_operator && !candidate->constructor && !candidate->conversion &&
-				declared->param_count == 1 &&
-				arguments == 0 && explicit_arguments == nullptr;
-			if (candidate->explicit_object && (!with_object || (candidate->templated && !deduced_receiver_only)))
+			// A named member or call operator deduces the receiver together with its
+            // written arguments, including a trailing pack.
+            const bool deduced_receiver = candidate->explicit_object && candidate->templated && with_object &&
+                (!candidate->is_operator || candidate->operator_token == TokenKind::OP_LPAREN) &&
+                !candidate->constructor && !candidate->conversion && declared->param_count != 0;
+            if (candidate->explicit_object && (!with_object || (candidate->templated && !deduced_receiver)))
 				continue;
 			uint32_t parameters = declared->param_count - receiver_parameter;
 			const bool pack = candidate->templated && parameters != 0 &&
@@ -1495,8 +1492,7 @@ Resolution Analyzer::resolve(const syntax::Slice<syntax::Expr*>& call_arguments,
 				// 13.3.1.4p1: copy-initialization's constructors are converting
 				// ones, so not a specialization explicit(condition) makes
 				// explicit (see constructor_candidates).
-				function = deduced_receiver_only ? deduce_for_operand(candidate, object) :
-					deduce_for_call(candidate, call_arguments, explicit_arguments);
+				function = deduce_for_call(candidate, call_arguments, explicit_arguments, deduced_receiver ? object : nullptr);
 				if (function == nullptr || (converting && function->is_explicit))
 					continue;
 			}

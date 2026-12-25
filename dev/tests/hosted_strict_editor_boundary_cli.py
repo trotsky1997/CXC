@@ -22,7 +22,7 @@ def main():
     records = []
 
     def invoke(name, flags):
-        argv = [str(compiler), "-std=c++23", *flags, str(source)]
+        argv = [str(compiler), *flags, "-std=c++23", str(source)]
         result = subprocess.run(argv, cwd=root, capture_output=True, timeout=120)
         (root / (name + ".stdout")).write_bytes(result.stdout)
         (root / (name + ".stderr")).write_bytes(result.stderr)
@@ -30,8 +30,8 @@ def main():
         (root / "invocations.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
         return result
 
-    plan = invoke("hosted-strict-plan", ["--backend=gcc", "--strict", "-fsyntax-only",
-                                         "--print-plan", "--json"])
+    plan = invoke("hosted-strict-plan", ["plan", "--backend=gcc", "--strict", "-fsyntax-only",
+                                          "--json"])
     assert plan.returncode == 0, plan.stderr
     info = json.loads(plan.stdout)
     assert info["schema"] == "cxc.driver.v1" and info["backend"] == "gcc"
@@ -39,11 +39,11 @@ def main():
     syntax = invoke("hosted-strict-check", ["--backend=gcc", "--strict", "-fsyntax-only"])
     assert syntax.returncode == 0, syntax.stderr
 
-    native = invoke("native-strict-editor-view", ["--backend=native", "--strict", "--emit-editor-facts"])
+    native = invoke("native-strict-editor-view", ["emit", "editor-facts", "--backend=native", "--strict"])
     assert native.returncode != 0
     assert b"the strict C++ subset needs the CXC hosted C++ frontend" in native.stderr
     assert not native.stdout.strip(), native.stdout
-    hosted = invoke("hosted-strict-old-native-view", ["--backend=gcc", "--strict", "--emit-editor-facts"])
+    hosted = invoke("hosted-strict-old-native-view", ["emit", "editor-facts", "--backend=gcc", "--strict"])
     assert hosted.returncode != 0
     assert b"this compilation requires --backend=native" in hosted.stderr
     assert not hosted.stdout.strip(), hosted.stdout

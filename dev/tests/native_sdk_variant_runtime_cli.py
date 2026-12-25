@@ -72,7 +72,7 @@ def main():
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(PREFIX+'void bad(V* p){(void)std::get_if<double>(p);}\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'static assertion failed' in r.stderr,r.stderr
         print('NATIVE_SDK_VARIANT_RUNTIME_PASS')
 if __name__=='__main__':
