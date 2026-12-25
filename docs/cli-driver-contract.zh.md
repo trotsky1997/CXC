@@ -52,7 +52,7 @@ cxc --version [--json]
 | `--interpret-max-{steps,depth,memory,objects,output,input}=N` | `interpret --max-{steps,depth,memory,objects,output,input} N` | 保留边界检查/有限预算，不默认放宽 |
 | `--strict`、`--verified`、`-fcx-safety=legacy` | `--safety=strict|verified|legacy` | 原快捷 flag 保留；portable 正交 |
 | `-fcx-portable`、`-fcx-safety-report=F` | `--portable`、`--safety-report=F` | 原隐式 strict、例外规则保留 |
-| `--backend=gnu` | `--backend=gcc` | 保留 alias，文档只推荐 gcc |
+| `--backend=gnu` | `--backend=gcc` | 淘汰旧拼写，仅 gcc |
 | `--std=c++23` / `--std c++23` | `-std=c++23` | 原有接受形式保留 |
 | `--internal-link` | `--linker=cxclinker` | 真实 native linker 能力 |
 | `repl --jsonl --script FILE` | 不变 | 继续独立组件；保留已支持 --eval 等已有选项 |

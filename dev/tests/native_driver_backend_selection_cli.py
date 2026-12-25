@@ -38,8 +38,8 @@ def main():
             select(auto,'auto','native','sdk-default','hosted-backend-unavailable')
         else:
             select(auto,'auto','gcc','sdk-default','hosted-sdk-default')
-            alias=doc('plan','--backend=gnu',*tail)
-            select(alias,'gnu','gcc','explicit','legacy-gnu-alias')
+        retired=run('plan','--backend=gnu',*tail,'--json')
+        assert retired.returncode==2 and json.loads(retired.stdout)['schema']=='cxc.error.v1'
         # A native action requires native even when auto would prefer hosted.
         action=doc('emit','ast','--print-plan','--backend=auto','bad.cpp','-o','never.ast')
         select(action,'auto','native','action-requirement','native-action-required')

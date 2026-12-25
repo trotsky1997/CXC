@@ -1,4 +1,6 @@
 #include "../src/gpu_compile/resident_session.hpp"
+#include "../src/gpu_compile/resident_batch_stage.hpp"
+#include <cstdio>
 
 #include <cassert>
 #include <cstring>
@@ -23,7 +25,18 @@ int main(int argc, char** argv) {
         const auto later = device_session.classify_retained({11}, 2, Device::automatic);
         assert(later && later.used == Device::gpu && !later.value.host_copy_performed);
         assert((later.value.bytes == std::vector<ByteClass>{ByteClass::space, ByteClass::digit}));
+        ResidentBatchStage batch(device_session,3);
+        auto rows=batch.execute({{{11},2},{{11},1},{{11},2}},Device::gpu);
+        assert(rows.size()==3 && rows[1].status==ResidentBatchStage::Status::stale_generation);
+        for(unsigned index : {0u,2u}) {
+            const auto& row=rows[index];
+            assert(row.status==ResidentBatchStage::Status::classified && row.bytes==later.value.bytes);
+            assert(row.execution==Device::gpu && row.allocation==Device::gpu && !row.host_copy_performed);
+        }
+        assert(device_session.resident_bytes()==2);
         assert(device_session.close(error));
+        assert(device_session.resident_bytes()==0);
+        std::puts("CXC resident: device=gpu batch=2 stale=1 input-host-readback=0 closed-bytes=0");
         return 0;
     }
     assert(argc == 1);

@@ -30,14 +30,18 @@ with tempfile.TemporaryDirectory() as temp:
             run = subprocess.run([exe, *flags, "-std=c++23", "-fmodules-ts", "-E", "-MD", "-MF", str(dep), "-fdeps-format=p1689r5", "-fdeps-file=" + str(ddi), "-fdeps-target=" + target, str(src), "-o", str(pp)], cwd=root, text=True, capture_output=True)
             assert run.returncode == 0, (name, engine, run.stderr)
             doc = json.loads(ddi.read_text())
-            assert doc["version"] == 1 and len(doc["rules"]) == 1, doc
+            assert len(doc["rules"]) == 1, doc
+            if engine == "native":
+                assert (doc["version"],doc.get("revision",0)) == (1,0), doc
+            else: # GCC 14 reports (0,0); compare dependency facts, not vendor envelope.
+                assert doc["version"] in (0,1), doc
             rule = doc["rules"][0]
             assert rule["primary-output"] == target, rule
             assert {e["logical-name"]:e.get("is-interface", True) for e in rule.get("provides", [])} == provided, (engine, name, rule)
             assert {e["logical-name"] for e in rule.get("requires", [])} == required, (engine, name, rule)
             assert pp.exists() and src.name in dep.read_text(), (name, engine)
             if name == "api":
-                assert "select.h" in dep.read_text() and "export import" in pp.read_text()
+                assert "select.h" in dep.read_text() and "export import" in " ".join(pp.read_text().split())
     src=root/"protected.cpp"
     header=root/"protected.h"
     header.write_text("#define ACTIVE 1\n")
