@@ -9,6 +9,7 @@ import tempfile
 p = argparse.ArgumentParser()
 p.add_argument("--compiler", required=True, type=Path)
 p.add_argument("--reference", default="g++")
+p.add_argument("--native-only", action="store_true")
 args = p.parse_args()
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
@@ -23,7 +24,9 @@ with tempfile.TemporaryDirectory() as temp:
     ):
         src = root / (name + ".cpp")
         src.write_text(source)
-        for engine, exe, flags in (("native", str(args.compiler.resolve()), ["--backend=native"]), ("gnu", args.reference, [])):
+        engines=[("native",str(args.compiler.resolve()),["--backend=native"])]
+        if not args.native_only: engines.append(("gnu",args.reference,[]))
+        for engine, exe, flags in engines:
             prefix = root / (name + "." + engine)
             pp, ddi, dep = [Path(str(prefix) + ext) for ext in (".ii", ".ddi", ".d")]
             target = name + ".o"
@@ -52,4 +55,4 @@ with tempfile.TemporaryDirectory() as temp:
         cmd=[str(args.compiler.resolve()),"--backend=native","-std=c++23","-E","-MD","-MF",str(root/"result.d"),"-fdeps-format=p1689r5","-fdeps-file="+str(aliased),"-fdeps-target="+str(root/"result.o"),str(src),"-o",str(root/"result.ii")]
         failure=subprocess.run(cmd,capture_output=True,cwd=root)
         assert failure.returncode and aliased.read_bytes()==saved, (aliased, failure)
-print("P1689: six real native / GNU request pairs")
+print("P1689: six real Native CXCfronted requests + five output alias protections" if args.native_only else "P1689: six real native / GNU request pairs")
