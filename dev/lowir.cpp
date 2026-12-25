@@ -1,6 +1,8 @@
 // lowir: reads, validates and writes LowIR units, and builds the PA8
 // construction exercises through the same model and writer.
 
+#include "driver/native_output_transaction.h"
+#include "support/path_identity.h"
 #include "lowir/exercises.h"
 #include "lowir/program.h"
 #include "lowir/text_reader.h"
@@ -138,6 +140,11 @@ int run_lowir_mode(const vector<string>& args)
 		return EXIT_SUCCESS;
 	}
 	const Invocation invocation = parse_invocation(args);
+	path_identity::Key output_identity{}, input_identity{};
+	if (path_identity::read(invocation.outfile,output_identity))
+		for (const auto& input : invocation.inputs)
+			if (path_identity::read(input,input_identity) && input_identity == output_identity)
+				throw InputOutputError("LowIR output aliases input: " + input);
 	lowir::Program program;
 	lowir::ReadStatistics read;
 	double build_ms = 0;
@@ -162,7 +169,10 @@ int run_lowir_mode(const vector<string>& args)
 		}
 	}
 	const chrono::steady_clock::time_point start = chrono::steady_clock::now();
-	if (!lowir::write_program_file(program, invocation.outfile))
+	driver::NativeOutputTransaction transaction(invocation.outfile);
+	string staged;
+	if (!transaction.stage_external(staged) || !lowir::write_program_file(program, staged) ||
+		!transaction.commit_external())
 		throw InputOutputError("cannot write " + invocation.outfile);
 	if (invocation.stats)
 		report_stats(program, read, build_ms, milliseconds_since(start));

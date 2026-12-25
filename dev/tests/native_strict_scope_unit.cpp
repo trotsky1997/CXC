@@ -12,6 +12,11 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"cfg-loop-local-init",nullptr,0},{"cfg-loop-local-uninit","CXN0001",4},{"cfg-counted",nullptr,0},{"cfg-do-init",nullptr,0},{"cfg-named-jumps",nullptr,0},
+                         {"cfg-zero-uninit",nullptr,0},{"cfg-break-uninit",nullptr,0},{"cfg-named-uninit",nullptr,0},
+                         {"cfg-loop-mutated","CXN0001",3},{"cfg-loop-unknown-bound","CXN0001",2},
+                         {"cfg-loop-budget","CXN0001",3},{"cfg-loop-unsafe-arithmetic","CXN0001",4},
+                         {"cfg-loop-guard-alias","CXN0001",3},{"cfg-unproved-while","CXN0001",3},{"cfg-goto","CXN0001",2},
                          {"edition-delete-reason",nullptr,0},{"edition-auto-copy",nullptr,0},{"edition-alias-init",nullptr,0},
                          {"edition-if-consteval",nullptr,0},{"edition-if-not-consteval",nullptr,0},
                          {"edition-auto-uninit",nullptr,0},{"edition-auto-unsafe","CXN0001",3},
@@ -53,7 +58,7 @@ int main(int argc,char** argv) {
                          {"alias-chain","CXN0001",5},{"temporary-binding","CXN0001",3},
                          {"arithmetic","CXN0001",3},{"external","CXN0001",4},
                          {"recurse","CXN0001",3},{"fallthrough","CXN0001",2},
-                         {"spoof-builtin","CXN0001",17},{"loop-unsupported","CXN0001",3},
+                         {"spoof-builtin","CXN0001",17},{"loop-unsupported",nullptr,0},
                          {"global-read","CXN0001",2},{"unsequenced","CXN0001",4},
                          {"arithmetic-hazards","CXN0001",2},
                          // CFG initialization is independently required.
@@ -61,8 +66,8 @@ int main(int argc,char** argv) {
     std::size_t plain_conversion_checks=0;
     for(const auto& c:cases) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
-        PreprocessorOptions options;options.cxx_edition=std::string(c.name)=="edition-delete-reason" ? 26 : 23;options.strict=true;
-        options.literals=ReadLanguageMode(options.cxx_edition==26 ? "c++26" : "c++23").literals;
+        PreprocessorOptions options;options.cxx_edition=std::string(c.name)=="edition-delete-reason" ? 26 : (std::string(c.name)=="cfg-named-jumps" || std::string(c.name)=="cfg-named-uninit" ? 29 : 23);options.strict=true;
+        options.literals=ReadLanguageMode(options.cxx_edition==29 ? "c++29" : (options.cxx_edition==26 ? "c++26" : "c++23")).literals;
         syntax::SyntaxUnit unit(options,path);
         if(!unit.parse()){std::cerr<<c.name<<": "<<unit.error()<<'\n';return 1;}
         sema::SemanticGraph graph(options.plain_char_unsigned,options.target);
@@ -100,6 +105,14 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
+        if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
+           std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
+        if(std::string(c.name)=="cfg-named-jumps")assert(result.loop_proof_checks==2 && result.control_transfer_checks==2);
+        if(std::string(c.name)=="cfg-named-uninit")assert(result.loop_proof_checks==2 && result.control_transfer_checks==1);
+        if(std::string(c.name)=="loop-unsupported" || std::string(c.name)=="cfg-zero-uninit")
+            assert(result.loop_proof_checks==1 && result.control_transfer_checks==0);
+        if(std::string(c.name)=="cfg-unproved-while" || std::string(c.name)=="cfg-loop-unknown-bound")
+            assert(result.loop_proof_checks==0);
         if(std::string(c.name)=="edition-auto-copy")assert(result.edition_feature_checks==2);
         if(std::string(c.name)=="edition-delete-reason" || std::string(c.name)=="edition-alias-init" || std::string(c.name)=="edition-if-consteval" ||
            std::string(c.name)=="edition-if-not-consteval" || std::string(c.name)=="edition-auto-uninit" ||
@@ -138,7 +151,7 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names

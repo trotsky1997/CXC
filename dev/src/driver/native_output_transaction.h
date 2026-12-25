@@ -21,14 +21,10 @@ class NativeOutputTransaction {
             return true;
         return !ec && std::filesystem::is_regular_file(status);
     }
-public:
-    explicit NativeOutputTransaction(const std::string& target) : target_(target) {}
-    NativeOutputTransaction(const NativeOutputTransaction&) = delete;
-    NativeOutputTransaction& operator=(const NativeOutputTransaction&) = delete;
-    bool open() {
+    bool reserve() {
         // Never redirect a compiler output into a device, pipe, symlink
         // or directory. No existing target is touched before commit.
-        if (!supported_destination() || target_.filename().empty()) return false;
+        if (!directory_.empty() || !supported_destination() || target_.filename().empty()) return false;
         auto parent = target_.parent_path();
         if (parent.empty()) parent = ".";
 #ifdef _WIN32
@@ -45,20 +41,43 @@ public:
         directory_ = pattern;
 #endif
         staged_ = directory_ / "payload";
+        return true;
+    }
+    bool publish_file() {
+        std::error_code ec;
+        if (!supported_destination() ||
+            std::filesystem::symlink_status(staged_,ec).type() != std::filesystem::file_type::regular || ec)
+            return false;
+#ifdef _WIN32
+        return MoveFileExW(staged_.c_str(), target_.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+        std::filesystem::rename(staged_, target_, ec);
+        return !ec;
+#endif
+    }
+public:
+    explicit NativeOutputTransaction(const std::string& target) : target_(target) {}
+    NativeOutputTransaction(const NativeOutputTransaction&) = delete;
+    NativeOutputTransaction& operator=(const NativeOutputTransaction&) = delete;
+    bool open() {
+        if (!reserve()) return false;
         out_.open(staged_, std::ios::binary);
         return !!out_;
     }
     std::ostream& output() { return out_; }
     bool commit() {
         out_.close();
-        if (!out_ || !supported_destination()) return false;
-#ifdef _WIN32
-        return MoveFileExW(staged_.c_str(), target_.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-        std::error_code ec;
-        std::filesystem::rename(staged_, target_, ec);
-        return !ec;
-#endif
+        return bool(out_) && publish_file();
+    }
+    // A bounded streaming writer opens, writes and closes the private
+    // file itself. Only a completed regular file may be published.
+    bool stage_external(std::string& path) {
+        if (!reserve()) return false;
+        path = staged_.string();
+        return true;
+    }
+    bool commit_external() {
+        return !out_.is_open() && publish_file();
     }
     ~NativeOutputTransaction() {
         if (out_.is_open()) out_.close();

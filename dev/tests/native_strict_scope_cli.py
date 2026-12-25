@@ -30,10 +30,10 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-language-edition-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-cfg-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
-            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks"):
+            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
@@ -63,6 +63,25 @@ def main():
             runtime_exit=42 if name=="safe-addition" else 0
             assert subprocess.run([str(ordinary)],capture_output=True,timeout=20).returncode==runtime_exit
             run(name,runtime_exit=runtime_exit)
+        for name,edition,exitcode,loops,transfers in (
+                ("cfg-loop-local-init",23,42,1,0),("cfg-counted",23,42,1,1),("cfg-do-init",23,42,1,1),
+                ("cfg-named-jumps",29,42,2,2),("loop-unsupported",23,0,1,0)):
+            run(name,runtime_exit=exitcode,edition=edition)
+            summary=observations[name]["summary"]
+            assert (summary["loopProofChecks"],summary["controlTransferChecks"])==(loops,transfers),summary
+        for name,edition,code,line,column in (
+                ("cfg-zero-uninit",23,"CXN1003",4,12),
+                ("cfg-break-uninit",23,"CXN1003",7,12),
+                ("cfg-named-uninit",29,"CXN1003",9,12),
+                ("cfg-loop-local-uninit",23,"CXN0001",4,9),
+                ("cfg-loop-mutated",23,"CXN0001",3,9),
+                ("cfg-loop-unknown-bound",23,"CXN0001",2,5),
+                ("cfg-loop-budget",23,"CXN0001",3,9),
+                ("cfg-loop-unsafe-arithmetic",23,"CXN0001",4,15),
+                ("cfg-loop-guard-alias",23,"CXN0001",3,9),
+                ("cfg-unproved-while",23,"CXN0001",3,5),
+                ("cfg-goto",23,"CXN0001",2,5)):
+            run(name,code,line,column,edition=edition)
         for name,checks in (("edition-auto-copy",2),("edition-alias-init",1),("edition-if-consteval",1),("edition-if-not-consteval",1)):
             run(name,runtime_exit=42)
             assert observations[name]["summary"]["editionFeatureChecks"]==checks,observations[name]
@@ -146,7 +165,7 @@ def main():
             ("alias-chain","CXN0001",5,5),("temporary-binding","CXN0001",3,5),
             ("arithmetic","CXN0001",3,12),
             ("external","CXN0001",4,12),("recurse","CXN0001",3,12),
-            ("fallthrough","CXN0001",2,1),("loop-unsupported","CXN0001",3,5),
+            ("fallthrough","CXN0001",2,1),
             ("global-read","CXN0001",2,1),("unsequenced","CXN0001",4,13),
             ("uninitialized","CXN1003",4,12),
             ("branch-uninitialized","CXN1003",5,12),("borrow-uninitialized","CXN1003",3,21),
@@ -227,5 +246,5 @@ def main():
             assert not any(e.get("accepted") is True for e in events)
             observations[name+"-negative"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S08 edition-gated typed scalar operations, inherited proof PASS")
+        print("actual Native Strict S09 bounded typed control flow and CFG initialization, inherited proof PASS")
 if __name__=="__main__":main()

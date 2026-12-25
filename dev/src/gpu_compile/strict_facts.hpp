@@ -34,6 +34,10 @@ struct StrictFactsResult {
     std::vector<StrictDiagnostic> diagnostics;
     Device used = Device::cpu;
     std::uint32_t rounds = 0;
+    std::uint64_t node_visits = 0;
+    std::uint64_t edge_visits = 0;
+    std::uint64_t schedule_node_steps = 0;
+    std::uint64_t schedule_edge_steps = 0;
 };
 
 // Solves may-invalid reaching facts with the requested device. Diagnostics are

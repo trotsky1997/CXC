@@ -1447,9 +1447,11 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 // constructed program first (audit builds).
 int run_emit_lowir_mode(vector<string> args)
 {
+	const bool native_view = consume_flag(args,"--cxc-native-lowir-view");
 	const vector<string> given = args;
 	const bool stats = consume_stats_flag(args);
-	const bool validate = consume_flag(args, "--validate");
+	const bool requested_validation = consume_flag(args, "--validate");
+	const bool validate = native_view || requested_validation;
 	SourceOutputInvocation invocation = parse_source_output_invocation(args, true, false, true);
 	invocation.optimizer.has_gnu_sincos = target_model::has_gnu_sincos(invocation.target);
 	// The LowIR half of an object compile: a `.lowir` output (the
@@ -1458,7 +1460,7 @@ int run_emit_lowir_mode(vector<string> args)
 	// is the program `-c -o x.o` compiles: the driver's -S -emit-lowir
 	// writes it, so the object it gives is the direct compile's (PA33
 	// object roundtrip).
-	if (invocation.debug_level && ends_with(invocation.outfile, ".lowir"))
+	if (!native_view && invocation.debug_level && ends_with(invocation.outfile, ".lowir"))
 	{
 		if (validate)
 			throw InvocationError("--validate checks the LowIR view, not an object compile's LowIR");
@@ -1479,8 +1481,17 @@ int run_emit_lowir_mode(vector<string> args)
 	// which the object compile reads.
 	// Select host headers before applying target-specific predefines, as -c
 	// does. The target can mark the resulting environment hosted on its own.
-	invocation.hosted = true;
+	if (!native_view)
+		invocation.hosted = true; // private course reference view
 	SourcePreprocessors preprocessors(invocation);
+	const auto aliases_output = [&](const string& path) {
+		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile,path);
+	};
+	for (const auto& path : invocation.inputs)
+		if (aliases_output(path)) {
+			cerr << "ERROR: LowIR output aliases source input: " << path << endl;
+			return EXIT_FAILURE;
+		}
 	lowir::Program program;
 	lower::ProgramLowering lowering(program);
 	lowering.set_zero_automatic_variables(invocation.zero_automatic_variables);
@@ -1512,6 +1523,11 @@ int run_emit_lowir_mode(vector<string> args)
 				cerr << "ERROR: " << unit.error() << endl;
 				return EXIT_FAILURE;
 			}
+			for (const auto& header : unit.dependency_headers(true))
+				if (aliases_output(header)) {
+					cerr << "ERROR: LowIR output aliases included header: " << header << endl;
+					return EXIT_FAILURE;
+				}
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			graph.names.reserve(unit.counters().bindings);
 			sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
@@ -1599,8 +1615,12 @@ int run_emit_lowir_mode(vector<string> args)
 			throw InternalError("optimized LowIR is invalid: " + lowir::describe(program, diagnostic));
 	}
 	const chrono::steady_clock::time_point write_start = chrono::steady_clock::now();
-	const bool written = validate || optimizing ? lowir::write_program_file(program, invocation.outfile)
-												: lowir::write_program_file(program, definitions, invocation.outfile);
+	driver::NativeOutputTransaction transaction(invocation.outfile);
+	string staged;
+	const bool written = transaction.stage_external(staged) &&
+		(validate || optimizing ? lowir::write_program_file(program, staged)
+							 : lowir::write_program_file(program, definitions, staged)) &&
+		transaction.commit_external();
 	if (!written)
 	{
 		cerr << "ERROR: cannot write " << invocation.outfile << endl;

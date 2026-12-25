@@ -30,6 +30,7 @@ struct NativeStrictScopeResult
     std::size_t normalized_constraint_selection_checks = 0;
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t edition_feature_checks = 0;
+    std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
