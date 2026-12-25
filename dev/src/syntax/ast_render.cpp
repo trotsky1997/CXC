@@ -408,6 +408,12 @@ void SyntaxRenderer::initializer(const Initializer& initializer)
 		break;
 	case InitializerKind::Delete:
 		text("delete");
+		if (initializer.expression != nullptr)
+		{
+			text("(");
+			expression(*initializer.expression);
+			text(")");
+		}
 		break;
 	}
 }

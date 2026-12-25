@@ -396,6 +396,7 @@ private:
 		bool quiet_c_extensions = false);
 	void check_c_record_member(ClassEntity* entity, const Entity* variable, uint32_t location, bool quiet_c_extensions);
 	void note_user_provided(const FunctionEntity* function, const syntax::Initializer* initializer);
+	void note_deleted_reason(FunctionEntity* function, const syntax::Initializer* initializer);
 	Binding* declare_function(const Specifiers& specifiers, const DeclaratorInfo& info, Scope* scope, bool definition,
 		uint32_t location, bool deleted = false);
 	Binding* qualified_friend(

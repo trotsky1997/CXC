@@ -215,6 +215,10 @@ void ParseTokenStream::pull()
 			// The source of a string literal sequence is the tokenizer's
 			// scratch text.
 			token.flags = kStringLiteral;
+			if (post.type != FundamentalType::Char)
+				token.flags |= kPrefixedStringLiteral;
+			if (post.numeric_string_escapes)
+				token.flags |= kNumericStringEscape;
 			token.spelling.text = spellings_.copy_string(post.source.text, post.source.length);
 			token.string_value = nullptr;
 			if (c_source_)

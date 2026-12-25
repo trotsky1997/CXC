@@ -1012,7 +1012,7 @@ Decl* Parser::parse_special_member(DeclContext context, Slice<DeclSpecifier> spe
 	Scope* scope = function_scope_;
 	if (at(TokenKind::OP_ASS))
 	{
-		decl->initializer = parse_initializer(false);
+		decl->initializer = parse_initializer(false, true);
 		if (decl->initializer == nullptr || !expect(TokenKind::OP_SEMICOLON))
 			return nullptr;
 		return decl;
@@ -1297,7 +1297,7 @@ bool Parser::parse_declarator_initializer(InitDeclarator& init, DeclContext cont
 	// A namespace member's uses its namespace (3.4.3p3).
 	Scope* outer = declarator_member_of_ != nullptr ? scopes_.enter(member_lookup_scope(declarator_member_of_))
 													: nullptr;
-	init.initializer = parse_initializer(true);
+	init.initializer = parse_initializer(true, is_function_declarator(init.declarator));
 	if (outer != nullptr)
 		scopes_.set_current(outer);
 	pending_template_ = saved_template;
@@ -1396,7 +1396,7 @@ Expr* Parser::parse_bit_field_width(InitDeclarator& member)
 	return width;
 }
 
-Initializer* Parser::parse_initializer(bool allow_parenthesized)
+Initializer* Parser::parse_initializer(bool allow_parenthesized, bool function_declaration)
 {
 	Initializer* initializer = make<Initializer>();
 	*initializer = Initializer();
@@ -1407,7 +1407,27 @@ Initializer* Parser::parse_initializer(bool allow_parenthesized)
 	Initializer* result = initializer;
 	if (accept(TokenKind::OP_ASS))
 	{
-		if ((at(TokenKind::KW_DEFAULT) || at(TokenKind::KW_DELETE)) &&
+		if (function_declaration && !c_source_ && at(TokenKind::KW_DELETE) && at(TokenKind::OP_LPAREN, 1))
+		{
+			const uint32_t start = location();
+			if (!cxx26_)
+				throw ParseError(start, "a deleted function reason requires C++26");
+			next(); next();
+			const ParseToken token = tok();
+			// P2573: unevaluated ordinary string, not a user-defined,
+			// encoded or numeric-escape expression. The token stream
+			// has already concatenated adjacent string literals.
+			if (token.kind != ParseTokenKind::Literal || (token.flags & kStringLiteral) == 0 ||
+				(token.flags & (kPrefixedStringLiteral | kNumericStringEscape)) != 0)
+				throw ParseError(start, "deleted function reason requires an unevaluated ordinary string");
+			initializer->kind = InitializerKind::Delete;
+			initializer->expression = parse_primary_expression();
+			if (initializer->expression == nullptr || !expect(TokenKind::OP_RPAREN))
+				result = nullptr;
+			else if (!at(TokenKind::OP_SEMICOLON))
+				throw ParseError(location(), "a deleted function reason must end its declaration");
+		}
+		else if ((at(TokenKind::KW_DEFAULT) || at(TokenKind::KW_DELETE)) &&
 			(at(TokenKind::OP_SEMICOLON, 1) || at(TokenKind::OP_COMMA, 1)))
 		{
 			initializer->kind = at(TokenKind::KW_DEFAULT) ? InitializerKind::Default : InitializerKind::Delete;

@@ -1200,6 +1200,15 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 		 << " constant_depth_rejections=" << graph.constant_depth_rejections
 		 << " constant_call_proof_sites=" << graph.constant_call_proof_sites
 		 << " constant_call_proof_observations=" << graph.constant_call_proof_observations
+		 << " named_jump_requests=" << graph.named_jump_requests
+		 << " named_jump_label_probes=" << graph.named_jump_label_probes
+		 << " named_jump_matches=" << graph.named_jump_matches
+		 << " named_jump_rejections=" << graph.named_jump_rejections
+		 << " named_jump_depth_peak=" << graph.named_jump_depth_peak
+		 << " named_jump_cache_hits=" << graph.named_jump_cache_hits
+		 << " named_jump_cache_misses=" << graph.named_jump_cache_misses
+		 << " deleted_reason_declarations=" << graph.deleted_reason_declarations
+		 << " deleted_reason_uses=" << graph.deleted_reason_uses
 		 << " resolutions=" << graph.resolutions << " candidates=" << graph.candidates
 		 << " overload_candidates=" << graph.overload_candidates << " overload_viable=" << graph.overload_viable
 		 << " conversion_sequences=" << graph.conversion_sequences

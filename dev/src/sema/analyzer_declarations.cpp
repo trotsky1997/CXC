@@ -1362,6 +1362,7 @@ void Analyzer::declare_declarator(const Specifiers& specifiers, const syntax::In
 				declaration_scope(scope)->kind == ScopeKind::Class && !specifiers.is_friend &&
 					info.qualifier == nullptr,
 				info.location);
+		note_deleted_reason(function, init.initializer);
 		note_user_provided(function, init.initializer);
 		if (defaulted)
 			default_definition(function, info.qualifier == nullptr, info.location);
@@ -2522,6 +2523,41 @@ void Analyzer::add_data_member(
 	entity->last_member = member;
 }
 
+void Analyzer::note_deleted_reason(FunctionEntity* function, const syntax::Initializer* initializer)
+{
+	if (!initializer || initializer->kind != syntax::InitializerKind::Delete || !initializer->expression)
+		return;
+	const auto* literal = initializer->expression->kind == syntax::ExprKind::Literal
+		? static_cast<const syntax::LiteralExpr*>(initializer->expression) : nullptr;
+	StringLiteralFacts facts{};
+	std::vector<uint64_t> units;
+	// C++ syntax keeps the proven string spelling, not the C-only
+	// decoded token payload. Decode the actual ordinary reason once here.
+	if (!function->deleted || cxx_edition_ < 26 || !literal ||
+		!StringLiteralUnits(literal->spelling, facts, units) ||
+		facts.element != FundamentalType::Char || facts.numeric_escapes || facts.suffix_length || units.empty())
+		error(initializer->location, "invalid deleted function reason");
+	// Materialize once, at the declaration. Preserve ordinary UTF-8 bytes
+	// but escape controls so a reason cannot inject new diagnostic lines
+	// or truncate the arena C-string.
+	std::string message = "use of a deleted function: ";
+	const char hex[] = "0123456789abcdef";
+	for (size_t i = 0; i + 1 < units.size(); ++i)
+	{
+		const unsigned char c = static_cast<unsigned char>(units[i]);
+		if (c < 32 || c == 127)
+		{
+			message += "\\x";
+			message += hex[c >> 4];
+			message += hex[c & 15];
+		}
+		else
+			message += static_cast<char>(c);
+	}
+	function->deletion_diagnostic = copy_label(message.data(), message.size());
+	++graph_.deleted_reason_declarations;
+}
+
 void Analyzer::note_user_provided(const FunctionEntity* function, const syntax::Initializer* initializer)
 {
 	// A constructor, destructor or copy assignment operator declared in its
@@ -3546,6 +3582,7 @@ void Analyzer::special_member(const syntax::SpecialMemberDecl& decl, Scope* scop
 		pure_specifier(function, decl.initializer,
 			declaration_scope(scope)->kind == ScopeKind::Class && !specifiers.is_friend && !name.qualified(),
 			decl.location);
+	note_deleted_reason(function, decl.initializer);
 	note_user_provided(function, decl.initializer);
 	bool packed = false, no_inline = false;
 	attribute_alignment(decl.attributes, scope, packed, no_inline);

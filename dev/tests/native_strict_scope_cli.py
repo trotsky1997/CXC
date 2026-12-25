@@ -13,12 +13,13 @@ def main():
         d=a.directory.resolve() if a.directory else Path(temp);d.mkdir(parents=True,exist_ok=True)
         profile=[a.compiler.resolve(),"--backend=native","--compile-device=cpu","-std=c++23"]
         observations={}
-        def run(name,expected=None,line=None,column=None,presumed_file=None,runtime_exit=0):
-            src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
+        def run(name,expected=None,line=None,column=None,presumed_file=None,runtime_exit=0,edition=23):
+            src=d/(name+".cpp");src.write_bytes((samples/("edition-auto-copy.cpp" if name in ("edition-auto-copy-26","edition-auto-copy-29") else src.name)).read_bytes())
             report=d/(name+".jsonl");report.unlink(missing_ok=True)
             exe=d/name;exe.unlink(missing_ok=True)
             obj=d/(name+".o");obj.unlink(missing_ok=True)
-            cmd=[*map(str,profile),"--strict","--safety-report="+str(report),str(src)]
+            mode=[*profile[:-1],f"-std=c++{edition}"]
+            cmd=[*map(str,mode),"--strict","--safety-report="+str(report),str(src)]
             # Native Strict admits one actual source object. Linking the
             # admitted object uses the ordinary Native linker, not a hosted
             # source compiler or a different safety frontend.
@@ -29,17 +30,17 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-constant-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-language-edition-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
-            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks"):
+            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
                 assert summary["functions"]>0 and summary["initializedFunctions"]>0 and summary["typeIdentityChecks"]>0,summary
                 assert obj.read_bytes()[:4]==b"\x7fELF"
-                linked=subprocess.run([*map(str,profile),str(obj),"-o",str(exe)],cwd=d,capture_output=True,timeout=60)
+                linked=subprocess.run([*map(str,mode),str(obj),"-o",str(exe)],cwd=d,capture_output=True,timeout=60)
                 (d/(name+".link.stdout")).write_bytes(linked.stdout);(d/(name+".link.stderr")).write_bytes(linked.stderr)
                 assert linked.returncode==0 and exe.read_bytes()[:4]==b"\x7fELF",(name,linked.stderr)
                 actual=subprocess.run([str(exe)],cwd=d,capture_output=True,timeout=20)
@@ -62,6 +63,27 @@ def main():
             runtime_exit=42 if name=="safe-addition" else 0
             assert subprocess.run([str(ordinary)],capture_output=True,timeout=20).returncode==runtime_exit
             run(name,runtime_exit=runtime_exit)
+        for name,checks in (("edition-auto-copy",2),("edition-alias-init",1),("edition-if-consteval",1),("edition-if-not-consteval",1)):
+            run(name,runtime_exit=42)
+            assert observations[name]["summary"]["editionFeatureChecks"]==checks,observations[name]
+            if name.startswith("edition-if-"):
+                assert observations[name]["summary"]["constantCallChecks"]==1,observations[name]
+        for name,code,line,column in (("edition-auto-uninit","CXN1003",3,17),
+                                     ("edition-auto-unsafe","CXN0001",3,17),
+                                     ("edition-alias-unsupported","CXN0001",2,9),
+                                     ("edition-if-runtime-uninit","CXN1003",3,26),
+                                     ("edition-if-runtime-unsafe","CXN0001",3,19),
+                                     ("edition-if-fallthrough","CXN0001",1,1)):
+            run(name,code,line,column)
+        run("edition-delete-reason",runtime_exit=42,edition=26)
+        assert observations["edition-delete-reason"]["summary"]["editionFeatureChecks"]==1
+        # Each newer edition independently compiles, safely links and runs the
+        # admitted C++23 operation; no claim of full newer standard support.
+        for edition in (26,29):
+            name=f"edition-auto-copy-{edition}"
+            (d/(name+".cpp")).write_bytes((samples/"edition-auto-copy.cpp").read_bytes())
+            run(name,runtime_exit=42,edition=edition)
+            assert observations[name]["summary"]["editionFeatureChecks"]==2
         assert observations["branch-initialized"]["summary"]["initializedFunctions"]==2
         assert observations["direct-call"]["summary"]["functions"]==2
         for name in ("readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
@@ -162,9 +184,10 @@ def main():
             "constexpr-uninitialized":(12,"a read of an object that is not initialized"),
             "consteval-recursion":(21,"an immediate invocation is not a constant expression"),
             "constexpr-runtime-initializer":(23,"a variable is not usable in a constant expression"),
+            "edition-if-immediate-unsafe":(27,"an arithmetic operation with an undefined result"),
         }
         for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4),("template-wrong-arg",3),("template-deduced-mismatch",3),("constraint-unsatisfied",4),("constraint-ambiguous",6),("consteval-runtime-invalid",5),("constexpr-overflow",3),
-                          ("constexpr-div-zero",3),("constexpr-uninitialized",4),("consteval-recursion",3),("constexpr-runtime-initializer",4)):
+                          ("constexpr-div-zero",3),("constexpr-uninitialized",4),("consteval-recursion",3),("constexpr-runtime-initializer",4),("edition-if-immediate-unsafe",2)):
             src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
             obj=d/(name+".o");obj.unlink(missing_ok=True)
             report=d/(name+".jsonl");report.unlink(missing_ok=True)
@@ -179,6 +202,30 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
             assert not any(e.get("accepted") is True for e in events),(name,events)
             observations[name]={"frontendRejected":True,"returncode":result.returncode,"diagnostic":diagnostic,"events":events}
+        for name,line,message in (("edition-auto-copy",3,None),
+                                  ("edition-alias-init",3,"a selection alias initializer requires C++23"),
+                                  ("edition-if-consteval",2,"if consteval requires C++23")):
+            src=d/(name+"-older.cpp");src.write_bytes((samples/(name+".cpp")).read_bytes())
+            obj=d/(name+"-older.o");obj.unlink(missing_ok=True)
+            report=d/(name+"-older.jsonl");report.unlink(missing_ok=True)
+            r=subprocess.run([*map(str,profile[:-1]),"-std=c++20","--strict","--safety-report="+str(report),str(src),"-c","-o",str(obj)],cwd=d,capture_output=True,timeout=60)
+            diagnostic=r.stderr.decode(errors="replace")
+            assert r.returncode!=0 and not obj.exists() and f"{src}:{line}:" in diagnostic,(name,diagnostic)
+            if message: assert message in diagnostic,(name,diagnostic)
+            events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
+            assert not any(e.get("accepted") is True for e in events)
+            observations[name+"-older"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
+        for name,edition,line in (("edition-delete-reason",23,1),("edition-delete-reason-use",26,2)):
+            src=d/(name+"-negative.cpp");src.write_bytes((samples/(name+".cpp")).read_bytes())
+            obj=d/(name+"-negative.o");obj.unlink(missing_ok=True)
+            report=d/(name+"-negative.jsonl");report.unlink(missing_ok=True)
+            r=subprocess.run([*map(str,profile[:-1]),f"-std=c++{edition}","--strict","--safety-report="+str(report),str(src),"-c","-o",str(obj)],cwd=d,capture_output=True,timeout=60)
+            diagnostic=r.stderr.decode(errors="replace")
+            assert r.returncode!=0 and not obj.exists() and f"{src}:{line}:" in diagnostic,(name,diagnostic)
+            if edition==26: assert "not available" in diagnostic,(name,diagnostic)
+            events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
+            assert not any(e.get("accepted") is True for e in events)
+            observations[name+"-negative"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S07 actual constant evaluator scalar value and selected immediate call proof, inherited runtime safety PASS")
+        print("actual Native Strict S08 edition-gated typed scalar operations, inherited proof PASS")
 if __name__=="__main__":main()

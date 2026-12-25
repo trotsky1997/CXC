@@ -185,7 +185,12 @@ bool Analyzer::check_not_deleted(const FunctionEntity* function, uint32_t locati
 	// 8.4.3p2; in a substitution its failure (14.8.2p8), recorded while the
 	// analysis goes on to the boundary.
 	if (function->deleted)
-		return substitution_error(location, "use of a deleted function");
+	{
+		if (function->deletion_diagnostic)
+			++graph_.deleted_reason_uses;
+		return substitution_error(location, function->deletion_diagnostic
+			? function->deletion_diagnostic : "use of a deleted function");
+	}
 	if (function->unavailable)
 		return substitution_error(location, "use of an unavailable function");
 	return true;

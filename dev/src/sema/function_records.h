@@ -371,6 +371,8 @@ struct FunctionEntity : Entity
 	// Defined as deleted (8.4.3): any reference but a declaration is
 	// ill-formed.
 	bool deleted;
+	// Arena-owned selected-use diagnostic from an explicit C++26 reason.
+	const char* deletion_diagnostic = nullptr;
 	// A special member function that is trivial (12.1p5, 12.4p5): it runs
 	// no code of its own and is not emitted.
 	bool trivial;

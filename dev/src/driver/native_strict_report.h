@@ -16,6 +16,8 @@ struct NativeStrictDiagnostic {
 
 struct NativeStrictReport {
     std::size_t functions = 0;
+    unsigned cxx_edition = 0;
+    std::size_t edition_feature_checks = 0;
     std::size_t source_functions_checked = 0, constant_only_functions = 0;
     // Actual function records associated with a checked source entity. Never
     // serialized as a count-only substitute for LowIR body verification.
@@ -36,7 +38,8 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-constant-scope-v1\",\"fullStrict\":false}\n";
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-language-edition-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+            << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
             out << ",\"file\":"; support::write_json_string(out,d.file);
@@ -66,6 +69,7 @@ struct NativeStrictReport {
             << ",\"normalizedConstraintSelectionChecks\":" << normalized_constraint_selection_checks
             << ",\"constantValueChecks\":" << constant_value_checks
             << ",\"constantCallChecks\":" << constant_call_checks
+            << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

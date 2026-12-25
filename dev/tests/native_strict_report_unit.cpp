@@ -10,6 +10,8 @@ int main(int argc, char** argv) {
     driver::NativeStrictReport report;
     assert(!report.accepted());
     report.functions = 2;
+    report.cxx_edition = 26;
+    report.edition_feature_checks = 3;
     report.source_functions_checked = 3;
     report.constant_only_functions = 1;
     report.initialized_functions = 1;
@@ -31,9 +33,11 @@ int main(int argc, char** argv) {
     assert(report.write(out));
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
     assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
+    assert(out.str().find("\"cxxEdition\":26") != std::string::npos);
+    assert(out.str().find("\"editionFeatureChecks\":3") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-constant-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-language-edition-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);

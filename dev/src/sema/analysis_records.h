@@ -78,6 +78,11 @@ struct BodyContext
 	// Each entry is the first statement of a chain of labels. Functions
 	// and lambdas start their own empty stack (P3568).
 	std::vector<const syntax::Stmt*> enclosing_labels;
+	// One successful lookup in the active lexical label chain. Push
+	// and pop both invalidate it; target suitability is checked on every
+	// use, including a switch cached by break and then named by continue.
+	mutable const Identifier* named_jump_cache_label = nullptr;
+	mutable const syntax::Stmt* named_jump_cache_target = nullptr;
 	// A template definition's body: its statement rules that need no types
 	// (labels, jumps, bypassed initializations) are checked; the rest wait
 	// for its instantiations.

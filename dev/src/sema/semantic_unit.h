@@ -86,6 +86,10 @@ struct SemanticGraph
 	telemetry::Counter constant_memo_saturated = 0, constant_call_depth_peak = 0;
 	telemetry::Counter constant_step_rejections = 0, constant_depth_rejections = 0;
 	telemetry::Counter constant_call_proof_sites = 0, constant_call_proof_observations = 0;
+	telemetry::Counter named_jump_requests = 0, named_jump_label_probes = 0;
+	telemetry::Counter named_jump_matches = 0, named_jump_rejections = 0, named_jump_depth_peak = 0;
+	telemetry::Counter named_jump_cache_hits = 0, named_jump_cache_misses = 0;
+	telemetry::Counter deleted_reason_declarations = 0, deleted_reason_uses = 0;
 	const ConstantCallProof* constant_call_proof(const syntax::Expr* expression) const
 	{
 		const uint32_t i = constant_call_proof_index.find(expression);

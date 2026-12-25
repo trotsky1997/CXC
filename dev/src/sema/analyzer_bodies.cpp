@@ -536,13 +536,19 @@ void Analyzer::statement(const syntax::Stmt& first, Scope* scope)
 		~LabelScope()
 		{
 			if (owner != nullptr)
+			{
 				owner->enclosing_labels.pop_back();
+				owner->named_jump_cache_label = nullptr;
+				owner->named_jump_cache_target = nullptr;
+			}
 		}
 	};
 	LabelScope labels{ nullptr };
 	if (cxx_edition_ >= 29 && body_ != nullptr && syntax::LabelBody(first) != nullptr)
 	{
 		body_->enclosing_labels.push_back(&first);
+		body_->named_jump_cache_label = nullptr;
+		body_->named_jump_cache_target = nullptr;
 		labels.owner = body_;
 	}
 	for (const syntax::Stmt* current = &first; current != nullptr; current = syntax::LabelBody(*current))
@@ -1024,31 +1030,54 @@ void Analyzer::resolve_jump(const syntax::JumpStmt& jump, const BodyContext& bod
 			error(jump.location, "break outside a loop or switch statement");
 		return;
 	}
-	for (size_t i = body.enclosing_labels.size(); i-- != 0;)
+	++graph_.named_jump_requests;
+	graph_.named_jump_depth_peak = std::max<telemetry::Counter>(graph_.named_jump_depth_peak,body.enclosing_labels.size());
+	const syntax::Stmt* target = nullptr;
+	if (body.named_jump_cache_label == jump.label && body.named_jump_cache_target)
 	{
-		for (const syntax::Stmt* p = body.enclosing_labels[i]; p != nullptr; p = syntax::LabelBody(*p))
+		++graph_.named_jump_cache_hits;
+		target = body.named_jump_cache_target;
+	}
+	else
+	{
+		++graph_.named_jump_cache_misses;
+		for (size_t i = body.enclosing_labels.size(); i-- != 0 && target == nullptr;)
 		{
-			if (p->kind != StmtKind::Labeled || static_cast<const syntax::LabeledStmt*>(p)->label != jump.label)
-				continue;
-			// First bind the innermost match. Even an unsuitable target
-			// shadows any outer statements with the same label.
-			const syntax::Stmt* target = &syntax::ChosenReading(syntax::Unlabeled(*p));
-			if (target->selection_init)
+			for (const syntax::Stmt* p = body.enclosing_labels[i]; p != nullptr; p = syntax::LabelBody(*p))
 			{
-				const syntax::CompoundItems& items = static_cast<const syntax::CompoundStmt*>(target)->items;
-				target = items[items.size - 1];
+				++graph_.named_jump_label_probes;
+				if (p->kind != StmtKind::Labeled || static_cast<const syntax::LabeledStmt*>(p)->label != jump.label)
+					continue;
+				// First bind the innermost match. An unsuitable target
+				// shadows any outer statements with the same label.
+				target = &syntax::ChosenReading(syntax::Unlabeled(*p));
+				if (target->selection_init)
+				{
+					const syntax::CompoundItems& items = static_cast<const syntax::CompoundStmt*>(target)->items;
+					target = items[items.size - 1];
+				}
+				break;
 			}
-			const StmtKind kind = target->kind;
-			const bool loop = kind == StmtKind::While || kind == StmtKind::Do || kind == StmtKind::For ||
-				kind == StmtKind::RangeFor;
-			if (!loop && !(stop && kind == StmtKind::Switch))
-				error(jump.location,
-					stop ? "break label does not name a loop or switch" : "continue label does not name a loop");
-			jump.target = target;
-			return;
 		}
 	}
-	error(jump.location, "jump label does not name an enclosing statement");
+	if (target == nullptr)
+	{
+		++graph_.named_jump_rejections;
+		error(jump.location, "jump label does not name an enclosing statement");
+	}
+	const StmtKind kind = target->kind;
+	const bool loop = kind == StmtKind::While || kind == StmtKind::Do || kind == StmtKind::For ||
+		kind == StmtKind::RangeFor;
+	if (!loop && !(stop && kind == StmtKind::Switch))
+	{
+		++graph_.named_jump_rejections;
+		error(jump.location,
+			stop ? "break label does not name a loop or switch" : "continue label does not name a loop");
+	}
+	body.named_jump_cache_label = jump.label;
+	body.named_jump_cache_target = target;
+	jump.target = target;
+	++graph_.named_jump_matches;
 }
 
 bool Analyzer::bypasses_initialization(const PendingGoto& jump, const PendingLabel& label)
