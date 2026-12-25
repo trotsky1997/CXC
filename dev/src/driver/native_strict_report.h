@@ -16,6 +16,10 @@ struct NativeStrictDiagnostic {
 
 struct NativeStrictReport {
     std::size_t functions = 0;
+    std::size_t source_functions_checked = 0, constant_only_functions = 0;
+    // Actual function records associated with a checked source entity. Never
+    // serialized as a count-only substitute for LowIR body verification.
+    std::vector<uint32_t> runtime_function_indices;
     std::size_t statements = 0, expressions = 0, returns = 0, reference_bindings = 0, builtin_declarations_skipped = 0;
     std::size_t initialized_functions = 0;
     std::size_t initialization_partitions = 0, closed_alias_reads = 0;
@@ -23,14 +27,16 @@ struct NativeStrictReport {
     std::size_t conversion_checks = 0, selected_call_checks = 0;
     std::size_t template_instance_checks = 0, template_call_checks = 0, template_instance_reuses = 0;
     std::size_t constraint_selection_checks = 0, specialization_checks = 0, normalized_constraint_selection_checks = 0;
+    std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool accepted() const { return findings.empty() && functions != 0 &&
-        initialized_functions == functions; }
+        initialized_functions == functions &&
+        functions + constant_only_functions == source_functions_checked; }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-constraint-scope-v1\",\"fullStrict\":false}\n";
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-constant-scope-v1\",\"fullStrict\":false}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
             out << ",\"file\":"; support::write_json_string(out,d.file);
@@ -39,6 +45,8 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported ? "true" : "false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions
+            << ",\"sourceFunctionsChecked\":" << source_functions_checked
+            << ",\"constantOnlyFunctions\":" << constant_only_functions
             << ",\"statements\":" << statements << ",\"expressions\":" << expressions
             << ",\"returns\":" << returns << ",\"referenceBindings\":" << reference_bindings
             << ",\"builtinDeclarationsSkipped\":" << builtin_declarations_skipped
@@ -56,6 +64,8 @@ struct NativeStrictReport {
             << ",\"constraintSelectionChecks\":" << constraint_selection_checks
             << ",\"specializationChecks\":" << specialization_checks
             << ",\"normalizedConstraintSelectionChecks\":" << normalized_constraint_selection_checks
+            << ",\"constantValueChecks\":" << constant_value_checks
+            << ",\"constantCallChecks\":" << constant_call_checks
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

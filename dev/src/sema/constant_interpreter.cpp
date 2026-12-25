@@ -59,6 +59,7 @@ ConstantInterpreter::ConstantInterpreter(Analyzer& analyzer)
 	  constructing_(nullptr), constructing_value_(nullptr), seeking_(nullptr), source_site_(kNoSourceSite),
 	  incomplete_class_(false), cxx20_(analyzer.cxx20_)
 {
+	++analyzer_.graph_.constant_interpreter_runs;
 	// The scratch arena keeps its first block across evaluations.
 	if (arena_.bytes_reserved() == 0)
 		arena_.allocate(1, 1);
@@ -89,19 +90,28 @@ bool ConstantInterpreter::fail(uint32_t location, const char* why)
 
 bool ConstantInterpreter::step(uint32_t location)
 {
-	if (steps_ >= step_limit_)
+	if (steps_ >= step_limit_) {
+		++analyzer_.graph_.constant_step_rejections;
 		return fail(location, "constant evaluation exceeds its step budget");
+	}
 	++steps_;
+	++analyzer_.graph_.constant_steps_executed;
 	return stack_left(location);
 }
 
 bool ConstantInterpreter::reuse_call(uint64_t steps, size_t depth, uint32_t location)
 {
-	if (steps_ > step_limit_ || steps > step_limit_ - steps_)
+	if (steps_ > step_limit_ || steps > step_limit_ - steps_) {
+		++analyzer_.graph_.constant_step_rejections;
 		return fail(location, "constant evaluation exceeds its step budget");
-	if (depth > kCallDepth - (frames_.size() - first_frame_))
+	}
+	if (depth > kCallDepth - (frames_.size() - first_frame_)) {
+		++analyzer_.graph_.constant_depth_rejections;
 		return fail(location, "constexpr calls nested too deeply");
+	}
 	steps_ += steps;
+	analyzer_.graph_.constant_steps_reused += steps;
+	telemetry::note_peak(analyzer_.graph_.constant_call_depth_peak, frames_.size() - first_frame_ + depth);
 	if (frames_.size() > first_frame_)
 		frames_.back().peak_depth = std::max(frames_.back().peak_depth, frames_.size() + depth);
 	return true;
@@ -139,6 +149,7 @@ ConstValue ConstantInterpreter::skeleton(const Type* type, bool owned)
 	if (steps_ >= step_limit_)
 		return value;
 	++steps_;
+	++analyzer_.graph_.constant_steps_executed;
 	if (type->is_reference())
 		return value;
 	if (IsComplex(type))
@@ -170,6 +181,7 @@ ConstValue ConstantInterpreter::skeleton(const Type* type, bool owned)
 		const uint64_t bound = type->bound;
 		if (bound > kValueBudget || bound > step_limit_ - steps_)
 		{
+			analyzer_.graph_.constant_steps_forced += step_limit_ - steps_;
 			steps_ = step_limit_;
 			value.count = 0;
 			value.elements = nullptr;

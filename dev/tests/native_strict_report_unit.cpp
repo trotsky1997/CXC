@@ -10,6 +10,8 @@ int main(int argc, char** argv) {
     driver::NativeStrictReport report;
     assert(!report.accepted());
     report.functions = 2;
+    report.source_functions_checked = 3;
+    report.constant_only_functions = 1;
     report.initialized_functions = 1;
     assert(!report.accepted());
     report.initialized_functions = 2;
@@ -22,12 +24,16 @@ int main(int argc, char** argv) {
     report.constraint_selection_checks = 2;
     report.specialization_checks = 1;
     report.normalized_constraint_selection_checks = 1;
+    report.constant_value_checks = 3;
+    report.constant_call_checks = 2;
     assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
+    assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
+    assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-constraint-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-constant-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);
@@ -37,6 +43,8 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"constraintSelectionChecks\":2") != std::string::npos);
     assert(out.str().find("\"specializationChecks\":1") != std::string::npos);
     assert(out.str().find("\"normalizedConstraintSelectionChecks\":1") != std::string::npos);
+    assert(out.str().find("\"constantValueChecks\":3") != std::string::npos);
+    assert(out.str().find("\"constantCallChecks\":2") != std::string::npos);
     report.findings.push_back({"CXN0001","unknown \"quoted\"\nfield","x\\name.cpp",5,9,true});
     assert(!report.accepted());
     const auto path = std::filesystem::path(argv[1]) / "strict.jsonl";

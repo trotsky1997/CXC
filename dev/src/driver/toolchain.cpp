@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include "support/path_identity.h"
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 #include "abi/itanium/abi_encoding_error.h"
@@ -1247,6 +1248,24 @@ struct UnitWork
 	telemetry::Counter instantiated_functions = 0;
 	telemetry::Counter instantiated_variables = 0;
 	telemetry::Counter constant_evaluations = 0;
+	telemetry::Counter constant_steps = 0;
+	telemetry::Counter constant_call_builds = 0;
+	telemetry::Counter constant_call_reuses = 0;
+	telemetry::Counter constant_interpreter_runs = 0;
+	telemetry::Counter constant_steps_executed = 0;
+	telemetry::Counter constant_steps_reused = 0;
+	telemetry::Counter constant_steps_forced = 0;
+	telemetry::Counter constant_call_body_requests = 0;
+	telemetry::Counter constant_call_body_executions = 0;
+	telemetry::Counter constant_memo_requests = 0;
+	telemetry::Counter constant_memo_hits = 0;
+	telemetry::Counter constant_memo_misses = 0;
+	telemetry::Counter constant_memo_saturated = 0;
+	telemetry::Counter constant_call_depth_peak = 0;
+	telemetry::Counter constant_step_rejections = 0;
+	telemetry::Counter constant_depth_rejections = 0;
+	telemetry::Counter constant_call_proof_sites = 0;
+	telemetry::Counter constant_call_proof_observations = 0;
 	telemetry::Counter resolutions = 0;
 	telemetry::Counter candidates = 0;
 };
@@ -1270,7 +1289,26 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 			  << " instantiated_classes=" << work.instantiated_classes
 			  << " instantiated_functions=" << work.instantiated_functions
 			  << " instantiated_variables=" << work.instantiated_variables
-			  << " constant_evaluations=" << work.constant_evaluations << " resolutions=" << work.resolutions
+			  << " constant_evaluations=" << work.constant_evaluations
+			  << " constant_steps=" << work.constant_steps
+			  << " constant_call_builds=" << work.constant_call_builds
+			  << " constant_call_reuses=" << work.constant_call_reuses
+			  << " constant_interpreter_runs=" << work.constant_interpreter_runs
+			  << " constant_steps_executed=" << work.constant_steps_executed
+			  << " constant_steps_reused=" << work.constant_steps_reused
+			  << " constant_steps_forced=" << work.constant_steps_forced
+			  << " constant_call_body_requests=" << work.constant_call_body_requests
+			  << " constant_call_body_executions=" << work.constant_call_body_executions
+			  << " constant_memo_requests=" << work.constant_memo_requests
+			  << " constant_memo_hits=" << work.constant_memo_hits
+			  << " constant_memo_misses=" << work.constant_memo_misses
+			  << " constant_memo_saturated=" << work.constant_memo_saturated
+			  << " constant_call_depth_peak=" << work.constant_call_depth_peak
+			  << " constant_step_rejections=" << work.constant_step_rejections
+			  << " constant_depth_rejections=" << work.constant_depth_rejections
+			  << " constant_call_proof_sites=" << work.constant_call_proof_sites
+			  << " constant_call_proof_observations=" << work.constant_call_proof_observations
+			  << " resolutions=" << work.resolutions
 			  << " candidates=" << work.candidates << " section_bytes=" << bytes << " front_ms=" << front_ms
 			  << " lower_and_object_ms=" << back_ms << " select_ms=" << stats.select_ms
 			  << " encode_ms=" << stats.encode_ms << " peak_rss_kb=" << peak_rss_kb() << std::endl;
@@ -1357,8 +1395,16 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             loc.line, loc.column, unsupported};
     };
     std::size_t work_budget = 1u << 20;
-    for (const auto& function : program.functions) {
+    const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
+                                                report.runtime_function_indices.end());
+    for (uint32_t index = 0; index < program.functions.size(); ++index) {
+        const auto& function = program.functions[index];
         if (!function.body) continue;
+        if (!checked.count(index)) {
+            report.findings.push_back(location(function.location, "CXN0001",
+                "emitted function has no checked source entity", true));
+            continue;
+        }
         const auto& body = *function.body;
         // Bound the materialized partition graph *before* constructing it.
         // One seed per graph, and at most one node per physical instruction.
@@ -1453,6 +1499,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		try
 		{
 			analyzer.analyze(unit.tree());
+            std::vector<const sema::FunctionEntity*> checked_functions;
             if (strict) {
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
@@ -1467,8 +1514,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                const auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end());
-                strict->functions += result.functions;
+                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph);
+                strict->source_functions_checked += result.functions;
+                // Until successful lowering has established runtime coverage,
+                // no checked source body counts as a runtime CFG proof.
+                checked_functions = std::move(result.checked_functions);
                 strict->statements += result.statements;
                 strict->expressions += result.expressions;
                 strict->returns += result.returns;
@@ -1484,6 +1534,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->constraint_selection_checks += result.constraint_selection_checks;
                 strict->specialization_checks += result.specialization_checks;
                 strict->normalized_constraint_selection_checks += result.normalized_constraint_selection_checks;
+                strict->constant_value_checks += result.constant_value_checks;
+                strict->constant_call_checks += result.constant_call_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,
@@ -1503,12 +1555,67 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			front_ms += milliseconds_since(start);
 			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
-			lowering.lower_unit(unit.tree(), graph, analyzer);
+            std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
+			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr);
+            if (strict) {
+                // Reconcile identities while the typed semantic graph lives.
+                // An omitted definition is not necessarily a runtime body:
+                // only a checked constexpr entity with an actual successful
+                // constant-call observation can be counted as compile-only.
+                std::unordered_set<const sema::FunctionEntity*> remaining(
+                    checked_functions.begin(),checked_functions.end());
+                std::unordered_set<uint32_t> indices;
+                for (const auto& definition : emitted) {
+                    if (!remaining.erase(definition.entity) ||
+                        !indices.insert(definition.function_index).second) {
+                        strict->findings.push_back({"CXN0001","emitted function has no unique checked source entity",
+                            path,0,0,true});
+                        continue;
+                    }
+                    strict->runtime_function_indices.push_back(definition.function_index);
+                    ++strict->functions;
+                }
+                std::unordered_set<const sema::FunctionEntity*> witnessed;
+                for (const auto& proof : graph.constant_call_proofs)
+                    witnessed.insert(proof.function);
+                for (const auto* function : checked_functions) {
+                    if (!remaining.count(function)) continue;
+                    if (function->is_constexpr && witnessed.count(function)) {
+                        ++strict->constant_only_functions;
+                        continue;
+                    }
+                    const uint32_t loc = function->body && function->body->body
+                        ? function->body->body->location : kNoLocation;
+                    strict->findings.push_back({"CXN0001","non-emitted checked function has no constant call witness",
+                        loc==kNoLocation?path:unit.positions().file_of(loc),
+                        loc==kNoLocation?0:unit.positions().line_of(loc),
+                        loc==kNoLocation?0:unit.positions().column_of(loc),true});
+                }
+                if (!strict->findings.empty()) return strict_result(invocation,*strict);
+            }
 			work.specializations += graph.specializations;
 			work.instantiated_classes += graph.instantiated_classes;
 			work.instantiated_functions += graph.instantiated_functions;
 			work.instantiated_variables += graph.instantiated_variables;
 			work.constant_evaluations += graph.constant_evaluations;
+			work.constant_steps += graph.constant_steps;
+			work.constant_call_builds += graph.constant_call_builds;
+			work.constant_call_reuses += graph.constant_call_reuses;
+			work.constant_interpreter_runs += graph.constant_interpreter_runs;
+			work.constant_steps_executed += graph.constant_steps_executed;
+			work.constant_steps_reused += graph.constant_steps_reused;
+			work.constant_steps_forced += graph.constant_steps_forced;
+			work.constant_call_body_requests += graph.constant_call_body_requests;
+			work.constant_call_body_executions += graph.constant_call_body_executions;
+			work.constant_memo_requests += graph.constant_memo_requests;
+			work.constant_memo_hits += graph.constant_memo_hits;
+			work.constant_memo_misses += graph.constant_memo_misses;
+			work.constant_memo_saturated += graph.constant_memo_saturated;
+			telemetry::note_peak(work.constant_call_depth_peak, graph.constant_call_depth_peak);
+			work.constant_step_rejections += graph.constant_step_rejections;
+			work.constant_depth_rejections += graph.constant_depth_rejections;
+			work.constant_call_proof_sites += graph.constant_call_proof_sites;
+			work.constant_call_proof_observations += graph.constant_call_proof_observations;
 			work.resolutions += graph.resolutions;
 			work.candidates += graph.candidates;
 		}

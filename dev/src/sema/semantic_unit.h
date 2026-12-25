@@ -16,6 +16,16 @@ namespace sema {
 struct CoroutineFacts;
 struct RuntimeTypeEvaluation;
 
+// Sparse witnessed successful concrete scalar call evaluations, not
+// a promise that a runtime expression can be replaced by this value.
+struct ConstantCallProof
+{
+	const FunctionEntity* function;
+	const Type* type;
+	uint64_t bits;
+	bool stable;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -69,6 +79,35 @@ struct SemanticGraph
 	telemetry::Counter constant_steps;
 	telemetry::Counter constant_call_builds = 0;
 	telemetry::Counter constant_call_reuses = 0;
+	telemetry::Counter constant_interpreter_runs = 0;
+	telemetry::Counter constant_steps_executed = 0, constant_steps_reused = 0, constant_steps_forced = 0;
+	telemetry::Counter constant_call_body_requests = 0, constant_call_body_executions = 0;
+	telemetry::Counter constant_memo_requests = 0, constant_memo_hits = 0, constant_memo_misses = 0;
+	telemetry::Counter constant_memo_saturated = 0, constant_call_depth_peak = 0;
+	telemetry::Counter constant_step_rejections = 0, constant_depth_rejections = 0;
+	telemetry::Counter constant_call_proof_sites = 0, constant_call_proof_observations = 0;
+	const ConstantCallProof* constant_call_proof(const syntax::Expr* expression) const
+	{
+		const uint32_t i = constant_call_proof_index.find(expression);
+		return i == PointerMap::kMissing ? nullptr : &constant_call_proofs[i];
+	}
+	void note_constant_call(const syntax::Expr* expression,const FunctionEntity* function,const Type* type,uint64_t bits)
+	{
+		++constant_call_proof_observations;
+		const uint32_t i = constant_call_proof_index.find(expression);
+		if (i != PointerMap::kMissing) {
+			auto& proof = constant_call_proofs[i];
+			proof.stable = proof.stable && proof.function == function && proof.type == type && proof.bits == bits;
+			return;
+		}
+		// Witnesses are bounded; an omitted fact never admits a Strict path.
+		if (constant_call_proofs.size() >= (1u << 18)) return;
+		constant_call_proof_index.set(expression, static_cast<uint32_t>(constant_call_proofs.size()));
+		constant_call_proofs.push_back({function,type,bits,true});
+		++constant_call_proof_sites;
+	}
+	PointerMap constant_call_proof_index;
+	std::vector<ConstantCallProof> constant_call_proofs;
 	telemetry::Counter function_order_builds = 0;
 	telemetry::Counter function_order_reuses = 0;
 	// Semantics-mode work: expressions typed, conversions recorded,

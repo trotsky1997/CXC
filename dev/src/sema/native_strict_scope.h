@@ -6,6 +6,8 @@
 #include <vector>
 namespace syntax { struct TranslationUnit; }
 namespace sema {
+struct SemanticGraph;
+struct FunctionEntity;
 struct NativeStrictScopeFinding
 {
     std::string code;
@@ -17,6 +19,8 @@ struct NativeStrictScopeFinding
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
+    // Actual typed body entities checked, consumed while SemanticGraph lives.
+    std::vector<const FunctionEntity*> checked_functions;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -24,6 +28,7 @@ struct NativeStrictScopeResult
     std::size_t template_instance_checks = 0, template_call_checks = 0, template_instance_reuses = 0;
     std::size_t constraint_selection_checks = 0, specialization_checks = 0;
     std::size_t normalized_constraint_selection_checks = 0;
+    std::size_t constant_value_checks = 0, constant_call_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
@@ -32,5 +37,5 @@ struct NativeStrictScopeResult
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
-                                               uint32_t builtin_begin, uint32_t builtin_end);
+                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph);
 }

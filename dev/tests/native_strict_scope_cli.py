@@ -29,10 +29,10 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-constraint-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-constant-scope-v1" and policy["fullStrict"] is False,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
-            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks"):
+            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
@@ -54,7 +54,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias","conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped","template-identity","template-reuse","template-two-types","template-transitive","template-readonly","constrained-type","constrained-head","constrained-trailing","constraint-subsumption","explicit-specialization","constrained-specialization"):
+        for name in ("positive","first-byte-safe","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly","named-alias","typedef-using","qualified-readonly","repeated-same-alias","conversion-literals","conversion-bool","overload-exact","overload-converted-literal","conversion-unwrapped","conversion-wrapped","template-identity","template-reuse","template-two-types","template-transitive","template-readonly","constrained-type","constrained-head","constrained-trailing","constraint-subsumption","explicit-specialization","constrained-specialization","constexpr-value","constexpr-call","constexpr-reuse","consteval-call","consteval-nested","constexpr-negative-value","constexpr-runtime"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -90,7 +90,21 @@ def main():
             assert (summary["constraintSelectionChecks"],summary["templateInstanceChecks"],summary["specializationChecks"])==(checks,instances,specializations),summary
         assert observations["constrained-type"]["summary"]["templateInstanceReuses"]==1
         assert observations["constraint-subsumption"]["summary"]["normalizedConstraintSelectionChecks"]==1
+        for name,values,calls in (("constexpr-value",1,0),("constexpr-call",1,1),("constexpr-reuse",2,2),
+                                  ("consteval-call",1,1),("consteval-nested",2,1),("constexpr-negative-value",1,0),
+                                  ("constexpr-runtime",0,0)):
+            summary=observations[name]["summary"]
+            assert (summary["constantValueChecks"],summary["constantCallChecks"])==(values,calls),summary
+        # The consteval definition is not fabricated as a runtime CFG body.
+        assert observations["consteval-call"]["summary"]["functions"]==1
+        assert observations["consteval-call"]["summary"]["initializedFunctions"]==1
+        for name in ("constexpr-call","constexpr-reuse"):
+            scope=observations[name]["summary"]
+            assert (scope["sourceFunctionsChecked"],scope["functions"],scope["initializedFunctions"],scope["constantOnlyFunctions"])==(2,1,1,1),scope
+        runtime=observations["constexpr-runtime"]["summary"]
+        assert (runtime["sourceFunctionsChecked"],runtime["functions"],runtime["initializedFunctions"],runtime["constantOnlyFunctions"])==(2,2,2,0),runtime
         for name,code,line,column in [
+            ("constexpr-body-unsafe","CXN0001",3,12),("consteval-signature","CXN0001",2,1),
             ("constraint-unsafe-body","CXN1003",5,12),("specialization-unsafe","CXN1003",5,12),
             ("constraint-escape","CX2004",5,12),("constraint-unsupported-arg","CXN0001",6,12),
             ("template-uninit","CXN1003",4,12),("template-unsafe-arithmetic","CXN0001",3,12),
@@ -141,7 +155,16 @@ def main():
         # A genuine frontend rejection must neither publish an ELF object
         # nor publish an accepted safety report. Preserve the actual Native
         # semantic diagnostic, rather than invent a Strict rule code.
-        for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4),("template-wrong-arg",3),("template-deduced-mismatch",3),("constraint-unsatisfied",4),("constraint-ambiguous",6)):
+        actual_constant_diagnostics={
+            "consteval-runtime-invalid":(12,"an immediate invocation is not a constant expression"),
+            "constexpr-overflow":(25,"an arithmetic operation with an undefined result"),
+            "constexpr-div-zero":(25,"an arithmetic operation with an undefined result"),
+            "constexpr-uninitialized":(12,"a read of an object that is not initialized"),
+            "consteval-recursion":(21,"an immediate invocation is not a constant expression"),
+            "constexpr-runtime-initializer":(23,"a variable is not usable in a constant expression"),
+        }
+        for name,line in (("duplicate-type",3),("unknown-name",4),("list-narrowing",3),("ambiguous-overload",4),("template-wrong-arg",3),("template-deduced-mismatch",3),("constraint-unsatisfied",4),("constraint-ambiguous",6),("consteval-runtime-invalid",5),("constexpr-overflow",3),
+                          ("constexpr-div-zero",3),("constexpr-uninitialized",4),("consteval-recursion",3),("constexpr-runtime-initializer",4)):
             src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
             obj=d/(name+".o");obj.unlink(missing_ok=True)
             report=d/(name+".jsonl");report.unlink(missing_ok=True)
@@ -150,9 +173,12 @@ def main():
             assert result.returncode!=0 and not obj.exists(),(name,result.stderr)
             diagnostic=result.stderr.decode(errors="replace")
             assert f"{src}:{line}:" in diagnostic,(name,diagnostic)
+            if name in actual_constant_diagnostics:
+                column,message=actual_constant_diagnostics[name]
+                assert f"{src}:{line}:{column}: {message}" in diagnostic,(name,diagnostic)
             events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
             assert not any(e.get("accepted") is True for e in events),(name,events)
             observations[name]={"frontendRejected":True,"returncode":result.returncode,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S06 concrete constraint and specialization proof, selected typed bodies and independent initialization PASS")
+        print("actual Native Strict S07 actual constant evaluator scalar value and selected immediate call proof, inherited runtime safety PASS")
 if __name__=="__main__":main()

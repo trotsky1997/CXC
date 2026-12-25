@@ -12,6 +12,10 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"constexpr-value",nullptr,0},{"constexpr-call",nullptr,0},{"constexpr-reuse",nullptr,0},
+                         {"consteval-call",nullptr,0},{"consteval-nested",nullptr,0},{"constexpr-negative-value",nullptr,0},
+                         {"constexpr-runtime",nullptr,0},{"constexpr-body-unsafe","CXN0001",3},
+                         {"consteval-signature","CXN0001",2},
                          {"constrained-type",nullptr,0},{"constrained-head",nullptr,0},{"constrained-trailing",nullptr,0},
                          {"constraint-subsumption",nullptr,0},{"explicit-specialization",nullptr,0},
                          {"constrained-specialization",nullptr,0},{"constraint-unsafe-body",nullptr,0},
@@ -64,7 +68,7 @@ int main(int argc,char** argv) {
         analyzer.set_source_positions(&unit.positions());
         try { analyzer.analyze(unit.tree()); }
         catch(const sema::SemanticError& e) {std::cerr<<c.name<<": "<<unit.describe(e.location(),e.what())<<'\n';return 1;}
-        const auto result=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end());
+        const auto result=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end(),graph);
         bool observed=false;
         for(const auto& finding:result.findings){
             const auto line=finding.location==UINT32_MAX ? 0 : unit.positions().line_of(finding.location);
@@ -91,6 +95,13 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
+        if(std::string(c.name)=="constexpr-value" || std::string(c.name)=="constexpr-negative-value")
+            assert(result.constant_value_checks==1 && result.constant_call_checks==0);
+        if(std::string(c.name)=="constexpr-call" || std::string(c.name)=="consteval-call")
+            assert(result.constant_value_checks==1 && result.constant_call_checks==1);
+        if(std::string(c.name)=="constexpr-reuse")assert(result.constant_value_checks==2 && result.constant_call_checks==2);
+        if(std::string(c.name)=="consteval-nested")assert(result.constant_value_checks==2 && result.constant_call_checks==1);
+        if(std::string(c.name)=="constexpr-runtime")assert(result.constant_value_checks==0 && result.constant_call_checks==0);
         if(std::string(c.name)=="constrained-type")assert(result.constraint_selection_checks==2 && result.template_instance_checks==1 && result.template_instance_reuses==1);
         if(std::string(c.name)=="constrained-head" || std::string(c.name)=="constrained-trailing" || std::string(c.name)=="constraint-unsafe-body")
             assert(result.constraint_selection_checks==1 && result.template_instance_checks==1);
@@ -117,13 +128,19 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names
     // must not be relabelled as a proved source or evaluated.
-    struct FrontendCase { const char* name; uint64_t line; };
-    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4},FrontendCase{"list-narrowing",3},FrontendCase{"ambiguous-overload",4},FrontendCase{"template-wrong-arg",3},FrontendCase{"template-deduced-mismatch",3},FrontendCase{"constraint-unsatisfied",4},FrontendCase{"constraint-ambiguous",6}}) {
+    struct FrontendCase { const char* name; uint64_t line; uint64_t column=0; const char* message=nullptr; };
+    for(const auto& c:{FrontendCase{"duplicate-type",3},FrontendCase{"unknown-name",4},FrontendCase{"list-narrowing",3},FrontendCase{"ambiguous-overload",4},FrontendCase{"template-wrong-arg",3},FrontendCase{"template-deduced-mismatch",3},FrontendCase{"constraint-unsatisfied",4},FrontendCase{"constraint-ambiguous",6},
+                       FrontendCase{"consteval-runtime-invalid",5,12,"an immediate invocation is not a constant expression"},
+                       FrontendCase{"constexpr-overflow",3,25,"an arithmetic operation with an undefined result"},
+                       FrontendCase{"constexpr-div-zero",3,25,"an arithmetic operation with an undefined result"},
+                       FrontendCase{"constexpr-uninitialized",4,12,"a read of an object that is not initialized"},
+                       FrontendCase{"consteval-recursion",3,21,"an immediate invocation is not a constant expression"},
+                       FrontendCase{"constexpr-runtime-initializer",4,23,"a variable is not usable in a constant expression"}}) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
         options.literals=ReadLanguageMode("c++23").literals;
@@ -139,6 +156,8 @@ int main(int argc,char** argv) {
         try { analyzer.analyze(unit.tree()); }
         catch(const sema::SemanticError& e) {
             assert(unit.positions().line_of(e.location())==c.line);
+            if(c.column)assert(unit.positions().column_of(e.location())==c.column);
+            if(c.message)assert(std::string(e.what()).find(c.message)!=std::string::npos);
             std::cout<<c.name<<" Native lookup rejection "<<unit.describe(e.location(),e.what())<<" PASS\n";
             rejected=true;
         }
