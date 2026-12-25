@@ -86,7 +86,7 @@ def main():
             ('outside','struct S{S(int);}; explicit(false) S::S(int){}','explicit requires a constructor or conversion declaration')]:
             bad=d/(name+'.cpp')
             bad.write_text(invalid+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode>0 and diag in r.stderr,(name,r.returncode,r.stderr)
         print('CONDITIONAL_EXPLICIT_SUBSTITUTION_PASS')
 if __name__=='__main__':

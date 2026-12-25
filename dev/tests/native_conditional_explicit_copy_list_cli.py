@@ -54,7 +54,7 @@ def main():
         for name,source in [('selected','C c={3};'),('constant','A a={3};')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'explicit' in r.stderr,(name,r.stderr)
         print('CONDITIONAL_EXPLICIT_COPY_LIST_PASS')
 if __name__=='__main__':

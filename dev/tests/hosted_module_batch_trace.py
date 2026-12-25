@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory() as d:
         print(json.dumps({"argv":[exe,"--backend=gcc","-std=c++23",*args],"exit":r.returncode,"stderr":r.stderr}),flush=True)
         assert (r.returncode==0)==ok,r.stderr
         return r
+    cap=subprocess.run([*launch,exe,"capabilities","--backend=gcc","--json"],cwd=root,capture_output=True,text=True)
+    assert not cap.returncode and json.loads(cap.stdout)["moduleCompilation"]=={
+        "batchCompile": True, "batchOrder": "dependency-first", "objectLayout":"per-unit"},cap
     sources={"part.cpp":"export module calc:base;\nexport int base(){return 40;}\n",
              "api.cpp":"export module calc;\nexport import :base;\nexport int delta();\n",
              "impl.cpp":"module calc;\nint delta(){return 2;}\n",

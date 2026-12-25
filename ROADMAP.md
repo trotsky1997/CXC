@@ -4,7 +4,28 @@ This is the canonical assignment order for the active assignment buildout.
 Detailed contracts live in each `paN/README.md`; implementation is cumulative
 under `dev/` and `dev/src/`.
 
-**Four-part completion gate (2026-12-25, 03:55 SGT).** A functional checkbox requires implementation, corresponding positive/negative or regression test source, actual successful compilation/test execution, and the corresponding documentation draft. Prepare implementation, test source and draft before compiling or running tests; if prerequisites are not ready, write all three first, then compile and test after real dependencies are available. Source-ready, test-source-ready, draft-only, compile-only or untested platforms remain open. Record the test entry point, observed result, exact supported scope and draft path. Unverified examples and behavior must be explicitly pending. Preserve historical evidence only for its actual scope; do not count it as a new four-part acceptance without the draft, and fill missing documentation as work proceeds. A parent closes only after its required children and integration tests pass. Each of the 64 workstreams owns its [module documentation draft](docs/drafts/README.md), with 05A coordinating bilingual manuals/reference and 05B local site and docs CI integration. Do not publish, deploy or push. No unrelated baselines, hash checks, cross-review or premature optimization. Use CX dogfooding when available.
+## Milestone dependency stages (unique ownership)
+
+Each A/B workstream belongs to exactly one stage. A stage opens only after the preceding stage passes; all its owned original roadmap requirements need implementation, actual tests, instrumentation where appropriate, and a draft. No later workstream is implicitly counted or moved forward by a tool bootstrap. Preserve already verified evidence without relabelling it as completion of its parent. The owner authorizes a scoped release and matching milestone only after the entire corresponding stage passes its gates. Track the working changes via PR; do not create or trigger GitHub workflows or auto-deploy.
+
+- [ ] **01. Compiler frontend and core-library module A** (03A, 18A). Complete existing 03A and 18A functional leaves with positive/negative and independent instrumented evidence. A working compiler or hello program is only a prerequisite.
+- [ ] **02. IR/ABI and foundation libraries** (03B, 18B, 16A, 30A, 31A). Actual producer/library consumers.
+- [ ] **03. SDK/ABI, Strict and Cpp2 foundations** (07A, 06A, 12A). Real supported frontend and language-boundary checks.
+- [ ] **04. Language integration, typed facts and build roots** (12B, 33A, 15A, 01A, 28A). Real facts and build graph evidence.
+- [ ] **05. Installed SDK and CPS** (07B, 28B). Independent installed/relocated consumer.
+- [ ] **06. Application infrastructure** (16B, 29A, 30B, 31B). Exercise application and library integration.
+- [ ] **07. Application APIs and joint build** (29B, 32A, 04A). Fresh current CX/CXC build chain.
+- [ ] **08. Registry and API delivery** (01B, 32B). Resolve and consume real packages.
+- [ ] **09. Migration and semantic diagnostics** (09A/B, 13A/B, 15B, 33B). Real source/migration and typed diagnostic provenance.
+- [ ] **10. Editors and language services** (21A/B, 24A/B, 19A). Real sessions consuming actual facts.
+- [ ] **11. Debugging, interpreter and REPL** (22A/B, 19B, 27A/B). Real protocol and runtime evidence.
+- [ ] **12. Platforms and platform tooling** (02A/B, 20A/B). Actual target-specific tests.
+- [ ] **13. Platform integration and GUI** (10A/B, 23A/B). Run target UI/integration.
+- [ ] **14. Heterogeneous computing** (25A/B, 26A/B, 08A/B). Real supported device runs where claimed.
+- [ ] **15. Verification and optimization** (06B, 14A/B, 11A). Prove the claimed typed obligations.
+- [ ] **16. Release and delivery** (04B, 11B, 05A/B). Complete final integration, proofs, documentation and release artifacts.
+
+**Four-part completion gate (2026-12-25, 03:55 SGT).** A functional checkbox requires implementation, corresponding positive/negative or regression test source, actual successful compilation/test execution, and the corresponding documentation draft. Prepare implementation, test source and draft before compiling or running tests; if prerequisites are not ready, write all three first, then compile and test after real dependencies are available. Source-ready, test-source-ready, draft-only, compile-only or untested platforms remain open. Record the test entry point, observed result, exact supported scope and draft path. Unverified examples and behavior must be explicitly pending. Preserve historical evidence only for its actual scope; do not count it as a new four-part acceptance without the draft, and fill missing documentation as work proceeds. A parent closes only after its required children and integration tests pass. Each of the 64 workstreams owns its [module documentation draft](docs/drafts/README.md), with 05A coordinating bilingual manuals/reference and 05B local site and docs CI integration. Use a PR to track work; only publish a stage-scoped release and milestone after that full stage's gates pass. No GitHub workflows or automatic deployment. No unrelated baselines, hash checks, cross-review or premature optimization. Use CX dogfooding when available.
 
 | Range | Milestones |
 | --- | --- |
@@ -117,11 +138,14 @@ See [compiler driver CLI design](docs/cli-driver-redesign.zh.md) and the approve
 - [x] Approved detailed contract: exact legacy option routing, token-value ownership, mode conflicts, output/diagnostic and priority rules, P0.1–P2.3 executable acceptance matrix.
 - [ ] P0.1–P0.4: true compile/link/run, preprocess/assembly/syntax-only modes, option-valued `--json`, linker order and no-output plan.
 - [ ] P0.5–P0.8: registered help/version/capability/plan routes, selected backend/target/device/runtime clarity and unsupported/missing-value rejection.
+- [x] Native `cxc capabilities` text/help and cxc.capabilities.v1: native/target selection, five real view producers, observed schema, failed old GNU selector and no side effects. Actual trace plus modern driver selection tests and 03A draft passed.
 - [ ] P1.1–P1.4: explicit emit kinds and facts sidecars via same handlers; actual native outputs, current command contract and incompatible stage rejection (no compatibility aliases).
+  - [x] Retired the three public plan switches; `cxc plan` handles compilation, emit and interpret without dispatching code. Actual native/Hosted planner, operand ownership, interpreter boundary and sidecar traces pass (03A draft).
+  - [x] Two native compile/link sidecars have one public selector each: actual ELF and typed facts, old paths rejected, destinations preserved; scoped Strict/interprocedural/CPU cases and 03A draft pass.
   - [ ] Remove redundant public compiler routes; migrate CX, editor, tests and reference to the modern interface; retain standard C/C++ compiler options and explicitly private backend implementation details. Reject retired spellings without touching output.
-  - [ ] Compiler-backed multi-unit module batching: retain separate translation-unit identities, BMI/object paths and diagnostics, reject unsupported backends; no source-text concatenation.
-  - [ ] P1689 single-translation-unit dependency tracking for primary interfaces, partitions, implementations and non-module consumers; compare independent actual frontend rules, depfiles and selected source outputs.
-  - [ ] Retire the old public AST/types/semantics switches; test the modern verbs and old-route rejection on the rebuilt compiler.
+  - [x] Hosted Linux named-module batch: four distinct ELF objects plus two genuine CMIs, first linked execution 42, isolated implementation recompile retains other objects and CMIs, relink 43; duplicate basename rejected before overwrite. Direct target-planning unit, actual CLI trace and 03A draft passed. Native BMI and interface invalidation remain open.
+  - [x] P1689 single-translation-unit dependency tracking for primary interfaces, partitions, implementations and non-module consumers; compare independent actual frontend rules, depfiles and selected source outputs.
+  - [x] Retired all five old public view switches, migrated the actual native fixtures and docs to `cxc emit KIND`; rebuilt native driver, real view outputs and ten old-route output-preservation traces pass. Internal backend arguments are not public compatibility aliases.
 - [ ] P1.5–P1.7: interpret argv exact boundary, typed entry args and no-execution plan; positive/negative fixtures.
 - [ ] P1.8–P1.11: documented current JSON/exit contract, Strict policy preservation, REPL framing and output collision prevention.
   - [x] P1.11 scoped native output identity refusal: test-owned direct/dot-path/symlink/hardlink input aliases protected; original bytes and identity preserved, real independent native object and compile-facts positive controls; actual stable native CXC pass, 03A draft. Not all emit/hosted or filesystem race acceptance.
@@ -592,6 +616,7 @@ The cloud workspace was reset. The source, test and documentation deltas above w
 - [x] 03A / PA31 exact original using-declaration same-entity roundtrip and distinct-entity negative: actual current native CXC ELF64, one undefined C-linkage function and one defined pointer anchor, no bridge symbol, host-provider link/run exact pointer identity and call result42 exit0; original conflicting signature syntax-only exit1 at 7:1. Unit, real object/runtime instrumentation, source and 03A draft complete; no full PA31 or hosted frontend claim.
 
 - [x] 03A / PA31 exact original explicit-id trailing pack deduction and index out-of-range negative: actual current native CXC ELF64 and GNU nm weak select<0u,int> specialization, genuine linked use() result1; original invalid index compile-only static assertion at line4:3 exit1. Initial diagnostic message probe failure retained; native user text remains missing. Source, unit/real object+runtime instrumentation and 03A draft complete; no general deduction, hosted or full PA31 claim.
+  - [x] Restored literal static_assert message bytes/position at the genuine PA31 negative, actual rebuilt native ELF positive + linked execution, independent direct C++ unit plus 10 plain/JSON outcomes; narrow UTF-8 only (03A draft).
 
 - [x] 03A / PA31 exact original reentrant-result SFINAE: original C++11 syntax-only accepted current native CXC; supplemental ELF64 actual GNU nm fallback and member symbols, linked native member identity/value42 and fallback17 exit0. No-fallback blocked insertion compile-only rejects line2:30, no execution. Source, unit/actual symbol+runtime instrumentation and 03A draft complete; no general recursive-template termination, full PA31 or hosted claim.
 

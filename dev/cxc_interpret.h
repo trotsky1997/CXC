@@ -168,7 +168,7 @@ int execute(Request& request, Strings frontend, const std::string& self, int (*n
         return 0;
     }
     if (request.end_options || request.internal_link)
-        return failure("interpret mode requires explicit same-language native sources and no link stage; use --interpret-arg KIND:VALUE or explicit --interpret-argv", request.json);
+        return failure("interpret mode requires explicit same-language native sources and no link stage; use --arg KIND:VALUE or explicit --argv", request.json);
     if (request.compile_device == "gpu")
         return failure("the LowIR interpreter executes CPU scalar instructions", request.json);
     Strings execution(1, interpreter);

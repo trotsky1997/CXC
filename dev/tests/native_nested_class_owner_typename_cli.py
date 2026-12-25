@@ -56,7 +56,7 @@ def main():
             ('c++23','value','template<class T>struct X{static constexpr int value=3;template<bool B>class Y;};template<class T>template<bool B>class X<T>::Y{using Type=X::value;};X<int>::Y<true> y;','syntax error')]:
             bad=d/(name+'.cpp')
             bad.write_text(source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['-std='+standard,'--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-std='+standard, str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diag in r.stderr,(name,r.stderr)
         print('NESTED_CLASS_OWNER_TYPENAME_PASS')
 if __name__=='__main__':

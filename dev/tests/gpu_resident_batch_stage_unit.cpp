@@ -1,11 +1,33 @@
 #include "../src/gpu_compile/resident_batch_stage.hpp"
 
 #include <cassert>
+#include <cstdio>
+#include <cstring>
 #include <string>
 
 using namespace cxc::gpu_compile;
 
-int main() {
+int main(int argc,char** argv) {
+    if(argc==2 && std::strcmp(argv[1],"--gpu")==0) {
+        std::string error;ResidentSession gpu(8,Device::gpu);
+        const unsigned char initial[]={'X','9','!'};
+        const unsigned char changed[]={'7',' '};
+        assert(gpu.put({11},1,initial,sizeof(initial),error));
+        assert(gpu.put({11},2,changed,sizeof(changed),error));
+        ResidentBatchStage batch(gpu,3);
+        auto rows=batch.execute({{{11},2},{{11},1},{{11},2}},Device::gpu);
+        assert(rows.size()==3 && rows[1].status==ResidentBatchStage::Status::stale_generation);
+        for(unsigned i : {0u,2u}) {
+            auto& r=rows[i];
+            assert(r.status==ResidentBatchStage::Status::classified);
+            assert((r.bytes==std::vector<ByteClass>{ByteClass::digit,ByteClass::space}));
+            assert(r.execution==Device::gpu&&r.allocation==Device::gpu&&!r.host_copy_performed);
+        }
+        assert(gpu.resident_bytes()==2&&gpu.close(error)&&gpu.resident_bytes()==0);
+        std::puts("CXC resident: device=gpu batch=2 stale=1 input-host-readback=0 closed-bytes=0");
+        return 0;
+    }
+    assert(argc==1);
     std::string error;
     ResidentSession session(16, Device::cpu);
     const char one[] = "abc";
@@ -27,7 +49,8 @@ int main() {
     assert(results[2].status == ResidentBatchStage::Status::classified);
     assert(results[3].status == ResidentBatchStage::Status::missing_material);
     assert(results[4].status == ResidentBatchStage::Status::batch_limit_exceeded);
-    assert(session.info({2}, *new ResidentSession::MaterialInfo, error));
+    ResidentSession::MaterialInfo info{};
+    assert(session.info({2}, info, error));
 
     ResidentBatchStage bounded(session, 1);
     auto limited = bounded.execute({{{1}, 4}, {{2}, 1}}, Device::cpu);

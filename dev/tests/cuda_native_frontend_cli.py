@@ -29,8 +29,8 @@ def main():
         encoding="utf-8",
     )
     result = subprocess.run(
-        [args.cxc.resolve(), "--backend=native", "-std=c++29", "--compile-device=gpu",
-         "--emit-editor-facts", source],
+        [args.cxc.resolve(), "emit", "editor-facts", "--backend=native", "-std=c++29", "--compile-device=gpu",
+          source],
         cwd=root, capture_output=True, text=True, timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr

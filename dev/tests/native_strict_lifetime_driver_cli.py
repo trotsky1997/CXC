@@ -13,10 +13,10 @@ class StrictDriver(unittest.TestCase):
             source = Path(work) / "main.cpp"
             source.write_text("int main() { return 0; }\n", encoding="utf-8")
             run = subprocess.run([str(CXC), "--backend=native", "-fsyntax-only",
-                                  "--emit-compile-facts=", str(source)], cwd=work,
+                                  "--compile-facts=", str(source)], cwd=work,
                                  capture_output=True, text=True, timeout=30)
             self.assertNotEqual(run.returncode, 0)
-            self.assertIn("--emit-compile-facts requires one explicit output file", run.stderr)
+            self.assertIn("--compile-facts requires one explicit output file", run.stderr)
 
     def test_empty_and_unsupported_in_same_translation_unit(self):
         with tempfile.TemporaryDirectory() as work:
@@ -25,7 +25,7 @@ class StrictDriver(unittest.TestCase):
             source.write_text("int literal() { return 7; }\n"
                               "int value = 5; int read_value() { int* p = &value; return *p; }\n", encoding="utf-8")
             run = subprocess.run([str(CXC), "--backend=native", "--compile-device=cpu",
-                                  "-fsyntax-only", "--emit-compile-facts=" + str(facts),
+                                  "-fsyntax-only", "--compile-facts", str(facts),
                                   str(source)], cwd=work, capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             report = json.loads(facts.read_text(encoding="utf-8"))
@@ -59,7 +59,7 @@ class StrictDriver(unittest.TestCase):
                               "int global = 5; int indirect() { int* p = &global; return *p; }\n",
                               encoding="utf-8")
             run = subprocess.run([str(CXC), "--backend=native", "--compile-device=cpu",
-                                  "-fsyntax-only", "--emit-compile-facts=" + str(facts),
+                                  "-fsyntax-only", "--compile-facts", str(facts),
                                   str(source)], cwd=work, capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             report = json.loads(facts.read_text(encoding="utf-8"))

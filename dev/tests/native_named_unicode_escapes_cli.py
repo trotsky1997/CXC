@@ -45,7 +45,7 @@ def main():
         for name,source in [("empty",r"auto x=U'\N{}';"),("unknown",r"auto x=U'\N{NOT A REAL UNICODE NAME}';"),("case",r"auto x=U'\N{greek small letter pi}';")]:
             bad=d/(name+'.cpp')
             bad.write_text(source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('escape' in r.stderr or 'universal character' in r.stderr or 'Unicode' in r.stderr),(name,r.stderr)
         print('NATIVE_NAMED_UNICODE_ESCAPES_PASS')
 if __name__=='__main__':

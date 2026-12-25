@@ -8,8 +8,8 @@ description: "理解 C++ 运行库如何参与链接，以及程序还依赖哪�
 使用[入门示例](/zh)中的 `answer.cpp`。查看链接参数和编译子程序路径。
 
 ```bash
-cxc -std=c++23 --runtime=static --print-plan --json answer.cpp
-cxc -std=c++23 --runtime=shared --print-plan --json answer.cpp
+cxc plan -std=c++23 --runtime=static --json answer.cpp
+cxc plan -std=c++23 --runtime=shared --json answer.cpp
 cxc -std=c++23 --runtime=static answer.cpp -o answer
 ```
 
@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
 ```
 
 ```bash
-cxc -std=c++23 --runtime=freestanding --print-plan --json echo.cpp
+cxc plan -std=c++23 --runtime=freestanding --json echo.cpp
 cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
 ./echo-app hello
 ```

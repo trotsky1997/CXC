@@ -13,6 +13,7 @@ with tempfile.TemporaryDirectory() as t:
         facts=json.loads(r.stdout)
         assert facts["schema"]=="cxc.capabilities.v1" and facts["backendSelection"]["selected"]=="native"
         assert facts["targetSelection"]["status"]=="known" and facts["targetSelection"]["pointerBytes"]==8
+        assert facts["moduleCompilation"]=={"batchCompile":False,"batchOrder":None,"objectLayout":None}
         assert not facts["executionObserved"] and facts["runtimeDeviceAvailability"]=="unknown"
         assert set(facts["emitKinds"])=={"ast","types","semantics","editor-facts","lowir"}
     for args in [["bad.cpp"],["--backend=gnu"],["--target=nonsense","--backend=native"],["-o","touched"],["--target="]]:

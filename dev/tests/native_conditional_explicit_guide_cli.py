@@ -61,7 +61,7 @@ def main():
             ('nonconstant','int flag; template<class T>struct Bad{Bad(int);}; explicit(flag) Bad(int)->Bad<int>;','constant expression')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+invalid+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diag in r.stderr,(name,r.stderr)
         print('CONDITIONAL_EXPLICIT_GUIDE_PASS')
 if __name__=='__main__':

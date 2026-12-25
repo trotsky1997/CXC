@@ -73,7 +73,7 @@ extern "C" int test_add_assign(int x){
             'struct S{ template<class T> int operator+=(this T self); };',
         ):
             source.write_text(invalid, encoding='ascii')
-            result = subprocess.run(profile + ['--emit-editor-facts', str(source)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(source)],
                                     text=True, capture_output=True)
             assert result.returncode != 0, (invalid, result.stdout)
 

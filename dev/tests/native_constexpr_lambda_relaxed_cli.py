@@ -47,7 +47,7 @@ def main():
         for name,source in [('local','static_assert(branch(false,3)==4);'),('maker','constexpr Runtime r=maker(3);'),('reader','static_assert(reader(maker(3))==4);')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('constant expression' in r.stderr or 'constexpr' in r.stderr),(name,r.stderr)
         print('NATIVE_CONSTEXPR_LAMBDA_RELAXED_PASS')
 if __name__=='__main__':

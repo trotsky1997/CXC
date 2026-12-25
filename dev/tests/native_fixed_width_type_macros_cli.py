@@ -44,7 +44,7 @@ extern "C" I64 role_probe(U16 x,U32 y){return static_cast<I64>(x)+static_cast<I6
             assert data[:6] == b'\x7fELF\x02\x01' and struct.unpack_from('<H', data, 18)[0] == machine
             invalid = d / 'invalid.cpp'
             invalid.write_text('using I=__INT64_TYPE__; static_assert(__is_same(I,long long));\n', encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(invalid)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(invalid)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr
 

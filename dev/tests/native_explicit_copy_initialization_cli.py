@@ -53,7 +53,7 @@ def main():
         for name,source in [('copy','void bad(E& a){E b=a;}'),('copy_list','void bad(E& a){E b={a};}'),('argument','void consume_e(E); void bad(E& a){consume_e(a);}'),('plain_copy','void bad(Plain& a){Plain b=a;}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('explicit' in r.stderr or 'no viable' in r.stderr or 'cannot convert' in r.stderr),(name,r.stderr)
         print('NATIVE_EXPLICIT_COPY_INITIALIZATION_PASS')
 if __name__=='__main__':

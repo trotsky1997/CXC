@@ -47,7 +47,7 @@ def main():
         for name,source in [('signed', 'signed char a[]=u8"A";'),('too_short','unsigned char a[1]=u8"A";'),('pointer','const char* p=u8"A";')]:
             bad=d/(name+'.cpp')
             bad.write_text(source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('initializ' in r.stderr or 'conversion' in r.stderr or 'string literal' in r.stderr),(name,r.stderr)
         print('NATIVE_CHAR8_ARRAY_COMPAT_PASS')
 if __name__=='__main__':

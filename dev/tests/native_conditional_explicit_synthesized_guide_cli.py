@@ -71,7 +71,7 @@ def main():
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(CLASSES+'M m={3,4};\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'explicit deduction guide selected in copy-list initialization' in r.stderr,r.stderr
         print('CONDITIONAL_EXPLICIT_SYNTHESIZED_GUIDE_PASS')
 if __name__=='__main__':

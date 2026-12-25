@@ -42,7 +42,7 @@ template R<false>::~R();
 template S<true>::~S();
 """, encoding='ascii')
         ir = d/'named.lowir'
-        result = subprocess.run(profile + ['--emit-lowir', str(named), '-o', str(ir)],
+        result = subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(named), '-o', str(ir)],
                                 capture_output=True, text=True, timeout=120)
         assert result.returncode == 0, result.stderr
         content = ir.read_text()
@@ -80,7 +80,7 @@ extern "C" void exercise() { D<true> d; R<false> r; }
 template<bool B> struct D { ~D() { static_assert(B); } ~D() requires B {} };
 template struct D<false>;
 """, encoding='ascii')
-        result = subprocess.run(profile + ['--emit-lowir', str(bad), '-o', str(d/'bad.lowir')],
+        result = subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(bad), '-o', str(d/'bad.lowir')],
                                 capture_output=True, text=True, timeout=120)
         assert result.returncode != 0 and 'static assertion failed' in result.stderr, result.stderr
 

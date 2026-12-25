@@ -34,7 +34,7 @@ timed_lock sdk_timed_lock_address(){return &pthread_mutex_timedlock;}
 """, encoding='ascii')
         # No call is executed. The header must actually declare the
         # function, and the function pointer type is checked by CXC.
-        result = subprocess.run(profile + ['-D_POSIX_C_SOURCE=200809L', '--emit-editor-facts', str(source)],
+        result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-D_POSIX_C_SOURCE=200809L', str(source)],
                                 text=True, capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         assert any(e.get('name') == 'sdk_timed_lock_address'
@@ -44,13 +44,13 @@ timed_lock sdk_timed_lock_address(){return &pthread_mutex_timedlock;}
         # must not silently receive the POSIX 2008 opt-in.
         for flags in ([], ['-D_POSIX_C_SOURCE=199506L'],
                       ['-D_POSIX_C_SOURCE=200809L', '-U_POSIX_C_SOURCE']):
-            result = subprocess.run(profile + flags + ['--emit-editor-facts', str(source)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], *flags, str(source)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'timed mutex lock declarations not exposed' in result.stderr, (
                 flags, result.stdout, result.stderr)
         # An alternate explicit X/Open feature selection is independent
         # of the POSIX-profile fixture flag.
-        result = subprocess.run(profile + ['-D_XOPEN_SOURCE=600', '--emit-editor-facts', str(source)],
+        result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '-D_XOPEN_SOURCE=600', str(source)],
                                 text=True, capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
 

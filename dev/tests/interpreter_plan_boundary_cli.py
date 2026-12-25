@@ -49,7 +49,7 @@ def main():
                    "--max-objects","9","--max-output","0","--max-input","0"]
         # Missing inputs and absent sidecar are deliberate: a plan must not
         # lower, read, execute, or validate these source paths.
-        result, plan = run("interpret", "--json", "--print-plan", *budgets,
+        result, plan = run("plan", "interpret", "--json",  *budgets,
                            "-I", "search.cpp", "a.cpp", "b.cpp")
         assert result.returncode == 0 and plan["format"] == "cxc.interpret.plan.v1"
         assert plan["sourceCount"] == 2 and plan["language"] == "c++"
@@ -72,7 +72,7 @@ def main():
             (["--compile-device=gpu","a.cpp"], "cpu"),
             (["--max-memory","not-a-number","a.cpp"], "budget"),
         ]:
-            failure("interpret", "--json", "--print-plan", *inputs, text=text)
+            failure("plan", "interpret", "--json",  *inputs, text=text)
         (work/"answer.cpp").write_text("int main() { return 42; }\n")
         failure("interpret", "--json", "answer.cpp", text="not installed beside")
         assert {item.name for item in work.iterdir()} == {"answer.cpp"}

@@ -42,7 +42,7 @@ extern "C" int native_order() { return static_cast<int>(endian::native); }
             data = obj.read_bytes()
             assert data[:6] == b'\x7fELF\x02\x01' and struct.unpack_from('<H', data, 18)[0] == machine
             src.write_text('static_assert(__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__);\n', encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(src)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(src)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr, result.stderr
 

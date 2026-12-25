@@ -80,7 +80,7 @@ static_assert(C<int&>{}.read(1LL)==1);
         for name, source in cases.items():
             bad = d / (name + '.cpp')
             bad.write_text(source, encoding='ascii')
-            result = subprocess.run(profile + ['--emit-editor-facts', str(bad)], text=True,
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)], text=True,
                                     capture_output=True)
             assert result.returncode != 0, (name, result.stdout)
 

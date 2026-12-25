@@ -21,7 +21,7 @@ def main():
         source.write_text(original, encoding="utf8")
         def run(*argv, success=True):
             flags = ["--backend=native", "--compile-device=cpu"]
-            command = [cxc, *argv[:2], *flags, *argv[2:]] if argv[:1]==("emit",) else [cxc, *flags, *argv]
+            command = [cxc, *argv[:2], *flags, *argv[2:]] if argv[:1]==("emit",) else [cxc, "plan", *flags, *argv[1:]] if argv[:1]==("plan",) else [cxc,"interpret",*flags,*argv[1:]] if argv[:1]==("interpret",) else [cxc, *flags, *argv]
             result = subprocess.run(command,
                                     cwd=cwd, capture_output=True, text=True, timeout=60)
             assert (result.returncode == 0) is success, (argv, result)
@@ -29,10 +29,11 @@ def main():
         def facts(file):
             return json.loads((cwd / file).read_text(encoding="utf8"))
 
-        old = run("-fsyntax-only", "--emit-compile-facts=old.json", "source.cpp", "--json")
+        old = run("-fsyntax-only", "--emit-compile-facts=old.json", "source.cpp", "--json", success=False)
         new = run("-fsyntax-only", "--compile-facts", "new.json", "source.cpp", "--json")
         assert json.loads(old.stdout)["schema"] == json.loads(new.stdout)["schema"] == "cxc.compile.v1"
-        for path in ["old.json", "new.json"]:
+        assert not json.loads(old.stdout)["ok"] and not (cwd/"old.json").exists()
+        for path in ["new.json"]:
             report = facts(path)
             assert report["factsSchema"] == "cxc.lowir-facts.v1" and report["requested"] == "cpu"
             assert any(row["name"] == "main" for row in report["functions"])
@@ -47,9 +48,9 @@ def main():
         run("-c", "source.cpp", "-o", "--compile-facts")
         assert (cwd / "--compile-facts").read_bytes().startswith(b"\x7fELF")
 
-        new = run("--print-plan", "-c", "--compile-facts", "plan.json", "source.cpp", "-o", "plan.o", "--json")
-        old = run("--print-plan", "-c", "--emit-compile-facts=plan.json", "source.cpp", "-o", "plan.o", "--json")
-        assert json.loads(new.stdout) == json.loads(old.stdout)
+        new = run("plan", "-c", "--compile-facts", "plan.json", "source.cpp", "-o", "plan.o", "--json")
+        old = run("plan", "-c", "--emit-compile-facts=plan.json", "source.cpp", "-o", "plan.o", "--json", success=False)
+        assert json.loads(new.stdout)["schema"]=="cxc.driver.v1" and json.loads(old.stdout)["schema"]=="cxc.error.v1"
         assert not (cwd / "plan.json").exists() and not (cwd / "plan.o").exists()
 
         for argv in [
@@ -59,7 +60,7 @@ def main():
             ("-fsyntax-only", "source.cpp", "--compile-facts", "a.json", "--emit-compile-facts=b.json"),
             ("-E", "source.cpp", "--compile-facts", "bad.json"),
             ("emit", "ast", "source.cpp", "-o", "bad.ast", "--compile-facts", "bad.json"),
-            ("--interpret", "source.cpp", "--compile-facts", "bad.json"),
+            ("interpret", "source.cpp", "--compile-facts", "bad.json"),
             ("-c", "source.cpp", "-o", "collision.o", "--compile-facts", "./collision.o"),
             ("-c", "source.cpp", "--compile-facts", "source.cpp", "-o", "collision.o"),
             ("-c", "source.cpp", "-MD", "-MF", "dep.json", "--compile-facts", "./dep.json"),
@@ -82,12 +83,13 @@ def main():
         subprocess.run([cc, "-c", str(asm), "-o", "start.o"], cwd=cwd, check=True, timeout=30)
         link = ("--internal-link", "-nostdlib", "start.o")
         new = run(*link, "--link-facts", "link.json", "-o", "app", "--json")
-        old = run(*link, "--emit-link-facts=link-old.json", "-o", "app-old", "--json")
+        old = run(*link, "--emit-link-facts=link-old.json", "-o", "app-old", "--json", success=False)
         assert json.loads(new.stdout)["schema"] == json.loads(old.stdout)["schema"] == "cxc.compile.v1"
-        for name in ["link.json", "link-old.json"]:
+        assert not json.loads(old.stdout)["ok"] and not (cwd/"link-old.json").exists() and not (cwd/"app-old").exists()
+        for name in ["link.json"]:
             report = facts(name)
             assert report["schema"] == "cxc.native-link-facts.v1" and report["requested"] == "cpu"
-        for name in ["app", "app-old"]:
+        for name in ["app"]:
             executable = subprocess.run([str(cwd / name)], cwd=cwd, timeout=10)
             assert executable.returncode == 42
         start_before = (cwd / "start.o").read_bytes()

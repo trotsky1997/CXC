@@ -68,7 +68,7 @@ constexpr int f(int x) {
         for name, text in cases.items():
             source = directory / (name + '.cpp')
             source.write_text(text, encoding='ascii')
-            invalid = subprocess.run(profile + ['--emit-editor-facts', str(source)],
+            invalid = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(source)],
                                      text=True, capture_output=True)
             assert invalid.returncode != 0, (name, invalid.stdout)
 

@@ -238,7 +238,7 @@ class Case:
             self.observations["checks"] = report["total"]
         elif task == 'invalid':
             for invalid in ["--backend=missing", "--experimental=absent", "-std=", "--runtime=typo"]:
-                err = json.loads(self.invoke([invalid, "--print-plan", "--json"], rejected=True))
+                err = json.loads(self.invoke(["plan", invalid,  "--json"], rejected=True))
                 require(err["schema"] == "cxc.error.v1" and err["error"], "missing driver diagnostic")
         elif task == "relocated-sysroot":
             # Exercise the installed driver path independently of CX and the working directory.
@@ -247,7 +247,7 @@ class Case:
             driver.parent.mkdir(parents=True)
             shutil.copy2(self.cx, driver)
             self.cx = driver
-            cmd = ["--print-plan", "--json", "bare.cpp"]
+            cmd = ["plan", "--json", "bare.cpp"]
             bad = json.loads(self.invoke(cmd, rejected=True))
             require("incomplete CX application sysroot" in bad["error"], "unbounded system search")
             for name in ("usr/include/stdint.h", "usr/lib/Scrt1.o"):
@@ -265,7 +265,7 @@ class Case:
         elif task == 'views':
             for mode in ["ast", "semantics", "types", "lowir"]:
                 args = ["--emit-" + mode, "-std=c++29", "bare.cpp", "-o", mode + ".txt"]
-                data = json.loads(self.invoke(["--json", "--print-plan", *args]))
+                data = json.loads(self.invoke(["plan", "--json",  *args]))
                 require(data["backend"] == "native" and not data["experimental"], "wrong backend")
                 self.invoke(args)
                 require((self.folder / (mode + ".txt")).stat().st_size > 0, "empty " + mode)
@@ -285,16 +285,16 @@ class Case:
         elif task == "host-default":
             self.invoke(["strict.cpp", "-o", EXE])
             self.invoke([], program=True)
-            plan = json.loads(self.invoke(["--experimental", "--print-plan", "--json", "bare.cpp"]))
+            plan = json.loads(self.invoke(["plan", "--experimental",  "--json", "bare.cpp"]))
             require(plan["backend"] == "gcc" and plan["standard"] == "c++29", "draft defaults")
             require("-freflection" in plan["argv"] and "-fcontracts" in plan["argv"], "feature flags")
         elif task == "host-extension-plan":
             for flags, count in [([], 1), (["-lstdc++exp"], 1), (["-c"], 0), (["-nodefaultlibs"], 0),
                                  (["-nostdlib"], 0), (["--runtime=freestanding"], 0),
                                  (["-x", "c"], 0), (["-r"], 0), (["--sysroot=somewhere"], 0)]:
-                plan = json.loads(self.invoke(["--print-plan", "--json", *flags, "strict.cpp"]))
+                plan = json.loads(self.invoke(["plan", "--json", *flags, "strict.cpp"]))
                 require(plan["argv"].count("-lstdc++exp") == count, f"bad extension link for {flags}")
-            plan = json.loads(self.invoke(["--print-plan", "--json", "strict.cpp"]))
+            plan = json.loads(self.invoke(["plan", "--json", "strict.cpp"]))
             require(plan["argv"].index("-lstdc++exp") > plan["argv"].index("strict.cpp"), "wrong library order")
         elif task == "freestanding":
             self.invoke(["-std=c++29", self.opt, "free.cpp", "-o", EXE])
@@ -303,7 +303,7 @@ class Case:
                     "-Wl,-e,cx_entry", "free.cpp", "-o", EXE]
             if WINDOWS:
                 args += ["-lkernel32"]
-            plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
+            plan = json.loads(self.invoke(["plan", "--json", *args]))
             require(plan["runtime"] == "freestanding" and "-nostdlib" in plan["argv"]
                     and "-lcxlibc" in plan["argv"], "freestanding runtime plan")
             self.invoke(args)
@@ -323,14 +323,14 @@ class Case:
                 raise RuntimeError("charconv output length or line ending mismatch")
         elif task == "cxlib-standard-headers":
             args = ["-std=c++23", "--runtime=freestanding", self.opt, "-Werror"]
-            plan = json.loads(self.invoke(["--print-plan", "--json", *args, "cxlib_headers.cpp"]))
+            plan = json.loads(self.invoke(["plan", "--json", *args, "cxlib_headers.cpp"]))
             def overlay(info):
                 return any(arg.replace("\\", "/").endswith("/cxlib") for arg in info["argv"])
             require(overlay(plan), "missing standard header overlay")
             for flag in ("-nostdinc", "-nostdinc++"):
-                info = json.loads(self.invoke(["--print-plan", "--json", *args, flag, "cxlib_headers.cpp"]))
+                info = json.loads(self.invoke(["plan", "--json", *args, flag, "cxlib_headers.cpp"]))
                 require(not overlay(info), flag + " should also suppress the cxlib++ header path")
-            hosted = json.loads(self.invoke(["--print-plan", "--json", "cxlib_headers.cpp"]))
+            hosted = json.loads(self.invoke(["plan", "--json", "cxlib_headers.cpp"]))
             require(not overlay(hosted), "hosted header path changed")
             if WINDOWS:
                 # The driver must find binutils and frontend DLLs by location.
@@ -1197,13 +1197,13 @@ class Case:
                 self.invoke([], program=True)
         elif task == "cxclinker":
             args = ["--linker=cxclinker", "-std=c++29", "bare.cpp", "-o", EXE]
-            plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
+            plan = json.loads(self.invoke(["plan", "--json", *args]))
             require(plan["backend"] == "native" and plan["linker"] == "cxclinker"
                     and "--internal-link" in plan["argv"] and not plan["runtimeLibraries"],
                     "native linker selection")
             self.invoke(args)
             self.native_elf()
-            self.invoke(["--backend=gcc", "--linker=cxclinker", "--print-plan"], rejected=True)
+            self.invoke(["plan", "--backend=gcc", "--linker=cxclinker"], rejected=True)
         elif task == "cxcrt-division":
             source = ROOT.parent / "runtime/integer.cpp"
             names = ["divti3", "modti3", "divmodti4", "udivti3", "umodti3", "udivmodti4"]
@@ -1226,7 +1226,7 @@ class Case:
             self.invoke([], program=True)
         elif task == "cxcrt":
             args = ["--runtime=freestanding", "-std=c++29", self.opt, "rt_main.cpp", "-o", EXE]
-            plan = json.loads(self.invoke(["--print-plan", "--json", *args]))
+            plan = json.loads(self.invoke(["plan", "--json", *args]))
             names = ["cxlibc", "cxlibcpp", "cxcabi", "cxcrt", "cxcunwind"]
             require(plan["runtimeLibraries"] == names, "standalone component inventory")
             if sys.platform == "win32":
@@ -1241,11 +1241,11 @@ class Case:
         elif task == "runtime":
             for flags in [[], ["-shared"], ["-c"], ["-static-libstdc++"], ["--runtime=shared"],
                           ["--runtime=static"]]:
-                plan = json.loads(self.invoke(["--print-plan", "--json", *flags, "standalone.cpp"]))
+                plan = json.loads(self.invoke(["plan", "--json", *flags, "standalone.cpp"]))
                 count = plan["argv"].count("-static-libstdc++")
                 require(count == (0 if flags in [["-shared"], ["-c"], ["--runtime=shared"]] else 1),
                         "runtime plan " + str(plan))
-            self.invoke(["--runtime=shared", "-static", "--print-plan"], rejected=True)
+            self.invoke(["plan", "--runtime=shared", "-static"], rejected=True)
             self.invoke(["-std=c++29", "standalone.cpp", "-pthread", "-o", EXE])
             self.env.pop("LD_LIBRARY_PATH", None)
             self.env["PATH"] = os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "System32") if WINDOWS else "/usr/bin"
@@ -1296,7 +1296,7 @@ int main(){return convert(255) != 15;}
             h.write_text("constexpr int answer=42;\n")
             for extra in (["-x", "c++-header"], ["-xc++-header"], []):
                 args = ["-std=c++23", *extra, h.name, "-o", "sample.hpp.gch"]
-                opts = json.loads(self.invoke(["--print-plan", "--json", *args]))
+                opts = json.loads(self.invoke(["plan", "--json", *args]))
                 require("-static-libstdc++" not in opts["argv"], "PCH requested a link")
                 self.invoke(args)
                 require((self.folder / "sample.hpp.gch").stat().st_size > 128, "missing PCH")

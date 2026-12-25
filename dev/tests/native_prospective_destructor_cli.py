@@ -78,7 +78,7 @@ void invalid() { D<true> d; }
         for name, (text, diagnostic) in negatives.items():
             bad = d/(name+'.cpp')
             bad.write_text(text, encoding='ascii')
-            result = subprocess.run(profile + ['--emit-editor-facts', str(bad)], text=True,
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)], text=True,
                                     capture_output=True, timeout=120)
             assert result.returncode != 0 and diagnostic in result.stderr, (name, result.stderr)
 

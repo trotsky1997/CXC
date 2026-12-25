@@ -42,7 +42,7 @@ extern "C" int control(Outer<true> o){return o.m.n;}
 extern "C" Outer<true> make_control(int n){return Outer<true>(n);}
 """,encoding='ascii')
         ir=d/'call.lowir'
-        r=subprocess.run(profile+['--emit-lowir',str(src),'-o',str(ir)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(src), '-o', str(ir)],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,r.stderr
         def sig(name):
             return next(l for l in ir.read_text().splitlines() if l.startswith('function @'+name+'('))
@@ -73,7 +73,7 @@ extern "C" int exercise(){
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(CLASSES+'void bad(const Outer<false>& x){Outer<false> y(x);}\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0 and 'deleted' in r.stderr,r.stderr
         print('INHERITED_ELIGIBLE_COPY_CALL_PASS')
 if __name__=='__main__':

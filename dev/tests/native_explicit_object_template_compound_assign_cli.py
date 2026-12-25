@@ -80,7 +80,7 @@ extern "C" int test_compound(){
                 'struct S{template<class T,class U> int operator@OP@(this T self,U&);}; int f(S&s,int&i){return s @OP@ i;}',
             ):
                 source.write_text(invalid.replace('@OP@', op), encoding='ascii')
-                result = subprocess.run(profile + ['--emit-editor-facts', str(source)],
+                result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(source)],
                                         text=True, capture_output=True)
                 assert result.returncode != 0, (name, invalid, result.stdout)
             print(name, 'PASS', flush=True)
@@ -91,7 +91,7 @@ extern "C" int test_compound(){
             'struct S{template<class T,class U> int get(this T self,U rhs);};',
         ):
             invalid.write_text(text, encoding='ascii')
-            result = subprocess.run(profile + ['--emit-editor-facts', str(invalid)], text=True, capture_output=True)
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(invalid)], text=True, capture_output=True)
             assert result.returncode != 0, (text, result.stdout)
 
 

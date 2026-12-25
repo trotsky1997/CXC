@@ -37,7 +37,7 @@ These are driver conventions; exact availability depends on backend, target and 
 cxc plan [driver arguments...] [--json]
 ```
 
-Compatibility: `--print-plan`. Normal JSON plans report schema `cxc.driver.v1`. An interpretation plan has its own format, `cxc.interpret.plan.v1`. Neither executes the underlying action.
+Retired query flags are rejected. Normal JSON plans report schema `cxc.driver.v1`. An interpretation plan has its own format, `cxc.interpret.plan.v1`. Neither executes the underlying action.
 
 ## emit
 
@@ -47,11 +47,11 @@ cxc emit KIND INPUT [-o FILE]
 
 | KIND | Artifact | Compatibility |
 | --- | --- | --- |
-| ast | Syntax tree | `--emit-ast` |
-| types | Type information | `--emit-types` |
-| semantics | Semantic information | `--emit-semantics` |
-| editor-facts | Editor facts | `--emit-editor-facts` |
-| lowir | Native LowIR | `--emit-lowir` |
+| ast | Syntax tree | `cxc emit ast` |
+| types | Type information | `cxc emit types` |
+| semantics | Semantic information | `cxc emit semantics` |
+| editor-facts | Editor facts | `cxc emit editor-facts` |
+| lowir | Native LowIR | `cxc emit lowir` |
 
 Editor facts emitted directly to stdout are a document with format `cxc.editor-facts.v1`. Explicit driver `--json` instead returns a `cxc.compile.v1` envelope whose `stdout` contains the emitted document. These are different interfaces.
 

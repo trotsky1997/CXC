@@ -107,12 +107,12 @@ class Suite:
 
     def queries(self):
         self.query(["--help", "--json"])
-        self.query(["--backend=unknown", "--print-plan", "--json"], error=True)
+        self.query(["plan", "--backend=unknown",  "--json"], error=True)
         for option in ("-o", "-Xlinker", "-D", "-dumpbase", "--output"):
-            info = self.query(["--print-plan", "--json", option, "--json", "plain.cpp"])
+            info = self.query(["plan", "--json", option, "--json", "plain.cpp"])
             argv = info["argv"]
             require(argv[argv.index(option) + 1] == "--json", f"lost value of {option}")
-        info = self.query(["--json", "--print-plan", "--", "--json"])
+        info = self.query(["plan", "--json",  "--", "--json"])
         require(info["argv"][info["argv"].index("--") + 1] == "--json", "lost option terminator")
         for args in ([], ["--backend=unknown"], ["--runtime=unknown"]):
             record, _, _ = self.compile(args, fail=True, compare=False)

@@ -60,7 +60,7 @@ def main():
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(PREFIX+'struct N{};void bad(){(void)std::views::iota(N{},N{});}\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         assert r.returncode!=0,r.stderr
         print('NATIVE_SDK_RANGES_IOTA_PASS')
 if __name__=='__main__':

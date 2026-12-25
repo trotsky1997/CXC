@@ -51,7 +51,7 @@ extern "C" int exercise(){return choose()+choose(2,3)+identity()+identity(4,5);}
         for name,(source,diag) in negatives.items():
             bad=d/(name+'.cpp')
             bad.write_text(source,encoding='ascii')
-            r=subprocess.run(profile+['--emit-lowir',str(bad),'-o',str(d/(name+'.lowir'))],
+            r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(bad), '-o', str(d/(name+'.lowir'))],
                              capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diag in r.stderr,(name,r.stderr)
 

@@ -34,8 +34,8 @@ class DeviceCli(unittest.TestCase):
         return result, report
 
     def plan(self, device):
-        return self.call(CXC, "--backend=native", "--compile-device=" + device,
-                         "--target=aarch64-linux", "--print-plan", "--json", self.source, "-c")
+        return self.call(CXC, "plan", "--backend=native", "--compile-device=" + device,
+                         "--target=aarch64-linux",  "--json", self.source, "-c")
 
     def test_cpu_gpu_and_auto_are_native_stage_options(self):
         for device in ("cpu", "gpu", "auto"):
@@ -48,7 +48,7 @@ class DeviceCli(unittest.TestCase):
                 self.assertEqual(plan["compileDeviceStages"], [] if device == "cpu" else ["byte-classification", "native-leaf-object", "native-link-archives", "native-link-symbols", "native-link-relocations"])
 
     def test_default_cpu_plan_does_not_add_a_device_stage(self):
-        result, plan = self.call(CXC, "--backend=native", "--print-plan", "--json", self.source, "-c")
+        result, plan = self.call(CXC, "plan", "--backend=native",  "--json", self.source, "-c")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(plan["compileDeviceRequested"], "cpu")
         self.assertEqual(plan["compileDevicePath"], "native-cpu")
@@ -68,7 +68,7 @@ class DeviceCli(unittest.TestCase):
         material = self.root / "facts.json"
         result = subprocess.run(
             [str(CXC), "--backend=native", "--compile-device=cpu", "-fsyntax-only",
-             "--emit-compile-facts=" + str(material), str(self.source)],
+             "--compile-facts", str(material), str(self.source)],
             cwd=self.root, text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(material.read_text(encoding="utf-8"))
@@ -88,7 +88,7 @@ class DeviceCli(unittest.TestCase):
         target = self.root / "compiled.o"
         result = subprocess.run(
             [str(CXC), "--backend=native", "--compile-device=auto", "-c",
-             "--emit-compile-facts=" + str(material), str(self.source), "-o", str(target)],
+             "--compile-facts", str(material), str(self.source), "-o", str(target)],
             cwd=self.root, text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(material.read_text(encoding="utf-8"))["requested"], "auto")

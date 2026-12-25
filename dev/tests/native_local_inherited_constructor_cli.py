@@ -53,7 +53,7 @@ def main():
         for name,source in [('unrelated','template<class T> void bad(){struct Local{using Known::Known;};}'),('indirect','struct Middle:Known{using Known::Known;}; template<class T> void bad(){struct Local:Middle{using Known::Known;};}'),('instantiated_wrong','template<class T>struct C{struct A{A(int);};struct B{B(int);};template<class U>void f(U){struct L:A{using B::B;};}};void bad(){C<int>{}.f(1);}') ]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'direct base' in r.stderr,(name,r.stderr)
         print('NATIVE_LOCAL_INHERITED_CONSTRUCTOR_PASS')
 if __name__=='__main__':

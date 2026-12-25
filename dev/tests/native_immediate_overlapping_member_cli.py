@@ -43,7 +43,7 @@ extern "C" int exercise(unsigned char n) {
 }
 """,encoding='ascii')
         ir=d/'good.lowir'
-        r=subprocess.run(profile+['--emit-lowir',str(src),'-o',str(ir)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "lowir", *profile[1:], str(src), '-o', str(ir)],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,r.stderr
         text=ir.read_text()
         def body(name):
@@ -59,7 +59,7 @@ extern "C" int exercise(unsigned char n) {
         subprocess.run([str(exe)],check=True,timeout=20)
         bad=d/'bad.cpp'
         bad.write_text(CLASSES+'struct Bad{[[no_unique_address]] Empty e; Bad(int n):e(n){}};\n',encoding='ascii')
-        r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+        r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
         # Even an empty result must be evaluated as an immediate invocation.
         assert r.returncode!=0 and 'immediate subobject construction is not a constant expression' in r.stderr,r.stderr
         print('IMMEDIATE_OVERLAPPING_MEMBER_PASS')

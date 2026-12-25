@@ -24,33 +24,22 @@ def main():
         for kind in ("ast", "types", "semantics", "editor-facts", "lowir"):
             new = run("emit", kind, "--backend=native", "good.cpp", "-o", "new.out")
             old = run("--emit-" + kind, "--backend=native", "good.cpp", "-o", "old.out")
-            if kind in ("ast", "types", "semantics"):
-                assert new.returncode == 0 and (cwd / "new.out").stat().st_size
-                assert old.returncode != 0 and not (cwd / "old.out").exists()
-                assert run("emit", kind, "bad.cpp", "-o", "bad.new").returncode != 0
-                continue
-            assert new.returncode == old.returncode == 0, (kind, new, old)
-            actual = (cwd / "new.out").read_bytes()
-            expected = (cwd / "old.out").read_bytes()
-            assert actual and actual == expected, kind
-            assert new.stdout == old.stdout, kind
-            new = run("emit", kind, "bad.cpp", "-o", "bad.new")
-            old = run("--emit-" + kind, "bad.cpp", "-o", "bad.old")
-            assert new.returncode == old.returncode != 0, (kind, new, old)
+            assert new.returncode == 0 and (cwd / "new.out").stat().st_size, new
+            assert old.returncode != 0 and not (cwd / "old.out").exists(), old
+            assert run("emit", kind, "bad.cpp", "-o", "bad.new").returncode != 0
 
         plain = run("emit", "editor-facts", "good.cpp")
         legacy = run("--emit-editor-facts", "good.cpp")
-        assert plain.returncode == legacy.returncode == 0
-        assert json.loads(plain.stdout) == json.loads(legacy.stdout)
+        assert plain.returncode == 0 and legacy.returncode != 0
         assert json.loads(plain.stdout)["format"] == "cxc.editor-facts.v1"
         explicit = run("emit", "editor-facts", "good.cpp", "-o", "-")
         assert explicit.returncode == 0 and explicit.stdout == plain.stdout
 
         new = run("emit", "editor-facts", "good.cpp", "--json")
         old = run("--emit-editor-facts", "good.cpp", "--json")
-        assert new.returncode == old.returncode == 0
+        assert new.returncode == 0 and old.returncode != 0
         envelope = json.loads(new.stdout)
-        assert envelope == json.loads(old.stdout)
+        assert not json.loads(old.stdout)["ok"]
         assert envelope["schema"] == "cxc.compile.v1"
         assert json.loads(envelope["stdout"])["format"] == "cxc.editor-facts.v1"
 
@@ -61,12 +50,12 @@ def main():
         ordinary = run("--backend=native", "-c", "good.cpp", "-o", "--emit-ast")
         assert ordinary.returncode == 0, ordinary.stderr
         assert (cwd / "--emit-ast").read_bytes().startswith(b"\x7fELF")
-        plan = run("emit", "ast", "--print-plan", "good.cpp",
+        plan = run("plan", "emit", "ast",  "good.cpp",
                    "-Xlinker", "--emit-lowir", "-o", "--emit-semantics", "--json")
         assert plan.returncode == 0, plan.stderr
         argv = json.loads(plan.stdout)["argv"]
         assert argv[-4:] == ["-Xlinker", "--emit-lowir", "-o", "--emit-semantics"]
-        terminal = run("emit", "ast", "--print-plan", "good.cpp", "--", "--emit-types")
+        terminal = run("plan", "emit", "ast",  "good.cpp", "--", "--emit-types")
         assert terminal.returncode == 0 and b'"--emit-types"' in terminal.stdout
 
         for args in [(), ("unknown",), ("ast", "good.cpp", "-c"),

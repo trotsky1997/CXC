@@ -37,7 +37,7 @@ cxc --version [--json]
 
 每个 token 最多拥有一个语义角色。重写只作用于实际选项，不作用于字符串值。对 -l/-L/-Wl/-Xlinker/-D/-U 等保持互相相对顺序；构造 SDK 默认参数不得改变用户指定目标、输出、库组/搜索路径语义。普通 legacy driver 中重复后端 scalar 先保持历史解析；新 CXC 专有选项冲突值拒绝，同值可幂等。标准 -O0 -O2 等重复行为仍由后端决定。
 
-## 3. 旧到新映射（旧接口继续可用）
+## 3. 旧到新迁移（不提供兼容保证）
 | 现行入口 | 首选表达 | 迁移限制 |
 |---|---|---|
 | `--emit-ast` 等五个 emit switches | `emit ast` 等 | 原有输出格式、默认 stdout、-o 语义不变 |
@@ -57,7 +57,7 @@ cxc --version [--json]
 | `--internal-link` | `--linker=cxclinker` | 真实 native linker 能力 |
 | `repl --jsonl --script FILE` | 不变 | 继续独立组件；保留已支持 --eval 等已有选项 |
 
-旧入口不向 stdout 添加迁移提示，否则破坏 shell、IDE、JSON 消费；M1/M2 同时保持兼容，新 CX 优先 capability 协商而非解析人读 help 或假定统一发布版本。P0 先将新路由规范化成原 argv，P1 再逐步迁移至单一 typed Request；不要在 alias 层复制语义判定。
+已移除的旧入口应当报错，不写输出产物，也不转发到后端；各功能只维护一个当前公共契约。标准 C/C++ 操作数、GCC 编译参数和引擎私有协议不属于旧 CLI。CX 应通过 capabilities 协商。
 
 ## 4. 阶段与冲突矩阵
 内部 Action 至少区分 compile+link / preprocess / dependency-query / assembly / object / syntax-check / emit(KIND) / interpret / repl / plan(query) / capabilities / version/help。链接选项与 compile-only 兼容旧行为；不要因内部枚举而粗暴拒绝 GCC 历史合法组合（如 -c -MD）。
@@ -110,7 +110,7 @@ plan/capabilities 应显示 requested、selected、reason、origin（explicit/sd
 | P0.6 | cxc plan --backend=native -c good.cpp -o absent.o --json | requested/resolved backend，正确 argv，无 absent.o |
 | P0.7 | cxc --backend=gcc --compile-device=gpu -c good.cpp；cxc --backend=native --runtime=shared good.cpp | 受限组合拒绝，未产文件 |
 | P0.8 | cxc --backend=invalid -c good.cpp；cxc -o | 精确缺值/未知 enum 非零 |
-| P1.1 | cxc emit ast good.cpp -o ast.new；cxc --emit-ast good.cpp -o ast.old | 实际 AST 含 fixture 声明，等价结构 |
+| P1.1 | cxc emit ast good.cpp -o ast.new；旧 --emit-ast 明确拒绝，不写 ast.old | 实际 AST 含 fixture 声明，旧入口不产生输出 |
 | P1.2 | 用其他四种 KIND 重复 P1.1；含有语义错误的输入 | 每种生产真实对应数据，不误报语义通过 |
 | P1.3 | cxc -c good.cpp --compile-facts F -o good.o；旧 emit-compile-facts 调用 | 真实对象和原 facts 数据（按已实现阶段） |
 | P1.4 | native ELF link + --link-facts F；-c + --link-facts F | 真实 ELF/link facts / 明确拒绝 |

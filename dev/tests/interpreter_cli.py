@@ -203,7 +203,7 @@ class CliTests(unittest.TestCase):
             cwd = Path(directory)
             source = cwd / "answer.cpp"
             source.write_text("int main() { return 6 * 7; }\n", encoding="utf-8")
-            result = self.tool(compiler, ["--interpret", "--json", source.name], cwd=cwd)
+            result = self.tool(compiler, ["interpret", "--json", source.name], cwd=cwd)
             self.assert_value(self.record(result), 42, "i32")
             self.assertFalse((cwd / "a.out").exists())
             self.assertFalse((cwd / "a.exe").exists())
@@ -212,8 +212,8 @@ class CliTests(unittest.TestCase):
     def test_driver_plan_names_both_real_stages_and_forwards_budgets(self) -> None:
         compiler = self.compiler()
         result = self.tool(compiler, [
-            "--mode", "interpret", "--json", "--print-plan",
-            "--interpret-max-steps", "17", str(FIXTURES / "answer.cpp")])
+            "plan", "interpret", "--json", 
+            "--max-steps", "17", str(FIXTURES / "answer.cpp")])
         self.assertEqual(result.returncode, 0, result.stderr)
         record = json.loads(result.stdout)
         self.assertEqual(record["mode"], "interpret")
@@ -227,34 +227,34 @@ class CliTests(unittest.TestCase):
 
     def test_driver_plain_c_and_explicit_c_dialect_use_native_c_lowering(self) -> None:
         compiler = self.compiler()
-        self.assert_value(self.record(self.tool(compiler, ["--interpret", "--json", str(FIXTURES / "answer.c")])), 42, "i32")
-        record = self.record(self.tool(compiler, ["--interpret", "--json", "-std=c11", "--interpret-entry", "add",
-                                                "--interpret-arg", "i32:20", "--interpret-arg=i32:22", str(FIXTURES / "arguments.c")]))
+        self.assert_value(self.record(self.tool(compiler, ["interpret", "--json", str(FIXTURES / "answer.c")])), 42, "i32")
+        record = self.record(self.tool(compiler, ["interpret", "--json", "-std=c11", "--entry", "add",
+                                                "--arg", "i32:20", "--arg=i32:22", str(FIXTURES / "arguments.c")]))
         self.assert_value(record, 42, "i32")
-        plan = self.tool(compiler, ["--interpret", "--json", "--print-plan", str(FIXTURES / "answer.c")])
+        plan = self.tool(compiler, ["plan", "interpret", "--json",  str(FIXTURES / "answer.c")])
         self.assertEqual(plan.returncode, 0, plan.stderr)
         self.assertIn("-std=c23", json.loads(plan.stdout)["frontendArgv"])
 
     def test_driver_owned_main_arguments_and_program_output(self) -> None:
         compiler = self.compiler()
         source = str(FIXTURES / "argv.c")
-        arguments = ["--interpret", "--json", "--interpret-argv", "--interpret-program-name=demo",
-            "--interpret-program-arg=A B", "--interpret-program-arg=", "--interpret-program-arg=-flag",
-            "--interpret-program-arg=é", source]
+        arguments = ["interpret", "--json", "--argv", "--program-name=demo",
+            "--program-arg=A B", "--program-arg=", "--program-arg=-flag",
+            "--program-arg=é", source]
         record = self.record(self.tool(compiler, arguments))
         self.assert_value(record, 42, "i32")
         self.assertEqual(record["argv"], ["demo", "A B", "", "-flag", "é"])
         self.assertEqual(record["stdout"], "demo\nA B\n\n-flag\né\n")
-        plan = self.tool(compiler, ["--interpret", "--json", "--print-plan", "--interpret-argv",
-            "--interpret-program-arg=--json", source])
+        plan = self.tool(compiler, ["plan", "interpret", "--json",  "--argv",
+            "--program-arg=--json", source])
         self.assertEqual(plan.returncode, 0, plan.stderr)
         planned = json.loads(plan.stdout)
         self.assertNotIn("--argv", planned["frontendArgv"])
         self.assertIn("--argv", planned["interpreterArgv"])
         self.assertIn("argv.c", planned["interpreterArgv"])
         self.assertIn("--program-arg", planned["interpreterArgv"])
-        mixed = self.record(self.tool(compiler, ["--interpret", "--json", "--interpret-argv",
-            "--interpret-arg=i32:1", source]), False)
+        mixed = self.record(self.tool(compiler, ["interpret", "--json", "--argv",
+            "--arg=i32:1", source]), False)
         self.assertIn("mutually exclusive", mixed["error"]["message"])
 
     def test_driver_lowering_failure_preserves_raw_diagnostics_and_unknown_location(self) -> None:
@@ -262,7 +262,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cxc-interpret-error-") as directory:
             source = Path(directory) / "bad.cpp"
             source.write_text("int main( {\n", encoding="utf-8")
-            record = self.record(self.tool(compiler, ["--interpret", "--json", str(source)]), False)
+            record = self.record(self.tool(compiler, ["interpret", "--json", str(source)]), False)
             self.assertEqual(record["error"]["code"], "lowering")
             self.assertTrue(record["error"]["rawDiagnostics"])
             self.assertIsNone(record["error"]["location"])
@@ -274,9 +274,9 @@ class CliTests(unittest.TestCase):
             with self.subTest(language=suffix):
                 sources = [str(FIXTURES / "multi" / f"main.{suffix}"),
                            str(FIXTURES / "multi" / f"answer.{suffix}")]
-                self.assert_value(self.record(self.tool(compiler, ["--interpret", "--json", *sources])), 42, "i32")
-        argv = self.record(self.tool(compiler, ["--interpret", "--json", "--interpret-argv",
-            "--interpret-program-arg=x", str(FIXTURES / "multi/argv.cpp"),
+                self.assert_value(self.record(self.tool(compiler, ["interpret", "--json", *sources])), 42, "i32")
+        argv = self.record(self.tool(compiler, ["interpret", "--json", "--argv",
+            "--program-arg=x", str(FIXTURES / "multi/argv.cpp"),
             str(FIXTURES / "multi/answer.cpp")]))
         self.assert_value(argv, 42, "i32")
         self.assertEqual(argv["argv"], ["argv.cpp", "x"])
@@ -285,7 +285,7 @@ class CliTests(unittest.TestCase):
         compiler = self.compiler()
         sources = [str(FIXTURES / "multi/main.cpp"), str(FIXTURES / "multi/answer.cpp")]
         # A header/include operand with a source-looking suffix is never a TU.
-        plan = self.tool(compiler, ["--interpret", "--json", "--plan", "--interpret-max-input=7",
+        plan = self.tool(compiler, ["interpret", "--json", "--plan", "--max-input=7",
             "-I", "include.cpp", "-include", "config.cpp", *sources])
         self.assertEqual(plan.returncode, 0, plan.stderr)
         record = json.loads(plan.stdout)
@@ -303,7 +303,7 @@ class CliTests(unittest.TestCase):
                          ["<temporary>/program-0.lowir", "<temporary>/program-1.lowir"])
         budget = record["interpreterArgv"].index("--max-input")
         self.assertEqual(record["interpreterArgv"][budget+1], "7")
-        mixed = self.record(self.tool(compiler, ["--interpret", "--json", "--plan",
+        mixed = self.record(self.tool(compiler, ["interpret", "--json", "--plan",
             str(FIXTURES / "multi/main.c"), str(FIXTURES / "multi/answer.cpp")]), False)
         self.assertIn("mixed C and C++", mixed["error"]["message"])
 
@@ -313,7 +313,7 @@ class CliTests(unittest.TestCase):
             (cwd / "main.cpp").write_text("int answer(); int main(){return answer();}\n", encoding="utf-8")
             (cwd / "bad.cpp").write_text("int answer( {\n", encoding="utf-8")
             record = self.record(self.tool(self.compiler(),
-                ["--interpret", "--json", "main.cpp", "bad.cpp"], cwd=cwd), False)
+                ["interpret", "--json", "main.cpp", "bad.cpp"], cwd=cwd), False)
             self.assertEqual(record["error"]["code"], "lowering")
             self.assertIn("bad.cpp", record["error"]["message"])
             self.assertIn("bad.cpp", record["error"]["rawDiagnostics"])
@@ -322,76 +322,76 @@ class CliTests(unittest.TestCase):
     def test_explicit_memory_stream_and_wide_token_use_normal_source_entry(self) -> None:
         for name in ("memory-stream.c", "memory-stream.cpp", "wide-token.cpp"):
             with self.subTest(source=name):
-                self.assert_value(self.record(self.tool(self.compiler(), ["--interpret", "--json",
+                self.assert_value(self.record(self.tool(self.compiler(), ["interpret", "--json",
                     "-I", str(Path(__file__).parents[2] / "sdk/runtime/include"),
                     str(FIXTURES / name)])), 42, "i32")
 
     def test_native_class_base_references_rethrow_and_partial_construction(self) -> None:
         for name in ("base-catch.cpp", "base-rethrow.cpp", "base-catch-access.cpp", "partial-construction.cpp"):
             with self.subTest(source=name):
-                self.assert_value(self.record(self.tool(self.compiler(), ["--interpret", "--json",
+                self.assert_value(self.record(self.tool(self.compiler(), ["interpret", "--json",
                     str(FIXTURES / name)])), 42, "i32")
 
     def test_native_callbacks_virtual_dispatch_and_new_delete_have_normal_source_entries(self) -> None:
         for name in ("indirect-callback.c", "indirect-virtual.cpp", "indirect-throw.cpp", "cpp-new-delete.cpp"):
             with self.subTest(source=name):
-                result = self.record(self.tool(self.compiler(), ["--interpret", "--json",
-                    "--interpret-max-objects=256", str(FIXTURES / name)]))
+                result = self.record(self.tool(self.compiler(), ["interpret", "--json",
+                    "--max-objects=256", str(FIXTURES / name)]))
                 self.assert_value(result, 42, "i32")
 
     def test_sdk_freestanding_function_owns_clone_move_and_destroy_through_real_calls(self) -> None:
         source = Path(__file__).parents[2] / "sdk/examples/interpreter-callbacks/functional.cpp"
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json",
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json",
             "--runtime=freestanding", "-fno-exceptions", "-fno-rtti",
-            "--interpret-max-steps=1000000", "--interpret-max-objects=256", str(source)]))
+            "--max-steps=1000000", "--max-objects=256", str(source)]))
         self.assert_value(result, 42, "i32")
 
     def test_local_static_retry_and_registered_destruction_use_normal_cpp_lowering(self) -> None:
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json",
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json",
             str(FIXTURES / "static-local-retry.cpp")]))
         self.assert_value(result, 42, "i32")
         self.assertEqual(result["stdout"], "constructed\nmain\ndestroyed\n")
-        recursive = self.record(self.tool(self.compiler(), ["--interpret", "--json",
+        recursive = self.record(self.tool(self.compiler(), ["interpret", "--json",
             str(FIXTURES / "static-local-recursive.cpp")]), False)
         self.assertEqual(recursive["error"]["code"], "terminated")
         self.assertIn("recursive initialization", recursive["error"]["message"])
 
     def test_c_atexit_callbacks_execute_in_actual_reverse_registration_order(self) -> None:
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json", str(FIXTURES / "atexit-order.c")]))
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json", str(FIXTURES / "atexit-order.c")]))
         self.assert_value(result, 42, "i32")
         self.assertEqual(result["stdout"], "main\nB\nC\nA\n")
-        thrown = self.record(self.tool(self.compiler(), ["--interpret", "--json",
+        thrown = self.record(self.tool(self.compiler(), ["interpret", "--json",
             str(FIXTURES / "atexit-throw.cpp")]), False)
         self.assertEqual(thrown["error"]["code"], "terminated")
         self.assertIn("exit callback", thrown["error"]["message"])
 
     def test_sdk_static_session_keeps_stream_until_real_registered_exit(self) -> None:
         root = Path(__file__).parents[2]
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json", "-I",
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json", "-I",
             str(root / "sdk/runtime/include"), str(root / "sdk/examples/interpreter-static-session/main.cpp")]))
         self.assert_value(result, 42, "i32")
         self.assertEqual(result["stdout"], "static session initialized\nmain sees 42\nstatic session closed\n")
 
     def test_owned_sdk_memory_stream_uses_moves_release_and_real_destructor(self) -> None:
         source = FIXTURES / "owned-memory-stream.cpp"
-        args = ["--interpret", "--json", "-I", str(Path(__file__).parents[2] / "sdk/runtime/include"), str(source)]
+        args = ["interpret", "--json", "-I", str(Path(__file__).parents[2] / "sdk/runtime/include"), str(source)]
         self.assert_value(self.record(self.tool(self.compiler(), args)), 42, "i32")
-        stale = self.record(self.tool(self.compiler(), [*args, "--interpret-entry", "stale_after_scope"]), False)
+        stale = self.record(self.tool(self.compiler(), [*args, "--entry", "stale_after_scope"]), False)
         self.assertEqual(stale["error"]["code"], "invalid_address")
         self.assertIn("closed memory stream", stale["error"]["message"])
 
     def test_sdk_owned_session_real_translation_units_and_failed_constructor_cleanup(self) -> None:
         root = Path(__file__).parents[2]
         example = root / "sdk/examples/interpreter-owned-session"
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json",
-            "--interpret-max-steps=800000", "--interpret-max-objects=256",
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json",
+            "--max-steps=800000", "--max-objects=256",
             "-I", str(root / "sdk/runtime/include"), "-I", str(example),
             str(example / "main.cpp"), str(example / "session.cpp")]))
         self.assert_value(result, 42, "i32")
         self.assertEqual(result["stdout"], "owned session = 42\n")
 
     def test_uncaught_class_error_has_actual_owned_source_filename(self) -> None:
-        result = self.record(self.tool(self.compiler(), ["--interpret", "--json",
+        result = self.record(self.tool(self.compiler(), ["interpret", "--json",
             str(FIXTURES / "uncaught-class.cpp")]), False)
         self.assertEqual(result["error"]["code"], "uncaught_exception")
         self.assertEqual(result["error"]["location"]["file"], "owned-lifetime.cpp")
@@ -399,18 +399,18 @@ class CliTests(unittest.TestCase):
         self.assertIsNotNone(result["error"]["location"]["column"])
 
     def test_raw_host_read_preserves_binary_bytes_and_obeys_input_budget(self) -> None:
-        args = [self.compiler(), "--interpret", "-I",
+        args = [self.compiler(), "interpret", "-I",
                 str(Path(__file__).parents[2] / "sdk/runtime/include"), str(FIXTURES / "read-bytes.cpp")]
         raw = subprocess.run(args, input=b"A\0\xff\r\n", capture_output=True, check=False,
                              timeout=15, shell=False, env={**os.environ, "NO_COLOR": "1"})
         self.assertEqual(raw.returncode, 0, raw.stderr)
         self.assertEqual(raw.stdout, b"A\0\xff\r\ni32 42\n")
-        exhausted = subprocess.run([*args, "--interpret-max-input=3"], input=b"abcde",
+        exhausted = subprocess.run([*args, "--max-input=3"], input=b"abcde",
             capture_output=True, check=False, timeout=15, shell=False,
             env={**os.environ, "NO_COLOR": "1"})
         self.assertNotEqual(exhausted.returncode, 0)
         self.assertIn(b"limit", exhausted.stderr)
-        denied = self.record(self.tool(self.compiler(), ["--interpret", "--json", "-I",
+        denied = self.record(self.tool(self.compiler(), ["interpret", "--json", "-I",
             str(Path(__file__).parents[2] / "sdk/runtime/include"),
             str(FIXTURES / "read-bytes.cpp")], input_text="abcde"), False)
         self.assertEqual(denied["error"]["code"], "unsupported")
@@ -430,7 +430,7 @@ class CliTests(unittest.TestCase):
             with self.subTest(feature=feature), tempfile.TemporaryDirectory(prefix="cxc-module-boundary-") as directory:
                 file = Path(directory) / filename
                 file.write_text(source, encoding="utf-8")
-                record = self.record(self.tool(self.compiler(), ["--interpret", "--json", str(file)]), False)
+                record = self.record(self.tool(self.compiler(), ["interpret", "--json", str(file)]), False)
                 error = record["error"]
                 self.assertEqual(error["code"], "unsupported")
                 self.assertEqual(error["phase"], "module")
@@ -446,7 +446,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cxc-module-mapping-") as directory:
             file = Path(directory) / "main.cpp"
             file.write_text('#line 73 "owned-input.cpp"\n#define LIBRARY std\nimport LIBRARY;\n', encoding="utf-8")
-            record = self.record(self.tool(self.compiler(), ["--interpret", "--json", str(file)]), False)
+            record = self.record(self.tool(self.compiler(), ["interpret", "--json", str(file)]), False)
             self.assertEqual(record["error"]["location"], {"file": "owned-input.cpp", "line": 74, "column": 1})
             self.assertEqual(record["error"]["module"]["name"], "std")
 
@@ -458,7 +458,7 @@ class CliTests(unittest.TestCase):
                 'const char* text="import std;";\n'
                 'int import(int n){return n;} struct module {}; module object;\n'
                 'int main(){int module=42;return import(module);}\n', encoding="utf-8")
-            self.assert_value(self.record(self.tool(self.compiler(), ["--interpret", "--json", str(file)])), 42, "i32")
+            self.assert_value(self.record(self.tool(self.compiler(), ["interpret", "--json", str(file)])), 42, "i32")
 
     def test_later_module_failure_keeps_prior_tu_ownership_and_names_real_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cxc-later-module-") as directory:
@@ -466,21 +466,21 @@ class CliTests(unittest.TestCase):
             (cwd / "main.cpp").write_text("int main(){return 42;}\n", encoding="utf-8")
             (cwd / "library.cppm").write_text("export module local.library;\n", encoding="utf-8")
             record = self.record(self.tool(self.compiler(),
-                ["--interpret", "--json", "main.cpp", "library.cppm"], cwd=cwd), False)
+                ["interpret", "--json", "main.cpp", "library.cppm"], cwd=cwd), False)
             self.assertEqual(record["error"]["phase"], "module")
             self.assertEqual(record["error"]["translationUnit"], "library.cppm")
             self.assertEqual({item.name for item in cwd.iterdir()}, {"main.cpp", "library.cppm"})
 
     def test_real_sdk_header_multitu_packet_application(self) -> None:
         root = Path(__file__).parents[2]
-        args = ["--interpret", "--json", "-I", str(root / "sdk/runtime/include"),
+        args = ["interpret", "--json", "-I", str(root / "sdk/runtime/include"),
                 "-I", str(root / "sdk/examples/interpreter-packet"),
                 str(root / "sdk/examples/interpreter-packet/main.c"),
                 str(root / "sdk/examples/interpreter-packet/packet.c")]
         record = self.record(self.tool(self.compiler(), args))
         self.assert_value(record, 42, "i32")
         self.assertEqual(record["stdout"], "packet sum = 42\n")
-        denied = self.record(self.tool(self.compiler(), [*args, "--interpret-entry=read_packet"]), False)
+        denied = self.record(self.tool(self.compiler(), [*args, "--entry=read_packet"]), False)
         self.assertEqual(denied["error"]["code"], "unsupported")
 
     def test_driver_repl_uses_real_component_without_compilation(self) -> None:

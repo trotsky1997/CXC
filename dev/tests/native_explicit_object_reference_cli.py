@@ -62,7 +62,7 @@ extern "C" int concrete(int x) {
         }.items():
             file = d / (name + '.cpp')
             file.write_text(invalid, encoding='ascii')
-            result = subprocess.run(profile + ['--emit-editor-facts', str(file)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(file)],
                                     text=True, capture_output=True)
             assert result.returncode != 0, (name, result.stdout)
 

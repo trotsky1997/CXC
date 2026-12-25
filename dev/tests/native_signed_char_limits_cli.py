@@ -39,7 +39,7 @@ extern "C" int signed_char_min(){ return static_cast<int>(Order::unordered); }
             assert data[:6] == b'\x7fELF\x02\x01' and struct.unpack_from('<H', data, 18)[0] == machine
             invalid = d / 'invalid.cpp'
             invalid.write_text('static_assert(__SCHAR_MAX__==255);\n', encoding='ascii')
-            result = subprocess.run(profile + ['--target=' + target, '--emit-editor-facts', str(invalid)],
+            result = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], '--target=' + target, str(invalid)],
                                     text=True, capture_output=True)
             assert result.returncode != 0 and 'static assertion' in result.stderr
 

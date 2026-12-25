@@ -8,8 +8,8 @@ description: "Choose how C++ runtime libraries enter the link and understand the
 Use `answer.cpp` from [the example](/). Look at the link arguments and the path to the compiler passes.
 
 ```bash
-cxc -std=c++23 --runtime=static --print-plan --json answer.cpp
-cxc -std=c++23 --runtime=shared --print-plan --json answer.cpp
+cxc plan -std=c++23 --runtime=static --json answer.cpp
+cxc plan -std=c++23 --runtime=shared --json answer.cpp
 cxc -std=c++23 --runtime=static answer.cpp -o answer
 ```
 
@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
 ```
 
 ```bash
-cxc -std=c++23 --runtime=freestanding --print-plan --json echo.cpp
+cxc plan -std=c++23 --runtime=freestanding --json echo.cpp
 cxc -std=c++23 --runtime=freestanding echo.cpp -o echo-app
 ./echo-app hello
 ```

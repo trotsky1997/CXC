@@ -117,7 +117,7 @@ template<bool B> struct Deleted {
 };
 void invalid() {Deleted<true> a; Deleted<true> b(a);}
 """, encoding='ascii')
-        failure = subprocess.run(profile + ['--emit-editor-facts', str(bad)], text=True,
+        failure = subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)], text=True,
                                  capture_output=True, timeout=120)
         assert failure.returncode != 0 and 'deleted' in failure.stderr, failure.stderr
 

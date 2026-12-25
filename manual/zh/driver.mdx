@@ -13,8 +13,8 @@ int main() { return twice(21) - 42; }
 ```
 
 ```bash
-cxc --backend=native --emit-lowir twice.cpp -o twice.ir
-cxc --backend=gcc --print-plan --json -std=c++23 twice.cpp
+cxc emit lowir --backend=native twice.cpp -o twice.ir
+cxc plan --backend=gcc --json -std=c++23 twice.cpp
 cxc --backend=gcc -O2 twice.cpp -o twice
 ```
 

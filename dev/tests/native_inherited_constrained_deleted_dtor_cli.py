@@ -64,7 +64,7 @@ extern "C" int exercise() {
         for name,kind in [('base','Base'),('member','Member'),('array','Arr')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+'void bad(){'+kind+'<true> x;}\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'deleted' in r.stderr,(name,r.stderr)
         print('INHERITED_CONSTRAINED_DELETED_DTOR_PASS')
 if __name__=='__main__':

@@ -57,7 +57,7 @@ extern "C" int run(){return g(1)+h(1)+k(1)+outer(E<int>{},1);}
         for name,source in bad.items():
             f=d/(name+'.cpp')
             f.write_text(source,encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(f)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(f)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and diagnostic in r.stderr,(name,r.stderr)
 
 if __name__=='__main__':

@@ -66,7 +66,7 @@ def main():
         for name,source in [('to_lvalue','int& bad(int&& x){return x;}'),('only_lvalue','struct L{operator int() & {return 1;}}; int bad(L&& x){return x;}'),('copy_only','struct L{L(L&);}; L bad(L&& x){return x;}')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('conversion' in r.stderr or 'no viable' in r.stderr or 'no matching' in r.stderr),(name,r.stderr)
         print('NATIVE_IMPLICIT_MOVE_RETURN_PASS')
 if __name__=='__main__':

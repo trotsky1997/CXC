@@ -44,7 +44,7 @@ def main():
         for name,source in [('duplicate','auto bad=[] constexpr constexpr {return 1;};'),('immediate_combo','auto bad=[] constexpr consteval {return 1;};'),('invalid_trailing','auto bad=[] -> {return 1;};')]:
             bad=d/(name+'.cpp')
             bad.write_text(CLASSES+source+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and ('syntax error' in r.stderr or 'constexpr' in r.stderr or 'consteval' in r.stderr),(name,r.stderr)
         print('NATIVE_LAMBDA_OMITTED_PARENS_PASS')
 if __name__=='__main__':

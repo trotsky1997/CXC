@@ -29,8 +29,8 @@ bool native_runtime_query() { return __builtin_is_constant_evaluated(); }
 #endif
 """, encoding='ascii')
         run = subprocess.run(
-            [str(args.compiler.resolve()), '--backend=native', '-std=c++29',
-             '--compile-device=cpu', '--emit-editor-facts', str(source)],
+            [str(args.compiler.resolve()), "emit", "editor-facts", '--backend=native', '-std=c++29',
+             '--compile-device=cpu',  str(source)],
             text=True, stdout=subprocess.PIPE)
         if run.returncode:
             raise SystemExit(run.returncode)

@@ -22,7 +22,7 @@ def main():
         common=('--backend=native','--compile-device=cpu')
         top=run('--help')
         assert top.returncode==0,top.stderr
-        for name in ('Usage: cxc','cxc plan','cxc emit','cxc interpret','--version','--print-plan'):
+        for name in ('Usage: cxc','cxc plan','cxc emit','cxc interpret','--version'):
             assert name in top.stdout,(name,top.stdout)
         group=run('help','emit')
         alternate=run('emit','--help')

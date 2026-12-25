@@ -66,7 +66,7 @@ def main():
                 Host<int> x; template<class... T>requires (sizeof...(T)>1) struct Target {};''')]:
             bad=d/(name+'.cpp')
             bad.write_text(invalid+'\n',encoding='ascii')
-            r=subprocess.run(profile+['--emit-editor-facts',str(bad)],capture_output=True,text=True,timeout=120)
+            r=subprocess.run([profile[0], "emit", "editor-facts", *profile[1:], str(bad)],capture_output=True,text=True,timeout=120)
             assert r.returncode!=0 and 'different associated constraints' in r.stderr,(name,r.stderr)
         print('FRIEND_INTRODUCED_CONSTRAINT_PASS')
 if __name__=='__main__':

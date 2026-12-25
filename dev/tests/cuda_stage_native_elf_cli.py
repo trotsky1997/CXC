@@ -44,8 +44,8 @@ def main():
     lowir = directory / "cuda_leaf.lowir"
     obj = directory / "cuda_leaf.o"
     run([
-        options.cxc.resolve(), "--backend=native", "-std=c++29", "-O2",
-        "--emit-lowir", "-o", lowir, source,
+        options.cxc.resolve(), "emit", "lowir", "--backend=native", "-std=c++29", "-O2",
+         "-o", lowir, source,
     ], directory)
 
     report = json.loads(run([
