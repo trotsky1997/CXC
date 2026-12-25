@@ -13,6 +13,7 @@ namespace cxc { namespace gpu_compile {
 struct LowirInitFacts {
     std::vector<StrictNode> nodes;
     std::vector<std::uint32_t> fact_to_slot;
+    std::vector<uint64_t> fact_to_field_offset;
     std::vector<std::uint32_t> node_to_inst;
     std::vector<lowir::DebugLocation> node_locations;
     std::string unsupported;
@@ -35,6 +36,7 @@ struct LowirInitDiagnostic {
     std::uint32_t instruction;
     lowir::DebugLocation location;
     std::string source_file, slot_name;
+    uint64_t field_offset = UINT64_MAX;
 };
 
 std::vector<LowirInitDiagnostic> init_diagnostics(

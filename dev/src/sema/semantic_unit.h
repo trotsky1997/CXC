@@ -140,6 +140,19 @@ struct SemanticGraph
 	// Virtual functions: the base classes overriding searches probed, the
 	// virtual-table slots built.
 	telemetry::Counter override_steps;
+	telemetry::Counter class_layout_requests = 0;
+	telemetry::Counter class_layout_hits = 0;
+	telemetry::Counter class_layout_misses = 0;
+	telemetry::Counter class_layout_builds = 0;
+	telemetry::Counter class_layout_dependency_visits = 0;
+	telemetry::Counter class_layout_fields = 0;
+	telemetry::Counter class_layout_bases = 0;
+	telemetry::Counter layout_work_steps = 0;
+	telemetry::Counter empty_layout_conflict_checks = 0;
+	telemetry::Counter empty_layout_probes = 0;
+	telemetry::Counter virtual_slot_requests = 0;
+	telemetry::Counter virtual_slot_hits = 0;
+	telemetry::Counter virtual_slot_builds = 0;
 	telemetry::Counter virtual_slots;
 	// Templates: class definitions, function definitions, default arguments
 	// and static data member definitions instantiated (specializations

@@ -74,23 +74,46 @@ struct SlotFact {
 struct ClosedScalarAliases {
     std::vector<SlotId> read_owner;
     std::vector<bool> address;
+    std::vector<uint32_t> field_access;
     std::string unsupported;
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions)
 {
     ClosedScalarAliases out;
     out.read_owner.assign(body.instructions.size(),kNoId);
     out.address.assign(body.instructions.size(),false);
     std::vector<SlotId> temp_owner(body.temps.size(),kNoId);
     std::vector<SlotId> binding(body.slots.size(),kNoId);
+    std::vector<SlotId> root(body.temps.size(),kNoId);
+    std::vector<uint32_t> field(body.temps.size(),kNoId);
+    std::vector<bool> object(body.slots.size(),false);
+    out.field_access.assign(body.instructions.size(),kNoId);
     std::vector<InstId> active;
     std::vector<bool> seen(body.instructions.size(),false);
     auto fail = [&](InstId id,const char* message) {
         out.unsupported = message; out.unsupported_inst = id;
         return std::move(out);
     };
+    // Validate the complete physical region table before relying on any
+    // source projection. Regions are fixed, disjoint scalar storage.
+    SlotId prior=kNoId;
+    uint64_t end=0;
+    for (const auto& r:regions) {
+        if (r.slot>=body.slots.size() || !body.slots[r.slot].type.is_object() ||
+            !r.type.is_integer() || !storage_bytes(r.type))
+            return fail(kNoId,"invalid closed object field region");
+        const auto bytes=storage_bytes(r.type);
+        const auto size=body.slots[r.slot].type.bytes;
+        if ((prior!=kNoId && r.slot<prior) || (prior==r.slot && r.byte_offset<end) ||
+            r.byte_offset%bytes || r.byte_offset>size || bytes>size-r.byte_offset)
+            return fail(kNoId,"overlapping, unordered or out-of-bounds object field region");
+        object[r.slot]=true; prior=r.slot; end=r.byte_offset+bytes;
+    }
+    for (SlotId s=0;s<body.slots.size();++s)
+        if (body.slots[s].type.is_object() && !object[s])
+            return fail(kNoId,"object storage lacks checked source field regions");
     const auto pointer_temp = [&](Value value) {
         return value.is(ValueKind::Temp) && value.index < body.temps.size() &&
             body.temps[value.index].type.is_pointer();
@@ -110,17 +133,38 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
             if (inst.op == Opcode::Addr) {
                 const auto origin = inst.ops[0];
                 if (!origin.is(ValueKind::Slot) || origin.index >= body.slots.size() ||
-                    !body.slots[origin.index].type.is_integer() ||
+                    (!body.slots[origin.index].type.is_integer() && !object[origin.index]) ||
                     inst.result >= body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
                     body.temps[inst.result].def != id || inst.ops[1].kind != ValueKind::None ||
                     inst.ops[2].kind != ValueKind::None || inst.extra_count)
                     return fail(id,"address is not a direct scalar local");
-                temp_owner[inst.result] = origin.index;
+                if (object[origin.index]) root[inst.result]=origin.index;
+                else temp_owner[inst.result] = origin.index;
                 out.address[id] = true;
             }
             if (id == body.blocks[b].last) break;
             id = inst.next;
         }
+    }
+    for (auto id:active) {
+        const auto& inst=body.instructions[id];
+        if (inst.op!=Opcode::Index) continue;
+        const auto base=inst.ops[0], off=inst.ops[1];
+        if (!pointer_temp(base) || root[base.index]==kNoId ||
+            inst.sub!=ir_model::IPK_FIELD || inst.index_bounds()!=IndexBounds::InBounds ||
+            inst.type!=Type::scalar(TypeKind::I8) || !off.is(ValueKind::Integer) ||
+            off.index>=body.literals.size() || body.literals[off.index].high ||
+            inst.flags || inst.ops[2].kind!=ValueKind::None || inst.extra_count ||
+            inst.result>=body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
+            body.temps[inst.result].def!=id)
+            return fail(id,"unsupported object field address");
+        const auto key=std::make_pair(root[base.index],body.literals[off.index].low);
+        const auto it=std::lower_bound(regions.begin(),regions.end(),key,
+            [](const auto& r,const auto& k){return std::make_pair(r.slot,r.byte_offset)<k;});
+        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key)
+            return fail(id,"object field address has no checked region");
+        field[inst.result]=static_cast<uint32_t>(it-regions.begin());
+        out.address[id]=true;
     }
     for (auto id : active) {
         const auto& inst = body.instructions[id];
@@ -145,7 +189,8 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
     for (auto id : active) {
         const auto& inst = body.instructions[id];
         if (inst.result != kNoId && inst.result < body.temps.size() &&
-            body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId)
+            body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId &&
+            root[inst.result]==kNoId && field[inst.result]==kNoId)
             return fail(id,"pointer-producing instruction outside closed scalar aliases");
         if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
             return fail(id,"invalid extended alias operands");
@@ -160,6 +205,19 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
                     return fail(id,"pointer slot escapes its binding");
             }
             if (!pointer_temp(operand)) continue;
+            if (root[operand.index]!=kNoId) {
+                if (inst.op==Opcode::Index && i==0 && out.address[id]) continue;
+                return fail(id,"object root address escapes its field projection");
+            }
+            if (field[operand.index]!=kNoId) {
+                const auto r=field[operand.index];
+                if (((inst.op==Opcode::Load && i==0)||(inst.op==Opcode::Store && i==1)) &&
+                    inst.type==regions[r].type && !(inst.flags & ~IF_TYPED) && !inst.extra_count &&
+                    inst.ops[2].kind==ValueKind::None) {
+                    out.field_access[id]=r; continue;
+                }
+                return fail(id,"object field address escapes or access width differs");
+            }
             if (inst.op==Opcode::Store && i==0 && inst.type.is_pointer() && pointer_slot(inst.ops[1]))
                 continue;
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
@@ -177,7 +235,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
 
 namespace {
 LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
-    const ClosedScalarAliases* aliases)
+    const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {})
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
@@ -203,8 +261,21 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             out.partitions.emplace_back();
         facts[s] = {p, bit};
         out.partitions[p].fact_to_slot.push_back(static_cast<std::uint32_t>(s));
+        if (!regions.empty()) out.partitions[p].fact_to_field_offset.push_back(UINT64_MAX);
         ++count;
     }
+    std::vector<SlotFact> field_facts;
+    for (const auto& r:regions) {
+        if(count==capacity) { fail("object field partition limit exceeded"); return out; }
+        const auto p=count/lowir_slot_init_bits_per_partition;
+        const auto bit=uint64_t(1)<<(count%lowir_slot_init_bits_per_partition);
+        if(p==out.partitions.size()) out.partitions.emplace_back();
+        field_facts.push_back({p,bit});
+        out.partitions[p].fact_to_slot.push_back(r.slot);
+        out.partitions[p].fact_to_field_offset.push_back(r.byte_offset);
+        ++count;
+    }
+    out.object_regions=regions.size();
     if (body.layout.empty()) {
         fail("empty function layout");
         return out;
@@ -287,6 +358,13 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 }
                 access = facts[closed_owner];
                 ++out.closed_alias_reads;
+            } else if (aliases && aliases->field_access[id]!=kNoId) {
+                const auto r=aliases->field_access[id];
+                if (r>=field_facts.size()) {fail("field has no initialization fact",id);return out;}
+                address_operand=inst.op==Opcode::Load ? 0 : 1;
+                access=field_facts[r];
+                if(inst.op==Opcode::Load) ++out.object_field_reads;
+                else ++out.object_field_writes;
             } else if (inst.op == Opcode::Load || inst.op == Opcode::Store) {
                 for (int i = 0; i < 3; ++i) {
                     if (inst.ops[i].kind == ValueKind::Slot) {
@@ -407,14 +485,20 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
 
 LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::FunctionBody& body)
 {
-    auto aliases=prove_closed_scalar_aliases(body);
+    return lower_closed_object_slot_init_partitions(body,{});
+}
+
+LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
+    const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions)
+{
+    auto aliases=prove_closed_scalar_aliases(body,regions);
     if (!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);
         result.unsupported_inst=aliases.unsupported_inst;
         return result;
     }
-    return lower_slot_init_partitions_impl(body,&aliases);
+    return lower_slot_init_partitions_impl(body,&aliases,regions);
 }
 
 std::vector<LowirInitDiagnostic> slot_init_partition_diagnostics(
@@ -441,7 +525,7 @@ std::vector<LowirInitDiagnostic> slot_init_partition_diagnostics(
     std::sort(out.begin(), out.end(), [](const LowirInitDiagnostic& a, const LowirInitDiagnostic& b) {
         if (a.instruction != b.instruction)
             return a.instruction < b.instruction;
-        return a.slot < b.slot;
+        return a.slot != b.slot ? a.slot < b.slot : a.field_offset < b.field_offset;
     });
     return out;
 }

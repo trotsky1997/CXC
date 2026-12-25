@@ -19,6 +19,8 @@ struct NativeStrictReport {
     unsigned cxx_edition = 0;
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
+    std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
+    std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
     std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
@@ -40,11 +42,12 @@ struct NativeStrictReport {
     bool accepted() const { return findings.empty() && functions != 0 &&
         initialized_functions == functions &&
         functions + constant_only_functions == source_functions_checked &&
-        validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes; }
+        validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
+        (!object_memory_regions || (object_layout_checks && object_lifetime_checks)); }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-cfg-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-object-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -78,6 +81,13 @@ struct NativeStrictReport {
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"objectLayoutChecks\":" << object_layout_checks
+            << ",\"objectLifetimeChecks\":" << object_lifetime_checks
+            << ",\"memberAccessChecks\":" << member_access_checks
+            << ",\"objectCallChecks\":" << object_call_checks
+            << ",\"objectMemoryRegions\":" << object_memory_regions
+            << ",\"objectFieldReads\":" << object_field_reads
+            << ",\"objectFieldWrites\":" << object_field_writes
             << ",\"cfgNodes\":" << cfg_nodes
             << ",\"cfgEdges\":" << cfg_edges
             << ",\"cfgWorkSteps\":" << cfg_work_steps

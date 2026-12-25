@@ -8,6 +8,8 @@ namespace syntax { struct TranslationUnit; }
 namespace sema {
 struct SemanticGraph;
 struct FunctionEntity;
+struct VariableEntity;
+class Analyzer;
 struct NativeStrictScopeFinding
 {
     std::string code;
@@ -16,11 +18,13 @@ struct NativeStrictScopeFinding
     uint32_t location = UINT32_MAX;
     bool unsupported = false;
 };
+struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
+    std::vector<NativeStrictObjectIdentity> checked_objects;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -31,6 +35,7 @@ struct NativeStrictScopeResult
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
+    std::size_t object_layout_checks = 0, object_lifetime_checks = 0, member_access_checks = 0, object_call_checks = 0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
@@ -39,5 +44,5 @@ struct NativeStrictScopeResult
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
-                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition);
+                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer);
 }

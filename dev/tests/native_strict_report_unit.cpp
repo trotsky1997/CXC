@@ -47,6 +47,14 @@ int main(int argc, char** argv) {
     report.cfg_work_steps = 7;
     assert(!report.accepted());
     report.cfg_work_steps = 24;
+    report.object_memory_regions=2;
+    assert(!report.accepted());
+    report.object_layout_checks=1;
+    report.object_lifetime_checks=1;
+    report.member_access_checks=2;
+    report.object_field_reads=1;
+    report.object_field_writes=1;
+    assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
@@ -60,9 +68,11 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"cfgScheduleEdgeSteps\":12") != std::string::npos);
     assert(out.str().find("\"loopProofChecks\":1") != std::string::npos);
     assert(out.str().find("\"controlTransferChecks\":2") != std::string::npos);
+    assert(out.str().find("\"objectMemoryRegions\":2") != std::string::npos);
+    assert(out.str().find("\"objectFieldReads\":1") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-cfg-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-object-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);

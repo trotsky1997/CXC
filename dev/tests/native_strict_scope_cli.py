@@ -30,10 +30,10 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-cfg-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-object-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
-            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks"):
+            for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks","objectLayoutChecks","objectLifetimeChecks","memberAccessChecks","objectCallChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
@@ -63,6 +63,22 @@ def main():
             runtime_exit=42 if name=="safe-addition" else 0
             assert subprocess.run([str(ordinary)],capture_output=True,timeout=20).returncode==runtime_exit
             run(name,runtime_exit=runtime_exit)
+        for name,exitcode,objects,members in (
+                ("object-field-value",42,2,6),("object-partial-init",42,1,2),
+                ("object-const-read",42,1,2),("object-loop-init",42,1,1),
+                ("first-byte-class",7,1,1)):
+            run(name,runtime_exit=exitcode)
+            summary=observations[name]["summary"]
+            assert (summary["objectLayoutChecks"],summary["objectLifetimeChecks"],summary["memberAccessChecks"],summary["objectCallChecks"])==(1,objects,members,0),summary
+        for name,code,line,column in (
+                ("object-uninitialized-field","CXN1003",5,12),("object-branch-field","CXN1003",5,12),
+                ("object-copy","CXN0001",4,5),("object-member-escape","CX2004",4,12),
+                ("object-member-borrow","CXN0001",4,5),("object-first-byte-union","CXN0001",1,1),
+                ("object-bitfield","CXN0001",1,1),("object-unknown-ctor","CXN0001",1,1),
+                ("object-unknown-dtor","CXN0001",1,1),("object-virtual-dispatch","CXN0001",1,1),
+                ("object-slicing","CXN0001",2,1),("object-loop-uninit","CXN0001",4,9),
+                ("object-incomplete-brace","CXN0001",3,5)):
+            run(name,code,line,column)
         for name,edition,exitcode,loops,transfers in (
                 ("cfg-loop-local-init",23,42,1,0),("cfg-counted",23,42,1,1),("cfg-do-init",23,42,1,1),
                 ("cfg-named-jumps",29,42,2,2),("loop-unsupported",23,0,1,0)):
@@ -155,7 +171,7 @@ def main():
             ("negative-to-unsigned","CXN0001",3,25),("runtime-call-conversion","CXN0001",3,44),
             ("runtime-return-conversion","CXN0001",2,42),("pointer-conversion","CXN0001",4,16),
             ("assignment-conversion","CXN0001",5,15),
-            ("first-byte-class","CXN0001",1,1),("no-definition","CXN0001",0,0),
+            ("no-definition","CXN0001",0,0),
             ("shadow-uninitialized","CXN1003",5,28),("volatile-alias","CXN0001",3,1),
             ("pointer-alias","CXN0001",2,1),("wrong-name-global","CXN0001",6,12),
             ("local-escape","CX2004",4,12),("alias-escape","CX2004",5,12),
@@ -246,5 +262,5 @@ def main():
             assert not any(e.get("accepted") is True for e in events)
             observations[name+"-negative"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S09 bounded typed control flow and CFG initialization, inherited proof PASS")
+        print("actual Native Strict S10 fixed scalar-field object layout/lifetime and actual CFG initialization, inherited proof PASS")
 if __name__=="__main__":main()

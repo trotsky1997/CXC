@@ -14,11 +14,20 @@ namespace cxc { namespace gpu_compile {
 constexpr std::size_t lowir_slot_init_bits_per_partition = 64;
 constexpr std::size_t lowir_slot_init_max_partitions = 16;
 
+// Closed typed scalar field regions of a specific physical local object slot.
+struct LowirObjectFieldRegion {
+    lowir::SlotId slot;
+    uint64_t byte_offset;
+    lowir::Type type;
+    std::string name;
+};
+
 struct LowirSlotInitPartitions {
     std::vector<LowirInitFacts> partitions;
     std::string unsupported;
     std::uint32_t unsupported_inst = UINT32_MAX;
     std::size_t closed_alias_reads = 0;
+    std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0;
 
     bool supported() const { return unsupported.empty(); }
 };
@@ -36,6 +45,10 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
 // addresses or pointer arithmetic. Pointer and referent initialization both
 // remain independent CFG facts. Does not rewrite the input program.
 LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::FunctionBody& body);
+// Fields must be sorted by (slot, byte_offset), complete for each object;
+// physically close exact direct field addresses and full-width accesses.
+LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
+    const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and

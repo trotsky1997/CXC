@@ -12,6 +12,15 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"object-field-value",nullptr,0},{"object-partial-init",nullptr,0},
+                         {"object-const-read",nullptr,0},{"object-loop-init",nullptr,0},
+                         {"object-uninitialized-field",nullptr,0},{"object-branch-field",nullptr,0},
+                         {"object-copy","CXN0001",4},{"object-member-escape","CX2004",4},
+                         {"object-member-borrow","CXN0001",4},{"object-first-byte-union","CXN0001",1},
+                         {"object-bitfield","CXN0001",1},{"object-unknown-ctor","CXN0001",1},
+                         {"object-unknown-dtor","CXN0001",1},{"object-virtual-dispatch","CXN0001",1},
+                         {"object-slicing","CXN0001",2},{"object-loop-uninit","CXN0001",4},
+                         {"object-incomplete-brace","CXN0001",3},
                          {"cfg-loop-local-init",nullptr,0},{"cfg-loop-local-uninit","CXN0001",4},{"cfg-counted",nullptr,0},{"cfg-do-init",nullptr,0},{"cfg-named-jumps",nullptr,0},
                          {"cfg-zero-uninit",nullptr,0},{"cfg-break-uninit",nullptr,0},{"cfg-named-uninit",nullptr,0},
                          {"cfg-loop-mutated","CXN0001",3},{"cfg-loop-unknown-bound","CXN0001",2},
@@ -47,7 +56,7 @@ int main(int argc,char** argv) {
                          {"qualified-readonly",nullptr,0},{"repeated-same-alias",nullptr,0},
                          {"shadow-uninitialized",nullptr,0},{"volatile-alias","CXN0001",3},
                          {"pointer-alias","CXN0001",2},{"wrong-name-global","CXN0001",6},
-                         {"first-byte-safe",nullptr,0},{"first-byte-class","CXN0001",1},
+                         {"first-byte-safe",nullptr,0},{"first-byte-class",nullptr,0},
                          {"no-definition","CXN0001",0},{"branch-initialized",nullptr,0},
                          {"direct-call",nullptr,0},{"safe-unary",nullptr,0},{"safe-addition",nullptr,0},{"readonly-local",nullptr,0},
                          {"scoped-readonly",nullptr,0},{"lexical-shadow",nullptr,0},{"branch-readonly",nullptr,0},
@@ -78,13 +87,13 @@ int main(int argc,char** argv) {
         analyzer.set_source_positions(&unit.positions());
         try { analyzer.analyze(unit.tree()); }
         catch(const sema::SemanticError& e) {std::cerr<<c.name<<": "<<unit.describe(e.location(),e.what())<<'\n';return 1;}
-        const auto result=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end(),graph,options.cxx_edition);
+        const auto result=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end(),graph,options.cxx_edition,analyzer);
         bool observed=false;
         for(const auto& finding:result.findings){
             const auto line=finding.location==UINT32_MAX ? 0 : unit.positions().line_of(finding.location);
             std::cout<<c.name<<" "<<finding.code<<" "<<line<<" "<<finding.message<<"\n";
             if(c.code && finding.code==c.code && line==c.line) observed=true;
-            if(std::string(c.name)=="first-byte-class" && line==1) {
+            if(std::string(c.name)=="object-first-byte-union" && line==1) {
                 assert(finding.location==0 && unit.positions().column_of(finding.location)==1);
             }
             if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(finding.location==UINT32_MAX);
@@ -105,6 +114,15 @@ int main(int argc,char** argv) {
                 assert(hit);
             }
         }
+        if(std::string(c.name)=="object-field-value")assert(result.object_layout_checks==1 && result.object_lifetime_checks==2 && result.member_access_checks==6 && result.checked_objects.size()==2);
+        if(std::string(c.name)=="object-partial-init" || std::string(c.name)=="object-uninitialized-field" ||
+           std::string(c.name)=="object-const-read" || std::string(c.name)=="object-branch-field")
+            assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==2 && result.checked_objects.size()==1);
+        if(std::string(c.name)=="object-loop-init" || std::string(c.name)=="first-byte-class")
+            assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==1 && result.checked_objects.size()==1);
+        if(std::string(c.name)=="object-first-byte-union" || std::string(c.name)=="object-virtual-dispatch")
+            assert(result.object_layout_checks==0 && result.checked_objects.empty());
+        assert(result.object_call_checks==0);
         if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
            std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
         if(std::string(c.name)=="cfg-named-jumps")assert(result.loop_proof_checks==2 && result.control_transfer_checks==2);
@@ -151,7 +169,7 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" objectLayouts="<<result.object_layout_checks<<" objectLifetimes="<<result.object_lifetime_checks<<" memberAccess="<<result.member_access_checks<<" objectCalls="<<result.object_call_checks<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names

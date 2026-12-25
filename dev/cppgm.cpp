@@ -1221,6 +1221,19 @@ void report_semantics_stats(const string& path, const sema::SemanticGraph& graph
 		 << " conversion_rehash_probes=" << graph.conversion_rehash_probes
 		 << " specializations=" << graph.specializations << " demands=" << graph.demands
 		 << " override_steps=" << graph.override_steps << " virtual_slots=" << graph.virtual_slots
+		 << " class_layout_requests=" << graph.class_layout_requests
+		 << " class_layout_hits=" << graph.class_layout_hits
+		 << " class_layout_misses=" << graph.class_layout_misses
+		 << " class_layout_builds=" << graph.class_layout_builds
+		 << " class_layout_dependency_visits=" << graph.class_layout_dependency_visits
+		 << " class_layout_fields=" << graph.class_layout_fields
+		 << " class_layout_bases=" << graph.class_layout_bases
+		 << " layout_work_steps=" << graph.layout_work_steps
+		 << " empty_layout_conflict_checks=" << graph.empty_layout_conflict_checks
+		 << " empty_layout_probes=" << graph.empty_layout_probes
+		 << " virtual_slot_requests=" << graph.virtual_slot_requests
+		 << " virtual_slot_hits=" << graph.virtual_slot_hits
+		 << " virtual_slot_builds=" << graph.virtual_slot_builds
 		 << " instantiated_classes=" << graph.instantiated_classes
 		 << " instantiated_functions=" << graph.instantiated_functions
 		 << " function_template_requests=" << graph.function_template_requests
@@ -1421,6 +1434,19 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 		 << " instructions=" << counters.instructions << " blocks=" << counters.blocks << " slots=" << counters.slots
 		 << " mangled_names=" << counters.mangled_names << " vtables=" << counters.vtables
 		 << " virtual_slots=" << counters.virtual_slots << " override_steps=" << counters.override_steps
+		 << " class_layout_requests=" << counters.class_layout_requests
+		 << " class_layout_hits=" << counters.class_layout_hits
+		 << " class_layout_misses=" << counters.class_layout_misses
+		 << " class_layout_builds=" << counters.class_layout_builds
+		 << " class_layout_dependency_visits=" << counters.class_layout_dependency_visits
+		 << " class_layout_fields=" << counters.class_layout_fields
+		 << " class_layout_bases=" << counters.class_layout_bases
+		 << " layout_work_steps=" << counters.layout_work_steps
+		 << " empty_layout_conflict_checks=" << counters.empty_layout_conflict_checks
+		 << " empty_layout_probes=" << counters.empty_layout_probes
+		 << " virtual_slot_requests=" << counters.virtual_slot_requests
+		 << " virtual_slot_hits=" << counters.virtual_slot_hits
+		 << " virtual_slot_builds=" << counters.virtual_slot_builds
 		 << " specializations=" << counters.specializations << " instantiated_classes=" << counters.instantiated_classes
 		 << " instantiated_functions=" << counters.instantiated_functions
 		 << " instantiated_arguments=" << counters.instantiated_arguments
@@ -1574,6 +1600,19 @@ int run_emit_lowir_mode(vector<string> args)
 				throw unit.locate(e);
 			}
 			lowering.counters().override_steps += graph.override_steps;
+			lowering.counters().class_layout_requests += graph.class_layout_requests;
+			lowering.counters().class_layout_hits += graph.class_layout_hits;
+			lowering.counters().class_layout_misses += graph.class_layout_misses;
+			lowering.counters().class_layout_builds += graph.class_layout_builds;
+			lowering.counters().class_layout_dependency_visits += graph.class_layout_dependency_visits;
+			lowering.counters().class_layout_fields += graph.class_layout_fields;
+			lowering.counters().class_layout_bases += graph.class_layout_bases;
+			lowering.counters().layout_work_steps += graph.layout_work_steps;
+			lowering.counters().empty_layout_conflict_checks += graph.empty_layout_conflict_checks;
+			lowering.counters().empty_layout_probes += graph.empty_layout_probes;
+			lowering.counters().virtual_slot_requests += graph.virtual_slot_requests;
+			lowering.counters().virtual_slot_hits += graph.virtual_slot_hits;
+			lowering.counters().virtual_slot_builds += graph.virtual_slot_builds;
 			lowering.counters().virtual_slots += graph.virtual_slots;
 			lowering.counters().specializations += graph.specializations;
 			lowering.counters().instantiated_classes += graph.instantiated_classes;
