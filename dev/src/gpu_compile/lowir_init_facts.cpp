@@ -265,7 +265,8 @@ std::vector<LowirInitDiagnostic> init_diagnostics(
             continue;
         const auto id = graph.node_to_inst[d.node_index];
         if (id != UINT32_MAX)
-            out.push_back({graph.fact_to_slot[d.fact_id], id, graph.node_locations[d.node_index]});
+            out.push_back({graph.fact_to_slot[d.fact_id], id, graph.node_locations[d.node_index], {}, {},
+                d.fact_id < graph.fact_to_field_offset.size() ? graph.fact_to_field_offset[d.fact_id] : UINT64_MAX});
     }
     return out;
 }

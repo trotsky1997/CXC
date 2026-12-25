@@ -1001,7 +1001,10 @@ const VirtualSlot* Analyzer::virtual_slots(const ClassEntity* entity)
 	// base's own table is kept only where this unit may emit it too (no
 	// key function, or the key function defined here, Itanium 5.2.3):
 	// another unit's is never demanded here.
+	++graph_.virtual_slot_requests;
 	const VirtualFacts* facts = entity->virtuals;
+	if (facts != nullptr && facts->vtable != nullptr)
+		++graph_.virtual_slot_hits;
 	if (facts == nullptr || facts->vtable != nullptr || facts->vtable_size == 0)
 		return facts != nullptr ? facts->vtable : nullptr;
 	std::vector<const ClassEntity*>& chain = slot_chain_;
@@ -1038,6 +1041,7 @@ const VirtualSlot* Analyzer::virtual_slots(const ClassEntity* entity)
 			arena_.allocate(sizeof(VirtualSlot) * own->vtable_size, alignof(VirtualSlot)));
 		std::copy(work.begin(), work.end(), slots);
 		own->vtable = slots;
+		++graph_.virtual_slot_builds;
 		graph_.virtual_slots += own->vtable_size;
 	}
 	return facts->vtable;

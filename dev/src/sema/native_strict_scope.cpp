@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/analyzer.h"
 #include "sema/semantic_graph.h"
 #include "sema/semantic_unit.h"
 #include "sema/entity_records.h"
@@ -68,6 +69,8 @@ class Check {
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
     const unsigned edition_;
+    Analyzer& analyzer_;
+    std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
@@ -279,11 +282,98 @@ class Check {
             constexpr uint8_t known_dependent=2;
             const bool concrete=type && type->dependence!=known_dependent &&
                 (scalar(type,true) || (reference(type) && scalar(type->element) &&
-                    type->element->dependence!=known_dependent));
+                    type->element->dependence!=known_dependent) || checked_class(type));
             if(!function_ || function_->templated || !home || home->kind!=ScopeKind::Block ||
                home!=b->entity->owner || !enclosing_scope(function_->scope,home) || !concrete)return false;
         }
         return same_type(b->type,b->entity->type);
+    }
+    const std::vector<const DataMember*>* checked_class(const Type* type) const {
+        if(!type || type->kind!=TypeKind::Class || (type->cv & ~kConst) || type->transparent_union())return nullptr;
+        const auto* cls=ClassOf(type);
+        const auto it=class_shapes_.find(cls);
+        return it==class_shapes_.end() ? nullptr : &it->second;
+    }
+    void class_declaration(const ClassDecl& decl) {
+        const auto& spec=decl.specifier;
+        const auto* written=spec.kind==DeclSpecKind::Class ? spec.class_specifier : nullptr;
+        auto reject=[&] {unknown(decl.location,"class declaration outside checked fixed scalar-field object scope");};
+        if(!written || !written->name || !plain_name(written->name) ||
+           written->name->components.size!=1 || written->name->global ||
+           written->key==TokenKind::KW_UNION || written->has_base_clause ||
+           written->attributes || written->pack || written->members.empty()) {
+            reject();return;
+        }
+        // ClassSpecifier itself has no direct declared binding. The actual
+        // typed field bindings, owner scope and DataMember identity recover
+        // the one complete class without a second name lookup.
+        const ClassEntity* cls=nullptr;
+        std::vector<const DataMember*> fields;
+        for(const auto* d:written->members) {
+            if(!d || !step(decl.location))return;
+            if(d->kind==DeclKind::Access)continue;
+            if(d->kind!=DeclKind::Simple) {reject();return;}
+            const auto& members=static_cast<const SimpleDecl&>(*d);
+            if(members.attributes || members.decomposition || members.declarators.empty()) {reject();return;}
+            for(const auto& entry:members.declarators) {
+                if(!step(d->location))return;
+                const auto* binding=entry.declared;
+                const auto* field=binding ? binding->entity : nullptr;
+                const auto* scope=field ? field->owner : nullptr;
+                if(fields.size()>=1024 || !field || field->kind!=EntityKind::Variable ||
+                   !scope || scope->kind!=ScopeKind::Class || !scope->entity ||
+                   scope->entity->kind!=EntityKind::Class || binding->declared_in!=scope ||
+                   !binding_identity(binding) || !scalar(field->type) || field->type->cv ||
+                   entry.initializer) {reject();return;}
+                const auto* owner=static_cast<const ClassEntity*>(scope->entity);
+                const auto* variable=static_cast<const VariableEntity*>(field);
+                const auto* member=variable->data_member;
+                if((cls && cls!=owner) || !variable->member || variable->is_static ||
+                   variable->is_mutable || variable->member_initializer || variable->alignment_request ||
+                   !member || member->variable!=field || member->ordinal!=fields.size() ||
+                   member->access!=Access::Public || member->bit_field || member->packed || member->overlapping) {
+                    reject();return;
+                }
+                cls=owner;fields.push_back(member);
+            }
+        }
+        if(!cls || fields.empty() || cls->member_count!=fields.size() ||
+           !cls->type || !checked_type(cls->type) || ClassOf(cls->type)!=cls ||
+           cls->name!=written->name->last().identifier ||
+           cls->key==TokenKind::KW_UNION || cls->anonymous || !cls->complete || cls->templ ||
+           cls->not_aggregate || cls->user_declared_constructor || cls->members_initialized ||
+           cls->dynamic || cls->polymorphic || cls->bases || cls->base_count ||
+           cls->has_conversion_functions || cls->dependent_bases || cls->inherits_constructors ||
+           cls->packed || cls->may_alias || cls->pack || cls->alignment_request ||
+           (cls->destructor && (!cls->destructor->trivial || cls->destructor->deleted))) {
+            reject();return;
+        }
+        const auto* member=cls->members;
+        for(auto* field:fields) {
+            if(member!=field) {reject();return;}
+            member=member->next;
+        }
+        if(member || cls->last_member!=fields.back()) {reject();return;}
+        if(class_shapes_.count(cls))return;
+        // Ask the existing analyzer once for the actual lazy layout, only
+        // after the complete shape is eligible. The same data survives into
+        // lowering; prove byte bounds and nonoverlap, not guessed ABI.
+        uint64_t size=0,alignment=0,end=0;
+        if(!analyzer_.object_layout(cls->type,size,alignment) || cls->layout!=FactState::Done ||
+           !size || !alignment || cls->contains_volatile || cls->contains_volatile_or_union) {
+            reject();return;
+        }
+        for(auto* field:fields) {
+            const auto* type=field->variable->type;
+            const uint64_t width=FundamentalTypeSize(type->fundamental,type->target);
+            const uint64_t offset=field->offset/8;
+            if(!width || field->offset%8 || offset<end || offset>size || width>size-offset) {
+                reject();return;
+            }
+            end=offset+width;
+        }
+        class_shapes_.emplace(cls,std::move(fields));
+        ++out_.object_layout_checks;
     }
     bool alias_type(const Type* t) {
         if(scalar(t,true))return true;
@@ -327,6 +417,7 @@ class Check {
         if(!e || !e->facts)return Origin::unknown;
         const auto* c=e->facts->conversion;
         if(c && c->form==ConversionForm::Reference && c->temporary)return Origin::temporary;
+        if(const auto* owner=member_owner(e))return automatic(owner) ? Origin::automatic : Origin::unknown;
         const auto* entity=named(e);
         if(!entity || !entity->type)return Origin::unknown;
         if(reference(entity->type)) {
@@ -366,6 +457,40 @@ class Check {
     }
     bool writeable(const Entity* e) {
         return readable(e) && scalar(e->type) && !(e->type->cv & kConst);
+    }
+    const VariableEntity* member_owner(const Expr* e) const {
+        const auto* root=bare(e);
+        if(!root || root->kind!=ExprKind::Member || !root->facts || !root->facts->entity ||
+           root->facts->entity->kind!=EntityKind::Variable)return nullptr;
+        const auto& member=static_cast<const MemberExpr&>(*root);
+        const auto* base=bare(member.base);
+        const auto* object=named(base);
+        if(member.op!=TokenKind::OP_DOT || !base || !base->facts || !object ||
+           object->kind!=EntityKind::Variable || !object->type || !base->facts->type ||
+           base->facts->category!=ValueCategory::LValue || base->facts->conversion ||
+           base->facts->type->canonical!=object->type->canonical)return nullptr;
+        const auto* owner=static_cast<const VariableEntity*>(object);
+        const auto* shape=checked_class(owner->type);
+        const auto local=locals_.find(owner);
+        const auto* field=static_cast<const VariableEntity*>(root->facts->entity);
+        const auto* record=field->data_member;
+        if(!shape || local==locals_.end() || !local->second.admitted ||
+           !record || record->variable!=field || record->ordinal>=shape->size() ||
+           (*shape)[record->ordinal]!=record || field->owner!=ClassOf(owner->type)->scope)return nullptr;
+        return owner;
+    }
+    const Type* checked_member(const Expr* e,bool write) {
+        const auto* root=bare(e);
+        const auto* owner=member_owner(root);
+        if(!owner)return nullptr;
+        const auto* field=root->facts->entity;
+        const auto* actual=root->facts->type;
+        if(!scalar(actual) || !value_identity(actual,field->type) ||
+           root->facts->category!=ValueCategory::LValue ||
+           actual->cv!=static_cast<uint8_t>(field->type->cv|owner->type->cv) ||
+           (write && (actual->cv&kConst)) || (write && root->facts->conversion))return nullptr;
+        ++out_.member_access_checks;
+        return actual;
     }
     // The initial arithmetic proof admits only builtin signed 32-bit
     // integer literal addition. Values are Native typed facts, not source
@@ -557,6 +682,9 @@ class Check {
                 }
                 break;
             }
+            case ExprKind::Member:
+                if(!checked_member(e,false))unknown(e->location,"member access lacks a checked live scalar-field owner");
+                break;
             case ExprKind::Paren:{
                 const auto* inner=static_cast<const ParenExpr*>(e)->inner;
                 if(!inner || inner->facts!=e->facts)unknown(e->location,"parenthesized operand has no shared typed sequence");
@@ -592,7 +720,20 @@ class Check {
             }
             case ExprKind::Assign:{
                 const auto& a=static_cast<const BinaryExpr&>(*e);
-                if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS || (!writeable(named(a.left)) || active_indices_.count(named(a.left))))
+                if(!assignment_statement || e!=bare(root) || a.op!=TokenKind::OP_ASS) {
+                    unknown(e->location,"unproven assignment target or operation");break;
+                }
+                const auto* lhs=bare(a.left);
+                if(lhs && lhs->kind==ExprKind::Member) {
+                    const auto* type=checked_member(lhs,true);
+                    if(!type || lhs!=a.left)unknown(e->location,"unproven scalar-field assignment target");
+                    else {
+                        if(!converted_to(a.right,type))
+                            unknown(a.right?a.right->location:e->location,"assignment result does not match actual field type");
+                        ++out_.expressions;
+                        pending.push_back(a.right);
+                    }
+                } else if(!writeable(named(a.left)) || active_indices_.count(named(a.left)))
                     unknown(e->location,"unproven assignment target or operation");
                 else {
                     if(!converted_to(a.right,named(a.left)->type))
@@ -664,6 +805,46 @@ class Check {
             }
         }
     }
+    void local_object(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        const auto* shape=checked_class(object->type);
+        const auto* cls=shape ? ClassOf(object->type) : nullptr;
+        if(!shape || object->is_constexpr || object->is_mutable || object->alignment_request ||
+           !cls || (cls->destructor && (!cls->destructor->trivial || cls->destructor->deleted))) {
+            unknown(loc,"object lifetime outside checked fixed scalar-field scope");return;
+        }
+        if(!init) {
+            // A fresh trivial object can be default-initialized without
+            // field values. Actual CFG must independently prove each read.
+            // No repeated uninitialized lifetime without a LowIR reset.
+            const auto* ctor=object->constructor;
+            if(!loops_.empty() || (object->type->cv&kConst) ||
+               (ctor && (ctor!=cls->default_constructor || !ctor->trivial || ctor->deleted))) {
+                unknown(loc,"default object lifetime has no checked fresh initialization");return;
+            }
+        } else {
+            const auto* value=init->expression;
+            if((init->kind!=InitializerKind::Braced && init->kind!=InitializerKind::Assign) ||
+               !value || value->kind!=ExprKind::BracedInit || object->constructor) {
+                unknown(loc,"object requires explicit checked aggregate field initialization");return;
+            }
+            const auto& list=static_cast<const BracedInitList&>(*value);
+            if(list.designators || list.has_c_designators || list.union_member || list.result_source ||
+               !list.facts || !list.facts->type || ClassOf(list.facts->type)!=cls ||
+               list.facts->single_class_element || list.elements.size!=shape->size()) {
+                unknown(loc,"aggregate initializer lacks exact typed field coverage");return;
+            }
+            for(uint32_t i=0;i<list.elements.size;++i) {
+                const auto* field=(*shape)[i]->variable;
+                const auto* item=list.elements[i];
+                if(!converted_to(item,field->type))
+                    unknown(item ? item->location : loc,"aggregate element has no actual field type conversion");
+                expr(item);
+            }
+        }
+        remember(object,{Origin::automatic,true,nullptr},loc);
+        out_.checked_objects.push_back({function_,object});
+        ++out_.object_lifetime_checks;
+    }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
         const auto* entity=binding ? binding->entity : nullptr;
         if(!automatic(entity) || entity->kind!=EntityKind::Variable || !binding_identity(binding)) {
@@ -671,6 +852,9 @@ class Check {
         }
         const auto* type=entity->type;
         const auto* value=initializer(init);
+        if(type->kind==TypeKind::Class) {
+            local_object(static_cast<const VariableEntity*>(entity),init,loc);return;
+        }
         if(reference(type)) {
             ++out_.reference_bindings;
             const auto o=origin(value);
@@ -974,6 +1158,7 @@ class Check {
                 continue;
             }
             switch(d->kind) {
+            case DeclKind::Class:class_declaration(static_cast<const ClassDecl&>(*d));break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
                 for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
@@ -1080,7 +1265,7 @@ class Check {
         }
     }
 public:
-    explicit Check(const SemanticGraph& graph,unsigned edition):graph_(graph),edition_(edition){}
+    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer):graph_(graph),edition_(edition),analyzer_(analyzer){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
@@ -1113,5 +1298,5 @@ public:
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition) {return Check(graph,edition).run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer) {return Check(graph,edition,analyzer).run(tree,builtin_begin,builtin_end);}
 }

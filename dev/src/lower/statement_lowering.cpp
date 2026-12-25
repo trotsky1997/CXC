@@ -738,6 +738,8 @@ void FunctionLowering::local_object_variable(
 	const uint32_t index = static_cast<uint32_t>(locals_.size() - 1);
 	if (!local.reference && object_class(type) != nullptr)
 	{
+        if (lowering_.object_slot_identities_ && local.slot!=lowir::kNoId)
+            lowering_.object_slot_identities_->push_back({variable,&builder_.body(),local.slot});
 		if (!unreachable_storage_)
 			local_object(variable, place, init.initializer, location);
 		locals_[index].depth = cleanups_.size();

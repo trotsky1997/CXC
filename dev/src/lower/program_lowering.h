@@ -98,6 +98,19 @@ struct LoweringCounters
 	telemetry::Counter vtables = 0;
 	telemetry::Counter override_steps = 0;
 	telemetry::Counter virtual_slots = 0;
+	telemetry::Counter class_layout_requests = 0;
+	telemetry::Counter class_layout_hits = 0;
+	telemetry::Counter class_layout_misses = 0;
+	telemetry::Counter class_layout_builds = 0;
+	telemetry::Counter class_layout_dependency_visits = 0;
+	telemetry::Counter class_layout_fields = 0;
+	telemetry::Counter class_layout_bases = 0;
+	telemetry::Counter layout_work_steps = 0;
+	telemetry::Counter empty_layout_conflict_checks = 0;
+	telemetry::Counter empty_layout_probes = 0;
+	telemetry::Counter virtual_slot_requests = 0;
+	telemetry::Counter virtual_slot_hits = 0;
+	telemetry::Counter virtual_slot_builds = 0;
 	// Template work (the units' semantic graphs' counts): specializations
 	// declared; class and function definitions, default arguments and
 	// static data member definitions instantiated; value-dependent
@@ -432,8 +445,14 @@ public:
 		const sema::FunctionEntity* entity;
 		uint32_t function_index;
 	};
+    struct ObjectSlotIdentity {
+        const sema::VariableEntity* variable;
+        const lowir::FunctionBody* body;
+        lowir::SlotId slot;
+    };
 	void lower_unit(const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer,
-		std::vector<DefinitionIdentity>* definitions = nullptr);
+		std::vector<DefinitionIdentity>* definitions = nullptr,
+        std::vector<ObjectSlotIdentity>* object_slots = nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1506,6 +1525,7 @@ private:
 	// Unit-scoped identities: entity -> symbol.
 	PointerMap symbols_;
 	std::vector<DefinitionIdentity>* definition_identities_ = nullptr;
+    std::vector<ObjectSlotIdentity>* object_slot_identities_ = nullptr;
 	struct CConstantDefinition
 	{
 		const sema::VariableEntity* variable;

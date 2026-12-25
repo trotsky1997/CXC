@@ -16,6 +16,8 @@
 #include "support/path_identity.h"
 #include <utility>
 #include <unordered_set>
+#include <unordered_map>
+#include "sema/conversions.h"
 #include <vector>
 
 #include "abi/itanium/abi_encoding_error.h"
@@ -1271,6 +1273,19 @@ struct UnitWork
 	telemetry::Counter named_jump_matches = 0, named_jump_rejections = 0, named_jump_depth_peak = 0;
 	telemetry::Counter named_jump_cache_hits = 0, named_jump_cache_misses = 0;
 	telemetry::Counter deleted_reason_declarations = 0, deleted_reason_uses = 0;
+	telemetry::Counter class_layout_requests = 0;
+	telemetry::Counter class_layout_hits = 0;
+	telemetry::Counter class_layout_misses = 0;
+	telemetry::Counter class_layout_builds = 0;
+	telemetry::Counter class_layout_dependency_visits = 0;
+	telemetry::Counter class_layout_fields = 0;
+	telemetry::Counter class_layout_bases = 0;
+	telemetry::Counter layout_work_steps = 0;
+	telemetry::Counter empty_layout_conflict_checks = 0;
+	telemetry::Counter empty_layout_probes = 0;
+	telemetry::Counter virtual_slot_requests = 0;
+	telemetry::Counter virtual_slot_hits = 0;
+	telemetry::Counter virtual_slot_builds = 0;
 	telemetry::Counter resolutions = 0;
 	telemetry::Counter candidates = 0;
 };
@@ -1322,6 +1337,19 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 		 << " named_jump_cache_misses=" << work.named_jump_cache_misses
 		 << " deleted_reason_declarations=" << work.deleted_reason_declarations
 		 << " deleted_reason_uses=" << work.deleted_reason_uses
+		 << " class_layout_requests=" << work.class_layout_requests
+		 << " class_layout_hits=" << work.class_layout_hits
+		 << " class_layout_misses=" << work.class_layout_misses
+		 << " class_layout_builds=" << work.class_layout_builds
+		 << " class_layout_dependency_visits=" << work.class_layout_dependency_visits
+		 << " class_layout_fields=" << work.class_layout_fields
+		 << " class_layout_bases=" << work.class_layout_bases
+		 << " layout_work_steps=" << work.layout_work_steps
+		 << " empty_layout_conflict_checks=" << work.empty_layout_conflict_checks
+		 << " empty_layout_probes=" << work.empty_layout_probes
+		 << " virtual_slot_requests=" << work.virtual_slot_requests
+		 << " virtual_slot_hits=" << work.virtual_slot_hits
+		 << " virtual_slot_builds=" << work.virtual_slot_builds
 			  << " resolutions=" << work.resolutions
 			  << " candidates=" << work.candidates << " section_bytes=" << bytes << " front_ms=" << front_ms
 			  << " lower_and_object_ms=" << back_ms << " select_ms=" << stats.select_ms
@@ -1398,8 +1426,9 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // Reuse the read-only, typed LowIR scalar initialization dataflow. A graph
 // failure, unsupported access or mismatch between checked source definitions
 // and actual lowering is a rejection, not an empty successful report.
+using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
-    NativeStrictReport& report)
+    NativeStrictReport& report, const StrictObjectRegions& objects)
 {
     using namespace cxc::gpu_compile;
     const auto location = [&](const lowir::DebugLocation& loc, const std::string& code,
@@ -1440,7 +1469,13 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         const auto& body = *function.body;
         // Bound the materialized partition graph *before* constructing it.
         // One seed per graph, and at most one node per physical instruction.
-        const auto partitions = std::max<std::size_t>(1, (body.slots.size() + 63) / 64);
+        const auto found=objects.find(index);
+        static const std::vector<LowirObjectFieldRegion> no_regions;
+        const auto& regions=found==objects.end() ? no_regions : found->second;
+        std::size_t facts=regions.size();
+        for (const auto& slot:body.slots)
+            if (slot.type.is_integer() || slot.type.is_float() || slot.type.is_pointer()) ++facts;
+        const auto partitions = std::max<std::size_t>(1, (facts + 63) / 64);
         if (partitions > lowir_slot_init_max_partitions ||
             body.instructions.size() >= work_budget / partitions) {
             report.findings.push_back(location(function.location, "CXN0001",
@@ -1448,7 +1483,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             break;
         }
         work_budget -= (body.instructions.size() + 1) * partitions;
-        const auto graphs = lower_closed_scalar_slot_init_partitions(body);
+        const auto graphs = lower_closed_object_slot_init_partitions(body,regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1457,6 +1492,9 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             continue;
         }
         report.closed_alias_reads += graphs.closed_alias_reads;
+        report.object_memory_regions += graphs.object_regions;
+        report.object_field_reads += graphs.object_field_reads;
+        report.object_field_writes += graphs.object_field_writes;
         report.cfg_blocks += body.layout.size();
         // Each partition has an identical physical node mapping, with
         // one entry seed. Count physical instructions exactly once.
@@ -1488,10 +1526,15 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         ++report.initialized_functions;
         for (const auto& d : slot_init_partition_diagnostics(graphs, results)) {
             const auto name = d.slot < body.slots.size() ? body.slots[d.slot].name : 0;
+            std::string desc = name && name < program.names.size() ? program.spelling(name) : "";
+            if(d.field_offset!=UINT64_MAX) {
+                const auto key=std::make_pair(d.slot,d.field_offset);
+                const auto it=std::lower_bound(regions.begin(),regions.end(),key,
+                    [](const auto& r,const auto& k){return std::make_pair(r.slot,r.byte_offset)<k;});
+                if(it!=regions.end() && std::make_pair(it->slot,it->byte_offset)==key) desc+="."+it->name;
+            }
             report.findings.push_back(location(d.location, "CXN1003",
-                std::string("possibly uninitialized scalar read") +
-                (name && name < program.names.size() ? std::string(": ") + program.spelling(name) : ""),
-                false));
+                std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
     }
     if (report.initialized_functions != report.functions || report.functions == 0)
@@ -1501,7 +1544,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
 
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
-    std::vector<std::string>* strict_dependencies = nullptr)
+    std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -1546,6 +1589,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
 			analyzer.analyze(unit.tree());
             std::vector<const sema::FunctionEntity*> checked_functions;
+            std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             if (strict) {
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
@@ -1560,12 +1604,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition);
+                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer);
                 strict->source_functions_checked += result.functions;
                 strict->cxx_edition = options.cxx_edition;
                 strict->edition_feature_checks += result.edition_feature_checks;
                 strict->loop_proof_checks += result.loop_proof_checks;
                 strict->control_transfer_checks += result.control_transfer_checks;
+                strict->object_layout_checks += result.object_layout_checks;
+                strict->object_lifetime_checks += result.object_lifetime_checks;
+                strict->member_access_checks += result.member_access_checks;
+                strict->object_call_checks += result.object_call_checks;
+                checked_objects = std::move(result.checked_objects);
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
@@ -1606,7 +1655,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
-			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr);
+            std::vector<lower::ProgramLowering::ObjectSlotIdentity> object_slots;
+			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr);
             if (strict) {
                 // Reconcile identities while the typed semantic graph lives.
                 // An omitted definition is not necessarily a runtime body:
@@ -1615,6 +1665,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_set<const sema::FunctionEntity*> remaining(
                     checked_functions.begin(),checked_functions.end());
                 std::unordered_set<uint32_t> indices;
+                std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities;
                 for (const auto& definition : emitted) {
                     if (!remaining.erase(definition.entity) ||
                         !indices.insert(definition.function_index).second) {
@@ -1622,6 +1673,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             path,0,0,true});
                         continue;
                     }
+                    emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
                 }
@@ -1641,6 +1693,49 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         loc==kNoLocation?0:unit.positions().line_of(loc),
                         loc==kNoLocation?0:unit.positions().column_of(loc),true});
                 }
+                // Join exact source local object identities with the actual
+                // lowered slot and owning runtime body, while the graph lives.
+                const auto& program=lowering.program();
+                std::unordered_map<const sema::VariableEntity*,const sema::FunctionEntity*> objects;
+                auto object_error=[&](const char* reason) {
+                    strict->findings.push_back({"CXN0001",reason,path,0,0,true});
+                };
+                for(const auto& o:checked_objects)
+                    if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
+                for(const auto& o:object_slots) {
+                    const auto it=objects.find(o.variable);
+                    if(it==objects.end()) {object_error("lowered object has no checked source owner");continue;}
+                    const auto e=emitted_entities.find(it->second);
+                    if(e==emitted_entities.end() || e->second>=program.functions.size() ||
+                       program.functions[e->second].body.get()!=o.body || !o.body ||
+                       o.slot>=o.body->slots.size() || !strict_objects) {
+                        object_error("object slot does not belong to the checked runtime body");continue;
+                    }
+                    const auto* cls=sema::ClassOf(o.variable->type);
+                    const auto physical=o.body->slots[o.slot].type;
+                    if(!cls || cls->layout!=sema::FactState::Done || !physical.is_object() ||
+                       physical.bytes!=cls->size || physical.align_log2>=64 ||
+                       (uint64_t(1)<<physical.align_log2)!=cls->alignment) {
+                        object_error("lowered object storage disagrees with checked class layout");continue;
+                    }
+                    auto& dest=(*strict_objects)[e->second];
+                    for(const auto* field=cls->members;field;field=field->next) {
+                        const auto* member=field->variable;
+                        if(!member || !member->type || member->type->kind!=sema::TypeKind::Fundamental ||
+                           field->offset%8 || !member->name) {
+                            object_error("checked member lacks exact physical scalar region");break;
+                        }
+                        dest.push_back({o.slot,field->offset/8,lowering.storage_type(member->type),member->name->spelling});
+                    }
+                    objects.erase(it);
+                }
+                for(const auto& o:objects)
+                    if(emitted_entities.count(o.second)) object_error("checked runtime object has no lowered slot");
+                if(strict_objects)
+                    for(auto& [index,regions]:*strict_objects)
+                        std::sort(regions.begin(),regions.end(),[](const auto& a,const auto& b){
+                            return std::make_pair(a.slot,a.byte_offset)<std::make_pair(b.slot,b.byte_offset);
+                        });
                 if (!strict->findings.empty()) return strict_result(invocation,*strict);
             }
 			work.specializations += graph.specializations;
@@ -1672,6 +1767,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			work.named_jump_rejections += graph.named_jump_rejections;
 			work.deleted_reason_declarations += graph.deleted_reason_declarations;
 			work.deleted_reason_uses += graph.deleted_reason_uses;
+			work.class_layout_requests += graph.class_layout_requests;
+			work.class_layout_hits += graph.class_layout_hits;
+			work.class_layout_misses += graph.class_layout_misses;
+			work.class_layout_builds += graph.class_layout_builds;
+			work.class_layout_dependency_visits += graph.class_layout_dependency_visits;
+			work.class_layout_fields += graph.class_layout_fields;
+			work.class_layout_bases += graph.class_layout_bases;
+			work.layout_work_steps += graph.layout_work_steps;
+			work.empty_layout_conflict_checks += graph.empty_layout_conflict_checks;
+			work.empty_layout_probes += graph.empty_layout_probes;
+			work.virtual_slot_requests += graph.virtual_slot_requests;
+			work.virtual_slot_hits += graph.virtual_slot_hits;
+			work.virtual_slot_builds += graph.virtual_slot_builds;
 			work.named_jump_depth_peak = std::max(work.named_jump_depth_peak,graph.named_jump_depth_peak);
 			work.named_jump_cache_hits += graph.named_jump_cache_hits;
 			work.named_jump_cache_misses += graph.named_jump_cache_misses;
@@ -1778,11 +1886,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		auto unit_start = start;
         NativeStrictReport strict;
         std::vector<std::string> strict_dependencies;
+        StrictObjectRegions strict_objects;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
 			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, invocation.native_strict ? &strict : nullptr,
-                invocation.native_strict ? &strict_dependencies : nullptr))
+                invocation.native_strict ? &strict_dependencies : nullptr, invocation.native_strict ? &strict_objects : nullptr))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
@@ -1791,7 +1900,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             return true;
         lowering.finish();
         if (invocation.native_strict) {
-            check_strict_initialization(program,sources.begin->name,strict);
+            check_strict_initialization(program,sources.begin->name,strict,strict_objects);
             if (!strict_result(invocation,strict)) return false;
             if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile)
                 write_side_dependencies(invocation,sources.begin->name,strict_dependencies);

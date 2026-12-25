@@ -374,8 +374,15 @@ bool Analyzer::type_size(const Type* type, uint64_t& size, uint64_t& alignment, 
 	// completed later.
 	if (!require_complete(entity))
 		return substitution_error(location, "size of an incomplete class", true);
-	if (entity->layout != FactState::Done && !lay_out(entity, location))
-		return false;
+	++graph_.class_layout_requests;
+	if (entity->layout == FactState::Done)
+		++graph_.class_layout_hits;
+	else
+	{
+		++graph_.class_layout_misses;
+		if (!lay_out(entity, location))
+			return false;
+	}
 	size = entity->size;
 	alignment = entity->alignment;
 	return true;
@@ -400,6 +407,7 @@ bool Analyzer::lay_out(ClassEntity* root, uint32_t location)
 		ClassEntity* next = nullptr;
 		while (next == nullptr && frame.base != nullptr)
 		{
+			++graph_.class_layout_dependency_visits;
 			next = static_cast<ClassEntity*>(frame.base->base);
 			frame.base = frame.base->next;
 			if (next->layout == FactState::Done)
@@ -407,6 +415,7 @@ bool Analyzer::lay_out(ClassEntity* root, uint32_t location)
 		}
 		while (next == nullptr && frame.member != nullptr)
 		{
+			++graph_.class_layout_dependency_visits;
 			uint64_t count = 0;
 			next = ElementClass(frame.member->variable->type, count);
 			frame.member = frame.member->next;
@@ -434,6 +443,7 @@ bool Analyzer::lay_out(ClassEntity* root, uint32_t location)
 			return false;
 		}
 		entity->layout = FactState::Done;
+		++graph_.class_layout_builds;
 	}
 	return true;
 }
@@ -475,6 +485,7 @@ bool Analyzer::class_layout(ClassEntity* entity, uint32_t location)
 	for (const BaseClass* base = entity->bases; base != nullptr; base = base->next)
 	{
 		const ClassEntity* base_class = static_cast<const ClassEntity*>(base->base);
+		++graph_.class_layout_bases;
 		uint64_t size = 0, alignment = 1;
 		if (!type_size(base_class->type, size, alignment, location))
 			return false;
@@ -496,6 +507,7 @@ bool Analyzer::class_layout(ClassEntity* entity, uint32_t location)
 	}
 	for (const DataMember* member = entity->members; member != nullptr; member = member->next)
 	{
+		++graph_.class_layout_fields;
 		uint64_t size = 0, alignment = 1;
 		if (!member_size(member->variable->type, size, alignment, location))
 			return false;
@@ -1082,6 +1094,7 @@ void Analyzer::spend_layout_work(uint32_t location)
 	if (layout_budget_ == 0)
 		error(location, "class layout needs more work than this implementation allows");
 	--layout_budget_;
+	++graph_.layout_work_steps;
 }
 
 bool Analyzer::place_empty_subobject(const ClassEntity* entity, uint64_t offset, bool insert)
@@ -1106,6 +1119,7 @@ bool Analyzer::place_empty_subobject(const ClassEntity* entity, uint64_t offset,
 	key ^= key >> 29;
 	for (uint64_t index = (key * 0xbf58476d1ce4e5b9ull >> 20) & mask;; index = (index + 1) & mask)
 	{
+		++graph_.empty_layout_probes;
 		EmptySubobject& slot = empty_subobjects_[index];
 		if (slot.type == entity && slot.offset == offset)
 			return true;
@@ -1133,6 +1147,7 @@ bool Analyzer::empty_subobjects(
 	uint64_t gap_begin = UINT64_MAX, gap_end = UINT64_MAX;
 	if (walk == EmptyWalk::Conflict)
 	{
+		++graph_.empty_layout_conflict_checks;
 		if (empty_count_ == 0)
 			return false;
 		// A class moved on by a conflict usually meets the same subobject
