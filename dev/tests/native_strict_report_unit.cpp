@@ -35,6 +35,8 @@ int main(int argc, char** argv) {
     report.cfg_work_steps = 24;
     report.cfg_edge_work_steps = 21;
     report.cfg_rounds = 3;
+    report.cfg_schedule_node_steps = 15;
+    report.cfg_schedule_edge_steps = 12;
     report.cfg_blocks = 4;
     report.cfg_instructions = 6;
     report.loop_proof_checks = 1;
@@ -54,6 +56,8 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"validatedLowIR\":true") != std::string::npos);
     assert(out.str().find("\"cfgWorkSteps\":24") != std::string::npos);
     assert(out.str().find("\"cfgEdgeWorkSteps\":21") != std::string::npos);
+    assert(out.str().find("\"cfgScheduleNodeSteps\":15") != std::string::npos);
+    assert(out.str().find("\"cfgScheduleEdgeSteps\":12") != std::string::npos);
     assert(out.str().find("\"loopProofChecks\":1") != std::string::npos);
     assert(out.str().find("\"controlTransferChecks\":2") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);

@@ -38,6 +38,12 @@ struct FlowResult {
     // measurement is claimed by these counters.
     std::uint64_t node_visits = 0;
     std::uint64_t edge_visits = 0;
+    // Separate CPU scheduler work, not hidden in transfer savings.
+    // Node steps: initial enqueue, index prefix/cursor entries, active
+    // dequeue, changed commits, and actual successor enqueues.
+    // Edge steps: reverse-index passes and successor dispatch visits.
+    std::uint64_t schedule_node_steps = 0;
+    std::uint64_t schedule_edge_steps = 0;
 };
 
 bool valid_graph(const FlowGraph& graph, std::string& error);

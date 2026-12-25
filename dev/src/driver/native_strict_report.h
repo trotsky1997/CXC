@@ -21,6 +21,7 @@ struct NativeStrictReport {
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
+    std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
     bool validated_lowir = false;
     std::size_t source_functions_checked = 0, constant_only_functions = 0;
     // Actual function records associated with a checked source entity. Never
@@ -82,6 +83,8 @@ struct NativeStrictReport {
             << ",\"cfgWorkSteps\":" << cfg_work_steps
             << ",\"cfgEdgeWorkSteps\":" << cfg_edge_work_steps
             << ",\"cfgRounds\":" << cfg_rounds
+            << ",\"cfgScheduleNodeSteps\":" << cfg_schedule_node_steps
+            << ",\"cfgScheduleEdgeSteps\":" << cfg_schedule_edge_steps
             << ",\"cfgBlocks\":" << cfg_blocks
             << ",\"cfgInstructions\":" << cfg_instructions
             << ",\"validatedLowIR\":" << (validated_lowir ? "true" : "false")

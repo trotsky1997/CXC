@@ -172,6 +172,9 @@ def main():
              ("source_bytes","functions","blocks","instructions","temps","extra_operands","peak_rss_kb"),
              ("parse_ms","validate_ms","build_ms","write_ms"))
         assert read["functions"]==2 and read["blocks"]==total_blocks and read["instructions"]==total_insts,read
+        # Lowering's block creation counter excludes the entry block of each
+        # function; reader and emitted CFG count all physical blocks.
+        assert emit["instructions"]==total_insts and emit["blocks"]+emit["functions"]==total_blocks,emit
         assert read["source_bytes"]==len(text.encode()),read
         assert measure_cfg((work/"roundtrip.lowir").read_text())==cfg,"LowIR roundtrip changed typed CFG"
 
@@ -195,13 +198,13 @@ def main():
         assert len(phicfg[0])==len(phicfg[1])==4 and phicfg[2]["phi"]==1,phicfg
         (work/"dangling.lowir").write_text("function @bad() -> i32 {\n  block ^entry:\n    jump ^missing\n}\n")
         run("dangling-target",[str(lowir),"-o","dangling-out.lowir","dangling.lowir"],
-            r"dangling\.lowir:3:.*undefined or invalid block target")
+            r"undefined or invalid block target at dangling\.lowir:3\b")
         assert not (work/"dangling-out.lowir").exists()
         (work/"bad-phi.lowir").write_text(phi.replace(", ^right: %b",""))
         marker=b"existing user artifact\n"
         (work/"keep.lowir").write_bytes(marker)
         run("missing-phi-predecessor",[str(lowir),"-o","keep.lowir","bad-phi.lowir"],
-            r"bad-phi\.lowir:11:.*phi must name every ordinary predecessor exactly once")
+            r"phi must name every ordinary predecessor exactly once.*at bad-phi\.lowir:11\b")
         assert (work/"keep.lowir").read_bytes()==marker
 
         # Native Strict separately proves initialized reads on its actual
@@ -218,6 +221,7 @@ def main():
             assert summary["accepted"]==(expected is None),rows
             keys=("functions","initializedFunctions","initializationPartitions","cfgBlocks","cfgInstructions",
                   "cfgNodes","cfgEdges","cfgWorkSteps","cfgEdgeWorkSteps","cfgRounds",
+                  "cfgScheduleNodeSteps","cfgScheduleEdgeSteps",
                   "validatedLowIR","loopProofChecks","controlTransferChecks")
             print(f"{label} actual Strict summary: "+json.dumps({k:summary[k] for k in keys},sort_keys=True),flush=True)
             for row in rows[1:-1]: print(f"{label} actual Strict finding: "+json.dumps(row,sort_keys=True),flush=True)
@@ -229,15 +233,30 @@ def main():
         assert positive["cfgNodes"]==2*(positive["cfgInstructions"]+1),positive
         assert positive["cfgEdges"]>=positive["cfgNodes"]-2,positive
         assert positive["cfgBlocks"]>=3*DIAMONDS and positive["cfgInstructions"]>=6*DIAMONDS,positive
-        assert 0<positive["cfgRounds"]<=ROUND_LIMIT*2,positive
+        assert positive["cfgNodes"]==3096 and positive["cfgEdges"]==3606,positive
+        assert positive["cfgRounds"]==2056 and positive["cfgRounds"]<=ROUND_LIMIT*2,positive
+        # The initial measured all-node sweeps did 3,182,688 transfers and
+        # 3,706,968 edge reads. The unchanged source must retain the actual
+        # logical synchronous rounds while only evaluating an active frontier.
+        work_bound=8*(positive["cfgNodes"]+positive["cfgEdges"])
+        assert 0<positive["cfgWorkSteps"]<=work_bound,positive
+        assert 0<positive["cfgEdgeWorkSteps"]<=work_bound,positive
+        total_work_keys=("cfgWorkSteps","cfgEdgeWorkSteps","cfgScheduleNodeSteps","cfgScheduleEdgeSteps")
+        assert all(type(positive[k]) is int and positive[k]>0 for k in total_work_keys),positive
+        assert sum(positive[k] for k in total_work_keys)<=2*work_bound,positive
         assert 0<positive["cfgWorkSteps"]<=positive["cfgNodes"]*positive["cfgRounds"],positive
         assert 0<positive["cfgEdgeWorkSteps"]<=positive["cfgEdges"]*positive["cfgRounds"],positive
         unsafe,line=scalar_diamonds(True)
         negative,rows=strict("unsafe-merge",unsafe,
-            rf"unsafe-merge\.cpp:{line}:\d+.*\[CXN1003\].*possibly uninitialized scalar read: x69",
+            rf"unsafe-merge\.cpp:{line}:10.*\[CXN1003\].*possibly uninitialized scalar read: x69",
             "unsafe.o")
         assert not (work/"unsafe.o").exists()
         assert negative["validatedLowIR"] and negative["initializationPartitions"]==2,negative
+        assert negative["cfgNodes"]==3094 and negative["cfgEdges"]==3606 and negative["cfgRounds"]==2060,negative
+        negative_bound=8*(negative["cfgNodes"]+negative["cfgEdges"])
+        assert 0<negative["cfgWorkSteps"]<=negative_bound and 0<negative["cfgEdgeWorkSteps"]<=negative_bound,negative
+        assert all(type(negative[k]) is int and negative[k]>0 for k in total_work_keys),negative
+        assert sum(negative[k] for k in total_work_keys)<=2*negative_bound,negative
         assert any(r.get("code")=="CXN1003" and r.get("line")==line and "x69" in r.get("message","") for r in rows),rows
 
         # Actual 1,024 scalar fact capacity (16 partitions): a 1,025th
@@ -245,14 +264,16 @@ def main():
         src="int resource(){\n"+"".join(f"  int s{i}=0;\n" for i in range(SLOT_LIMIT+1))+"  return s1024;\n}\n"
         (work/"keep.o").write_bytes(marker)
         limit,rows=strict("slot-limit",src,
-            r"slot-limit\.cpp:\d+:\d+.*\[CXN0001\].*Native Strict initialization work budget exceeded",
+            r"slot-limit\.cpp:1:1.*\[CXN0001\].*Native Strict initialization work budget exceeded",
             "keep.o")
         assert (work/"keep.o").read_bytes()==marker
-        assert limit["initializationPartitions"]==0 and limit["cfgNodes"]==limit["cfgWorkSteps"]==0,limit
+        assert limit["initializationPartitions"]==0 and limit["cfgNodes"]==0,limit
+        assert all(limit[k]==0 for k in total_work_keys),limit
         print(f"S09_NATIVE_CFG_TRACE_PASS diamonds={DIAMONDS} slots={SLOTS} "
               f"typed_blocks={total_blocks} typed_edges={total_edges} typed_instructions={total_insts} "
               f"strict_nodes={positive['cfgNodes']} strict_edges={positive['cfgEdges']} "
               f"work_steps={positive['cfgWorkSteps']} edge_work_steps={positive['cfgEdgeWorkSteps']} "
+              f"schedule_node_work={positive['cfgScheduleNodeSteps']} schedule_edge_work={positive['cfgScheduleEdgeSteps']} "
               f"rounds={positive['cfgRounds']} resource_slots={SLOT_LIMIT+1} "
               f"exec_audit={'passed' if tracer else 'not-observed'} observed_execs={dict(exec_counts)}",flush=True)
 

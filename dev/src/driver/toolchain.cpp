@@ -1473,6 +1473,8 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.cfg_work_steps += result.value.node_visits;
             report.cfg_edge_work_steps += result.value.edge_visits;
             report.cfg_rounds += result.value.rounds;
+            report.cfg_schedule_node_steps += result.value.schedule_node_steps;
+            report.cfg_schedule_edge_steps += result.value.schedule_edge_steps;
             if (!result) {
                 report.findings.push_back(location(function.location, "CXN0001",
                     "native initialization analysis did not complete: " + result.error, true));
