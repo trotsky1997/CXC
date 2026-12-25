@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Actual Native Strict scalar-scope contract; no hosted fallback or unsafe execution."""
+"""Actual Native Strict lexical borrow and scalar-scope contract; no hosted fallback or unsafe execution."""
 import argparse,json,subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,7 +29,7 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-scalar-scope-v1" and policy["fullStrict"] is False,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-borrow-scope-v1" and policy["fullStrict"] is False,policy
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
@@ -50,7 +50,7 @@ def main():
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
         # directly attempted as object compilation and must publish no object.
-        for name in ("positive","branch-initialized","direct-call","safe-unary","safe-addition"):
+        for name in ("positive","branch-initialized","direct-call","safe-unary","safe-addition","readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
             src=samples/(name+".cpp");ordinary=d/("ordinary-"+name)
             normal=subprocess.run([*map(str,profile),str(src),"-o",str(ordinary)],capture_output=True,timeout=60)
             (d/(name+".ordinary.stderr")).write_bytes(normal.stderr)
@@ -60,13 +60,22 @@ def main():
             run(name,runtime_exit=runtime_exit)
         assert observations["branch-initialized"]["summary"]["initializedFunctions"]==2
         assert observations["direct-call"]["summary"]["functions"]==2
+        for name in ("readonly-local","scoped-readonly","lexical-shadow","branch-readonly"):
+            assert observations[name]["summary"]["closedAliasReads"]>=1,observations[name]
+        assert observations["lexical-shadow"]["summary"]["referenceBindings"]==2
+        assert observations["branch-readonly"]["summary"]["referenceBindings"]==2
         for name,code,line,column in [
-            ("readonly-local","CXN0001",4,5),("arithmetic","CXN0001",3,12),
+            ("local-escape","CX2004",4,12),("alias-escape","CX2004",5,12),
+            ("temp-escape","CX2004",3,12),("param-escape","CX2004",3,12),
+            ("nested-escape","CX2004",6,16),("unknown-reference","CXN0001",3,12),
+            ("mutable-owner","CXN0001",4,5),("mutable-reference","CXN0001",4,5),
+            ("alias-chain","CXN0001",5,5),("temporary-binding","CXN0001",3,5),
+            ("arithmetic","CXN0001",3,12),
             ("external","CXN0001",4,12),("recurse","CXN0001",3,12),
             ("fallthrough","CXN0001",2,1),("loop-unsupported","CXN0001",3,5),
             ("global-read","CXN0001",2,1),("unsequenced","CXN0001",4,13),
             ("uninitialized","CXN1003",4,12),
-            ("branch-uninitialized","CXN1003",5,12),
+            ("branch-uninitialized","CXN1003",5,12),("borrow-uninitialized","CXN1003",3,21),
         ]:run(name,code,line,column)
         run("spoof-builtin","CXN0001",17,1,"<built-in>")
         # The whole unsupported arithmetic slice is checked from actual
@@ -82,5 +91,5 @@ def main():
             assert any(e["code"]=="CXN0001" and e["unsupported"] and
                        e["line"]==line and e["column"]==column for e in hazards),(line,column,hazards)
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S01 scalar admission, source diagnostics and independent initialization PASS")
+        print("actual Native Strict S02 lexical borrow, scalar admission, source diagnostics and independent initialization PASS")
 if __name__=="__main__":main()

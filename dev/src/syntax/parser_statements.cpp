@@ -172,11 +172,11 @@ Stmt* Parser::parse_statement(Stmt** declaration_after_label)
 			{
 				CaseStmt* label = make<CaseStmt>(StmtKind::Case, start);
 				next();
-				label->value = parse_expression();
+				label->value = parse_conditional_expression();
 				if (c_source_ && accept(TokenKind::OP_DOTS))
 				{
 					require_gnu_c_extension(start, "case ranges are a GNU C extension");
-					Expr* last = parse_expression();
+					Expr* last = parse_conditional_expression();
 					if (last == nullptr)
 						return nullptr;
 					label->range_end = make<CaseRangeEnd>();
@@ -911,7 +911,7 @@ bool Parser::parse_selection_head(Stmt*& init, Condition& condition)
 		if (alias == nullptr || alias->kind != DeclKind::Alias)
 			return false;
 		if (!cxx23_)
-			require_cxx_extension(start, 23, "a selection alias initializer is a C++23 extension");
+			throw ParseError(start, "a selection alias initializer requires C++23");
 		DeclarationStmt* declaration = make<DeclarationStmt>(StmtKind::Declaration, start);
 		declaration->declaration = alias;
 		init = declaration;
@@ -990,18 +990,18 @@ Stmt* Parser::parse_if()
 		if (!expect(TokenKind::KW_CONSTEVAL))
 			return nullptr;
 		if (!cxx23_)
-			require_cxx_extension(start, 23, "if consteval is a C++23 extension");
+			throw ParseError(start, "if consteval requires C++23");
 		stmt->consteval_kind = negate ? IfStmt::Consteval::Negated : IfStmt::Consteval::Positive;
 		stmt->condition = Condition{};
 		if (!at(TokenKind::OP_LBRACE))
-			return nullptr;
+			throw ParseError(location(), "consteval if requires a compound statement");
 		stmt->then_branch = parse_control_body();
 		if (stmt->then_branch == nullptr)
 			return nullptr;
 		if (accept(TokenKind::KW_ELSE))
 		{
 			if (!at(TokenKind::OP_LBRACE))
-				return nullptr;
+				throw ParseError(location(), "consteval if requires a compound else statement");
 			stmt->else_branch = parse_control_body();
 			if (stmt->else_branch == nullptr)
 				return nullptr;
@@ -1103,7 +1103,7 @@ Stmt* Parser::parse_for()
 			return nullptr;
 		}
 		if (!cxx23_)
-			require_cxx_extension(alias_init->location, 23, "a for alias initializer is a C++23 extension");
+			throw ParseError(alias_init->location, "a for alias initializer requires C++23");
 	}
 	// The existing range-for equivalent has no init-statement field.
 	// A declaration-only outer scope models the equivalent compound:

@@ -45,6 +45,10 @@ struct SourceGraphInspection {
             error = node->path + ": " + exception.what();
             return false;
         }
+        if (node->document.introducer.kind!="module-interface") {
+            error = node->path + ": source graph requires primary interface syntax";
+            return false;
+        }
         if (node->document.introducer.name != spelling) {
             error = node->path + ": requested module source spelling " + spelling +
                 " differs from parsed spelling " + node->document.introducer.name;

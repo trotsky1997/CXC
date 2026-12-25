@@ -62,9 +62,9 @@ int main() {
     for(const std::string bad: {
         "export module api.demo; export int broken(;",
         "export module api.demo; export { int ok(){return 1;}",
-        "export module api.demo; module : private;",
-        "export module api.demo:part;",
-        "export module api.demo; import <vector>;"
+        "export module api.demo; module : private; module : private;",
+        "export module api.demo:part; module : private;",
+        "export module api.demo; import <vector;"
     }) {
         parse(bad,[](auto& parser,auto&){
             syntax::ModuleIntentDocument doc;

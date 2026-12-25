@@ -1370,7 +1370,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             break;
         }
         work_budget -= (body.instructions.size() + 1) * partitions;
-        const auto graphs = lower_slot_init_partitions(body);
+        const auto graphs = lower_closed_scalar_slot_init_partitions(body);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1378,6 +1378,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 "unsupported native initialization coverage: " + graphs.unsupported, true));
             continue;
         }
+        report.closed_alias_reads += graphs.closed_alias_reads;
         std::vector<StrictFactsResult> results;
         bool complete = true;
         for (const auto& graph : graphs.partitions) {

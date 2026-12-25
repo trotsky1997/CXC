@@ -65,9 +65,119 @@ struct SlotFact {
     std::size_t partition;
     std::uint64_t bit;
 };
+
+// Closed pointer projection for the typed immutable scalar reference
+// scope. Identify actual physical instruction ids, never debug names.
+// A single immutable slot binding can execute repeatedly in a loop, but
+// every such store has the same referent and the CFG validates each read.
+// Reject unsupported layouts and uses before exposing any alias projection.
+struct ClosedScalarAliases {
+    std::vector<SlotId> read_owner;
+    std::vector<bool> address;
+    std::string unsupported;
+    InstId unsupported_inst = kNoId;
+};
+
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body)
+{
+    ClosedScalarAliases out;
+    out.read_owner.assign(body.instructions.size(),kNoId);
+    out.address.assign(body.instructions.size(),false);
+    std::vector<SlotId> temp_owner(body.temps.size(),kNoId);
+    std::vector<SlotId> binding(body.slots.size(),kNoId);
+    std::vector<InstId> active;
+    std::vector<bool> seen(body.instructions.size(),false);
+    auto fail = [&](InstId id,const char* message) {
+        out.unsupported = message; out.unsupported_inst = id;
+        return std::move(out);
+    };
+    const auto pointer_temp = [&](Value value) {
+        return value.is(ValueKind::Temp) && value.index < body.temps.size() &&
+            body.temps[value.index].type.is_pointer();
+    };
+    const auto pointer_slot = [&](Value value) {
+        return value.is(ValueKind::Slot) && value.index < body.slots.size() &&
+            body.slots[value.index].type.is_pointer();
+    };
+    for (auto b : body.layout) {
+        if (b >= body.blocks.size()) return fail(kNoId,"invalid alias CFG block");
+        auto id = body.blocks[b].first;
+        for (;;) {
+            if (id >= body.instructions.size() || seen[id])
+                return fail(id,"invalid alias instruction chain");
+            seen[id] = true; active.push_back(id);
+            const auto& inst = body.instructions[id];
+            if (inst.op == Opcode::Addr) {
+                const auto origin = inst.ops[0];
+                if (!origin.is(ValueKind::Slot) || origin.index >= body.slots.size() ||
+                    !body.slots[origin.index].type.is_integer() ||
+                    inst.result >= body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
+                    body.temps[inst.result].def != id || inst.ops[1].kind != ValueKind::None ||
+                    inst.ops[2].kind != ValueKind::None || inst.extra_count)
+                    return fail(id,"address is not a direct scalar local");
+                temp_owner[inst.result] = origin.index;
+                out.address[id] = true;
+            }
+            if (id == body.blocks[b].last) break;
+            id = inst.next;
+        }
+    }
+    for (auto id : active) {
+        const auto& inst = body.instructions[id];
+        if (inst.op != Opcode::Store || !inst.type.is_pointer()) continue;
+        auto value = inst.ops[0], slot = inst.ops[1];
+        if (!pointer_slot(slot) || !pointer_temp(value) || temp_owner[value.index] == kNoId ||
+            binding[slot.index] != kNoId || inst.type != body.slots[slot.index].type)
+            return fail(id,"pointer slot has nonlocal, mutable or unsupported binding");
+        binding[slot.index] = temp_owner[value.index];
+    }
+    for (auto id : active) {
+        const auto& inst = body.instructions[id];
+        if (inst.op == Opcode::Load && inst.type.is_pointer()) {
+            auto slot = inst.ops[0];
+            if (!pointer_slot(slot) || binding[slot.index] == kNoId || inst.result >= body.temps.size() ||
+                !body.temps[inst.result].type.is_pointer() || body.temps[inst.result].def != id ||
+                inst.type != body.slots[slot.index].type)
+                return fail(id,"pointer load is not a closed immutable local binding");
+            temp_owner[inst.result] = binding[slot.index];
+        }
+    }
+    for (auto id : active) {
+        const auto& inst = body.instructions[id];
+        if (inst.result != kNoId && inst.result < body.temps.size() &&
+            body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId)
+            return fail(id,"pointer-producing instruction outside closed scalar aliases");
+        if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
+            return fail(id,"invalid extended alias operands");
+        for (uint32_t i=0;i<inst.extra_count;++i)
+            if (pointer_temp(body.operands[inst.extra_first+i]) || pointer_slot(body.operands[inst.extra_first+i]))
+                return fail(id,"pointer escapes through extended operand");
+        for (int i=0;i<3;++i) {
+            auto operand=inst.ops[i];
+            if (pointer_slot(operand)) {
+                if (!(inst.op==Opcode::Load && i==0 && inst.type.is_pointer()) &&
+                    !(inst.op==Opcode::Store && i==1 && inst.type.is_pointer()))
+                    return fail(id,"pointer slot escapes its binding");
+            }
+            if (!pointer_temp(operand)) continue;
+            if (inst.op==Opcode::Store && i==0 && inst.type.is_pointer() && pointer_slot(inst.ops[1]))
+                continue;
+            if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
+                temp_owner[operand.index]!=kNoId &&
+                inst.type==body.slots[temp_owner[operand.index]].type) {
+                out.read_owner[id] = temp_owner[operand.index];
+                continue;
+            }
+            return fail(id,"pointer escapes or is used by an unsupported access");
+        }
+    }
+    return out;
+}
 }
 
-LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
+namespace {
+LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
+    const ClosedScalarAliases* aliases)
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
@@ -160,13 +270,24 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
                 fail("extended operands are unsupported", id);
                 return out;
             }
-            if (inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
+            const bool closed_address = aliases && aliases->address[id];
+            const auto closed_owner = aliases ? aliases->read_owner[id] : kNoId;
+            if (!closed_address && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
                 fail("unsupported opcode or possible alias escape", id);
                 return out;
             }
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
-            if (inst.op == Opcode::Load || inst.op == Opcode::Store) {
+            if (closed_address) address_operand = 0;
+            else if (closed_owner != kNoId) {
+                address_operand = 0;
+                if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
+                    fail("closed alias has no scalar initialization fact",id);
+                    return out;
+                }
+                access = facts[closed_owner];
+                ++out.closed_alias_reads;
+            } else if (inst.op == Opcode::Load || inst.op == Opcode::Store) {
                 for (int i = 0; i < 3; ++i) {
                     if (inst.ops[i].kind == ValueKind::Slot) {
                         if (address_operand != -1) {
@@ -276,6 +397,24 @@ LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& bo
         }
     }
     return out;
+}
+} // namespace
+
+LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
+{
+    return lower_slot_init_partitions_impl(body,nullptr);
+}
+
+LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::FunctionBody& body)
+{
+    auto aliases=prove_closed_scalar_aliases(body);
+    if (!aliases.unsupported.empty()) {
+        LowirSlotInitPartitions result;
+        result.unsupported=std::move(aliases.unsupported);
+        result.unsupported_inst=aliases.unsupported_inst;
+        return result;
+    }
+    return lower_slot_init_partitions_impl(body,&aliases);
 }
 
 std::vector<LowirInitDiagnostic> slot_init_partition_diagnostics(

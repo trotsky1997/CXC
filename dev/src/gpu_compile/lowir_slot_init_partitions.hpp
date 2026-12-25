@@ -18,6 +18,7 @@ struct LowirSlotInitPartitions {
     std::vector<LowirInitFacts> partitions;
     std::string unsupported;
     std::uint32_t unsupported_inst = UINT32_MAX;
+    std::size_t closed_alias_reads = 0;
 
     bool supported() const { return unsupported.empty(); }
 };
@@ -26,6 +27,15 @@ struct LowirSlotInitPartitions {
 // instruction mapping, locations and control flow. Only its fact mapping and
 // transfer masks differ. An unsupported body produces no usable partitions.
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body);
+
+// Same CFG projection, extended only after the caller has proved source
+// immutable-reference scope. Independently closes every pointer definition
+// and use in the actual LowIR: fixed direct scalar-slot address, one binding
+// store to each pointer slot, pointer-slot load, and full-width read-only
+// access to the same owner. No indirect writes, calls with pointers, escaped
+// addresses or pointer arithmetic. Pointer and referent initialization both
+// remain independent CFG facts. Does not rewrite the input program.
+LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::FunctionBody& body);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and
