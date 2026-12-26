@@ -24,6 +24,9 @@ class Selection(unittest.TestCase):
     def test_system_closure(self): self.assertEqual(m.component_selection(["system"]),["core","system"])
     def test_system_combination(self):
         with self.assertRaises(ValueError): m.component_selection(["system","core-headers"])
+    def test_network_closure(self): self.assertEqual(m.component_selection(["network"]),["core","network"])
+    def test_network_combination(self):
+        with self.assertRaises(ValueError): m.component_selection(["system","network"])
     def test_unsupported(self):
         with self.assertRaises(ValueError): m.component_selection(["std"])
     def test_duplicates(self):

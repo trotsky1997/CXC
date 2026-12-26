@@ -31,6 +31,9 @@ constexpr std::string_view kCoreModuleObjectPath="sysroot/usr/lib/cxc/modules/cx
 constexpr std::string_view kSystemHeaderPath="sysroot/usr/lib/cxc/system/include/cxc/system.h";
 constexpr std::string_view kSystemIncludePath="sysroot/usr/lib/cxc/system/include";
 constexpr std::string_view kSystemArchivePath="sysroot/usr/lib/cxc/system/libcxrt-system.a";
+constexpr std::string_view kNetworkHeaderPath="sysroot/usr/lib/cxc/network/include/cxc/network.h";
+constexpr std::string_view kNetworkIncludePath="sysroot/usr/lib/cxc/network/include";
+constexpr std::string_view kNetworkArchivePath="sysroot/usr/lib/cxc/network/libcxrt-loopback.a";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -44,7 +47,7 @@ public:
     {
         unsigned fields = 0;
         constexpr size_t core_files=kNativeSdkHeaderCount+2;
-        std::array<bool,core_files+2+kNativeSdkCoreHeaderCount+4> seen{};
+        std::array<bool,core_files+2+kNativeSdkCoreHeaderCount+6> seen{};
         std::string selected_profile;
         if (!object([&](const std::string& key) {
             unsigned bit = 0;
@@ -62,7 +65,7 @@ public:
             fields |= bit;
             if (bit==2) {
                 return string(selected_profile) &&
-                    ((selected_profile=="native-minimal"||selected_profile=="native-modular"||selected_profile=="native-core-headers"||selected_profile=="native-core-module"||selected_profile=="native-system")||
+                    ((selected_profile=="native-minimal"||selected_profile=="native-modular"||selected_profile=="native-core-headers"||selected_profile=="native-core-module"||selected_profile=="native-system"||selected_profile=="native-network")||
                      problem("native SDK manifest profile mismatch"));
             }
             if (bit == 128) {
@@ -73,6 +76,8 @@ public:
                     else if(path==kArchivePath) {component=core_files-1; wanted_kind="native-runtime-archive";}
                     else if(path==kModuleBmiPath) {component=core_files;wanted_kind="native-module-bmi";}
                     else if(path==kModuleObjectPath) {component=core_files+1;wanted_kind="native-module-object";}
+                    else if(path==kNetworkHeaderPath) {component=core_files+6+kNativeSdkCoreHeaderCount;wanted_kind="native-network-header";}
+                    else if(path==kNetworkArchivePath) {component=core_files+7+kNativeSdkCoreHeaderCount;wanted_kind="native-network-archive";}
                     else if(path==kSystemHeaderPath) {component=core_files+4+kNativeSdkCoreHeaderCount;wanted_kind="native-system-header";}
                     else if(path==kSystemArchivePath) {component=core_files+5+kNativeSdkCoreHeaderCount;wanted_kind="native-system-archive";}
                     else if(path==kCoreModuleBmiPath) {component=core_files+2+kNativeSdkCoreHeaderCount;wanted_kind="native-module-bmi";}
@@ -138,6 +143,11 @@ public:
         if(seen[core_files+4+kNativeSdkCoreHeaderCount]!=system ||
            seen[core_files+5+kNativeSdkCoreHeaderCount]!=system) {
             error="native system manifest component closure mismatch";return false;
+        }
+        const bool network=selected_profile=="native-network";
+        if(seen[core_files+6+kNativeSdkCoreHeaderCount]!=network ||
+           seen[core_files+7+kNativeSdkCoreHeaderCount]!=network) {
+            error="native network manifest component closure mismatch";return false;
         }
         profile=std::move(selected_profile);
         return true;
@@ -345,7 +355,7 @@ bool elf64_driver(const std::array<unsigned char,64>& header)
 } // namespace
 
 NativeSdkDiscovery discover_native_sdk(const std::string& root,
-    const std::string& expected_version,bool consume,bool select_modules,bool select_core_headers,bool select_core_module,bool select_system)
+    const std::string& expected_version,bool consume,bool select_modules,bool select_core_headers,bool select_core_module,bool select_system,bool select_network)
 {
     NativeSdkDiscovery result;
     const auto reject=[&](std::string message) {
@@ -357,6 +367,8 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.header_inputs.clear();result.archive_image.clear();result.system_archive_image.clear();
         result.system_header.clear();result.system_include_dir.clear();result.system_archive.clear();
         result.system_installed=false;result.system_selected=false;
+        result.network_installed=false;result.network_selected=false;
+        result.network_header.clear();result.network_include_dir.clear();result.network_archive.clear();result.network_archive_image.clear();
         result.profile.clear();result.module_bmi.clear();result.module_object.clear();result.module_exports.clear();
         result.modules_installed=false;result.modules_selected=false;
         result.core_headers_installed=false;result.core_headers_selected=false;result.core_module_installed=false;result.core_module_selected=false;
@@ -403,6 +415,9 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.system_installed=result.profile=="native-system";
     if(select_system && (!result.system_installed || select_modules || select_core_headers))
         return reject("native system components are not installed in the selected profile");
+    result.network_installed=result.profile=="native-network";
+    if(select_network && (!result.network_installed || select_modules || select_core_headers || select_system))
+        return reject("native network components are not installed in the selected profile");
     auto bin=directory(prefix.get(),"bin",result);
     if(!bin)return reject("native SDK bin directory is unavailable or linked");
     struct stat driver_entry{};
@@ -540,50 +555,60 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         object_path=root+"/"+std::string(core?kCoreModuleObjectPath:kModuleObjectPath);
         if(core)result.core_module_selected=true;else result.modules_selected=true;
     }
-    if(select_system) {
+    if(select_system || select_network) {
+        const bool network=select_network;
+        auto& header_files=network?result.network_header_files:result.system_header_files;
+        auto& header_bytes=network?result.network_header_bytes:result.system_header_bytes;
+        auto& header_extent=network?result.network_header_extent_bytes:result.system_header_extent_bytes;
+        auto& archive_bytes=network?result.network_archive_bytes:result.system_archive_bytes;
+        auto& archive_members=network?result.network_archive_members:result.system_archive_members;
+        auto& archive_image=network?result.network_archive_image:result.system_archive_image;
+        const auto header_path=network?kNetworkHeaderPath:kSystemHeaderPath;
+        const auto include_path=network?kNetworkIncludePath:kSystemIncludePath;
+        const auto archive_path=network?kNetworkArchivePath:kSystemArchivePath;
         auto cxc=directory(lib.get(),"cxc",result);
-        if(!cxc)return reject("native system component directory is unavailable or linked");
-        auto system=directory(cxc.get(),"system",result);
-        if(!system)return reject("native system component is unavailable or linked");
+        if(!cxc)return reject("native selected runtime component directory is unavailable or linked");
+        auto system=directory(cxc.get(),network?"network":"system",result);
+        if(!system)return reject("native selected runtime component is unavailable or linked");
         auto include=directory(system.get(),"include",result);
-        if(!include)return reject("native system include directory unavailable or linked");
+        if(!include)return reject("native selected runtime include directory unavailable or linked");
         auto headers=directory(include.get(),"cxc",result);
-        if(!headers)return reject("native system header directory unavailable or linked");
+        if(!headers)return reject("native selected runtime header directory unavailable or linked");
         struct stat st{};
         ++result.path_probes;
-        Fd header(::openat(headers.get(),"system.h",O_PATH|O_NOFOLLOW|O_CLOEXEC));
+        Fd header(::openat(headers.get(),network?"network.h":"system.h",O_PATH|O_NOFOLLOW|O_CLOEXEC));
         if(!header || ::fstat(header.get(),&st)!=0 || !S_ISREG(st.st_mode) ||
            st.st_size<=0 || static_cast<uint64_t>(st.st_size)>kHeaderLimit)
-            return reject("native system header missing, linked or not bounded");
-        result.system_header_files=1;
+            return reject("native selected runtime header missing, linked or not bounded");
+        header_files=1;
         if(consume) {
             auto file=open_verified(header,st,result);
             if(!file || st.st_size<=0 || static_cast<uint64_t>(st.st_size)>kHeaderLimit)
-                return reject("cannot read pinned native system header");
+                return reject("cannot read pinned native selected runtime header");
             std::string text(static_cast<size_t>(st.st_size),'\0');
-            if(!read_exact(file.get(),text.data(),text.size(),result.system_header_bytes) ||
-               !at_eof(file.get(),result.system_header_bytes))
-                return reject("cannot read complete native system header");
-            result.header_inputs.push_back({root+"/"+std::string(kSystemHeaderPath),
+            if(!read_exact(file.get(),text.data(),text.size(),header_bytes) ||
+               !at_eof(file.get(),header_bytes))
+                return reject("cannot read complete native selected runtime header");
+            result.header_inputs.push_back({root+"/"+std::string(header_path),
                 std::move(text),static_cast<uint64_t>(st.st_dev),static_cast<uint64_t>(st.st_ino)});
         }
-        result.system_header_extent_bytes=static_cast<uint64_t>(st.st_size);
+        header_extent=static_cast<uint64_t>(st.st_size);
         struct stat ar{};
-        auto archive=ordinary(system.get(),"libcxrt-system.a",ar,result);
+        auto archive=ordinary(system.get(),network?"libcxrt-loopback.a":"libcxrt-system.a",ar,result);
         if(!archive||ar.st_size<=0||static_cast<uint64_t>(ar.st_size)>kArchiveLimit)
-            return reject("native system archive missing, linked or not bounded");
+            return reject("native selected runtime archive missing, linked or not bounded");
         std::vector<uint8_t> image(static_cast<size_t>(ar.st_size));
-        if(!read_exact(archive.get(),reinterpret_cast<char*>(image.data()),image.size(),result.system_archive_bytes) ||
-           !at_eof(archive.get(),result.system_archive_bytes))
-            return reject("cannot read complete bounded Native system archive");
+        if(!read_exact(archive.get(),reinterpret_cast<char*>(image.data()),image.size(),archive_bytes) ||
+           !at_eof(archive.get(),archive_bytes))
+            return reject("cannot read complete bounded Native selected runtime archive");
         std::string error;
-        if(!validate_native_sdk_archive(image,result.system_archive_members,error,true))
-            return reject("native system archive: "+error);
-        if(consume)result.system_archive_image=std::move(image);
-        result.system_header=root+"/"+std::string(kSystemHeaderPath);
-        result.system_include_dir=root+"/"+std::string(kSystemIncludePath);
-        result.system_archive=root+"/"+std::string(kSystemArchivePath);
-        result.system_selected=true;
+        if(!validate_native_sdk_archive(image,archive_members,error,!network,network))
+            return reject("native selected runtime archive: "+error);
+        if(consume)archive_image=std::move(image);
+        (network?result.network_header:result.system_header)=root+"/"+std::string(header_path);
+        (network?result.network_include_dir:result.system_include_dir)=root+"/"+std::string(include_path);
+        (network?result.network_archive:result.system_archive)=root+"/"+std::string(archive_path);
+        if(network)result.network_selected=true;else result.system_selected=true;
     }
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";
@@ -592,7 +617,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.headers_dir=true;result.libraries_dir=true;
     return result;
 #else
-    (void)root;(void)expected_version;(void)consume;(void)select_modules;(void)select_core_headers;(void)select_core_module;(void)select_system;
+    (void)root;(void)expected_version;(void)consume;(void)select_modules;(void)select_core_headers;(void)select_core_module;(void)select_system;(void)select_network;
     return reject("native minimal SDK discovery currently requires Linux x86-64");
 #endif
 }

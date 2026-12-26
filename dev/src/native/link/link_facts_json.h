@@ -132,6 +132,11 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
                 out << ",\"sdkSystemMembersDecoded\":";write_count(out,stats.sdk_system_members_decoded);
                 out << ",\"sdkSystemMembersSelected\":";write_count(out,stats.sdk_system_members_selected);
             }
+            if(!stats.sdk_network_archive.empty()) {
+                out << ",\"sdkNetworkArchive\":";write_string(out,stats.sdk_network_archive);
+                out << ",\"sdkNetworkMembersDecoded\":";write_count(out,stats.sdk_network_members_decoded);
+                out << ",\"sdkNetworkMembersSelected\":";write_count(out,stats.sdk_network_members_selected);
+            }
         }
         out << '}';
     }
