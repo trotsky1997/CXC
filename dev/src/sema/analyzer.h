@@ -33,6 +33,9 @@ struct CharacterLiteralValue;
 namespace sema {
 
 struct FixedFacts;
+struct NativeModuleImportSpec;
+struct NativeModuleImportBinding;
+struct NativeModuleImportCall;
 
 // What the analysis establishes: PA6's declarations with expression names
 // checked (--emit-types), or also the typed expressions, conversions,
@@ -55,7 +58,10 @@ public:
 	Analyzer(SemanticGraph& graph, IdentifierTable& identifiers, AnalysisMode mode = AnalysisMode::Types);
 	~Analyzer();
 
-	void analyze(const syntax::TranslationUnit& unit);
+	void analyze(const syntax::TranslationUnit& unit,
+        const std::vector<NativeModuleImportSpec>* imports=nullptr,
+        std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
+        std::vector<NativeModuleImportCall>* imported_calls=nullptr);
 	bool c_source() const { return c_source_; }
 	bool c_freestanding() const { return c_freestanding_; }
 	// The two distinguished placeholder types retained in declared signatures.
@@ -243,6 +249,10 @@ public:
 	static bool OriginalStorageAvailable(const VariableEntity* variable);
 
 private:
+    PointerMap native_import_entities_,native_import_names_;
+    std::vector<NativeModuleImportCall>* native_import_calls_=nullptr;
+    void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,
+                                   std::vector<NativeModuleImportBinding>&,Scope*);
 	friend struct AnalyzerClassCompleter;
 	friend class ConstantEvaluator;
 	friend class ConstantInterpreter;

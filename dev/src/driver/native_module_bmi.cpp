@@ -112,12 +112,12 @@ bool decode_native_module_bmi(const std::vector<uint8_t>& image,NativeModuleBmi&
     if(!r.good||r.pos!=image.size()){error="native module BMI trailing or truncated record";return false;}
     work.bytes=image.size();result=std::move(b);return true;
 }
-bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error) {
+bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error,uint64_t max_bytes) {
     b={};w={};std::error_code ec;
     if(std::filesystem::symlink_status(path,ec).type()!=std::filesystem::file_type::regular||ec){error="native module BMI is not a regular file";return false;}
     std::ifstream f(path,std::ios::binary|std::ios::ate);
     const auto n=f.tellg();
-    if(!f||n<0||uint64_t(n)>kNativeModuleBmiByteLimit){error="invalid native module BMI file extent";return false;}
+    if(!f||n<0||uint64_t(n)>std::min<uint64_t>(max_bytes,kNativeModuleBmiByteLimit)){error="invalid native module BMI file extent";return false;}
     std::vector<uint8_t> v(static_cast<size_t>(n));
     f.seekg(0);if(!f.read(reinterpret_cast<char*>(v.data()),v.size())||f.peek()!=std::char_traits<char>::eof()){
         error="cannot read exact native module BMI extent";return false;}

@@ -1,3 +1,4 @@
+#include "sema/native_module_import.h"
 #include "sema/analyzer.h"
 
 #include <algorithm>
@@ -1079,6 +1080,13 @@ ExprFacts* Analyzer::resolved_call(const syntax::CallExpr& expr, const FunctionL
 		naming_index_.set(&expr, static_cast<uint32_t>(namings_.size()));
 		namings_.push_back(naming);
 	}
+    if(native_import_calls_ && native_import_entities_.find(selected)!=PointerMap::kMissing) {
+        if(unevaluated_!=0||access->kind!=syntax::ExprKind::Id)
+            error(expr.location,"native module importer supports potentially evaluated direct imported calls only");
+        if(native_import_calls_->size()>=65536)
+            error(expr.location,"native module importer selected call budget exceeded");
+        native_import_calls_->push_back({&expr,facts});
+    }
 	return facts;
 }
 

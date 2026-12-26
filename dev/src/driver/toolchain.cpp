@@ -2,6 +2,7 @@
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
+#include "driver/native_module_import.h"
 #include "sema/native_module_provider.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
@@ -341,6 +342,9 @@ struct Invocation
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
     NativeModuleBmi* module_result=nullptr;
+    std::vector<NativeModuleImportMapping> module_imports;
+    std::string module_import_facts;
+    NativeModuleImportPlan* module_import_result=nullptr;
 	std::string link_facts_output;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
@@ -858,7 +862,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
     const bool sdk=!invocation.native_sdk.root.empty();
-	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
+	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
     if(sdk) {
@@ -872,7 +876,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
         options.system_include_paths.push_back(invocation.native_sdk.include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only || !invocation.module_provider.empty())
+	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -1001,6 +1005,25 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         }
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
+        else if(starts_with(arg,"--module-import=")) {
+            const auto value=arg.substr(sizeof("--module-import=")-1);
+            const auto delim=value.find('=');
+            if(delim==std::string::npos||!native_module_name(value.substr(0,delim))||
+                delim+1==value.size()||value.substr(delim+1)=="-")
+                throw InvocationError("invalid native module BMI mapping");
+            if(invocation.module_imports.size()>=kNativeModuleImportLimit)
+                throw InvocationError("native module importer mapping budget exceeded");
+            const auto name=value.substr(0,delim);
+            for(const auto& map:invocation.module_imports)if(map.name==name)
+                throw InvocationError("duplicate native module BMI mapping");
+            invocation.module_imports.push_back({name,value.substr(delim+1)});
+        }
+        else if(starts_with(arg,"--module-import-facts=")) {
+            const auto value=arg.substr(sizeof("--module-import-facts=")-1);
+            if(value.empty()||value=="-"||!invocation.module_import_facts.empty())
+                throw InvocationError("native module importer requires one explicit facts file");
+            invocation.module_import_facts=value;
+        }
         else if(starts_with(arg,"--module-provider=")||starts_with(arg,"--module-bmi=")||starts_with(arg,"--module-facts=")) {
             auto& slot=starts_with(arg,"--module-provider=")?invocation.module_provider:
                        starts_with(arg,"--module-bmi=")?invocation.module_bmi:invocation.module_facts;
@@ -1644,7 +1667,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		syntax::SyntaxUnit unit(options, path);
         syntax::ModuleIntentDocument provider_document;
         const bool provider=invocation.module_result!=nullptr;
-        if (!(provider?unit.parse_module_provider(provider_document,invocation.module_provider):unit.parse()))
+        const bool importer=invocation.module_import_result!=nullptr;
+        if (!(provider?unit.parse_module_provider(provider_document,invocation.module_provider):
+              importer?unit.parse_module_importer(provider_document):unit.parse()))
 		{
 			if (const auto* module = unit.unsupported_module())
 			{
@@ -1661,8 +1686,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			std::cerr << "ERROR: " << unit.error() << std::endl;
 			return false;
 		}
+        if(importer) {
+            uint32_t location;std::string error;
+            if(!load_native_module_imports(provider_document,invocation.module_imports,options.cxx_edition,
+                 *invocation.module_import_result,location,error)) {
+                std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';return false;
+            }
+        }
 		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
-		graph.names.reserve(unit.counters().bindings);
+		graph.names.reserve(unit.counters().bindings+(importer?invocation.module_import_result->specs.size():0));
 		sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
 		analyzer.set_source_language(options);
 		analyzer.set_atomics_enabled(options.atomics_enabled);
@@ -1675,9 +1707,22 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		analyzer.set_constexpr_step_limit(invocation.constexpr_step_limit);
 		analyzer.set_ignore_narrowing(invocation.ignore_narrowing);
 		analyzer.set_source_positions(&unit.positions());
+        // Keep the actual call-event sink and imported bindings alive
+        // through lowering, while the semantic graph and AST are alive.
+        std::vector<sema::NativeModuleImportBinding> module_bindings;
+        std::vector<sema::NativeModuleImportCall> module_calls;
 		try
 		{
-			analyzer.analyze(unit.tree());
+            if(importer) {
+                auto& plan=*invocation.module_import_result;
+                analyzer.analyze(unit.tree(),&plan.specs,&module_bindings,&module_calls);
+                plan.semantic=sema::CheckNativeModuleImport(module_bindings,module_calls,graph,options.cxx_edition);
+                if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records) {
+                    for(const auto& finding:plan.semantic.findings)
+                        std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
+                    return false;
+                }
+            } else analyzer.analyze(unit.tree());
             std::vector<const sema::FunctionEntity*> checked_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
@@ -1782,6 +1827,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
             std::vector<lower::ProgramLowering::ObjectSlotIdentity> object_slots;
 			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr);
+            if(importer && module_calls.size()!=invocation.module_import_result->semantic.imported_calls) {
+                std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
+            }
             if (strict) {
                 // Reconcile identities while the typed semantic graph lives.
                 // An omitted definition is not necessarily a runtime body:
@@ -2181,6 +2229,44 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
             return true;
         lowering.finish();
+        if(invocation.module_import_result) {
+            auto& plan=*invocation.module_import_result;
+            std::unordered_map<std::string,const NativeModuleBmiRecord*> records;
+            std::unordered_set<std::string> selected(plan.semantic.imported_symbols.begin(),plan.semantic.imported_symbols.end());
+            for(const auto& spec:plan.specs)records.emplace(spec.record->symbol,spec.record);
+            auto scalar=[](uint8_t tag) {
+                const lowir::TypeKind kinds[]={lowir::TypeKind::Void,lowir::TypeKind::I32,lowir::TypeKind::U32,lowir::TypeKind::U8};
+                return lowir::Type::scalar(kinds[tag]);
+            };
+            const auto fail=[&](){
+                std::cerr<<"ERROR: native module import actual LowIR declaration disagrees with typed C ABI signature\n";
+                return false;
+            };
+            std::unordered_set<std::string> lowered;
+            for(const auto& sym:program.symbols) {
+                const auto name_id=sym.metadata.object?sym.metadata.object:sym.name;
+                if(name_id>=program.names.size())continue;
+                std::string name=program.spelling(name_id);
+                const auto it=records.find(name);
+                if(it==records.end())continue;
+                if(!selected.count(name)||sym.kind!=lowir::SymbolKind::FunctionDeclaration||
+                   sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding==ir_model::SBM_INTERNAL||
+                   sym.metadata.binding==ir_model::SBM_WEAK||sym.detail>=program.functions.size()||
+                   program.functions[sym.detail].body||!lowered.insert(name).second)
+                    return fail();
+                const auto& fn=program.functions[sym.detail];
+                if(fn.signature>=program.signatures.size())return fail();
+                const auto& sig=program.signatures[fn.signature];
+                const auto& record=*it->second;
+                if(sig.result!=scalar(record.result)||sig.parameter_count!=record.parameters.size()||
+                   sig.boundary.arity!=ir_model::CAM_FIXED||sig.boundary.result_classes)return fail();
+                const auto* params=program.parameters_of(sig);
+                for(uint32_t i=0;i<sig.parameter_count;++i)
+                    if(params[i].type!=scalar(record.parameters[i])||params[i].pass!=ir_model::PPM_DIRECT||
+                       params[i].classes||params[i].object_bytes)return fail();
+                plan.lowered_symbols.push_back(std::move(name));
+            }
+        }
         std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
         if (invocation.native_strict) {
@@ -2655,6 +2741,81 @@ int compile_module_provider(Invocation& invocation)
     object_stage.commit();bmi_stage.commit();facts_stage.commit();
     if(!safety_path.empty())safety_stage.commit();
     return EXIT_SUCCESS;
+}
+
+// Ordinary Native import proves the actual decoded signature, typed name
+// resolution and physical object; it does not certify a provider body.
+int compile_module_importer(Invocation& invocation)
+{
+    const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
+    const auto& input=invocation.inputs.front();
+    const auto& output=invocation.output;
+    const auto& facts=invocation.module_import_facts;
+    check_output(invocation,output);check_output(invocation,facts);
+    if(cxc::gpu_compile::same_compile_facts_path(output,facts))
+        return fail("native module importer outputs must be distinct");
+    for(const auto& map:invocation.module_imports)
+        if(cxc::gpu_compile::same_compile_facts_path(map.path,output)||
+           cxc::gpu_compile::same_compile_facts_path(map.path,facts))
+            return fail("native module importer output aliases a BMI input");
+    NativeLinkTransactionFile object_stage,facts_stage;
+    std::string error;
+    if(!object_stage.prepare(output,error)||!facts_stage.prepare(facts,error))return fail(error);
+    NativeModuleImportPlan plan;invocation.module_import_result=&plan;
+    native::object::ObjectFile object;
+    if(!compile_input(input,invocation,object_eh_model(output),object))return EXIT_FAILURE;
+    if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records)return fail("missing typed module import proof");
+    // Confirm every retained imported object reference uses a real decoded
+    // C symbol from the actually selected expression identities. Optimizer
+    // elimination is not a proof of execution; actual selected calls are
+    // semantic observations, not a physical call census.
+    using namespace native::object;
+    std::unordered_set<std::string> known;
+    std::unordered_set<std::string> lowered(plan.lowered_symbols.begin(),plan.lowered_symbols.end());
+    for(const auto& spec:plan.specs)known.insert(spec.record->symbol);
+    std::unordered_set<uint32_t> imported_object_symbols;
+    for(uint32_t i=0;i<object.symbols.size();++i) {
+        const auto& sym=object.symbols[i];
+        const std::string name(object.symbol_name(i));
+        if(!known.count(name))continue;
+        // Ordinary Host .o intentionally serializes an undefined function
+        // as STT_NOTYPE. This does not establish a function type: require its
+        // independently checked actual typed LowIR declaration and exact ABI
+        // representation. Course .obj keeps STT_FUNC.
+        const auto expected=object_eh_model(output)==native::EhModel::Host?
+            SymbolType::None:SymbolType::Function;
+        if(!lowered.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
+           sym.visibility!=Visibility::Default||sym.type!=expected||sym.value!=0||sym.size!=0)
+            return fail("native module imported symbol disagrees with its selected typed C ABI declaration");
+        imported_object_symbols.insert(i);
+    }
+    std::unordered_set<uint32_t> witnessed;
+    for(const auto& section:object.sections)for(const auto& reloc:section.relocations)
+        if(imported_object_symbols.count(reloc.symbol)) {
+            if(section.kind!=SectionKind::Text||(reloc.type!=R_X86_64_PC32&&reloc.type!=R_X86_64_PLT32)||
+               reloc.addend!=-4||reloc.offset==0||section.bytes.size()<4||reloc.offset>section.bytes.size()-4||
+               (section.bytes[reloc.offset-1]!=0xe8&&section.bytes[reloc.offset-1]!=0xe9))
+                return fail("native module importer retained an unsupported imported direct call relocation");
+            witnessed.insert(reloc.symbol);
+        }
+    if(witnessed.size()!=imported_object_symbols.size())
+        return fail("native module importer retained an imported symbol without a direct call relocation");
+    // Same actual ELF encoder/decoder round-trip as prior native object
+    // verification. No Strict CFG/ABI/machine/body certificate is claimed.
+    std::vector<uint8_t> elf;
+    if(!strict_elf_roundtrip(object,elf,error))return fail("native module importer ELF verification failed: "+error);
+    {
+        std::ofstream f(object_stage.stage(),std::ios::binary);
+        f.write(reinterpret_cast<const char*>(elf.data()),elf.size());f.close();
+        if(!f)return fail("cannot stage native module importer object");
+    }
+    {
+        std::ofstream f(facts_stage.stage(),std::ios::binary);
+        write_native_module_import_facts(f,plan,input.name,output,elf.size());f.close();
+        if(!f)return fail("cannot stage native module importer facts");
+    }
+    if(!object_stage.publish(error)||!facts_stage.publish(error))return fail(error);
+    object_stage.commit();facts_stage.commit();return EXIT_SUCCESS;
 }
 
 // Libraries are link inputs: -c compiles the sources and ignores them.
@@ -3440,6 +3601,23 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
     Invocation invocation = parse(args, base);
     const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
+    const bool importer=!invocation.module_imports.empty()||!invocation.module_import_facts.empty();
+    if(importer) {
+        if(invocation.native_strict)
+            throw InvocationError("native module importer cannot prove imported body safety in Strict mode");
+        if(provider||invocation.module_imports.empty()||invocation.module_import_facts.empty()||
+           invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||invocation.syntax_only||
+           invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+           invocation.whole_source_lto||invocation.dependencies.mode!=MakeDependencies::Mode::None||
+           !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+           invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
+           invocation.inputs.front().name=="-"||invocation.target!=native::Target::Linux||
+           invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+           invocation.source_preprocessor(invocation.inputs.front()).language!=SourceLanguage::Cxx||
+           invocation.source_preprocessor(invocation.inputs.front()).cxx_edition<20)
+            throw InvocationError("native module importer requires one ordinary C++20+ Linux x86-64 CPU -c source and explicit BMI mappings, object and facts outputs");
+    }
+
     if(provider) {
         if(!native_module_name(invocation.module_provider)||invocation.module_bmi.empty()||
            invocation.module_facts.empty()||invocation.output.empty()||invocation.output=="-"||
@@ -3587,6 +3765,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(importer) return compile_module_importer(invocation);
     if(provider) return compile_module_provider(invocation);
 	if (link_for_host(invocation))
 		return host_link_mode(invocation);
