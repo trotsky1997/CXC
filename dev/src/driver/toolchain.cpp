@@ -2398,6 +2398,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->noexcept_function_checks += result.noexcept_function_checks;
                 strict->noexcept_expression_checks += result.noexcept_expression_checks;
                 strict->sdk_inert_type_alias_checks += result.sdk_inert_type_alias_checks;
+                strict->sdk_inert_opaque_alias_checks += result.sdk_inert_opaque_alias_checks;
+                strict->sdk_inert_opaque_forward_checks += result.sdk_inert_opaque_forward_checks;
+                strict->sdk_inert_opaque_demand_checks += result.sdk_inert_opaque_demand_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,

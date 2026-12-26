@@ -25,7 +25,9 @@ struct DataWord
 class RuntimeProgram
 {
 public:
-	explicit RuntimeProgram(lowir::Program& program, bool thread_state_tls = false) : program_(program), thread_state_tls_(thread_state_tls) {}
+	explicit RuntimeProgram(lowir::Program& program, bool thread_state_tls = false, bool mapped_allocation = false)
+        : program_(program), thread_state_tls_(thread_state_tls), mapped_allocation_(mapped_allocation) {}
+    bool mapped_allocation() const { return mapped_allocation_; }
 
 	lowir::Program& program() { return program_; }
 	lowir::NameId name(const char* spelling);
@@ -46,7 +48,7 @@ public:
 
 private:
 	lowir::Program& program_;
-	bool thread_state_tls_;
+	bool thread_state_tls_, mapped_allocation_;
 };
 
 class RoutineBuilder

@@ -115,6 +115,7 @@ class Check {
     std::unordered_set<const EnumeratorEntity*> enum_values_;
     std::unordered_set<const ClassEntity*> type_only_patterns_;
     std::unordered_set<const ClassEntity*> inert_byte_records_;
+    std::unordered_set<const ClassEntity*> inert_opaque_classes_;
     const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
@@ -309,8 +310,47 @@ class Check {
         if(partial)++out_.type_only_template_partial_checks;
         return true;
     }
+    bool check_opaque_demand(const FunctionEntity* f) {
+        if(inert_opaque_classes_.empty())return true;
+        ++out_.sdk_inert_opaque_demand_checks;
+        const auto reject=[&](){
+            unknown(UINT32_MAX,"runtime function demand involving an inert opaque record is outside Native scope");
+            return false;
+        };
+        if(!f||!f->type||!f->type->canonical||f->type->canonical->kind!=TypeKind::Function)return reject();
+        const auto* home=f->owner;
+        if(home&&home->kind==ScopeKind::Class&&home->entity&&home->entity->kind==EntityKind::Class&&
+           inert_opaque_classes_.contains(static_cast<const ClassEntity*>(home->entity)))return reject();
+        std::vector<const Type*> pending{f->type->canonical};
+        while(!pending.empty()) {
+            const auto* t=pending.back();pending.pop_back();
+            if(!step(UINT32_MAX))return false;
+            if(!t)return reject();
+            switch(t->kind) {
+            case TypeKind::Class:
+                if(!t->entity||t->entity->kind!=EntityKind::Class||
+                   inert_opaque_classes_.contains(static_cast<const ClassEntity*>(t->entity)))return reject();
+                break;
+            case TypeKind::Pointer:case TypeKind::LValueReference:case TypeKind::RValueReference:
+            case TypeKind::Array:case TypeKind::BlockPointer:
+                pending.push_back(t->element);break;
+            case TypeKind::MemberPointer:
+                pending.push_back(t->owner);pending.push_back(t->element);break;
+            case TypeKind::Function:
+                pending.push_back(t->element);
+                for(uint32_t i=0;i<t->param_count;++i) {
+                    if(!step(UINT32_MAX))return false;
+                    if(!t->params)return reject();
+                    pending.push_back(t->params[i]);
+                }
+                break;
+            default:break;
+            }
+        }
+        return true;
+    }
     void check_inert_demands() {
-        if(type_only_patterns_.empty()&&inert_byte_records_.empty())return;
+        if(type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
@@ -318,6 +358,7 @@ class Check {
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                if(!check_opaque_demand(f))return;
                 const auto* scope=f->owner;
                 if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
                     const auto* cls=static_cast<const ClassEntity*>(scope->entity);
@@ -334,7 +375,7 @@ class Check {
             }
         };
         audit(graph_.root_demands);
-        for(const auto* f:out_.checked_functions)if(!exhausted_)audit(f->demands);
+        for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands);
     }
     void template_pattern(const TemplateDecl& t) {
         const auto* list=t.parameters;
@@ -718,6 +759,56 @@ class Check {
         ++out_.object_layout_checks;
         if(is_union)++out_.union_layout_checks;
     }
+    // A named, still incomplete namespace record has a semantic identity
+    // but this proof neither requests layout nor admits object/pointer values.
+    // Only exact direct tag lookup, never a spelling or trusted header.
+    bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
+        if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
+           !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
+           (cls->key!=TokenKind::KW_STRUCT&&cls->key!=TokenKind::KW_CLASS)||
+           cls->layout!=FactState::NotStarted||cls->members||cls->member_count||
+           cls->bases||cls->base_count||cls->dynamic||cls->polymorphic||cls->alignment_request||
+           cls->pack||cls->packed||cls->may_alias||!cls->type||cls->type->kind!=TypeKind::Class||
+           cls->type->cv||cls->type->dependence==2||cls->type->transparent_union()||
+           cls->type->target!=target_model::Target::Linux||cls->type->entity!=cls||!checked_type(cls->type))
+            return false;
+        const auto* entry=graph_.names.find(owner,cls->name);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||tag->kind!=BindingKind::Type||tag->entity!=cls||tag->name!=cls->name||
+           tag->declared_in!=owner||tag->dependent||tag->invisible||tag->introduced_by_using||
+           !binding_identity(tag))return false;
+        inert_opaque_classes_.insert(cls);
+        return true;
+    }
+    bool inert_opaque_alias(const Binding* b) {
+        const auto* owner=b->declared_in;
+        const auto* t=b->type;
+        if(!owner||b->entity->owner!=owner||!b->name||b->dependent||b->introduced_by_using||
+           !t||t->kind!=TypeKind::Class||t->cv||!t->entity||t->entity->kind!=EntityKind::Class)
+            return false;
+        const auto* alias=graph_.names.find(owner,b->name);
+        // A repeated alias may retain an earlier binding but must keep the
+        // exact same actual typedef entity and canonical class type.
+        if(!alias||!alias->type||alias->type->kind!=BindingKind::TypeAlias||
+           alias->type->entity!=b->entity||alias->type->declared_in!=owner||
+           !same_type(alias->type->type,t))return false;
+        const auto* cls=static_cast<const ClassEntity*>(t->entity);
+        if(!inert_opaque_identity(cls,owner)||!same_type(t,cls->type))return false;
+        ++out_.sdk_inert_opaque_alias_checks;
+        return true;
+    }
+    bool inert_opaque_forward(const ClassDecl& d,const Scope* scope) {
+        const auto& spec=d.specifier;
+        if(!scope||scope->kind!=ScopeKind::Namespace||spec.kind!=DeclSpecKind::Elaborated||
+           (spec.keyword!=TokenKind::KW_CLASS&&spec.keyword!=TokenKind::KW_STRUCT)||
+           !plain_name(spec.name)||spec.name->qualified()||spec.name->typename_keyword)return false;
+        const auto* entry=graph_.names.find(scope,spec.name->last().identifier);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||!tag->entity||tag->entity->kind!=EntityKind::Class)return false;
+        if(!inert_opaque_identity(static_cast<const ClassEntity*>(tag->entity),scope))return false;
+        ++out_.sdk_inert_opaque_forward_checks;
+        return true;
+    }
     bool alias_type(const Type* t) {
         if(scalar(t,true))return true;
         return t && t->kind==TypeKind::LValueReference && t->cv==0 &&
@@ -760,10 +851,10 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!inert_namespace_alias(binding)) {
+            if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
+            else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
             }
-            ++out_.sdk_inert_type_alias_checks;
         }
         ++out_.lookup_identity_checks;
         return true;
@@ -2382,10 +2473,12 @@ class Check {
             graph_.object_alias_index.find(f)==PointerMap::kMissing;
     }
     void collect(const TranslationUnit& tree) {
-        std::vector<const Decl*> pending;
-        for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back(tree.declarations[i-1]);
+        struct Item {const Decl* declaration;const Scope* lexical;};
+        std::vector<Item> pending;
+        for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back({tree.declarations[i-1],graph_.global});
         while(!pending.empty()) {
-            const auto* d=pending.back();pending.pop_back();
+            const auto item=pending.back();pending.pop_back();
+            const auto* d=item.declaration;
             if(!d || !step(d->location))return;
             if(builtin_begin_!=0 && d->location>=builtin_begin_ && d->location<builtin_end_) {
                 ++out_.builtin_declarations_skipped;
@@ -2394,16 +2487,31 @@ class Check {
             switch(d->kind) {
             case DeclKind::Enum:enum_declaration(static_cast<const EnumDecl&>(*d));break;
             case DeclKind::Class:
-                if(!inert_byte_record(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
+                if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !inert_byte_record(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
                 break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
-                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                const Scope* lexical=nullptr;
+                // Resolve only a direct named namespace, not using-directives,
+                // aliases, anonymous or ambiguous scopes. Other rules keep
+                // their existing traversal even when no opaque proof is possible.
+                if(item.lexical&&n.name) {
+                    const auto* entry=graph_.names.find(item.lexical,n.name);
+                    const auto* b=entry?entry->type:nullptr;
+                    if(b&&b->kind==BindingKind::Namespace&&b->entity&&b->entity->kind==EntityKind::Namespace&&
+                       b->declared_in==item.lexical&&b->entity->owner==item.lexical&&b->entity->name==n.name) {
+                        const auto* ns=static_cast<const NamespaceEntity*>(b->entity);
+                        if(ns->scope&&ns->scope->kind==ScopeKind::Namespace&&ns->scope->entity==ns&&
+                           ns->scope->parent==item.lexical)lexical=ns->scope;
+                    }
+                }
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back({n.declarations[i-1],lexical});
                 break;
             }
             case DeclKind::Linkage:{
                 const auto& n=static_cast<const LinkageDecl&>(*d);
-                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back({n.declarations[i-1],item.lexical});
                 break;
             }
             case DeclKind::Function:{

@@ -104,7 +104,8 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
         out << ",\"proof\":{\"scope\":\"native-link-scope-v1\",\"target\":\"linux-x86_64\",\"linker\":\"cxclinker\","
                "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true,"
                "\"runtimeScope\":\"native-runtime-scope-v1\",\"runtimeTlsStartup\":" << (stats.runtime.tls_startup?"true":"false")
-               << ",\"runtimeThreadStateTls\":" << (stats.runtime.thread_state_tls?"true":"false");
+               << ",\"runtimeThreadStateTls\":" << (stats.runtime.thread_state_tls?"true":"false")
+               << ",\"runtimeMappedAllocation\":" << (stats.runtime.mapped_allocation?"true":"false");
         struct Field {const char* name;uint64_t count;};
         const Field fields[]={
             {"objects",stats.objects},{"archiveInputs",stats.archive_inputs},

@@ -752,6 +752,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
     static_tls=static_tls || thread_state;
     if(static_tls && !startup) {error="native thread-local runtime requires generated Linux startup";return false;}
     work_stats.thread_state_tls=thread_state;
+    work_stats.mapped_allocation=target==Target::Linux && members[kSupportOffset+kAllocation];
     out.push_back(ObjectFile());
     out.back().path = "<runtime library>";
 	build_core(members, names, out.back(), target,static_tls);
@@ -762,7 +763,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 	if (!support)
 		return true;
 	lowir::Program program;
-	RuntimeProgram runtime(program,thread_state);
+	RuntimeProgram runtime(program,thread_state,target==Target::Linux);
 	for (uint32_t member = kSupport; member < kMembers; ++member)
 	{
 		if (members[member])

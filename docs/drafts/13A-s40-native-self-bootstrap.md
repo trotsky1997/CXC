@@ -327,3 +327,16 @@ passed. Original CXC actual10.371942933 s (709 inventory14086691 B), first
 selected stdio type alias instead of descriptor globals, 64 complete findings,
 zero accepted object/link/test/G2. No whole Native generation and no worker
 concurrency claim.
+
+## CP25 coherent selected decimal/UTC and narrow opaque/allocator gates
+All35 exact CXC byte-differing paths wrote fresh current timestamps; actual
+same-config14 CXX+link20.807796676 s, producer34879400 B, all3 stamps unchanged.
+Selected install0.509430788 s, physical cstdlib 3 headers/4 members and platform
+11 exact exports. Six matching gates passed: mapped allocator actual9/9
+1.247834620 s, opaque Strict10/10 4.526719587 s (six runtime/identity refusals),
+UTC actual installed2.415374225 s +3 archive controls, float archive6 controls
+actual selected member exact, CX installed decimal bridge3/3. Isolated earlier
+CP24 two worker ELF link-only candidates accepted16520 B each, never executed
+or merged; no worker concurrency claim. Actual original CXC entry10.629056352 s,
+709 sources/14109161 B, first native_output.hpp15:1 class after FILE alias crossed,
+64 complete findings, no object/link/test/Native generation.

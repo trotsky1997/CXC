@@ -39,7 +39,7 @@ bool native_thread_state_reserved(const char* name);
 struct RuntimeBuildStats {
     uint64_t member_requests=0,member_hits=0,members_built=0,core_objects=0,support_objects=0;
     uint64_t eh_members=0,rtti_members=0;
-    bool tls_startup=false,thread_state_tls=false;
+    bool tls_startup=false,thread_state_tls=false,mapped_allocation=false;
 };
 
 // Whether the library defines `name`.

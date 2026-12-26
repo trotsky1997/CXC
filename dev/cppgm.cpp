@@ -28,7 +28,7 @@
 
 #include "support/phase_clock.h"
 #include <cstdlib>
-#include <ctime>
+#include "support/source_timestamp.h"
 #if CPPGM_TELEMETRY_ENABLED
 #include <sys/resource.h>
 #endif
@@ -835,14 +835,13 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	return invocation;
 }
 
-// __DATE__ and __TIME__ from one asctime call per run: "Www Mmm dd hh:mm:ss yyyy\n".
+// __DATE__ and __TIME__ from one actual UTC realtime capture per run.
 PreprocessorOptions source_preprocessor_options()
 {
 	PreprocessorOptions options;
-	const time_t now = time(nullptr);
-	const string stamp = asctime(localtime(&now));
-	options.date = stamp.substr(4, 7) + stamp.substr(20, 4);
-	options.time = stamp.substr(11, 8);
+	const auto stamp=cxc::support::source_stamp_now();
+	options.date = stamp.date;
+	options.time = stamp.time;
 	options.author = "Vish Abrams";
 	options.literals = NumberDialect::Gnu;
 	return options;

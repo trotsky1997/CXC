@@ -264,3 +264,11 @@ prior descriptor globals and mbstate/position absent in 64 complete findings.
 Original ELF actual5.242580133 s remains char_traits_core.hpp12:1, no object;
 inner actual9.438546114 s crosses chrono to cppgm.cpp31:2 ctime. Both compile-only
 original rc1/no target/link. No repeated sema/CX source probe.
+
+## CP25 actual new source frontiers
+Matching actual opaque declaration proof removed the selected FILE alias first
+refusal from outer original; first actual native_output.hpp15:1 class, then
+char_traits_core.hpp12. 64 complete findings, no accepted object. Inner actual
+UTC migration crosses ctime to cppgm.cpp33:2 sys/resource under telemetry
+define,9.543278734 s, no object/link/target. ELF and sema first actual blockers
+not covered by this opaque rule, not repeated.

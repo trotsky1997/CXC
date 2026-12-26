@@ -87,3 +87,8 @@ CP24 coherent original inner crossed chrono to cppgm.cpp31:2 <ctime>
 in9.438546114 s. Actual causal phase clock provider direct and matching installed
 read-only queries passed; no object/link/target on original inner. Raw
 /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp24-thread-state-clock.
+
+CP25 actual coherent inner driver crossed ctime to cppgm.cpp33:2 missing
+sys/resource.h under CPPGM_TELEMETRY_ENABLED; actual9.543278734 s, rc1/no
+object/link/target. Raw /evidence/S40/receipts/cxc-distinct-inner-g1-cp25-allocator-opaque-float-utc.
+Actual new UTC timestamp provider/control accepted; no telemetry waiver.

@@ -248,20 +248,153 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
     member_count=members.size();return true;
 }
 
+namespace {
+// New fourth member only. Actual errno-only, no-EH selected float_parse.obj
+// has precisely three strong C functions and four known weak helper groups.
+// The three existing cstdlib member rules below remain unchanged.
+bool validate_selected_float_parse(const ObjectFile& object,size_t member,
+                                   std::map<std::string,size_t>& definitions,
+                                   std::set<std::string>& imports,std::string& error) {
+    const auto reject=[&](std::string why){error=std::move(why);return false;};
+    constexpr std::string_view from_f="_ZN2cx6detail4math9from_bitsIfEET_NS1_6binaryIS3_E4bitsE";
+    constexpr std::string_view from_d="_ZN2cx6detail4math9from_bitsIdEET_NS1_6binaryIS3_E4bitsE";
+    constexpr std::string_view nan_f="_ZN2cx6detail4math9quiet_nanIfEET_NS1_6binaryIS3_E4bitsE";
+    constexpr std::string_view nan_d="_ZN2cx6detail4math9quiet_nanIdEET_NS1_6binaryIS3_E4bitsE";
+    const std::map<std::string_view,uint64_t> strong={{"strtof",11},{"strtod",11},{"atof",13}};
+    const std::map<std::string_view,uint64_t> weak={{from_f,26},{from_d,27},{nan_f,25},{nan_d,37}};
+    const std::map<std::string_view,uint64_t> local_functions={
+        {"_ZN12_GLOBAL__N_15spaceEc",74},{"_ZN12_GLOBAL__N_16letterEcc",60},{"_ZN12_GLOBAL__N_15digitEc",81},
+        {"_ZN12_GLOBAL__N_14wordERPKcS1_",101},{"_ZN12_GLOBAL__N_15parseIfEET_PKcPPc",1721},
+        {"_ZN12_GLOBAL__N_15parseIdEET_PKcPPc",1754},{"_ZN12_GLOBAL__N_17naturalC1Ej",35},
+        {"_ZN12_GLOBAL__N_17naturalC2Ej",35},{"_ZN12_GLOBAL__N_17natural8multiplyEjj",151},
+        {"_ZNK12_GLOBAL__N_17natural5widthEv",84},{"_ZN12_GLOBAL__N_111range_valueIfEET_bb",90},
+        {"_ZN12_GLOBAL__N_110from_ratioIfEET_RNS_7naturalEibbb",835},
+        {"_ZN12_GLOBAL__N_111range_valueIdEET_bb",106},{"_ZN12_GLOBAL__N_110from_ratioIdEET_RNS_7naturalEibbb",863},
+        {"_ZN12_GLOBAL__N_17natural6power5Ej",114},{"_ZN12_GLOBAL__N_17natural4leftEj",221},
+        {"_ZNK12_GLOBAL__N_17natural7compareERKS0_",154},{"_ZN12_GLOBAL__N_17natural8subtractERKS0_",199}};
+    const std::map<std::string_view,std::pair<uint64_t,uint64_t>> literals={
+        {"@__strlit__1",{0,4}},{"@__strlit__2",{4,6}},{"@__strlit__3",{10,4}}};
+    constexpr std::array<uint8_t,14> robytes={'i','n','f',0,'i','n','i','t','y',0,'n','a','n',0};
+    if(object.groups.size()!=weak.size())return reject("unexpected float parse COMDAT count");
+    std::map<std::string_view,uint32_t> groups;
+    for(uint32_t i=0;i<object.groups.size();++i) {
+        const auto& group=object.groups[i];
+        if(!group.signature||group.signature>=object.symbols.size()||group.sections.size()!=1)
+            return reject("unexpected float parse COMDAT extent");
+        const auto& sym=object.symbols[group.signature];
+        const std::string_view name=object.symbol_name(group.signature);
+        const auto expected=weak.find(name);
+        if(expected==weak.end()||!sym.section||sym.section>=object.sections.size()||
+           sym.section!=group.sections[0]||sym.binding!=Binding::Weak||sym.type!=SymbolType::Function||
+           sym.visibility!=Visibility::Default||sym.value||sym.size!=expected->second||
+           !groups.emplace(name,i).second)return reject("unexpected float parse COMDAT identity");
+        const auto& section=object.sections[sym.section];
+        if(section.kind!=SectionKind::Text||section.group!=i||section.size!=sym.size)
+            return reject("unexpected float parse COMDAT text extent");
+    }
+    uint32_t main_text=0,rodata=0;size_t text_count=0;
+    for(uint32_t i=1;i<object.sections.size();++i) {
+        const auto& section=object.sections[i];
+        if(section.kind==SectionKind::Text) {
+            ++text_count;
+            if(section.group==native::object::kNoGroup) {
+                if(main_text||section.size!=0x1aa7)return reject("unexpected float parse main text extent");
+                main_text=i;
+            }
+        } else if(section.kind==SectionKind::Rodata) {
+            if(rodata||section.group!=native::object::kNoGroup||section.size!=robytes.size()||
+               section.bytes.size()!=robytes.size()||!std::equal(robytes.begin(),robytes.end(),section.bytes.begin()))
+                return reject("unexpected float parse literal section");
+            rodata=i;
+        } else if(section.size&&section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings)
+            return reject("unexpected float parse loaded material");
+        if((section.kind!=SectionKind::Text)&&!section.relocations.empty())return reject("unexpected float parse relocation section");
+    }
+    if(text_count!=5||!main_text||!rodata)return reject("missing float parse text/literal closure");
+    std::set<std::string_view> seen_strong,seen_weak,seen_locals,seen_literals;
+    bool errno_import=false;
+    for(uint32_t n=1;n<object.symbols.size();++n) {
+        const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
+        if(!sym.section) {
+            if(errno_import||name!="cx_errno_location"||sym.binding!=Binding::Global||
+               sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||sym.size||sym.value)
+                return reject("unproved float parse external import "+std::string(name));
+            errno_import=true;imports.insert(std::string(name));continue;
+        }
+        if(sym.visibility!=Visibility::Default||sym.section>=object.sections.size()||!sym.size)
+            return reject("unexpected float parse symbol identity");
+        const auto& section=object.sections[sym.section];
+        if(sym.value>section.size||sym.size>section.size-sym.value)return reject("unbounded float parse symbol extent");
+        if(sym.binding==Binding::Local) {
+            if(const auto local=local_functions.find(name);local!=local_functions.end()) {
+                if(sym.type!=SymbolType::Function||sym.section!=main_text||sym.size!=local->second||
+                   !seen_locals.insert(name).second)return reject("unexpected float parse local function");
+            } else if(const auto literal=literals.find(name);literal!=literals.end()) {
+                if(sym.type!=SymbolType::Object||sym.section!=rodata||sym.value!=literal->second.first||
+                   sym.size!=literal->second.second||!seen_literals.insert(name).second)
+                    return reject("unexpected float parse literal identity");
+            } else return reject("unexpected float parse local symbol");
+            continue;
+        }
+        if(const auto exact=strong.find(name);exact!=strong.end()) {
+            if(sym.binding!=Binding::Global||sym.type!=SymbolType::Function||sym.section!=main_text||
+               sym.size!=exact->second||!seen_strong.insert(name).second)
+                return reject("unexpected float parse strong export");
+        } else if(const auto exact=weak.find(name);exact!=weak.end()) {
+            if(sym.binding!=Binding::Weak||sym.type!=SymbolType::Function||sym.value||sym.size!=exact->second||
+               section.group!=groups.at(name)||object.groups[section.group].signature!=n||
+               !seen_weak.insert(name).second)return reject("unexpected float parse weak definition");
+        } else return reject("unexpected float parse export "+std::string(name));
+        if(!definitions.emplace(std::string(name),member).second)return reject("duplicate float parse export");
+    }
+    if(!errno_import||seen_strong.size()!=strong.size()||seen_weak.size()!=weak.size()||
+       seen_locals.size()!=local_functions.size()||seen_literals.size()!=literals.size())
+        return reject("missing exact float parse symbol closure");
+    size_t plt32=0,errno_calls=0;
+    std::map<std::string_view,size_t> literal_refs;
+    for(const auto& rel:object.sections[main_text].relocations) {
+        if(rel.symbol>=object.symbols.size()||rel.addend!=-4)return reject("unexpected float parse text relocation");
+        const std::string_view name=object.symbol_name(rel.symbol);
+        if(rel.type==native::object::R_X86_64_PC32&&literals.count(name))++literal_refs[name];
+        else if(rel.type==native::object::R_X86_64_PLT32&&
+                (local_functions.count(name)||strong.count(name)||weak.count(name)||name=="cx_errno_location")) {
+            ++plt32;if(name=="cx_errno_location")++errno_calls;
+        } else return reject("unexpected float parse text relocation");
+    }
+    if(plt32!=93||errno_calls!=6||literal_refs.size()!=literals.size()||
+       std::any_of(literal_refs.begin(),literal_refs.end(),[](const auto& entry){return entry.second!=2;}))
+        return reject("unexpected float parse main text relocation closure");
+    for(const auto& [name,i]:groups) {
+        const auto& section=object.sections[object.groups[i].sections[0]];
+        if(name==from_f||name==from_d) {
+            if(!section.relocations.empty())return reject("unexpected float parse bit helper relocation");
+        } else {
+            if(section.relocations.size()!=1)return reject("unexpected float parse NaN helper relocation count");
+            const auto& rel=section.relocations[0];
+            const bool single=name==nan_f;
+            if(rel.symbol>=object.symbols.size()||rel.offset!=(single?0x13u:0x1fu)||
+               rel.type!=native::object::R_X86_64_PLT32||rel.addend!=-4||
+               object.symbol_name(rel.symbol)!=(single?from_f:from_d))
+                return reject("unexpected float parse same-width NaN helper relocation");
+        }
+    }
+    return true;
+}
+}
 bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
                                         uint64_t& member_count,std::string& error)
 {
     member_count=0;error.clear();
     const auto reject=[&](std::string why){error="native freestanding cstdlib archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
-    const std::array<std::string_view,3> names={"mkdtemp.obj","alloc.obj","strto.obj"};
+    const std::array<std::string_view,4> names={"mkdtemp.obj","alloc.obj","strto.obj","float_parse.obj"};
     const std::array<std::set<std::string_view>,3> expected={{{"mkdtemp"},
         {"malloc","calloc","aligned_alloc","realloc","free"},
         {"strtol","strtoul","strtoll","strtoull","atoi","atol","atoll"}}};
     const std::set<std::string_view> allocator_imports={"cxcrt_allocate","cxcrt_deallocate","cxcrt_allocation_size"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
-    if(members.size()!=names.size())return reject("requires exactly three actual cstdlib closure members");
+    if(members.size()!=names.size())return reject("requires exactly four actual cstdlib closure members");
     std::map<std::string,size_t> definitions;std::set<std::string> imports;
     for(size_t i=0;i<members.size();++i) {
         const auto& member=members[i];
@@ -274,6 +407,10 @@ bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
         if(object.architecture!=target_model::Architecture::X86_64)return reject(member.name+": expected x86-64 ELF object");
         native::link::LinkInputValidationStats checked;
         if(!native::link::validate_x86_link_input(object,checked,why))return reject(member.name+": "+why);
+        if(i==3) {
+            if(!validate_selected_float_parse(object,i,definitions,imports,why))return reject(member.name+": "+why);
+            continue;
+        }
         if(!object.groups.empty())return reject(member.name+": unexpected COMDAT material");
         for(const auto& section:object.sections)
             if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray||
@@ -551,7 +688,8 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
       "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
-      "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy"};
+      "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy",
+      "_ZN2cx6native21read_realtime_secondsERx"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");

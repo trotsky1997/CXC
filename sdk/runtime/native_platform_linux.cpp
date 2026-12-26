@@ -116,6 +116,12 @@ int publish_staged_output(const char* staged,std::size_t staged_extent,
 bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept {
     return cxc_native_clock::read_linux_clock(1,nanoseconds);
 }
+bool read_realtime_seconds(long long& seconds) noexcept {
+    cxc_native_clock::KernelTimespec value{};
+    if(!cxc_native_clock::read_linux_timespec(0,value))return false;
+    seconds=static_cast<long long>(value.seconds);
+    return true;
+}
 int read_stack_soft_limit(unsigned long long& bytes) noexcept {
     // Linux x86-64 kernel rlimit64 ABI, not a host struct or generic
     // resource interface. pid=0 is this process, RLIMIT_STACK=3 and

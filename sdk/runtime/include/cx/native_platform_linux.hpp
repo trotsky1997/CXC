@@ -44,4 +44,7 @@ int read_stack_soft_limit(unsigned long long& bytes) noexcept;
 // Actual Linux CLOCK_MONOTONIC in normalized u64 nanoseconds, opaque epoch.
 // False on OS/representation failure; caller output untouched. No setter.
 bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept;
+// Actual signed Unix seconds from Linux CLOCK_REALTIME. Validates the
+// normalized fractional field; false leaves the caller output unchanged.
+bool read_realtime_seconds(long long& seconds) noexcept;
 }

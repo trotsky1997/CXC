@@ -3,10 +3,13 @@
 #if __STDC_HOSTED__
 #error "selected Native freestanding cstdlib requires -ffreestanding"
 #endif
-// Actual currently scoped resource/integer/POSIX temporary-directory surface.
-// No hosted include_next, termination/startup, environment or float claims.
+// Actual selected resource/integer/binary32+64 conversion/POSIX
+// temporary directory surface. No hosted include_next, termination/startup,
+// environment, locale switching, or long double conversion claims.
 // The existing implementation's private cstdlib.hpp also declares a
-// nonselected cxcrt C++ helper. Publish only actual strto.cpp exports.
+// nonselected cxcrt C++ helper. Publish only actual selected exports.
+#include "float_parse.hpp"
+namespace std {using ::strtof,::strtod,::atof;}
 extern "C" long strtol(const char*, char**, int) noexcept;
 extern "C" unsigned long strtoul(const char*, char**, int) noexcept;
 extern "C" long long strtoll(const char*, char**, int) noexcept;

@@ -81,8 +81,9 @@ CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
 CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib"),
-                 ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"))
-CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"))
+                 ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"),
+                 ("runtime/include/cx/float_parse.hpp","cx/float_parse.hpp"))
+CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"),("float_parse.cpp","float_parse.obj"))
 OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
 OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
 OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
@@ -506,7 +507,7 @@ def main():
         cstdlib_header_bytes=cstdlib_archive_bytes=cstdlib_object_bytes=cstdlib_elapsed=cstdlib_members=0
         if freestanding_cstdlib:
             # Combined profile shares the actual host allocator already
-            # provided by the stdio archive. Compile only the three actual
+            # provided by the stdio archive. Compile only the four actual
             # cstdlib providers against the genuine private core+errno
             # manifest, in an output-only sibling as for stdio.
             for original,name in CSTDLIB_HEADERS:

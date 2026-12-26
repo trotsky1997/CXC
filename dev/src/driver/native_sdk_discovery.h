@@ -54,9 +54,9 @@ inline constexpr std::size_t kNativeSdkStdioMemberCount=10;
 inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view","concepts","compare","numeric","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp","cx/native_expected.hpp","cx/native_span.hpp","cx/native_floating_classification.hpp","cx/native_bounded_sine.hpp","cx/math_trig_reduction.hpp","cx/native_tuple.hpp","cx/native_string_view.hpp","cx/native_char_traits.hpp","cx/char_traits_core.hpp","cx/native_concepts.hpp","cx/native_string_fwd.hpp","cx/type_identity_patterns.hpp","cx/native_compare.hpp","cx/native_accumulate.hpp"};
 inline constexpr std::size_t kNativeSdkFreestandingHeaderCount=sizeof(kNativeSdkFreestandingHeaderNames)/sizeof(kNativeSdkFreestandingHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/freestanding_cstdlib.hpp"};
+inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/freestanding_cstdlib.hpp","cx/float_parse.hpp"};
 inline constexpr std::size_t kNativeSdkCstdlibHeaderCount=sizeof(kNativeSdkCstdlibHeaderNames)/sizeof(kNativeSdkCstdlibHeaderNames[0]);
-inline constexpr std::size_t kNativeSdkCstdlibMemberCount=3;
+inline constexpr std::size_t kNativeSdkCstdlibMemberCount=4;
 
 inline constexpr const char* kNativeSdkOutputHeaderNames[]={"cx/native_output.hpp","cassert","cx/native_assert.hpp"};
 inline constexpr std::size_t kNativeSdkOutputHeaderCount=sizeof(kNativeSdkOutputHeaderNames)/sizeof(kNativeSdkOutputHeaderNames[0]);
