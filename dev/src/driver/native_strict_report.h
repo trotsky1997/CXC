@@ -24,7 +24,18 @@ struct NativeStrictReport {
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
     std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
-    bool validated_lowir = false, validated_machine = false, validated_object = false;
+    bool validated_lowir = false, validated_machine = false, validated_object = false, validated_abi=false;
+    std::uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
+    std::uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
+    std::uint64_t abi_symbol_checks=0,abi_mangled_symbols=0,abi_c_linkage_symbols=0;
+    // Actual typed lowering records retained until final object reconciliation.
+    struct AbiSymbolIdentity {
+        uint32_t symbol;
+        std::string name;
+        uint8_t kind; // 0 local-only, 1 Itanium encoded, 2 C linkage/entry
+        uint8_t binding,visibility;
+    };
+    std::vector<AbiSymbolIdentity> abi_source_symbols;
     std::uint64_t machine_functions=0, machine_instructions=0, machine_code_bytes=0, machine_branch_checks=0;
     std::uint64_t machine_relocation_checks=0, machine_section_checks=0, machine_symbol_checks=0;
     std::uint64_t machine_mir_instructions=0, machine_pruned_functions=0, object_bytes=0;
@@ -47,14 +58,19 @@ struct NativeStrictReport {
         functions + constant_only_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || (object_layout_checks && object_lifetime_checks)); }
-    bool accepted() const { return source_accepted() && validated_machine && validated_object &&
+    bool accepted() const { return source_accepted() && validated_machine && validated_object && validated_abi &&
         machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
-        machine_section_checks && machine_symbol_checks>=machine_functions; }
+        machine_section_checks && machine_symbol_checks>=machine_functions &&
+        abi_functions>=machine_functions && abi_functions-machine_functions==machine_pruned_functions &&
+        abi_symbol_checks==machine_functions && abi_return_checks>=abi_functions &&
+        abi_parameter_checks>=abi_register_arguments && abi_parameter_checks-abi_register_arguments==abi_stack_arguments &&
+        abi_stack_argument_bytes%8==0 && abi_stack_argument_bytes/8==abi_stack_arguments &&
+        abi_symbol_checks>=abi_mangled_symbols && abi_symbol_checks-abi_mangled_symbols>=abi_c_linkage_symbols; }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-machine-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-abi-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -117,6 +133,17 @@ struct NativeStrictReport {
             << ",\"objectBytes\":" << object_bytes
             << ",\"validatedMachine\":" << (validated_machine ? "true" : "false")
             << ",\"validatedObject\":" << (validated_object ? "true" : "false")
+            << ",\"abiFunctions\":" << abi_functions
+            << ",\"abiCalls\":" << abi_calls
+            << ",\"abiParameterChecks\":" << abi_parameter_checks
+            << ",\"abiReturnChecks\":" << abi_return_checks
+            << ",\"abiRegisterArguments\":" << abi_register_arguments
+            << ",\"abiStackArguments\":" << abi_stack_arguments
+            << ",\"abiStackArgumentBytes\":" << abi_stack_argument_bytes
+            << ",\"abiSymbolChecks\":" << abi_symbol_checks
+            << ",\"abiMangledSymbols\":" << abi_mangled_symbols
+            << ",\"abiCLinkageSymbols\":" << abi_c_linkage_symbols
+            << ",\"validatedABI\":" << (validated_abi ? "true" : "false")
             << ",\"accepted\":" << (accepted() ? "true" : "false") << "}\n";
         return !!out;
     }

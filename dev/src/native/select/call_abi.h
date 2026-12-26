@@ -55,6 +55,8 @@ struct CallLayout
 	uint32_t stack_align = 16; // the area's alignment: 16, or a stack argument's beyond
 	uint32_t gprs = 0;         // GPRs used (including sret)
 	uint32_t xmms = 0;
+    uint64_t object_eightbyte_visits=0; // physical classification loop iterations
+    uint32_t memory_arguments=0;
 	ArgClass result = ArgClass::None;
 	uint32_t result_parts = 0; // register result eightbytes (Gpr: 1 or 2)
 	ArgPart result_part[2];    // Gpr and Mixed: their registers, in order

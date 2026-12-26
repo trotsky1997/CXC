@@ -82,6 +82,8 @@ struct ObjectStats
     // Actual post-placement code range identities. Collected only for the
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
+    uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
+    uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;
     std::vector<uint32_t> pruned_machine_symbols;
 	// Execution-device stages never change the selected target or writer.

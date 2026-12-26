@@ -115,11 +115,23 @@ struct DebugSlot
 	int32_t offset;
 };
 
+// Actual selected direct call boundary, recorded only for Strict proof.
+struct AbiCallBoundary
+{
+    uint32_t symbol;
+    lowir::TypeKind return_type;
+    Reg return_register;
+    uint8_t return_part_count;
+    uint32_t argument_mask, stack_bytes;
+};
 struct Function
 {
 	lowir::SymbolId symbol = lowir::kNoId;
 	std::vector<AbiParam> params;
 	std::vector<AbiPart> parts;
+    // The owning ObjectCompiler chooses this before resetting a function.
+    bool record_abi_calls=false;
+    std::vector<AbiCallBoundary> abi_calls;
 	lowir::Type return_type;
 	AbiPart return_parts[2];
 	uint8_t return_part_count = 0;
@@ -191,6 +203,7 @@ struct Function
 		symbol = lowir::kNoId;
 		params.clear();
 		parts.clear();
+        abi_calls.clear();
 		return_part_count = 0;
 		word_bytes = 8;
 		stack_size = scratch_bytes = 0;

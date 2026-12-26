@@ -1147,6 +1147,16 @@ class Check {
             }
         }
     }
+    bool explicit_abi_supported(const FunctionEntity* f) {
+        if(!f)return false;
+        // Same-TU typed source identity is not an interposition or alias
+        // proof. The actual explicit source attributes are different from
+        // normal implicit weak COMDAT template emission, which stays valid.
+        const auto* attributes=graph_.symbol_attributes(f);
+        return !f->naked && !f->noreturn && !graph_.asm_label(f) &&
+            (!attributes || !attributes->weak) &&
+            graph_.object_alias_index.find(f)==PointerMap::kMissing;
+    }
     void collect(const TranslationUnit& tree) {
         std::vector<const Decl*> pending;
         for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back(tree.declarations[i-1]);
@@ -1172,6 +1182,9 @@ class Check {
             case DeclKind::Function:{
                 const auto& f=static_cast<const FunctionDecl&>(*d);
                 const auto* entity=function(f.declared);
+                if(entity && !explicit_abi_supported(entity)) {
+                    unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");break;
+                }
                 if(!f.body.body && !f.body.try_block)break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
@@ -1202,6 +1215,8 @@ class Check {
                         if(!valid)unknown(d->location,"deleted-reason declaration has no proved inert scalar identity");
                         else ++out_.edition_feature_checks;
                     } else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                    else if(!explicit_abi_supported(function(i.declared)))
+                        unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
                 }
                 break;
             }
@@ -1281,6 +1296,8 @@ public:
             const auto definition=definitions_.at(f);
             ++out_.functions;
             out_.checked_functions.push_back(f);
+            if(!explicit_abi_supported(f))
+                unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
             if(!scalar(result_,true) || !checked_type(result_) || type->variadic)

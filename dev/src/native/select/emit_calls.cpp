@@ -40,6 +40,19 @@ uint8_t result_classes(const lowir::Signature* sig)
 	return sig != nullptr ? sig->boundary.result_classes : 0;
 }
 
+void account_abi_layout(SelectStats& stats,const CallLayout& layout)
+{
+    ++stats.abi_layout_builds;
+    stats.abi_object_eightbyte_visits+=layout.object_eightbyte_visits;
+    stats.abi_memory_arguments+=layout.memory_arguments;
+    stats.abi_gpr_parts+=layout.gprs;
+    stats.abi_xmm_parts+=layout.xmms;
+    stats.abi_stack_parts+=layout.memory_arguments;
+    stats.abi_stack_bytes+=layout.stack_bytes;
+    stats.abi_sret_results+=layout.sret;
+    // Count the actual result parts explicitly stated in the layout.
+    stats.abi_result_parts+=layout.result_parts;
+}
 } // namespace
 
 void FunctionSelector::classify_signature(const lowir::Signature& sig, CallLayout& layout)
@@ -58,6 +71,7 @@ void FunctionSelector::classify_signature(const lowir::Signature& sig, CallLayou
 	else
 		classify_call(arg_types_.data(), arg_classes_.data(), sig.parameter_count, sig.parameter_count, sig.result,
 			result_classes(&sig), layout);
+    account_abi_layout(stats_,layout);
 }
 
 // Every boundary follows the classes (psABI 3.2.3, lowir.md "Object ABI
@@ -94,6 +108,7 @@ void FunctionSelector::classify_arguments(uint32_t inst, const lowir::Signature*
 	else
 		classify_call(arg_types_.data(), arg_classes_.data(), count, sig != nullptr ? sig->parameter_count : 0, result,
 			result_classes(sig), layout);
+    account_abi_layout(stats_,layout);
 }
 
 // The layout of call `inst` (boundary `sig`) for its emission-time
@@ -102,8 +117,13 @@ void FunctionSelector::classify_arguments(uint32_t inst, const lowir::Signature*
 // stay fixed.
 const CallLayout& FunctionSelector::emission_layout(uint32_t inst, const lowir::Signature* sig, bool typed)
 {
+    ++stats_.abi_layout_requests;
 	if (const CallLayout* known = call_layouts_.known(inst))
+    {
+        ++stats_.abi_layout_hits;
 		return *known;
+    }
+    ++stats_.abi_layout_misses;
 	if (!typed)
 		call_argument_types(*body_, body_->instructions[inst], *sig, program_.parameters_of(*sig), arg_types_);
 	CallLayout& layout = call_layouts_.add(inst);
@@ -346,6 +366,14 @@ void FunctionSelector::emit_entry()
 	const lowir::Parameter* params = program_.parameters_of(*signature_);
 	out_->variadic = signature_->boundary.arity == ir_model::CAM_VARIADIC;
 	out_->return_type = signature_->result;
+    if(layout.result_parts<=2) {
+        out_->return_part_count=static_cast<uint8_t>(layout.result_parts);
+        for(uint32_t k=0;k<layout.result_parts;++k) {
+            const auto& part=layout.result_part[k];
+            out_->return_parts[k]={part.reg,part.stack,
+                layout.result_parts==1 && !signature_->result.is_object() ? signature_->result.kind() : part_type(part)};
+        }
+    }
 	for (uint32_t p = 0; p < body.parameter_count; ++p)
 	{
 		AbiParam param;
@@ -1018,6 +1046,11 @@ void FunctionSelector::emit_call(uint32_t id)
 	call.aux = arg_mask;
 	call.sub = pack_narrow_arguments(narrow_mask);
 	call.aux2 = layout.stack_bytes;
+    if(out_->record_abi_calls && target.kind==OperandKind::Symbol) {
+        const auto count=static_cast<uint8_t>(layout.result_parts);
+        const auto reg=count ? layout.result_part[0].reg : kNoReg;
+        out_->abi_calls.push_back({target.symbol,inst.type.kind(),reg,count,arg_mask,layout.stack_bytes});
+    }
 	call.flags |= boundary_flags(*sig) | cold_call_flags(program_, callee, cell);
 	// O1+: a direct strlen call of one pointer (in rdi) with a 64-bit
 	// result first probes the string's first 16 bytes inline and calls

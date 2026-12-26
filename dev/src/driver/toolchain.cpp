@@ -1293,7 +1293,7 @@ struct UnitWork
 };
 
 void report_unit(const std::string& path, double front_ms, double back_ms, const native::ObjectStats& stats,
-	const UnitWork& work, const native::object::ObjectFile& object)
+	const UnitWork& work, const native::object::ObjectFile& object,const lower::LoweringCounters& lowered)
 {
 #if CPPGM_TELEMETRY_ENABLED
 	uint64_t bytes = 0;
@@ -1308,6 +1308,21 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " relax_offset_queries=" << stats.emit.relax_offset_queries << " relax_prefix_steps=" << stats.emit.relax_prefix_steps
               << " short_branches=" << stats.emit.short_branches << " long_branches=" << stats.emit.long_branches
               << " code_fixups=" << stats.emit.fixups
+              << " abi_layout_requests=" << stats.select.abi_layout_requests << " abi_layout_hits=" << stats.select.abi_layout_hits
+              << " abi_layout_misses=" << stats.select.abi_layout_misses << " abi_layout_builds=" << stats.select.abi_layout_builds
+              << " abi_object_eightbyte_visits=" << stats.select.abi_object_eightbyte_visits
+              << " abi_memory_arguments=" << stats.select.abi_memory_arguments << " abi_gpr_parts=" << stats.select.abi_gpr_parts
+              << " abi_xmm_parts=" << stats.select.abi_xmm_parts << " abi_stack_parts=" << stats.select.abi_stack_parts
+              << " abi_stack_bytes=" << stats.select.abi_stack_bytes << " abi_sret_results=" << stats.select.abi_sret_results
+              << " abi_result_parts=" << stats.select.abi_result_parts
+              << " function_symbol_requests=" << lowered.function_symbol_requests
+              << " function_symbol_hits=" << lowered.function_symbol_hits << " function_symbol_misses=" << lowered.function_symbol_misses
+              << " mangled_names=" << lowered.mangled_names
+              << " abi_mangle_substitution_lookups=" << lowered.abi_mangle.substitution_lookups
+              << " abi_mangle_substitution_hits=" << lowered.abi_mangle.substitution_hits
+              << " abi_mangle_substitution_entries=" << lowered.abi_mangle.substitution_entries
+              << " abi_mangle_output_bytes=" << lowered.abi_mangle.output_bytes
+              << " abi_mangle_entity_references=" << lowered.abi_mangle.entity_references
 			  << " sections=" << stats.sections << " symbols=" << stats.symbols << " relocations=" << stats.relocations
 			  << " landings=" << stats.landings << " lsdas=" << stats.lsdas << " unwind_bytes=" << stats.unwind_bytes
 			  << " eh_walks=" << stats.select.eh_walks << " eh_states=" << stats.select.eh_states
@@ -1681,6 +1696,58 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             path,0,0,true});
                         continue;
                     }
+                    const auto& program=lowering.program();
+                    const auto* entity=definition.entity;
+                    const auto fail_abi=[&](const char* why) {
+                        const uint32_t loc=entity && entity->body && entity->body->body ? entity->body->body->location:kNoLocation;
+                        strict->findings.push_back({"CXN0001",why,loc==kNoLocation?path:unit.positions().file_of(loc),
+                            loc==kNoLocation?0:unit.positions().line_of(loc),loc==kNoLocation?0:unit.positions().column_of(loc),true});
+                    };
+                    if(!entity || !entity->name || !entity->type || !entity->type->canonical ||
+                        definition.symbol>=program.symbols.size() || definition.function_index>=program.functions.size() ||
+                        definition.abi_object_name.empty() || graph.asm_label(entity) || entity->overloadable) {
+                        fail_abi("checked function lacks an exact typed ABI symbol identity");continue;
+                    }
+                    const auto& s=program.symbols[definition.symbol];
+                    const auto& f=program.functions[definition.function_index];
+                    if(s.kind!=lowir::SymbolKind::FunctionDefinition || s.detail!=definition.function_index ||
+                        f.signature>=program.signatures.size()) {
+                        fail_abi("typed function lacks its actual lowered ABI signature");continue;
+                    }
+                    const auto* type=entity->type->canonical;
+                    const auto& sig=program.signatures[f.signature];
+                    const auto scalar=[](const sema::Type* t,bool allow_void) {
+                        if(!t || t->kind!=sema::TypeKind::Fundamental)return false;
+                        return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
+                            t->fundamental==FundamentalType::Bool || (allow_void && t->fundamental==FundamentalType::Void);
+                    };
+                    bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
+                        sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
+                        type->param_count==sig.parameter_count && scalar(type->element,true) &&
+                        sig.result==lowering.storage_type(type->element);
+                    if(valid) {
+                        const auto* params=program.parameters_of(sig);
+                        for(uint32_t i=0;i<type->param_count;++i)
+                            if(!scalar(type->params[i],false) || params[i].type!=lowering.storage_type(type->params[i]) ||
+                               params[i].pass!=ir_model::PPM_DIRECT || params[i].classes || params[i].object_bytes) {
+                                valid=false;break;
+                            }
+                    }
+                    if(!valid) {fail_abi("actual lowered signature differs from the checked scalar source ABI");continue;}
+                    const bool c_name=entity->c_linkage || s.metadata.role==ir_model::SR_ENTRY;
+                    if(c_name ? definition.abi_object_name!=entity->name->spelling :
+                           definition.abi_object_name.compare(0,2,"_Z")!=0) {
+                        fail_abi("actual typed mangler result does not match C or Itanium symbol contract");continue;
+                    }
+                    const bool fallback=s.metadata.binding==ir_model::SBM_INTERNAL && !s.metadata.object;
+                    const auto name_id=s.metadata.object?s.metadata.object:s.name;
+                    std::string name=program.spelling(name_id);
+                    if(fallback)name="@"+name;
+                    else if(name!=definition.abi_object_name) {
+                        fail_abi("lowered object name differs from actual typed ABI mangler result");continue;
+                    }
+                    strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
+                        static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
@@ -1841,6 +1908,17 @@ bool write_compile_facts(const Invocation& invocation, const lowir::Program& pro
     }
     output.close();
     return bool(output);
+}
+
+void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& stats)
+{
+    report.abi_functions=stats.abi_functions;
+    report.abi_calls=stats.abi_calls;
+    report.abi_parameter_checks=stats.abi_parameter_checks;
+    report.abi_return_checks=stats.abi_return_checks;
+    report.abi_register_arguments=stats.abi_register_arguments;
+    report.abi_stack_arguments=stats.abi_stack_arguments;
+    report.abi_stack_argument_bytes=stats.abi_stack_argument_bytes;
 }
 
 // The actual serializer and the existing native ELF reader are independent
@@ -2054,6 +2132,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 strict.findings.push_back({"CXN0001",why,input->name,0,0,true});
                 return strict_result(invocation,strict);
             };
+            capture_abi_stats(strict,stats);
             strict.machine_mir_instructions=stats.select.mir_instructions;
             strict.machine_pruned_functions=stats.pruned_machine_symbols.size();
             for(const auto& r:stats.retained_machine_ranges)
@@ -2064,6 +2143,29 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return fail("pruned machine code has no unique checked definition");
             if(!expected_machine_symbols.empty())
                 return fail("machine selection did not account for every checked definition");
+            if(strict.abi_functions!=stats.retained_machine_ranges.size()+stats.pruned_machine_symbols.size())
+                return fail("native ABI verification did not cover actual selected functions");
+            std::unordered_map<uint32_t,const NativeStrictReport::AbiSymbolIdentity*> source_names;
+            for(const auto& source:strict.abi_source_symbols)
+                if(!source_names.emplace(source.symbol,&source).second)
+                    return fail("duplicate checked source ABI symbol identity");
+            for(const auto& r:stats.retained_machine_ranges) {
+                const auto it=source_names.find(r.lowir_symbol);
+                if(it==source_names.end() || r.object_symbol>=object.symbols.size())
+                    return fail("emitted object symbol lacks checked typed ABI identity");
+                const auto& actual=object.symbols[r.object_symbol];
+                const auto& expected=*it->second;
+                const auto binding=expected.binding==ir_model::SBM_INTERNAL ? native::object::Binding::Local :
+                    (expected.binding==ir_model::SBM_WEAK?native::object::Binding::Weak:native::object::Binding::Global);
+                if(actual.name>=object.strings.size() || actual.binding!=binding ||
+                   static_cast<uint8_t>(actual.visibility)!=expected.visibility ||
+                   expected.name!=object.symbol_name(r.object_symbol))
+                    return fail("actual emitted object symbol disagrees with typed ABI name/binding/visibility");
+                ++strict.abi_symbol_checks;
+                if(expected.kind==1)++strict.abi_mangled_symbols;
+                if(expected.kind==2)++strict.abi_c_linkage_symbols;
+            }
+            strict.validated_abi=true;
             const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
             strict.machine_functions=machine.functions;
             strict.machine_instructions=machine.instructions;
@@ -2112,6 +2214,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	catch (const native::BackendError& e)
 	{
         if(invocation.native_strict && strict.source_accepted()) {
+            capture_abi_stats(strict,stats);
             strict.findings.push_back({"CXN0001","native machine lowering failed: "+std::string(e.what()),input->name,0,0,true});
             return strict_result(invocation,strict);
         }
@@ -2129,7 +2232,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		return false;
 	}
 	if (invocation.stats)
-		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object);
+		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
 	report_census(stats);
 	return true;
 }

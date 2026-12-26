@@ -293,7 +293,7 @@ SEMANTIC_KEYS=("class_layout_requests","class_layout_hits","class_layout_misses"
                "class_layout_bases","layout_work_steps","empty_layout_probes","empty_layout_conflict_checks",
                "constant_evaluations","constant_steps","base_steps","virtual_slots",
                "virtual_slot_requests","virtual_slot_hits","virtual_slot_builds")
-STRICT_SCOPE="native-machine-scope-v1"
+STRICT_SCOPE="native-abi-scope-v1"
 
 if __name__=="__main__":
     main()

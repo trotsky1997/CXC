@@ -30,21 +30,27 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-machine-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-abi-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
             for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks","objectLayoutChecks","objectLifetimeChecks","memberAccessChecks","objectCallChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             for counter in ("machineFunctions","machineInstructions","machineCodeBytes","machineBranchChecks",
                             "machineRelocationChecks","machineSectionChecks","machineSymbolChecks",
-                            "machineMirInstructions","machinePrunedFunctions","objectBytes"):
+                            "machineMirInstructions","machinePrunedFunctions","objectBytes",
+                            "abiFunctions","abiCalls","abiParameterChecks","abiReturnChecks","abiRegisterArguments",
+                            "abiStackArguments","abiStackArgumentBytes","abiSymbolChecks","abiMangledSymbols","abiCLinkageSymbols"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
-            assert isinstance(summary["validatedMachine"],bool) and isinstance(summary["validatedObject"],bool),summary
+            assert isinstance(summary["validatedMachine"],bool) and isinstance(summary["validatedObject"],bool) and isinstance(summary["validatedABI"],bool),summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
                 assert summary["functions"]>0 and summary["initializedFunctions"]>0 and summary["typeIdentityChecks"]>0,summary
-                assert summary["validatedMachine"] and summary["validatedObject"],summary
+                assert summary["validatedMachine"] and summary["validatedObject"] and summary["validatedABI"],summary
+                assert summary["abiFunctions"]==summary["machineFunctions"]+summary["machinePrunedFunctions"],summary
+                assert summary["abiParameterChecks"]==summary["abiRegisterArguments"]+summary["abiStackArguments"],summary
+                assert summary["abiStackArgumentBytes"]==summary["abiStackArguments"]*8,summary
+                assert summary["abiReturnChecks"]>=summary["abiFunctions"] and summary["abiSymbolChecks"]==summary["machineFunctions"],summary
                 assert 0<summary["machineFunctions"]<=summary["functions"],summary
                 assert summary["machineInstructions"]>=summary["machineFunctions"] and summary["machineCodeBytes"]>=summary["machineInstructions"],summary
                 assert summary["machineMirInstructions"]>0 and summary["machineSectionChecks"]>0 and summary["machineSymbolChecks"]>=summary["machineFunctions"],summary
@@ -58,7 +64,7 @@ def main():
                 assert actual.returncode==runtime_exit,(name,actual.returncode)
             else:
                 assert r.returncode!=0 and not summary["accepted"] and not exe.exists() and not obj.exists(),(name,r.returncode,summary)
-                assert not summary["validatedMachine"] and not summary["validatedObject"],summary
+                assert not summary["validatedMachine"] and not summary["validatedObject"] and not summary["validatedABI"],summary
                 found=[e for e in diagnostics if e.get("code")==expected and
                        Path(e.get("file","")).name==(presumed_file or src.name) and e.get("line")==line and e.get("column")==column and
                        e.get("unsupported")==(expected=="CXN0001")]
@@ -272,6 +278,31 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
             assert not any(e.get("accepted") is True for e in events)
             observations[name+"-negative"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
+        for name in ("abi-stack-args","abi-return-width","abi-sysv-explicit"):
+            run(name,runtime_exit=42)
+            summary=observations[name]["summary"]
+            assert summary["validatedABI"] and summary["abiCalls"]>0,summary
+        stack=observations["abi-stack-args"]["summary"]
+        # Six register arguments and two stack arguments on both the actual
+        # callee entry and outgoing call. No duplicated classifier invocation.
+        assert (stack["abiParameterChecks"],stack["abiRegisterArguments"],stack["abiStackArguments"],
+                stack["abiStackArgumentBytes"])==(16,12,4,32),stack
+        returns=observations["abi-return-width"]["summary"]
+        assert returns["abiCLinkageSymbols"]>=1 and returns["abiMangledSymbols"]>=2,returns
+        for name,line,column in (("abi-unknown-extern",2,19),("abi-variadic",1,1),
+                                  ("abi-pointer",1,1),("abi-weak",1,1),
+                                  ("abi-asm-label",1,1),("abi-noreturn",1,1)):
+            run(name,"CXN0001",line,column)
+        for name,line,column in (("abi-ms-abi",1,16),("abi-gnu-convention",1,3),("abi-clang-convention",1,3)):
+            src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())
+            obj=d/(name+".o");obj.unlink(missing_ok=True)
+            report=d/(name+".jsonl");report.unlink(missing_ok=True)
+            r=subprocess.run([*map(str,profile),"--strict","--safety-report="+str(report),str(src),"-c","-o",str(obj)],cwd=d,capture_output=True,timeout=60)
+            diagnostic=r.stderr.decode(errors="replace")
+            assert r.returncode!=0 and not obj.exists() and f"{src}:{line}:{column}: unsupported Native calling convention" in diagnostic,(name,diagnostic)
+            events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
+            assert not any(e.get("accepted") is True for e in events)
+            observations[name]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         # Same already-real source/CFG controls now prove actual emitted
         # instruction and direct-control coverage; no duplicate program run.
         assert observations["direct-call"]["summary"]["machineBranchChecks"]>0
@@ -292,5 +323,5 @@ def main():
         assert not any(e.get("accepted") is True or e.get("validatedMachine") is True for e in events)
         observations["machine-unsupported-target"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S11 validated emitted machine bytes and object publication, inherited proof PASS")
+        print("actual Native Strict S12 fixed scalar ABI actual call/entry/symbol proof, inherited machine and object proof PASS")
 if __name__=="__main__":main()

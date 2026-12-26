@@ -1,4 +1,5 @@
 #include <cstring>
+#include <string_view>
 
 #include "syntax/parser.h"
 
@@ -8,6 +9,21 @@
 namespace syntax {
 
 namespace {
+
+// These explicit alternate calling conventions must not disappear into
+// the generic ignored-attribute path. The current Native ABI implements
+// the default Linux SysV boundary, not these alternate contracts.
+bool UnsupportedCallingConvention(std::string_view name)
+{
+    if(name.size()>4 && name.starts_with("__") && name.ends_with("__"))
+        name=name.substr(2,name.size()-4);
+    for(auto unsupported:{"ms_abi","stdcall","fastcall","thiscall","vectorcall","regparm",
+                          "sseregparm","preserve_most","preserve_all","preserve_none","swiftcall",
+                          "swiftasynccall","aarch64_vector_pcs","aarch64_sve_pcs","pcs"})
+        if(name==unsupported)return true;
+    // Explicit sysv_abi names the actual current x86-64 default.
+    return false;
+}
 
 void AlignmentType(Attribute& attribute, TypeId* type)
 {
@@ -157,6 +173,8 @@ void Parser::constrained_placeholder(DeclSpecifier& specifier, Name* constraint)
 
 bool Parser::gnu_attribute(const char* spelling, Attribute& attribute, bool& kept)
 {
+    if(UnsupportedCallingConvention(spelling))
+        throw ParseError(attribute.location,"unsupported Native calling convention");
 	if (std::strcmp(spelling, "cleanup") == 0 || std::strcmp(spelling, "__cleanup__") == 0)
 	{
 		attribute.kind = AttributeKind::Cleanup;
@@ -369,6 +387,10 @@ bool Parser::collect_attribute_specifiers(Attribute*& list, bool* standard, CAli
 				const char* space = token.name_space != nullptr ? token.name_space->spelling : nullptr;
 				const bool gnu = space != nullptr &&
 					(std::strcmp(space, "gnu") == 0 || std::strcmp(space, "__gnu__") == 0);
+                if(space && token.name && (gnu || std::strcmp(space,"clang")==0 ||
+                    std::strcmp(space,"__clang__")==0 || std::strcmp(space,"msvc")==0) &&
+                    UnsupportedCallingConvention(token.name->spelling))
+                    throw ParseError(attribute.location,"unsupported Native calling convention");
 				const bool wasm = space != nullptr && std::strcmp(space, "clang") == 0 && token.name != nullptr &&
 					target_model::wasm_function_attribute(token.name->spelling, token.name->length) !=
 						target_model::WasmFunctionAttribute::None;

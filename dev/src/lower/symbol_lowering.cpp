@@ -1201,9 +1201,13 @@ lowir::SymbolId ProgramLowering::function_symbol(const sema::FunctionEntity* fun
 	// A block-scope declaration names the function it denotes (3.5p6).
 	if (function->denotes != nullptr)
 		function = function->denotes;
+    ++counters_.function_symbol_requests;
 	const uint32_t found = symbols_.find(function);
-	if (found != PointerMap::kMissing)
+	if (found != PointerMap::kMissing) {
+        ++counters_.function_symbol_hits;
 		return found;
+    }
+    ++counters_.function_symbol_misses;
 	const std::string object = function_object(function, EntryVariant::Complete);
 	lowir::SymbolId symbol = lowir::kNoId;
 	if (unit_local(function))
@@ -1214,6 +1218,7 @@ lowir::SymbolId ProgramLowering::function_symbol(const sema::FunctionEntity* fun
 	else
 		symbol = external_symbol(object, function_spelling(function));
 	symbols_.set(function, symbol);
+    if(definition_identities_) strict_function_names_.emplace(symbol,object);
 	if (target_model::is_wasm(program_.target))
 		function_bindings(function, symbol, object);
 	if (program_.symbols[symbol].kind == lowir::SymbolKind::Unresolved)

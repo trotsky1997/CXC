@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <string>
+namespace lowir { struct Program; }
+namespace native {
+struct Function;
+struct NativeStrictAbiResult {
+    std::string unsupported;
+    uint32_t instruction=UINT32_MAX;
+    std::size_t functions=0,calls=0,parameter_checks=0,return_checks=0;
+    std::size_t register_arguments=0,stack_arguments=0,stack_argument_bytes=0;
+    bool supported() const {return unsupported.empty();}
+};
+// Read actual final selected MIR, not a second call-classification pass.
+// Only the closed Linux x86-64 fixed direct scalar profile is admitted.
+NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program&,uint32_t symbol,
+                                                const Function&);
+}
