@@ -14,4 +14,8 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
 // member order, TLS identities and archive index are checked independently.
 bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>&,
                                       uint64_t& member_count,std::string& error);
+// Combined-only scoped cstdlib: real three provider members, one shared
+// host allocator in the previously validated selected stdio archive.
+bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>&,
+                                        uint64_t& member_count,std::string& error);
 }

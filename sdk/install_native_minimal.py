@@ -77,6 +77,12 @@ FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,
     ("algorithm","utility","type_traits","iterator"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
     ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp"))
+CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
+CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
+CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
+CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib"),
+                 ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"))
+CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -163,7 +169,7 @@ def publish_new(source,destination):
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -192,6 +198,7 @@ def main():
     freestanding_errno="freestanding-errno" in selected
     freestanding_stdio="freestanding-stdio" in selected
     freestanding_headers="freestanding-headers" in selected
+    freestanding_cstdlib="freestanding-cstdlib" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -209,6 +216,8 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_cstdlib and version.get("freestandingCstdlibScope")!="native-freestanding-cstdlib-v1":
+        raise ValueError("selected CXC lacks actual scoped freestanding cstdlib provider")
     if (freestanding_stdio or freestanding_headers) and version.get("freestandingRuntimeScope")!="native-freestanding-runtime-v1":
         raise ValueError("selected CXC lacks actual scoped freestanding runtime profile")
     if freestanding_errno and version.get("freestandingErrnoScope")!="native-freestanding-errno-v1":
@@ -383,6 +392,34 @@ def main():
                 rel=FREESTANDING_HEADERS_INCLUDE+"/"+name
                 (stage/rel).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(src,stage/rel);files[rel]={"kind":"native-freestanding-header"};freestanding_header_bytes+=size
+        cstdlib_header_bytes=cstdlib_archive_bytes=cstdlib_object_bytes=cstdlib_elapsed=cstdlib_members=0
+        if freestanding_cstdlib:
+            # Combined profile shares the actual host allocator already
+            # provided by the stdio archive. Compile only the three actual
+            # cstdlib providers against the genuine private core+errno
+            # manifest, in an output-only sibling as for stdio.
+            for original,name in CSTDLIB_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding cstdlib header")
+                rel=CSTDLIB_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-cstdlib-header"};cstdlib_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-cstdlib-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in CSTDLIB_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-errno","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"runtime/include","-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual freestanding cstdlib object")
+                    cstdlib_elapsed+=elapsed;cstdlib_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/CSTDLIB_ARCHIVE).write_bytes(image);files[CSTDLIB_ARCHIVE]={"kind":"native-cstdlib-archive"}
+            cstdlib_archive_bytes=len(image);cstdlib_members=len(actual_members)
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -409,7 +446,10 @@ def main():
                 d["work"]["stdioArchiveBytes"]!=stdio_archive_bytes or d["work"]["stdioArchiveMembers"]!=stdio_members or
                 (freestanding_stdio and d["components"]["freestanding-stdio"]["headerExtentBytes"]!=stdio_header_bytes) or
                 d["work"]["freestandingHeaderFiles"]!=(len(FREESTANDING_HEADERS) if freestanding_headers else 0) or
-                (freestanding_headers and d["components"]["freestanding-headers"]["headerExtentBytes"]!=freestanding_header_bytes)):
+                (freestanding_headers and d["components"]["freestanding-headers"]["headerExtentBytes"]!=freestanding_header_bytes) or
+                d["work"]["cstdlibHeaderFiles"]!=(len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0) or
+                d["work"]["cstdlibArchiveBytes"]!=cstdlib_archive_bytes or d["work"]["cstdlibArchiveMembers"]!=cstdlib_members or
+                (freestanding_cstdlib and d["components"]["freestanding-cstdlib"]["headerExtentBytes"]!=cstdlib_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -445,6 +485,8 @@ def main():
             "stdioHeaderFiles":len(STDIO_HEADERS) if freestanding_stdio else 0,"stdioHeaderBytes":stdio_header_bytes,
             "stdioArchiveBytes":stdio_archive_bytes,"stdioObjectBytes":stdio_object_bytes,"stdioArchiveMembers":stdio_members,"stdioCompileElapsedNs":stdio_elapsed,
             "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
+            "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
+            "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
             "discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)

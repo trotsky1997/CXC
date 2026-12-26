@@ -2008,7 +2008,7 @@ RValue FunctionLowering::comparison(const syntax::BinaryExpr& expr, const RValue
 		return vector_compare(expr, left, right);
 	if (type->unqualified->kind == sema::TypeKind::Complex)
 		return logical_result(complex_equal(expr.op == TokenKind::OP_EQ, type, left, right), expr.facts->type);
-	return scalar_comparison(expr.op, type, left, right, expr.facts->type);
+	return integer_rule_operation(expr,scalar_comparison(expr.op, type, left, right, expr.facts->type));
 }
 
 RValue FunctionLowering::scalar_comparison(

@@ -22,7 +22,7 @@ unsigned scalar_payload(TypeKind kind) {
     switch(kind) {
     case TypeKind::U8:return 1; // actual C++ bool ABI payload, not SSA-only i1
     case TypeKind::I32: case TypeKind::U32:return 4;
-    case TypeKind::Ptr:return 8;
+    case TypeKind::I64: case TypeKind::Ptr:return 8;
     default:return 0;
     }
 }

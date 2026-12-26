@@ -53,7 +53,7 @@ bool precise_compare(Type t,C c) {
     return (t.kind()==K::U32&&unsigned_pred)||(t.kind()==K::I32&&!unsigned_pred);
 }
 }
-NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& body,uint64_t budget){
+NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& body,uint64_t budget,const std::unordered_set<lowir::InstId>* source_operations){
     NativeIntegerRuleResult out;
     const auto fail=[&](lowir::InstId id,const char* code,const char* why,bool unsupported=true){
         if(out.findings.size()<64)out.findings.push_back({id,code,why,unsupported});
@@ -122,7 +122,25 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             const auto r=in.result;const bool result=r<temps.size();
             const auto op=in.op;const auto type=in.type;
             const auto a=in.ops[0],c=in.ops[1];
-            if(op==Opcode::Store) {
+            // LowIR I64 is signless. Only source-matched actual LP64
+            // unsigned operations reach this separately checked branch.
+            // Never treat its uint64 range as an int64 interval, and
+            // never infer an unsigned operation from a naked I64 width.
+            if(type.kind()==K::I64&&source_operations&&source_operations->count(id)) {
+                ++out.checks;
+                const auto predicate=static_cast<C>(in.sub);
+                const bool cmp=op==Opcode::Compare&&(predicate==C::Eq||predicate==C::Ne||
+                    predicate==C::Ult||predicate==C::Ule||predicate==C::Ugt||predicate==C::Uge);
+                const bool sub=op==Opcode::Binary&&in.sub==static_cast<uint8_t>(B::Sub);
+                if(!result||in.flags||in.extra_count||in.ops[2].kind!=ValueKind::None||(!cmp&&!sub))
+                    fail(id,"CXN0001","actual unsigned LP64 operation outside checked comparison/subtraction");
+                else {
+                    // Unsigned subtraction is defined modulo 2^64;
+                    // no nowrap assertion or signed interval inference.
+                    if(cmp)++out.wide_comparisons;else ++out.wide_subtractions;
+                    ++out.proved;out.proved_instructions.push_back(id);
+                }
+            }else if(op==Opcode::Store) {
                 if(c.is(ValueKind::Slot)&&c.index<state.slots.size()){
                     state.slots[c.index]=get(a,body.slots[c.index].type);++version[c.index];
                 }else {if(!spend(state.slots.size()))return out;forget();}

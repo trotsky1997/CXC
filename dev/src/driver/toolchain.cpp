@@ -58,6 +58,7 @@
 #include "native/backend_error.h"
 #include "native/link/linker.h"
 #include "native/link/inputs.h"
+#include "native/link/runtime_library.h"
 #include "native/object/elf_object.h"
 #include "native/object/macho_object.h"
 #include "native/object/object_compiler.h"
@@ -335,6 +336,7 @@ struct Input
     bool sdk_network=false;
     bool sdk_errno=false;
     bool sdk_stdio=false;
+    bool sdk_cstdlib=false;
 };
 
 struct Invocation
@@ -422,7 +424,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -924,6 +926,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.stdio_include_dir);
         if(invocation.native_sdk.freestanding_headers_selected)
             options.system_include_paths.push_back(invocation.native_sdk.freestanding_include_dir);
+        if(invocation.native_sdk.cstdlib_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.cstdlib_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1072,6 +1076,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.sdk_network=arg=="--sdk-component=network";
             invocation.sdk_stdio=arg=="--sdk-component=freestanding-stdio"||arg=="--sdk-component=freestanding-runtime";
             invocation.sdk_freestanding_headers=arg=="--sdk-component=freestanding-headers"||arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_cstdlib=arg=="--sdk-component=freestanding-runtime";
             invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
@@ -1360,7 +1365,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0) ||
+           (invocation.sdk_cstdlib && invocation.native_sdk.cstdlib_archive_image.empty()) ||
            (invocation.sdk_stdio && invocation.native_sdk.stdio_archive_image.empty()) ||
            (invocation.sdk_errno && invocation.native_sdk.errno_archive_image.empty()) ||
            (invocation.sdk_network && invocation.native_sdk.network_archive_image.empty()) ||
@@ -1413,8 +1419,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.system_archive,false,false,false,true});
             if(invocation.sdk_network)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.network_archive,false,false,false,false,true});
-            // Scoped FILE archive first; its actual unresolved errno/base
-            // dependencies are consumed by the following selected archives.
+            // Combined cstdlib has three actual providers and consumes
+            // the one shared host allocator from the following FILE archive.
+            // Its remaining errno/base dependencies follow both.
+            if(invocation.sdk_cstdlib)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.cstdlib_archive,false,false,false,false,false,false,false,true});
             if(invocation.sdk_stdio)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.stdio_archive,false,false,false,false,false,false,true});
             if(invocation.sdk_errno)
@@ -1853,7 +1862,10 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
     for(uint32_t i=0;i<program.functions.size();++i)if(functions.count(i)) {
         const auto& f=program.functions[i];++report.integer_rule_functions;
         if(!f.body) {report.findings.push_back({"CXN0001","missing actual integer rule function",path,0,0,true});return;}
-        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget);
+        const auto& operations=functions.at(i);
+        const std::unordered_set<lowir::InstId> selected(operations.begin(),operations.end());
+        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected);
+        report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         budget-=r.work_steps;
         report.integer_rule_checks+=r.checks;report.integer_rule_proved+=r.proved;
         report.integer_rule_work_steps+=r.work_steps;report.integer_rule_state_cells+=r.state_cells;
@@ -1873,6 +1885,9 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         }
         if(report.findings.size()>=64)return;
     }
+    if(report.wide_comparisons!=report.wide_lowir_comparisons||
+       report.wide_subtractions!=report.wide_lowir_subtractions)
+        report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction proof differs from typed source operations",path,0,0,true});
 }
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
@@ -1943,7 +1958,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         // The summary's admission set is valid only while the graph is
         // live. Independent providers have an empty set; actual dependent
         // providers and consumers get only their exact imported bindings.
-        std::unordered_set<const sema::FunctionEntity*> imported_entities;
+        std::unordered_set<const sema::FunctionEntity*> imported_entities,support_entities,used_support_entities;
         struct ModuleBindingGuard {
             sema::NativeStrictSummarySet* summary;
             const std::unordered_set<const sema::FunctionEntity*>* previous;
@@ -1982,6 +1997,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			std::cerr << "ERROR: " << unit.error() << std::endl;
 			return false;
 		}
+        if(program_unit&&program_unit->support&&!unit.dependency_headers(true).empty()) {
+            std::cerr<<"ERROR: Strict module support source does not admit included declarations\n";return false;
+        }
         if(importer) {
             uint32_t location;std::string error;
             if(!load_native_module_imports(provider_document,module_imports,options.cxx_edition,
@@ -2024,6 +2042,24 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 if(group)for(const auto& binding:module_bindings)
                     imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
             } else analyzer.analyze(unit.tree());
+            if(program_unit&&program_unit->provider&&group->source_groups) {
+                auto& own=*invocation.ownership;
+                for(const auto& entry:provider_document.declarations) {
+                    const auto* f=sema::NativeModuleSupportDeclaration(entry,graph);
+                    if(!f)continue;
+                    std::string name;sema::NativeStrictSummarySet::Signature sig;
+                    sema::NativeStrictSummarySet::external_name(*f,graph,name);
+                    const auto found=own.external.find(name);
+                    const auto* prior=found==own.external.end()?nullptr:&own.functions[found->second];
+                    if(!prior||prior->unit>=own.units||prior->unit>=group->units.size()||
+                       !group->units[prior->unit].support||group->units[prior->unit].package!=program_unit->package||
+                       !sema::NativeStrictSummarySet::signature(*f,sig)||sig!=prior->signature||
+                       !support_entities.insert(f).second||!imported_entities.insert(f).second) {
+                        const auto* why="Strict module provider support declaration has no matching prior same-package definition";
+                        std::cerr<<"ERROR: "<<unit.describe(entry.declaration->location,why)<<'\n';return false;
+                    }
+                }
+            }
             if(invocation.typed_facts_result) {
                 std::vector<sema::NativeTypedImport> imports;
                 std::vector<sema::NativeTypedImportOrigin> origins;
@@ -2074,9 +2110,24 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
                 auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership);
+                if(program_unit&&program_unit->support) {
+                    if(result.checked_functions.empty()) {
+                        std::cerr<<"ERROR: Strict module support requires actual checked scalar definitions\n";return false;
+                    }
+                    for(const auto* f:result.checked_functions) {
+                        std::string name;sema::NativeStrictSummarySet::Signature sig;
+                        if(!f||!sema::NativeStrictSummarySet::external_name(*f,graph,name)||name=="main"||
+                           native::runtime_provides(name.c_str())||
+                           !sema::NativeStrictSummarySet::signature(*f,sig)||sig.result>3||
+                           std::any_of(sig.parameters.begin(),sig.parameters.end(),[](uint8_t tag){return !tag||tag>3;})) {
+                            std::cerr<<"ERROR: Strict module support requires direct C-linkage scalar definitions\n";return false;
+                        }
+                    }
+                }
                 if(provider) {
                     const auto module=sema::CheckNativeModuleProvider(provider_document,unit.tree(),graph,result,
-                        unit.builtin_begin(),unit.builtin_end(),program_unit&&!program_unit->imports.empty());
+                        unit.builtin_begin(),unit.builtin_end(),program_unit&&!program_unit->imports.empty(),
+                        program_unit&&group->source_groups?&support_entities:nullptr);
                     if(!module.accepted()) {
                         for(const auto& finding:module.findings)
                             std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
@@ -2084,7 +2135,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     auto& bmi=*module_result;
                     bmi.module=module.module;bmi.edition=options.cxx_edition;
-                    bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked);
+                    bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked-module.support_declarations);
+                    if(program_unit&&group->source_groups) {
+                        program_unit->support_bindings=module.support_declarations;
+                        group->support_bindings+=module.support_declarations;
+                    }
                     bmi.private_functions=static_cast<uint32_t>(module.private_functions.size());
                     for(const auto& e:module.exports) {
                         NativeModuleBmiRecord record;
@@ -2122,6 +2177,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->array_write_checks += result.array_write_checks;
                 strict->byte_read_checks += result.byte_read_checks;
                 strict->byte_write_checks += result.byte_write_checks;
+                strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
                 strict->shared_loan_checks+=result.shared_loan_checks;
@@ -2233,7 +2289,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     const auto scalar=[](const sema::Type* t,bool allow_void) {
                         if(!t || t->kind!=sema::TypeKind::Fundamental)return false;
                         return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
-                            t->fundamental==FundamentalType::Bool || (allow_void && t->fundamental==FundamentalType::Void);
+                            t->fundamental==FundamentalType::Bool ||
+                            (t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+                             FundamentalTypeSize(t->fundamental,t->target)==8) ||
+                            (allow_void && t->fundamental==FundamentalType::Void);
                     };
                     bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
@@ -2300,7 +2359,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             strict->findings.push_back({"CXN0001","in-process call summary lacks actual checked definition or exceeds graph budget",path,
                                 unit.positions().line_of(e.location),unit.positions().column_of(e.location),true});break;
                         }
+                        if(program_unit&&support_entities.count(e.callee)) {
+                            const auto found=own.ids.find(target);
+                            if(found==own.ids.end()||own.functions[found->second].unit>=group->units.size()||
+                               !group->units[own.functions[found->second].unit].support||
+                               group->units[own.functions[found->second].unit].package!=program_unit->package) {
+                                strict->findings.push_back({"CXN0001","Strict module support call lacks checked same-package physical definition",path,
+                                    unit.positions().line_of(e.location),unit.positions().column_of(e.location),true});break;
+                            }
+                            used_support_entities.insert(e.callee);group->used_support_units.insert(own.functions[found->second].unit);
+                            ++program_unit->support_calls;++group->support_calls;
+                        }
                     }
+                    if(program_unit&&used_support_entities.size()!=support_entities.size())
+                        strict->findings.push_back({"CXN0001","Strict module provider has unused support prototype",path,0,0,true});
+                    if(program_unit&&program_unit->support)program_unit->support_functions=emitted_symbols.size();
                     ++own.units;
                 }
                 if(provider && !provider_export_entities.empty())
@@ -2341,6 +2414,35 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if(valid){
                         const auto& ins=actual.body->instructions[actual.instruction];
                         const auto* src=actual.expression;
+                        const auto wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!(t->cv&~sema::kConst)&&
+                                t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
+                        const auto effective=[](const syntax::Expr* e)->const sema::Type* {
+                            if(!e||!e->facts)return nullptr;
+                            const auto* c=e->facts->conversion;
+                            return c&&c->form==sema::ConversionForm::Standard?c->result:e->facts->type;
+                        };
+                        if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
+                           src->kind==syntax::ExprKind::Binary) {
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
+                            valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
+                            if(valid&&b.op==TokenKind::OP_MINUS)
+                                valid=wide(src->facts->type)&&ins.op==lowir::Opcode::Binary&&ins.sub==static_cast<uint8_t>(lowir::BinaryOp::Sub);
+                            else if(valid) {
+                                using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
+                                switch(b.op) {
+                                case TokenKind::OP_EQ:expected=C::Eq;break;case TokenKind::OP_NE:expected=C::Ne;break;
+                                case TokenKind::OP_LT:expected=C::Ult;break;case TokenKind::OP_LE:expected=C::Ule;break;
+                                case TokenKind::OP_GT:expected=C::Ugt;break;case TokenKind::OP_GE:expected=C::Uge;break;
+                                default:known=false;break;
+                                }
+                                valid=known&&src->facts->type->fundamental==FundamentalType::Bool&&
+                                    ins.op==lowir::Opcode::Compare&&ins.sub==static_cast<uint8_t>(expected);
+                            }
+                        } else {
                         valid=src&&src->facts&&src->facts->type&&ins.type==lowering.storage_type(src->facts->type)&&
                             (ins.type.kind()==lowir::TypeKind::I32||ins.type.kind()==lowir::TypeKind::U32);
                         if(valid&&src->kind==syntax::ExprKind::Binary){
@@ -2362,6 +2464,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             valid=ins.op==lowir::Opcode::Unary&&((op==TokenKind::OP_MINUS&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg))||
                                  (op==TokenKind::OP_COMPL&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::BitNot)));
                         }else valid=false;
+                        }
                     }
                     if(!valid)strict->findings.push_back({"CXN0001","typed integer operation differs from actual lowered identity",path,0,0,true});
                     else {integer_functions->at(f->second).push_back(actual.instruction);pending_integer.erase(e);}
@@ -3725,8 +3828,9 @@ int compile_strict_program(Invocation& invocation)
     }
     if(verified.empty()||summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
     if(invocation.module_program && (invocation.module_program->registry.reads()!=invocation.module_program->providers ||
-       invocation.module_program->calls!=summary.cross_edges)) {
-        std::cerr<<"ERROR: Strict module program actual import call edges disagree with checked combined source proof\n";
+       invocation.module_program->calls+invocation.module_program->support_calls!=summary.cross_edges ||
+       invocation.module_program->used_support_units.size()!=invocation.module_program->support_units)) {
+        std::cerr<<"ERROR: Strict module program actual import/support call edges or used support units disagree with checked combined source proof\n";
         return EXIT_FAILURE;
     }
     std::ofstream image(object.stage(),std::ios::binary);
@@ -3758,16 +3862,23 @@ int compile_strict_program(Invocation& invocation)
     if(invocation.module_program) {
         const auto& group=*invocation.module_program;
         out<<",\"moduleProgram\":{\"scope\":\"native-strict-module-program-v1\",\"manifestBytes\":"<<group.manifest_bytes
-           <<",\"providerUnits\":"<<group.providers<<",\"importerUnits\":"<<group.units.size()-group.providers
+           <<",\"providerUnits\":"<<group.providers<<",\"importerUnits\":"<<group.units.size()-group.providers-group.support_units
            <<",\"interfaceReads\":"<<group.registry.reads()<<",\"interfaceRecords\":"<<group.registry.records()
            <<",\"interfaceBytes\":"<<group.registry.bytes()<<",\"typedBindings\":"<<group.bindings
            <<",\"importedCalls\":"<<group.calls<<",\"interfaceReuses\":"<<group.reuses
            <<",\"chainScope\":\"native-strict-module-chain-v1\",\"providerImportEdges\":"<<group.provider_import_edges
-           <<",\"providerImportedCalls\":"<<group.provider_import_calls<<",\"units\":[";
+           <<",\"providerImportedCalls\":"<<group.provider_import_calls;
+        if(group.source_groups)out<<",\"groupScope\":\"native-strict-module-source-groups-v1\",\"supportUnits\":"<<group.support_units
+           <<",\"supportBindings\":"<<group.support_bindings<<",\"supportCalls\":"<<group.support_calls;
+        out<<",\"units\":[";
         for(size_t i=0;i<group.units.size();++i) {
             if(i)out<<',';const auto& u=group.units[i];
-            out<<"{\"kind\":\""<<(u.provider?"provider":"importer")<<"\",\"source\":";quote(u.source);
-            out<<",\"module\":";quote(u.module);out<<",\"imports\":[";
+            out<<"{\"kind\":\""<<(u.support?"support":u.provider?"provider":"importer")<<"\",\"source\":";quote(u.source);
+            out<<",\"module\":";quote(u.module);
+            if(group.source_groups){out<<",\"package\":";quote(u.package);
+                out<<",\"supportBindings\":"<<u.support_bindings<<",\"supportCalls\":"<<u.support_calls
+                   <<",\"supportFunctions\":"<<u.support_functions;}
+            out<<",\"imports\":[";
             for(size_t j=0;j<u.imports.size();++j){if(j)out<<',';quote(u.imports[j]);}
             out<<"],\"interfaceRecords\":"<<u.records<<",\"interfaceBytes\":"<<u.bytes
                <<",\"typedBindings\":"<<u.bindings<<",\"importedCalls\":"<<u.calls<<",\"interfaceReuses\":"<<u.reuses<<'}';
@@ -3986,6 +4097,8 @@ int link_mode(const Invocation& invocation)
             throw InvocationError("Native freestanding errno archive is already selected by SDK component");
         if(invocation.sdk_stdio && !input.sdk_stdio && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.stdio_archive))
             throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
+        if(invocation.sdk_cstdlib && !input.sdk_cstdlib && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.cstdlib_archive))
+            throw InvocationError("Native freestanding cstdlib archive is already selected by SDK component");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -3999,9 +4112,16 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_cstdlib) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.cstdlib_archive_members)
+                        throw InvocationError("actual Native freestanding cstdlib archive member closure differs");
+                    stats.sdk_cstdlib_archive=invocation.native_sdk.cstdlib_archive;
+                    stats.sdk_cstdlib_members_decoded=archive.member_decodes;
+                    stats.sdk_cstdlib_members_selected=archive.selected_members;
+                }
                 if(input.sdk_stdio) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.stdio_archive_members)
                         throw InvocationError("actual Native freestanding stdio archive member closure differs");

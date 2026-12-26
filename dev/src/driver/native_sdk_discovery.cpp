@@ -39,6 +39,8 @@ constexpr std::string_view kErrnoArchivePath="sysroot/usr/lib/cxc/freestanding-e
 constexpr std::string_view kStdioIncludePrefix="sysroot/usr/lib/cxc/freestanding-stdio/include/";
 constexpr std::string_view kStdioArchivePath="sysroot/usr/lib/cxc/freestanding-stdio/libcxrt-stdio.a";
 constexpr std::string_view kFreestandingIncludePrefix="sysroot/usr/lib/cxc/freestanding-headers/include/";
+constexpr std::string_view kCstdlibIncludePrefix="sysroot/usr/lib/cxc/freestanding-cstdlib/include/";
+constexpr std::string_view kCstdlibArchivePath="sysroot/usr/lib/cxc/freestanding-cstdlib/libcxrt-cstdlib.a";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -54,7 +56,8 @@ public:
         constexpr size_t core_files=kNativeSdkHeaderCount+2;
         constexpr size_t stdio_start=core_files+8+kNativeSdkCoreHeaderCount+kNativeSdkErrnoHeaderCount+1;
         constexpr size_t freestanding_start=stdio_start+kNativeSdkStdioHeaderCount+1;
-        std::array<bool,freestanding_start+kNativeSdkFreestandingHeaderCount> seen{};
+        constexpr size_t cstdlib_start=freestanding_start+kNativeSdkFreestandingHeaderCount;
+        std::array<bool,cstdlib_start+kNativeSdkCstdlibHeaderCount+1> seen{};
         std::string selected_profile;
         if (!object([&](const std::string& key) {
             unsigned bit = 0;
@@ -84,6 +87,11 @@ public:
                     else if(path==kModuleBmiPath) {component=core_files;wanted_kind="native-module-bmi";}
                     else if(path==kModuleObjectPath) {component=core_files+1;wanted_kind="native-module-object";}
                     else if(path==kNetworkHeaderPath) {component=core_files+6+kNativeSdkCoreHeaderCount;wanted_kind="native-network-header";}
+                    else if(path==kCstdlibArchivePath) {component=cstdlib_start+kNativeSdkCstdlibHeaderCount;wanted_kind="native-cstdlib-archive";}
+                    else if(std::string_view(path).starts_with(kCstdlibIncludePrefix)) {
+                        auto name=std::string_view(path).substr(kCstdlibIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkCstdlibHeaderCount;++i)if(name==kNativeSdkCstdlibHeaderNames[i]){component=cstdlib_start+i;wanted_kind="native-cstdlib-header";break;}
+                    }
                     else if(path==kStdioArchivePath) {component=stdio_start+kNativeSdkStdioHeaderCount;wanted_kind="native-stdio-archive";}
                     else if(std::string_view(path).starts_with(kStdioIncludePrefix)) {
                         auto name=std::string_view(path).substr(kStdioIncludePrefix.size());
@@ -173,6 +181,8 @@ public:
         const bool has_stdio=selected_profile=="native-freestanding-stdio"||selected_profile=="native-freestanding-runtime";
         const bool has_freestanding_headers=selected_profile=="native-freestanding-headers"||selected_profile=="native-freestanding-runtime";
         const bool has_errno=selected_profile=="native-freestanding-errno"||has_stdio;
+        const bool has_cstdlib=selected_profile=="native-freestanding-runtime";
+        for(size_t i=0;i<=kNativeSdkCstdlibHeaderCount;++i)if(seen[cstdlib_start+i]!=has_cstdlib){error="native freestanding cstdlib manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkStdioHeaderCount;++i)if(seen[stdio_start+i]!=has_stdio){error="native freestanding stdio manifest closure mismatch";return false;}
         for(size_t i=0;i<kNativeSdkFreestandingHeaderCount;++i)if(seen[freestanding_start+i]!=has_freestanding_headers){error="native freestanding header manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkErrnoHeaderCount;++i)if(seen[core_files+8+kNativeSdkCoreHeaderCount+i]!=has_errno){error="native freestanding errno manifest closure mismatch";return false;}
@@ -399,6 +409,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.errno_installed=false;result.errno_selected=false;result.errno_include_dir.clear();result.errno_archive.clear();result.errno_archive_image.clear();
         result.stdio_installed=false;result.stdio_selected=false;result.stdio_include_dir.clear();result.stdio_archive.clear();result.stdio_archive_image.clear();
         result.freestanding_headers_installed=false;result.freestanding_headers_selected=false;result.freestanding_include_dir.clear();
+        result.cstdlib_installed=false;result.cstdlib_selected=false;result.cstdlib_include_dir.clear();result.cstdlib_archive.clear();result.cstdlib_archive_image.clear();
         result.profile.clear();result.module_bmi.clear();result.module_object.clear();result.module_exports.clear();
         result.modules_installed=false;result.modules_selected=false;
         result.core_headers_installed=false;result.core_headers_selected=false;result.core_module_installed=false;result.core_module_selected=false;
@@ -450,6 +461,10 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         return reject("native network components are not installed in the selected profile");
     result.stdio_installed=result.profile=="native-freestanding-stdio"||result.profile=="native-freestanding-runtime";
     result.freestanding_headers_installed=result.profile=="native-freestanding-headers"||result.profile=="native-freestanding-runtime";
+    result.cstdlib_installed=result.profile=="native-freestanding-runtime";
+    const bool select_cstdlib=select_stdio&&select_freestanding_headers;
+    if(select_cstdlib&&!result.cstdlib_installed)
+        return reject("native freestanding cstdlib is not installed in the combined runtime profile");
     if(select_stdio)select_errno=true;
     if(select_stdio&&(!result.stdio_installed||select_modules||select_core_headers||select_system||select_network))
         return reject("native freestanding stdio component is not installed in the selected profile");
@@ -747,6 +762,26 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
             return reject("native freestanding bounded header missing, linked or not bounded");
         result.freestanding_include_dir=root+"/"+std::string(kFreestandingIncludePrefix.substr(0,kFreestandingIncludePrefix.size()-1));
         result.freestanding_headers_selected=true;
+    }
+    if(select_cstdlib) {
+        auto cxc=directory(lib.get(),"cxc",result);
+        if(!cxc)return reject("native freestanding cstdlib directory is unavailable");
+        auto component=directory(cxc.get(),"freestanding-cstdlib",result);
+        if(!component||!read_selected_headers(component.get(),kNativeSdkCstdlibHeaderNames,kNativeSdkCstdlibHeaderCount,
+              kCstdlibIncludePrefix,result.cstdlib_header_files,result.cstdlib_header_bytes,result.cstdlib_header_extent_bytes))
+            return reject("native freestanding cstdlib header missing, linked or not bounded");
+        struct stat ar{};
+        auto archive=ordinary(component.get(),"libcxrt-cstdlib.a",ar,result);
+        if(!archive||ar.st_size<=0||uint64_t(ar.st_size)>kArchiveLimit)return reject("native freestanding cstdlib archive is not bounded");
+        std::vector<uint8_t> image(static_cast<size_t>(ar.st_size));
+        if(!read_exact(archive.get(),reinterpret_cast<char*>(image.data()),image.size(),result.cstdlib_archive_bytes)||!at_eof(archive.get(),result.cstdlib_archive_bytes))
+            return reject("cannot read complete freestanding cstdlib archive");
+        std::string error;
+        if(!validate_native_sdk_cstdlib_archive(image,result.cstdlib_archive_members,error))return reject(error);
+        if(consume)result.cstdlib_archive_image=std::move(image);
+        result.cstdlib_include_dir=root+"/"+std::string(kCstdlibIncludePrefix.substr(0,kCstdlibIncludePrefix.size()-1));
+        result.cstdlib_archive=root+"/"+std::string(kCstdlibArchivePath);
+        result.cstdlib_selected=true;
     }
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";

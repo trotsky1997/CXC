@@ -1243,7 +1243,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1365,6 +1365,7 @@ int sdk_inspect(const Strings& raw)
               << (discovered.errno_installed?",\"freestanding-errno\"":"")
               << (discovered.stdio_installed?",\"freestanding-stdio\"":"")
               << (discovered.freestanding_headers_installed?",\"freestanding-headers\"":"")
+              << (discovered.cstdlib_installed?",\"freestanding-cstdlib\"":"")
               << "],\"selectedComponents\":[\"core\"" << (discovered.modules_selected?",\"modules\"":"")
               << (discovered.core_headers_selected?",\"core-headers\"":"")
               << (discovered.core_module_selected?",\"core-module\"":"")
@@ -1373,6 +1374,7 @@ int sdk_inspect(const Strings& raw)
               << (discovered.errno_selected?",\"freestanding-errno\"":"")
               << (discovered.stdio_selected?",\"freestanding-stdio\"":"")
               << (discovered.freestanding_headers_selected?",\"freestanding-headers\"":"")
+              << (discovered.cstdlib_selected?",\"freestanding-cstdlib\"":"")
               << "],\"components\":{";
     auto component=[](const char* name,const char* kind,const std::string& path) {
         std::cout << quoted(name) << ":{\"available\":true,\"kind\":" << quoted(kind)
@@ -1435,6 +1437,14 @@ int sdk_inspect(const Strings& raw)
                   << quoted(discovered.freestanding_include_dir) << ",\"headerFiles\":" << discovered.freestanding_header_files
                   << ",\"headerExtentBytes\":" << discovered.freestanding_header_extent_bytes << '}';
     }
+    if(discovered.cstdlib_selected) {
+        std::cout << ",\"freestanding-cstdlib\":{\"kind\":\"native-freestanding-cstdlib-runtime\",\"available\":true,\"scope\":\"native-bounded-cstdlib-v1\",\"includePath\":"
+                  << quoted(discovered.cstdlib_include_dir) << ",\"archive\":" << quoted(discovered.cstdlib_archive)
+                  << ",\"headerExtentBytes\":" << discovered.cstdlib_header_extent_bytes
+                  << ",\"headerFiles\":" << discovered.cstdlib_header_files
+                  << ",\"archiveBytes\":" << discovered.cstdlib_archive_bytes
+                  << ",\"archiveMembers\":" << discovered.cstdlib_archive_members << '}';
+    }
     if(discovered.network_selected) {
         std::cout << ",\"network\":{\"kind\":\"native-loopback-runtime\",\"available\":true,\"header\":"
                   << quoted(discovered.network_header) << ",\"includePath\":" << quoted(discovered.network_include_dir)
@@ -1444,8 +1454,8 @@ int sdk_inspect(const Strings& raw)
                   << ",\"archiveMembers\":" << discovered.network_archive_members << '}';
     }
     std::cout << "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
               << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes
@@ -1475,7 +1485,11 @@ int sdk_inspect(const Strings& raw)
               << ",\"stdioArchiveBytes\":" << discovered.stdio_archive_bytes
               << ",\"stdioArchiveMembers\":" << discovered.stdio_archive_members
               << ",\"freestandingHeaderFiles\":" << discovered.freestanding_header_files
-              << ",\"freestandingHeaderBytes\":" << discovered.freestanding_header_bytes << "}}\n";
+              << ",\"freestandingHeaderBytes\":" << discovered.freestanding_header_bytes
+              << ",\"cstdlibHeaderFiles\":" << discovered.cstdlib_header_files
+              << ",\"cstdlibHeaderBytes\":" << discovered.cstdlib_header_bytes
+              << ",\"cstdlibArchiveBytes\":" << discovered.cstdlib_archive_bytes
+              << ",\"cstdlibArchiveMembers\":" << discovered.cstdlib_archive_members << "}}\n";
     return std::cout ? 0 : 1;
 #else
     return fail("native SDK discovery requires a Linux x86-64 native CXC build");

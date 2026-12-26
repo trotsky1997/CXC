@@ -37,8 +37,19 @@ bool byte_type(const Type* t) {
         t->fundamental==FundamentalType::UnsignedChar &&
         FundamentalTypeSize(t->fundamental,t->target)==1;
 }
+// The production stack-distance helper needs the actual Native LP64
+// uintptr_t value type. Keep the existing scalar reference/class/template
+// domain unchanged: the new width is strictly a direct runtime value.
+bool wide_unsigned(const Type* t) {
+    return t&&t->kind==TypeKind::Fundamental&&!(t->cv&~kConst)&&
+        t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+        FundamentalTypeSize(t->fundamental,t->target)==8;
+}
+bool runtime_scalar(const Type* t,bool allow_void=false) {
+    return scalar(t,allow_void)||wide_unsigned(t);
+}
 bool value_scalar(const Type* t,bool allow_void=false) {
-    return scalar(t,allow_void)||byte_type(t);
+    return runtime_scalar(t,allow_void)||byte_type(t);
 }
 const Expr* bare(const Expr* e) {
     while(e && e->kind==ExprKind::Paren) e=static_cast<const ParenExpr*>(e)->inner;
@@ -315,7 +326,7 @@ class Check {
             // scalar/referent shape itself proves the unknown cache case.
             constexpr uint8_t known_dependent=2;
             const bool concrete=type && type->dependence!=known_dependent &&
-                (scalar(type,true) || (reference(type) && scalar(type->element) &&
+                (runtime_scalar(type,true) || (reference(type) && scalar(type->element) &&
                     type->element->dependence!=known_dependent) || checked_class(type) || bounded_array_type(type));
             if(!function_ || function_->templated || !home || home->kind!=ScopeKind::Block ||
                home!=b->entity->owner || !enclosing_scope(function_->scope,home) || !concrete)return false;
@@ -662,7 +673,7 @@ class Check {
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
         if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
-            (scalar(e->type) || borrow_parameters_.contains(e));
+            (runtime_scalar(e->type) || borrow_parameters_.contains(e));
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -1077,9 +1088,13 @@ class Check {
                  (base->kind==ExprKind::Assign && assignment_statement &&
                   bare(static_cast<const BinaryExpr*>(base)->left) &&
                   bare(static_cast<const BinaryExpr*>(base)->left)->kind==ExprKind::Subscript));
-            if(!e->facts || (!scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand) ||
+            if(!e->facts || (!runtime_scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand) ||
                !checked_type(e->facts->type)) {
-                unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
+                unknown(e->location,"native scalar scope requires a proved direct scalar operand");continue;
+            }
+            if(wide_unsigned(e->facts->type)&&(summaries_||constant_initializer||
+               (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated)))) {
+                unknown(e->location,"unsigned LP64 value outside checked same-TU runtime scalar scope");continue;
             }
             // Parentheses share their operand's actual ExprFacts. Check
             // that single sequence at the underlying expression, not at
@@ -1167,6 +1182,9 @@ class Check {
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
                 const auto before=out_.findings.size();
+                if(wide_unsigned(arithmetic_operand_type(u.operand))) {
+                    unknown(e->location,"unsigned LP64 unary operation outside checked runtime distance scope");break;
+                }
                 if(u.op==TokenKind::OP_LNOT || u.op==TokenKind::OP_PLUS ||
                    (constant_initializer && (u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_COMPL)) ||
                    builtin_integer_unary(u))pending.push_back(u.operand);
@@ -1233,6 +1251,23 @@ class Check {
             case ExprKind::Binary:{
                 const auto& x=static_cast<const BinaryExpr&>(*e);
                 const auto before=out_.findings.size();
+                const auto* left=arithmetic_operand_type(x.left);
+                const auto* right=arithmetic_operand_type(x.right);
+                if(wide_unsigned(left)||wide_unsigned(right)||wide_unsigned(x.facts->type)) {
+                    const bool cmp=x.op==TokenKind::OP_EQ||x.op==TokenKind::OP_NE||x.op==TokenKind::OP_LT||
+                        x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
+                    const bool sub=x.op==TokenKind::OP_MINUS;
+                    if(summaries_||constant_initializer||!wide_unsigned(left)||!wide_unsigned(right)||
+                       !value_identity(left,right)||!((cmp&&x.facts->type->fundamental==FundamentalType::Bool)||
+                         (sub&&wide_unsigned(x.facts->type)))) {
+                        unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction scope");break;
+                    }
+                    if(arithmetic_candidate(&x)) {
+                        if(cmp)++out_.wide_comparisons;else ++out_.wide_subtractions;
+                        pending.push_back(x.right);pending.push_back(x.left);
+                    }
+                    break;
+                }
                 if(comparison(x.op) || proven_addition(x) || (constant_initializer && constant_binary(x.op)) ||
                    builtin_integer_binary(x)) {pending.push_back(x.right);pending.push_back(x.left);}
                 else if(out_.findings.size()==before)unknown(e->location,"unproven arithmetic or other binary operation");
@@ -1484,7 +1519,10 @@ class Check {
             }
             return;
         }
-        if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
+        if(!runtime_scalar(type)||(wide_unsigned(type)&&(summaries_||
+            (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated))))) {
+            unknown(loc,"local declaration outside scalar coverage");return;
+        }
         // A physical LowIR slot has no per-lifetime reset event yet.
         // Require an actual initializer on every admitted loop-local
         // scalar declaration, never use an earlier iteration's value as
@@ -1967,12 +2005,15 @@ public:
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
-            if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
+            const auto admitted_value=[&](const Type* t,bool allow_void=false) {
+                return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&wide_unsigned(t));
+            };
+            if(!admitted_value(result_,true) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             bool has_borrow=false;
             for(uint32_t i=0;i<type->param_count;++i) {
                 if(readonly_reference(type->params[i]))has_borrow=true;
-                else if(!scalar(type->params[i]) || !checked_type(type->params[i]))
+                else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");
             }
             if(has_borrow)check_borrow_parameters(f,type,definition.loc);

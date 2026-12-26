@@ -11,10 +11,11 @@
 #include <string_view>
 namespace driver {
 struct NativeStrictModuleUnit {
-    bool provider=false;
-    std::string source,module;
+    bool provider=false,support=false;
+    std::string source,module,package;
     std::vector<std::string> imports;
     uint64_t records=0,bytes=0,bindings=0,calls=0,reuses=0;
+    uint64_t support_bindings=0,support_calls=0,support_functions=0;
 };
 struct NativeStrictModuleProgram {
     std::vector<NativeStrictModuleUnit> units;
@@ -22,6 +23,9 @@ struct NativeStrictModuleProgram {
     NativeModuleBatchRegistry registry;
     uint64_t manifest_bytes=0,providers=0,bindings=0,calls=0,reuses=0;
     uint64_t provider_import_edges=0,provider_import_calls=0;
+    bool source_groups=false;
+    uint64_t support_units=0,support_bindings=0,support_calls=0;
+    std::set<size_t> used_support_units;
     NativeStrictModuleUnit* unit(const std::string& source) {
         for(auto& u:units)if(u.source==source)return &u;
         return nullptr;
@@ -70,36 +74,67 @@ inline bool read_strict_module_program(const std::string& manifest,
     text.resize(bytes);
     auto lines=strict_module_fields(text,'\n');
     if(!lines.empty()&&lines.back().empty())lines.pop_back();
-    if(lines.size()<3||lines.size()>33||lines.front()!="cxc-native-strict-module-program/1")
+    if(lines.size()<3||lines.size()>33||(lines.front()!="cxc-native-strict-module-program/1"&&
+       lines.front()!="cxc-native-strict-module-program/2"))
         return fail("invalid Strict module program header or unit budget (2-32)");
-    std::vector<NativeStrictModuleUnit> providers,importers;
+    const bool groups=lines.front()=="cxc-native-strict-module-program/2";
+    auto package_name=[](const std::string& name) {
+        if(name.empty()||name.size()>128)return false;
+        for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
+        return name!="."&&name!="..";
+    };
+    std::vector<NativeStrictModuleUnit> providers,importers,supports;
     std::map<std::string,std::string> modules;
-    std::set<std::string> used;
+    std::set<std::string> used,provider_packages,importer_packages;
     for(size_t i=1;i<lines.size();++i) {
         auto fields=strict_module_fields(lines[i],'\t');
-        if(fields.size()<3||fields.size()>4)return fail("invalid Strict module program row");
         NativeStrictModuleUnit u;
-        if(fields[0]=="provider") {
-            u.provider=true;u.module=fields[1];u.source=fields[2];
-            if(!native_module_name(u.module)||!modules.emplace(u.module,u.source).second)
-                return fail("invalid or duplicate Strict module program provider");
-            if(fields.size()==4)u.imports=strict_module_fields(fields[3],',');
-        } else if(fields[0]=="importer"&&fields.size()==3) {
-            u.source=fields[1];u.imports=strict_module_fields(fields[2],',');
-        } else return fail("invalid Strict module program unit role");
+        if(groups) {
+            if(fields.size()==3&&fields[0]=="support") {
+                u.support=true;u.package=fields[1];u.source=fields[2];
+            } else if(fields.size()==5&&fields[0]=="provider") {
+                u.provider=true;u.package=fields[1];u.module=fields[2];u.source=fields[3];
+                if(fields[4]!="-")u.imports=strict_module_fields(fields[4],',');
+                provider_packages.insert(u.package);
+            } else if(fields.size()==4&&fields[0]=="importer") {
+                u.package=fields[1];u.source=fields[2];u.imports=strict_module_fields(fields[3],',');
+                importer_packages.insert(u.package);
+            } else return fail("invalid Strict module source group row");
+            if(!package_name(u.package))return fail("invalid Strict module source group package identity");
+        } else {
+            if(fields.size()<3||fields.size()>4)return fail("invalid Strict module program row");
+            if(fields[0]=="provider") {
+                u.provider=true;u.module=fields[1];u.source=fields[2];
+                if(fields.size()==4)u.imports=strict_module_fields(fields[3],',');
+            } else if(fields[0]=="importer"&&fields.size()==3) {
+                u.source=fields[1];u.imports=strict_module_fields(fields[2],',');
+            } else return fail("invalid Strict module program unit role");
+        }
+        if(u.provider&&(!native_module_name(u.module)||!modules.emplace(u.module,u.source).second))
+            return fail("invalid or duplicate Strict module program provider");
         std::set<std::string> local;
         for(const auto& name:u.imports)
             if(!native_module_name(name)||!local.insert(name).second)
                 return fail("invalid or duplicate Strict module program import");
-        if(local.size()>32||(!u.provider&&local.empty()))return fail("Strict module program import budget exceeded");
+        if(local.size()>32||(!u.provider&&!u.support&&local.empty()))return fail("Strict module program import budget exceeded");
         used.insert(local.begin(),local.end());
         const auto ext=fs::path(u.source).extension();
         if((ext!=".cpp"&&ext!=".cc"&&ext!=".cxx"&&ext!=".cppm"&&ext!=".ixx"&&ext!=".mpp")||
            !safe_path(u.source,true))
             return fail("Strict module program sources must be distinct regular absolute C++ files");
-        if(u.provider)providers.push_back(std::move(u));else importers.push_back(std::move(u));
+        if(u.support) {
+            if(ext!=".cpp"&&ext!=".cc"&&ext!=".cxx")return fail("Strict module support requires an ordinary C++ source");
+            supports.push_back(std::move(u));
+        } else if(u.provider)providers.push_back(std::move(u));else importers.push_back(std::move(u));
     }
     if(providers.empty()||importers.empty())return fail("Strict module program requires providers and importers");
+    if(groups) {
+        if(supports.empty())return fail("Strict module source groups require actual support sources");
+        for(const auto& u:supports)if(!provider_packages.count(u.package))
+            return fail("Strict module support has no selected provider package "+u.package);
+        for(const auto& name:importer_packages)if(provider_packages.count(name))
+            return fail("Strict module source group importer and provider package identities overlap");
+    }
     for(const auto& name:used)if(!modules.count(name))return fail("unknown Strict module program provider "+name);
     for(const auto& [name,_]:modules)if(!used.count(name))return fail("unused Strict module program provider "+name);
     // Real selected provider graph. Ordering inputs by their actual
@@ -120,6 +155,8 @@ inline bool read_strict_module_program(const std::string& manifest,
     }
     if(order.size()!=providers.size())return fail("cycle in selected Strict module provider graph");
     result.manifest_bytes=bytes;result.providers=providers.size();result.sources_by_module=std::move(modules);
+    result.source_groups=groups;result.support_units=supports.size();
+    for(auto& u:supports)result.units.push_back(std::move(u));
     for(const auto i:order)result.units.push_back(std::move(providers[i]));
     for(auto& u:importers)result.units.push_back(std::move(u));
     return true;

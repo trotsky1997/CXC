@@ -4,6 +4,7 @@
 #include "lex/identifier_table.h"
 #include "native/link/runtime_library.h"
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_summary.h"
 #include "sema/semantic_unit.h"
 #include "syntax/ast.h"
 #include "syntax/module_intent_document.h"
@@ -73,11 +74,49 @@ bool scalar(const Type* type,bool allow_void,NativeModuleScalar& out)
     return true;
 }
 
+// An actual non-exported C linkage prototype, not an invented binding or
+// published interface. Its previous physical definition must be matched
+// separately by the same-invocation driver.
+const FunctionEntity* support_declaration(const ModuleDeclarationIntent& entry,const SemanticGraph& graph) {
+    if(!entry.declaration||entry.form!=WrittenExportForm::None||entry.fragment!=WrittenModuleFragment::Purview||
+       entry.declaration->kind!=DeclKind::Linkage)return nullptr;
+    const auto& link=static_cast<const LinkageDecl&>(*entry.declaration);
+    if(link.language.length!=1||!link.language.text||link.language.text[0]!='C'||link.declarations.size!=1||
+       !link.declarations[0])return nullptr;
+    const Binding* binding=nullptr;const Declarator* declarator=nullptr;
+    const auto* d=link.declarations[0];
+    if(d->kind==DeclKind::Simple) {
+        const auto& simple=static_cast<const SimpleDecl&>(*d);
+        if(simple.decomposition||simple.attributes||simple.declarators.size!=1||simple.declarators[0].initializer)return nullptr;
+        binding=simple.declarators[0].declared;declarator=simple.declarators[0].declarator;
+    } else if(d->kind==DeclKind::Function) {
+        const auto& function=static_cast<const FunctionDecl&>(*d);
+        if(function.attributes||function.body.body||function.body.try_block||function.body.ctor_initializer)return nullptr;
+        binding=function.declared;declarator=function.declarator;
+    } else return nullptr;
+    const auto* f=binding&&binding->entity&&binding->entity->kind==EntityKind::Function?
+        static_cast<const FunctionEntity*>(binding->entity):nullptr;
+    const auto* written=NameOfDeclarator(declarator);
+    if(!f||!written||written->global||written->components.size!=1||written->dependent_qualifier||
+       written->last().kind!=NameComponentKind::Identifier||written->last().template_keyword||
+       written->last().has_arguments||written->last().identifier!=binding->name||
+       binding->kind!=BindingKind::Function||binding->hidden||binding->invisible||
+       binding->introduced_by_using||binding->dependent||binding->declared_in!=graph.global||
+       f->name!=binding->name||f->owner!=graph.global||f->defined||f->body||f->implicit||f->deleted||
+       f->is_virtual||f->constructor||f->destructor||graph.symbol_attributes(f)||graph.throw_specification(f)||
+       f->builtin!=BuiltinFunction::None)return nullptr;
+    std::string name;NativeStrictSummarySet::Signature sig;
+    if(!NativeStrictSummarySet::external_name(*f,graph,name)||!identifier(name)||name=="main"||
+       native::runtime_provides(name.c_str())||!NativeStrictSummarySet::signature(*f,sig)||sig.result>3)return nullptr;
+    for(const auto tag:sig.parameters)if(!tag||tag>3)return nullptr;
+    return f;
+}
+
 class Check
 {
 public:
-    Check(const SemanticGraph& graph,const NativeStrictScopeResult& strict)
-        : graph_(graph),strict_(strict) {}
+    Check(const SemanticGraph& graph,const NativeStrictScopeResult& strict,const std::unordered_set<const FunctionEntity*>* support)
+        : graph_(graph),strict_(strict),support_(support) {}
     NativeModuleProviderResult run(const ModuleIntentDocument& doc,const TranslationUnit& tree,
         uint32_t builtin_begin,uint32_t builtin_end,bool allow_imports)
     {
@@ -153,6 +192,9 @@ public:
             in_private=in_private || is_private;
             if(!check_declaration(entry,is_private))return finish();
         }
+        if(support_&&support_checked_.size()!=support_->size()) {
+            reject(intro.location,"Native module provider support declaration identity is incomplete");return finish();
+        }
         if(!strict_.findings.empty()) {
             const auto& finding=strict_.findings.front();
             reject(finding.location,finding.message);
@@ -169,6 +211,8 @@ public:
 private:
     const SemanticGraph& graph_;
     const NativeStrictScopeResult& strict_;
+    const std::unordered_set<const FunctionEntity*>* support_;
+    std::unordered_set<const FunctionEntity*> support_checked_;
     NativeModuleProviderResult out_;
     std::unordered_set<const FunctionEntity*> checked_functions_;
     std::unordered_set<const FunctionEntity*> functions_;
@@ -192,6 +236,11 @@ private:
     {
         const auto* declaration=entry.declaration;
         const bool exported=entry.form!=WrittenExportForm::None;
+        if(support_&&!is_private&&!exported)if(const auto* f=support_declaration(entry,graph_)) {
+            if(!support_->count(f)||!support_checked_.insert(f).second)
+                return reject(declaration->location,"Native module provider support declaration lacks exact same-package source identity");
+            ++out_.support_declarations;return true;
+        }
         if(exported && is_private)
             return reject(entry.export_location,"Native module provider cannot export from its private fragment");
         if(exported && entry.form!=WrittenExportForm::Direct && entry.form!=WrittenExportForm::Block)
@@ -293,8 +342,13 @@ private:
 
 NativeModuleProviderResult CheckNativeModuleProvider(const syntax::ModuleIntentDocument& doc,
     const syntax::TranslationUnit& tree,const SemanticGraph& graph,
-    const NativeStrictScopeResult& strict,uint32_t builtin_begin,uint32_t builtin_end,bool allow_imports)
+    const NativeStrictScopeResult& strict,uint32_t builtin_begin,uint32_t builtin_end,bool allow_imports,
+    const std::unordered_set<const FunctionEntity*>* support_bindings)
 {
-    return Check(graph,strict).run(doc,tree,builtin_begin,builtin_end,allow_imports);
+    return Check(graph,strict,support_bindings).run(doc,tree,builtin_begin,builtin_end,allow_imports);
+}
+const FunctionEntity* NativeModuleSupportDeclaration(const syntax::ModuleDeclarationIntent& entry,const SemanticGraph& graph)
+{
+    return support_declaration(entry,graph);
 }
 } // namespace sema

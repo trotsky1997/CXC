@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native freestanding cstdlib requires -ffreestanding"
+#endif
+// Only the actual selected allocation, integer and owned temporary-directory
+// providers, no hosted include_next or unsupported startup/termination.
+#include <cx/freestanding_cstdlib.hpp>

@@ -4,8 +4,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
-namespace syntax { struct ModuleIntentDocument; struct TranslationUnit; }
+namespace syntax { struct ModuleIntentDocument; struct ModuleDeclarationIntent; struct TranslationUnit; }
 namespace sema {
 struct SemanticGraph;
 struct FunctionEntity;
@@ -34,7 +35,7 @@ struct NativeModuleProviderResult
     std::vector<NativeModuleExport> exports;
     // Source checked definitions, not a promise of emission or importer visibility.
     std::vector<const FunctionEntity*> private_functions;
-    uint64_t declarations_checked = 0, signature_checks = 0, private_fragment_definitions = 0;
+    uint64_t declarations_checked = 0, signature_checks = 0, private_fragment_definitions = 0,support_declarations = 0;
     bool has_private_fragment = false;
     std::vector<NativeModuleProviderFinding> findings;
     bool accepted() const { return findings.empty() && !module.empty() && !exports.empty(); }
@@ -45,5 +46,7 @@ struct NativeModuleProviderResult
 // physical object/ABI, and BMI publication validation remain separate.
 NativeModuleProviderResult CheckNativeModuleProvider(const syntax::ModuleIntentDocument&,
     const syntax::TranslationUnit&,const SemanticGraph&,const NativeStrictScopeResult&,
-    uint32_t builtin_begin=0,uint32_t builtin_end=0,bool allow_imports=false);
+    uint32_t builtin_begin=0,uint32_t builtin_end=0,bool allow_imports=false,
+    const std::unordered_set<const FunctionEntity*>* support_bindings=nullptr);
+const FunctionEntity* NativeModuleSupportDeclaration(const syntax::ModuleDeclarationIntent&,const SemanticGraph&);
 } // namespace sema

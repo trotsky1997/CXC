@@ -5,6 +5,8 @@ using usize = __SIZE_TYPE__;
 extern "C" void* cxcrt_allocate(usize, usize) noexcept;
 extern "C" void cxcrt_deallocate(void*) noexcept;
 extern "C" usize cxcrt_allocation_size(const void*) noexcept;
+extern "C" void* memcpy(void*,const void*,usize) noexcept;
+extern "C" void* memset(void*,int,usize) noexcept;
 
 extern "C" void* malloc(usize size) noexcept
 {
@@ -30,7 +32,7 @@ extern "C" void* calloc(usize n, usize element) noexcept
 		return nullptr;
 	void* p = malloc(size);
 	if (p && size)
-		__builtin_memset(p, 0, size);
+		memset(p, 0, size);
 	return p;
 }
 
@@ -49,7 +51,7 @@ extern "C" void* realloc(void* ptr, usize size) noexcept
 	void* next = malloc(size);
 	if (!next)
 		return nullptr;
-	__builtin_memcpy(next, ptr, old < size ? old : size);
+	memcpy(next, ptr, old < size ? old : size);
 	free(ptr);
 	return next;
 }

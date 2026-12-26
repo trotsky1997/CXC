@@ -221,4 +221,70 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
     }
     member_count=members.size();return true;
 }
+
+bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
+                                        uint64_t& member_count,std::string& error)
+{
+    member_count=0;error.clear();
+    const auto reject=[&](std::string why){error="native freestanding cstdlib archive: "+std::move(why);return false;};
+    if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    const std::array<std::string_view,3> names={"mkdtemp.obj","alloc.obj","strto.obj"};
+    const std::array<std::set<std::string_view>,3> expected={{{"mkdtemp"},
+        {"malloc","calloc","aligned_alloc","realloc","free"},
+        {"strtol","strtoul","strtoll","strtoull","atoi","atol","atoll"}}};
+    const std::set<std::string_view> allocator_imports={"cxcrt_allocate","cxcrt_deallocate","cxcrt_allocation_size"};
+    std::vector<archive::Member> members;std::string why;
+    if(!archive::members(bytes,members,why))return reject(why);
+    if(members.size()!=names.size())return reject("requires exactly three actual cstdlib closure members");
+    std::map<std::string,size_t> definitions;std::set<std::string> imports;
+    for(size_t i=0;i<members.size();++i) {
+        const auto& member=members[i];
+        if(member.name!=names[i]||!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)
+            return reject("member identity/order/extent mismatch: "+member.name);
+        ObjectFile object;object.path=member.name;
+        const auto first=bytes.begin()+member.offset;
+        if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),object,why))
+            return reject(member.name+": "+why);
+        if(object.architecture!=target_model::Architecture::X86_64)return reject(member.name+": expected x86-64 ELF object");
+        native::link::LinkInputValidationStats checked;
+        if(!native::link::validate_x86_link_input(object,checked,why))return reject(member.name+": "+why);
+        if(!object.groups.empty())return reject(member.name+": unexpected COMDAT material");
+        for(const auto& section:object.sections)
+            if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray||
+               section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss)
+                return reject(member.name+": unexpected lifecycle/TLS material");
+        size_t exports=0;
+        for(size_t n=1;n<object.symbols.size();++n) {
+            const auto& sym=object.symbols[n];
+            const std::string name=object.symbol_name(static_cast<uint32_t>(n));
+            if(sym.binding==Binding::Local) {
+                if(sym.type==SymbolType::Tls)return reject(member.name+": unexpected local TLS symbol");
+                continue;
+            }
+            if(sym.section==native::object::kUndefinedSection) {
+                if(sym.binding!=Binding::Global||name.empty())return reject(member.name+": unexpected unresolved symbol");
+                imports.insert(name);continue;
+            }
+            if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
+               !expected[i].count(name)||sym.section>=object.sections.size()||object.sections[sym.section].kind!=SectionKind::Text||
+               !sym.size||sym.value>=object.sections[sym.section].size)
+                return reject(member.name+": unexpected or non-callable export "+name);
+            if(!definitions.emplace(name,i).second)return reject(member.name+": duplicate export "+name);
+            ++exports;
+        }
+        if(exports!=expected[i].size())return reject(member.name+": required exports are missing");
+    }
+    for(const auto& name:imports)
+        if(!definitions.count(name)&&!kMemoryExports.count(name)&&!kStringExports.count(name)&&
+           !kErrnoExports.count(name)&&!allocator_imports.count(name))
+            return reject("unproved external import "+name);
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+        return reject("required GNU32 index does not cover actual definitions");
+    for(const auto& entry:index.entries) {
+        const auto found=definitions.find(entry.name);
+        if(found==definitions.end()||found->second!=entry.member)return reject("index/member definition mismatch: "+entry.name);
+    }
+    member_count=members.size();return true;
+}
 }

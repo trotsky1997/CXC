@@ -5,7 +5,7 @@
 // the limit is unknown. Recursive phases record their base address and
 // reject input nested beyond the budget instead of overflowing the stack.
 
-#include <cstdint>
+#include "support/stack_distance.h"
 
 #if !defined(__wasi__) && !defined(_WIN32)
 #include <sys/resource.h>
@@ -32,10 +32,3 @@ inline std::uintptr_t stack_budget_bytes()
 #endif
 }
 
-// Bytes of stack between `base` (an address recorded higher in the same
-// thread's call chain) and `here`. Both arguments are addresses: no bytes
-// of the stack markers are read.
-inline std::uintptr_t stack_bytes_used(std::uintptr_t base, std::uintptr_t here)
-{
-	return base > here ? base - here : here - base;
-}
