@@ -487,3 +487,15 @@ input records supplied not recomputed; no Strict/GPU or full product.
 Current CP40 maintenance producer pointer-only, proven register
 source deferred to next coherent producer increment.
 Causal CX original pointer crossed remove_pointer, no object.
+
+## CP41 actual leaf register assignment frontier
+
+Distinct actual original required gpu_compile/leaf_register_assignment
+.cpp7838 B flags[],matching CP41 actual selected compiler Native
+Strict CPU compile-only rc1 3.763723170 s,first actual source73:5
+std::sort undeclared,no object,link,target or GPU. Raw
+cxc-required-leaf-register-assignment-cp41. Actual independently
+previously proved register production integrated in this coherent
+maintenance producer,not repeated. Selected remove_pointer actual
+Strict13/13; causal CX original cxrt advances to is_trivially_copyable
+typed intrinsic,no object. No full Native generation.

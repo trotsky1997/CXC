@@ -61,19 +61,14 @@
            !type_only_patterns_.insert(cls).second)return false;
         ++out_.pointer_delegate_pattern_checks;return true;
     }
-    bool type_only_pointer_delegate_concrete_alias(const Binding* binding) {
-        const auto* ty=binding?binding->type:nullptr;
-        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
-            static_cast<const ClassEntity*>(ty->entity):nullptr;
+    bool checked_pointer_delegate_instance(const ClassEntity* cls,const Type*& normalized,const ClassEntity*& bool_base) {
         const auto* f=cls?cls->templ:nullptr;
         if(!f||f->role!=TemplateRole::Specialization||f->dependent||f->partial||f->explicit_specialization||
            f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||f->argument_count!=1||!f->arguments||
-           !binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||!binding->entity||
-           binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type)||
            !cls->complete||!cls->empty||cls->members||cls->member_count||cls->dynamic||cls->polymorphic||!cls->scope)return false;
         const auto it=pointer_delegates_.find(f->pattern);
         if(it==pointer_delegates_.end()||!cv_query_operand(f->arguments[0]))return false;
-        const auto* arg=f->arguments[0];const auto* normalized=arg;
+        const auto* arg=f->arguments[0];normalized=arg;
         if(arg->kind!=TypeKind::LValueReference&&arg->kind!=TypeKind::RValueReference)normalized=arg->unqualified;
         if(!normalized||!checked_type(normalized))return false;
         // Independent read-only actual existing Cv specialization and
@@ -104,11 +99,22 @@
            df->pattern!=it->second.impl||df->argument_count!=1||!df->arguments||!same_type(df->arguments[0],normalized)||
            (value?df->partial!=pi->second.partial:df->partial!=nullptr)||
            !impl->complete||!impl->empty||impl->members||impl->member_count||impl->dynamic||impl->polymorphic)return false;
-        const auto* bool_base=same_type_base(impl,value);
+        bool_base=same_type_base(impl,value);
         // Both no-shadow checks, same actual inherited typed member of
         // that one actual selected Bool base. No arbitrary base traversal.
         if(!checked_inherited_predicate_value(impl,bool_base,value)||
            !checked_inherited_predicate_value(cls,bool_base,value))return false;
+        return true;
+    }
+
+    bool type_only_pointer_delegate_concrete_alias(const Binding* binding) {
+        const auto* ty=binding?binding->type:nullptr;
+        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
+            static_cast<const ClassEntity*>(ty->entity):nullptr;
+        if(!cls||!binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||!binding->entity||
+           binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type))return false;
+        const Type* normalized=nullptr;const ClassEntity* base=nullptr;
+        if(!checked_pointer_delegate_instance(cls,normalized,base))return false;
         ++out_.pointer_delegate_concrete_checks;++out_.pointer_delegate_cv_checks;
         ++out_.pointer_delegate_impl_checks;++out_.pointer_delegate_value_checks;return true;
     }

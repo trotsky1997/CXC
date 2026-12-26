@@ -5,6 +5,7 @@
         const Identifier* member=nullptr;
         const ClassEntity* partial=nullptr;
     };
+    std::unordered_map<const Binding*,const ClassEntity*> bool_selector_forward_aliases_;
     bool bool_selector_indexed_=false;
     std::unordered_map<const ClassSpecifier*,const ClassEntity*> bool_selector_definitions_;
     std::unordered_map<const ClassEntity*,BoolSelectorPattern> bool_selector_patterns_;
@@ -215,6 +216,7 @@
         for(uint32_t i=1;i<count;++i)
             if(!selector_written_type_arg(first.arguments[i],list->parameters[i]->name)||
                !same_type(f->arguments[i],h->parameters[i]->type))return false;
+        if(!enable&&!bool_selector_forward_aliases_.emplace(b,f->pattern).second)return false;
         ++out_.type_only_forward_alias_checks;
         return true;
     }

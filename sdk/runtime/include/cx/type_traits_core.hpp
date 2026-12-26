@@ -8,6 +8,7 @@
 #include <cx/unary_type_predicates.hpp>
 #include <cx/reference_or_patterns.hpp>
 #include <cx/pointer_predicate_patterns.hpp>
+#include <cx/remove_pointer_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
@@ -16,14 +17,6 @@ namespace cx::rt {
 
 
 
-
-// Preserve any cv-qualification of a non-pointer; remove only a top-level
-// pointer's cv-qualification and indirection when it is a pointer.
-template<class T> struct remove_pointer {
-    using type = conditional_t<is_pointer<T>::value,
-        typename trait_detail::remove_pointer_impl<remove_cv_t<T>>::type,T>;
-};
-template<class T> using remove_pointer_t = typename remove_pointer<T>::type;
 
 // Delegate to the actual compiler's typed C++ copy/move/destructor
 // eligibility analysis, not layout size, aggregate status or a guessed

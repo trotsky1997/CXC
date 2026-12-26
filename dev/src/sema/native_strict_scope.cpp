@@ -265,6 +265,7 @@ class Check {
 #include "sema/native_strict_unary_predicates.inc"
 #include "sema/native_strict_reference_or.inc"
 #include "sema/native_strict_pointer_delegate.inc"
+#include "sema/native_strict_remove_pointer.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -386,7 +387,7 @@ class Check {
         return true;
     }
     void check_inert_demands() {
-        if(!audit_cv_compositions()||!audit_unary_predicates())return;
+        if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns())return;
         if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty()&&static_scalar_classes_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
@@ -428,7 +429,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -1003,7 +1004,7 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_cv_concrete_alias(binding))){}
+            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||type_only_cv_concrete_alias(binding))){}
             else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
@@ -2760,7 +2761,7 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:template_pattern(static_cast<const TemplateDecl&>(*d));break;
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
-                if(summaries_||!type_only_cv_result_alias(a))type_alias(a.declared,d->location);break;}
+                if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
             case DeclKind::Empty:break;

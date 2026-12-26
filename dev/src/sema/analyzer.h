@@ -234,6 +234,7 @@ public:
     // Read only an existing canonical one-type-argument class instance; no
     // substitution, demand, instantiation or request counter increment.
     const ClassEntity* existing_unary_class_specialization(const ClassEntity* primary,const Type* argument);
+    const ClassEntity* existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no);
 	// The member functions explicit instantiation definitions name (14.7.2),
 	// which the lowering emits as object roots.
 	const std::vector<const FunctionEntity*>& explicit_instantiations() const { return explicit_instantiations_; }

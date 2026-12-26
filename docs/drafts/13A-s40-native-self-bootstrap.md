@@ -704,3 +704,25 @@ Actual liveness input supplied, not recomputed. Verified register
 source is archived, not included in actual CP40 pointer-only
 maintenance producer; integration into next coherent candidate.
 No Strict register or GPU claim, no full Native generation.
+
+## CP41 remove_pointer and register integration
+
+Actual ordinary remove_pointer4/4,12 declarations/assertions and
+contrary refusal. Exact coherent22 differing paths including prior
+ordinary-proven register production,117 CXX+link63.348254432 s,
+35916936 B,three config stamps unchanged. Matching selected install
+.621540601 s/36567611 B,shared45→46. Affected host report unit
+1.763909346 s/150856 B,target0 .072379551 s. Actual matching Strict
+remove_pointer13/13, including prior changed helper control and
+nine negatives; no previous ordinary/register tests repeated.
+Causal actual original cxrt reaches is_trivially_copyable typed
+intrinsic selected type_traits_core24:1,3.411622098 s rc1,
+64 complete0 omitted,traits4→2,no object/link/target.
+Actual pattern CLI source boundary scans1021,17 remaining complete
+owners,6 unchanged paths/causal chain,0 code actions. One original
+CX main on matching CP40 crosses ranges to actual vendor json.hpp
+327:5 undeclared name,4.008228025 s rc1/no object.
+Distinct actual original leaf_register_assignment.cpp7838 B,
+inventory flags[],matching CP41 Strict CPU compile-only refusal
+3.763723170 s first source73:5 std::sort undeclared,no object/link/
+target/GPU. No speculative fixes or repeat. No full Native generation.

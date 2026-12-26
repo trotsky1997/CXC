@@ -1,7 +1,7 @@
 // Exact composition of already proved one-wrapper type transformations.
 // This is type identity only, never a runtime pointer/reference/class rule.
     enum : unsigned { transform_const=1,transform_volatile=2,transform_lref=4,transform_rref=8,transform_pointer=16 };
-    struct SimpleTransform { const Identifier* member=nullptr;unsigned wraps=0;bool other=false; };
+    struct SimpleTransform { const Identifier* member=nullptr;unsigned wraps=0;bool other=false;const ClassEntity* pointer_partial=nullptr; };
     std::unordered_map<const ClassEntity*,SimpleTransform> simple_transforms_;
     std::unordered_map<const Binding*,const ClassEntity*> transform_forward_aliases_;
     struct CvComposition { const Identifier* member=nullptr;bool ref_first=false;const ClassEntity* outer=nullptr;const ClassEntity* inner=nullptr; };
@@ -22,6 +22,7 @@
         else if(arg->kind==TypeKind::Pointer)bit=transform_pointer;
         if(!bit||(meta.wraps&bit)||meta.member!=member)meta.other=true;
         meta.wraps|=bit;
+        if(bit==transform_pointer)meta.pointer_partial=cls;
     }
     void remember_transform_forward(const Binding* b,const ClassEntity* cls) {
         if(simple_transforms_.contains(cls)||cv_compositions_.contains(cls))transform_forward_aliases_.try_emplace(b,cls);
@@ -38,10 +39,10 @@
     }
     // Actual dependent member placeholder identity, exact selected class
     // template specialization and its sole canonical argument.
-    const Type* transform_argument(const Type* ty,const ClassEntity* cls,const Identifier* member) {
+    const Type* dependent_member_argument(const Type* ty,const ClassEntity* cls,const Identifier* member) {
         if(!ty||ty->kind!=TypeKind::TemplateParameter||ty->cv||!ty->entity||
            ty->entity->kind!=EntityKind::TemplateParameter||!checked_type(ty)||
-           !cls||!member||member!=transform_member(cls))return nullptr;
+           !cls||!member)return nullptr;
         const auto* m=static_cast<const TemplateParameterEntity*>(ty->entity);
         if(m->name!=member||m->non_type||m->pack||m->template_template||!m->qualifier||!m->canonical||
            m->canonical->name!=member||!m->canonical->qualifier||
@@ -55,6 +56,9 @@
            f->pattern!=cls||f->argument_count!=1||!f->arguments||!same_type(q,inst->type)||
            !f->arguments[0]||!checked_type(f->arguments[0]))return nullptr;
         return f->arguments[0];
+    }
+    const Type* transform_argument(const Type* ty,const ClassEntity* cls,const Identifier* member) {
+        return member==transform_member(cls)?dependent_member_argument(ty,cls,member):nullptr;
     }
     const Name* transform_name(const TypeId* t) {
         return t&&t->specifiers.size==1&&t->specifiers[0].kind==DeclSpecKind::Name&&
