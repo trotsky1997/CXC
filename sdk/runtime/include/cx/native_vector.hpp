@@ -25,22 +25,6 @@ template<class T> unsigned char* allocate_bytes(std::size_t count) noexcept {
     return static_cast<unsigned char*>(std::malloc(count*sizeof(T)));
 }
 
-// Explicit actual allocator for the four selected element types.
-template<class T> struct allocator_impl {
-    static_assert(supported<T>::value);
-    using value_type = T;
-    using size_type = std::size_t;
-    using difference_type = std::ptrdiff_t;
-    T* allocate(size_type count) {
-        if (count > maximum_count<T>()) __builtin_trap();
-        void* bytes = std::malloc(count*sizeof(T));
-        if (!bytes) __builtin_trap();
-        return static_cast<T*>(bytes);
-    }
-    void deallocate(T* bytes,size_type) noexcept { std::free(bytes); }
-    constexpr bool operator==(const allocator_impl&) const noexcept { return true; }
-};
-
 // Ordinary C++ allocated storage and genuine per-element placement
 // lifetimes, using the same actual unique placement address as the
 // proved inline lifetime helper. Only the live prefix is destroyed.
@@ -322,11 +306,6 @@ public:
 } // namespace cx::rt::finite_vector_detail
 
 namespace std {
-template<> class allocator<string> : public cx::rt::finite_vector_detail::allocator_impl<string> {};
-template<> class allocator<char*> : public cx::rt::finite_vector_detail::allocator_impl<char*> {};
-template<> class allocator<size_t> : public cx::rt::finite_vector_detail::allocator_impl<size_t> {};
-template<> class allocator<unsigned char> : public cx::rt::finite_vector_detail::allocator_impl<unsigned char> {};
-
 template<class T,class Alloc=allocator<T>> class vector;
 template<class T> class vector<T,allocator<T>> {
     static_assert(cx::rt::finite_vector_detail::supported<T>::value,

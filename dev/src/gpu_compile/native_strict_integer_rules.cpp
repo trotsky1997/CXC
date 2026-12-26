@@ -413,6 +413,21 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     ok=!sign||representable;
                     if(!ok){const bool definite=*hi<d.lo||*lo>d.hi;
                         fail(id,definite?"CX3009":"CX3008",definite?"signed integer arithmetic overflows":"signed integer range safety is unproved",!definite);}
+                }else if(kind==B::And&&sign) {
+                    // Actual signed i32 AND by a nonnegative *literal*
+                    // mask clears the sign bit; all remaining set bits are
+                    // a subset of that mask. This bound belongs to this
+                    // result only, then follows ordinary typed spill/load
+                    // state. Dynamic or negative masks keep the full range.
+                    const auto mask=[&](Value v)->int64_t {
+                        if(!v.is(ValueKind::Integer)||v.index>=body.literals.size())return -1;
+                        const auto& literal=body.literals[v.index];
+                        if(literal.high||literal.low>INT32_MAX)return -1;
+                        return static_cast<int64_t>(literal.low);
+                    };
+                    const auto ma=mask(a),mc=mask(c);
+                    if(ma>=0)rr={0,ma};
+                    if(mc>=0)rr={0,ma>=0?std::min(ma,mc):mc};
                 }else if(kind!=B::And&&kind!=B::Or&&kind!=B::Xor) {
                     ok=false;fail(id,"CXN0001","unsupported actual integer rule operation");
                 }

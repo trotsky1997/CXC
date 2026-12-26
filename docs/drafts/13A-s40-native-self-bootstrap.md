@@ -89,3 +89,28 @@ The actual combined runtime now includes the selected Linux platform provider an
 ### Interpretation output and range frontier
 
 The new actual Native compiler uses the verified scoped interpretation output helpers and checked input-range arithmetic in real production sources. The selected combined SDK includes the physical declaration-only iosfwd headers. The original first required CXC translation unit `dev/cxc.cpp` was attempted with that actual Native Strict producer and selected sysroot, preserving the complete 709-source Make inventory. Real preprocessing crossed the former written `<ostream>` boundary in the interpretation input plan after the scoped output migration, advanced into `dev/cxc_interpret.h`, and rejected the written `<sys/wait.h>` include at 8:2. The one complete diagnostic has zero omitted. Actual compile returned 1 in 14.816530798 s; whole traced attempt returned 1 in 19.824386842 s (actual host slowdown retained). One source attempted, zero accepted, 708 deferred, no object, link or second generation. This is measured partial frontier progress only.
+### Scoped process and memory frontier
+
+The actual new Native producer includes the narrow immutable wait-status
+proof and selected process/memory closure. All actual installed process,
+allocation, allocator, unique ownership and selected archive control
+gates passed, including the affected real pinned-system provider
+regression and independent wait-status audit. The initial selected
+installer refusal on the physical allocation provider's unavailable
+private `<cstdlib>` include was retained; the same compiler accepted
+the source-only correction against its existing owned runtime header.
+
+The original required CXC translation unit `dev/cxc.cpp` was attempted
+using this actual 39,310,000-byte producer and matching combined
+freestanding sysroot, preserving the full real Make inventory of
+709 sources / 14,030,849 bytes. Real preprocessing crossed the previous
+`<sys/wait.h>` line after the scoped actual process migration; the next
+written include refused is `<limits>` at `dev/cxc.cpp:14:2`. The actual
+compile returned 1 in 16.443132428 s; the entire traced attempt returned
+1 in 21.482178864 s. Exactly one source attempted, zero accepted,
+708 not attempted, zero object bytes, no native link or second
+generation (0 attempted, 0 accepted, 709 not attempted). One complete
+actual preprocess diagnostic, zero omitted; no safety acceptance or
+dependency success was recorded. This is a measured dependency-frontier
+advance only; neither repository has completed its own-source Native
+Strict bootstrap.

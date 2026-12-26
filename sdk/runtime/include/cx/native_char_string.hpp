@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/owned_char_storage.hpp>
+#include <cx/native_allocator.hpp>
 
 // Finite runtime-only char specialization for the explicitly selected
 // Native freestanding SDK, not a complete or throwing/constexpr ISO
@@ -12,22 +13,6 @@ namespace std {
 
 template<class Char> struct char_traits;
 template<> struct char_traits<char> : cx::rt::char_traits_core {};
-
-template<class T> class allocator;
-template<> class allocator<char> {
-public:
-    using value_type = char;
-    using size_type = size_t;
-    using difference_type = ptrdiff_t;
-    constexpr allocator() noexcept = default;
-    char* allocate(size_type count) {
-        void* result = std::malloc(count);
-        if (!result) __builtin_trap();
-        return static_cast<char*>(result);
-    }
-    void deallocate(char* value,size_type) noexcept { std::free(value); }
-    constexpr bool operator==(const allocator&) const noexcept { return true; }
-};
 
 template<class Char,class Traits=char_traits<Char>,class Allocator=allocator<Char>>
 class basic_string;

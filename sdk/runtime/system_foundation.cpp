@@ -2,6 +2,7 @@
 // Bounded synchronous local Linux-x64 resource ABI. No libc/PATH/shell,
 // external process discovery, networking or arbitrary raw syscall export.
 #include "kernel.hpp"
+#include "native_pinned_exec_linux.hpp"
 // Keep helper definitions TU-local in the selected archive. The public
 // C ABI below is the only exported descriptor surface; no weak/COMDAT
 // helper definitions needed by another object. The same source header is
@@ -14,9 +15,7 @@ namespace {
 constexpr int invalid=-22,overflow=-75,missing=-2,linked=-40,timeout=-110;
 constexpr long at_cwd=-100, nofollow=0400000, cloexec=02000000, nonblock=04000;
 constexpr long directory=0200000, regular_mode=0100000, directory_mode=0040000, mode_mask=0170000;
-struct KernelStat {unsigned long dev,ino,links;unsigned mode,uid,gid,pad;
-    unsigned long special;long size,block_size,blocks;
-    unsigned long at,an,mt,mn,ct,cn;long reserved[3];};
+using KernelStat=cxc_native_exec::KernelStat;
 struct PollFd {int fd;short events,revents;};
 struct TimeSpec {long sec,nsec;};
 static_assert(sizeof(KernelStat)==144 && sizeof(PollFd)==8 && sizeof(TimeSpec)==16);
@@ -185,22 +184,8 @@ extern "C" int cx_sys_run_task(int dir,const char* executable,const char* argume
     if(!leaf(executable)||cap>64||(!output&&cap)||(argument&&length(argument,63)<0)||!validate_env(env,count))
         return invalid;
     long r=dir_check(dir);if(r<0)return int(r);
-    const long file=checked_open(dir,executable,nofollow|cloexec|nonblock);
+    const long file=cxc_native_exec::open_pinned(dir,executable);
     if(file<0)return int(file);
-    KernelStat st;
-    r=kernel(5,file,reinterpret_cast<long>(&st));
-    if(r<0||(st.mode&mode_mask)!=regular_mode||!(st.mode&0111)||(st.mode&06000)||file<3) {
-        release(file);return int(r<0?r:invalid);
-    }
-    // Only a regular, executable, non-setid native x86-64 ET_EXEC
-    // selected by the caller inside its task directory; no interpreter
-    // script/PATH/shell fallback. Actual kernel still validates the image.
-    unsigned char elf[64];
-    r=kernel(17,file,reinterpret_cast<long>(elf),64,0);
-    if(r!=64||elf[0]!=127||elf[1]!='E'||elf[2]!='L'||elf[3]!='F'||elf[4]!=2||elf[5]!=1||
-       elf[16]!=2||elf[17]!=0||elf[18]!=62||elf[19]!=0) {
-        release(file);return int(r<0?r:-8);
-    }
     const long start=now_ms();if(start<0){release(file);return int(start);}
     const long deadline=start+2000;
     const char* argv[3];argv[0]=executable;argv[1]=argument;argv[2]=nullptr;
@@ -219,8 +204,7 @@ extern "C" int cx_sys_run_task(int dir,const char* executable,const char* argume
         r=kernel(33,stream[1],1);if(r<0)child_failure(errors[1],r);
         r=kernel(33,stream[1],2);if(r<0)child_failure(errors[1],r);
         release(stream[1]);
-        r=kernel(322,file,reinterpret_cast<long>(""),reinterpret_cast<long>(argv),
-                 reinterpret_cast<long>(envp),0x1000);
+        r=cxc_native_exec::execute_pinned(file,argv,envp);
         child_failure(errors[1],r);
     }
     release(file);release(stream[1]);release(errors[1]);

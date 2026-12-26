@@ -27,4 +27,10 @@ bool validate_native_sdk_functional_archive(const std::vector<uint8_t>&,
 // Exact ordinary Native Linux platform path provider, no unresolved imports.
 bool validate_native_sdk_platform_archive(const std::vector<uint8_t>&,
                                           uint64_t& member_count,std::string& error);
+// Exact pinned Native process provider, one callable and no external imports.
+bool validate_native_sdk_process_archive(const std::vector<uint8_t>&,
+                                         uint64_t& member_count,std::string& error);
+// Exact selected native allocation/typed-failure material, not generic COMDAT.
+bool validate_native_sdk_memory_archive(const std::vector<uint8_t>&,
+                                        uint64_t& member_count,std::string& error);
 }

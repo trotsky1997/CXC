@@ -341,6 +341,8 @@ struct Input
     bool sdk_output=false;
     bool sdk_functional=false;
     bool sdk_platform=false;
+    bool sdk_process=false;
+    bool sdk_memory=false;
 };
 
 struct Invocation
@@ -428,7 +430,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false,sdk_functional=false,sdk_platform=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false,sdk_functional=false,sdk_platform=false,sdk_process=false,sdk_memory=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -942,6 +944,10 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.vector_include_dir);
         if(invocation.native_sdk.platform_selected)
             options.system_include_paths.push_back(invocation.native_sdk.platform_include_dir);
+        if(invocation.native_sdk.process_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.process_include_dir);
+        if(invocation.native_sdk.memory_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.memory_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1094,6 +1100,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.sdk_output=invocation.sdk_cstdlib;
             invocation.sdk_functional=invocation.sdk_cstdlib;
             invocation.sdk_platform=invocation.sdk_cstdlib;
+            invocation.sdk_process=invocation.sdk_cstdlib;
+            invocation.sdk_memory=invocation.sdk_cstdlib;
             invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
@@ -1382,7 +1390,9 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount+kNativeSdkFunctionalHeaderCount+kNativeSdkVectorHeaderCount+kNativeSdkPlatformHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount+kNativeSdkFunctionalHeaderCount+kNativeSdkVectorHeaderCount+kNativeSdkPlatformHeaderCount+kNativeSdkProcessHeaderCount+kNativeSdkMemoryHeaderCount:0) ||
+           (invocation.sdk_process && invocation.native_sdk.process_archive_image.empty()) ||
+           (invocation.sdk_memory && invocation.native_sdk.memory_archive_image.empty()) ||
            (invocation.sdk_platform && invocation.native_sdk.platform_archive_image.empty()) ||
            (invocation.sdk_functional && invocation.native_sdk.functional_archive_image.empty()) ||
            (invocation.sdk_output && invocation.native_sdk.output_archive_image.empty()) ||
@@ -1442,6 +1452,16 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             // Combined cstdlib has three actual providers and consumes
             // the one shared host allocator from the following FILE archive.
             // Its remaining errno/base dependencies follow both.
+            // The selected allocation provider must precede its actual
+            // functional exception-base and C allocator dependencies.
+            if(invocation.sdk_memory) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.memory_archive,false,false};
+                selected.sdk_memory=true;invocation.inputs.push_back(std::move(selected));
+            }
+            if(invocation.sdk_process) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.process_archive,false,false};
+                selected.sdk_process=true;invocation.inputs.push_back(std::move(selected));
+            }
             if(invocation.sdk_platform)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.platform_archive,false,false,false,false,false,false,false,false,false,false,true});
             if(invocation.sdk_functional)
@@ -4315,6 +4335,10 @@ int link_mode(const Invocation& invocation)
             throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
         if(invocation.sdk_cstdlib && !input.sdk_cstdlib && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.cstdlib_archive))
             throw InvocationError("Native freestanding cstdlib archive is already selected by SDK component");
+        if(invocation.sdk_memory && !input.sdk_memory && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.memory_archive))
+            throw InvocationError("Native freestanding memory archive is already selected by SDK component");
+        if(invocation.sdk_process && !input.sdk_process && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.process_archive))
+            throw InvocationError("Native freestanding process archive is already selected by SDK component");
         if(invocation.sdk_platform && !input.sdk_platform && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.platform_archive))
             throw InvocationError("Native freestanding platform archive is already selected by SDK component");
         if(invocation.sdk_functional && !input.sdk_functional && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.functional_archive))
@@ -4334,9 +4358,23 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:input.sdk_process?&invocation.native_sdk.process_archive_image:input.sdk_memory?&invocation.native_sdk.memory_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_memory) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.memory_archive_members)
+                        throw InvocationError("actual Native freestanding memory archive member closure differs");
+                    stats.sdk_memory_archive=invocation.native_sdk.memory_archive;
+                    stats.sdk_memory_members_decoded=archive.member_decodes;
+                    stats.sdk_memory_members_selected=archive.selected_members;
+                }
+                if(input.sdk_process) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.process_archive_members)
+                        throw InvocationError("actual Native freestanding process archive member closure differs");
+                    stats.sdk_process_archive=invocation.native_sdk.process_archive;
+                    stats.sdk_process_members_decoded=archive.member_decodes;
+                    stats.sdk_process_members_selected=archive.selected_members;
+                }
                 if(input.sdk_platform) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.platform_archive_members)
                         throw InvocationError("actual Native freestanding platform archive member closure differs");

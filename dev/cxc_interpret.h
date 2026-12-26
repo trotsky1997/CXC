@@ -3,9 +3,14 @@
 #include "cxc_platform.h"
 #include "cxc_interpret_input_plan.h"
 #include "src/driver/interpret_module_report.h"
+#if defined(__linux__) && __STDC_HOSTED__
+#include "../sdk/runtime/include/cx/linux_wait_status.hpp"
+#endif
 #include <algorithm>
-#ifndef _WIN32
+#if !defined(_WIN32) && __STDC_HOSTED__
 #include <sys/wait.h>
+#elif !__STDC_HOSTED__
+#include <cx/native_process_linux.hpp>
 #endif
 
 namespace cxc { namespace interpretation {
@@ -32,7 +37,7 @@ inline int failure(const std::string& message, bool json, const std::string& pha
     }
     return status;
 }
-inline int run_component(const Strings& arguments) {
+inline int run_component(const Strings& arguments,const char* const* environment=nullptr) {
     if (arguments.empty() || !executable(arguments.front())) { (void)output::write_report(output::stderr_sink(),"cxc: execution component is not installed beside this compiler\n"); return 2; }
 #ifdef _WIN32
     // Borrow the normal streams only to make the existing owned duplicate-handle
@@ -67,7 +72,8 @@ inline int run_component(const Strings& arguments) {
     const bool waited = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(child.hProcess, &status);
     CloseHandle(child.hProcess);
     return waited ? static_cast<int>(status) : 2;
-#else
+#elif __STDC_HOSTED__
+    (void)environment;
     const auto child = fork();
     if (child < 0) { (void)output::write_report(output::stderr_sink(),"cxc: cannot start execution component\n"); return 2; }
     if (child == 0) {
@@ -80,7 +86,48 @@ inline int run_component(const Strings& arguments) {
     int status = 0; pid_t waited;
     do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
     if (waited != child) return 2;
+#if defined(__linux__)
+    return cx::rt::decode_linux_wait_status(status);
+#else
     return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 2;
+#endif
+#else
+    // Actual Native startup supplies the inherited envp explicitly. No
+    // ambient getenv/environ reconstruction and no allocation in the child.
+    if(!environment||arguments.size()>4096) {
+        (void)output::write_report(output::stderr_sink(),"cxc: Native execution component argument/environment scope is invalid\n");
+        return 2;
+    }
+    std::size_t environment_count=0;
+    while(environment_count<4096&&environment[environment_count])++environment_count;
+    if(environment[environment_count]) {
+        (void)output::write_report(output::stderr_sink(),"cxc: Native execution component environment exceeds scope\n");
+        return 2;
+    }
+    std::vector<char*> argv;
+    std::vector<std::size_t> extents;
+    argv.reserve(arguments.size()+1);extents.reserve(arguments.size());
+    for(const auto& argument:arguments) {
+        argv.push_back(const_cast<char*>(argument.c_str()));
+        extents.push_back(argument.size()+1);
+    }
+    argv.push_back(nullptr);
+    int exit_status=2;
+    cx::native::ComponentLaunchStage phase=cx::native::ComponentLaunchStage::validation;
+    const int error=cx::native::run_interpreter_component(argv.data(),extents.data(),arguments.size(),
+        environment,environment_count,exit_status,phase);
+    if(error==0)return exit_status;
+    if(phase==cx::native::ComponentLaunchStage::fork)
+        (void)output::write_report(output::stderr_sink(),"cxc: cannot start execution component\n");
+    else if(phase==cx::native::ComponentLaunchStage::executable)
+        (void)output::write_report(output::stderr_sink(),"cxc: Native pinned execution component rejected (errno ",
+            static_cast<unsigned long long>(-static_cast<long long>(error)),")\n");
+    else if(phase==cx::native::ComponentLaunchStage::wait)
+        (void)output::write_report(output::stderr_sink(),"cxc: cannot wait for execution component (errno ",
+            static_cast<unsigned long long>(-static_cast<long long>(error)),")\n");
+    else
+        (void)output::write_report(output::stderr_sink(),"cxc: Native execution component argv/environment scope rejected\n");
+    return 2;
 #endif
 }
 inline int module_failure(const driver::InterpretModuleIssue& issue,const std::string& source,
@@ -116,8 +163,10 @@ struct LoweringFiles {
         for (const auto& lowir : lowirs) {
 #ifdef _WIN32
         DeleteFileW(wide(lowir).c_str());
-#else
+#elif __STDC_HOSTED__
         unlink(lowir.c_str());
+#else
+        (void)cx::native::remove_capture_file(lowir.c_str(),lowir.size()+1);
 #endif
         }
     }
@@ -150,7 +199,7 @@ inline std::string arguments_json(const Strings& arguments) {
     return result + ']';
 }
 template<class Request>
-int execute(Request& request, Strings frontend, const std::string& self, int (*native)(int, char**)) {
+int execute(Request& request, Strings frontend, const std::string& self, int (*native)(int, char**),const char* const* environment=nullptr) {
     if (!request.error.empty()) return failure(request.error, request.json);
     const auto interpreter = component(self, "cxc-interpreter");
     if (request.version) {
@@ -219,6 +268,6 @@ int execute(Request& request, Strings frontend, const std::string& self, int (*n
         if(!diagnostics.empty())(void)output::write_report(output::stderr_sink(),diagnostics);
     }
     for(const auto& lowir:files.lowirs)execution.push_back(lowir);
-    return run_component(execution);
+    return run_component(execution,environment);
 }
 } }

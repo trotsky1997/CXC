@@ -190,10 +190,21 @@ PLATFORM_INCLUDE=PLATFORM_BASE+"/include"
 PLATFORM_ARCHIVE=PLATFORM_BASE+"/libcxrt-platform.a"
 PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_platform_linux.hpp"),)
 
+PROCESS_BASE="sysroot/usr/lib/cxc/freestanding-process"
+PROCESS_INCLUDE=PROCESS_BASE+"/include"
+PROCESS_ARCHIVE=PROCESS_BASE+"/libcxrt-process.a"
+PROCESS_HEADERS=(("runtime/include/cx/native_process_linux.hpp","cx/native_process_linux.hpp"),)
+MEMORY_BASE="sysroot/usr/lib/cxc/freestanding-memory"
+MEMORY_INCLUDE=MEMORY_BASE+"/include"
+MEMORY_ARCHIVE=MEMORY_BASE+"/libcxrt-memory.a"
+MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
+                ("runtime/include/cx/native_allocator.hpp","cx/native_allocator.hpp"),
+                ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"))
+
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -228,6 +239,8 @@ def main():
     freestanding_functional="freestanding-functional" in selected
     freestanding_vector="freestanding-vector" in selected
     freestanding_platform="freestanding-platform" in selected
+    freestanding_process="freestanding-process" in selected
+    freestanding_memory="freestanding-memory" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -245,6 +258,10 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_process and version.get("freestandingProcessScope")!="native-pinned-sibling-process-v1":
+        raise ValueError("compiler lacks exact Native freestanding process scope")
+    if freestanding_memory and version.get("freestandingMemoryScope")!="native-selected-allocation-v1":
+        raise ValueError("compiler lacks exact Native freestanding memory scope")
     if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
         raise ValueError("compiler lacks exact Native freestanding platform scope")
     if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
@@ -541,6 +558,48 @@ def main():
                 image=archive_bytes([("platform.obj",obj.read_bytes())])
             (stage/PLATFORM_ARCHIVE).write_bytes(image);files[PLATFORM_ARCHIVE]={"kind":"native-platform-archive"}
             platform_archive_bytes=len(image);platform_members=1
+        process_header_bytes=process_archive_bytes=process_object_bytes=process_elapsed=process_members=0
+        if freestanding_process:
+            for original,name in PROCESS_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native process header")
+                rel=PROCESS_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-process-header"};process_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-process-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"process.obj";src=SDK/"runtime/native_process_linux.cpp";ordinary(src)
+                _,process_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                process_object_bytes=ordinary(obj).st_size
+                if not 0<process_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native process object")
+                image=archive_bytes([("process.obj",obj.read_bytes())])
+            (stage/PROCESS_ARCHIVE).write_bytes(image);files[PROCESS_ARCHIVE]={"kind":"native-process-archive"}
+            process_archive_bytes=len(image);process_members=1
+        memory_header_bytes=memory_archive_bytes=memory_object_bytes=memory_elapsed=memory_members=0
+        if freestanding_memory:
+            for original,name in MEMORY_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native memory header")
+                rel=MEMORY_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-memory-header"};memory_header_bytes+=size
+            # The existing private stdio manifest remains complete while
+            # the complete actual combined runtime is still being assembled.
+            # The provider includes the actual source-owned C allocator
+            # declarations directly, without routing an unselected SDK header.
+            # EH is required.
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-memory-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"allocation.obj";src=SDK/"runtime/native_memory_allocation.cpp";ordinary(src)
+                _,memory_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-c",src,"-o",obj])
+                memory_object_bytes=ordinary(obj).st_size
+                if not 0<memory_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native memory object")
+                image=archive_bytes([("allocation.obj",obj.read_bytes())])
+            (stage/MEMORY_ARCHIVE).write_bytes(image);files[MEMORY_ARCHIVE]={"kind":"native-memory-archive"}
+            memory_archive_bytes=len(image);memory_members=1
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -587,7 +646,15 @@ def main():
                 d["work"]["platformHeaderFiles"]!=(len(PLATFORM_HEADERS) if freestanding_platform else 0) or
                 d["work"]["platformHeaderBytes"]!=0 or
                 d["work"]["platformArchiveBytes"]!=platform_archive_bytes or d["work"]["platformArchiveMembers"]!=platform_members or
-                (freestanding_platform and d["components"]["freestanding-platform"]["headerExtentBytes"]!=platform_header_bytes)):
+                (freestanding_platform and d["components"]["freestanding-platform"]["headerExtentBytes"]!=platform_header_bytes) or
+                d["work"]["processHeaderFiles"]!=(len(PROCESS_HEADERS) if freestanding_process else 0) or
+                d["work"]["processHeaderBytes"]!=0 or
+                d["work"]["processArchiveBytes"]!=process_archive_bytes or d["work"]["processArchiveMembers"]!=process_members or
+                (freestanding_process and d["components"]["freestanding-process"]["headerExtentBytes"]!=process_header_bytes) or
+                d["work"]["memoryHeaderFiles"]!=(len(MEMORY_HEADERS) if freestanding_memory else 0) or
+                d["work"]["memoryHeaderBytes"]!=0 or
+                d["work"]["memoryArchiveBytes"]!=memory_archive_bytes or d["work"]["memoryArchiveMembers"]!=memory_members or
+                (freestanding_memory and d["components"]["freestanding-memory"]["headerExtentBytes"]!=memory_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -625,6 +692,12 @@ def main():
             "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
             "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
             "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
+            "processHeaderFiles":len(PROCESS_HEADERS) if freestanding_process else 0,"processHeaderBytes":process_header_bytes,
+            "processArchiveBytes":process_archive_bytes,"processObjectBytes":process_object_bytes,
+            "processArchiveMembers":process_members,"processCompileElapsedNs":process_elapsed,
+            "memoryHeaderFiles":len(MEMORY_HEADERS) if freestanding_memory else 0,"memoryHeaderBytes":memory_header_bytes,
+            "memoryArchiveBytes":memory_archive_bytes,"memoryObjectBytes":memory_object_bytes,
+            "memoryArchiveMembers":memory_members,"memoryCompileElapsedNs":memory_elapsed,
             "platformHeaderFiles":len(PLATFORM_HEADERS) if freestanding_platform else 0,"platformHeaderBytes":platform_header_bytes,
             "platformArchiveBytes":platform_archive_bytes,"platformObjectBytes":platform_object_bytes,
             "platformArchiveMembers":platform_members,"platformCompileElapsedNs":platform_elapsed,
