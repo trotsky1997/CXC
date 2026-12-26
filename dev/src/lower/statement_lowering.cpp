@@ -729,6 +729,9 @@ void FunctionLowering::local_object_variable(
 		lowering_.debug_local(debug_function_, local.slot, variable, location, debug_scope_);
 	local_index_.set(variable, static_cast<uint32_t>(locals_.size()));
 	locals_.push_back(local);
+    if(lowering_.loan_slot_entities_ && lowering_.object_slot_identities_ && local.slot!=lowir::kNoId &&
+       lowering_.loan_slot_entities_->count(variable))
+        lowering_.object_slot_identities_->push_back({variable,&builder_.body(),local.slot});
 	qualify(place, type);
 	if (lowering_.zero_automatic_variables_)
 		initialize_automatic(*variable, place.storage, init.initializer != nullptr || bypassed_initializer, location);

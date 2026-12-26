@@ -74,11 +74,16 @@ ProgramLowering::~ProgramLowering()
 
 void ProgramLowering::lower_unit(
 	const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer,
-	std::vector<DefinitionIdentity>* definitions, std::vector<ObjectSlotIdentity>* object_slots)
+	std::vector<DefinitionIdentity>* definitions, std::vector<ObjectSlotIdentity>* object_slots,
+    const std::unordered_set<const sema::VariableEntity*>* loan_slots,
+    const std::unordered_set<const syntax::Expr*>* integer_candidates,
+    std::vector<IntegerOperationIdentity>* integer_operations)
 {
 	definition_identities_ = definitions;
     strict_function_names_.clear();
     object_slot_identities_ = object_slots;
+    loan_slot_entities_=loan_slots;
+    integer_candidate_entities_=integer_candidates;integer_operation_identities_=integer_operations;
 	// TLS initialization is tied to the translation unit that defined it.
 	define_unit_thread_local_init();
 	// Entity identities are addresses in this unit's arena: the maps keyed
@@ -308,6 +313,8 @@ void ProgramLowering::lower_unit(
 	source_debug_.reset();
 	definition_identities_ = nullptr;
     object_slot_identities_ = nullptr;
+    loan_slot_entities_=nullptr;
+    integer_candidate_entities_=nullptr;integer_operation_identities_=nullptr;
 	graph_ = nullptr;
 	analyzer_ = nullptr;
 	positions_ = nullptr;

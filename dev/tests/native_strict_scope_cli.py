@@ -68,7 +68,7 @@ def main():
                 assert not summary["validatedMachine"] and not summary["validatedObject"] and not summary["validatedABI"],summary
                 found=[e for e in diagnostics if e.get("code")==expected and
                        Path(e.get("file","")).name==(presumed_file or src.name) and e.get("line")==line and e.get("column")==column and
-                       e.get("unsupported")==(expected=="CXN0001")]
+                       e.get("unsupported")==(expected in ("CXN0001","CX3005","CX3007","CX3008"))]
                 assert found,(name,diagnostics,r.stderr)
             observations[name]={"policy":policy,"summary":summary,"diagnostics":diagnostics}
         # Only verified admissible inputs execute. Rejected examples are
@@ -182,7 +182,7 @@ def main():
             ("constexpr-body-unsafe","CXN0001",3,12),("consteval-signature","CXN0001",2,1),
             ("constraint-unsafe-body","CXN1003",5,12),("specialization-unsafe","CXN1003",5,12),
             ("constraint-escape","CX2004",5,12),("constraint-unsupported-arg","CXN0001",6,12),
-            ("template-uninit","CXN1003",4,12),("template-unsafe-arithmetic","CXN0001",3,12),
+            ("template-uninit","CXN1003",4,12),("template-unsafe-arithmetic","CX3008",3,12),
             ("template-escape","CX2004",4,12),("template-recursion","CXN0001",3,12),
             ("template-pointer-argument","CXN0001",5,12),("template-generic-only","CXN0001",0,0),
             ("narrow-constant","CXN0001",3,11),("unknown-sign","CXN0001",4,28),
@@ -195,9 +195,9 @@ def main():
             ("local-escape","CX2004",4,12),("alias-escape","CX2004",5,12),
             ("temp-escape","CX2004",3,12),("param-escape","CX2004",3,12),
             ("nested-escape","CX2004",6,16),("unknown-reference","CXN0001",3,12),
-            ("mutable-owner","CXN0001",4,5),("mutable-reference","CXN0001",4,5),
+            ("mutable-owner","CX2008",5,5),("mutable-reference","CX2001",6,12),
             ("alias-chain","CXN0001",5,5),("temporary-binding","CXN0001",3,5),
-            ("arithmetic","CXN0001",3,12),
+            ("arithmetic","CX3008",3,12),
             ("external","CXN0001",4,12),("recurse","CXN0001",3,12),
             ("fallthrough","CXN0001",2,1),
             ("global-read","CXN0001",2,1),("unsequenced","CXN0001",4,13),
@@ -215,17 +215,18 @@ def main():
         for name in ("template-pointer-argument","template-generic-only"):
             assert observations[name]["summary"]["templateInstanceChecks"]==0,observations[name]
         run("spoof-builtin","CXN0001",17,1,"<built-in>")
-        # The whole unsupported arithmetic slice is checked from actual
-        # direct native source positions, never executed. Unknown division
-        # and remainder may divide by zero or overflow at INT_MIN/-1;
-        # shifts may have excessive/negative counts or signed hazards.
+        # Combined source hazards reject before physical proof. The ++/--
+        # and definite overflow remain actual source diagnostics. Other
+        # dynamic hazards have separate physical-only fixture requests in
+        # native_language_rules_cli, so none is masked by this rejection.
         hazard_points={}
         for i,line in enumerate((samples/"arithmetic-hazards.cpp").read_text().splitlines(),1):
             if i>1:hazard_points[i]=line.index("return ")+len("return ")+1
         run("arithmetic-hazards","CXN0001",2,hazard_points[2])
         hazards=observations["arithmetic-hazards"]["diagnostics"]
-        for line,column in hazard_points.items():
-            assert any(e["code"]=="CXN0001" and e["unsupported"] and
+        for line in (2,3,10):
+            column=hazard_points[line]
+            assert any(e["code"]==("CX3009" if line==10 else "CXN0001") and e["unsupported"]==(line!=10) and
                        e["line"]==line and e["column"]==column for e in hazards),(line,column,hazards)
         # A genuine frontend rejection must neither publish an ELF object
         # nor publish an accepted safety report. Preserve the actual Native

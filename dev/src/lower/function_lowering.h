@@ -1923,6 +1923,7 @@ private:
 	RValue keyword_literal(const syntax::KeywordLiteralExpr& expr);
 	RValue size_query(const syntax::Expr& expr);
 	RValue binary_expression(const syntax::BinaryExpr& expr);
+	RValue integer_rule_operation(const syntax::Expr&,RValue);
 	RValue arithmetic(const syntax::BinaryExpr& expr, const RValue* left_value);
 	RValue contracted_sum(
 		const syntax::BinaryExpr& sum, const syntax::BinaryExpr& product, const RValue* left, bool product_on_right);

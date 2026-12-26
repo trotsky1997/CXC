@@ -11,6 +11,7 @@
 #include <filesystem>
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_summary.h"
+#include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -1577,8 +1578,10 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // failure, unsupported access or mismatch between checked source definitions
 // and actual lowering is a rejection, not an empty successful report.
 using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
+using StrictMutableRegions=std::unordered_map<uint32_t,cxc::gpu_compile::LowirMutableAliases>;
+using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<lowir::InstId>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
-    NativeStrictReport& report, const StrictObjectRegions& objects, const sema::NativeStrictSummarySet* summary=nullptr)
+    NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions, const sema::NativeStrictSummarySet* summary=nullptr)
 {
     using namespace cxc::gpu_compile;
     const auto location = [&](const lowir::DebugLocation& loc, const std::string& code,
@@ -1661,8 +1664,11 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 }
             }
         }
-        const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts) :
-             lower_closed_object_slot_init_partitions(body,regions);
+        static const LowirMutableAliases no_mutable;
+        const auto m=mutable_regions.find(index);
+        const auto& aliases=m==mutable_regions.end()?no_mutable:m->second;
+        const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases) :
+             lower_closed_lexical_slot_init_partitions(body,regions,aliases);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1671,6 +1677,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             continue;
         }
         report.closed_alias_reads += graphs.closed_alias_reads;
+        report.mutable_alias_writes+=graphs.mutable_alias_writes;
         report.object_memory_regions += graphs.object_regions;
         report.object_field_reads += graphs.object_field_reads;
         report.object_field_writes += graphs.object_field_writes;
@@ -1721,9 +1728,38 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             "Native Strict requires complete source and lowered-function coverage", true));
 }
 
+void check_strict_integer_functions(const lowir::Program& program,const std::string& path,
+    NativeStrictReport& report,const StrictIntegerFunctions& functions)
+{
+    uint64_t budget=1u<<20;
+    for(uint32_t i=0;i<program.functions.size();++i)if(functions.count(i)) {
+        const auto& f=program.functions[i];++report.integer_rule_functions;
+        if(!f.body) {report.findings.push_back({"CXN0001","missing actual integer rule function",path,0,0,true});return;}
+        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget);
+        budget-=r.work_steps;
+        report.integer_rule_checks+=r.checks;report.integer_rule_proved+=r.proved;
+        report.integer_rule_work_steps+=r.work_steps;report.integer_rule_state_cells+=r.state_cells;
+        for(const auto& finding:r.findings){
+            const auto loc=finding.instruction<f.body->instructions.size()?f.body->location_of(f.body->instructions[finding.instruction]):f.location;
+            const auto file=loc.file&&loc.file<program.names.size()?std::string(program.spelling(loc.file)):path;
+            report.findings.push_back({finding.code,finding.message,file,loc.line,loc.column,finding.unsupported});
+        }
+        if(r.findings.empty()){
+            const std::unordered_set<lowir::InstId> proved(r.proved_instructions.begin(),r.proved_instructions.end());
+            for(const auto id:functions.at(i))if(!proved.count(id)) {
+                const auto loc=id<f.body->instructions.size()?f.body->location_of(f.body->instructions[id]):f.location;
+                const auto file=loc.file&&loc.file<program.names.size()?std::string(program.spelling(loc.file)):path;
+                report.findings.push_back({"CXN0001","typed integer candidate lacks actual proved physical operation",file,loc.line,loc.column,true});
+                break;
+            }
+        }
+        if(report.findings.size()>=64)return;
+    }
+}
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
-    std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr)
+    std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
+    StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -1829,6 +1865,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> checked_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
+            std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
+            std::vector<const sema::FunctionEntity*> arithmetic_functions;
+            std::unordered_set<const sema::VariableEntity*> selected_loan_slots;
+            std::vector<sema::NativeStrictIntegerCandidate> integer_candidates;
+            std::unordered_set<const syntax::Expr*> selected_integer_candidates;
             std::vector<sema::NativeStrictCallEdge> ownership_edges;
             if (strict) {
                 // Check all physically selected headers, even if their
@@ -1884,6 +1925,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->member_access_checks += result.member_access_checks;
                 strict->object_call_checks += result.object_call_checks;
                 checked_objects = std::move(result.checked_objects);
+                strict->shared_loan_checks+=result.shared_loan_checks;
+                strict->exclusive_loan_checks+=result.exclusive_loan_checks;
+                strict->lexical_loan_ends+=result.lexical_loan_ends;
+                mutable_references=std::move(result.mutable_references);
+                arithmetic_functions=std::move(result.arithmetic_functions);
+                integer_candidates=std::move(result.integer_candidates);
+                for(const auto& c:integer_candidates)selected_integer_candidates.insert(c.expression);
+                for(const auto& loan:mutable_references){selected_loan_slots.insert(loan.reference);selected_loan_slots.insert(loan.owner);}
                 if(invocation.ownership) {
                     auto& own=*invocation.ownership;
                     ownership_edges=std::move(result.runtime_edges);
@@ -1938,7 +1987,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 				return true;
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
             std::vector<lower::ProgramLowering::ObjectSlotIdentity> object_slots;
-			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr);
+            std::vector<lower::ProgramLowering::IntegerOperationIdentity> integer_operations;
+			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr,
+                selected_loan_slots.empty()?nullptr:&selected_loan_slots,
+                selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
+                selected_integer_candidates.empty()?nullptr:&integer_operations);
             if(importer && module_calls.size()!=invocation.module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }
@@ -2069,6 +2122,56 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         loc==kNoLocation?0:unit.positions().line_of(loc),
                         loc==kNoLocation?0:unit.positions().column_of(loc),true});
                 }
+                for(const auto* fn:arithmetic_functions) {
+                    const auto it=emitted_entities.find(fn);
+                    if(!integer_functions||it==emitted_entities.end()||!integer_functions->try_emplace(it->second).second)
+                        strict->findings.push_back({"CXN0001","typed integer rule function lacks unique emitted body",path,0,0,true});
+                }
+                std::unordered_map<const syntax::Expr*,const sema::FunctionEntity*> pending_integer;
+                for(const auto& c:integer_candidates)if(!pending_integer.emplace(c.expression,c.function).second)
+                    strict->findings.push_back({"CXN0001","duplicate typed integer operation candidate",path,0,0,true});
+                std::unordered_map<uint32_t,std::unordered_set<lowir::InstId>> unique_integer;
+                for(const auto& actual:integer_operations) {
+                    const auto e=pending_integer.find(actual.expression);
+                    const auto f=e==pending_integer.end()?emitted_entities.end():emitted_entities.find(e->second);
+                    bool valid=integer_functions&&f!=emitted_entities.end()&&integer_functions->count(f->second)&&
+                        f->second<lowering.program().functions.size()&&actual.body&&
+                        actual.body==lowering.program().functions[f->second].body.get()&&
+                        actual.instruction<actual.body->instructions.size()&&
+                        unique_integer[f->second].insert(actual.instruction).second;
+                    if(valid){
+                        const auto& ins=actual.body->instructions[actual.instruction];
+                        const auto* src=actual.expression;
+                        valid=src&&src->facts&&src->facts->type&&ins.type==lowering.storage_type(src->facts->type)&&
+                            (ins.type.kind()==lowir::TypeKind::I32||ins.type.kind()==lowir::TypeKind::U32);
+                        if(valid&&src->kind==syntax::ExprKind::Binary){
+                            using B=lowir::BinaryOp;
+                            const auto op=static_cast<const syntax::BinaryExpr&>(*src).op;
+                            const bool u=ins.type.kind()==lowir::TypeKind::U32;
+                            B expected=B::Add;bool known=true;
+                            switch(op){
+                            case TokenKind::OP_PLUS:expected=B::Add;break;case TokenKind::OP_MINUS:expected=B::Sub;break;
+                            case TokenKind::OP_STAR:expected=B::Mul;break;case TokenKind::OP_DIV:expected=u?B::UDiv:B::Div;break;
+                            case TokenKind::OP_MOD:expected=u?B::UMod:B::Mod;break;
+                            case TokenKind::OP_AMP:expected=B::And;break;case TokenKind::OP_BOR:expected=B::Or;break;
+                            case TokenKind::OP_XOR:expected=B::Xor;break;case TokenKind::OP_LSHIFT:expected=B::Shl;break;
+                            case TokenKind::OP_RSHIFT:expected=u?B::UShr:B::Shr;break;default:known=false;break;
+                            }
+                            valid=known&&ins.op==lowir::Opcode::Binary&&ins.sub==static_cast<uint8_t>(expected);
+                        }else if(valid&&src->kind==syntax::ExprKind::Unary){
+                            const auto op=static_cast<const syntax::UnaryExpr&>(*src).op;
+                            valid=ins.op==lowir::Opcode::Unary&&((op==TokenKind::OP_MINUS&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg))||
+                                 (op==TokenKind::OP_COMPL&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::BitNot)));
+                        }else valid=false;
+                    }
+                    if(!valid)strict->findings.push_back({"CXN0001","typed integer operation differs from actual lowered identity",path,0,0,true});
+                    else {integer_functions->at(f->second).push_back(actual.instruction);pending_integer.erase(e);}
+                }
+                for(const auto& [expr,fn]:pending_integer)if(expr) {
+                    const auto loc=expr->location;
+                    strict->findings.push_back({"CXN0001","integer operation has no actual physical rule witness",unit.positions().file_of(loc),
+                        unit.positions().line_of(loc),unit.positions().column_of(loc),true});
+                }
                 // Join exact source local object identities with the actual
                 // lowered slot and owning runtime body, while the graph lives.
                 const auto& program=lowering.program();
@@ -2078,7 +2181,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 };
                 for(const auto& o:checked_objects)
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
+                std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots;
                 for(const auto& o:object_slots) {
+                    if(selected_loan_slots.count(o.variable)) {
+                        if(!loan_slots.emplace(o.variable,&o).second)object_error("duplicate physical lexical loan slot identity");
+                        continue;
+                    }
                     const auto it=objects.find(o.variable);
                     if(it==objects.end()) {object_error("lowered object has no checked source owner");continue;}
                     const auto e=emitted_entities.find(it->second);
@@ -2104,6 +2212,27 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         dest.push_back({o.slot,field->offset/8,lowering.storage_type(member->type),member->name->spelling});
                     }
                     objects.erase(it);
+                }
+                for(const auto& loan:mutable_references) {
+                    const auto f=emitted_entities.find(loan.function);
+                    const auto r=loan_slots.find(loan.reference),o=loan_slots.find(loan.owner);
+                    if(!mutable_regions||f==emitted_entities.end()||r==loan_slots.end()||o==loan_slots.end()||
+                       !r->second->body||r->second->body!=o->second->body||
+                       f->second>=program.functions.size()||program.functions[f->second].body.get()!=r->second->body) {
+                        object_error("checked lexical loan lacks actual owner/reference slots");continue;
+                    }
+                    const auto& body=*r->second->body;
+                    const auto ref=r->second->slot,owner=o->second->slot;
+                    if(ref>=body.slots.size()||owner>=body.slots.size()||
+                       body.slots[ref].type!=lowir::Type::pointer(8)||
+                       !loan.reference->type||loan.reference->type->kind!=sema::TypeKind::LValueReference||
+                       loan.reference->type->element->cv||
+                       !loan.owner->type||loan.owner->type->canonical!=loan.reference->type->element->canonical||
+                       lowering.storage_type(loan.owner->type)!=body.slots[owner].type||
+                       !body.slots[owner].type.is_integer()||
+                       !(*mutable_regions)[f->second].emplace(ref,owner).second) {
+                        object_error("checked lexical loan differs from actual physical typed slots");
+                    }
                 }
                 for(const auto& o:objects)
                     if(emitted_entities.count(o.second)) object_error("checked runtime object has no lowered slot");
@@ -2358,11 +2487,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		auto unit_start = start;
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
+        StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
 			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, invocation.native_strict ? &strict : nullptr,
-                invocation.native_strict ? &strict_dependencies : nullptr, invocation.native_strict ? &strict_objects : nullptr))
+                invocation.native_strict ? &strict_dependencies : nullptr, invocation.native_strict ? &strict_objects : nullptr,
+                invocation.native_strict ? &mutable_regions : nullptr,invocation.native_strict ? &integer_functions : nullptr))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
@@ -2409,7 +2540,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 plan.lowered_symbols.push_back(std::move(name));
             }
         }
-        std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols;
+        std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols,checked_division_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
         if (invocation.native_strict) {
             // A checked narrow source body is not permission to introduce an
@@ -2429,13 +2560,28 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return strict_result(invocation,strict);
                 }
             }
-            check_strict_initialization(program,sources.begin->name,strict,strict_objects,invocation.ownership);
+            check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
+            if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
                                                         strict.runtime_function_indices.end());
             for(uint32_t s=0;s<program.symbols.size();++s)
                 if(program.symbols[s].kind==lowir::SymbolKind::FunctionDefinition &&
-                   checked.count(program.symbols[s].detail))checked_symbols.insert(s);
+                   checked.count(program.symbols[s].detail)) {
+                    checked_symbols.insert(s);
+                    const auto i=integer_functions.find(program.symbols[s].detail);
+                    if(i!=integer_functions.end()) {
+                        const auto& body=*program.functions[i->first].body;
+                        for(const auto id:i->second) {
+                            const auto& ins=body.instructions[id];
+                            const auto op=static_cast<lowir::BinaryOp>(ins.sub);
+                            if(ins.op==lowir::Opcode::Binary&&(op==lowir::BinaryOp::Div||op==lowir::BinaryOp::Mod||
+                               op==lowir::BinaryOp::UDiv||op==lowir::BinaryOp::UMod)) {
+                                checked_division_symbols.insert(s);break;
+                            }
+                        }
+                    }
+                }
             if(!invocation.compile_facts_output.empty()) {
                 facts_transaction=std::make_unique<NativeOutputTransaction>(invocation.compile_facts_output);
                 if(!facts_transaction->open() || !cxc::gpu_compile::emit_native_compile_facts(
@@ -2525,7 +2671,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(expected.kind==2)++strict.abi_c_linkage_symbols;
             }
             strict.validated_abi=true;
-            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
+            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols);
             strict.machine_functions=machine.functions;
             strict.machine_instructions=machine.instructions;
             strict.machine_code_bytes=machine.code_bytes;

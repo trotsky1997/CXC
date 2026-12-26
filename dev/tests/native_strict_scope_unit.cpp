@@ -54,7 +54,7 @@ int main(int argc,char** argv) {
                          {"template-identity",nullptr,0},{"template-reuse",nullptr,0},
                          {"template-two-types",nullptr,0},{"template-transitive",nullptr,0},
                          {"template-readonly",nullptr,0},{"template-uninit",nullptr,0},
-                         {"template-unsafe-arithmetic","CXN0001",3},{"template-escape","CX2004",4},
+                         {"template-unsafe-arithmetic",nullptr,0},{"template-escape","CX2004",4},
                          {"template-recursion","CXN0001",3},{"template-pointer-argument","CXN0001",5},
                          {"template-generic-only","CXN0001",0},
                          {"conversion-literals",nullptr,0},{"conversion-bool",nullptr,0},
@@ -74,9 +74,9 @@ int main(int argc,char** argv) {
                          {"local-escape","CX2004",4},{"alias-escape","CX2004",5},
                          {"temp-escape","CX2004",3},{"param-escape","CX2004",3},
                          {"nested-escape","CX2004",6},{"unknown-reference","CXN0001",3},
-                         {"mutable-owner","CXN0001",4},{"mutable-reference","CXN0001",4},
+                         {"mutable-owner","CX2008",5},{"mutable-reference","CX2001",6},
                          {"alias-chain","CXN0001",5},{"temporary-binding","CXN0001",3},
-                         {"arithmetic","CXN0001",3},{"external","CXN0001",4},
+                         {"arithmetic",nullptr,0},{"external","CXN0001",4},
                          {"recurse","CXN0001",3},{"fallthrough","CXN0001",2},
                          {"spoof-builtin","CXN0001",17},{"loop-unsupported",nullptr,0},
                          {"global-read","CXN0001",2},{"unsequenced","CXN0001",4},
@@ -118,14 +118,20 @@ int main(int argc,char** argv) {
            std::string(c.name)=="qualified-readonly" || std::string(c.name)=="repeated-same-alias")
             assert(result.lookup_identity_checks>0 && result.type_identity_checks>result.lookup_identity_checks);
         if(std::string(c.name)=="arithmetic-hazards") {
-            for(uint64_t line=2;line<=10;++line) {
+            for(uint64_t line:{2u,3u,10u}) {
                 bool hit=false;
                 for(const auto& item:result.findings)
-                    if(item.code=="CXN0001" && item.unsupported &&
+                    if(item.code==(line==10?"CX3009":"CXN0001") && item.unsupported==(line!=10) &&
                        unit.positions().line_of(item.location)==line)hit=true;
                 assert(hit);
             }
+            // Other dynamic operations now require the actual physical
+            // integer proof, tested independently without source failures
+            // preempting it in native_language_rules_cli.
+            assert(result.arithmetic_functions.size()==6);
         }
+        if(std::string(c.name)=="arithmetic" || std::string(c.name)=="template-unsafe-arithmetic")
+            assert(result.arithmetic_functions.size()==1);
         if(std::string(c.name)=="object-field-value")assert(result.object_layout_checks==1 && result.object_lifetime_checks==2 && result.member_access_checks==6 && result.checked_objects.size()==2);
         if(std::string(c.name)=="object-partial-init" || std::string(c.name)=="object-uninitialized-field" ||
            std::string(c.name)=="object-const-read" || std::string(c.name)=="object-branch-field")

@@ -46,6 +46,13 @@ void negative(const char* name,const Fixture& f,std::string_view expected) {
 }
 }
 int main() {
+    {Fixture f;f.code("division",{0x48,0x99,0x48,0xf7,0xfe,0xc3});
+     negative("unproved-division-machine-shape",f,"unsupported");
+     std::unordered_set<uint32_t> allowed{0},wrong{1};
+     const auto result=ValidateNativeStrictMachine(f.object,f.ranges,&allowed);
+     assert(result.supported()&&result.instructions==3);
+     assert(!ValidateNativeStrictMachine(f.object,f.ranges,&wrong).supported());
+     std::cout<<"proved-division-owned-machine-shape PASS\n";}
     {Fixture f;f.code("scalar",{0xb8,42,0,0,0,0xc3});positive("scalar-move-return",f,1,2,0);}
     {Fixture f;f.code("branch",{0x74,1,0x90,0xc3});positive("direct-boundary",f,1,3,1);}
     {Fixture f;f.code("caller",{0xe8,0,0,0,0,0xc3});f.pad(0xcc);f.pad(0xcc);

@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_set>
 
 #include <cstdint>
 #include <memory>
@@ -449,6 +450,11 @@ public:
         lowir::SymbolId symbol;
         std::string abi_object_name; // actual typed function_object output
 	};
+    struct IntegerOperationIdentity {
+        const syntax::Expr* expression;
+        const lowir::FunctionBody* body;
+        lowir::InstId instruction;
+    };
     struct ObjectSlotIdentity {
         const sema::VariableEntity* variable;
         const lowir::FunctionBody* body;
@@ -456,7 +462,10 @@ public:
     };
 	void lower_unit(const syntax::TranslationUnit& unit, sema::SemanticGraph& graph, sema::Analyzer& analyzer,
 		std::vector<DefinitionIdentity>* definitions = nullptr,
-        std::vector<ObjectSlotIdentity>* object_slots = nullptr);
+        std::vector<ObjectSlotIdentity>* object_slots = nullptr,
+        const std::unordered_set<const sema::VariableEntity*>* loan_slots = nullptr,
+        const std::unordered_set<const syntax::Expr*>* integer_candidates=nullptr,
+        std::vector<IntegerOperationIdentity>* integer_operations=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1531,6 +1540,9 @@ private:
 	std::vector<DefinitionIdentity>* definition_identities_ = nullptr;
     std::unordered_map<lowir::SymbolId,std::string> strict_function_names_;
     std::vector<ObjectSlotIdentity>* object_slot_identities_ = nullptr;
+    const std::unordered_set<const sema::VariableEntity*>* loan_slot_entities_=nullptr;
+    const std::unordered_set<const syntax::Expr*>* integer_candidate_entities_=nullptr;
+    std::vector<IntegerOperationIdentity>* integer_operation_identities_=nullptr;
 	struct CConstantDefinition
 	{
 		const sema::VariableEntity* variable;
