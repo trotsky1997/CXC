@@ -1866,6 +1866,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         const std::unordered_set<lowir::InstId> selected(operations.begin(),operations.end());
         auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected);
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
+        report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         budget-=r.work_steps;
         report.integer_rule_checks+=r.checks;report.integer_rule_proved+=r.proved;
         report.integer_rule_work_steps+=r.work_steps;report.integer_rule_state_cells+=r.state_cells;
@@ -1886,8 +1887,9 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         if(report.findings.size()>=64)return;
     }
     if(report.wide_comparisons!=report.wide_lowir_comparisons||
-       report.wide_subtractions!=report.wide_lowir_subtractions)
-        report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction proof differs from typed source operations",path,0,0,true});
+       report.wide_subtractions!=report.wide_lowir_subtractions||
+       report.wide_narrowings!=report.wide_lowir_narrowings)
+        report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction/narrowing proof differs from typed source operations",path,0,0,true});
 }
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
@@ -2178,6 +2180,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_read_checks += result.byte_read_checks;
                 strict->byte_write_checks += result.byte_write_checks;
                 strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
+                strict->wide_narrowings+=result.wide_narrowings;
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
                 strict->shared_loan_checks+=result.shared_loan_checks;
@@ -2424,7 +2427,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto* c=e->facts->conversion;
                             return c&&c->form==sema::ConversionForm::Standard?c->result:e->facts->type;
                         };
-                        if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
+                        if(src&&src->facts&&src->facts->type&&src->kind==syntax::ExprKind::Cast&&
+                           ins.op==lowir::Opcode::Convert) {
+                            const auto& cast=static_cast<const syntax::CastExpr&>(*src);
+                            const auto* operand=cast.operand;
+                            valid=cast.cast==TokenKind::KW_STATIC_CAST&&operand&&operand->facts&&wide(operand->facts->type)&&
+                                src->facts->type->fundamental==FundamentalType::UnsignedInt&&
+                                FundamentalTypeSize(src->facts->type->fundamental,src->facts->type->target)==4&&
+                                ins.type==lowir::Type::scalar(lowir::TypeKind::U32)&&
+                                lowir::convert_source_type(ins)==lowir::Type::scalar(lowir::TypeKind::I64)&&
+                                ins.sub==static_cast<uint8_t>(lowir::ConvertOp::Trunc)&&!ins.flags;
+                        } else if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
                            src->kind==syntax::ExprKind::Binary) {
                             const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
                             const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);

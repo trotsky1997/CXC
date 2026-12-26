@@ -892,6 +892,31 @@ class Check {
         out_.integer_candidates.push_back({function_,expression});
         return true;
     }
+    bool checked_wide_narrowing(const CastExpr& cast) {
+        // Only an actual explicit, direct LP64 unsigned scalar parameter
+        // converted to the exact unsigned int type. The actual CFG proof
+        // separately has to establish the upper bound for this origin on
+        // every path; a syntactic cast or a written guard isn't proof.
+        const auto* operand=bare(cast.operand);const auto* entity=named(operand);
+        if(summaries_||!function_||function_->is_constexpr||function_->is_consteval||function_->instantiated||
+           cast.cast!=TokenKind::KW_STATIC_CAST||!cast.facts||!uint32(cast.facts->type)||
+           cast.facts->category!=ValueCategory::PRValue||cast.facts->entity||
+           (cast.facts->flags&(kReferenceCast|kBaseCast|kDerivedCast|kRuntimeCheck|kRuntimeTypeEvaluation|kOperatorCall))||
+           !operand||operand!=cast.operand||!operand->facts||!entity||entity->kind!=EntityKind::Parameter||
+           entity->owner!=function_->scope||!readable(entity)||!wide_unsigned(entity->type)||
+           !same_type(entity->type,operand->facts->type)||operand->facts->category!=ValueCategory::LValue||
+           (operand->facts->flags&(kBitField|kOperatorCall)))return false;
+        const auto* c=operand->facts->conversion;
+        if(!c||c->form!=ConversionForm::Standard||c->first!=LvalueTransform::LvalueToRvalue||
+           c->second!=ValueConversion::IntegralConversion||c->rank!=ConversionRank::Conversion||
+           c->constructor||c->argument||c->after||c->qualification||c->ambiguous||c->temporary||
+           c->rvalue_reference||c->function_lvalue||c->implicit_object||c->initializer_list||c->array_list||
+           c->c_array_extension!=CArrayPointerExtension::None||!value_identity(c->target,cast.facts->type)||
+           !value_identity(c->result,cast.facts->type)||!step(operand->location))return false;
+        if(!arithmetic_candidate(&cast))return false;
+        ++out_.expressions;++out_.lookup_identity_checks;++out_.conversion_checks;++out_.wide_narrowings;
+        return true;
+    }
     bool builtin_integer_unary(const UnaryExpr& u) {
         if(u.op!=TokenKind::OP_MINUS && u.op!=TokenKind::OP_COMPL)return false;
         const auto* result=u.facts?u.facts->type:nullptr;
@@ -1158,6 +1183,15 @@ class Check {
                 const auto* inner=static_cast<const ParenExpr*>(e)->inner;
                 if(!inner || inner->facts!=e->facts)unknown(e->location,"parenthesized operand has no shared typed sequence");
                 else pending.push_back(inner);
+                break;
+            }
+            case ExprKind::Cast:{
+                const auto& cast=static_cast<const CastExpr&>(*e);
+                const auto before=out_.findings.size();
+                if(constant_initializer||!checked_wide_narrowing(cast)) {
+                    if(out_.findings.size()==before)
+                        unknown(e->location,"cast outside checked direct unsigned LP64 narrowing scope");
+                }
                 break;
             }
             case ExprKind::FunctionalCast:{

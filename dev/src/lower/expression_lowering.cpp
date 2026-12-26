@@ -510,7 +510,7 @@ RValue FunctionLowering::rvalue(const syntax::Expr& expr)
 		return call(call_expr);
 	}
 	case syntax::ExprKind::Cast:
-		return cast(*e, *static_cast<const syntax::CastExpr&>(*e).operand);
+		return integer_rule_operation(*e,cast(*e, *static_cast<const syntax::CastExpr&>(*e).operand));
 	case syntax::ExprKind::FunctionalCast:
 	{
 		const syntax::FunctionalCastExpr& functional = static_cast<const syntax::FunctionalCastExpr&>(*e);
