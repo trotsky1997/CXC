@@ -3,6 +3,9 @@
 #include "cxc_platform.h"
 #include "cxc_interpret.h"
 #include "src/driver/cli_value_options.h"
+#ifndef CXC_CROSS_MINGW
+#include "src/driver/native_sdk_discovery.h"
+#endif
 #include <algorithm>
 #include <memory>
 #include <limits>
@@ -1231,6 +1234,11 @@ void describe(const Request& request, const Strings& argv, const std::string& se
         (request.requested_targets.empty() || native::parse_target(request.requested_targets.back(),link_target));
     if(request.engine=="native" && request.compile_device=="cpu" && known_target && link_target==native::Target::Linux)
         std::cout << ",\"linkProofScope\":\"native-link-scope-v1\"";
+#if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
+    if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
+       link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\"";
+#endif
 #endif
 	describe_target_selection(request);
 	std::cout << ",\"argv\":[";
@@ -1254,6 +1262,7 @@ const char kEmitUsage[] = "Usage: cxc emit <ast|types|semantics|editor-facts|low
 	"  All kinds preserve the existing --emit-KIND output format.\n";
 
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
+                      "       cxc sdk inspect --root PREFIX --target linux-x64 --json\n"
 					  "       cxc plan [driver options] input... [--json]\n"
 					  "       cxc emit <ast|types|semantics|editor-facts|lowir> input... [-o output]\n"
 					  "       cxc interpret input... [-- program-args...]\n"
@@ -1288,8 +1297,82 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --print-plan [--json]           show the exact selected command without compiling\n"
 					  "  --version [--json]              identify CXC and the selected compiler\n";
 
+// Dedicated explicit Native query. Never run the normal backend chooser,
+// load a compiler frontend, probe PATH for toolchains or imply SDK install.
+int sdk_inspect(const Strings& raw)
+{
+    auto fail=[](const std::string& error) {std::cerr << "cxc: " << error << '\n';return 2;};
+    if(raw.size()<3 || raw[2]!="inspect") return fail("sdk requires the inspect command");
+    if(raw.size()==4 && (raw[3]=="--help" || raw[3]=="-h")) {
+        std::cout << "Usage: cxc sdk inspect --root PREFIX --target linux-x64 --json\n";
+        return 0;
+    }
+    std::string root,requested;bool json=false;
+    for(size_t i=3;i<raw.size();++i) {
+        const auto& arg=raw[i];
+        if(arg=="--json") {
+            if(json) return fail("duplicate SDK --json option");
+            json=true;
+        } else if(arg=="--root" || arg=="--target") {
+            auto& value=arg=="--root"?root:requested;
+            if(!value.empty()) return fail("duplicate SDK "+arg+" option");
+            if(i+1>=raw.size() || raw[i+1].empty() || raw[i+1].rfind("--",0)==0)
+                return fail("missing value for SDK "+arg);
+            value=raw[++i];
+        } else return fail("unsupported SDK inspect option: "+arg);
+    }
+    if(root.empty() || requested.empty() || !json)
+        return fail("SDK inspect requires explicit --root, --target and --json");
+    if(requested!="linux-x64") return fail("unsupported Native SDK target: "+requested);
+#if defined(__linux__) && defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
+    const auto target=native::host_target();
+    const auto target_info=target_model::describe(target);
+    const auto abi=target_model::cxx_abi(target);
+    if(target!=native::Target::Linux ||
+       target_info.architecture!=target_model::Architecture::X86_64 ||
+       target_info.environment!=target_model::Environment::Linux ||
+       target_info.object_format!=target_model::ObjectFormat::Elf ||
+       target_info.calling_convention!=target_model::CallingConvention::SysVAmd64 ||
+       target_info.layout.pointer_bytes!=8 || target_info.layout.long_bytes!=8 ||
+       abi.word_bytes!=8)
+        return fail("native SDK target is not supported by this CXC build");
+    const auto discovered=driver::discover_native_sdk(root,kVersion);
+    if(!discovered.accepted()) return fail(discovered.error);
+    std::cout << "{\"schema\":\"cxc.native-sdk-discovery.v1\",\"scope\":\"native-sdk-layout-v1\","
+                 "\"accepted\":true,\"backend\":\"native\",\"frontend\":\"CXCfronted\","
+                 "\"profile\":\"native-minimal\",\"version\":" << quoted(kVersion)
+              << ",\"host\":\"linux\",\"target\":\"linux-x64\",\"triple\":\"x86_64-pc-linux-gnu\","
+                 "\"abi\":\"x86-64-sysv-itanium\",\"objectFormat\":\"elf64\",\"pointerBytes\":"
+              << unsigned(target_info.layout.pointer_bytes) << ",\"longBytes\":" << unsigned(target_info.layout.long_bytes)
+              << ",\"root\":" << quoted(discovered.root)
+              << ",\"manifest\":" << quoted(discovered.manifest)
+              << ",\"driver\":" << quoted(discovered.driver)
+              << ",\"sysroot\":" << quoted(discovered.sysroot)
+              << ",\"driverIdentity\":\"same-file\",\"components\":{";
+    auto component=[](const char* name,const char* kind,const std::string& path) {
+        std::cout << quoted(name) << ":{\"available\":true,\"kind\":" << quoted(kind)
+                  << ",\"path\":" << quoted(path) << '}';
+    };
+    component("driver","file",discovered.driver);std::cout << ',';
+    component("frontend","in-process",discovered.driver);std::cout << ',';
+    component("linker","in-process",discovered.driver);std::cout << ',';
+    component("runtime","in-process",discovered.driver);std::cout << ',';
+    component("sysroot","directory",discovered.sysroot);
+    std::cout << ",\"headers\":{\"available\":false,\"kind\":\"deferred\",\"path\":null},"
+                 "\"libraries\":{\"available\":false,\"kind\":\"deferred\",\"path\":null}},"
+                 "\"capabilities\":{\"nativeCompile\":true,\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
+              << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes << "}}\n";
+    return std::cout ? 0 : 1;
+#else
+    return fail("native SDK discovery requires a Linux x86-64 native CXC build");
+#endif
+}
+
 int run(const Strings& raw)
 {
+    if(raw.size()>1 && raw[1]=="sdk") return sdk_inspect(raw);
 	// Only a literal first token introduces a command. Normalize it to the
 	// shared driver planner before any capture or backend dispatch.
 	Strings args(raw);

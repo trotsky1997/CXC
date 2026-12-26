@@ -115,7 +115,7 @@ CXC_NATIVE_ANALYSIS_IDS += gpu_compile/lowir_phi_edge_range_join gpu_compile/low
 # Some lexical GPU dispatch helpers also belong to the CUDA analysis set.
 # Keep that set intact for GPU replacement, but link their CPU objects once.
 FRONTEND_OBJ_BASENAMES_cppgm += $(filter-out $(CXC_NATIVE_LEX_HINT_IDS),$(CXC_NATIVE_ANALYSIS_IDS))
-CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm)
+CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm) driver/native_sdk_discovery
 
 # Execution components reuse the actual typed LowIR model and reader. They do
 # not link a native emitter, an optimizer, a host compiler entry or a test runner.
