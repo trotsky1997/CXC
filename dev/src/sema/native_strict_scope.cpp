@@ -267,6 +267,7 @@ class Check {
 #include "sema/native_strict_pointer_delegate.inc"
 #include "sema/native_strict_remove_pointer.inc"
 #include "sema/native_strict_trivial_copy.inc"
+#include "sema/native_strict_trivial_copy_forward.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -430,7 +431,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||type_only_trivial_copy_forward(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -1854,6 +1855,7 @@ class Check {
             case ExprKind::Id:{
                 const auto* entity=named(e);
                 if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
+                if(!summaries_&&type_only_trivial_copy_forward_value(e))break;
                 if(tls_.contains(entity)) {
                     if(!checked_tls_access(e,entity,false))
                         unknown(e->location,"private TLS read lacks exact scalar value identity");

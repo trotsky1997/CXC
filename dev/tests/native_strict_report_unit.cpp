@@ -141,6 +141,10 @@ int main(int argc, char** argv) {
     assert(!report.accepted());report.trivial_copy_pattern_checks=1;assert(report.accepted());
     report.trivial_copy_fold_checks=3;assert(!report.accepted());report.trivial_copy_fold_checks=4;
     report.trivial_copy_value_checks=5;assert(!report.accepted());report.trivial_copy_value_checks=4;assert(report.accepted());
+    report.trivial_copy_forward_value_checks=8;report.trivial_copy_forward_fold_checks=8;report.trivial_copy_forward_member_checks=8;
+    assert(!report.accepted());report.trivial_copy_forward_pattern_checks=1;assert(report.accepted());
+    report.trivial_copy_forward_fold_checks=7;assert(!report.accepted());report.trivial_copy_forward_fold_checks=8;
+    report.trivial_copy_forward_member_checks=9;assert(!report.accepted());report.trivial_copy_forward_member_checks=8;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

@@ -50,6 +50,7 @@ struct NativeStrictReport {
     std::size_t pointer_delegate_pattern_checks=0,pointer_delegate_concrete_checks=0,pointer_delegate_cv_checks=0,pointer_delegate_impl_checks=0,pointer_delegate_value_checks=0;
     std::size_t remove_pointer_pattern_checks=0,remove_pointer_forward_checks=0,remove_pointer_concrete_checks=0,remove_pointer_cv_checks=0,remove_pointer_predicate_checks=0,remove_pointer_impl_checks=0,remove_pointer_selector_checks=0,remove_pointer_result_checks=0;
     std::size_t trivial_copy_pattern_checks=0,trivial_copy_concrete_checks=0,trivial_copy_fold_checks=0,trivial_copy_value_checks=0;
+    std::size_t trivial_copy_forward_pattern_checks=0,trivial_copy_forward_value_checks=0,trivial_copy_forward_fold_checks=0,trivial_copy_forward_member_checks=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -165,6 +166,8 @@ struct NativeStrictReport {
         (!remove_pointer_concrete_checks||remove_pointer_pattern_checks)&&
         trivial_copy_concrete_checks==trivial_copy_fold_checks&&trivial_copy_concrete_checks==trivial_copy_value_checks&&
         (!trivial_copy_concrete_checks||trivial_copy_pattern_checks)&&
+        trivial_copy_forward_value_checks==trivial_copy_forward_fold_checks&&trivial_copy_forward_value_checks==trivial_copy_forward_member_checks&&
+        (!trivial_copy_forward_value_checks||trivial_copy_forward_pattern_checks)&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -312,6 +315,10 @@ struct NativeStrictReport {
             << ",\"trivialCopyConcreteChecks\":" << trivial_copy_concrete_checks
             << ",\"trivialCopyFoldChecks\":" << trivial_copy_fold_checks
             << ",\"trivialCopyValueChecks\":" << trivial_copy_value_checks
+            << ",\"trivialCopyForwardPatternChecks\":" << trivial_copy_forward_pattern_checks
+            << ",\"trivialCopyForwardValueChecks\":" << trivial_copy_forward_value_checks
+            << ",\"trivialCopyForwardFoldChecks\":" << trivial_copy_forward_fold_checks
+            << ",\"trivialCopyForwardMemberChecks\":" << trivial_copy_forward_member_checks
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

@@ -415,6 +415,7 @@ bool Analyzer::instantiate_variable_specialization(VariableEntity* variable)
 	FrameExpander expander(*this, frame);
 	syntax::SyntaxCloner cloner(arena_, true, expander.get());
 	const syntax::Initializer* initializer = cloner.initializer(source->initializer);
+    const size_t value_demand_begin=demanded_variables_.size();
 	{
 		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, source->location));
 		// An auto declaration's specialization: its type deduced from the
@@ -450,6 +451,116 @@ bool Analyzer::instantiate_variable_specialization(VariableEntity* variable)
 	facts->scope = frame;
 	facts->location = source->location;
 	facts->state = FactState::Done;
+    // Only the newly appended eager demand from the exact concrete
+    // forwarded trivial-copy Bool initializer can be consumed. The
+    // actual semantic fold and typed L2R conversion already succeeded.
+    // Earlier address/reference/ODR roots remain, and later real uses
+    // take the ordinary demand_variable path (no global lowering prune).
+    if(semantic()&&!c_source_&&!host_objects_&&cxx20_&&types_.target()==target_model::Target::Linux&&
+       template_depth_==0&&!failed()&&!best&&!outside&&demanded_variables_.size()==value_demand_begin+1) {
+        const auto same=[](const Type* x,const Type* y){return x&&y&&x->canonical&&x->canonical==y->canonical;};
+        const auto const_bool=[](const Type* x){return x&&x->kind==TypeKind::Fundamental&&x->fundamental==FundamentalType::Bool&&x->cv==kConst;};
+        const auto plain=[](const syntax::Name* n){return n&&!n->global&&!n->dependent_qualifier&&n->components.size==1&&
+            n->last().kind==syntax::NameComponentKind::Identifier&&!n->last().has_arguments&&!n->last().template_keyword;};
+        const auto type_name=[](const syntax::TypeId* t)->const syntax::Name* {
+            if(!t||t->specifiers.size!=1||t->specifiers[0].kind!=syntax::DeclSpecKind::Name)return nullptr;
+            const auto* d=t->declarator;
+            if(d&&(!d->abstract||d->name||d->nested||!d->pointers.empty()||!d->suffixes.empty()||d->attributes||
+               d->pack!=syntax::PackPosition::None||d->c_prototype_star||d->c_nested_type_attributes))return nullptr;
+            return t->specifiers[0].name;
+        };
+        const auto eligible=[&]() -> bool {
+            const auto* pattern=facts->pattern;const auto* ph=source->head;
+            if(!pattern||source!=pattern->templ||!pattern->owner||pattern->owner->kind!=ScopeKind::Namespace||
+               variable->owner!=pattern->owner||variable->name!=pattern->name||!pattern->is_constexpr||!variable->is_constexpr||
+               pattern->is_static||variable->is_static||pattern->is_extern||variable->is_extern||pattern->member||variable->member||
+               pattern->is_thread_local||variable->is_thread_local||pattern->is_mutable||pattern->is_constinit||
+               pattern->alignment_request||pattern->c_linkage||!const_bool(pattern->type)||!same(variable->type,pattern->type)||
+               source->partials||source->partial_positions||source->explicit_definition||source->auto_type||
+               !ph||ph->count!=1||ph->trailing_pack!=1||!ph->parameters||!source->parameters||
+               source->parameters->parent!=pattern->owner||source->scope!=source->parameters||
+               facts->explicit_definition||facts->argument_count!=1||!facts->arguments||facts->demanded||
+               !variable->defined||variable->constant!=ConstantState::Value||!same(variable->value.type,variable->type->unqualified)||variable->value.bits>1||
+               !source->initializer||source->initializer->kind!=syntax::InitializerKind::Assign||
+               !initializer||initializer==source->initializer||initializer->kind!=syntax::InitializerKind::Assign||
+               initializer->location!=source->initializer->location)return false;
+            const auto* param=ph->parameters[0];const auto* arg=facts->arguments[0];
+            if(!param||!param->name||param->non_type||param->pack||param->template_template||!param->canonical||
+               !arg||dependent_type(arg)||!arg->canonical)return false;
+            const auto* pe=names_.find(source->parameters,param->name);const auto* pb=pe?pe->type:nullptr;
+            if(!pb||!pb->entity||pb->entity->kind!=EntityKind::TemplateParameter||pb->declared_in!=source->parameters||
+               static_cast<const TemplateParameterEntity*>(pb->entity)->canonical!=param->canonical||!same(pb->type,param->type))return false;
+            const auto* written=source->initializer->expression;const auto* actual=initializer->expression;
+            if(!written||written->kind!=syntax::ExprKind::Id||!actual||actual==written||actual->location!=written->location||
+               actual->kind!=syntax::ExprKind::Id||!actual->facts)return false;
+            const auto* n=static_cast<const syntax::IdExpr*>(written)->name;
+            if(!n||n->global||n->typename_keyword||n->components.size!=2)return false;
+            const auto& first=n->components[0];const auto& last=n->components[1];
+            if(first.kind!=syntax::NameComponentKind::Identifier||first.template_keyword||!first.has_arguments||first.arguments.size!=1||
+               last.kind!=syntax::NameComponentKind::Identifier||last.template_keyword||last.has_arguments)return false;
+            const auto& wa=first.arguments[0];
+            const auto* wn=wa.type?type_name(wa.type):wa.expression&&wa.expression->kind==syntax::ExprKind::Id?
+                static_cast<const syntax::IdExpr*>(wa.expression)->name:nullptr;
+            if(wa.pack||!plain(wn)||wn->last().identifier!=param->name)return false;
+            const auto* ce=names_.find(pattern->owner,first.identifier);const auto* tag=ce?ce->tag:nullptr;
+            const auto* primary=tag&&IsClassTemplate(tag)?static_cast<const ClassEntity*>(tag->entity):nullptr;
+            const auto* pf=primary?primary->templ:nullptr;
+            const auto* pw=pf?pf->definition:nullptr;
+            if(!primary||primary->owner!=pattern->owner||tag->declared_in!=pattern->owner||primary->name!=first.identifier||
+               !pf||pf->partials||pf->partial_positions||!pw||!pw->members.empty()||pw->bases.size!=1||
+               !primary->dependent_bases||primary->bases||primary->base_count)return false;
+            const auto* po=graph_.trivial_copy_observations.find_base(primary);
+            const auto* pred=existing_unary_class_specialization(primary,arg);const auto* pr=pred?pred->templ:nullptr;
+            const auto* ob=pred?graph_.trivial_copy_observations.find_base(pred):nullptr;
+            if(!po||!po->expression||!ob||!ob->expression||ob->expression==po->expression||ob->expression->location!=po->expression->location||
+               !pr||pr->pattern!=primary||pr->role!=TemplateRole::Specialization||pr->partial||pr->dependent||pr->explicit_specialization||
+               pr->explicit_instantiation||pr->extern_instantiation||pr->argument_count!=1||!pr->arguments||!same(pr->arguments[0],arg)||
+               !pred->complete||!pred->empty||pred->members||pred->member_count||pred->base_count!=1||!pred->bases||pred->bases->next||
+               pred->bases->is_virtual||!pred->bases->dependent||pred->bases->access!=Access::Public||
+               !pred->bases->base||pred->bases->base->kind!=EntityKind::Class)return false;
+            const auto* fold=graph_.trivial_copy_observations.find_fold(ob->expression);
+            if(!fold||!same(fold->operand,arg)||!fold->result||fold->result->kind!=TypeKind::Fundamental||
+               fold->result->fundamental!=FundamentalType::Bool||fold->result->cv||fold->bits!=variable->value.bits)return false;
+            const auto* base=static_cast<const ClassEntity*>(pred->bases->base);const auto* bf=base->templ;
+            const auto* dep=po->type&&po->type->kind==TypeKind::Class&&po->type->entity&&po->type->entity->kind==EntityKind::Class?
+                static_cast<const ClassEntity*>(po->type->entity):nullptr;
+            if(!dep||!dep->templ||!bf||!bf->pattern||dep->templ->pattern!=bf->pattern||!same(ob->type,base->type)||
+               bf->role!=TemplateRole::Specialization||bf->dependent||bf->partial||bf->explicit_specialization||
+               bf->explicit_instantiation||bf->extern_instantiation||bf->argument_count!=2||!bf->arguments||
+               !same(bf->arguments[0],fold->result)||!bf->arguments[1]||bf->arguments[1]->kind!=TypeKind::Value||
+               bf->arguments[1]->entity||!same(bf->arguments[1]->element,fold->result)||bf->arguments[1]->bound!=fold->bits)return false;
+            const auto* ef=actual->facts;const auto* conv=ef->conversion;
+            const auto* member=ef->entity&&ef->entity->kind==EntityKind::Variable?static_cast<const VariableEntity*>(ef->entity):nullptr;
+            if(!member||demanded_variables_.back()!=member||!member->templ||!member->templ->demanded||member->templ->explicit_definition||
+               read_through_storage(member)||member->owner!=base->scope||member->name!=last.identifier||!member->is_static||
+               !member->is_constexpr||member->member||member->is_thread_local||member->is_extern||!const_bool(member->type)||
+               member->constant!=ConstantState::Value||!same(member->value.type,fold->result)||member->value.bits!=fold->bits||
+               ef->category!=ValueCategory::LValue||!(ef->flags&kStaticConstant)||(ef->flags&(kOperatorCall|kUserConverted))||
+               !same(ef->type,member->type)||ef->value!=fold->bits||!conv||conv->form!=ConversionForm::Standard||
+               conv->first!=LvalueTransform::LvalueToRvalue||conv->second!=ValueConversion::None||conv->constructor||
+               conv->argument||conv->after||!conv->result||!same(conv->result->unqualified,fold->result))return false;
+            const auto* me=names_.find(base->scope,member->name);const auto* mb=me?me->value:nullptr;
+            if(!mb||mb->entity!=member||mb->declared_in!=base->scope||names_.find(pred->scope,member->name))return false;
+            // Same precise actual direct NTTP member identity as the
+            // bounded array constant-only demand, not arbitrary member storage.
+            const auto* mp=member->templ->pattern;const auto* bp=bf->pattern;const auto* bpf=bp->templ;const auto* bh=bpf?bpf->head:nullptr;
+            if(!mp||mp->owner!=bp->scope||mp->name!=member->name||!mp->is_static||!mp->is_constexpr||mp->member||
+               !mp->type||!mp->member_initializer||mp->member_initializer->kind!=syntax::InitializerKind::Assign||
+               !bpf||bpf->role!=TemplateRole::Template||!bpf->definition_parameters||!bh||bh->count!=2||!bh->parameters)return false;
+            const auto* tp=bh->parameters[0];const auto* vp=bh->parameters[1];
+            if(!tp||!vp||tp->non_type||tp->pack||tp->template_template||!vp->non_type||vp->pack||vp->template_template||
+               !same(vp->value_type,tp->type)||!same(mp->type->unqualified,tp->type))return false;
+            const auto* mi=mp->member_initializer->expression;
+            const auto* mn=mi&&mi->kind==syntax::ExprKind::Id?static_cast<const syntax::IdExpr*>(mi)->name:nullptr;
+            if(!plain(mn)||mn->last().identifier!=vp->name)return false;
+            const auto* ve=names_.find(bpf->definition_parameters,vp->name);const auto* vb=ve?ve->value:nullptr;
+            return vb&&vb->kind==BindingKind::TemplateValue&&vb->entity==vp&&vb->declared_in==bpf->definition_parameters&&same(vb->type,vp->value_type);
+        };
+        if(eligible()) {
+            demanded_variables_.back()->templ->demanded=false;
+            demanded_variables_.pop_back();
+        }
+    }
 	++graph_.instantiated_variables;
 	return true;
 }

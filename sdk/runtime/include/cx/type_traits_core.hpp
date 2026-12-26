@@ -19,6 +19,5 @@ namespace cx::rt {
 
 
 
-template<class T> inline constexpr bool is_trivially_copyable_v = is_trivially_copyable<T>::value;
 
 } // namespace cx::rt

@@ -2444,6 +2444,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->trivial_copy_concrete_checks+=result.trivial_copy_concrete_checks;
                 strict->trivial_copy_fold_checks+=result.trivial_copy_fold_checks;
                 strict->trivial_copy_value_checks+=result.trivial_copy_value_checks;
+                strict->trivial_copy_forward_pattern_checks+=result.trivial_copy_forward_pattern_checks;
+                strict->trivial_copy_forward_value_checks+=result.trivial_copy_forward_value_checks;
+                strict->trivial_copy_forward_fold_checks+=result.trivial_copy_forward_fold_checks;
+                strict->trivial_copy_forward_member_checks+=result.trivial_copy_forward_member_checks;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

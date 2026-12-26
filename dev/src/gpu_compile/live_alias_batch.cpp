@@ -18,7 +18,8 @@ RawBatch plan(const std::vector<std::uint64_t>& counts, std::uint64_t limit) {
         if (count > (std::numeric_limits<std::uint64_t>::max)() - result.total)
             throw std::length_error("alias candidate count overflow");
         result.total += count;
-        retained += (std::min)(count, limit - retained);
+        const auto room = limit - retained;
+        retained += count < room ? count : room;
         result.offsets.push_back(retained);
     }
     if (retained > result.pairs.max_size())

@@ -30,6 +30,9 @@ using cx::rt::is_lvalue_reference;
 using cx::rt::is_rvalue_reference;
 using cx::rt::is_reference;
 using cx::rt::is_pointer;
+// Actual type-category query: functions, references and cv void are not
+// object types. Incomplete objects do not need layout or construction.
+template<class T> struct is_object : bool_constant<__is_object(T)> {};
 using cx::rt::remove_pointer;
 using cx::rt::remove_pointer_t;
 using cx::rt::is_trivially_copyable;

@@ -756,3 +756,37 @@ Distinct original lowir_live_borrow_uses.cpp11238 B flags[],matching
 CP42 actual Strict CPU compile-only rc1 3.689411017 s,source188:37
 instructions.rbegin() no member,no object/link/target/GPU. Advisory
 analysis not source-language lifetime proof. No full Native generation.
+
+## CP43 trivial copy forwarding, object trait and advisory borrow
+
+Actual initial ordinary forwarding5/5 including runtime, physical
+1112 B object has two inherited Bool integral_constant weak values,
+not zero storage. Exact checked Bool L2R initializer-demand
+correction,21 differing paths,retained4 CXX+link36.578447285 s/
+36016640 B,three configuration stamps unchanged. Matching initial
+install .858442876 s/36668070 B,selected count unchanged.
+Actual ordinary physical/storage controls10/10 including main-only
+and retained true address/reference storage with four real ODR
+relocs; matching Strict forwarding12/12,affected report host
+2.419583744 s/150856 B target0 .287010595 s. Actual is_object
+ordinary5/5 and matching installed3/3,50 static assertions,
+real object-pointer plus two nonobject fallbacks; no broad Strict.
+Original main crosses is_object to json.hpp3805:35
+is_default_constructible<T> undeclared,5.344615338 s rc1/no object.
+Causal original cxrt crosses last type_traits_core variable template,
+traits1→0,first utility_core.hpp8:1 move(T&&),3.526170751 s rc1,
+64 complete/0 omitted/no object. No link/target.
+Actual corrected advisory borrow ordinary production234640 B/94
+IDs351537 B/3.059456110 s matching CP42; prior reverse/sort refusal
+and provider min refusal retained. Exact provider scalar cap actual
+140496 B,original unit376456 B/internal197016 B,target SIGILL
+line83 (fixture missing intended pointer types); exact fixture-only
+retry retained both objects,unit379176 B/86 IDs305067 B,link
+21objects7468reloc201112 B,target0 1.631954425 s,444 matched
+maps/releases51044 B zero outstanding,9 original advisory and6
+pair-prefix cap controls. No source-language lifetime claim.
+Final exact seven-path integration2 CXX+link7.041592232 s/
+36003576 B,three stamps unchanged,matching selected install
+.799209701 s/36655006 B. Prior actual trait/original gates tied to
+initial tested producer,advisory integrated only after actual
+fixture pass; no previous gate replay. No full Native generation.

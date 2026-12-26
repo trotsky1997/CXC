@@ -518,3 +518,23 @@ Verified leaf source integrated into CP42 coherent maintenance
 producer. Causal CX original main reaches selected is_object
 dependency and cxrt remaining trivial-copy variable template,
 no object. No full Native generation.
+
+## CP43 advisory borrow actual retained closure
+
+Prior original Strict lowir_live_borrow_uses refusal retained.
+Ordinary causal reverse-index crossed rbegin to source233:5
+undeclared name,2.855122027 s rc1/no object. Exact local advisory
+heap order corrected production ordinary234640 B/94 IDs351537 B,
+3.059456110 s matching CP42. Genuine provider first rc1 min
+undeclared 1.647717752 s; narrow scalar cap produced140496 B,
+original active unit376456 B,link197016 B,then actual SIGILL in
+original fixture line83 missing intended pointer types. Exact
+fixture-only correction retained both production/provider objects,
+unit379176 B/86 IDs305067 B2.686237038 s,link21objects7468reloc
+201112 B1.450917369 s,target0 1.631954425 s,444 exact mappings
+and releases51044 B zero outstanding,9 original advisory and6
+pair-prefix caps. Advisory analysis not source-language lifetime
+proof, no Strict/GPU. Both actual proven production sources
+integrated final affected maintenance2 CXX+link, no repeat.
+Actual original cxrt crossed remaining type_traits to utility
+move; no object. No full Native generation.

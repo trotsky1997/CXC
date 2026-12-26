@@ -105,15 +105,10 @@
             static_cast<const ClassEntity*>(unq->entity):nullptr;
         return cls&&class_shapes_.contains(cls)&&cls->key!=TokenKind::KW_UNION&&cls->complete&&same_type(unq,cls->type);
     }
-    bool type_only_trivial_copy_concrete_alias(const Binding* binding) {
-        const auto* ty=binding?binding->type:nullptr;
-        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
-            static_cast<const ClassEntity*>(ty->entity):nullptr;
+    bool checked_trivial_copy_instance(const ClassEntity* cls,const ClassEntity*& base,bool& result) {
         const auto* f=cls?cls->templ:nullptr;
         if(!f||f->role!=TemplateRole::Specialization||f->dependent||f->partial||f->explicit_specialization||
            f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||f->argument_count!=1||!f->arguments||
-           !binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||!binding->entity||
-           binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type)||
            !cls->complete||!cls->empty||cls->members||cls->member_count||cls->dynamic||cls->polymorphic)return false;
         const auto it=trivial_copy_patterns_.find(f->pattern);
         if(it==trivial_copy_patterns_.end()||!trivial_copy_operand(f->arguments[0]))return false;
@@ -127,11 +122,21 @@
         const auto* folded=graph_.trivial_copy_observations.find_fold(e);
         if(!folded||!same_type(folded->operand,arg)||!folded->result||folded->result->kind!=TypeKind::Fundamental||
            folded->result->fundamental!=FundamentalType::Bool||folded->result->cv||folded->bits>1||!checked_type(folded->result))return false;
-        const bool result=folded->bits!=0;
+        result=folded->bits!=0;
         if((reference(arg)||IsVoid(arg))&&result)return false;
-        const auto* base=same_type_base(cls,result,true);
+        base=same_type_base(cls,result,true);
         if(!base||base->templ->pattern!=it->second.bool_primary||!same_type(base->type,observed->type)||
            !checked_inherited_predicate_value(cls,base,result))return false;
-        ++out_.trivial_copy_concrete_checks;++out_.trivial_copy_fold_checks;++out_.trivial_copy_value_checks;
         return true;
+    }
+
+    bool type_only_trivial_copy_concrete_alias(const Binding* binding) {
+        const auto* ty=binding?binding->type:nullptr;
+        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
+            static_cast<const ClassEntity*>(ty->entity):nullptr;
+        if(!cls||!binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||!binding->entity||
+           binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type))return false;
+        const ClassEntity* base=nullptr;bool result=false;
+        if(!checked_trivial_copy_instance(cls,base,result))return false;
+        ++out_.trivial_copy_concrete_checks;++out_.trivial_copy_fold_checks;++out_.trivial_copy_value_checks;return true;
     }

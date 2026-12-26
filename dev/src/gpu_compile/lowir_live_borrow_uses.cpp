@@ -118,6 +118,32 @@ bool row_less(const LowirLiveBorrowUse& a, const LowirLiveBorrowUse& b) {
            std::tie(b.instruction, b.temporary, b.slot, b.reason);
 }
 
+// Only actual advisory row order. Comparator-equivalent rows have the
+// same complete scalar fields. Preserve the existing reason merge below.
+// root<end/2 bounds child arithmetic and accesses; no scratch allocation.
+void sift_rows(std::vector<LowirLiveBorrowUse>& rows, std::size_t root,
+               std::size_t end) {
+    while (root < end / 2) {
+        std::size_t child = root * 2 + 1;
+        if (child + 1 < end && row_less(rows[child], rows[child + 1])) ++child;
+        if (!row_less(rows[root], rows[child])) break;
+        const LowirLiveBorrowUse saved = rows[root];
+        rows[root] = rows[child]; rows[child] = saved;
+        root = child;
+    }
+}
+void order_rows(std::vector<LowirLiveBorrowUse>& rows) {
+    const std::size_t n = rows.size();
+    for (std::size_t root = n / 2; root != 0;)
+        sift_rows(rows, --root, n);
+    for (std::size_t end = n; end > 1;) {
+        --end;
+        const LowirLiveBorrowUse saved = rows[0];
+        rows[0] = rows[end]; rows[end] = saved;
+        sift_rows(rows, 0, end);
+    }
+}
+
 } // namespace
 
 LowirLiveBorrowUses analyze_lowir_live_borrow_uses(
@@ -185,8 +211,8 @@ LowirLiveBorrowUses analyze_lowir_live_borrow_uses(
         // Reverse transfer computes the live set at each instruction.
         TempSet live(liveness.live_out[b].begin(), liveness.live_out[b].end());
         const auto& instructions = blocks[b].instructions;
-        for (auto it = instructions.rbegin(); it != instructions.rend(); ++it) {
-            const auto& inst = *it;
+        for (std::size_t remaining = instructions.size(); remaining != 0;) {
+            const auto& inst = instructions[--remaining];
             // A result created by this instruction cannot be an alias that
             // was already live when the instruction began.
             for (auto t : inst.definitions) live.erase(t);
@@ -230,7 +256,7 @@ LowirLiveBorrowUses analyze_lowir_live_borrow_uses(
             result.rows.push_back({pair.pointer.temporary, pair.effect.origin, pair.pointer.point, reason});
         }
     }
-    std::sort(result.rows.begin(), result.rows.end(), row_less);
+    order_rows(result.rows);
     // Multiple write targets may describe the same instruction and slot.
     // Keep the most conservative reason for each reported triple.
     std::vector<LowirLiveBorrowUse> unique;
