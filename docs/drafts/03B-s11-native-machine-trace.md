@@ -16,5 +16,32 @@ Audit accepts only the exact requested tool per invocation (actual CXC, actual r
 
 Primary references: [ELF sections and indices](https://gabi.xinuos.com/v42/elf/03-sheader.html), [ELF symbols](https://gabi.xinuos.com/v42/elf/05-symtab.html), [x86-64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI), [GNU objdump](https://sourceware.org/binutils/docs/binutils/objdump.html), and CXC PA24/29 contracts. The primary ABI/documentation references are background for actual serialized structure, not a claim of complete future ABI compatibility.
 
-Observed exact-stage results: pending shared build and actual unit link.
+## Actual exact-stage S11 results
+
+The unique source-built candidate compiled the generated ordinary x86-64 source, inspected its genuine ELF, independently disassembled it, accepted the production reader unit including all seven malformed-buffer assertions, linked the valid object internally, ran its real executable with exit 42, and rejected the malformed public-reader input without replacing the previous output. All six actual invocations passed (the reader unit includes one valid decode and seven required local buffer refusals). The unit was compiled once in its own path against the exact shared production ELF-reader and ObjectFile objects; no other production object was rebuilt by this lane.
+
+Actual compiler counters:
+
+| Measurement | Actual value |
+|---|---:|
+| Selected and retained function definitions | 132 / 132 |
+| LowIR / MIR instructions | 1,951 / 2,228 |
+| Physical encode passes / MIR visits | 263 / 4,452 |
+| Branch relaxation sweeps / checks | 133 / 649 |
+| Relaxation offset queries / prefix steps | 1,212 / 1,039 |
+| Short / long local branches | 145 / 245 |
+| Actual code fixups | 647 |
+| Encoded function code bytes | 9,736 |
+| Producer section/symbol/relocation counts | 4 / 135 / 779 |
+| Producer section byte count / peak RSS | 13,916 bytes / 15,612 KiB |
+
+Genuine ELF64 relocatable object: 37,856 bytes on disk, 11 serialized sections including structural tables, 136 symbol entries including the null entry, 132 defined functions including all 128 probe functions, 10,656 physical .text bytes including padding, 779 relocations (135 PC32, 644 PLT32). Actual .text relocation targets included 385 leaf references, one bias and two sink references. The same source-built decoder accepted the six reader-model sections, 136 symbols, 132 functions, 10,656 text bytes and 647 **loaded** relocations (the reader intentionally drops unwind/non-loaded relocation sections). The standalone structural counts need not equal all serialized ELF administrative tables.
+
+Independent GNU objdump decoded 145 rel8 branches, 501 rel32 branches (includes external near tail jumps as well as the local long branches), 388 direct calls and ten return instructions. Counts are from real disassembled instructions, not arbitrary byte-pattern matches. Valid internal link and genuine machine execution returned 42 after checking all written probe arms, full long branch, loop and global side effects.
+
+Seven direct reader rejections: truncated header, malformed section table, section contents outside file, symbol section index outside table, bad symbol table link, relocation symbol index outside table and relocation offset outside section. Actual public input error `invalid.o: malformed section header table` preserved prior user output. Invalid in-memory objects and the invalid input file were never executed.
+
+Actual monotonic timings: compile 76.320607 ms, independent disassembly 6.296649 ms, direct reader unit (valid plus seven rejected) 2.720421 ms, native internal link 3.358977 ms, actual executable 0.789421 ms, public malformed reader rejection 3.690304 ms. The compiler's actual phase clocks (milliseconds) are front 14.6077, lower/object 56.4042, select 11.4337, encode 2.11718. 
+
+This measured workload exhibits bounded two-pass encoding (263 across 132 retained definitions), 133 actual relaxation sweeps and no evidence of excessive pathological repeated branch/reader work. No speculative optimization was introduced or invented elapsed speedup claimed. Cloud process auditing was explicitly not observed; independent actual WSL audit remains a separate gate. The ordinary runtime and reader tests do not substitute for the separate Strict final machine validation gate.
 

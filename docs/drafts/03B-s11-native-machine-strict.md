@@ -77,3 +77,48 @@ counters and object size on all inherited accepted source cases, actual
 control/relocation checks in direct-call and named-jump execution, and
 unsupported architecture fails closed without object or accepted report.
 Initial/final actual timing and receipt pending sole shared build.
+
+## Actual exact S11 receipt
+
+Actual shared compilation initially reached the standalone PA24 native
+tool link with an omitted implemented helper link dependency
+(24350.499ms, exit 2). Corrected source-set wiring and resumed existing
+objects; actual lowir2native, cxc and cppgm linked, 4676.377ms, exit 0.
+The actual validator source itself needed no correction. No additional
+compiler build for our unit/CLI.
+
+Actual 26/26 direct production validator units passed (private unit
+compile/link/run 1.457s). Four positive in-memory cases checked actual
+complete scalar/branch/NOP/direct-relocation+metadata representations;
+22 controlled invalid shape, bounds, target/relocation, ownership or
+architecture cases rejected. Negative test bytes remained in memory,
+not serialized or executed.
+
+Actual public Native compiler 151/151 CLI observations passed in
+3.620s: 55 lawful real ELF objects, verified serialized byte-size, actual
+CXC internal links and expected executable results; 75 genuine Strict
+source/CFG rejections and 21 frontend/route rejections, including the
+actual unsupported AArch64 Strict invocation. Its real error is
+`Native Strict requires one Linux x86-64 CPU C++ source with -c or -fsyntax-only`.
+No rejected source published an accepted machine/object report or
+usable object. For valid cases both actual validation booleans were
+true, not inferred from successful source analysis.
+
+| Actual source | Machine functions | Decoded instructions | Code bytes | Direct branch checks | Relocation checks | Actual object bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| direct-call | 2 | 13 | 51 | 3 | 20 | 2792 |
+| named outer jumps | 1 | 33 | 151 | 10 | 12 | 2584 |
+| two distinct scalar-field objects | 1 | 20 | 96 | 6 | 12 | 2488 |
+| single first-byte class | 1 | 3 | 14 | 0 | 12 | 2352 |
+| readonly local | 1 | 8 | 39 | 2 | 12 | 2368 |
+
+Across the 55 corresponding lawful **actual** emitted objects:
+82 retained machine functions, 751 decoded instructions, 2937 actual
+code bytes, 190 checked direct branch sites, 883 actual relocation
+checks (including separate nontext metadata/unwind), 401 section checks,
+428 symbol checks, 863 actual selected MIR instructions, 0 pruned
+functions in this workload, and 146600 actual serialized object bytes.
+Those are actual output/work counts, not estimates, whole compiler
+semantic equivalence, stack/ABI proof or a wall-clock speed improvement.
+The separate optimized/unoptimized and structural object/reader
+instrumentation belongs to the other S11 implementation lanes.

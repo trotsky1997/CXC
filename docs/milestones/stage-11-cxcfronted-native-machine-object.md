@@ -65,3 +65,60 @@ original PA29 standalone/compile/reject profiles (Native producer, no
 host observer in selected profiles). Scope, direct machine validation, ELF
 reader and report units and actual two-TU CX dogfood must all really pass.
 Current pending actual shared build and tests.
+
+Initial shared actual build started 26 necessary CXX actions (24.350499 s),
+then failed linking the standalone PA24 tool: the existing
+native relocation adapter references its already implemented literal
+relocation helper, but the lowir2native source-set omitted that actual
+object dependency. Add exactly the existing helper object to that
+standalone link list; no new AArch64 support or linker change. The
+already compiled shared objects remain unchanged; resume only actual
+remaining links. Preserve original linker failure.
+
+## Actual final receipt
+
+The standalone dependency correction resumed and completed the three
+actual missing links in 4.676377 s, zero further CXX actions. Exact final
+shared compiler, cppgm, LowIR reader, and lowir2native were linked.
+Original PA24 7/7 and PA29 8/8 pass in 0.923 s, selected profiles include
+real native program execution, actual assembly compile/roundtrip and
+controlled normal rejection. Strict report unit passes (1.303 s).
+The public verified-ELF transaction test passes (0.073 s): same legitimate
+two-function source compiles at O0 and O1 into actual 2632 and 2504-byte
+ELFs with 12/7 decoded instructions, 34/22 code bytes, respectively; both
+actual Native internal link/runs return 42. O0 actual 3 branch checks,
+20 relocation checks, 7 sections, 8 symbols, 11 selected MIR instructions.
+O1 actual existing optimization reduces the generated instruction count
+for this one program (not a new optimization or universal speed claim).
+Syntax-only actually checks machine and ELF in memory, leaves an existing
+object intact; actual typed uninitialized error rejects, no verified
+machine/object counts and preserves output.
+
+Final direct machine validator unit 26/26 (1.457 s); cumulative actual
+public 151/151 expected outcomes (3.620 s), 55 lawful Native
+ELF/internal links/runs, 75 Strict rejections, 21 frontend/route rejections
+including explicit unsupported AArch64 target. Positive aggregate actual
+82 machine functions, 751 decoded instructions, 2937 encoded bytes,
+190 direct branch checks, 883 relocation checks, 401 section and 428
+symbol checks, 863 selected MIR instructions, 146600 verified serialized
+object bytes. Existing typed scalar, constant evaluation, bounded loops,
+object field/lifetime and source-location rejects remain intact. No
+mutated invalid bytes were executed; invalid machine forms are direct
+in-memory validator tests, not executable files.
+
+Independent actual machine/ELF workload passes 6/6 invocations and 7
+direct reader structural negative cases. 132 retained functions,
+1951 LowIR/2228 MIR instructions, 263 encoder passes/4452 visited MIR
+instructions, 133 relaxation sweeps/649 candidate checks/1212 actual
+offset queries/1039 prefix steps. 145 short and 245 local long branch
+encodings, 647 code fixups, 9736 generated code bytes, .text 10656 bytes
+(padding included), actual ELF size 37856 bytes, reader/loadable 647 of
+779 actual relocation records; real independent disassembly and actual
+object/symbol identity checks, genuine internal-link/run42. Compile
+elapsed 76.320607 ms, front14.6077/lower-and-object56.4042/select11.4337/
+encode2.11718 ms observed for the same actual workload. Two encodes
+where branch shortening/padding requires them and bounded relaxation
+work are directly measured; no specific deterministic redundant work
+found, so no speculative performance changes. Actual resource/structural
+reader failures are controlled rejections without stale artifact
+publication. Independent WSL joint acceptance separate receipt.
