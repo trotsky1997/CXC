@@ -312,7 +312,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
 				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
-			request.native |= arg=="--strict-program" || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+			request.native |= arg=="--strict-program" || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
@@ -1238,7 +1238,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1263,7 +1263,7 @@ const char kEmitUsage[] = "Usage: cxc emit <ast|types|semantics|editor-facts|low
 	"  All kinds preserve the existing --emit-KIND output format.\n";
 
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
-                      "       cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules]\n"
+                      "       cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module]\n"
 					  "       cxc plan [driver options] input... [--json]\n"
 					  "       cxc emit <ast|types|semantics|editor-facts|lowir> input... [-o output]\n"
 					  "       cxc interpret input... [-- program-args...]\n"
@@ -1305,7 +1305,7 @@ int sdk_inspect(const Strings& raw)
     auto fail=[](const std::string& error) {std::cerr << "cxc: " << error << '\n';return 2;};
     if(raw.size()<3 || raw[2]!="inspect") return fail("sdk requires the inspect command");
     if(raw.size()==4 && (raw[3]=="--help" || raw[3]=="-h")) {
-        std::cout << "Usage: cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules]\n";
+        std::cout << "Usage: cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module]\n";
         return 0;
     }
     std::string root,requested,selection;bool json=false;
@@ -1325,7 +1325,7 @@ int sdk_inspect(const Strings& raw)
     if(root.empty() || requested.empty() || !json)
         return fail("SDK inspect requires explicit --root, --target and --json");
     if(requested!="linux-x64") return fail("unsupported Native SDK target: "+requested);
-    if(!selection.empty() && selection!="core" && selection!="modules")
+    if(!selection.empty() && selection!="core" && selection!="modules" && selection!="core-headers" && selection!="core-module")
         return fail("unsupported Native SDK component: "+selection);
 #if defined(__linux__) && defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     const auto target=native::host_target();
@@ -1339,7 +1339,7 @@ int sdk_inspect(const Strings& raw)
        target_info.layout.pointer_bytes!=8 || target_info.layout.long_bytes!=8 ||
        abi.word_bytes!=8)
         return fail("native SDK target is not supported by this CXC build");
-    const auto discovered=driver::discover_native_sdk(root,kVersion,false,selection=="modules");
+    const auto discovered=driver::discover_native_sdk(root,kVersion,false,selection=="modules",selection=="core-headers",selection=="core-module");
     if(!discovered.accepted()) return fail(discovered.error);
     std::cout << "{\"schema\":\"cxc.native-sdk-discovery.v1\",\"scope\":\"native-sdk-layout-v1\","
                  "\"accepted\":true,\"backend\":\"native\",\"frontend\":\"CXCfronted\","
@@ -1353,7 +1353,11 @@ int sdk_inspect(const Strings& raw)
               << ",\"sysroot\":" << quoted(discovered.sysroot)
               << ",\"driverIdentity\":\"same-file\",\"installedComponents\":[\"core\""
               << (discovered.modules_installed?",\"modules\"":"")
+              << (discovered.core_headers_installed?",\"core-headers\"":"")
+              << (discovered.core_module_installed?",\"core-module\"":"")
               << "],\"selectedComponents\":[\"core\"" << (discovered.modules_selected?",\"modules\"":"")
+              << (discovered.core_headers_selected?",\"core-headers\"":"")
+              << (discovered.core_module_selected?",\"core-module\"":"")
               << "],\"components\":{";
     auto component=[](const char* name,const char* kind,const std::string& path) {
         std::cout << quoted(name) << ":{\"available\":true,\"kind\":" << quoted(kind)
@@ -1374,8 +1378,21 @@ int sdk_inspect(const Strings& raw)
         driver::write_native_module_exports_json(std::cout,discovered.module_exports);
         std::cout << '}';
     }
+    if(discovered.core_headers_selected) {
+        std::cout << ",\"core-headers\":{\"kind\":\"directory\",\"available\":true,\"path\":"
+                  << quoted(discovered.core_include_dir) << ",\"headerFiles\":" << discovered.core_header_files
+                  << ",\"headerExtentBytes\":" << discovered.core_header_extent_bytes << '}';
+    }
+    if(discovered.core_module_selected) {
+        std::cout << ",\"core-module\":{\"kind\":\"native-bmi-object\",\"available\":true,\"module\":\"cx.core\",\"cxxEdition\":23,\"bmi\":"
+                  << quoted(discovered.core_module_bmi) << ",\"obj\":" << quoted(discovered.core_module_object)
+                  << ",\"bmiBytes\":" << discovered.core_module_bmi_bytes << ",\"objectBytes\":" << discovered.core_module_object_bytes
+                  << ",\"exportedFunctions\":" << discovered.core_module_exports.size() << ",\"exportRecords\":";
+        driver::write_native_module_exports_json(std::cout,discovered.core_module_exports);
+        std::cout << '}';
+    }
     std::cout << "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"strictScope\":\"native-runtime-scope-v1\","
                  "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
@@ -1383,7 +1400,12 @@ int sdk_inspect(const Strings& raw)
               << ",\"archiveBytes\":" << discovered.archive_bytes << ",\"archiveMembers\":" << discovered.archive_members
               << ",\"moduleBmiBytes\":" << discovered.module_bmi_bytes
               << ",\"moduleObjectBytes\":" << discovered.module_object_bytes
-              << ",\"moduleRecords\":" << discovered.module_records << "}}\n";
+              << ",\"moduleRecords\":" << discovered.module_records
+              << ",\"coreHeaderFiles\":" << discovered.core_header_files
+              << ",\"coreHeaderBytes\":" << discovered.core_header_bytes
+              << ",\"coreModuleBmiBytes\":" << discovered.core_module_bmi_bytes
+              << ",\"coreModuleObjectBytes\":" << discovered.core_module_object_bytes
+              << ",\"coreModuleRecords\":" << discovered.core_module_records << "}}\n";
     return std::cout ? 0 : 1;
 #else
     return fail("native SDK discovery requires a Linux x86-64 native CXC build");

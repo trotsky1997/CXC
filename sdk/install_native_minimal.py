@@ -20,6 +20,35 @@ ARCHIVE="sysroot/usr/lib/libcxrt-minimal.a"
 MODULE_BASE="sysroot/usr/lib/cxc/modules/cx.sdk"
 MODULE_BMI=MODULE_BASE+".bmi"
 MODULE_OBJECT=MODULE_BASE+".obj"
+CORE_HEADERS=(
+    "cx/core.hpp",
+    "cx/core/strict.hpp",
+    "cx/core/bounded_buffer.hpp",
+    "cx/core/bounded_regex.hpp",
+    "cx/core/bounded_utf8.hpp",
+    "cx/core/byte_buffer.hpp",
+    "cx/core/byte_storage.hpp",
+    "cx/core/byte_text.hpp",
+    "cx/core/core_scalar_api.hpp",
+    "cx/core/regex_match.hpp",
+    "cx/core/regex_storage.hpp",
+    "cx/core/resource.hpp",
+    "cx/core/resource_slot.hpp",
+    "cx/core/scalar_buffer_storage.hpp",
+    "cx/core/scalar_collection_storage.hpp",
+    "cx/core/scalar_csv.hpp",
+    "cx/core/scalar_matrix.hpp",
+    "cx/core/scalar_matrix_storage.hpp",
+    "cx/core/scalar_numeric.hpp",
+    "cx/core/scalar_numeric_bounds.hpp",
+    "cx/core/scalar_regex.hpp",
+    "cx/core/scalar_result.hpp",
+    "cx/core/scalar_result_storage.hpp",
+    "cx/core/scalar_ring.hpp",
+    "cx/core/scalar_static_vec.hpp",
+)
+CORE_INCLUDE="sysroot/usr/lib/cxc/core-headers/include"
+CORE_MODULE_BASE="sysroot/usr/lib/cxc/modules/cx.core"
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -104,8 +133,10 @@ def publish_new(source,destination):
         raise OSError(ctypes.get_errno(),"cannot publish a new SDK root",str(destination))
 
 def component_selection(values):
-    if len(values)>1 or any(x not in ("core","modules") for x in values):
+    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
+    if values==["core-module"]:return ["core","core-headers","core-module"]
+    if values==["core-headers"]:return ["core","core-headers"]
     return ["core","modules"] if values==["modules"] else ["core"]
 
 def main():
@@ -114,11 +145,21 @@ def main():
     p.add_argument("--root",required=True,type=Path)
     p.add_argument("--target",required=True)
     p.add_argument("--json",action="store_true",required=True)
-    p.add_argument("--component",action="append",default=[],help="core (default) or modules (includes core)")
+    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers or core-module")
+    p.add_argument("--cx-include",type=Path,help="explicit CX support include directory for public Core selection")
     a=p.parse_args()
     if a.target!="linux-x64":raise ValueError("unsupported Native SDK target: "+a.target)
     selected=component_selection(a.component)
-    modular=selected==["core","modules"]
+    modular="modules" in selected
+    public_headers="core-headers" in selected
+    core_module="core-module" in selected
+    profile="native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
+    if public_headers != (a.cx_include is not None):
+        raise ValueError("explicit --cx-include is required only for a public Core component")
+    if public_headers:
+        if not a.cx_include.is_absolute() or a.cx_include!=Path(os.path.normpath(a.cx_include)):
+            raise ValueError("Core include source must be an explicit absolute normalized directory")
+        ordinary(a.cx_include,True)
     root=a.root
     if not root.is_absolute() or root==root.parent or root!=Path(os.path.normpath(root)):
         raise ValueError("SDK root must be an explicit new absolute normalized path")
@@ -127,7 +168,7 @@ def main():
     compiler=a.compiler.absolute();s=ordinary(compiler)
     if not s.st_mode&0o111:raise ValueError("Native CXC is not executable")
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
-    if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1":
+    if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1":
         raise ValueError("current Native CXC SDK producer is required")
     stage=Path(tempfile.mkdtemp(prefix=".cxc-native-sdk-",dir=root.parent))
     committed=False
@@ -149,6 +190,17 @@ def main():
             shutil.copy2(src,stage/rel)
             files[rel]={"kind":"native-header"}
             header_bytes+=size
+        core_header_bytes=0
+        if public_headers:
+            for name in CORE_HEADERS:
+                src=a.cx_include/name
+                size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid bounded public Core header: "+name)
+                rel=CORE_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel)
+                files[rel]={"kind":"native-core-header"}
+                core_header_bytes+=size
         members=[];build_elapsed=0
         for name in ("memory","string"):
             src=SDK/"runtime"/(name+".cpp");ordinary(src)
@@ -162,15 +214,18 @@ def main():
         (stage/ARCHIVE).write_bytes(archive)
         files[ARCHIVE]={"kind":"native-runtime-archive"}
         module_elapsed=module_bmi_bytes=module_object_bytes=module_records=0
-        if modular:
-            module_source=SDK/"native-minimal/modules/cx.sdk.cppm"
+        core_module_elapsed=core_module_bmi_bytes=core_module_object_bytes=core_module_records=0
+        if modular or core_module:
+            name="cx.core" if core_module else "cx.sdk"
+            module_source=SDK/"native-minimal/modules"/(name+".cppm")
             ordinary(module_source)
-            module_obj=stage/MODULE_OBJECT; module_obj.parent.mkdir(parents=True)
-            module_bmi=stage/MODULE_BMI
+            module_base=CORE_MODULE_BASE if core_module else MODULE_BASE
+            module_obj=stage/(module_base+".obj"); module_obj.parent.mkdir(parents=True)
+            module_bmi=stage/(module_base+".bmi")
             provider_facts=build/"module.json"; safety=build/"module.jsonl"
             _,module_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
                 "-std=c++23","-O0","-nostdinc","-nostdinc++","--strict","-c",module_source,
-                "--module-provider=cx.sdk","--module-bmi="+str(module_bmi),
+                "--module-provider="+name,"--module-bmi="+str(module_bmi),
                 "--module-facts="+str(provider_facts),"--safety-report="+str(safety),"-o",module_obj])
             for path in (module_bmi,module_obj,provider_facts,safety):
                 if not 0<ordinary(path).st_size<=MAX_OBJECT:
@@ -179,7 +234,7 @@ def main():
             summaries=[row for row in (json.loads(line) for line in safety.read_text().splitlines()) if row.get("kind")=="summary"]
             if (len(summaries)!=1 or not all(summaries[0].get(k) is True for k in ("accepted","validatedABI","validatedObject"))
                 or summaries[0].get("errors")!=0
-                or proof.get("schema")!="cxc.native-module-provider.v1" or proof.get("module")!="cx.sdk"
+                or proof.get("schema")!="cxc.native-module-provider.v1" or proof.get("module")!=name
                 or proof.get("target")!="linux-x64" or proof.get("cxxEdition")!=23
                 or not all(proof.get(k) is True for k in ("accepted","validatedBmi","validatedObject"))):
                 raise ValueError("actual SDK Native module provider proof was not accepted")
@@ -189,17 +244,23 @@ def main():
                     module_bmi_bytes==proof["bmiBytes"] and module_object_bytes==proof["objectBytes"]):
                 raise ValueError("actual SDK module provider output extent mismatch")
             provider_facts.unlink();safety.unlink()
-            files[MODULE_BMI]={"kind":"native-module-bmi"}
-            files[MODULE_OBJECT]={"kind":"native-module-object"}
-        (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":"native-modular" if modular else "native-minimal",
+            files[module_base+".bmi"]={"kind":"native-module-bmi"}
+            files[module_base+".obj"]={"kind":"native-module-object"}
+            if core_module:
+                core_module_elapsed,core_module_bmi_bytes,core_module_object_bytes,core_module_records=module_elapsed,module_bmi_bytes,module_object_bytes,module_records
+                module_elapsed=module_bmi_bytes=module_object_bytes=module_records=0
+        (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
         build.rmdir()
         def discovery(prefix):
-            raw,_=actual([prefix/"bin/cxc","sdk","inspect","--root",prefix,"--target","linux-x64","--json"]+(["--component","modules"] if modular else []))
+            raw,_=actual([prefix/"bin/cxc","sdk","inspect","--root",prefix,"--target","linux-x64","--json"]+(["--component",selected[-1]] if len(selected)>1 else []))
             d=json.loads(raw)
             if (not d.get("accepted") or d.get("root")!=str(prefix) or d["work"]["archiveMembers"]!=2 or d.get("assemblyScope")!="native-sdk-components-v1" or d.get("installedComponents")!=selected or d.get("selectedComponents")!=selected or
-                (d["work"]["moduleBmiBytes"],d["work"]["moduleObjectBytes"],d["work"]["moduleRecords"])!=(module_bmi_bytes,module_object_bytes,module_records)):
+                (d["work"]["moduleBmiBytes"],d["work"]["moduleObjectBytes"],d["work"]["moduleRecords"])!=(module_bmi_bytes,module_object_bytes,module_records) or
+                (d["work"]["coreModuleBmiBytes"],d["work"]["coreModuleObjectBytes"],d["work"]["coreModuleRecords"])!=(core_module_bmi_bytes,core_module_object_bytes,core_module_records) or
+                d["work"]["coreHeaderFiles"]!=(len(CORE_HEADERS) if public_headers else 0) or
+                (public_headers and d["components"]["core-headers"]["headerExtentBytes"]!=core_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -222,7 +283,10 @@ def main():
             "archiveBytes":len(archive),"runtimeCompileElapsedNs":build_elapsed,
             "assemblyScope":"native-sdk-components-v1","selectedComponents":selected,
             "moduleCompileElapsedNs":module_elapsed,"moduleBmiBytes":module_bmi_bytes,
-            "moduleObjectBytes":module_object_bytes,"moduleRecords":module_records,"discovery":discovered},separators=(",",":")))
+            "moduleObjectBytes":module_object_bytes,"moduleRecords":module_records,
+            "coreHeaderFiles":len(CORE_HEADERS) if public_headers else 0,"coreHeaderBytes":core_header_bytes,
+            "coreModuleCompileElapsedNs":core_module_elapsed,"coreModuleBmiBytes":core_module_bmi_bytes,
+            "coreModuleObjectBytes":core_module_object_bytes,"coreModuleRecords":core_module_records,"discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)
 

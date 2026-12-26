@@ -3,13 +3,14 @@
 #include "native/link/link_input_validation.h"
 #include "native/object/elf_object.h"
 #include <map>
+#include <iterator>
 #include <set>
 #include <utility>
 
 namespace driver {
 bool validate_native_sdk_module(const std::vector<uint8_t>& bmi_image,
     const std::vector<uint8_t>& object_image,std::vector<NativeModuleBmiRecord>& exports,
-    uint64_t& records,std::string& error)
+    uint64_t& records,std::string& error,bool core)
 {
     exports.clear();records=0;error.clear();
     auto reject=[&](std::string reason){error=std::move(reason);return false;};
@@ -20,20 +21,21 @@ bool validate_native_sdk_module(const std::vector<uint8_t>& bmi_image,
     if(!decode_native_module_bmi(bmi_image,bmi,work,error))return false;
     // The real BMI decoder has already checked Linux-x64, bounded record
     // format, actual source coordinates and C linkage name identity.
-    if(bmi.module!="cx.sdk"||bmi.edition!=23||bmi.exports.size()!=2||
+    if(bmi.module!=(core?"cx.core":"cx.sdk")||bmi.edition!=23||bmi.exports.size()!=2||
        work.records!=2||bmi.typed_declarations!=2||bmi.private_functions!=0)
         return reject("module BMI identity, C++ edition or declaration inventory mismatch");
-    const std::set<std::string> expected={"cx_sdk_min","cx_sdk_max"};
+    const std::set<std::string> expected=core?std::set<std::string>{"cx_core_byte_in_range","cx_core_capacity_in_range"}:std::set<std::string>{"cx_sdk_min","cx_sdk_max"};
     std::set<std::string> declarations;
     for(const auto& record:bmi.exports)
         if(!expected.contains(record.name)||record.symbol!=record.name||
-           !record.is_noexcept||record.result!=1||record.parameters!=std::vector<uint8_t>{1,1}||
+           !record.is_noexcept||(core ? (record.result!=3 || record.parameters!=std::vector<uint8_t>{static_cast<uint8_t>(record.name=="cx_core_byte_in_range"?2:1)}) :
+           (record.result!=1||record.parameters!=std::vector<uint8_t>{1,1}))||
            !declarations.insert(record.symbol).second)
             return reject("module BMI exported typed signature mismatch: "+record.name);
     if(declarations!=expected)return reject("module BMI required exports are missing");
 
     using namespace native::object;
-    ObjectFile object;object.path="cx.sdk.obj";
+    ObjectFile object;object.path=core?"cx.core.obj":"cx.sdk.obj";
     if(!decode_elf_object(object_image,object,error))return false;
     if(object.architecture!=target_model::Architecture::X86_64)
         return reject("module object target is not Linux x86-64 ELF");
@@ -69,8 +71,8 @@ bool validate_native_sdk_module(const std::vector<uint8_t>& bmi_image,
     }
     if(definitions.size()!=declarations.size())
         return reject("module object does not define the exact BMI exports");
-    const auto& first=definitions.at("cx_sdk_min");
-    const auto& second=definitions.at("cx_sdk_max");
+    const auto& first=definitions.begin()->second;
+    const auto& second=std::next(definitions.begin())->second;
     if(first.section==second.section&&first.offset<second.offset+second.size&&
        second.offset<first.offset+first.size)
         return reject("module object exports overlapping callable bodies");
