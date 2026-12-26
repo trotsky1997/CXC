@@ -5,7 +5,7 @@
 #include <iostream>
 #include <limits>
 #else
-#include <cx/native_output.hpp>
+#include <cx/native_output_api.hpp>
 #endif
 namespace cxc::support::byte_output {
 // Explicit byte sinks, not a replacement standard stream ABI. Hosted
@@ -38,17 +38,17 @@ inline bool flush(std::ostream& sink) {sink.flush();return good(sink);}
 #else
 inline cx::native::OutputStream& stdout_sink() { return cx::native::standard_output(); }
 inline cx::native::OutputStream& stderr_sink() { return cx::native::standard_error(); }
-inline bool good(cx::native::OutputStream& sink) { return sink.good(); }
+inline bool good(cx::native::OutputStream& sink) { return cx::native::output_good(sink); }
 inline bool write_data(cx::native::OutputStream& sink,const char* data,std::size_t count) {
-    return sink.write(data,count).good();
+    return cx::native::output_write(sink,data,count);
 }
 inline bool write_number(cx::native::OutputStream& sink,unsigned long long value) {
-    return sink.unsigned_decimal(value).good();
+    return cx::native::output_unsigned_decimal(sink,value);
 }
 inline bool write_number(cx::native::OutputStream& sink,long long value) {
-    return sink.signed_decimal(value).good();
+    return cx::native::output_signed_decimal(sink,value);
 }
-inline bool flush(cx::native::OutputStream& sink) {return sink.flush().good();}
+inline bool flush(cx::native::OutputStream& sink) {return cx::native::output_flush(sink);}
 #endif
 
 template<class Sink>

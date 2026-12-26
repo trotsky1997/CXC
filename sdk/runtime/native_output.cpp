@@ -71,6 +71,20 @@ OutputStream& OutputStream::flush() noexcept {
 }
 OutputStream& standard_output() noexcept {return out;}
 OutputStream& standard_error() noexcept {return err;}
+bool output_good(const OutputStream& sink) noexcept {return sink.good();}
+bool output_write(OutputStream& sink,const char* data,__SIZE_TYPE__ count) noexcept {
+    return sink.write(data,count).good();
+}
+bool output_text(OutputStream& sink,const char* value) noexcept {
+    return sink.text(value).good();
+}
+bool output_signed_decimal(OutputStream& sink,long long value) noexcept {
+    return sink.signed_decimal(value).good();
+}
+bool output_unsigned_decimal(OutputStream& sink,unsigned long long value) noexcept {
+    return sink.unsigned_decimal(value).good();
+}
+bool output_flush(OutputStream& sink) noexcept {return sink.flush().good();}
 bool flush_standard_output() noexcept {
     out.flush();
     err.flush();

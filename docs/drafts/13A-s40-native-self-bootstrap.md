@@ -340,3 +340,17 @@ CP24 two worker ELF link-only candidates accepted16520 B each, never executed
 or merged; no worker concurrency claim. Actual original CXC entry10.629056352 s,
 709 sources/14109161 B, first native_output.hpp15:1 class after FILE alias crossed,
 64 complete findings, no object/link/test/Native generation.
+
+## CP26 bounded matching build and original source frontier
+The coherent maintenance build (GCC16, not a Native generation) executed
+18 CXX and one link in21.782349529 s, candidate34892688 B; all three
+configuration stamps were unchanged. Actual selected install0.485912047 s,
+35409213 B. The new output API has 4 selected headers and one actual5008 B
+object in6262 B archive; platform has one3217 B header and one7736 B
+object in8386 B archive. RSS and opaque selected output positives plus the
+two new exact archive controls passed. Actual original entry inventory
+709 sources/14122721 B crossed native_output.hpp class to
+char_traits_core.hpp12:1, 11.349604168 s and 64 complete findings (zero
+omitted). No accepted original object, link, target, or full Native
+generation. Worker provider and concurrent execution remain unmerged and
+unproved; independent guard/lease evidence is recorded in its own drafts.

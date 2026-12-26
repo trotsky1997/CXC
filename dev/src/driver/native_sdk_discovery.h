@@ -58,7 +58,7 @@ inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/frees
 inline constexpr std::size_t kNativeSdkCstdlibHeaderCount=sizeof(kNativeSdkCstdlibHeaderNames)/sizeof(kNativeSdkCstdlibHeaderNames[0]);
 inline constexpr std::size_t kNativeSdkCstdlibMemberCount=4;
 
-inline constexpr const char* kNativeSdkOutputHeaderNames[]={"cx/native_output.hpp","cassert","cx/native_assert.hpp"};
+inline constexpr const char* kNativeSdkOutputHeaderNames[]={"cx/native_output.hpp","cassert","cx/native_assert.hpp","cx/native_output_api.hpp"};
 inline constexpr std::size_t kNativeSdkOutputHeaderCount=sizeof(kNativeSdkOutputHeaderNames)/sizeof(kNativeSdkOutputHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkStringHeaderNames[]={"string","cx/string.hpp","cx/native_char_string.hpp","cx/owned_char_storage.hpp","cx/native_decimal_tail.hpp","cx/base64_bytes_core.hpp"};

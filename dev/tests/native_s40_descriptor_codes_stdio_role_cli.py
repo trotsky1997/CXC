@@ -64,10 +64,10 @@ if a.fixture=="file":
     assert {"stdio.hpp"}<={x.name for x in physical}
     assert not {"cstdio","mbstate.hpp","stdio_position.hpp"} & {x.name for x in physical},physical
 if a.selected_output_only:
-    selected=sdk/"sysroot/usr/lib/cxc/freestanding-output/include/cx/native_output.hpp"
+    selected=sdk/"sysroot/usr/lib/cxc/freestanding-output/include/cx/native_output_api.hpp"
     stdio=sdk/"sysroot/usr/lib/cxc/freestanding-stdio/include/cx/stdio.hpp"
     assert selected.resolve(strict=True) in physical and stdio.resolve(strict=True) in physical
-    assert not {"cstdio","mbstate.hpp","stdio_position.hpp"} & {x.name for x in physical},physical
+    assert not {"cstdio","mbstate.hpp","stdio_position.hpp","native_output.hpp"} & {x.name for x in physical},physical
     assert obj.read_bytes()[:6]==b"\x7fELF\x02\x01"
     summary={"scope":"native-descriptor-selected-output-dependency-only","fixture":a.fixture,
              "fullNativeStrictSelfBootstrapAccepted":False,

@@ -4,6 +4,7 @@
 #error "cx Native output uses the selected freestanding FILE runtime"
 #endif
 #include <cx/stdio.hpp>
+#include "native_output_api.hpp"
 
 namespace cx::native {
 enum class OutputStatus : unsigned char { ok, invalid_input, io_error };
@@ -43,9 +44,4 @@ public:
     OutputStream& flush() noexcept;
 };
 
-// Persistent nonowning standard stream identities resolve the actual standard
-// FILE on each operation (so restored/redirected fd changes are observed).
-OutputStream& standard_output() noexcept;
-OutputStream& standard_error() noexcept;
-bool flush_standard_output() noexcept;
 } // namespace cx::native

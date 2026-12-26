@@ -74,6 +74,8 @@ const Provided kProvided[] = {
 	{ "__cppgm_atexit_head", kEntry },
     { "__cppgm_thread_atexit_head", kSupportOffset + kExitHandlers },
     { kFinishThreadSymbol, kSupportOffset + kExitHandlers },
+    { "__cppgm_worker_reserve", kSupportOffset + kExitHandlers },
+    { "__cppgm_worker_release", kSupportOffset + kExitHandlers },
 	{ "__dso_handle", kEntry },
 	{ kEhTopSymbol, kEhCore },
 	{ kEhPayloadSymbol, kEhCore },
@@ -401,9 +403,14 @@ void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit)
 	a.op(0, false, 0x8b, 1, R12, RM::r(RDI)); // mov r12d, edi
 	// Each list popped one node at a time (a function may register more).
     const uint32_t lists[2] = { thread_head, head };
-    if(image.target==Target::Linux && thread_exit)
+    if(image.target==Target::Linux && thread_exit) {
+        // Exactly one initial/worker-aware process shutdown owner; no
+        // destructor may run while an unjoined Worker lease is active.
+        a.call_symbol(core.named("__cppgm_begin_process_exit"));
         a.call_symbol(core.named(kFinishThreadSymbol));
-    for (unsigned i=image.target==Target::Linux?1u:0u; i<2; ++i)
+        a.call_symbol(core.named("__cppgm_finish_process"));
+    }
+    for (unsigned i=image.target==Target::Linux?2u:0u; i<2; ++i)
     {
         const uint32_t list=lists[i];
 		const uint32_t pop = a.new_label();
@@ -496,6 +503,70 @@ void emit_finish_thread(CoreBuilder& core,bool eh_core,bool exceptions)
     a.byte(0x0f);a.byte(0x0b);
     a.resolve_labels();
     image.add_code_fixups(a.fixups(),0);
+}
+
+// Linux x64: exact futex wait/wake for an eight-byte static guard's
+// low 32-bit pending word. No process-wide exception/guard lock.
+void emit_guard_syscalls(CoreBuilder& core)
+{
+    Assembler a(core.image.text());
+    begin(core,core.named("__cppgm_guard_tid"));
+    a.mov_ri(RAX,186);emit_syscall(a);a.ret(); // gettid
+    for(unsigned wake=0;wake<2;++wake) {
+        begin(core,core.named(wake?"__cppgm_guard_wake":"__cppgm_guard_wait"));
+        a.mov_ri(RSI,wake?129:128); // FUTEX_WAKE_PRIVATE / FUTEX_WAIT_PRIVATE
+        a.mov_ri(RDX,wake?0x7fffffff:0x100);
+        a.mov_ri(R10,0);a.mov_ri(R8,0);a.mov_ri(R9,0);
+        a.mov_ri(RAX,202);emit_syscall(a);a.ret();
+    }
+    core.image.add_code_fixups(a.fixups(),0);
+}
+
+// Linux process registration: producers only publish fully initialized
+// nodes with CAS. After the active-worker seal, one consumer pops a node
+// at a time, releases it after its callback, and sees new registrations
+// made by the current callback. There is no shared EH or allocator lock.
+void emit_process_list(CoreBuilder& core)
+{
+    Assembler a(core.image.text());
+    const RM head=RM::rip(core.named("__cppgm_atexit_head"),0);
+    begin(core,core.named("__cppgm_process_atexit_push"));
+    const auto retry=a.new_label();
+    a.mov_load(RAX,head,8,false);
+    a.bind(retry);
+    a.mov_store(RM::m(RDI,8),RAX,8);
+    a.op(0xf0,true,0x0fb1,2,RDI,head); // lock cmpxchg [head],rdi
+    a.jcc_short(CC_NE,retry);
+    a.ret();
+    a.resolve_labels();
+    begin(core,core.named("__cppgm_finish_process"));
+    const auto pop=a.new_label(),done=a.new_label(),invalid=a.new_label();
+    a.push(RBX);
+    // Consume the one closed-process state before any process callback.
+    // A second drain or unsealed caller cannot enter.
+    a.mov_ri(RAX,-1);a.mov_ri(RCX,-2);
+    a.op(0xf0,true,0x0fb1,2,RCX,RM::rip(core.named("__cppgm_worker_state"),0));
+    a.jcc_short(CC_NE,invalid);
+    a.bind(pop);
+    a.mov_load(RAX,head,8,false);
+    a.op(0,true,0x85,1,RAX,RM::r(RAX));
+    a.jcc_short(CC_E,done);
+    a.mov_rr(RBX,RAX);
+    a.mov_load(RCX,RM::m(RBX,8),8,false);
+    a.op(0xf0,true,0x0fb1,2,RCX,head);
+    a.jcc_short(CC_NE,pop);
+    a.mov_load(RDI,RM::m(RBX,16),8,false);
+    a.call_rm(RM::m(RBX,0));
+    a.mov_rr(RDI,RBX);
+    a.call_symbol(core.named("__cppgm_release"));
+    a.jmp_short(pop);
+    a.bind(done);
+    a.pop(RBX);a.ret();
+    a.bind(invalid);
+    a.call_symbol(core.named("_ZSt9terminatev"));
+    a.byte(0x0f);a.byte(0x0b);
+    a.resolve_labels();
+    core.image.add_code_fixups(a.fixups(),0);
 }
 
 // Darwin has no mremap. Allocate first, preserve the original on failure,
@@ -658,8 +729,11 @@ void build_core(
     const bool thread_exit=members[kSupportOffset+kExitHandlers]!=0;
     if (members[kEntry])
         emit_entry(core,static_tls,thread_exit);
-    if(target==Target::Linux && thread_exit)
+    if(target==Target::Linux && thread_exit) {
         emit_finish_thread(core,members[kEhCore]!=0,members[kSupportOffset+kExceptions]!=0);
+        emit_guard_syscalls(core);
+        emit_process_list(core);
+    }
 	if (members[kEhCore])
 		emit_eh_core(core);
 	if (members[kSystem])
@@ -701,7 +775,11 @@ bool native_thread_state_reserved(const char* name)
         "__cppgm_cast_target","__cppgm_cast_source","__cppgm_cast_source_type",
         "__cppgm_cast_source_public","__cppgm_cast_down_count","__cppgm_cast_down_address",
         "__cppgm_cast_cross_count","__cppgm_cast_cross_address","__cppgm_cast_cross_public",
-        kFinishThreadSymbol,kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer,
+        kFinishThreadSymbol,"__cppgm_guard_tid","__cppgm_guard_wait","__cppgm_guard_wake",
+        "__cppgm_worker_state","__cppgm_worker_reserve","__cppgm_worker_release",
+        "__cppgm_begin_process_exit","__cppgm_process_atexit_push","__cppgm_finish_process",
+        "__cppgm_atexit_head",
+        kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer,
         kTlsTemplateAlignment
     };
     for(const char* reserved:names) if(std::strcmp(name,reserved)==0)return true;
@@ -719,7 +797,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
     RuntimeBuildStats local;auto& work_stats=stats?*stats:local;
     if(static_tls && (!startup || target!=Target::Linux)) {error="static TLS requires generated Linux startup";return false;}
     if(target!=Target::Linux)
-        for(const auto& name:names) if(name==kFinishThreadSymbol) {
+        for(const auto& name:names) if(name==kFinishThreadSymbol || name=="__cppgm_worker_reserve" || name=="__cppgm_worker_release") {
             error="native thread finish requires Linux x86-64 startup";return false;
         }
 	std::vector<uint8_t> members(kMembers, 0);
@@ -753,6 +831,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
     if(static_tls && !startup) {error="native thread-local runtime requires generated Linux startup";return false;}
     work_stats.thread_state_tls=thread_state;
     work_stats.mapped_allocation=target==Target::Linux && members[kSupportOffset+kAllocation];
+    work_stats.worker_lease=target==Target::Linux && members[kSupportOffset+kExitHandlers];
     out.push_back(ObjectFile());
     out.back().path = "<runtime library>";
 	build_core(members, names, out.back(), target,static_tls);

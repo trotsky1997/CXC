@@ -198,6 +198,21 @@ void RoutineBuilder::store(Kind kind, Value value, Value address, int64_t offset
 	builder_.store(Type::scalar(kind), value, at(address, offset));
 }
 
+Value RoutineBuilder::atomic_acquire(Kind kind,Value address)
+{
+    Instruction inst=lowir::make_instruction(Opcode::AtomicLoad,Type::scalar(kind));
+    inst.ops[0]=address;inst.order=lowir::MemoryOrder::Acquire;
+    return value_of(inst,kind);
+}
+
+Value RoutineBuilder::atomic_compare_exchange(Kind kind,Value address,lowir::SlotId expected,Value desired)
+{
+    Instruction inst=lowir::make_instruction(Opcode::AtomicCompareExchange,Type::scalar(kind));
+    inst.ops[0]=address;inst.ops[1]=slot_address(expected);inst.ops[2]=desired;
+    inst.order=lowir::MemoryOrder::AcqRel;inst.sub=static_cast<uint8_t>(lowir::MemoryOrder::Acquire);
+    return value_of(inst,Kind::I64);
+}
+
 Value RoutineBuilder::address(lowir::SymbolId symbol)
 {
 	Instruction inst = lowir::make_instruction(Opcode::Addr, Type::scalar(Kind::Ptr));

@@ -8,6 +8,8 @@
 #include <cstring>
 #if __STDC_HOSTED__
 #include <fstream>
+#else
+#include <cx/native_output.hpp>
 #endif
 #include "support/byte_output.h"
 #include "support/file_bytes.h"

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cx/native_output.hpp>
 #include "../../../src/driver/native_module_bmi_json.h"
 #include <utility>
 int main() {

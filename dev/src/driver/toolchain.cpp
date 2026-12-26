@@ -77,7 +77,7 @@
 #include "wasm/assembly.h"
 
 #if CPPGM_TELEMETRY_ENABLED
-#include <sys/resource.h>
+#include "support/peak_rss.h"
 #endif
 
 namespace driver {
@@ -469,15 +469,6 @@ double milliseconds_since(std::chrono::steady_clock::time_point start)
 {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
-
-#if CPPGM_TELEMETRY_ENABLED
-long peak_rss_kb()
-{
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
-	return usage.ru_maxrss;
-}
-#endif
 
 bool starts_with(const std::string& value, const char* prefix)
 {
@@ -1650,7 +1641,7 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 			  << " resolutions=" << work.resolutions
 			  << " candidates=" << work.candidates << " section_bytes=" << bytes << " front_ms=" << front_ms
 			  << " lower_and_object_ms=" << back_ms << " select_ms=" << stats.select_ms
-			  << " encode_ms=" << stats.encode_ms << " peak_rss_kb=" << peak_rss_kb() << std::endl;
+			  << " encode_ms=" << stats.encode_ms << " peak_rss_kb=" << cxc::support::peak_rss_kib() << std::endl;
 #endif
 }
 
@@ -4667,7 +4658,7 @@ int link_mode(const Invocation& invocation)
 				  << " runtime_names=" << stats.runtime_members << " text_bytes=" << stats.text_bytes
 				  << " rodata_bytes=" << stats.rodata_bytes << " data_bytes=" << stats.data_bytes
 				  << " bss_bytes=" << stats.bss_bytes << " runtime_ms=" << stats.runtime_ms
-				  << " link_ms=" << stats.link_ms << " peak_rss_kb=" << peak_rss_kb() << std::endl;
+				  << " link_ms=" << stats.link_ms << " peak_rss_kb=" << cxc::support::peak_rss_kib() << std::endl;
 #endif
 	return EXIT_SUCCESS;
 }

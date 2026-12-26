@@ -47,4 +47,7 @@ bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept;
 // Actual signed Unix seconds from Linux CLOCK_REALTIME. Validates the
 // normalized fractional field; false leaves the caller output unchanged.
 bool read_realtime_seconds(long long& seconds) noexcept;
+// Actual Linux RUSAGE_SELF process peak resident size in KiB (high water).
+// False on OS/representation failure; leaves caller output unchanged.
+bool read_peak_rss_kib(unsigned long long& kib) noexcept;
 }

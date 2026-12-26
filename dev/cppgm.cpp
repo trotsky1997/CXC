@@ -30,7 +30,7 @@
 #include <cstdlib>
 #include "support/source_timestamp.h"
 #if CPPGM_TELEMETRY_ENABLED
-#include <sys/resource.h>
+#include "support/peak_rss.h"
 #endif
 #include <fstream>
 #include <iostream>
@@ -938,8 +938,7 @@ void report_ast_stats(const string& path, const syntax::SyntaxUnit& unit, double
 #if CPPGM_TELEMETRY_ENABLED
 	const syntax::ParserCounters parser = unit.counters();
 	const PreprocessorCounters preprocessor = unit.preprocessor_counters();
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm stats " << path << ": source_bytes=" << preprocessor.source_bytes
 		 << " pp_tokens=" << preprocessor.source_tokens << " invocations=" << preprocessor.expansion.invocations
 		 << " tokens=" << parser.tokens << " peak_window=" << parser.peak_window
@@ -950,7 +949,7 @@ void report_ast_stats(const string& path, const syntax::SyntaxUnit& unit, double
 		 << " kept_searches=" << parser.kept_searches << " peak_nesting=" << parser.peak_nesting
 		 << " syntax_arena_bytes=" << parser.arena_bytes << " spelling_bytes=" << unit.spelling_bytes()
 		 << " pp_arena_bytes=" << preprocessor.arena_bytes << " parse_ms=" << parse_ms << " print_ms=" << print_ms
-		 << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 
@@ -1067,8 +1066,7 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 	double parse_ms, double analyze_ms, double print_ms)
 {
 #if CPPGM_TELEMETRY_ENABLED
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm stats " << path << ": tokens=" << unit.counters().tokens << " scopes=" << graph.scopes
 		 << " bindings=" << graph.bindings << " entities=" << graph.entities << " types=" << graph.types.size()
 		 << " names=" << graph.names.names() << " lookups=" << graph.names.lookups()
@@ -1088,7 +1086,7 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 		 << " function_order_reuses=" << graph.function_order_reuses
 		 << " syntax_arena_bytes=" << unit.counters().arena_bytes
 		 << " semantic_arena_bytes=" << graph.arena.bytes_reserved() << " parse_ms=" << parse_ms
-		 << " analyze_ms=" << analyze_ms << " print_ms=" << print_ms << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " analyze_ms=" << analyze_ms << " print_ms=" << print_ms << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 
@@ -1431,8 +1429,7 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 	double lower_ms, double write_ms)
 {
 #if CPPGM_TELEMETRY_ENABLED
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm lowir stats: units=" << counters.units << " functions=" << counters.functions
 		 << " declarations=" << counters.declarations << " globals=" << counters.globals
 		 << " instructions=" << counters.instructions << " blocks=" << counters.blocks << " slots=" << counters.slots
@@ -1466,7 +1463,7 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 		 << " function_order_reuses=" << counters.function_order_reuses << " symbols=" << program.symbols.size()
 		 << " names=" << program.names.size() << " lowir_arena_bytes=" << program.arena.bytes_reserved()
 		 << " front_ms=" << front_ms << " lower_ms=" << lower_ms << " write_ms=" << write_ms
-		 << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 

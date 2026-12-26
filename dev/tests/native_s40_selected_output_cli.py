@@ -72,9 +72,10 @@ def main():
                 header=Path(component["includePath"])/"cx/native_output.hpp"
                 assert header.is_file() and header.is_relative_to(sdk)
                 archive=sdk/"sysroot/usr/lib/cxc/freestanding-output/libcxrt-output.a"
-                headers=[header,Path(component["includePath"])/"cassert",Path(component["includePath"])/"cx/native_assert.hpp"]
+                headers=[header,Path(component["includePath"])/"cassert",Path(component["includePath"])/"cx/native_assert.hpp",
+                         Path(component["includePath"])/"cx/native_output_api.hpp"]
                 assert all(x.is_file() and x.is_relative_to(sdk) for x in headers)
-                assert component["headerFiles"]==work["outputHeaderFiles"]==len(headers)==3
+                assert component["headerFiles"]==work["outputHeaderFiles"]==len(headers)==4
                 assert component["headerExtentBytes"]==sum(x.stat().st_size for x in headers)
                 assert work["outputHeaderBytes"]==0
                 assert component["archiveBytes"]==work["outputArchiveBytes"]==archive.stat().st_size

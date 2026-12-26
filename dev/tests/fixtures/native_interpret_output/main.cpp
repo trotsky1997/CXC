@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cx/native_output.hpp>
 #include "../../../cxc_interpret_output.h"
 
 int main() {

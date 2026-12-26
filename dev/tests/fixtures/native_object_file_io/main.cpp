@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cx/native_output.hpp>
 #include "../../../src/support/byte_output.h"
 #include "../../../src/support/file_bytes.h"
 #include "../../../src/support/quoted_byte_runs.h"

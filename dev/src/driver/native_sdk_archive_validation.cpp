@@ -468,7 +468,10 @@ bool validate_native_sdk_output_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native12OutputStream9characterEc","_ZN2cx6native12OutputStream7decimalEyb",
       "_ZN2cx6native12OutputStream14signed_decimalEx","_ZN2cx6native12OutputStream16unsigned_decimalEy",
       "_ZN2cx6native12OutputStream7booleanEb","_ZN2cx6native12OutputStream5flushEv",
-      "_ZN2cx6native15standard_outputEv","_ZN2cx6native14standard_errorEv","_ZN2cx6native21flush_standard_outputEv"};
+      "_ZN2cx6native15standard_outputEv","_ZN2cx6native14standard_errorEv","_ZN2cx6native21flush_standard_outputEv",
+      "_ZN2cx6native11output_goodERKNS0_12OutputStreamE","_ZN2cx6native12output_writeERNS0_12OutputStreamEPKcm",
+      "_ZN2cx6native11output_textERNS0_12OutputStreamEPKc","_ZN2cx6native21output_signed_decimalERNS0_12OutputStreamEx",
+      "_ZN2cx6native23output_unsigned_decimalERNS0_12OutputStreamEy","_ZN2cx6native12output_flushERNS0_12OutputStreamE"};
     const std::set<std::string_view> expected_imports={"cx_stdio_stdout","cx_stdio_stderr","fwrite","fflush"};
     const std::set<std::string_view> standard_storage={"_ZN2cx6native12_GLOBAL__N_13outE","_ZN2cx6native12_GLOBAL__N_13errE"};
     std::vector<archive::Member> members;std::string why;
@@ -689,7 +692,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
       "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
       "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy",
-      "_ZN2cx6native21read_realtime_secondsERx"};
+      "_ZN2cx6native21read_realtime_secondsERx","_ZN2cx6native17read_peak_rss_kibERy"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");

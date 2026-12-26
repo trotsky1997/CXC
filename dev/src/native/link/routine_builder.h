@@ -69,7 +69,9 @@ public:
 	lowir::Value at(lowir::Value base, int64_t offset);
 	lowir::Value at(lowir::Value base, lowir::Value offset);
 	lowir::Value load(Kind kind, lowir::Value address, int64_t offset = 0);
-	void store(Kind kind, lowir::Value value, lowir::Value address, int64_t offset = 0);
+    void store(Kind kind, lowir::Value value, lowir::Value address, int64_t offset = 0);
+    lowir::Value atomic_acquire(Kind kind,lowir::Value address);
+    lowir::Value atomic_compare_exchange(Kind kind,lowir::Value address,lowir::SlotId expected,lowir::Value desired);
 	lowir::Value address(lowir::SymbolId symbol);
 	lowir::Value slot_address(lowir::SlotId slot);
 

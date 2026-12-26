@@ -13,8 +13,8 @@ int main() {
     if(!capture.prepare())return 6;
     cxc::Redirect redirect;
     if(!redirect.start(capture))return 7;
-    if(!cx::native::standard_output().write("A",1).good() ||
-       !cx::native::standard_error().write("B",1).good())return 8;
+    if(!cx::native::output_write(cx::native::standard_output(),"A",1) ||
+       !cx::native::output_write(cx::native::standard_error(),"B",1))return 8;
     if(!redirect.restore())return 9;
     if(redirect.original[0]!=-1 || redirect.original[1]!=-1)return 10;
     if(std::fseek(capture.out,0,SEEK_SET) || std::fseek(capture.err,0,SEEK_SET))return 11;

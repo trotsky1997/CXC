@@ -92,3 +92,9 @@ CP25 actual coherent inner driver crossed ctime to cppgm.cpp33:2 missing
 sys/resource.h under CPPGM_TELEMETRY_ENABLED; actual9.543278734 s, rc1/no
 object/link/target. Raw /evidence/S40/receipts/cxc-distinct-inner-g1-cp25-allocator-opaque-float-utc.
 Actual new UTC timestamp provider/control accepted; no telemetry waiver.
+
+CP26 one actual coherent original inner driver crossed the selected
+sys/resource header dependency to cppgm.cpp35:2 missing <fstream>,
+13.599593997 s (outer13.893432385 s), rc1/no object/link/target. Raw
+/evidence/S40/receipts/cxc-distinct-inner-g1-cp26-guard-lease-output-rss.
+Peak RSS provider is proven separately, not a stream or Strict waiver.

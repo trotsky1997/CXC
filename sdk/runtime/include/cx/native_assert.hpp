@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <cx/native_output.hpp>
+#include <cx/native_output_api.hpp>
 
 namespace cx::native {
 // Selected Native fail-stop assertion. Diagnostic is emitted through
@@ -10,9 +10,12 @@ namespace cx::native {
 [[noreturn]] inline void assertion_failure(const char* expression,
     const char* file,unsigned line,const char* function) noexcept {
     auto& out=standard_error();
-    out.text("assertion failed: ").text(expression)
-       .text(" at ").text(file).character(':').unsigned_decimal(line)
-       .text(" in ").text(function).character('\n').flush();
+    (void)(output_text(out,"assertion failed: ") && output_text(out,expression) &&
+           output_text(out," at ") && output_text(out,file) &&
+           output_write(out,":",1) && output_unsigned_decimal(out,line) &&
+           output_text(out," in ") && output_text(out,function) &&
+           output_write(out,"\n",1));
+    (void)output_flush(out);
     __builtin_trap();
 }
 } // namespace cx::native

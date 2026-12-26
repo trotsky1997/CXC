@@ -15,7 +15,7 @@
 #if __STDC_HOSTED__
 #include <iostream>
 #else
-#include <cx/native_output.hpp>
+#include <cx/native_output_api.hpp>
 #endif
 #include <string>
 #include <vector>
@@ -50,7 +50,10 @@ inline void driver_error(const std::string& message)
 #if __STDC_HOSTED__
 	std::cerr << "cxc: " << message << '\n';
 #else
-	cx::native::standard_error().text("cxc: ").write(message.data(),message.size()).character('\n');
+	auto& sink=cx::native::standard_error();
+	(void)(cx::native::output_write(sink,"cxc: ",5) &&
+		cx::native::output_write(sink,message.data(),message.size()) &&
+		cx::native::output_write(sink,"\n",1));
 #endif
 }
 

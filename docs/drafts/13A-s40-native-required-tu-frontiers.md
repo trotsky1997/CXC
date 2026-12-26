@@ -272,3 +272,14 @@ char_traits_core.hpp12. 64 complete findings, no accepted object. Inner actual
 UTC migration crosses ctime to cppgm.cpp33:2 sys/resource under telemetry
 define,9.543278734 s, no object/link/target. ELF and sema first actual blockers
 not covered by this opaque rule, not repeated.
+
+## CP26 actual new source frontiers
+Actual coherent selected CP26 original outer crossed the previous
+native_output.hpp class blocker to char_traits_core.hpp12:1, then
+type_traits_core.hpp9/16/17; 64 complete findings, zero omitted, original
+11.349604168 s, outer13.299703707 s, no accepted object. Inner crossed the
+sys/resource include to cppgm.cpp35:2 <fstream>, actual13.599593997 s,
+outer13.893432385 s, no object/link/target. No repeated sema/ELF source
+whose preceding actual blocker was unchanged. Raw actual receipts retain
+cxc-full-selected-g1-cp26-guard-lease-output-rss and
+cxc-distinct-inner-g1-cp26-guard-lease-output-rss.

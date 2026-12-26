@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "kernel.hpp"
 #include "native_clock_linux.hpp"
+#include "peak_rss_value.hpp"
 namespace {
 #include "native_descriptor_linux.hpp"
 }
@@ -121,6 +122,17 @@ bool read_realtime_seconds(long long& seconds) noexcept {
     if(!cxc_native_clock::read_linux_timespec(0,value))return false;
     seconds=static_cast<long long>(value.seconds);
     return true;
+}
+bool read_peak_rss_kib(unsigned long long& kib) noexcept {
+    // Actual x86-64 kernel rusage layout: two timevals and fourteen longs.
+    // RUSAGE_SELF only, no setter, no child/thread selector or other metric.
+    struct KernelTimeval {long seconds,microseconds;};
+    struct KernelRusage {KernelTimeval user,system;long maxrss,other[13];};
+    static_assert(sizeof(KernelTimeval)==16&&sizeof(KernelRusage)==144&&alignof(KernelRusage)==8&&
+                  __builtin_offsetof(KernelRusage,maxrss)==32);
+    KernelRusage actual{};
+    if(kernel(98,0,reinterpret_cast<long>(&actual))!=0)return false;
+    return cxc_native_resource::checked_peak_rss_kib(actual.maxrss,kib);
 }
 int read_stack_soft_limit(unsigned long long& bytes) noexcept {
     // Linux x86-64 kernel rlimit64 ABI, not a host struct or generic
