@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "driver/native_sdk_discovery.h"
+
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <string_view>
+#include <utility>
+#include <vector>
+#if defined(__linux__) && defined(__x86_64__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace driver {
+namespace {
+#if defined(__linux__) && defined(__x86_64__)
+constexpr size_t kManifestLimit = 16 * 1024;
+constexpr size_t kPathLimit = 4096;
+constexpr size_t kComponentLimit = 256;
+
+// The supported schema contains only ASCII field names and fixed ASCII
+// string values. JSON escapes are decoded before equality/duplicate tests.
+class Manifest
+{
+public:
+    explicit Manifest(std::string_view bytes) : bytes_(bytes) {}
+    bool validate(const std::string& version, std::string& error)
+    {
+        unsigned fields = 0;
+        if (!object([&](const std::string& key) {
+            unsigned bit = 0;
+            std::string_view expected;
+            if (key == "schema") { bit=1; expected="cxc.sdk.v1"; }
+            else if (key == "profile") { bit=2; expected="native-minimal"; }
+            else if (key == "version") { bit=4; expected=version; }
+            else if (key == "host") { bit=8; expected="linux"; }
+            else if (key == "triple") { bit=16; expected="x86_64-pc-linux-gnu"; }
+            else if (key == "frontend") { bit=32; expected="bin/cxc"; }
+            else if (key == "sysroot") { bit=64; expected="sysroot"; }
+            else if (key == "files") bit=128;
+            else return problem("unexpected native SDK manifest field: " + key);
+            if (fields & bit) return problem("duplicate native SDK manifest field: " + key);
+            fields |= bit;
+            if (bit == 128) {
+                bool seen = false;
+                if (!object([&](const std::string& path) {
+                    if (seen || path != "bin/cxc")
+                        return problem("native SDK files must name exactly bin/cxc");
+                    seen = true;
+                    bool kind = false;
+                    if (!object([&](const std::string& field) {
+                        if (kind || field != "kind")
+                            return problem("native SDK driver component has unexpected or duplicate field");
+                        kind = true;
+                        std::string value;
+                        return string(value) && (value=="native-driver" ||
+                            problem("native SDK driver component kind mismatch"));
+                    })) return false;
+                    return kind || problem("native SDK driver component kind is missing");
+                })) return false;
+                return seen || problem("native SDK driver component is missing");
+            }
+            std::string value;
+            return string(value) && (value == expected ||
+                problem("native SDK manifest " + key + " mismatch"));
+        })) {
+            error=error_.empty() ? "native SDK manifest is not a valid minimal JSON object" : error_;
+            return false;
+        }
+        whitespace();
+        if (pos_ != bytes_.size() || fields != 255) {
+            error = pos_ != bytes_.size() ? "native SDK manifest contains trailing content" :
+                "native SDK manifest is missing a required field";
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::string_view bytes_;
+    size_t pos_ = 0;
+    std::string error_;
+
+    bool problem(std::string message)
+    {
+        if (error_.empty()) error_=std::move(message);
+        return false;
+    }
+    void whitespace()
+    {
+        while (pos_ < bytes_.size() &&
+            (bytes_[pos_]==' ' || bytes_[pos_]=='\t' || bytes_[pos_]=='\r' || bytes_[pos_]=='\n')) ++pos_;
+    }
+    bool take(char c)
+    {
+        whitespace();
+        if (pos_ == bytes_.size() || bytes_[pos_] != c) return false;
+        ++pos_;
+        return true;
+    }
+    static int hex(unsigned char c)
+    {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+    bool string(std::string& out)
+    {
+        if (!take('"')) return false;
+        out.clear();
+        while (pos_ < bytes_.size()) {
+            unsigned char c = static_cast<unsigned char>(bytes_[pos_++]);
+            if (c == '"') return true;
+            if (c < 0x20 || c >= 0x7f) return problem("native SDK manifest strings must use the minimal ASCII schema");
+            if (c == '\\') {
+                if (pos_ == bytes_.size()) return false;
+                c = static_cast<unsigned char>(bytes_[pos_++]);
+                switch(c) {
+                case '"': case '\\': case '/': break;
+                case 'u': {
+                    unsigned code=0;
+                    for (int i=0;i<4;++i) {
+                        if (pos_==bytes_.size()) return false;
+                        const auto digit=hex(static_cast<unsigned char>(bytes_[pos_++]));
+                        if (digit < 0) return false;
+                        code=(code<<4)|static_cast<unsigned>(digit);
+                    }
+                    if (code<0x20 || code>=0x7f)
+                        return problem("native SDK manifest strings must use the minimal ASCII schema");
+                    c=static_cast<unsigned char>(code);
+                    break;
+                }
+                // Control characters cannot belong to any supported field,
+                // value, or component coordinate in the minimal profile.
+                default: return false;
+                }
+            }
+            if (out.size() == kPathLimit) return problem("native SDK manifest string exceeds its bound");
+            out.push_back(static_cast<char>(c));
+        }
+        return false;
+    }
+    template<class Consume>
+    bool object(Consume consume)
+    {
+        if (!take('{')) return false;
+        if (take('}')) return true;
+        for (;;) {
+            std::string key;
+            if (!string(key) || !take(':') || !consume(key)) return false;
+            if (take('}')) return true;
+            if (!take(',')) return false;
+        }
+    }
+};
+
+// Linux directory handles and O_PATH leaf handles pin actual components;
+// no path component is followed through a symbolic link.
+class Fd
+{
+public:
+    Fd() = default;
+    explicit Fd(int fd) : fd_(fd) {}
+    ~Fd() { if(fd_>=0) ::close(fd_); }
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    Fd(Fd&& other) noexcept : fd_(std::exchange(other.fd_,-1)) {}
+    Fd& operator=(Fd&& other) noexcept
+    {
+        if(this!=&other) {
+            if(fd_>=0)::close(fd_);
+            fd_=std::exchange(other.fd_,-1);
+        }
+        return *this;
+    }
+    explicit operator bool() const { return fd_>=0; }
+    int get() const { return fd_; }
+private:
+    int fd_ = -1;
+};
+
+bool valid_utf8(std::string_view value)
+{
+    size_t i=0;
+    while(i<value.size()) {
+        unsigned lead=static_cast<unsigned char>(value[i++]);
+        if(lead<0x20 || lead==0x7f) return false;
+        if(lead<0x80) continue;
+        unsigned count=0, code=0, minimum=0;
+        if(lead>=0xc2 && lead<=0xdf) {count=1;code=lead&0x1f;minimum=0x80;}
+        else if(lead>=0xe0 && lead<=0xef) {count=2;code=lead&0xf;minimum=0x800;}
+        else if(lead>=0xf0 && lead<=0xf4) {count=3;code=lead&7;minimum=0x10000;}
+        else return false;
+        if(count>value.size()-i) return false;
+        while(count--) {
+            unsigned next=static_cast<unsigned char>(value[i++]);
+            if((next&0xc0)!=0x80) return false;
+            code=(code<<6)|(next&0x3f);
+        }
+        if(code<minimum || code>0x10ffff || (code>=0xd800 && code<=0xdfff)) return false;
+    }
+    return true;
+}
+bool root_components(const std::string& root,std::vector<std::string>& pieces)
+{
+    if(root.size()<2 || root.size()>kPathLimit || root.front()!='/' ||
+       root.back()=='/' || !valid_utf8(root)) return false;
+    size_t start=1;
+    for (;;) {
+        const auto end=root.find('/',start);
+        auto part=root.substr(start,end==std::string::npos ? end : end-start);
+        if(part.empty() || part=="." || part==".." || pieces.size()==kComponentLimit)
+            return false;
+        pieces.push_back(std::move(part));
+        if(end==std::string::npos)break;
+        start=end+1;
+    }
+    return !pieces.empty();
+}
+Fd directory(int parent,const std::string& name,NativeSdkDiscovery& result)
+{
+    ++result.path_probes;
+    return Fd(::openat(parent,name.c_str(),O_PATH|O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC));
+}
+Fd ordinary(int parent,const char* name,struct stat& entry,NativeSdkDiscovery& result)
+{
+    ++result.path_probes;
+    Fd path(::openat(parent,name,O_PATH|O_NOFOLLOW|O_CLOEXEC));
+    if(!path || ::fstat(path.get(),&entry)!=0 || !S_ISREG(entry.st_mode)) return {};
+    // Reopen the pinned, verified regular inode, not the potentially
+    // renamed component name. This proc link names only our own FD.
+    ++result.path_probes;
+    const auto pinned="/proc/self/fd/"+std::to_string(path.get());
+    Fd file(::open(pinned.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC));
+    struct stat opened{};
+    if(!file || ::fstat(file.get(),&opened)!=0 || !S_ISREG(opened.st_mode) ||
+       opened.st_dev!=entry.st_dev || opened.st_ino!=entry.st_ino) return {};
+    entry=opened;
+    return file;
+}
+bool read_exact(int fd,char* out,size_t size,uint64_t& count)
+{
+    size_t done=0;
+    while(done<size) {
+        const auto n=::read(fd,out+done,size-done);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0)return false;
+        count+=static_cast<uint64_t>(n);
+        done+=static_cast<size_t>(n);
+    }
+    return true;
+}
+bool at_eof(int fd,uint64_t& count)
+{
+    char extra;
+    for (;;) {
+        const auto n=::read(fd,&extra,1);
+        if(n<0 && errno==EINTR)continue;
+        if(n>0)count+=static_cast<uint64_t>(n);
+        return n==0;
+    }
+}
+bool elf64_driver(const std::array<unsigned char,64>& header)
+{
+    const auto le16=[&](size_t pos){return unsigned(header[pos])|(unsigned(header[pos+1])<<8);};
+    return header[0]==0x7f && header[1]=='E' && header[2]=='L' && header[3]=='F' &&
+        header[4]==2 && header[5]==1 && header[6]==1 &&
+        (le16(16)==2 || le16(16)==3) && le16(18)==62 &&
+        header[20]==1 && header[21]==0 && header[22]==0 && header[23]==0 &&
+        le16(52)==64;
+}
+#endif
+} // namespace
+
+NativeSdkDiscovery discover_native_sdk(const std::string& root,
+    const std::string& expected_version)
+{
+    NativeSdkDiscovery result;
+    const auto reject=[&](std::string message) {
+        result.error=std::move(message);
+        // Partial attempts expose only observed work, never accepted paths.
+        result.root.clear();result.manifest.clear();result.driver.clear();result.sysroot.clear();
+        return std::move(result);
+    };
+#if defined(__linux__) && defined(__x86_64__)
+    std::vector<std::string> pieces;
+    if(!root_components(root,pieces))
+        return reject("native SDK root must be an explicit absolute normalized path");
+    ++result.path_probes;
+    Fd prefix(::open("/",O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    if(!prefix)return reject("native SDK root is unavailable");
+    for(const auto& component:pieces) {
+        auto next=directory(prefix.get(),component,result);
+        if(!next)return reject("native SDK root contains an unavailable, linked or non-directory component: "+component);
+        prefix=std::move(next);
+    }
+    auto share=directory(prefix.get(),"share",result);
+    if(!share)return reject("native SDK manifest directory share is unavailable or linked");
+    auto config=directory(share.get(),"cxc",result);
+    if(!config)return reject("native SDK manifest directory share/cxc is unavailable or linked");
+    struct stat metadata{};
+    auto manifest=ordinary(config.get(),"sdk.json",metadata,result);
+    if(!manifest)return reject("native SDK manifest share/cxc/sdk.json is missing, linked or not a regular file");
+    if(metadata.st_size<0 || static_cast<uint64_t>(metadata.st_size)>kManifestLimit)
+        return reject("native SDK manifest exceeds its bounded size");
+    std::string bytes(static_cast<size_t>(metadata.st_size),'\0');
+    if(!read_exact(manifest.get(),bytes.data(),bytes.size(),result.manifest_bytes) ||
+       !at_eof(manifest.get(),result.manifest_bytes))
+        return reject("cannot read complete bounded native SDK manifest");
+    std::string parse_error;
+    if(expected_version.empty() || !Manifest(bytes).validate(expected_version,parse_error))
+        return reject(parse_error.empty() ? "current native SDK version is unavailable" : std::move(parse_error));
+    auto bin=directory(prefix.get(),"bin",result);
+    if(!bin)return reject("native SDK bin directory is unavailable or linked");
+    struct stat driver_entry{};
+    auto executable=ordinary(bin.get(),"cxc",driver_entry,result);
+    if(!executable || !(driver_entry.st_mode&(S_IXUSR|S_IXGRP|S_IXOTH)))
+        return reject("native SDK bin/cxc is missing, linked or not a regular executable");
+    std::array<unsigned char,64> header{};
+    if(!read_exact(executable.get(),reinterpret_cast<char*>(header.data()),header.size(),result.driver_bytes) ||
+       !elf64_driver(header))
+        return reject("native SDK bin/cxc is not a Linux x86-64 ELF64 executable");
+    // argv[0] may be an alias. The kernel's current image identity is the
+    // witness; never execute a manifest-specified or PATH-found program.
+    struct stat running{};
+    ++result.path_probes;
+    if(::stat("/proc/self/exe",&running)!=0 || !S_ISREG(running.st_mode) ||
+       running.st_dev!=driver_entry.st_dev || running.st_ino!=driver_entry.st_ino)
+        return reject("native SDK bin/cxc is not the running CXC executable");
+    auto sysroot=directory(prefix.get(),"sysroot",result);
+    if(!sysroot)return reject("native SDK sysroot is missing, linked or not a directory");
+    result.root=root;result.manifest=root+"/share/cxc/sdk.json";
+    result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";
+    return result;
+#else
+    (void)root;(void)expected_version;
+    return reject("native minimal SDK discovery currently requires Linux x86-64");
+#endif
+}
+
+} // namespace driver
