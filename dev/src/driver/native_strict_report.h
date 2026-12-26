@@ -22,6 +22,7 @@ struct NativeStrictReport {
     std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
+    std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0,array_physical_regions=0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
@@ -66,7 +67,9 @@ struct NativeStrictReport {
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
-        array_bounds_checks==array_read_checks+array_write_checks; }
+        array_bounds_checks==array_read_checks+array_write_checks &&
+        byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
+        byte_physical_regions<=array_physical_regions; }
     bool accepted() const { return source_accepted() &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
@@ -82,7 +85,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -148,6 +151,9 @@ struct NativeStrictReport {
             << ",\"arrayReadChecks\":" << array_read_checks
             << ",\"arrayWriteChecks\":" << array_write_checks
             << ",\"arrayPhysicalRegions\":" << array_physical_regions
+            << ",\"byteReadChecks\":" << byte_read_checks
+            << ",\"byteWriteChecks\":" << byte_write_checks
+            << ",\"bytePhysicalRegions\":" << byte_physical_regions
             << ",\"objectMemoryRegions\":" << object_memory_regions
             << ",\"objectFieldReads\":" << object_field_reads
             << ",\"objectFieldWrites\":" << object_field_writes

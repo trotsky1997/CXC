@@ -31,6 +31,15 @@ bool scalar(const Type* t, bool allow_void=false) {
     return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
            t->fundamental==FundamentalType::Bool || (allow_void && IsVoid(t));
 }
+// Restricted unsigned-byte operand; NOT a general scalar admission.
+bool byte_type(const Type* t) {
+    return t && t->kind==TypeKind::Fundamental && !(t->cv & ~kConst) &&
+        t->fundamental==FundamentalType::UnsignedChar &&
+        FundamentalTypeSize(t->fundamental,t->target)==1;
+}
+bool value_scalar(const Type* t,bool allow_void=false) {
+    return scalar(t,allow_void)||byte_type(t);
+}
 const Expr* bare(const Expr* e) {
     while(e && e->kind==ExprKind::Paren) e=static_cast<const ParenExpr*>(e)->inner;
     return e;
@@ -285,10 +294,11 @@ class Check {
         return t && t->kind==TypeKind::Array && !t->cv && !t->function_cv &&
             !t->owner && !t->runtime_array() && !t->c_variably_modified &&
             t->bound>=1 && t->bound<=64 && t->dependence!=2 &&
-            scalar(t->element) && !t->element->cv && t->element->dependence!=2 &&
-            (t->element->fundamental==FundamentalType::Int ||
-             t->element->fundamental==FundamentalType::UnsignedInt) &&
-            FundamentalTypeSize(t->element->fundamental,t->element->target)==4;
+            value_scalar(t->element) && !t->element->cv && t->element->dependence!=2 &&
+            (byte_type(t->element) ||
+             ((t->element->fundamental==FundamentalType::Int ||
+               t->element->fundamental==FundamentalType::UnsignedInt) &&
+              FundamentalTypeSize(t->element->fundamental,t->element->target)==4));
     }
     bool binding_identity(const Binding* b) {
         if(!b || !b->entity)return false;
@@ -699,7 +709,13 @@ class Check {
         expr(sub.index);
         if(exhausted_||out_.findings.size()!=before)return nullptr;
         ++out_.array_bounds_checks;
-        if(write)++out_.array_write_checks;else ++out_.array_read_checks;
+        if(write) {
+            ++out_.array_write_checks;
+            if(byte_type(actual))++out_.byte_write_checks;
+        } else {
+            ++out_.array_read_checks;
+            if(byte_type(actual))++out_.byte_read_checks;
+        }
         return actual;
     }
     const Type* checked_member(const Expr* e,bool write) {
@@ -762,7 +778,7 @@ class Check {
                left<=2147483647u-right;
     }
     bool value_identity(const Type* a,const Type* b) {
-        return scalar(a,true) && scalar(b,true) && checked_type(a) && checked_type(b) &&
+        return value_scalar(a,true) && value_scalar(b,true) && checked_type(a) && checked_type(b) &&
                a->unqualified->canonical==b->unqualified->canonical;
     }
     bool converted_to(const Expr* e,const Type* destination) {
@@ -894,6 +910,7 @@ class Check {
         // A negative expression is not an integer literal in this proof.
         if(int32(source) && uint32(target))return value<=2147483647u;
         if(uint32(source) && int32(target))return value<=2147483647u;
+        if((int32(source)||uint32(source)) && byte_type(target))return value<=255;
         return false;
     }
     bool check_conversion(const Expr* e) {
@@ -908,15 +925,16 @@ class Check {
         if(c->form!=ConversionForm::Standard || c->constructor || c->argument || c->after ||
            c->ambiguous || c->qualification || c->temporary || c->rvalue_reference ||
            c->function_lvalue || c->implicit_object || c->initializer_list || c->array_list ||
-           c->c_array_extension!=CArrayPointerExtension::None || !scalar(source) ||
-           !scalar(target) || !scalar(c->result) || !value_identity(target,c->result) ||
+           c->c_array_extension!=CArrayPointerExtension::None || !value_scalar(source) ||
+           !value_scalar(target) || !value_scalar(c->result) || !value_identity(target,c->result) ||
            c->first!=(facts.category==ValueCategory::PRValue ? LvalueTransform::None : LvalueTransform::LvalueToRvalue))return false;
         const auto from=source->fundamental,to=target->fundamental;
         switch(c->second) {
         case ValueConversion::None:
             return c->rank==ConversionRank::Exact && value_identity(source,target);
         case ValueConversion::IntegralPromotion:
-            return c->rank==ConversionRank::Promotion && from==FundamentalType::Bool && to==FundamentalType::Int;
+            return c->rank==ConversionRank::Promotion && (from==FundamentalType::Bool || byte_type(source)) &&
+                int32(target);
         case ValueConversion::Boolean:
             return c->rank==ConversionRank::Conversion && (from==FundamentalType::Int || from==FundamentalType::UnsignedInt) && to==FundamentalType::Bool;
         case ValueConversion::IntegralConversion:
@@ -1014,7 +1032,14 @@ class Check {
                (e->kind==ExprKind::Cast && static_cast<const CastExpr&>(*e).cast==TokenKind::KW_DYNAMIC_CAST)) {
                 unknown(e->location,"RTTI operation lacks checked Native dynamic type and lifetime coverage");continue;
             }
-            if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call) || !checked_type(e->facts->type)) {
+            const auto* base=bare(e);
+            const bool byte_operand=e->facts && byte_type(e->facts->type) && base &&
+                (base->kind==ExprKind::Subscript ||
+                 (base->kind==ExprKind::Assign && assignment_statement &&
+                  bare(static_cast<const BinaryExpr*>(base)->left) &&
+                  bare(static_cast<const BinaryExpr*>(base)->left)->kind==ExprKind::Subscript));
+            if(!e->facts || (!scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand) ||
+               !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
             }
             // Parentheses share their operand's actual ExprFacts. Check
@@ -1256,7 +1281,7 @@ class Check {
         uint64_t bytes=0,alignment=0;
         const uint64_t width=FundamentalTypeSize(type->element->fundamental,type->element->target);
         if(!checked_type(type->element)||!analyzer_.object_layout(type,bytes,alignment)||
-           width!=4||alignment!=width||bytes!=width*type->bound) {
+           (width!=4 && !byte_type(type->element))||alignment!=width||bytes!=width*type->bound) {
             unknown(loc,"array layout lacks exact bounded scalar storage");return;
         }
         ++out_.array_layout_checks;
