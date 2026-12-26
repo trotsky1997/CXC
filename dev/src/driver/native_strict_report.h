@@ -25,6 +25,11 @@ struct NativeStrictReport {
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
     std::size_t wide_comparisons=0,wide_subtractions=0,wide_lowir_comparisons=0,wide_lowir_subtractions=0;
     std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
+    std::vector<uint32_t> mutable_bool_symbols;
+    struct MutableBoolCall {uint32_t caller,callee,owner;};
+    std::vector<MutableBoolCall> mutable_bool_calls;
+    std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
+    std::size_t mutable_bool_lowir_calls=0,mutable_bool_lowir_reads=0,mutable_bool_lowir_writes=0;
     struct TlsIdentity {uint32_t symbol,initial_bits;bool unsigned_value;std::string object_name;std::size_t reads,writes;};
     struct TlsUse {uint32_t function,symbol;std::size_t reads,writes;};
     std::vector<TlsIdentity> tls_identities;
@@ -81,6 +86,9 @@ struct NativeStrictReport {
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
     bool accepted() const { return source_accepted() &&
+        mutable_bool_symbols.size()==mutable_bool_parameter_checks&&
+        mutable_bool_calls.size()==mutable_bool_argument_checks&&mutable_bool_lowir_calls==mutable_bool_argument_checks&&
+        mutable_bool_lowir_reads==mutable_bool_read_checks&&mutable_bool_lowir_writes==mutable_bool_write_checks &&
         wide_comparisons==wide_lowir_comparisons&&wide_subtractions==wide_lowir_subtractions &&
         wide_narrowings==wide_lowir_narrowings&&(!wide_narrowings||wide_narrow_guard_edges) &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
@@ -98,7 +106,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -140,6 +148,13 @@ struct NativeStrictReport {
             << ",\"wideNarrowingChecks\":" << wide_narrowings
             << ",\"wideLowirNarrowings\":" << wide_lowir_narrowings
             << ",\"wideNarrowingGuardEdges\":" << wide_narrow_guard_edges
+            << ",\"mutableBoolParameterChecks\":" << mutable_bool_parameter_checks
+            << ",\"mutableBoolArgumentChecks\":" << mutable_bool_argument_checks
+            << ",\"mutableBoolReadChecks\":" << mutable_bool_read_checks
+            << ",\"mutableBoolWriteChecks\":" << mutable_bool_write_checks
+            << ",\"mutableBoolLowirCalls\":" << mutable_bool_lowir_calls
+            << ",\"mutableBoolLowirReads\":" << mutable_bool_lowir_reads
+            << ",\"mutableBoolLowirWrites\":" << mutable_bool_lowir_writes
             << ",\"integerRuleFunctions\":" << integer_rule_functions
             << ",\"integerRuleChecks\":" << integer_rule_checks
             << ",\"integerRuleProved\":" << integer_rule_proved

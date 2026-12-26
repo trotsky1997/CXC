@@ -19,6 +19,7 @@
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -337,6 +338,7 @@ struct Input
     bool sdk_errno=false;
     bool sdk_stdio=false;
     bool sdk_cstdlib=false;
+    bool sdk_output=false;
 };
 
 struct Invocation
@@ -424,7 +426,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -928,6 +930,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.freestanding_include_dir);
         if(invocation.native_sdk.cstdlib_selected)
             options.system_include_paths.push_back(invocation.native_sdk.cstdlib_include_dir);
+        if(invocation.native_sdk.output_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.output_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1077,6 +1081,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.sdk_stdio=arg=="--sdk-component=freestanding-stdio"||arg=="--sdk-component=freestanding-runtime";
             invocation.sdk_freestanding_headers=arg=="--sdk-component=freestanding-headers"||arg=="--sdk-component=freestanding-runtime";
             invocation.sdk_cstdlib=arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_output=invocation.sdk_cstdlib;
             invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
@@ -1365,7 +1370,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount:0) ||
+           (invocation.sdk_output && invocation.native_sdk.output_archive_image.empty()) ||
            (invocation.sdk_cstdlib && invocation.native_sdk.cstdlib_archive_image.empty()) ||
            (invocation.sdk_stdio && invocation.native_sdk.stdio_archive_image.empty()) ||
            (invocation.sdk_errno && invocation.native_sdk.errno_archive_image.empty()) ||
@@ -1422,6 +1428,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             // Combined cstdlib has three actual providers and consumes
             // the one shared host allocator from the following FILE archive.
             // Its remaining errno/base dependencies follow both.
+            if(invocation.sdk_output)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.output_archive,false,false,false,false,false,false,false,false,true});
             if(invocation.sdk_cstdlib)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.cstdlib_archive,false,false,false,false,false,false,false,true});
             if(invocation.sdk_stdio)
@@ -1723,6 +1731,12 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             if(program.symbols[i].kind==lowir::SymbolKind::FunctionDefinition)
                 tls_function_symbols.emplace(program.symbols[i].detail,i);
     LowirBorrowContracts borrow_contracts;
+    const LowirMutableBoolSymbols direct_mutable(report.mutable_bool_symbols.begin(),report.mutable_bool_symbols.end());
+    const bool direct_mutable_mode=!direct_mutable.empty();
+    std::vector<std::array<uint32_t,3>> actual_mutable_bool_calls;
+    if(direct_mutable_mode&&(summary||!tls_regions.empty()||direct_mutable.size()!=report.mutable_bool_parameter_checks)) {
+        report.findings.push_back(location({},"CXN0001","mutable bool proof requires distinct same-TU scalar context",true));return;
+    }
     std::unordered_map<uint32_t,uint32_t> borrow_symbols;
     std::unordered_set<uint64_t> source_edges;
     if(summary) {
@@ -1739,6 +1753,24 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             }
         }
         for(const auto& e:summary->edges)source_edges.insert((uint64_t(e.caller)<<32)|e.callee);
+    } else if(direct_mutable_mode) {
+        // The actual checked source ABI identities are the only admitted
+        // pointer contract. Other functions retain scalar value arguments.
+        for(const auto& abi:report.abi_source_symbols) {
+            if(abi.symbol>=program.symbols.size()) {report.findings.push_back(location({},"CXN0001","missing actual mutable bool source symbol",true));return;}
+            const auto& sym=program.symbols[abi.symbol];
+            if(sym.kind!=lowir::SymbolKind::FunctionDefinition||sym.detail>=program.functions.size()||
+               !program.functions[sym.detail].body||!borrow_symbols.emplace(sym.detail,abi.symbol).second) {
+                report.findings.push_back(location({},"CXN0001","mutable bool context lacks distinct actual function body",true));return;
+            }
+            const auto n=program.functions[sym.detail].body->parameter_count;
+            std::vector<lowir::Type> types(n,lowir::Type::scalar(lowir::TypeKind::Void));
+            if(direct_mutable.count(abi.symbol)) {
+                if(n!=1) {report.findings.push_back(location({},"CXN0001","mutable bool actual body lacks sole parameter",true));return;}
+                types[0]=lowir::Type::scalar(lowir::TypeKind::U8);
+            }
+            borrow_contracts.emplace(abi.symbol,std::move(types));
+        }
     }
     std::size_t work_budget = 1u << 20;
     const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
@@ -1781,7 +1813,11 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         static const LowirMutableAliases no_mutable;
         const auto m=mutable_regions.find(index);
         const auto& aliases=m==mutable_regions.end()?no_mutable:m->second;
-        const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases) :
+        if(direct_mutable_mode&&!borrow_symbols.count(index)) {
+            report.findings.push_back(location(function.location,"CXN0001","missing actual source identity for mutable bool context",true));return;
+        }
+        const auto graphs = summary||direct_mutable_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
+             direct_mutable_mode?&direct_mutable:nullptr) :
              lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
@@ -1789,6 +1825,13 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.findings.push_back(location(loc, "CXN0001",
                 "unsupported native initialization coverage: " + graphs.unsupported, true));
             continue;
+        }
+        if(direct_mutable_mode) {
+            for(const auto& [callee,owner]:graphs.mutable_bool_calls)
+                actual_mutable_bool_calls.push_back({borrow_symbols.at(index),callee,owner});
+            report.mutable_bool_lowir_calls+=graphs.mutable_bool_calls.size();
+            report.mutable_bool_lowir_reads+=graphs.mutable_bool_reads;
+            report.mutable_bool_lowir_writes+=graphs.mutable_bool_writes;
         }
         report.tls_address_checks+=graphs.tls_addresses;
         for(const auto& [sym,use]:graphs.tls_uses) {
@@ -1846,6 +1889,18 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.findings.push_back(location(d.location, "CXN1003",
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
+    }
+    if(direct_mutable_mode) {
+        std::vector<std::array<uint32_t,3>> expected;
+        std::unordered_set<uint32_t> called;
+        for(const auto& e:report.mutable_bool_calls) {
+            expected.push_back({e.caller,e.callee,e.owner});called.insert(e.callee);
+        }
+        std::sort(expected.begin(),expected.end());std::sort(actual_mutable_bool_calls.begin(),actual_mutable_bool_calls.end());
+        if(expected!=actual_mutable_bool_calls||called!=direct_mutable||
+           report.mutable_bool_read_checks!=report.mutable_bool_lowir_reads||
+           report.mutable_bool_write_checks!=report.mutable_bool_lowir_writes)
+            report.findings.push_back(location({},"CXN0001","actual mutable bool call/owner/read/write identity differs from checked source",true));
     }
     for(const auto& tls:report.tls_identities)
         if(tls_counts[tls.symbol]!=std::make_pair(tls.reads,tls.writes))
@@ -2089,6 +2144,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
+            std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
+            std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
             std::vector<const sema::FunctionEntity*> arithmetic_functions;
             std::unordered_set<const sema::VariableEntity*> selected_loan_slots;
             std::vector<sema::NativeStrictIntegerCandidate> integer_candidates;
@@ -2187,6 +2244,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
                 strict->lexical_loan_ends+=result.lexical_loan_ends;
                 mutable_references=std::move(result.mutable_references);
+                mutable_bool_parameters=std::move(result.mutable_bool_parameters);mutable_bool_calls=std::move(result.mutable_bool_calls);
+                strict->mutable_bool_parameter_checks+=result.mutable_bool_parameter_checks;
+                strict->mutable_bool_argument_checks+=result.mutable_bool_argument_checks;
+                strict->mutable_bool_read_checks+=result.mutable_bool_read_checks;
+                strict->mutable_bool_write_checks+=result.mutable_bool_write_checks;
+                for(const auto& call:mutable_bool_calls)selected_loan_slots.insert(call.owner);
                 arithmetic_functions=std::move(result.arithmetic_functions);
                 integer_candidates=std::move(result.integer_candidates);
                 for(const auto& c:integer_candidates)selected_integer_candidates.insert(c.expression);
@@ -2262,6 +2325,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     checked_functions.begin(),checked_functions.end());
                 std::unordered_set<uint32_t> indices;
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
+                std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities;
+                for(const auto& p:mutable_bool_parameters)
+                    if(p.parameter!=0||!mutable_bool_entities.insert(p.function).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported mutable bool parameter identity",path,0,0,true});
                 for (const auto& definition : emitted) {
                     if (!remaining.erase(definition.entity) ||
                         !indices.insert(definition.function_index).second) {
@@ -2297,6 +2364,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                              FundamentalTypeSize(t->fundamental,t->target)==8) ||
                             (allow_void && t->fundamental==FundamentalType::Void);
                     };
+                    const bool direct_mutable_bool=mutable_bool_entities.count(entity);
                     bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
                         type->param_count==sig.parameter_count && scalar(type->element,true) &&
@@ -2306,8 +2374,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         for(uint32_t i=0;i<type->param_count;++i) {
                             const auto* param=type->params[i];
                             const auto tag=invocation.ownership?sema::NativeStrictSummarySet::type_tag(param):255;
-                            const bool borrow=tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
-                                params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u);
+                            const bool direct_ref=direct_mutable_bool&&!invocation.ownership&&i==0&&type->param_count==1&&
+                                param->kind==sema::TypeKind::LValueReference&&!param->cv&&param->element&&
+                                param->element->kind==sema::TypeKind::Fundamental&&!param->element->cv&&
+                                param->element->fundamental==FundamentalType::Bool&&
+                                params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==1;
+                            const bool borrow=direct_ref||(tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
+                                params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u));
                             if((!borrow&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
                                params[i].pass!=ir_model::PPM_DIRECT || params[i].object_bytes)) || params[i].classes) {
                                 valid=false;break;
@@ -2341,6 +2414,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         fail_abi("unsupported or duplicate in-process function summary");continue;
                     }
                     emitted_symbols.emplace(entity,definition.symbol);
+                    if(direct_mutable_bool)strict->mutable_bool_symbols.push_back(definition.symbol);
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
@@ -2595,6 +2669,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         ++strict->union_physical_regions;
                     }
                     objects.erase(it);
+                }
+                for(const auto& call:mutable_bool_calls) {
+                    const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);
+                    const auto o=loan_slots.find(call.owner);
+                    if(f==emitted_entities.end()||from==emitted_symbols.end()||to==emitted_symbols.end()||
+                       !mutable_bool_entities.count(call.callee)||o==loan_slots.end()||
+                       f->second>=program.functions.size()||!o->second->body||
+                       program.functions[f->second].body.get()!=o->second->body||
+                       o->second->slot>=o->second->body->slots.size()||
+                       o->second->body->slots[o->second->slot].type!=lowir::Type::scalar(lowir::TypeKind::U8)) {
+                        object_error("mutable bool call lacks actual typed caller/callee/local owner slot");continue;
+                    }
+                    strict->mutable_bool_calls.push_back({from->second,to->second,o->second->slot});
                 }
                 for(const auto& loan:mutable_references) {
                     const auto f=emitted_entities.find(loan.function);
@@ -4112,6 +4199,8 @@ int link_mode(const Invocation& invocation)
             throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
         if(invocation.sdk_cstdlib && !input.sdk_cstdlib && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.cstdlib_archive))
             throw InvocationError("Native freestanding cstdlib archive is already selected by SDK component");
+        if(invocation.sdk_output && !input.sdk_output && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.output_archive))
+            throw InvocationError("Native freestanding output archive is already selected by SDK component");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -4125,9 +4214,16 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_output) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.output_archive_members)
+                        throw InvocationError("actual Native freestanding output archive member closure differs");
+                    stats.sdk_output_archive=invocation.native_sdk.output_archive;
+                    stats.sdk_output_members_decoded=archive.member_decodes;
+                    stats.sdk_output_members_selected=archive.selected_members;
+                }
                 if(input.sdk_cstdlib) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.cstdlib_archive_members)
                         throw InvocationError("actual Native freestanding cstdlib archive member closure differs");

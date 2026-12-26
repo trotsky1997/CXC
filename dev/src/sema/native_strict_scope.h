@@ -22,6 +22,8 @@ struct NativeStrictScopeFinding
 struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
 struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
+struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
+struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
 struct NativeStrictScopeResult
@@ -35,6 +37,8 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;
     std::vector<NativeStrictIntegerCandidate> integer_candidates;
+    std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
+    std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -49,6 +53,7 @@ struct NativeStrictScopeResult
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0;
     std::size_t byte_read_checks=0,byte_write_checks=0;
     std::size_t wide_comparisons=0,wide_subtractions=0,wide_narrowings=0;
+    std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0;
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;

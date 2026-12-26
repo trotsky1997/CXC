@@ -81,17 +81,22 @@ struct ClosedScalarAliases {
     std::vector<bool> borrowed_load;
     std::vector<std::vector<SlotId>> call_reads;
     std::vector<bool> proved_calls;
+    std::vector<bool> mutable_bool_store;
+    std::vector<std::pair<uint32_t,SlotId>> mutable_bool_calls;
+    std::size_t mutable_bool_reads=0,mutable_bool_writes=0;
     std::string unsupported;
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr,const LowirMutableBoolSymbols* mutable_bool=nullptr)
 {
     ClosedScalarAliases out;
     if(tls)out.tls_access.assign(body.instructions.size(),kNoId);
     std::vector<uint32_t> tls_owner(tls?body.temps.size():0,kNoId);
     std::vector<unsigned char> tls_uses(tls?body.temps.size():0,0);
     out.read_owner.assign(body.instructions.size(),kNoId);
+    const bool mutable_bool_body=mutable_bool&&mutable_bool->count(symbol);
+    if(mutable_bool_body)out.mutable_bool_store.assign(body.instructions.size(),false);
     const bool has_mutable=mutable_aliases&&!mutable_aliases->empty();
     if(has_mutable)out.write_owner.assign(body.instructions.size(),kNoId);
     std::vector<SlotId> mutable_origin(has_mutable?body.temps.size():0,kNoId);
@@ -105,6 +110,9 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         auto c=contracts->find(symbol);
         if(c==contracts->end()||c->second.size()!=body.parameter_count||body.parameter_count>body.temps.size()) {
             out.unsupported="missing actual typed borrow signature";return out;
+        }
+        if(mutable_bool_body&&(c->second.size()!=1||c->second[0]!=Type::scalar(TypeKind::U8))) {
+            out.unsupported="mutable bool body lacks exact one-byte referent signature";return out;
         }
         for(uint32_t i=0;i<body.parameter_count;++i) {
             const auto t=c->second[i];
@@ -276,13 +284,26 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 inst.ops[1].kind==ValueKind::None&&inst.ops[2].kind==ValueKind::None&&
                 (inst.type.is_void()||inst.type.is_integer()))call=&c->second;
         }
+        const bool mutable_bool_call=mutable_bool&&call&&mutable_bool->count(inst.ops[0].index);
+        if(mutable_bool_call&&(call->size()!=1||call->front()!=Type::scalar(TypeKind::U8)))
+            return fail(id,"mutable bool call lacks exact one-byte signature");
         for (uint32_t i=0;i<inst.extra_count;++i) {
             const auto value=body.operands[inst.extra_first+i];
             if(call&&!(*call)[i].is_void()) {
                 if(!pointer_temp(value))return fail(id,"readonly call lacks an actual pointer argument");
                 const auto expected=(*call)[i];
                 const auto owner=temp_owner[value.index];
-                if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
+                if(mutable_bool_call) {
+                    // No remote or forwarded borrow: exactly one direct
+                    // local scalar owner, separately checked initialized
+                    // by the caller's actual CFG. Actual source/callee/slot
+                    // occurrence identity is reconciled by the driver.
+                    if(owner==kNoId||body.slots[owner].type!=Type::scalar(TypeKind::U8)||
+                       !remote[value.index].is_void())
+                        return fail(id,"mutable bool call argument lacks checked direct local owner");
+                    out.call_reads[id].push_back(owner);
+                    out.mutable_bool_calls.emplace_back(inst.ops[0].index,owner);
+                } else if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
                 else if(remote[value.index]!=expected)return fail(id,"readonly call argument lacks exact closed referent");
             } else if(pointer_temp(value)||pointer_slot(value))
                 return fail(id,"pointer escapes through extended operand");
@@ -328,9 +349,14 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 !(inst.flags&~IF_TYPED) && !inst.extra_count && inst.ops[2].kind==ValueKind::None) {
                 out.write_owner[id]=mutable_origin[operand.index];continue;
             }
+            if(mutable_bool_body&&inst.op==Opcode::Store&&i==1&&
+                remote[operand.index]==Type::scalar(TypeKind::U8)&&inst.type==Type::scalar(TypeKind::U8)&&
+                !(inst.flags&~IF_TYPED)&&!inst.extra_count&&inst.ops[2].kind==ValueKind::None) {
+                out.mutable_bool_store[id]=true;++out.mutable_bool_writes;continue;
+            }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 remote[operand.index]==inst.type && !(inst.flags&~IF_TYPED) && !inst.extra_count) {
-                out.borrowed_load[id]=true;continue;
+                out.borrowed_load[id]=true;if(mutable_bool_body)++out.mutable_bool_reads;continue;
             }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 temp_owner[operand.index]!=kNoId &&
@@ -353,7 +379,11 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
-    if(aliases)out.tls_addresses=aliases->tls_addresses;
+    if(aliases) {
+        out.tls_addresses=aliases->tls_addresses;
+        out.mutable_bool_calls=aliases->mutable_bool_calls;
+        out.mutable_bool_reads=aliases->mutable_bool_reads;out.mutable_bool_writes=aliases->mutable_bool_writes;
+    }
     auto fail = [&](const char* why, std::uint32_t inst = UINT32_MAX) {
         out.partitions.clear();
         out.unsupported = why;
@@ -472,6 +502,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 if(inst.op==Opcode::Load)++uses.first;else ++uses.second;
             }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
+            else if(aliases&&!aliases->mutable_bool_store.empty()&&aliases->mutable_bool_store[id])address_operand=1;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
                 if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
@@ -635,9 +666,9 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
 
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
-    uint32_t symbol,const LowirBorrowContracts& contracts,const LowirMutableAliases& mutable_aliases)
+    uint32_t symbol,const LowirBorrowContracts& contracts,const LowirMutableAliases& mutable_aliases,const LowirMutableBoolSymbols* mutable_bool)
 {
-    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts,&mutable_aliases);
+    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts,&mutable_aliases,nullptr,mutable_bool);
     if(!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;

@@ -287,4 +287,74 @@ bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
     }
     member_count=members.size();return true;
 }
+
+bool validate_native_sdk_output_archive(const std::vector<uint8_t>& bytes,
+                                       uint64_t& member_count,std::string& error)
+{
+    member_count=0;error.clear();
+    const auto reject=[&](std::string why){error="native freestanding output archive: "+std::move(why);return false;};
+    if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    // Exact current concrete OutputStream implementation, not the standard
+    // ostream ABI. No runtime standard stream ctor or broad weak imports.
+    const std::set<std::string_view> expected={
+      "_ZN2cx6native12OutputStreamC1EP7cx_FILE","_ZN2cx6native12OutputStreamC2EP7cx_FILE",
+      "_ZNK2cx6native12OutputStream4goodEv","_ZNK2cx6native12OutputStreamcvbEv",
+      "_ZNK2cx6native12OutputStream6statusEv","_ZNK2cx6native12OutputStream4fileEv",
+      "_ZN2cx6native12OutputStream4failENS0_12OutputStatusE",
+      "_ZN2cx6native12OutputStream5writeEPKcm","_ZN2cx6native12OutputStream4textEPKc",
+      "_ZN2cx6native12OutputStream9characterEc","_ZN2cx6native12OutputStream7decimalEyb",
+      "_ZN2cx6native12OutputStream14signed_decimalEx","_ZN2cx6native12OutputStream16unsigned_decimalEy",
+      "_ZN2cx6native12OutputStream7booleanEb","_ZN2cx6native12OutputStream5flushEv",
+      "_ZN2cx6native15standard_outputEv","_ZN2cx6native14standard_errorEv","_ZN2cx6native21flush_standard_outputEv"};
+    const std::set<std::string_view> expected_imports={"cx_stdio_stdout","cx_stdio_stderr","fwrite","fflush"};
+    const std::set<std::string_view> standard_storage={"_ZN2cx6native12_GLOBAL__N_13outE","_ZN2cx6native12_GLOBAL__N_13errE"};
+    std::vector<archive::Member> members;std::string why;
+    if(!archive::members(bytes,members,why))return reject(why);
+    if(members.size()!=1||members[0].name!="output.obj")return reject("requires exactly actual output.obj");
+    const auto& member=members[0];
+    if(!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)return reject("invalid member extent");
+    ObjectFile object;object.path=member.name;
+    const auto first=bytes.begin()+member.offset;
+    if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),object,why))return reject(why);
+    if(object.architecture!=target_model::Architecture::X86_64)return reject("expected x86-64 ELF object");
+    native::link::LinkInputValidationStats checked;
+    if(!native::link::validate_x86_link_input(object,checked,why))return reject(why);
+    if(!object.groups.empty())return reject("unexpected COMDAT material");
+    for(const auto& section:object.sections)
+        if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray||
+           section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss)
+            return reject("unexpected dynamic lifecycle/TLS material");
+    std::set<std::string_view> imports,definitions,storage;
+    for(size_t n=1;n<object.symbols.size();++n) {
+        const auto& sym=object.symbols[n];
+        const std::string_view name=object.symbol_name(static_cast<uint32_t>(n));
+        if(sym.binding==Binding::Local) {
+            if(sym.type==SymbolType::Tls)return reject("unexpected local TLS symbol");
+            if(standard_storage.count(name)) {
+                if(sym.size!=16||sym.section>=object.sections.size()||
+                   (object.sections[sym.section].kind!=SectionKind::Data&&object.sections[sym.section].kind!=SectionKind::Bss)||
+                   sym.value>object.sections[sym.section].size||sym.size>object.sections[sym.section].size-sym.value||
+                   !storage.insert(name).second)
+                    return reject("unexpected standard output object extent");
+            }
+            continue;
+        }
+        if(sym.section==native::object::kUndefinedSection) {
+            if(sym.binding!=Binding::Global||!expected_imports.count(name)||!imports.insert(name).second)
+                return reject("unproved external import "+std::string(name));
+            continue;
+        }
+        if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
+           !expected.count(name)||sym.section>=object.sections.size()||object.sections[sym.section].kind!=SectionKind::Text||
+           !sym.size||sym.value>=object.sections[sym.section].size||!definitions.insert(name).second)
+            return reject("unexpected or non-callable export "+std::string(name));
+    }
+    if(imports!=expected_imports||definitions!=expected||storage!=standard_storage)return reject("actual required output identities are missing");
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+        return reject("required GNU32 index does not cover actual definitions");
+    for(const auto& entry:index.entries)
+        if(entry.member!=0||!definitions.count(entry.name))return reject("index/member definition mismatch: "+entry.name);
+    member_count=1;return true;
+}
 }

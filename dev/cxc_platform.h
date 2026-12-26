@@ -8,7 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if __STDC_HOSTED__
 #include <iostream>
+#else
+#include <cx/native_output.hpp>
+#endif
 #include <string>
 #include <vector>
 
@@ -29,6 +33,18 @@
 
 namespace cxc {
 typedef std::vector<std::string> Strings;
+
+// Existing hosted maintenance retains its standard stream semantics. The
+// selected Native path uses the actual explicit byte-range output API; the
+// real string owner remains a separate required library dependency.
+inline void driver_error(const std::string& message)
+{
+#if __STDC_HOSTED__
+	std::cerr << "cxc: " << message << '\n';
+#else
+	cx::native::standard_error().text("cxc: ").write(message.data(),message.size()).character('\n');
+#endif
+}
 
 #ifdef _WIN32
 // The driver's manifest selects the UTF-8 active code page on modern Windows.
@@ -327,17 +343,23 @@ struct Redirect
 #endif
 	}
 
-	static void flush()
+	static bool flush()
 	{
+#if __STDC_HOSTED__
 		std::cout.flush();
 		std::cerr.flush();
 		std::fflush(nullptr);
+		return true; // Preserve existing maintenance behavior.
+#else
+		return cx::native::flush_standard_output();
+#endif
 	}
 
 	bool restore()
 	{
-		flush();
-		bool ok = true;
+		// Restore owned descriptors even if a Native output flush reports
+		// failure; the restoration result then remains unsuccessful.
+		bool ok = flush();
 		for (int i = 0; i != 2; ++i)
 			if (original[i] != -1)
 			{
@@ -355,7 +377,8 @@ struct Redirect
 
 	bool start(const Capture& files)
 	{
-		flush();
+		if (!flush())
+			return false;
 #if defined(__linux__) && defined(__x86_64__)
 		// The stored sentinel stays -1 for all failures; raw errors remain
 		// available at the common primitive boundary.

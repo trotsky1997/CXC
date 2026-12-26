@@ -83,6 +83,10 @@ CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
 CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib"),
                  ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"))
 CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"))
+OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
+OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
+OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
+OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),)
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -169,7 +173,7 @@ def publish_new(source,destination):
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -199,6 +203,7 @@ def main():
     freestanding_stdio="freestanding-stdio" in selected
     freestanding_headers="freestanding-headers" in selected
     freestanding_cstdlib="freestanding-cstdlib" in selected
+    freestanding_output="freestanding-output" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -216,6 +221,8 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_output and version.get("freestandingOutputScope")!="native-freestanding-output-v1":
+        raise ValueError("selected CXC lacks actual explicit Native output provider")
     if freestanding_cstdlib and version.get("freestandingCstdlibScope")!="native-freestanding-cstdlib-v1":
         raise ValueError("selected CXC lacks actual scoped freestanding cstdlib provider")
     if (freestanding_stdio or freestanding_headers) and version.get("freestandingRuntimeScope")!="native-freestanding-runtime-v1":
@@ -385,6 +392,31 @@ def main():
             image=archive_bytes(actual_members)
             (stage/STDIO_ARCHIVE).write_bytes(image);files[STDIO_ARCHIVE]={"kind":"native-stdio-archive"}
             stdio_archive_bytes=len(image);stdio_members=len(actual_members)
+        output_header_bytes=output_archive_bytes=output_object_bytes=output_elapsed=output_members=0
+        if freestanding_output:
+            # The genuinely completed core+errno+stdio subset is a private
+            # complete stdio SDK. The selected output provider consumes its
+            # real <cstdio>/FILE ABI, never a host stream facade.
+            (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1",
+                "profile":"native-freestanding-stdio","version":version["version"],
+                "host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot",
+                "files":files},separators=(",",":")))
+            for original,name in OUTPUT_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native output header")
+                rel=OUTPUT_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-output-header"};output_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-output-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"output.obj";src=SDK/"runtime/native_output.cpp";ordinary(src)
+                _,output_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                output_object_bytes=ordinary(obj).st_size
+                if not 0<output_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native output object")
+                image=archive_bytes([("output.obj",obj.read_bytes())])
+            (stage/OUTPUT_ARCHIVE).write_bytes(image);files[OUTPUT_ARCHIVE]={"kind":"native-output-archive"}
+            output_archive_bytes=len(image);output_members=1
         if freestanding_headers:
             for original,name in FREESTANDING_HEADERS:
                 src=SDK/original;size=ordinary(src).st_size
@@ -449,7 +481,10 @@ def main():
                 (freestanding_headers and d["components"]["freestanding-headers"]["headerExtentBytes"]!=freestanding_header_bytes) or
                 d["work"]["cstdlibHeaderFiles"]!=(len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0) or
                 d["work"]["cstdlibArchiveBytes"]!=cstdlib_archive_bytes or d["work"]["cstdlibArchiveMembers"]!=cstdlib_members or
-                (freestanding_cstdlib and d["components"]["freestanding-cstdlib"]["headerExtentBytes"]!=cstdlib_header_bytes)):
+                (freestanding_cstdlib and d["components"]["freestanding-cstdlib"]["headerExtentBytes"]!=cstdlib_header_bytes) or
+                d["work"]["outputHeaderFiles"]!=(len(OUTPUT_HEADERS) if freestanding_output else 0) or
+                d["work"]["outputArchiveBytes"]!=output_archive_bytes or d["work"]["outputArchiveMembers"]!=output_members or
+                (freestanding_output and d["components"]["freestanding-output"]["headerExtentBytes"]!=output_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -487,6 +522,8 @@ def main():
             "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
             "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
             "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
+            "outputHeaderFiles":len(OUTPUT_HEADERS) if freestanding_output else 0,"outputHeaderBytes":output_header_bytes,
+            "outputArchiveBytes":output_archive_bytes,"outputObjectBytes":output_object_bytes,"outputArchiveMembers":output_members,"outputCompileElapsedNs":output_elapsed,
             "discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)

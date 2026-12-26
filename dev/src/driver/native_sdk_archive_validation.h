@@ -18,4 +18,7 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>&,
 // host allocator in the previously validated selected stdio archive.
 bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>&,
                                         uint64_t& member_count,std::string& error);
+// Combined-only explicit Native output provider, actual FILE ABI imports.
+bool validate_native_sdk_output_archive(const std::vector<uint8_t>&,
+                                        uint64_t& member_count,std::string& error);
 }

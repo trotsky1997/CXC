@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include "support/mark_once.h"
 
 #include <algorithm>
 
@@ -91,9 +92,8 @@ void Analyzer::virtual_declaration(
 				continue;
 			bool& seen = qualifier.virt == final_key_ ? is_final : is_override;
 			// 9.2p9: at most one of each virt-specifier.
-			if (seen)
+			if (!mark_once(seen))
 				error(qualifier.location, "a repeated virt-specifier");
-			seen = true;
 		}
 	}
 	if (!first || !function->member || specifiers.is_friend)

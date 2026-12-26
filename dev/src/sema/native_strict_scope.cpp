@@ -23,6 +23,11 @@ namespace {
 using namespace syntax;
 enum class Origin : uint8_t { unknown, automatic, temporary, stable };
 
+bool mutable_bool_reference(const Type* t) {
+    return t&&t->kind==TypeKind::LValueReference&&!t->cv&&t->element&&
+        t->element->kind==TypeKind::Fundamental&&!t->element->cv&&
+        t->element->fundamental==FundamentalType::Bool&&FundamentalTypeSize(t->element->fundamental,t->element->target)==1;
+}
 bool reference(const Type* t) {
     return t && (t->kind==TypeKind::LValueReference || t->kind==TypeKind::RValueReference);
 }
@@ -110,6 +115,7 @@ class Check {
     std::unordered_map<const Entity*,ActiveLoans> owner_loans_;
     bool arithmetic_in_function_=false;
     std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
+    const Entity* mutable_bool_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,bool> external_matches_;
     std::vector<std::vector<const Entity*>> scopes_;
     std::vector<Edge> edges_;
@@ -560,6 +566,51 @@ class Check {
         }
         return false;
     }
+    bool mutable_bool_signature(const FunctionEntity* f,const Type* type) {
+        // One initialized exclusive bool referent, no second reference,
+        // pointer or cross-unit summary. This is the actual direct
+        // source qualifier state transition, not a generic loan ABI.
+        return !summaries_&&f&&type&&type->kind==TypeKind::Function&&!type->variadic&&
+            type->param_count==1&&mutable_bool_reference(type->params[0])&&
+            scalar(type->element)&&type->element->fundamental==FundamentalType::Bool&&
+            !f->member&&!f->templated&&!f->instantiated&&!f->is_constexpr&&!f->is_consteval&&
+            checked_type(type->params[0])&&checked_type(type->params[0]->element);
+    }
+    void check_mutable_bool_parameter(const FunctionEntity* f,const Type* type,uint32_t loc) {
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(mutable_bool_parameter_||!e||e->kind!=EntityKind::Parameter||!b->name||
+               b->declared_in!=f->scope||e->owner!=f->scope||b->name!=e->name||
+               !binding_identity(b)||!same_type(e->type,type->params[0])) {
+                unknown(loc,"mutable bool parameter has no unique actual typed referent");return;
+            }
+            mutable_bool_parameter_=e;
+        }
+        if(!mutable_bool_parameter_) {unknown(loc,"mutable bool parameter binding missing");return;}
+        out_.mutable_bool_parameters.push_back({f,0});++out_.mutable_bool_parameter_checks;
+    }
+    bool check_mutable_bool_argument(const Expr* arg,const FunctionEntity* callee,const Type* formal) {
+        const auto* e=bare(arg);const auto* entity=named(e);
+        if(!arg||!step(arg->location)||!e||e!=arg||!e->facts||!entity||
+           entity->kind!=EntityKind::Variable||!automatic(entity)||!entity->type||
+           !mutable_bool_reference(formal)||!same_type(entity->type,formal->element)||
+           e->facts->category!=ValueCategory::LValue||!same_type(e->facts->type,entity->type)||
+           (e->facts->flags&(kBitField|kOperatorCall))||!loops_.empty())return false;
+        const auto local=locals_.find(entity);const auto loan=owner_loans_.find(entity);
+        if(local==locals_.end()||!local->second.admitted||!local->second.borrow_owner_ready||
+           (loan!=owner_loans_.end()&&(loan->second.shared||loan->second.exclusive)))return false;
+        const auto* c=e->facts->conversion;
+        if(!c||c->form!=ConversionForm::Reference||c->rank!=ConversionRank::Exact||
+           c->rvalue_reference||c->temporary||c->function_lvalue||c->implicit_object||c->constructor||
+           c->argument||c->after||c->ambiguous||c->qualification||c->initializer_list||c->array_list||
+           c->first!=LvalueTransform::None||c->second!=ValueConversion::None||
+           !same_type(c->target,formal)||!same_type(c->result,formal->element))return false;
+        out_.mutable_bool_calls.push_back({function_,callee,static_cast<const VariableEntity*>(entity)});
+        ++out_.mutable_bool_argument_checks;++out_.lookup_identity_checks;++out_.expressions;
+        return true;
+    }
     bool readonly_reference(const Type* t) {
         return summaries_ && t && t->kind==TypeKind::LValueReference && !t->cv &&
             scalar(t->element) && t->element->cv==kConst &&
@@ -673,7 +724,7 @@ class Check {
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
         if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
-            (runtime_scalar(e->type) || borrow_parameters_.contains(e));
+            (runtime_scalar(e->type) || borrow_parameters_.contains(e) || e==mutable_bool_parameter_);
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -688,6 +739,7 @@ class Check {
     const Type* writable_type(const Entity* e) {
         if(!readable(e))return nullptr;
         if(scalar(e->type) && !e->type->cv)return e->type;
+        if(e==mutable_bool_parameter_&&mutable_bool_reference(e->type))return e->type->element;
         const auto it=locals_.find(e);
         if(it!=locals_.end() && it->second.exclusive_loan && reference(e->type) &&
            scalar(e->type->element) && !e->type->element->cv)return e->type->element;
@@ -1160,6 +1212,9 @@ class Check {
                         unknown(e->location,"selected scalar name has no matching canonical type identity");
                     else {
                         ++out_.lookup_identity_checks;
+                        if(entity==mutable_bool_parameter_&&e->facts->conversion&&
+                           e->facts->conversion->first==LvalueTransform::LvalueToRvalue)
+                            ++out_.mutable_bool_read_checks;
                         if(borrow_parameters_.contains(entity) && e->facts->conversion &&
                            e->facts->conversion->first==LvalueTransform::LvalueToRvalue)
                             ++out_.borrow_read_checks;
@@ -1278,6 +1333,7 @@ class Check {
                 else {
                     if(!converted_to(a.right,writable_type(named(a.left))))
                         unknown(a.right?a.right->location:e->location,"assignment result does not match actual target type");
+                    else if(named(a.left)==mutable_bool_parameter_&&mutable_bool_parameter_)++out_.mutable_bool_write_checks;
                     pending.push_back(a.right);pending.push_back(a.left);
                 }
                 break;
@@ -1337,7 +1393,12 @@ class Check {
                     else for(uint32_t i=0;i<call.arguments.size;++i) {
                         const auto* formal=signature->params[i];
                         if(reference(formal)) {
-                            if(constant_initializer || !check_borrow_argument(call.arguments[i],formal)) {
+                            if(mutable_bool_signature(callee,signature)) {
+                                if(constant_initializer||!local_target||!check_mutable_bool_argument(call.arguments[i],callee,formal)) {
+                                    matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                        "mutable bool call requires a direct initialized local owner without a live loan");
+                                }
+                            } else if(constant_initializer || !check_borrow_argument(call.arguments[i],formal)) {
                                 matched=false;
                                 unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                     "borrow call requires an active initialized immutable scalar owner or checked readonly parameter");
@@ -2015,7 +2076,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
@@ -2045,12 +2106,15 @@ public:
             if(!admitted_value(result_,true) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             bool has_borrow=false;
+            const bool mutable_bool=mutable_bool_signature(f,type);
             for(uint32_t i=0;i<type->param_count;++i) {
+                if(mutable_bool&&i==0)continue;
                 if(readonly_reference(type->params[i]))has_borrow=true;
                 else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");
             }
             if(has_borrow)check_borrow_parameters(f,type,definition.loc);
+            if(mutable_bool)check_mutable_bool_parameter(f,type,definition.loc);
             body(definition.body->body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
                !guaranteed_return(definition.body->body))

@@ -1,4 +1,5 @@
 #include "syntax/parser.h"
+#include "support/mark_once.h"
 
 #include <cstring>
 
@@ -848,9 +849,8 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		else if (at_identifier(final_) || at_identifier(override_))
 		{
 			bool& seen = at_identifier(final_) ? final_seen : override_seen;
-			if (seen)
+			if (!mark_once(seen))
 				return fail();
-			seen = true;
 			position = Position::Virt;
 			qualifier.kind = FunctionQualifierKind::Virt;
 			qualifier.virt = tok().identifier;
