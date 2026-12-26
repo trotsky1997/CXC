@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_summary.h"
 #include "sema/analyzer.h"
 #include "sema/semantic_graph.h"
 #include "sema/semantic_unit.h"
@@ -56,6 +57,7 @@ struct Local {
     bool admitted = false;
     // A proved readonly view is tied to its actual immutable local owner.
     const Entity* owner = nullptr;
+    bool borrow_owner_ready=false; // only after actual initializer was checked
 };
 struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
 struct Definition { const FunctionBody* body; uint32_t loc; };
@@ -70,12 +72,15 @@ class Check {
     const SemanticGraph& graph_;
     const unsigned edition_;
     Analyzer& analyzer_;
+    const NativeStrictSummarySet* summaries_;
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
+    std::unordered_map<const FunctionEntity*,bool> external_matches_;
     std::vector<std::vector<const Entity*>> scopes_;
     std::vector<Edge> edges_;
     std::vector<LoopFrame> loops_;
@@ -471,10 +476,82 @@ class Check {
         for(auto* e:scopes_.back())locals_.erase(e);
         scopes_.pop_back();
     }
+    bool readonly_reference(const Type* t) {
+        return summaries_ && t && t->kind==TypeKind::LValueReference && !t->cv &&
+            scalar(t->element) && t->element->cv==kConst &&
+            t->dependence!=2 && t->element->dependence!=2 &&
+            checked_type(t) && checked_type(t->element);
+    }
+    void check_borrow_parameters(const FunctionEntity* f,const Type* type,uint32_t loc) {
+        // Match actual parameter bindings in the same order used by Native
+        // lowering; no guessed parameter names or signature spelling.
+        uint32_t index=0;
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            if(index>=type->param_count) {
+                unknown(loc,"borrow summary has unmatched actual parameter binding");return;
+            }
+            const auto* formal=type->params[index];
+            if(readonly_reference(formal)) {
+                const auto* e=b->entity;
+                if(!e || e->kind!=EntityKind::Parameter || !b->name ||
+                   b->declared_in!=f->scope || e->owner!=f->scope || b->name!=e->name ||
+                   !binding_identity(b) || !same_type(e->type,formal) ||
+                   !borrow_parameters_.emplace(e,index).second) {
+                    unknown(loc,"borrow summary lacks exact checked readonly parameter identity");return;
+                }
+                ++out_.borrow_parameter_checks;
+            }
+            ++index;
+        }
+        if(index!=type->param_count)unknown(loc,"borrow summary has incomplete actual parameter bindings");
+    }
+    bool check_borrow_argument(const Expr* arg,const Type* formal) {
+        if(!arg || !step(arg->location))return false;
+        const auto* e=bare(arg);
+        if(!e || !e->facts || !arg->facts || e->facts!=arg->facts ||
+           e->kind!=ExprKind::Id || e->facts->category!=ValueCategory::LValue ||
+           (e->facts->flags&(kBitField|kOperatorCall)))return false;
+        const auto* entity=named(e);
+        if(!entity || !entity->type || !readonly_reference(formal))return false;
+        const auto* c=e->facts->conversion;
+        if(!c || c->form!=ConversionForm::Reference || c->rank!=ConversionRank::Exact ||
+           c->rvalue_reference || c->temporary || c->function_lvalue || c->implicit_object ||
+           c->constructor || c->argument || c->after || c->ambiguous || c->qualification ||
+           c->initializer_list || c->array_list || c->first!=LvalueTransform::None ||
+           c->second!=ValueConversion::None || !same_type(c->target,formal) ||
+           !same_type(c->result,formal->element) || !same_type(e->facts->type,formal->element))return false;
+        if(borrow_parameters_.contains(entity)) {
+            if(!readonly_reference(entity->type) || !same_type(entity->type,formal))return false;
+            ++out_.borrow_forward_checks;
+        } else {
+            const auto it=locals_.find(entity);
+            if(entity->kind!=EntityKind::Variable || !automatic(entity) || it==locals_.end() ||
+               !it->second.admitted || !it->second.borrow_owner_ready ||
+               !scalar(entity->type) || entity->type->cv!=kConst ||
+               !same_type(entity->type,formal->element))return false;
+        }
+        // This is a direct lvalue loan, not a scalar read. Its initialized
+        // storage and physical nonescape are separate LowIR obligations.
+        ++out_.borrow_argument_checks;
+        ++out_.lookup_identity_checks;
+        ++out_.expressions;
+        return true;
+    }
+    bool verified_external(const FunctionEntity* f) {
+        if(!summaries_ || !f || f->defined || !explicit_abi_supported(f))return false;
+        auto found=external_matches_.find(f);
+        if(found!=external_matches_.end()){++out_.external_summary_reuses;return found->second;}
+        ++out_.external_summary_checks;
+        const bool matched=summaries_->match_external(*f,graph_);
+        external_matches_.emplace(f,matched);
+        return matched;
+    }
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
-        if(e->kind==EntityKind::Parameter)return scalar(e->type) && function_ &&
-            enclosing_scope(function_->scope,e->owner);
+        if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
+            (scalar(e->type) || borrow_parameters_.contains(e));
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -732,7 +809,12 @@ class Check {
                     const auto* type=reference(entity->type)?entity->type->element:entity->type;
                     if(!same_type(type,e->facts->type))
                         unknown(e->location,"selected scalar name has no matching canonical type identity");
-                    else ++out_.lookup_identity_checks;
+                    else {
+                        ++out_.lookup_identity_checks;
+                        if(borrow_parameters_.contains(entity) && e->facts->conversion &&
+                           e->facts->conversion->first==LvalueTransform::LvalueToRvalue)
+                            ++out_.borrow_read_checks;
+                    }
                 }
                 break;
             }
@@ -815,10 +897,14 @@ class Check {
                     if(!immediate_call(e,call,callee))unknown(e->location,"immediate call lacks an actual proved scalar evaluator result");
                     break;
                 }
-                if(!(e->facts->flags & kDirectCall) || !callee ||
-                    !bare(call.callee) || bare(call.callee)->kind!=ExprKind::Id ||
-                    !demanded_definition(callee,e->location)) {
-                    unknown(e->location,"call target is not a concrete direct checked definition in this translation unit");
+                const bool direct=(e->facts->flags & kDirectCall) && callee &&
+                    bare(call.callee) && bare(call.callee)->kind==ExprKind::Id;
+                const bool local_target=direct && demanded_definition(callee,e->location);
+                const bool external_target=direct && !local_target && !constant_initializer && verified_external(callee);
+                if(!local_target && !external_target) {
+                    unknown(e->location,summaries_?
+                        "call target has no verified same-TU body or earlier in-process summary":
+                        "call target is not a concrete direct checked definition in this translation unit");
                 } else if(!callee->type || !value_identity(callee->type->canonical->element,e->facts->type)) {
                     unknown(e->location,"selected direct function has no matching canonical result type");
                 } else {
@@ -826,7 +912,14 @@ class Check {
                     bool matched=!signature->variadic && call.arguments.size==signature->param_count;
                     if(!matched)unknown(e->location,"selected direct call lacks a complete actual argument list");
                     else for(uint32_t i=0;i<call.arguments.size;++i) {
-                        if(!converted_to(call.arguments[i],signature->params[i])) {
+                        const auto* formal=signature->params[i];
+                        if(reference(formal)) {
+                            if(constant_initializer || !check_borrow_argument(call.arguments[i],formal)) {
+                                matched=false;
+                                unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                    "borrow call requires an active initialized immutable scalar owner or checked readonly parameter");
+                            }
+                        } else if(!converted_to(call.arguments[i],formal)) {
                             matched=false;
                             unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                     "selected direct call argument does not match actual parameter type");
@@ -842,7 +935,10 @@ class Check {
                     }
                     if(matched) {
                         ++out_.selected_call_checks;
-                        if(!constant_initializer)++out_.runtime_call_checks;
+                        if(!constant_initializer) {
+                            ++out_.runtime_call_checks;
+                            if(summaries_)out_.runtime_edges.push_back({function_,callee,e->location});
+                        }
                         if(callee->instantiated)++out_.template_call_checks;
                         if(const auto* predicate=callee->constraint_predicate) {
                             ++out_.constraint_selection_checks;
@@ -851,8 +947,10 @@ class Check {
                         }
                     }
                     ++out_.lookup_identity_checks;
-                    edges_.push_back({function_,callee,e->location});
-                    for(uint32_t i=call.arguments.size;i>0;--i)pending.push_back(call.arguments[i-1]);
+                    if(local_target)edges_.push_back({function_,callee,e->location});
+                    for(uint32_t i=call.arguments.size;i>0;--i)
+                        if(i>signature->param_count || !reference(signature->params[i-1]))
+                            pending.push_back(call.arguments[i-1]);
                 }
                 break;
             }
@@ -965,6 +1063,10 @@ class Check {
         if(value) {
             if(!converted_to(value,type))unknown(value->location,"initializer result does not match actual destination type");
             expr(value,false,constant_initializer);
+            // The lexical variable is visible in its own initializer but
+            // cannot be borrowed until that initializer has completed.
+            auto it=locals_.find(entity);
+            if(summaries_ && it!=locals_.end() && type->cv==kConst)it->second.borrow_owner_ready=true;
         }
     }
     void decl(const Decl* d,bool selection_alias=false) {
@@ -1344,20 +1446,21 @@ class Check {
         }
     }
 public:
-    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer):graph_(graph),edition_(edition),analyzer_(analyzer){}
+    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries):graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();scopes_.clear();
+            function_=f;locals_.clear();borrow_parameters_.clear();scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
             // Copy the small descriptor: visiting calls can append to the
             // worklist and rehash the Entity-keyed definitions map.
             const auto definition=definitions_.at(f);
+            const auto before=out_.findings.size();
             ++out_.functions;
             ++out_.runtime_function_checks;
             // A written noexcept contract is not a proof of its body.
@@ -1376,12 +1479,20 @@ public:
             if(f->explicit_specialization)++out_.specialization_checks;
             if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
-            for(uint32_t i=0;i<type->param_count;++i)
-                if(!scalar(type->params[i]) || !checked_type(type->params[i]))unknown(definition.loc,"parameter outside native scalar scope");
+            bool has_borrow=false;
+            for(uint32_t i=0;i<type->param_count;++i) {
+                if(readonly_reference(type->params[i]))has_borrow=true;
+                else if(!scalar(type->params[i]) || !checked_type(type->params[i]))
+                    unknown(definition.loc,"parameter outside native scalar scope");
+            }
+            if(has_borrow)check_borrow_parameters(f,type,definition.loc);
             body(definition.body->body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
                !guaranteed_return(definition.body->body))
                 unknown(definition.loc,"nonvoid function return coverage not proved in native scalar scope");
+            if(has_borrow && !borrow_parameters_.empty() && !exhausted_ &&
+               out_.findings.size()==before && scalar(result_,true))
+                ++out_.borrow_summary_functions;
         }
         deny_cycles();
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
@@ -1389,5 +1500,5 @@ public:
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer) {return Check(graph,edition,analyzer).run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries) {return Check(graph,edition,analyzer,summaries).run(tree,builtin_begin,builtin_end);}
 }

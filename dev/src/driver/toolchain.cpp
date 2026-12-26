@@ -10,6 +10,7 @@
 #include "driver/native_sdk_discovery.h"
 #include <filesystem>
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_summary.h"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -341,6 +342,9 @@ struct Invocation
 	bool emit_lowir = false;
 	std::string compile_facts_output;
 	bool native_strict = false;
+    bool strict_program=false;
+    std::string ownership_facts;
+    sema::NativeStrictSummarySet* ownership=nullptr;
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
     NativeModuleBmi* module_result=nullptr;
@@ -1014,6 +1018,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         }
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
+        else if(arg=="--strict-program") invocation.strict_program=true;
+        else if(starts_with(arg,"--ownership-facts=")) {
+            if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
+            invocation.ownership_facts=arg.substr(18);
+        }
         else if(starts_with(arg,"--typed-facts=")||starts_with(arg,"--diagnostic-facts=")) {
             auto& slot=starts_with(arg,"--typed-facts=")?invocation.typed_facts_output:invocation.diagnostic_facts_output;
             const auto value=arg.substr(arg.find('=')+1);
@@ -1569,7 +1578,7 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // and actual lowering is a rejection, not an empty successful report.
 using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
-    NativeStrictReport& report, const StrictObjectRegions& objects)
+    NativeStrictReport& report, const StrictObjectRegions& objects, const sema::NativeStrictSummarySet* summary=nullptr)
 {
     using namespace cxc::gpu_compile;
     const auto location = [&](const lowir::DebugLocation& loc, const std::string& code,
@@ -1596,6 +1605,24 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         return;
     }
     report.validated_lowir = true;
+    LowirBorrowContracts borrow_contracts;
+    std::unordered_map<uint32_t,uint32_t> borrow_symbols;
+    std::unordered_set<uint64_t> source_edges;
+    if(summary) {
+        for(const auto& f:summary->functions) {
+            std::vector<lowir::Type> types;
+            for(auto tag:f.signature.parameters) {
+                auto k=tag==5?lowir::TypeKind::I32:tag==6?lowir::TypeKind::U32:tag==7?lowir::TypeKind::U8:lowir::TypeKind::Void;
+                types.push_back(lowir::Type::scalar(k));
+            }
+            borrow_contracts.emplace(f.symbol,std::move(types));
+            if(f.symbol>=program.symbols.size()||program.symbols[f.symbol].kind!=lowir::SymbolKind::FunctionDefinition||
+               !borrow_symbols.emplace(program.symbols[f.symbol].detail,f.symbol).second) {
+                report.findings.push_back(location({},"CXN0001","in-process summary has no unique lowered definition",true));return;
+            }
+        }
+        for(const auto& e:summary->edges)source_edges.insert((uint64_t(e.caller)<<32)|e.callee);
+    }
     std::size_t work_budget = 1u << 20;
     const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
                                                 report.runtime_function_indices.end());
@@ -1624,7 +1651,18 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             break;
         }
         work_budget -= (body.instructions.size() + 1) * partitions;
-        const auto graphs = lower_closed_object_slot_init_partitions(body,regions);
+        if(summary) {
+            const auto it=borrow_symbols.find(index);
+            if(it==borrow_symbols.end()) { report.findings.push_back(location(function.location,"CXN0001","missing checked function summary",true));continue; }
+            for(const auto& ins:body.instructions) if(ins.op==lowir::Opcode::Call) {
+                if(ins.ops[0].kind!=lowir::ValueKind::Symbol ||
+                   !source_edges.count((uint64_t(it->second)<<32)|ins.ops[0].index)) {
+                    report.findings.push_back(location(body.location_of(ins),"CXN0001","actual lowered call lacks checked source summary edge",true));return;
+                }
+            }
+        }
+        const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts) :
+             lower_closed_object_slot_init_partitions(body,regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1791,6 +1829,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> checked_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
+            std::vector<sema::NativeStrictCallEdge> ownership_edges;
             if (strict) {
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
@@ -1808,7 +1847,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer);
+                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership);
                 if(provider) {
                     const auto module=sema::CheckNativeModuleProvider(provider_document,unit.tree(),graph,result,
                         unit.builtin_begin(),unit.builtin_end());
@@ -1845,6 +1884,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->member_access_checks += result.member_access_checks;
                 strict->object_call_checks += result.object_call_checks;
                 checked_objects = std::move(result.checked_objects);
+                if(invocation.ownership) {
+                    auto& own=*invocation.ownership;
+                    ownership_edges=std::move(result.runtime_edges);
+                    own.borrow_params+=result.borrow_parameter_checks;
+                    own.borrow_args+=result.borrow_argument_checks;
+                    own.borrow_forward+=result.borrow_forward_checks;
+                    own.borrow_reads+=result.borrow_read_checks;
+                }
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
@@ -1903,7 +1950,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_set<const sema::FunctionEntity*> remaining(
                     checked_functions.begin(),checked_functions.end());
                 std::unordered_set<uint32_t> indices;
-                std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities;
+                std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
                 for (const auto& definition : emitted) {
                     if (!remaining.erase(definition.entity) ||
                         !indices.insert(definition.function_index).second) {
@@ -1942,11 +1989,16 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         sig.result==lowering.storage_type(type->element);
                     if(valid) {
                         const auto* params=program.parameters_of(sig);
-                        for(uint32_t i=0;i<type->param_count;++i)
-                            if(!scalar(type->params[i],false) || params[i].type!=lowering.storage_type(type->params[i]) ||
-                               params[i].pass!=ir_model::PPM_DIRECT || params[i].classes || params[i].object_bytes) {
+                        for(uint32_t i=0;i<type->param_count;++i) {
+                            const auto* param=type->params[i];
+                            const auto tag=invocation.ownership?sema::NativeStrictSummarySet::type_tag(param):255;
+                            const bool borrow=tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
+                                params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u);
+                            if((!borrow&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
+                               params[i].pass!=ir_model::PPM_DIRECT || params[i].object_bytes)) || params[i].classes) {
                                 valid=false;break;
                             }
+                        }
                     }
                     if(!valid) {fail_abi("actual lowered signature differs from the checked scalar source ABI");continue;}
                     const bool c_name=entity->c_linkage || s.metadata.role==ir_model::SR_ENTRY;
@@ -1971,11 +2023,33 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             provider_export_entities.erase(exported);
                         }
                     }
+                    if(invocation.ownership && !invocation.ownership->add(*entity,graph,definition.symbol,name)) {
+                        fail_abi("unsupported or duplicate in-process function summary");continue;
+                    }
+                    emitted_symbols.emplace(entity,definition.symbol);
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
+                }
+                if(invocation.ownership) {
+                    auto& own=*invocation.ownership;
+                    for(const auto& e:ownership_edges) {
+                        const auto from=emitted_symbols.find(e.caller),to=emitted_symbols.find(e.callee);
+                        uint32_t target=lowir::kNoId;
+                        if(to!=emitted_symbols.end())target=to->second;
+                        else if(e.callee&&own.match_external(*e.callee,graph)) {
+                            std::string name;sema::NativeStrictSummarySet::external_name(*e.callee,graph,name);
+                            const auto i=own.external.find(name);
+                            if(i!=own.external.end()&&own.functions[i->second].unit<own.units)target=own.functions[i->second].symbol;
+                        }
+                        if(from==emitted_symbols.end()||target==lowir::kNoId||!own.edge(from->second,target)) {
+                            strict->findings.push_back({"CXN0001","in-process call summary lacks actual checked definition or exceeds graph budget",path,
+                                unit.positions().line_of(e.location),unit.positions().column_of(e.location),true});break;
+                        }
+                    }
+                    ++own.units;
                 }
                 if(provider && !provider_export_entities.empty())
                     strict->findings.push_back({"CXN0001","native module typed export has no actual checked lowered definition",path,0,0,true});
@@ -2355,7 +2429,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return strict_result(invocation,strict);
                 }
             }
-            check_strict_initialization(program,sources.begin->name,strict,strict_objects);
+            check_strict_initialization(program,sources.begin->name,strict,strict_objects,invocation.ownership);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
                                                         strict.runtime_function_indices.end());
@@ -2987,6 +3061,74 @@ int compile_native_reports(Invocation& invocation,bool importer)
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty())files[i]->commit();
+    return EXIT_SUCCESS;
+}
+
+// One fresh process owns all source bodies and the only admitted object.
+// A report is an observation, never a reusable input or a body certificate.
+int compile_strict_program(Invocation& invocation)
+{
+    const std::vector<std::string> outputs{invocation.output,invocation.safety_report_output,invocation.ownership_facts};
+    for(size_t i=0;i<outputs.size();++i) {
+        if(outputs[i].empty()||outputs[i]=="-")throw InvocationError("Native Strict program requires distinct regular outputs");
+        check_output(invocation,outputs[i]);
+        for(size_t j=0;j<i;++j)if(cxc::gpu_compile::same_compile_facts_path(outputs[i],outputs[j]))
+            throw InvocationError("Native Strict program output paths must be distinct");
+        for(const auto& input:invocation.inputs)if(cxc::gpu_compile::same_compile_facts_path(outputs[i],input.name))
+            throw InvocationError("Native Strict program output aliases a source input");
+    }
+    NativeLinkTransactionFile object,safety,facts;
+    NativeLinkTransactionFile* files[]{&object,&safety,&facts};
+    std::string error;
+    for(size_t i=0;i<outputs.size();++i)if(!files[i]->prepare(outputs[i],error)) {
+        std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+    }
+    sema::NativeStrictSummarySet summary;
+    invocation.ownership=&summary;
+    invocation.report_original_outputs=outputs;
+    invocation.safety_report_output=safety.stage();
+    bool rejected=false,alias_invalid=false;
+    invocation.report_strict_rejected=&rejected;invocation.report_alias_invalid=&alias_invalid;
+    native::object::ObjectFile obj;std::vector<uint8_t> verified;
+    bool ok=compile_native_sources({invocation.inputs.data(),invocation.inputs.data()+invocation.inputs.size()},
+                                  invocation,object_eh_model(outputs[0]),obj,nullptr,&verified);
+    if(!ok) {
+        if(rejected&&!alias_invalid) {
+            if(!safety.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
+            safety.commit();
+        }
+        return EXIT_FAILURE;
+    }
+    if(verified.empty()||summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
+    std::ofstream image(object.stage(),std::ios::binary);
+    image.write(reinterpret_cast<const char*>(verified.data()),verified.size());image.close();
+    if(!image)return EXIT_FAILURE;
+    std::ofstream out(facts.stage(),std::ios::binary);
+    const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
+    out<<"{\"schema\":\"cxc.native-ownership-facts.v1\",\"scope\":\"native-interprocedural-ownership-v1\",\"accepted\":true,"
+        "\"target\":\"linux-x64\",\"cxxEdition\":"<<unsigned(invocation.preprocessor.cxx_edition)
+       <<",\"bodySafety\":\"proved-closed-source\",\"object\":";quote(outputs[0]);
+    out<<",\"objectBytes\":"<<verified.size()<<",\"sources\":[";
+    for(size_t i=0;i<invocation.inputs.size();++i){if(i)out<<',';quote(invocation.inputs[i].name);}
+    out<<"],\"functions\":[";
+    for(size_t i=0;i<summary.functions.size();++i) {
+        if(i)out<<',';
+        const auto& f=summary.functions[i];
+        out<<"{\"symbolId\":"<<f.symbol<<",\"unitIndex\":"<<f.unit<<",\"name\":";quote(f.name);
+        out<<",\"result\":"<<unsigned(f.signature.result)<<",\"parameters\":[";
+        for(size_t j=0;j<f.signature.parameters.size();++j){if(j)out<<',';out<<unsigned(f.signature.parameters[j]);}
+        out<<"],\"noexcept\":"<<(f.signature.nothrow?"true":"false")<<'}';
+    }
+    out<<"],\"edges\":[";
+    for(size_t i=0;i<summary.edges.size();++i){if(i)out<<',';out<<"{\"caller\":"<<summary.edges[i].caller<<",\"callee\":"<<summary.edges[i].callee<<'}';}
+    out<<"],\"work\":{\"translationUnits\":"<<summary.units<<",\"functions\":"<<summary.functions.size()
+       <<",\"edges\":"<<summary.edges.size()<<",\"crossUnitEdges\":"<<summary.cross_edges
+       <<",\"summaryBuilds\":"<<summary.functions.size()<<",\"summaryReuses\":"<<summary.reuses
+       <<",\"borrowParameterChecks\":"<<summary.borrow_params<<",\"borrowArgumentChecks\":"<<summary.borrow_args
+       <<",\"borrowForwardChecks\":"<<summary.borrow_forward<<",\"borrowReadChecks\":"<<summary.borrow_reads<<"}}\n";
+    out.close();if(!out)return EXIT_FAILURE;
+    for(auto* f:files)if(!f->publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
+    for(auto* f:files)f->commit();
     return EXIT_SUCCESS;
 }
 
@@ -3815,6 +3957,25 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         throw InvocationError("native facts require one Linux x86-64 CPU C++ -c source and explicit object output");
     if (!invocation.safety_report_output.empty() && !invocation.native_strict)
         throw InvocationError("Native safety report requires strict mode");
+    if(invocation.strict_program||!invocation.ownership_facts.empty()) {
+        if(!invocation.strict_program||!invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
+           invocation.ownership_facts.empty()||invocation.safety_report_output.empty()||invocation.output.empty()||
+           invocation.inputs.size()<2||invocation.inputs.size()>32||invocation.target!=native::Target::Linux||
+           invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+           invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||invocation.whole_source_lto||
+           invocation.zero_automatic_variables||invocation.ignore_narrowing||invocation.dependencies.mode!=MakeDependencies::Mode::None||
+           reporting||provider||importer||!invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+           !invocation.module_file.empty()||!invocation.module_format.empty()||!invocation.module_target.empty())
+            throw InvocationError("Native Strict program requires 2-32 ordered C++ sources, -c and distinct object, safety and ownership outputs");
+        for(size_t i=0;i<invocation.inputs.size();++i) {
+            const auto& input=invocation.inputs[i];
+            if(input.kind!=Input::Kind::Source||input.name=="-"||invocation.source_preprocessor(input).language!=SourceLanguage::Cxx)
+                throw InvocationError("Native Strict program accepts only explicit C++ sources");
+            for(size_t j=0;j<i;++j)if(cxc::gpu_compile::same_compile_facts_path(input.name,invocation.inputs[j].name))
+                throw InvocationError("duplicate Native Strict program source");
+        }
+        return compile_strict_program(invocation);
+    }
     if (invocation.native_strict) {
         // A bounded, one-TU C++ source contract. Objects, LowIR text, C,
         // syntax views, linking and accelerator paths carry no proven scope

@@ -652,7 +652,7 @@ bool consume_dependency_option(const vector<string>& args, size_t& i)
 bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
-		starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
+		args[i]=="--strict-program" || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
         starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
         starts_with(args[i], "--module-import=") || starts_with(args[i], "--module-import-facts=") ||
         starts_with(args[i], "--typed-facts=") || starts_with(args[i], "--diagnostic-facts="))
@@ -757,6 +757,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	bool preprocess_only = false;
 	bool explicit_outfile = false;
 	bool lto = false;
+    bool strict_program=false;
 	vector<string> inputs;
 
 	for (size_t i = 0; i < args.size(); ++i)
@@ -793,6 +794,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 			explicit_outfile = true;
 			continue;
 		}
+        if(args[i]=="--strict-program") {strict_program=true;continue;}
 		if (args[i] == "-flto=full" || args[i] == "-flto" || args[i] == "-fno-lto")
 		{
 			lto = args[i] != "-fno-lto";
@@ -818,7 +820,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	{
 		throw InvocationError("invalid usage");
 	}
-	if ((preprocess_only || (compile_only && !lto)) && explicit_outfile && inputs.size() != 1)
+	if ((preprocess_only || (compile_only && !lto && !strict_program)) && explicit_outfile && inputs.size() != 1)
 	{
 		throw InvocationError("cannot specify -o when generating multiple output files");
 	}

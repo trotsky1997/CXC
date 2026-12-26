@@ -75,15 +75,34 @@ struct ClosedScalarAliases {
     std::vector<SlotId> read_owner;
     std::vector<bool> address;
     std::vector<uint32_t> field_access;
+    std::vector<bool> borrowed_load;
+    std::vector<std::vector<SlotId>> call_reads;
+    std::vector<bool> proved_calls;
     std::string unsupported;
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr)
 {
     ClosedScalarAliases out;
     out.read_owner.assign(body.instructions.size(),kNoId);
     out.address.assign(body.instructions.size(),false);
+    out.borrowed_load.assign(body.instructions.size(),false);
+    out.call_reads.resize(body.instructions.size());
+    out.proved_calls.assign(body.instructions.size(),false);
+    std::vector<Type> remote(body.temps.size(),Type::scalar(TypeKind::Void));
+    std::vector<Type> remote_slot(body.slots.size(),Type::scalar(TypeKind::Void));
+    if(contracts) {
+        auto c=contracts->find(symbol);
+        if(c==contracts->end()||c->second.size()!=body.parameter_count||body.parameter_count>body.temps.size()) {
+            out.unsupported="missing actual typed borrow signature";return out;
+        }
+        for(uint32_t i=0;i<body.parameter_count;++i) {
+            const auto t=c->second[i];
+            if(t.is_void()!=!body.temps[i].type.is_pointer()) {out.unsupported="borrow parameter disagrees with actual LowIR";return out;}
+            if(!t.is_void())remote[i]=t;
+        }
+    }
     std::vector<SlotId> temp_owner(body.temps.size(),kNoId);
     std::vector<SlotId> binding(body.slots.size(),kNoId);
     std::vector<SlotId> root(body.temps.size(),kNoId);
@@ -170,33 +189,55 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto& inst = body.instructions[id];
         if (inst.op != Opcode::Store || !inst.type.is_pointer()) continue;
         auto value = inst.ops[0], slot = inst.ops[1];
-        if (!pointer_slot(slot) || !pointer_temp(value) || temp_owner[value.index] == kNoId ||
-            binding[slot.index] != kNoId || inst.type != body.slots[slot.index].type)
+        if (!pointer_slot(slot) || !pointer_temp(value) ||
+            (temp_owner[value.index] == kNoId && (remote[value.index].is_void() || value.index>=body.parameter_count)) ||
+            binding[slot.index] != kNoId || !remote_slot[slot.index].is_void() || inst.type != body.slots[slot.index].type)
             return fail(id,"pointer slot has nonlocal, mutable or unsupported binding");
         binding[slot.index] = temp_owner[value.index];
+        remote_slot[slot.index]=remote[value.index];
     }
     for (auto id : active) {
         const auto& inst = body.instructions[id];
         if (inst.op == Opcode::Load && inst.type.is_pointer()) {
             auto slot = inst.ops[0];
-            if (!pointer_slot(slot) || binding[slot.index] == kNoId || inst.result >= body.temps.size() ||
+            if (!pointer_slot(slot) || (binding[slot.index] == kNoId && remote_slot[slot.index].is_void()) || inst.result >= body.temps.size() ||
                 !body.temps[inst.result].type.is_pointer() || body.temps[inst.result].def != id ||
                 inst.type != body.slots[slot.index].type)
                 return fail(id,"pointer load is not a closed immutable local binding");
             temp_owner[inst.result] = binding[slot.index];
+            remote[inst.result]=remote_slot[slot.index];
         }
     }
     for (auto id : active) {
         const auto& inst = body.instructions[id];
         if (inst.result != kNoId && inst.result < body.temps.size() &&
             body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId &&
-            root[inst.result]==kNoId && field[inst.result]==kNoId)
+            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void())
             return fail(id,"pointer-producing instruction outside closed scalar aliases");
         if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
             return fail(id,"invalid extended alias operands");
-        for (uint32_t i=0;i<inst.extra_count;++i)
-            if (pointer_temp(body.operands[inst.extra_first+i]) || pointer_slot(body.operands[inst.extra_first+i]))
+        const std::vector<Type>* call=nullptr;
+        if(contracts && inst.op==Opcode::Call && inst.ops[0].is(ValueKind::Symbol)) {
+            auto c=contracts->find(inst.ops[0].index);
+            if(c!=contracts->end()&&c->second.size()==inst.extra_count&&!inst.flags&&
+                inst.ops[1].kind==ValueKind::None&&inst.ops[2].kind==ValueKind::None&&
+                (inst.type.is_void()||inst.type.is_integer()))call=&c->second;
+        }
+        for (uint32_t i=0;i<inst.extra_count;++i) {
+            const auto value=body.operands[inst.extra_first+i];
+            if(call&&!(*call)[i].is_void()) {
+                if(!pointer_temp(value))return fail(id,"readonly call lacks an actual pointer argument");
+                const auto expected=(*call)[i];
+                const auto owner=temp_owner[value.index];
+                if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
+                else if(remote[value.index]!=expected)return fail(id,"readonly call argument lacks exact closed referent");
+            } else if(pointer_temp(value)||pointer_slot(value))
                 return fail(id,"pointer escapes through extended operand");
+            else if(call && !(value.is(ValueKind::Temp)&&value.index<body.temps.size()&&body.temps[value.index].type.is_integer()) &&
+                    !(value.is(ValueKind::Integer)&&value.index<body.literals.size()))
+                return fail(id,"unsupported scalar argument in readonly call");
+        }
+        if(call)out.proved_calls[id]=true;
         for (int i=0;i<3;++i) {
             auto operand=inst.ops[i];
             if (pointer_slot(operand)) {
@@ -220,6 +261,10 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             }
             if (inst.op==Opcode::Store && i==0 && inst.type.is_pointer() && pointer_slot(inst.ops[1]))
                 continue;
+            if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
+                remote[operand.index]==inst.type && !(inst.flags&~IF_TYPED) && !inst.extra_count) {
+                out.borrowed_load[id]=true;continue;
+            }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 temp_owner[operand.index]!=kNoId &&
                 inst.type==body.slots[temp_owner[operand.index]].type) {
@@ -333,7 +378,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                     }
                 }
             } else if (inst.op == Opcode::Call) {
-                if (!numeric_value_call(body, inst)) {
+                if (!(aliases && aliases->proved_calls[id]) && !numeric_value_call(body, inst)) {
                     fail("unsupported call or possible alias escape", id);
                     return out;
                 }
@@ -350,6 +395,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
             if (closed_address) address_operand = 0;
+            else if (aliases && aliases->borrowed_load[id]) address_operand=0;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
                 if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
@@ -414,6 +460,10 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                         node.use_mask = access.bit;
                     else
                         node.kill = access.bit;
+                }
+                if(aliases) for(auto owner:aliases->call_reads[id]) {
+                    if(owner>=facts.size()||!facts[owner].bit) {fail("readonly call owner lacks initialization fact",id);return out;}
+                    if(facts[owner].partition==p)node.use_mask|=facts[owner].bit;
                 }
                 g.nodes.push_back(std::move(node));
                 g.node_to_inst.push_back(id);
@@ -496,6 +546,19 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);
         result.unsupported_inst=aliases.unsupported_inst;
+        return result;
+    }
+    return lower_slot_init_partitions_impl(body,&aliases,regions);
+}
+
+LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
+    const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
+    uint32_t symbol,const LowirBorrowContracts& contracts)
+{
+    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts);
+    if(!aliases.unsupported.empty()) {
+        LowirSlotInitPartitions result;
+        result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;
         return result;
     }
     return lower_slot_init_partitions_impl(body,&aliases,regions);
