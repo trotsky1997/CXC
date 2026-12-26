@@ -1357,13 +1357,16 @@ int sdk_inspect(const Strings& raw)
     component("frontend","in-process",discovered.driver);std::cout << ',';
     component("linker","in-process",discovered.driver);std::cout << ',';
     component("runtime","in-process",discovered.driver);std::cout << ',';
-    component("sysroot","directory",discovered.sysroot);
-    std::cout << ",\"headers\":{\"available\":false,\"kind\":\"deferred\",\"path\":null},"
-                 "\"libraries\":{\"available\":false,\"kind\":\"deferred\",\"path\":null}},"
+    component("sysroot","directory",discovered.sysroot);std::cout << ',';
+    component("headers","directory",discovered.include_dir);std::cout << ',';
+    component("libraries","archive",discovered.runtime_archive);
+    std::cout << "},"
                  "\"capabilities\":{\"nativeCompile\":true,\"strictScope\":\"native-runtime-scope-v1\","
                  "\"linkProofScope\":\"native-link-scope-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
-              << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes << "}}\n";
+              << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
+              << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes
+              << ",\"archiveBytes\":" << discovered.archive_bytes << ",\"archiveMembers\":" << discovered.archive_members << "}}\n";
     return std::cout ? 0 : 1;
 #else
     return fail("native SDK discovery requires a Linux x86-64 native CXC build");

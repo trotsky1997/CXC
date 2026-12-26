@@ -139,6 +139,7 @@ public:
 	// not to change while it is preprocessed.
 	SourceFile* open(const std::string& path);
 	SourceFile* open_primary(const std::string& path);
+    SourceFile* add_pinned_file(const std::string& path,const std::string& text,FileIdentity identity);
 
 	// A file that is not on disk, such as the predefined macro definitions.
 	// Only a caller-supplied primary source image sets written_input; generated

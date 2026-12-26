@@ -9,9 +9,12 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if(argc!=2)return 2;
+    if(argc!=3)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"sdk-s16-header-safe",nullptr,0},
+                         {"sdk-s16-header-wide","CXN0001",3},{"sdk-s16-header-size","CXN0001",3},
+                         {"sdk-s16-header-pointer-call","CXN0001",3},{"sdk-s16-header-pointer-alias","CXN0001",3},
                          {"runtime-noexcept-call",nullptr,0},{"runtime-noexcept-query",nullptr,0},
                          {"runtime-noexcept-throw","CXN0001",2},{"runtime-unproved-catch","CXN0001",2},
                          {"runtime-thread-local","CXN0001",2},{"runtime-thread-global","CXN0001",1},
@@ -85,6 +88,7 @@ int main(int argc,char** argv) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=std::string(c.name)=="edition-delete-reason" ? 26 : (std::string(c.name)=="cfg-named-jumps" || std::string(c.name)=="cfg-named-uninit" ? 29 : 23);options.strict=true;
         options.literals=ReadLanguageMode(options.cxx_edition==29 ? "c++29" : (options.cxx_edition==26 ? "c++26" : "c++23")).literals;
+        if(std::string(c.name).starts_with("sdk-s16-"))options.include_paths.push_back(argv[2]);
         syntax::SyntaxUnit unit(options,path);
         if(!unit.parse()){std::cerr<<c.name<<": "<<unit.error()<<'\n';return 1;}
         sema::SemanticGraph graph(options.plain_char_unsigned,options.target);
@@ -149,6 +153,11 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="constexpr-call" || std::string(c.name)=="consteval-call")
             assert(result.constant_value_checks==1 && result.constant_call_checks==1);
         if(std::string(c.name)=="constexpr-reuse")assert(result.constant_value_checks==2 && result.constant_call_checks==2);
+        if(std::string(c.name)=="sdk-s16-header-safe")
+            assert(result.sdk_inert_type_alias_checks>0 && result.runtime_call_checks==1 &&
+                result.noexcept_function_checks==1);
+        if(std::string(c.name)=="sdk-s16-header-wide" || std::string(c.name)=="sdk-s16-header-size")
+            assert(result.sdk_inert_type_alias_checks>0);
         if(std::string(c.name)=="runtime-noexcept-call")
             assert(result.runtime_function_checks==2 && result.runtime_call_checks==1 &&
                 result.noexcept_function_checks==1 && result.noexcept_expression_checks==1);
@@ -183,7 +192,7 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="lexical-shadow" || std::string(c.name)=="branch-readonly")assert(result.reference_bindings==2);
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
-                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" objectLayouts="<<result.object_layout_checks<<" objectLifetimes="<<result.object_lifetime_checks<<" memberAccess="<<result.member_access_checks<<" objectCalls="<<result.object_call_checks<<" PASS\n";
+                 <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" objectLayouts="<<result.object_layout_checks<<" objectLifetimes="<<result.object_lifetime_checks<<" memberAccess="<<result.member_access_checks<<" objectCalls="<<result.object_call_checks<<" sdkInertAliases="<<result.sdk_inert_type_alias_checks<<" PASS\n";
     }
     for(const auto* name:{"abi-ms-abi","abi-gnu-convention","abi-clang-convention"}) {
         const auto path=std::string(argv[1])+"/"+name+".cpp";

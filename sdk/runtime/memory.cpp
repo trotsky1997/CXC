@@ -4,7 +4,7 @@ using usize = __SIZE_TYPE__;
 using uptr = __UINTPTR_TYPE__;
 using byte = unsigned char;
 
-extern "C" void* memcpy(void* dst, const void* src, usize n)
+extern "C" void* memcpy(void* dst, const void* src, usize n) noexcept
 {
 	auto d = static_cast<byte*>(dst);
 	auto s = static_cast<const byte*>(src);
@@ -13,7 +13,7 @@ extern "C" void* memcpy(void* dst, const void* src, usize n)
 	return dst;
 }
 
-extern "C" void* memmove(void* dst, const void* src, usize n)
+extern "C" void* memmove(void* dst, const void* src, usize n) noexcept
 {
 	auto d = static_cast<byte*>(dst);
 	auto s = static_cast<const byte*>(src);
@@ -29,7 +29,7 @@ extern "C" void* memmove(void* dst, const void* src, usize n)
 	return dst;
 }
 
-extern "C" void* memset(void* dst, int c, usize n)
+extern "C" void* memset(void* dst, int c, usize n) noexcept
 {
 	auto d = static_cast<byte*>(dst);
 	for (usize i = 0; i < n; ++i)
@@ -37,7 +37,7 @@ extern "C" void* memset(void* dst, int c, usize n)
 	return dst;
 }
 
-extern "C" int memcmp(const void* lhs, const void* rhs, usize n)
+extern "C" int memcmp(const void* lhs, const void* rhs, usize n) noexcept
 {
 	auto a = static_cast<const byte*>(lhs);
 	auto b = static_cast<const byte*>(rhs);

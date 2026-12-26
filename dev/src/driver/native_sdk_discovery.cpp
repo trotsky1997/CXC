@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_sdk_discovery.h"
+#include "driver/native_sdk_archive_validation.h"
 
 #include <array>
 #include <cerrno>
@@ -17,6 +18,10 @@ namespace driver {
 namespace {
 #if defined(__linux__) && defined(__x86_64__)
 constexpr size_t kManifestLimit = 16 * 1024;
+constexpr uint64_t kHeaderLimit = 64 * 1024;
+constexpr uint64_t kArchiveLimit = 1 * 1024 * 1024;
+constexpr std::string_view kIncludePrefix = "sysroot/usr/include/";
+constexpr std::string_view kArchivePath = "sysroot/usr/lib/libcxrt-minimal.a";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -44,23 +49,34 @@ public:
             if (fields & bit) return problem("duplicate native SDK manifest field: " + key);
             fields |= bit;
             if (bit == 128) {
-                bool seen = false;
+                std::array<bool,kNativeSdkHeaderCount+2> seen{};
                 if (!object([&](const std::string& path) {
-                    if (seen || path != "bin/cxc")
-                        return problem("native SDK files must name exactly bin/cxc");
-                    seen = true;
+                    size_t component = seen.size();
+                    std::string_view wanted_kind;
+                    if(path=="bin/cxc") { component=0; wanted_kind="native-driver"; }
+                    else if(path==kArchivePath) {component=seen.size()-1; wanted_kind="native-runtime-archive";}
+                    else if(std::string_view(path).starts_with(kIncludePrefix)) {
+                        const auto name=std::string_view(path).substr(kIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkHeaderCount;++i)
+                            if(name==kNativeSdkHeaderNames[i]) {component=i+1;wanted_kind="native-header";break;}
+                    }
+                    if(component==seen.size())return problem("unexpected native SDK component path: "+path);
+                    if(seen[component])return problem("duplicate native SDK component path: "+path);
+                    seen[component]=true;
                     bool kind = false;
                     if (!object([&](const std::string& field) {
                         if (kind || field != "kind")
-                            return problem("native SDK driver component has unexpected or duplicate field");
+                            return problem("native SDK component has unexpected or duplicate field: "+path);
                         kind = true;
                         std::string value;
-                        return string(value) && (value=="native-driver" ||
-                            problem("native SDK driver component kind mismatch"));
+                        return string(value) && (value==wanted_kind ||
+                            problem("native SDK component kind mismatch: "+path));
                     })) return false;
-                    return kind || problem("native SDK driver component kind is missing");
+                    return kind || problem("native SDK component kind is missing: "+path);
                 })) return false;
-                return seen || problem("native SDK driver component is missing");
+                for(bool present:seen)
+                    if(!present)return problem("native SDK files are missing required components");
+                return true;
             }
             std::string value;
             return string(value) && (value == expected ||
@@ -225,11 +241,8 @@ Fd directory(int parent,const std::string& name,NativeSdkDiscovery& result)
     ++result.path_probes;
     return Fd(::openat(parent,name.c_str(),O_PATH|O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC));
 }
-Fd ordinary(int parent,const char* name,struct stat& entry,NativeSdkDiscovery& result)
+Fd open_verified(const Fd& path,struct stat& entry,NativeSdkDiscovery& result)
 {
-    ++result.path_probes;
-    Fd path(::openat(parent,name,O_PATH|O_NOFOLLOW|O_CLOEXEC));
-    if(!path || ::fstat(path.get(),&entry)!=0 || !S_ISREG(entry.st_mode)) return {};
     // Reopen the pinned, verified regular inode, not the potentially
     // renamed component name. This proc link names only our own FD.
     ++result.path_probes;
@@ -240,6 +253,13 @@ Fd ordinary(int parent,const char* name,struct stat& entry,NativeSdkDiscovery& r
        opened.st_dev!=entry.st_dev || opened.st_ino!=entry.st_ino) return {};
     entry=opened;
     return file;
+}
+Fd ordinary(int parent,const char* name,struct stat& entry,NativeSdkDiscovery& result)
+{
+    ++result.path_probes;
+    Fd path(::openat(parent,name,O_PATH|O_NOFOLLOW|O_CLOEXEC));
+    if(!path || ::fstat(path.get(),&entry)!=0 || !S_ISREG(entry.st_mode)) return {};
+    return open_verified(path,entry,result);
 }
 bool read_exact(int fd,char* out,size_t size,uint64_t& count)
 {
@@ -276,13 +296,16 @@ bool elf64_driver(const std::array<unsigned char,64>& header)
 } // namespace
 
 NativeSdkDiscovery discover_native_sdk(const std::string& root,
-    const std::string& expected_version)
+    const std::string& expected_version,bool consume)
 {
     NativeSdkDiscovery result;
     const auto reject=[&](std::string message) {
         result.error=std::move(message);
         // Partial attempts expose only observed work, never accepted paths.
         result.root.clear();result.manifest.clear();result.driver.clear();result.sysroot.clear();
+        result.include_dir.clear();result.runtime_archive.clear();
+        result.headers_dir=false;result.libraries_dir=false;
+        result.header_inputs.clear();result.archive_image.clear();
         return std::move(result);
     };
 #if defined(__linux__) && defined(__x86_64__)
@@ -332,11 +355,55 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         return reject("native SDK bin/cxc is not the running CXC executable");
     auto sysroot=directory(prefix.get(),"sysroot",result);
     if(!sysroot)return reject("native SDK sysroot is missing, linked or not a directory");
+    auto usr=directory(sysroot.get(),"usr",result);
+    if(!usr)return reject("native SDK sysroot/usr is missing, linked or not a directory");
+    auto include=directory(usr.get(),"include",result);
+    if(!include)return reject("native SDK include directory is missing, linked or not a directory");
+    // All exact named header files have to be physically present and
+    // ordinary, bounded, nonempty regular files. Content is consumed by
+    // the actual Native compilation, not a hash or text scan at inspect.
+    for(const char* name:kNativeSdkHeaderNames) {
+        ++result.path_probes;
+        Fd header(::openat(include.get(),name,O_PATH|O_NOFOLLOW|O_CLOEXEC));
+        struct stat status{};
+        if(!header || ::fstat(header.get(),&status)!=0 || !S_ISREG(status.st_mode) ||
+           status.st_size<=0 || static_cast<uint64_t>(status.st_size)>kHeaderLimit)
+            return reject(std::string("native SDK header is missing, linked or not a bounded regular file: ")+name);
+        if(consume) {
+            auto file=open_verified(header,status,result);
+            if(!file || status.st_size<=0 || static_cast<uint64_t>(status.st_size)>kHeaderLimit)
+                return reject(std::string("cannot read pinned bounded native SDK header: ")+name);
+            std::string text(static_cast<size_t>(status.st_size),'\0');
+            if(!read_exact(file.get(),text.data(),text.size(),result.header_bytes) ||
+               !at_eof(file.get(),result.header_bytes))
+                return reject(std::string("cannot read complete native SDK header: ")+name);
+            result.header_inputs.push_back({root+"/"+std::string(kIncludePrefix)+name,
+                std::move(text),static_cast<uint64_t>(status.st_dev),static_cast<uint64_t>(status.st_ino)});
+        }
+        ++result.header_files;
+    }
+    auto lib=directory(usr.get(),"lib",result);
+    if(!lib)return reject("native SDK library directory is missing, linked or not a directory");
+    struct stat archive_entry{};
+    auto archive=ordinary(lib.get(),"libcxrt-minimal.a",archive_entry,result);
+    if(!archive || archive_entry.st_size<=0 || static_cast<uint64_t>(archive_entry.st_size)>kArchiveLimit)
+        return reject("native SDK runtime archive is missing, linked or not a bounded regular file");
+    std::vector<uint8_t> archive_contents(static_cast<size_t>(archive_entry.st_size));
+    if(!read_exact(archive.get(),reinterpret_cast<char*>(archive_contents.data()),archive_contents.size(),result.archive_bytes) ||
+       !at_eof(archive.get(),result.archive_bytes))
+        return reject("cannot read complete bounded native SDK runtime archive");
+    std::string archive_error;
+    if(!validate_native_sdk_archive(archive_contents,result.archive_members,archive_error))
+        return reject("native SDK runtime archive: "+archive_error);
+    if(consume)result.archive_image=std::move(archive_contents);
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";
+    result.include_dir=root+"/sysroot/usr/include";
+    result.runtime_archive=root+"/"+std::string(kArchivePath);
+    result.headers_dir=true;result.libraries_dir=true;
     return result;
 #else
-    (void)root;(void)expected_version;
+    (void)root;(void)expected_version;(void)consume;
     return reject("native minimal SDK discovery currently requires Linux x86-64");
 #endif
 }

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef CXC_MINIMAL_CLIMITS
+#define CXC_MINIMAL_CLIMITS
+#include <limits.h>
+#endif

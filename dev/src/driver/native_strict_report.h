@@ -52,6 +52,7 @@ struct NativeStrictReport {
     std::size_t constraint_selection_checks = 0, specialization_checks = 0, normalized_constraint_selection_checks = 0;
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
+    std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool source_accepted() const { return findings.empty() && functions != 0 &&
@@ -106,6 +107,8 @@ struct NativeStrictReport {
             << ",\"runtimeCallChecks\":" << runtime_call_checks
             << ",\"noexceptFunctionChecks\":" << noexcept_function_checks
             << ",\"noexceptExpressionChecks\":" << noexcept_expression_checks
+            << ",\"sdkInertTypeAliasChecks\":" << sdk_inert_type_alias_checks
+            << ",\"sdkHeaderInputs\":" << sdk_header_inputs
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks

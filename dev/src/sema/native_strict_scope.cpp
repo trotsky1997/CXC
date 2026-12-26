@@ -380,14 +380,42 @@ class Check {
         return t && t->kind==TypeKind::LValueReference && t->cv==0 &&
                scalar(t->element) && (t->element->cv&kConst) && checked_type(t->element);
     }
+    bool inert_namespace_alias(const Binding* binding) {
+        // A concrete primitive namespace typedef itself creates no
+        // storage, object lifetime, ABI operation, or runtime read. The
+        // minimal SDK needs the genuine integer/type role declarations
+        // even when a given program uses only its previously checked
+        // int/unsigned int/bool operations. This applies by actual semantic
+        // identity, not by a name, #line, or trusted-header spelling.
+        const auto* type=binding->type;
+        if(!binding->declared_in || binding->declared_in->kind!=ScopeKind::Namespace ||
+           binding->entity->owner!=binding->declared_in || !type || type->cv ||
+           type->kind!=TypeKind::Fundamental || type->dependence==2 ||
+           type->target!=target_model::Target::Linux)return false;
+        switch(type->fundamental) {
+        case FundamentalType::SignedChar:case FundamentalType::UnsignedChar:
+        case FundamentalType::ShortInt:case FundamentalType::UnsignedShortInt:
+        case FundamentalType::LongInt:case FundamentalType::UnsignedLongInt:
+        case FundamentalType::LongLongInt:case FundamentalType::UnsignedLongLongInt:
+        case FundamentalType::LongDouble:case FundamentalType::NullptrT:
+            return true;
+        default:return false;
+        }
+    }
     bool type_alias(const Binding* binding,uint32_t loc) {
         // The actual alias/typedef binding must point to the same interned
-        // type as its entity. Unknown runtime storage types and special
-        // aligned/dependent aliases are not in this narrow proof.
+        // type as its entity. No newly admitted runtime operand, reference,
+        // storage, or function signature follows from an inert alias.
         if(!binding || binding->kind!=BindingKind::TypeAlias || binding->aligned_alias ||
            !binding->entity || binding->entity->kind!=EntityKind::Typedef ||
-           !binding_identity(binding) || !alias_type(binding->type)) {
+           !binding_identity(binding)) {
             unknown(loc,"type alias outside the checked native scalar type identity");return false;
+        }
+        if(!alias_type(binding->type)) {
+            if(!inert_namespace_alias(binding)) {
+                unknown(loc,"type alias outside the checked native scalar type identity");return false;
+            }
+            ++out_.sdk_inert_type_alias_checks;
         }
         ++out_.lookup_identity_checks;
         return true;

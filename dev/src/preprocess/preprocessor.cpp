@@ -401,6 +401,8 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string
 		host_predefines_end_ = source_.current_inclusion().base + static_cast<uint32_t>(predefined_->buffer().size()) +
 			1;
 	}
+    native_sdk_root_=options.native_sdk_root;
+    native_sdk_headers_=options.native_sdk_headers;
 	angle_paths_ = options.quote_include_paths.size();
 	system_paths_ = angle_paths_ + options.include_paths.size();
 	include_paths_.reserve(system_paths_ + options.system_include_paths.size());

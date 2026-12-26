@@ -3,7 +3,7 @@
 using usize = __SIZE_TYPE__;
 using byte = unsigned char;
 
-extern "C" usize strlen(const char* text)
+extern "C" usize strlen(const char* text) noexcept
 {
 	usize i = 0;
 	while (text[i])
@@ -19,7 +19,7 @@ extern "C" usize strnlen(const char* text, usize limit)
 	return i;
 }
 
-extern "C" int strncmp(const char* a, const char* b, usize count)
+extern "C" int strncmp(const char* a, const char* b, usize count) noexcept
 {
 	for (usize i = 0; i < count; ++i)
 		if (a[i] == 0 || a[i] != b[i])
@@ -27,7 +27,7 @@ extern "C" int strncmp(const char* a, const char* b, usize count)
 	return 0;
 }
 
-extern "C" int strcmp(const char* a, const char* b)
+extern "C" int strcmp(const char* a, const char* b) noexcept
 {
 	while (*a && *a == *b)
 	{

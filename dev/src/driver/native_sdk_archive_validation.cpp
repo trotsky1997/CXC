@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "driver/native_sdk_archive_validation.h"
+#include "native/link/link_input_validation.h"
+#include "native/object/elf_object.h"
+#include "support/archive.h"
+#include <array>
+#include <map>
+#include <set>
+#include <string_view>
+#include <utility>
+
+namespace driver {
+namespace {
+using native::object::Binding;
+using native::object::ObjectFile;
+using native::object::SectionKind;
+using native::object::SymbolType;
+using native::object::Visibility;
+constexpr size_t kArchiveLimit=1024*1024;
+constexpr std::array<std::string_view,2> kMembers={"memory.obj","string.obj"};
+const std::set<std::string_view> kMemoryExports={"memcpy","memmove","memset","memcmp"};
+const std::set<std::string_view> kStringExports={
+    "strlen","strnlen","strncmp","strcmp","strchr","strrchr","memchr",
+    "wcslen","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr"};
+}
+
+bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
+                                 uint64_t& member_count,std::string& error)
+{
+    member_count=0;
+    error.clear();
+    const auto reject=[&](std::string reason){
+        error="native SDK runtime archive: "+std::move(reason);return false;
+    };
+    if(bytes.empty()||bytes.size()>kArchiveLimit)
+        return reject("size is outside the bounded native-minimal profile");
+    std::vector<archive::Member> members;
+    std::string material_error;
+    if(!archive::members(bytes,members,material_error))
+        return reject(material_error);
+    if(members.size()!=kMembers.size())
+        return reject("must contain exactly memory.obj and string.obj");
+    std::map<std::string,size_t> definitions;
+    for(size_t i=0;i<members.size();++i) {
+        const auto& member=members[i];
+        if(member.name!=kMembers[i]||member.size==0)
+            return reject("member identity/order must be memory.obj then string.obj");
+        // members() already checked representable contained spans. Repeat
+        // the cheap span predicate at this independent consumer boundary.
+        if(member.offset>bytes.size()||member.size>bytes.size()-member.offset)
+            return reject("member span exceeds the archive");
+        ObjectFile object;
+        object.path=member.name;
+        const auto first=bytes.begin()+member.offset;
+        if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),
+                                              object,material_error))
+            return reject(member.name+": "+material_error);
+        if(object.architecture!=target_model::Architecture::X86_64)
+            return reject(member.name+": expected Linux x86-64 ELF object");
+        native::link::LinkInputValidationStats checked;
+        if(!native::link::validate_x86_link_input(object,checked,material_error))
+            return reject(member.name+": "+material_error);
+        for(const auto& section:object.sections)
+            if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss||
+               section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
+                return reject(member.name+": unexpected TLS or process lifecycle material");
+        if(!object.groups.empty())
+            return reject(member.name+": unexpected COMDAT material");
+        const auto& expected=i==0?kMemoryExports:kStringExports;
+        size_t exported=0;
+        for(size_t n=1;n<object.symbols.size();++n) {
+            const auto& symbol=object.symbols[n];
+            if(symbol.binding==Binding::Local)continue;
+            const std::string_view name=object.symbol_name(static_cast<uint32_t>(n));
+            if(symbol.section==native::object::kUndefinedSection)
+                return reject(member.name+": unresolved nonlocal symbol "+std::string(name));
+            if(symbol.binding!=Binding::Global||symbol.visibility!=Visibility::Default||
+               symbol.type!=SymbolType::Function||!expected.count(name)||
+               symbol.section>=object.sections.size()||
+               object.sections[symbol.section].kind!=SectionKind::Text||
+               symbol.size==0||symbol.value>=object.sections[symbol.section].size)
+                return reject(member.name+": unexpected or non-callable export "+std::string(name));
+            if(!definitions.emplace(std::string(name),i).second)
+                return reject(member.name+": duplicate export "+std::string(name));
+            ++exported;
+        }
+        if(exported!=expected.size())
+            return reject(member.name+": required exports are missing");
+    }
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32)
+        return reject("required GNU32 symbol index is invalid: "+index.reason);
+    if(index.entries.size()!=definitions.size())
+        return reject("symbol index does not cover the actual exports");
+    for(const auto& entry:index.entries) {
+        const auto found=definitions.find(entry.name);
+        if(found==definitions.end()||found->second!=entry.member)
+            return reject("symbol index does not bind the actual member definition: "+entry.name);
+    }
+    member_count=members.size();
+    return true;
+}
+}
