@@ -654,6 +654,7 @@ bool consume_toolchain_option(const vector<string>& args, size_t& i)
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
 		args[i]=="--strict-program" || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
         starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
+        starts_with(args[i],"--module-batch=") || starts_with(args[i],"--module-batch-facts=") ||
         starts_with(args[i], "--module-import=") || starts_with(args[i], "--module-import-facts=") ||
         starts_with(args[i], "--typed-facts=") || starts_with(args[i], "--diagnostic-facts="))
 		return true;
@@ -757,7 +758,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	bool preprocess_only = false;
 	bool explicit_outfile = false;
 	bool lto = false;
-    bool strict_program=false;
+    bool strict_program=false,module_batch=false;
 	vector<string> inputs;
 
 	for (size_t i = 0; i < args.size(); ++i)
@@ -795,6 +796,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 			continue;
 		}
         if(args[i]=="--strict-program") {strict_program=true;continue;}
+        if(starts_with(args[i],"--module-batch=")||starts_with(args[i],"--module-batch-facts=")){module_batch=true;continue;}
 		if (args[i] == "-flto=full" || args[i] == "-flto" || args[i] == "-fno-lto")
 		{
 			lto = args[i] != "-fno-lto";
@@ -816,7 +818,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	{
 		throw InvocationError("cannot combine -c and -E");
 	}
-	if (inputs.empty())
+	if (inputs.empty()&&!module_batch)
 	{
 		throw InvocationError("invalid usage");
 	}

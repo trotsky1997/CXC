@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_module_import.h"
+#include "driver/native_module_batch_registry.h"
 #include "syntax/module_intent_document.h"
 #include <ostream>
 #include <unordered_map>
@@ -15,7 +16,7 @@ void quote(std::ostream& o,const std::string& s){
 }
 bool load_native_module_imports(const syntax::ModuleIntentDocument& doc,
     const std::vector<NativeModuleImportMapping>& mappings,uint32_t edition,
-    NativeModuleImportPlan& out,uint32_t& location,std::string& error)
+    NativeModuleImportPlan& out,uint32_t& location,std::string& error,const NativeModuleBatchRegistry* batch)
 {
     out={};error.clear();location=doc.imports.empty()?0:doc.imports.front().location;
     auto fail=[&](std::string e){error=std::move(e);out={};return false;};
@@ -35,13 +36,26 @@ bool load_native_module_imports(const syntax::ModuleIntentDocument& doc,
         if(!loaded.insert(request.name).second){++out.reuses;continue;}
         NativeModuleImportLoaded entry;entry.name=request.name;entry.path=mapped->second->path;entry.location=location;
         if(out.bytes>=kNativeModuleImportBytes)return fail("native module importer BMI byte budget exceeded");
-        if(!read_native_module_bmi(entry.path,entry.bmi,entry.work,error,kNativeModuleImportBytes-out.bytes)){
-            out={};return false;
+        if(batch) {
+            const auto* retained=batch->find(entry.name,entry.path,edition,error);
+            if(!retained){out={};return false;}
+            entry.shared=&retained->bmi;entry.work=retained->work;
+            ++out.batch_reuses;
+        } else {
+            if(!read_native_module_bmi(entry.path,entry.bmi,entry.work,error,kNativeModuleImportBytes-out.bytes)){
+                out={};return false;
+            }
+            ++out.physical_reads;out.physical_bytes+=entry.work.bytes;out.physical_records+=entry.work.records;
         }
-        if(entry.bmi.module!=request.name)return fail("native module BMI identity does not match import "+request.name);
-        if(entry.bmi.edition!=edition)return fail("native module BMI edition does not match importer");
+        const auto& metadata=entry.metadata();
+        if(metadata.module!=request.name)return fail("native module BMI identity does not match import "+request.name);
+        if(metadata.edition!=edition)return fail("native module BMI edition does not match importer");
+        if(entry.work.bytes>kNativeModuleImportBytes-out.bytes)return fail("native module importer BMI byte budget exceeded");
         if(entry.work.records>kNativeModuleBmiRecordLimit-out.records)return fail("native module importer exported binding budget exceeded");
-        for(const auto& r:entry.bmi.exports)
+        // The retained batch registry has already established global unique
+        // C export identities across all providers. Standalone imports still
+        // validate their independently decoded selected documents.
+        if(!batch)for(const auto& r:metadata.exports)
             if(!export_names.insert(r.name).second)return fail("duplicate native module imported function name: "+r.name);
         out.bytes+=entry.work.bytes;out.records+=entry.work.records;
         out.modules.push_back(std::move(entry));
@@ -50,7 +64,7 @@ bool load_native_module_imports(const syntax::ModuleIntentDocument& doc,
     out.specs.reserve(out.records);
     // The module vector is complete and stable before any borrowed record
     // pointer is formed. Each decoded actual record has exactly one spec.
-    for(const auto& module:out.modules)for(const auto& r:module.bmi.exports)
+    for(const auto& module:out.modules)for(const auto& r:module.metadata().exports)
         out.specs.push_back({&r,module.location});
     return !out.specs.empty();
 }
@@ -62,13 +76,15 @@ void write_native_module_import_facts(std::ostream& o,const NativeModuleImportPl
        "\"validatedBmis\":true,\"validatedObject\":true,\"cxxEdition\":"<<p.edition<<",\"source\":";quote(o,source);
     o<<",\"object\":";quote(o,object);o<<",\"objectBytes\":"<<object_bytes<<",\"importRequests\":"<<p.requests
       <<",\"modulesLoaded\":"<<p.modules.size()<<",\"moduleReuses\":"<<p.reuses<<",\"bmiBytes\":"<<p.bytes
-      <<",\"bmiRecordsRead\":"<<p.records<<",\"importedFunctions\":"<<p.specs.size()
+      <<",\"bmiRecordsRead\":"<<p.physical_records<<",\"bmiReads\":"<<p.physical_reads
+      <<",\"bmiBytesRead\":"<<p.physical_bytes<<",\"bmiRecordsBound\":"<<p.records
+      <<",\"batchBmiReuses\":"<<p.batch_reuses<<",\"importedFunctions\":"<<p.specs.size()
       <<",\"typedBindings\":"<<p.semantic.typed_bindings<<",\"importedCalls\":"<<p.semantic.imported_calls
       <<",\"typedSignatureChecks\":"<<p.semantic.typed_signature_checks
       <<",\"visibleBindingChecks\":"<<p.semantic.visible_binding_checks
       <<",\"loweredImportSymbols\":"<<p.lowered_symbols.size()<<",\"modules\":[";
     bool first=true;for(const auto& m:p.modules){if(!first)o<<',';first=false;o<<"{\"name\":";quote(o,m.name);
-        o<<",\"bmi\":";quote(o,m.path);o<<",\"cxxEdition\":"<<m.bmi.edition<<",\"exportedFunctions\":"<<m.bmi.exports.size()
+        o<<",\"bmi\":";quote(o,m.path);o<<",\"cxxEdition\":"<<m.metadata().edition<<",\"exportedFunctions\":"<<m.metadata().exports.size()
           <<",\"bmiBytes\":"<<m.work.bytes<<'}';}
     o<<"],\"importedSymbols\":[";
     first=true;for(const auto& name:p.semantic.imported_symbols){if(!first)o<<',';first=false;quote(o,name);}
