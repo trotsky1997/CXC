@@ -93,6 +93,8 @@ struct LoweringCounters
 	telemetry::Counter blocks = 0;
 	telemetry::Counter slots = 0;
 	telemetry::Counter mangled_names = 0;
+    telemetry::Counter function_symbol_requests=0,function_symbol_hits=0,function_symbol_misses=0;
+    abi_mangle::AbiMangleStats abi_mangle;
 	// Virtual tables defined; the units' overriding-search probes and
 	// virtual-table slots built (their semantic graphs' counts).
 	telemetry::Counter vtables = 0;
@@ -444,6 +446,8 @@ public:
 	struct DefinitionIdentity {
 		const sema::FunctionEntity* entity;
 		uint32_t function_index;
+        lowir::SymbolId symbol;
+        std::string abi_object_name; // actual typed function_object output
 	};
     struct ObjectSlotIdentity {
         const sema::VariableEntity* variable;
@@ -1525,6 +1529,7 @@ private:
 	// Unit-scoped identities: entity -> symbol.
 	PointerMap symbols_;
 	std::vector<DefinitionIdentity>* definition_identities_ = nullptr;
+    std::unordered_map<lowir::SymbolId,std::string> strict_function_names_;
     std::vector<ObjectSlotIdentity>* object_slot_identities_ = nullptr;
 	struct CConstantDefinition
 	{

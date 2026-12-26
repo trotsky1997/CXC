@@ -15,6 +15,10 @@ namespace native {
 struct SelectStats
 {
 	telemetry::Counter functions = 0;
+    telemetry::Counter abi_layout_requests=0, abi_layout_hits=0, abi_layout_misses=0, abi_layout_builds=0;
+    telemetry::Counter abi_object_eightbyte_visits=0, abi_memory_arguments=0;
+    telemetry::Counter abi_gpr_parts=0, abi_xmm_parts=0, abi_stack_parts=0, abi_stack_bytes=0;
+    telemetry::Counter abi_sret_results=0, abi_lowered_sret_results=0, abi_result_parts=0;
 	telemetry::Counter lowir_instructions = 0;
 	telemetry::Counter mir_instructions = 0;
 	telemetry::Counter spills = 0;

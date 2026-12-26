@@ -44,6 +44,11 @@ int main(int argc, char** argv) {
     report.machine_functions=2;report.machine_instructions=8;report.machine_code_bytes=24;
     report.machine_branch_checks=2;report.machine_relocation_checks=1;report.machine_section_checks=3;
     report.machine_symbol_checks=4;report.machine_mir_instructions=7;report.object_bytes=400;
+    assert(!report.accepted());
+    report.validated_abi=true;report.abi_functions=2;report.abi_return_checks=2;
+    report.abi_calls=1;report.abi_parameter_checks=8;report.abi_register_arguments=6;
+    report.abi_stack_arguments=2;report.abi_stack_argument_bytes=16;
+    report.abi_symbol_checks=2;report.abi_mangled_symbols=1;report.abi_c_linkage_symbols=1;
     report.loop_proof_checks = 1;
     report.control_transfer_checks = 2;
     assert(report.accepted());
@@ -78,9 +83,11 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"validatedMachine\":true") != std::string::npos);
     assert(out.str().find("\"validatedObject\":true") != std::string::npos);
     assert(out.str().find("\"objectBytes\":400") != std::string::npos);
+    assert(out.str().find("\"validatedABI\":true") != std::string::npos);
+    assert(out.str().find("\"abiStackArgumentBytes\":16") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-machine-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-abi-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);

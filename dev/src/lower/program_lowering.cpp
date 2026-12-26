@@ -77,6 +77,7 @@ void ProgramLowering::lower_unit(
 	std::vector<DefinitionIdentity>* definitions, std::vector<ObjectSlotIdentity>* object_slots)
 {
 	definition_identities_ = definitions;
+    strict_function_names_.clear();
     object_slot_identities_ = object_slots;
 	// TLS initialization is tied to the translation unit that defined it.
 	define_unit_thread_local_init();
@@ -204,7 +205,7 @@ void ProgramLowering::lower_unit(
 		string_objects_.assign(string_objects_.size(), StringObject{ 0, 0 });
 	string_object_count_ = 0;
 	abi_graph_.reset();
-	encoder_.reset(new abi_mangle::AbiEncoder(abi_graph_));
+	encoder_.reset(new abi_mangle::AbiEncoder(abi_graph_,&counters_.abi_mangle));
 	abi_types_.clear();
 	class_names_.clear();
 	placeholder_nodes_.clear();
@@ -928,8 +929,11 @@ void ProgramLowering::emit_definition(
 		FunctionLowering body(*this, symbol, function, variant);
 		body.lower_definition();
 	}
-	if (definition_identities_)
-		definition_identities_->push_back({function,program_.symbols[symbol].detail});
+	if (definition_identities_) {
+        const auto found=strict_function_names_.find(symbol);
+		definition_identities_->push_back({function,program_.symbols[symbol].detail,symbol,
+            found==strict_function_names_.end()?std::string():found->second});
+    }
 	if (function->is_virtual && variant == EntryVariant::Complete)
 		definition_thunks(function, program_.symbols[symbol].metadata.binding);
 	// Preserve the course view's argument-only definitions. In object mode

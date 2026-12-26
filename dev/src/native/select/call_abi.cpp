@@ -46,7 +46,11 @@ uint32_t value_bytes(Type type)
 uint32_t value_align(Type type)
 {
 	if (type.kind() == TypeKind::Obj)
+    {
+        if(type.align_log2>=31)
+            throw BackendError("object alignment larger than the 32-bit displacement range");
 		return 1u << type.align_log2;
+    }
 	const uint32_t bytes = value_bytes(type);
 	return bytes == 0 ? 1 : bytes;
 }
@@ -73,13 +77,21 @@ uint32_t align_up(uint32_t value, uint32_t align)
 // classes to 32 and 64, and Clang agrees).
 void add_stack_value(CallLayout& layout, ArgLayout& arg, uint32_t bytes, uint32_t align)
 {
-	layout.stack_bytes = align_up(layout.stack_bytes, align < 8 ? 8 : align);
+    const uint64_t alignment=align<8?8:align;
+    const uint64_t begin=(uint64_t(layout.stack_bytes)+alignment-1)&~(alignment-1);
+    const uint64_t end=begin+((uint64_t(bytes)+7)&~uint64_t(7));
+    // Final incoming/outgoing addresses use signed 32-bit displacement,
+    // including the fixed frame overhead. Check before narrowing or storing.
+    if(end>0x7fff0000u)
+        throw BackendError("ABI stack argument area exceeds 32-bit displacement range");
+    layout.stack_bytes=static_cast<uint32_t>(begin);
+    ++layout.memory_arguments;
 	if (align > layout.stack_align)
 		layout.stack_align = align;
 	arg.cls = ArgClass::Memory;
 	arg.part_count = 1;
 	add_part(layout, kNoReg, static_cast<int32_t>(layout.stack_bytes), 0, bytes);
-	layout.stack_bytes += align_up(bytes, 8);
+	layout.stack_bytes=static_cast<uint32_t>(end);
 }
 
 // An object of at most 16 bytes with stated classes (psABI 3.2.3): each
@@ -89,16 +101,22 @@ void add_stack_value(CallLayout& layout, ArgLayout& arg, uint32_t bytes, uint32_
 void classify_object(Type type, uint8_t classes, ArgLayout& arg, CallLayout& layout)
 {
 	const uint32_t bytes = value_bytes(type);
+	// Memory-class objects have no register classification to inspect.
+	if (bytes > 16 || (classes & (lowir::OC_MEMORY | lowir::OC_X87 | lowir::OC_COMPLEX_X87)))
+	{
+		add_stack_value(layout, arg, bytes, value_align(type));
+		return;
+	}
 	const uint32_t eightbytes = (bytes + 7) / 8;
 	uint32_t gprs = 0, xmms = 0;
 	for (uint32_t k = 0; k < eightbytes; ++k)
 	{
+		++layout.object_eightbyte_visits;
 		const lowir::EightbyteClass cls = lowir::eightbyte_class(classes, k);
 		gprs += cls == lowir::EB_INTEGER ? 1 : 0;
 		xmms += cls == lowir::EB_SSE ? 1 : 0;
 	}
-	if (bytes > 16 || (classes & (lowir::OC_MEMORY | lowir::OC_X87 | lowir::OC_COMPLEX_X87)) ||
-		layout.gprs + gprs > 6 || layout.xmms + xmms > 8)
+	if (layout.gprs + gprs > 6 || layout.xmms + xmms > 8)
 	{
 		add_stack_value(layout, arg, bytes, value_align(type));
 		return;
@@ -106,6 +124,7 @@ void classify_object(Type type, uint8_t classes, ArgLayout& arg, CallLayout& lay
 	arg.cls = xmms != 0 ? ArgClass::Mixed : (gprs != 0 ? ArgClass::Gpr : ArgClass::None);
 	for (uint32_t k = 0; k < eightbytes; ++k)
 	{
+		++layout.object_eightbyte_visits;
 		const lowir::EightbyteClass cls = lowir::eightbyte_class(classes, k);
 		if (cls == lowir::EB_NONE)
 			continue;
@@ -233,6 +252,7 @@ void classify_object_result(Type result, uint8_t classes, CallLayout& layout)
 	uint32_t gprs = 0, xmms = 0;
 	for (uint32_t k = 0; k < (bytes + 7) / 8; ++k)
 	{
+		++layout.object_eightbyte_visits;
 		const lowir::EightbyteClass cls = lowir::eightbyte_class(classes, k);
 		if (cls == lowir::EB_NONE)
 			continue;
@@ -259,6 +279,8 @@ void classify_call(const Type* params, const uint8_t* classes, uint32_t count, u
 	layout.stack_align = 16;
 	layout.gprs = 0;
 	layout.xmms = 0;
+    layout.object_eightbyte_visits=0;
+    layout.memory_arguments=0;
 	layout.result_parts = 0;
 	if (result.kind() == TypeKind::Obj && result_classes != 0)
 	{
@@ -322,6 +344,8 @@ void classify_i386_call(const Type* params, uint32_t count, Type result, uint8_t
 	layout.stack_align = 4;
 	layout.gprs = 0;
 	layout.xmms = 0;
+    layout.object_eightbyte_visits=0;
+    layout.memory_arguments=0;
 	layout.result_parts = 0;
 	layout.result = result.is_void() ? ArgClass::None : ArgClass::Gpr;
 	if (!result.is_void())
@@ -352,6 +376,7 @@ void classify_i386_call(const Type* params, uint32_t count, Type result, uint8_t
 				regparm = static_cast<uint8_t>(layout.gprs);
 			add_part(layout, kNoReg, static_cast<int32_t>(layout.stack_bytes), 0, bytes);
 			layout.stack_bytes += words * 4;
+            ++layout.memory_arguments;
 		}
 		layout.args.push_back(arg);
 	}

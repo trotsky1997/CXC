@@ -216,7 +216,7 @@ def main():
             proc=run(label,profile+["--strict","-O0",*route,f.name,"--safety-report="+report.name],expected)
             rows=[json.loads(r) for r in report.read_text().splitlines()]
             policy,summary=rows[0],rows[-1]
-            assert policy["frontend"]=="CXCfronted" and policy["scope"]=="native-machine-scope-v1",rows
+            assert policy["frontend"]=="CXCfronted" and policy["scope"]=="native-abi-scope-v1",rows
             assert policy["fullStrict"] is False and summary["unsafe"]==0,rows
             assert summary["accepted"]==(expected is None),rows
             keys=("functions","initializedFunctions","initializationPartitions","cfgBlocks","cfgInstructions",

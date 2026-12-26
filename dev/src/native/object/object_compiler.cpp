@@ -1,3 +1,4 @@
+#include "native/object/native_strict_abi.h"
 #include "native/object/host_builtins.h"
 #include "native/object/object_compiler.h"
 #include "native/object/gpu_leaf.h"
@@ -599,9 +600,24 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 	}
 	if (extra_preserved == 0 && emit_device_leaf(symbol))
 		return;
+    mir_.record_abi_calls=stats_.strict_machine;
+    auto check_abi=[&] {
+        if(!stats_.strict_machine)return;
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_);
+        stats_.abi_functions+=proof.functions;
+        stats_.abi_calls+=proof.calls;
+        stats_.abi_parameter_checks+=proof.parameter_checks;
+        stats_.abi_return_checks+=proof.return_checks;
+        stats_.abi_register_arguments+=proof.register_arguments;
+        stats_.abi_stack_arguments+=proof.stack_arguments;
+        stats_.abi_stack_argument_bytes+=proof.stack_argument_bytes;
+        if(!proof.supported())
+            throw BackendError(std::string("unsupported native ABI proof for ")+program_.spelling(program_.symbols[symbol].name)+": "+proof.unsupported);
+    };
 	if (!stats_.clocks && !stats_.census)
 	{
 		selector_.select(symbol, mir_, extra_preserved);
+        check_abi();
 		emitter_.emit(mir_);
 	}
 	else
@@ -612,6 +628,7 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 		stats_.select_ms += milliseconds_since(phase);
 		if (stats_.census)
 			append_function_census(program_, mir_, before, selector_.stats(), stats_.census_lines);
+        check_abi();
 		phase = std::chrono::steady_clock::now();
 		emitter_.emit(mir_);
 		stats_.encode_ms += milliseconds_since(phase);
