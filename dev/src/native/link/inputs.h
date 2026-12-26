@@ -19,6 +19,6 @@ struct ArchiveSelectionState {
 // Reads objects directly and extracts archive members against prior inputs in command order.
 bool read_link_input(const std::string& path, std::vector<object::ObjectFile>& objects, std::string& error,
     target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* stats,
-    ArchiveSelectionState* selection=nullptr);
+    ArchiveSelectionState* selection=nullptr,const std::vector<uint8_t>* pinned_bytes=nullptr);
 
 } // namespace native::link

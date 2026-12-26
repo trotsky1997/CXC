@@ -53,6 +53,11 @@ struct SourceLexOptions
 
 // Values of the predefined macros that come from outside the translation
 // unit ([cpp.predefined] 16.8, directives.md).
+struct PinnedSdkHeader {
+    std::string path,text;
+    FileIdentity identity;
+};
+
 struct PreprocessorOptions
 {
 	SourceLanguage language = SourceLanguage::Cxx;
@@ -97,6 +102,8 @@ struct PreprocessorOptions
 	bool popcnt = false;   // explicit -mpopcnt target capability
 	uint8_t sse_level = 0; // beyond SSE2: SSE3, SSSE3, SSE4.1, SSE4.2
 	std::vector<std::string> system_include_paths;
+    std::string native_sdk_root;
+    std::vector<PinnedSdkHeader> native_sdk_headers;
 	// Lines that follow the error of an `#include <...>` that finds no file,
 	// when the standard directories are not on this system; else empty.
 	std::string missing_headers_note;
@@ -360,6 +367,7 @@ private:
 	// The file an #include (#include_next with `next`) of the name finds,
 	// with its path and search directory index (-1 for none), or null.
 	SourceFile* find_include(const std::string& name, bool angle, bool next, std::string& path, int32_t& index);
+    SourceFile* open_include_candidate(const std::string& path);
 	[[noreturn]] void run_error(const PPToken& directive);
 	void run_warning(const PPToken& directive);
 	std::string diagnostic_directive_text(const char* directive);
@@ -423,6 +431,8 @@ private:
 	// Quote-only directories, then the -I and system directories.
 	// Includes retain the index in this combined chain for #include_next.
 	std::vector<std::string> include_paths_;
+    std::string native_sdk_root_;
+    std::vector<PinnedSdkHeader> native_sdk_headers_;
 	std::vector<std::string> embed_paths_;
 	std::vector<std::pair<std::string, bool>> embed_dependencies_;
 	size_t angle_paths_;

@@ -2,6 +2,8 @@
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_link_transaction.h"
+#include "driver/native_sdk_discovery.h"
+#include <filesystem>
 #include "sema/native_strict_scope.h"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -317,6 +319,7 @@ struct Input
 	std::string name;
 	bool inferred_c;
 	bool course_object;
+    bool sdk_runtime=false;
 };
 
 struct Invocation
@@ -379,6 +382,7 @@ struct Invocation
 	opt::OptimizerOptions optimizer;
 	std::string output;
 	std::string sysroot;
+    NativeSdkDiscovery native_sdk;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -758,6 +762,7 @@ bool preprocess_option(const std::string& arg, Invocation& invocation)
 void configure_target_headers(const Invocation& invocation, PreprocessorOptions& options, StandardIncludes includes)
 {
 	configure_target_environment(options, invocation.target, invocation.wasm_atomics);
+    if(!invocation.native_sdk.root.empty()) return;
 	if (target_model::is_wasm(invocation.target))
 		add_wasm_headers(options, invocation.sysroot, invocation.resource_directory, includes);
 	else if (target_model::is_aarch64(invocation.target) && !invocation.wasm_link.requested() &&
@@ -848,9 +853,20 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 	configure_c_environment(options, invocation.target, invocation.c_environment);
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
-	if (!add_host_environment(options, invocation.target, includes, gcc_install_dir, host_error))
+    const bool sdk=!invocation.native_sdk.root.empty();
+	if (!add_host_environment(options, invocation.target, sdk?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
+    if(sdk) {
+        options.native_sdk_root=invocation.native_sdk.root;
+        options.native_sdk_headers.reserve(invocation.native_sdk.header_inputs.size());
+        for(const auto& h:invocation.native_sdk.header_inputs)
+            options.native_sdk_headers.push_back({h.path,h.text,{h.device,h.inode}});
+        // Explicit, validated SDK path only; -nostdinc continues to suppress
+        // all implicit host paths, never the invocation's selected SDK.
+        options.system_include_paths.clear();
+        options.system_include_paths.push_back(invocation.native_sdk.include_dir);
+    }
 	prune_include_paths(options);
 	if (preprocess_only)
 		options.builtin_declarations.clear();
@@ -1030,7 +1046,9 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			const std::string directory = equal == std::string::npos ? args[++i] : arg.substr(equal + 1);
 			if (directory.empty())
 				throw InvocationError("empty target directory");
-			(root ? invocation.sysroot : invocation.resource_directory) = directory;
+            auto& selected=root?invocation.sysroot:invocation.resource_directory;
+            if(!selected.empty()) throw InvocationError("duplicate target directory: "+arg);
+            selected=directory;
 		}
 		else if (arg == "-nostdlib" || arg == "-nodefaultlibs")
 		{
@@ -1191,6 +1209,27 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.inputs.push_back(source_input(arg));
 	}
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
+    if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
+        const std::string suffix="/sysroot";
+        if(!ends_with(invocation.sysroot,suffix.c_str()) || invocation.sysroot.size()<=suffix.size())
+            throw InvocationError("Native --sysroot must be the installed SDK sysroot directory");
+        if(invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu ||
+           !invocation.resource_directory.empty() || !gcc_install_dir.empty() ||
+           invocation.host_link.shared || invocation.host_link.pie>0 || invocation.pthread ||
+           invocation.no_standard_libraries || invocation.no_startfiles || invocation.wasm_link.requested())
+            throw InvocationError("unsupported options for installed Native SDK CPU static link");
+        const std::string prefix=invocation.sysroot.substr(0,invocation.sysroot.size()-suffix.size());
+        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true);
+        if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
+            throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount ||
+           invocation.native_sdk.archive_image.empty())
+            throw InvocationError("installed Native SDK input closure was not loaded");
+        for(const auto& path:invocation.preprocessor.system_include_paths)
+            if(path!=invocation.native_sdk.include_dir)
+                throw InvocationError("installed Native SDK cannot use an external system include directory");
+        invocation.host_link.internal=true;
+    }
 	if (invocation.inputs.empty())
 		throw InvocationError("no input files");
 	configure_compile_output(invocation, assembly_output);
@@ -1215,6 +1254,19 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 	if (invocation.debug_optimization && invocation.debug_types)
 		invocation.optimizer.level = 0;
 	configure_preprocessor(invocation, includes, gcc_install_dir);
+    if(!invocation.native_sdk.root.empty()) {
+#if CPPGM_TELEMETRY_ENABLED
+        if(invocation.stats)
+            std::cerr << "cppgm Native SDK inputs: header_files=" << invocation.native_sdk.header_files
+                << " header_bytes=" << invocation.native_sdk.header_bytes
+                << " archive_bytes=" << invocation.native_sdk.archive_bytes
+                << " archive_members=" << invocation.native_sdk.archive_members
+                << " path_probes=" << invocation.native_sdk.path_probes << std::endl;
+#endif
+        if(!invocation.compile_only && !invocation.syntax_only && !invocation.preprocess_only &&
+           invocation.dependencies.mode!=MakeDependencies::Mode::Only)
+            invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.runtime_archive,false,false,true});
+    }
 	return invocation;
 }
 
@@ -1619,6 +1671,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
                 for (const auto& header : unit.dependency_headers(true)) {
+                    if(!invocation.native_sdk.root.empty() && std::any_of(invocation.native_sdk.header_inputs.begin(),
+                       invocation.native_sdk.header_inputs.end(),[&](const auto& installed){return installed.path==header;}))
+                        ++strict->sdk_header_inputs;
                     if ((!invocation.safety_report_output.empty() &&
                         cxc::gpu_compile::same_compile_facts_path(header, invocation.safety_report_output)) ||
                         (!invocation.syntax_only && cxc::gpu_compile::same_compile_facts_path(
@@ -1664,6 +1719,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->runtime_call_checks += result.runtime_call_checks;
                 strict->noexcept_function_checks += result.noexcept_function_checks;
                 strict->noexcept_expression_checks += result.noexcept_expression_checks;
+                strict->sdk_inert_type_alias_checks += result.sdk_inert_type_alias_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,
@@ -2352,6 +2408,18 @@ bool regular_file(const std::string& path)
 // refuse too).
 void check_output(const Invocation& invocation, const std::string& output)
 {
+    if(!invocation.native_sdk.root.empty() && output!="-") {
+        std::error_code ec;
+        const auto lexical=std::filesystem::absolute(output,ec).lexically_normal().generic_string();
+        if(ec) throw InvocationError("cannot resolve Native SDK build output");
+        const auto physical=std::filesystem::weakly_canonical(output,ec).generic_string();
+        const auto inside=[&](const std::string& path) {
+            const auto& root=invocation.native_sdk.root;
+            return path==root || (path.size()>root.size() && path.compare(0,root.size(),root)==0 && path[root.size()]=='/');
+        };
+        if(inside(lexical) || (!ec && inside(physical)))
+            throw InvocationError("Native SDK installation cannot be a build output");
+    }
 	path_identity::Key out;
 	if (!path_identity::read(output, out))
 		return;
@@ -2659,6 +2727,9 @@ int link_mode(const Invocation& invocation)
 			continue;
 		}
 		const std::string path = input.kind == Input::Kind::Library ? find_library(invocation, input.name) : input.name;
+        if(!invocation.native_sdk.root.empty() && !input.sdk_runtime &&
+           cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.runtime_archive))
+            throw InvocationError("Native SDK runtime archive is already selected by --sysroot");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -2671,9 +2742,19 @@ int link_mode(const Invocation& invocation)
 			native::link::ArchiveDeviceBatch archive;
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
-                invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr);
+                invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
+                input.sdk_runtime?&invocation.native_sdk.archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_runtime) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.archive_members)
+                        throw InvocationError("actual Native SDK runtime archive member closure differs");
+                    stats.sdk_root=invocation.native_sdk.root;
+                    stats.sdk_sysroot=invocation.native_sdk.sysroot;
+                    stats.sdk_runtime_archive=invocation.native_sdk.runtime_archive;
+                    stats.sdk_runtime_members_decoded=archive.member_decodes;
+                    stats.sdk_runtime_members_selected=archive.selected_members;
+                }
                 ++stats.archive_inputs;
                 stats.archive_member_decodes+=archive.member_decodes;
                 stats.archive_prior_object_visits+=archive.prior_object_visits;
@@ -2715,6 +2796,8 @@ int link_mode(const Invocation& invocation)
         (!invocation.link_facts_output.empty() && !facts_stage.prepare(invocation.link_facts_output,error)))) {
         std::cerr << "ERROR: " << error << std::endl;return EXIT_FAILURE;
     }
+    if(!invocation.native_sdk.root.empty() && stats.sdk_root.empty())
+        throw InvocationError("Native SDK runtime archive was not consumed by link");
 	const bool linked = native::link_executable(objects, native_proof?image.stage():output, error, &stats, invocation.target,
 		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device);
 #if CPPGM_TELEMETRY_ENABLED

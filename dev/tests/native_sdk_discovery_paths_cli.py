@@ -18,10 +18,10 @@ MANIFEST=(
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler",required=True,type=Path)
+    parser.add_argument("--sdk",required=True,type=Path)
     parser.add_argument("--directory",required=True,type=Path)
     args=parser.parse_args()
-    compiler=args.compiler.resolve(strict=True)
+    installed=args.sdk.resolve(strict=True)
     evidence=args.directory.resolve();evidence.mkdir(parents=True,exist_ok=True)
     results={}
     with tempfile.TemporaryDirectory(prefix="paths-",dir=evidence) as temporary:
@@ -31,8 +31,18 @@ def main():
         meta=root/"share/cxc/sdk.json"
         sysroot=root/"sysroot"
         driver.parent.mkdir(parents=True);meta.parent.mkdir(parents=True);sysroot.mkdir()
-        shutil.copy2(compiler,driver)
-        meta.write_bytes(MANIFEST)
+        # Link only the exact installed genuine driver inode. All other
+        # fixture material is a private, ordinary copy before mutation.
+        os.link(installed/"bin/cxc",driver)
+        data=(installed/"share/cxc/sdk.json").read_bytes()
+        descriptor=json.loads(data)
+        meta.write_bytes(data)
+        include=sysroot/"usr/include";include.mkdir(parents=True)
+        lib=sysroot/"usr/lib";lib.mkdir(parents=True)
+        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring"):
+            shutil.copyfile(installed/"sysroot/usr/include"/name,include/name)
+        runtime=lib/"libcxrt-minimal.a"
+        shutil.copyfile(installed/"sysroot/usr/lib/libcxrt-minimal.a",runtime)
         empty=arena/"empty-path";empty.mkdir()
         env={**os.environ,"PATH":str(empty)}
         def run(label,*,executable=driver,path=root,error=None):
@@ -53,17 +63,19 @@ def main():
             assert doc["accepted"] and doc["root"]==str(root) and doc["driver"]==str(driver),doc
             assert doc["driverIdentity"]=="same-file" and doc["manifest"]==str(meta) and doc["sysroot"]==str(sysroot),doc
             assert doc["work"]["manifestBytes"]==len(meta.read_bytes()) and doc["work"]["driverBytes"]==64,doc
-            assert doc["components"]["headers"]==doc["components"]["libraries"]=={
-                "available":False,"kind":"deferred","path":None},doc
+            assert doc["components"]["headers"]["available"] and doc["components"]["headers"]["path"]==str(include),doc
+            assert doc["components"]["libraries"]["available"],doc
+            assert doc["work"]["headerFiles"]==8 and doc["work"]["archiveMembers"]==2 and doc["work"]["archiveBytes"]==runtime.stat().st_size,doc
+            assert doc["work"].get("headerBytes",0)==0,doc
             results[label]["actual"]=doc
             print(label+" PASS")
             return doc
         first=run("native-unicode-root")
-        # Unrequested, explicitly deferred descendants may themselves be
-        # links. Discovery must neither follow nor diagnose those paths.
+        # Unrequested descendants outside the declared usr layout are not
+        # probed even when they are links.
         (sysroot/"include").symlink_to(arena,target_is_directory=True)
         (sysroot/"lib").symlink_to(arena,target_is_directory=True)
-        assert run("optional-links-not-probed")==first
+        assert run("unrequested-links-not-probed")==first
         (sysroot/"include").unlink();(sysroot/"lib").unlink()
         alias=arena/"sdk-link";alias.symlink_to(root,target_is_directory=True)
         run("root-link",path=alias,error="linked or non-directory component")
@@ -71,20 +83,33 @@ def main():
         saved=arena/"manifest-saved";meta.rename(saved);meta.symlink_to(saved)
         run("manifest-link",error="manifest share/cxc/sdk.json is missing, linked or not a regular file")
         meta.unlink();saved.rename(meta)
-        sysroot.rmdir();sysroot.symlink_to(arena,target_is_directory=True)
+        saved_sysroot=arena/"sysroot-saved";sysroot.rename(saved_sysroot)
+        sysroot.symlink_to(arena,target_is_directory=True)
         run("sysroot-link",error="sysroot is missing, linked or not a directory")
-        sysroot.unlink();sysroot.mkdir()
+        sysroot.unlink();saved_sysroot.rename(sysroot)
         saved_driver=arena/"driver-saved";driver.rename(saved_driver);driver.symlink_to(saved_driver)
         # Execute only the actual real CXC, not a fake or a link-discovered file.
         run("driver-link",executable=saved_driver,error="bin/cxc is missing, linked or not a regular executable")
         driver.unlink();saved_driver.rename(driver)
-        meta.write_bytes(MANIFEST.replace(b'"schema"',b'"schema":"cxc.sdk.v1","sch\\u0065ma"'))
+        meta.write_bytes(data.replace(b'"schema"',b'"schema":"cxc.sdk.v1","sch\\u0065ma"'))
         run("duplicate-escaped-field",error="duplicate native SDK manifest field: schema")
-        meta.write_bytes(MANIFEST.replace(b'"kind":"native-driver"',b'"kind":"hosted-driver"'))
-        run("wrong-driver-kind",error="native SDK driver component kind mismatch")
+        wrong=json.loads(data);wrong["files"]["bin/cxc"]["kind"]="hosted-driver"
+        meta.write_text(json.dumps(wrong))
+        run("wrong-driver-kind",error="native SDK component kind mismatch: bin/cxc")
         meta.write_bytes(b" "*16385)
         run("manifest-too-large",error="manifest exceeds its bounded size")
         meta.write_bytes(MANIFEST)
+        run("old-driver-only-incomplete",error="native SDK files are missing required components")
+        meta.write_bytes(data)
+        path_header=include/"cstdint";saved_header=arena/"header-saved";path_header.rename(saved_header)
+        run("header-missing",error="native SDK header is missing, linked or not a bounded regular file: cstdint")
+        path_header.symlink_to(saved_header)
+        run("header-link",error="native SDK header is missing, linked or not a bounded regular file: cstdint")
+        path_header.unlink();saved_header.rename(path_header)
+        wrong=json.loads(data);wrong["files"]["sysroot/usr/include/cstdint"]["kind"]="native-driver"
+        meta.write_text(json.dumps(wrong))
+        run("header-kind-mismatch",error="native SDK component kind mismatch: sysroot/usr/include/cstdint")
+        meta.write_bytes(data)
         assert run("valid-recovery")==first
     (evidence/"observations.json").write_text(json.dumps(results,ensure_ascii=False,indent=2)+"\n")
     print("NATIVE_SDK_DISCOVERY_PATHS_CLI_PASS cases="+str(len(results)))

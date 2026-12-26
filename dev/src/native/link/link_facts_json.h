@@ -120,6 +120,14 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
             {"runtimeTlsMemoryBytes",stats.runtime_tls_memory_bytes},{"runtimeTlsBlockBytes",stats.runtime_tls_block_bytes},
             {"runtimeTlsRelocations",stats.runtime_tls_relocations}};
         for(const auto& field:fields) {out << ',';write_string(out,field.name);out << ':';write_count(out,field.count);}
+        if(!stats.sdk_root.empty()) {
+            out << ",\"sdkScope\":\"native-sdk-installed-v1\",\"sdkRoot\":";
+            write_string(out,stats.sdk_root);
+            out << ",\"sdkSysroot\":";write_string(out,stats.sdk_sysroot);
+            out << ",\"sdkRuntimeArchive\":";write_string(out,stats.sdk_runtime_archive);
+            out << ",\"sdkRuntimeMembersDecoded\":";write_count(out,stats.sdk_runtime_members_decoded);
+            out << ",\"sdkRuntimeMembersSelected\":";write_count(out,stats.sdk_runtime_members_selected);
+        }
         out << '}';
     }
     out << '}';

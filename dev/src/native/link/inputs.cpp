@@ -36,16 +36,17 @@ bool provides(const obj::ObjectFile& file,const std::string& name)
 }
 
 bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& objects, std::string& error,
-    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats, ArchiveSelectionState* persistent)
+    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats, ArchiveSelectionState* persistent,const std::vector<uint8_t>* pinned_bytes)
 {
 	using Device = RelocationDevice;
 	const auto darwin = target_model::is_darwin(target);
 	native::link::ArchiveDeviceBatch local;
 	auto& report = archive_stats ? *archive_stats : local;
 	report = native::link::ArchiveDeviceBatch(); report.path = path; report.requested = device;
-	std::vector<uint8_t> bytes;
-	if (!obj::read_object_bytes(path, bytes, error))
+	std::vector<uint8_t> read_bytes;
+	if (!pinned_bytes && !obj::read_object_bytes(path, read_bytes, error))
 		return false;
+    const auto& bytes=pinned_bytes?*pinned_bytes:read_bytes;
 	const auto decode = darwin ? obj::decode_macho_object : obj::decode_elf_object;
 	if (bytes.size() < 8 || std::memcmp(bytes.data(), "!<arch>\n", 8))
 	{

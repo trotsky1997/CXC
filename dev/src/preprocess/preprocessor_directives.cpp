@@ -1,3 +1,4 @@
+#include <filesystem>
 // Directive execution ([cpp] 16): conditional inclusion, macro definition,
 // source file inclusion, line control, pragmas and errors.
 
@@ -585,6 +586,27 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 	throw PreprocessError(directive.begin, "#include requires a header name or string literal");
 }
 
+SourceFile* Preprocessor::open_include_candidate(const std::string& path)
+{
+    if(native_sdk_root_.empty()) return files_.open(path);
+    // SDK files are supplied only from the pinned exact declared physical
+    // header images. Never resolve an unlisted descendant or escape from a
+    // SDK search path. Explicit project input paths remain normal includes.
+    const auto inside=[&](const std::string& p) {
+        return p==native_sdk_root_ || (p.size()>native_sdk_root_.size() &&
+            p.compare(0,native_sdk_root_.size(),native_sdk_root_)==0 && p[native_sdk_root_.size()]=='/');
+    };
+    std::error_code error;
+    const auto normalized=std::filesystem::absolute(std::filesystem::path(path),error).lexically_normal().generic_string();
+    if(inside(path) || (!error && inside(normalized))) {
+        if(error || path!=normalized) return nullptr;
+        for(const auto& header:native_sdk_headers_)
+            if(header.path==path) return files_.add_pinned_file(path,header.text,header.identity);
+        return nullptr;
+    }
+    return files_.open(path);
+}
+
 SourceFile* Preprocessor::find_include(
 	const std::string& name, bool angle, bool next, std::string& path, int32_t& index)
 {
@@ -592,7 +614,7 @@ SourceFile* Preprocessor::find_include(
 	const size_t start = angle ? angle_paths_ : 0;
 	const auto search = [&](size_t first) -> SourceFile* {
 		for (size_t i = first; i < include_paths_.size(); ++i)
-			if (SourceFile* match = files_.open(path = joined_path(include_paths_[i], name)))
+			if (SourceFile* match = open_include_candidate(path = joined_path(include_paths_[i], name)))
 			{
 				index = static_cast<int32_t>(i);
 				return match;
@@ -606,7 +628,7 @@ SourceFile* Preprocessor::find_include(
 	}
 	const bool physical_search = hosted_ || modes_.language == 0;
 	if (physical_search && !name.empty() && name.front() == '/')
-		return files_.open(path = name);
+		return open_include_candidate(path = name);
 	if (angle)
 	{
 		SourceFile* match = search(start);
@@ -622,12 +644,12 @@ SourceFile* Preprocessor::find_include(
 	const std::size_t slash = current.rfind('/');
 	path.assign(current, 0, slash == std::string::npos ? 0 : slash + 1);
 	path.append(name);
-	if (SourceFile* match = files_.open(path))
+	if (SourceFile* match = open_include_candidate(path))
 		return match;
 	if (!angle)
 		if (SourceFile* match = search(start))
 			return match;
-	return physical_search || slash == std::string::npos ? nullptr : files_.open(path = name);
+	return physical_search || slash == std::string::npos ? nullptr : open_include_candidate(path = name);
 }
 
 bool Preprocessor::can_include(const std::string& name, bool angle, bool next)

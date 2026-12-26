@@ -5,13 +5,23 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
 namespace {
 namespace fs=std::filesystem;
 using driver::NativeSdkDiscovery;
-const std::string manifest=R"({"schema":"cxc.sdk.v1","profile":"native-minimal","version":"0.1.0","host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":{"bin/cxc":{"kind":"native-driver"}}})";
+const std::string old_manifest=R"({"schema":"cxc.sdk.v1","profile":"native-minimal","version":"0.1.0","host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":{"bin/cxc":{"kind":"native-driver"}}})";
+std::string current_manifest()
+{
+    std::string out=old_manifest.substr(0,old_manifest.size()-2);
+    for(const char* name:driver::kNativeSdkHeaderNames)
+        out+=",\"sysroot/usr/include/"+std::string(name)+"\":{\"kind\":\"native-header\"}";
+    out+=",\"sysroot/usr/lib/libcxrt-minimal.a\":{\"kind\":\"native-runtime-archive\"}}}";
+    return out;
+}
+const std::string manifest=current_manifest();
 unsigned passed=0;
 void require(bool yes,const char* name)
 {
@@ -48,13 +58,18 @@ struct Arena
 };
 struct Fixture
 {
-    fs::path root, meta, driver, sysroot;
-    explicit Fixture(const fs::path& arena):root(arena/"SDK 空格"),
-        meta(root/"share/cxc/sdk.json"),driver(root/"bin/cxc"),sysroot(root/"sysroot")
+    fs::path root, meta, driver, sysroot, include, runtime;
+    Fixture(const fs::path& arena,const fs::path& installed):root(arena/"SDK 空格"),
+        meta(root/"share/cxc/sdk.json"),driver(root/"bin/cxc"),sysroot(root/"sysroot"),
+        include(sysroot/"usr/include"),runtime(sysroot/"usr/lib/libcxrt-minimal.a")
     {
         fs::create_directories(meta.parent_path());
         fs::create_directories(driver.parent_path());
-        fs::create_directory(sysroot);
+        fs::create_directories(include);
+        fs::create_directories(runtime.parent_path());
+        for(const char* name: ::driver::kNativeSdkHeaderNames)
+            fs::copy_file(installed/"sysroot/usr/include"/name,include/name);
+        fs::copy_file(installed/"sysroot/usr/lib/libcxrt-minimal.a",runtime);
         const auto current=fs::read_symlink("/proc/self/exe");
         fs::create_hard_link(current,driver);
         write(meta,manifest);
@@ -68,7 +83,8 @@ struct Fixture
         const auto out=discover(path,version);
         if(out.error.find(needle)==std::string::npos)std::cerr<<name<<": "<<out.error<<"\n";
         require(!out.accepted() && out.root.empty() && out.driver.empty() && out.sysroot.empty() &&
-            out.manifest.empty() && out.error.find(needle)!=std::string::npos,name);
+            out.manifest.empty() && out.include_dir.empty() && out.runtime_archive.empty() &&
+            out.error.find(needle)!=std::string::npos,name);
     }
     void manifest_rejected(const char* name,const std::string& value,const std::string& needle)
     {
@@ -78,21 +94,47 @@ struct Fixture
 }
 int main(int argc,char** argv)
 {
-    if(argc!=2)return 2;
+    if(argc!=3)return 2;
     try {
         Arena arena(fs::absolute(argv[1]));
-        Fixture f(arena.path);
+        Fixture f(arena.path,fs::absolute(argv[2]));
         const auto good=f.discover();
         require(good.accepted() && good.root==f.root.string() && good.manifest==f.meta.string() &&
             good.driver==f.driver.string() && good.sysroot==f.sysroot.string() &&
             good.manifest_bytes==manifest.size() && good.driver_bytes==64 &&
-            good.path_probes>0 && !good.headers_dir && !good.libraries_dir,"actual-same-file-minimal");
-        // Undeclared future directories must not even be traversed.
+            good.path_probes>0 && good.headers_dir && good.libraries_dir &&
+            good.include_dir==f.include.string() && good.runtime_archive==f.runtime.string() &&
+            good.header_files==8 && good.archive_members==2 && good.archive_bytes==fs::file_size(f.runtime) &&
+            good.header_bytes==0 && good.header_inputs.empty() && good.archive_image.empty(),
+            "actual-same-file-minimal");
+        const auto consumed=driver::discover_native_sdk(f.root.string(),"0.1.0",true);
+        uint64_t expected_header_bytes=0;
+        bool exact_headers=consumed.header_inputs.size()==driver::kNativeSdkHeaderCount;
+        if(exact_headers)for(size_t i=0;i<driver::kNativeSdkHeaderCount;++i) {
+            const auto path=f.include/driver::kNativeSdkHeaderNames[i];
+            std::ifstream file(path,std::ios::binary);
+            const std::string actual((std::istreambuf_iterator<char>(file)),{});
+            const auto& header=consumed.header_inputs[i];
+            exact_headers=exact_headers && header.path==path.string() && header.text==actual && header.inode!=0;
+            expected_header_bytes+=actual.size();
+        }
+        require(consumed.accepted() && exact_headers && consumed.header_bytes==expected_header_bytes &&
+            consumed.archive_image.size()==consumed.archive_bytes &&
+            consumed.path_probes==good.path_probes+driver::kNativeSdkHeaderCount,
+            "pinned-consume-exact-header-and-archive-inputs");
+        // The consumed bytes are owned by the result, not a future path
+        // reader. Mutate only the fixture's own header, then restore it.
+        const auto first=f.include/driver::kNativeSdkHeaderNames[0];
+        const auto before=consumed.header_inputs.front().text;
+        write(first,"fixture-owned changed text");
+        require(consumed.header_inputs.front().text==before,"consumed-header-snapshot-retained");
+        write(first,before);
+        // Unrequested descendants must not even be traversed.
         fs::create_directory_symlink(arena.path,f.sysroot/"include");
         fs::create_directory_symlink(arena.path,f.sysroot/"lib");
         const auto deferred=f.discover();
         require(deferred.accepted() && deferred.path_probes==good.path_probes &&
-            !deferred.headers_dir && !deferred.libraries_dir,"deferred-material-not-probed");
+            deferred.headers_dir && deferred.libraries_dir,"unrequested-material-not-probed");
         fs::remove(f.sysroot/"include");fs::remove(f.sysroot/"lib");
         const auto escaped=replace(manifest,"\"schema\"","\"sch\\u0065ma\"");
         write(f.meta,escaped);
@@ -122,8 +164,10 @@ int main(int argc,char** argv)
         f.manifest_rejected("frontend-escape",replace(manifest,"\"frontend\":\"bin/cxc\"","\"frontend\":\"../cxc\""),"frontend mismatch");
         f.manifest_rejected("sysroot-escape",replace(manifest,"\"sysroot\":\"sysroot\"","\"sysroot\":\"../outside\""),"sysroot mismatch");
         f.manifest_rejected("wrong-component-kind",replace(manifest,"native-driver","hosted-driver"),"component kind mismatch");
-        f.manifest_rejected("missing-component",replace(manifest,"\"bin/cxc\":{\"kind\":\"native-driver\"}",""),"component is missing");
-        f.manifest_rejected("unexpected-component",replace(manifest,"\"bin/cxc\":","\"bin/gcc\":"),"exactly bin/cxc");
+        f.manifest_rejected("old-driver-only-profile",old_manifest,"files are missing required components");
+        f.manifest_rejected("header-kind-mismatch",replace(manifest,"native-header","hosted-header"),"component kind mismatch");
+        f.manifest_rejected("missing-component",replace(manifest,"\"bin/cxc\":{\"kind\":\"native-driver\"},",""),"files are missing required components");
+        f.manifest_rejected("unexpected-component",replace(manifest,"\"bin/cxc\":","\"bin/gcc\":"),"unexpected native SDK component path");
         f.manifest_rejected("duplicate-fields",replace(manifest,"\"version\":\"0.1.0\"","\"version\":\"0.1.0\",\"version\":\"0.1.0\""),"duplicate native SDK manifest field");
         f.manifest_rejected("escaped-duplicate-field",replace(manifest,"\"version\":\"0.1.0\"","\"version\":\"0.1.0\",\"\\u0076ersion\":\"0.1.0\""),"duplicate native SDK manifest field");
         f.manifest_rejected("extra-field",manifest.substr(0,manifest.size()-1)+",\"availability\":true}","unexpected native SDK manifest field");
@@ -156,17 +200,43 @@ int main(int argc,char** argv)
         fs::copy_file(arena.path/"real-driver",f.driver);
         f.rejected("driver-different-inode","not the running CXC executable");
         fs::remove(f.driver);fs::rename(arena.path/"real-driver",f.driver);
-        fs::remove(f.sysroot);
+        fs::rename(f.sysroot,arena.path/"saved-sysroot");
         f.rejected("missing-sysroot","sysroot is missing");
         fs::create_directory_symlink(arena.path,f.sysroot);
         f.rejected("sysroot-symlink","sysroot is missing");
         fs::remove(f.sysroot);write(f.sysroot,"not a directory");
         f.rejected("sysroot-file","sysroot is missing");
-        fs::remove(f.sysroot);fs::create_directory(f.sysroot);
+        fs::remove(f.sysroot);fs::rename(arena.path/"saved-sysroot",f.sysroot);
+        const auto header=f.include/"cstdint";
+        const auto saved_header=arena.path/"saved-header";
+        fs::rename(header,saved_header);
+        f.rejected("header-missing","bounded regular file: cstdint");
+        fs::create_symlink(saved_header,header);
+        f.rejected("header-symlink","bounded regular file: cstdint");
+        fs::remove(header);fs::create_directory(header);
+        f.rejected("header-directory","bounded regular file: cstdint");
+        fs::remove(header);write(header,"");
+        f.rejected("header-empty","bounded regular file: cstdint");
+        write(header,std::string(65537,' '));
+        f.rejected("header-oversize","bounded regular file: cstdint");
+        fs::remove(header);fs::rename(saved_header,header);
+        fs::rename(f.include,arena.path/"saved-include");
+        fs::create_directory_symlink(arena.path/"saved-include",f.include);
+        f.rejected("include-directory-link","include directory is missing");
+        fs::remove(f.include);fs::rename(arena.path/"saved-include",f.include);
+        fs::rename(f.runtime,arena.path/"saved-runtime");
+        f.rejected("runtime-missing","runtime archive is missing");
+        fs::create_symlink(arena.path/"saved-runtime",f.runtime);
+        f.rejected("runtime-link","runtime archive is missing");
+        fs::remove(f.runtime);fs::rename(arena.path/"saved-runtime",f.runtime);
         const auto recovered=f.discover();
         require(recovered.accepted() && recovered.manifest_bytes==good.manifest_bytes &&
-            recovered.driver_bytes==64 && recovered.path_probes==good.path_probes,"valid-recovery");
+            recovered.driver_bytes==64 && recovered.path_probes==good.path_probes &&
+            recovered.archive_bytes==good.archive_bytes && recovered.header_files==8 &&
+            recovered.archive_members==2,"valid-recovery");
         std::cout<<"NATIVE_SDK_DISCOVERY_UNIT_PASS cases="<<passed<<" manifestBytes="<<good.manifest_bytes
-            <<" driverBytes="<<good.driver_bytes<<" pathProbes="<<good.path_probes<<'\n';
+            <<" driverBytes="<<good.driver_bytes<<" pathProbes="<<good.path_probes
+            <<" headerFiles="<<good.header_files<<" archiveBytes="<<good.archive_bytes
+            <<" archiveMembers="<<good.archive_members<<'\n';
     } catch(const std::exception& e) {std::cerr<<e.what()<<" FAILED\n";return 1;}
 }

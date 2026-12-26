@@ -64,6 +64,23 @@ SourceFile* SourceFiles::open(const std::string& path)
 	return file;
 }
 
+SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::string& text,FileIdentity identity)
+{
+    auto cached=by_path_.find(path);
+    if(cached!=by_path_.end()) return cached->second;
+    auto existing=by_identity_.find(identity);
+    if(existing!=by_identity_.end()) {
+        by_path_.emplace(path,existing->second);
+        return existing->second;
+    }
+    files_.emplace_back(new SourceFile(path,identity,true,SourceBuffer(text,translation_)));
+    auto* file=files_.back().get();
+    bytes_read_+=file->buffer().size();
+    by_identity_.emplace(identity,file);
+    by_path_.emplace(path,file);
+    return file;
+}
+
 SourceFile* SourceFiles::open_primary(const std::string& path)
 {
 	if (SourceFile* regular = open(path))
