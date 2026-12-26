@@ -5,7 +5,11 @@
 #else
 #include <cerrno>
 #endif
+#if __STDC_HOSTED__
 #include <cstdio>
+#else
+#include <cx/stdio.hpp>
+#endif
 #include <cstdlib>
 #include <cstring>
 #if __STDC_HOSTED__
@@ -365,7 +369,7 @@ struct Redirect
 		// invocation has bounded work and exposes interruptions precisely.
 		int result;
 		do { result = cxc_native_descriptor::replace(from, to); }
-		while (result == cxc_native_descriptor::interrupted);
+		while (result == cxc_native_descriptor::interrupted());
 		return result >= 0;
 #else
 		while (dup2(from, to) < 0)

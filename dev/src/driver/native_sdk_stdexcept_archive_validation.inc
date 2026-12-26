@@ -94,7 +94,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
     const std::set<std::string_view> paired={alloc_pair,block_pair,count_pair};
     struct WeakFunction {std::string_view signature;uint64_t size;};
     const std::map<std::string_view,WeakFunction> weak_functions={
-        {"_ZNSt9bad_allocC1Ev",{alloc_pair,147}},{"_ZNSt9bad_allocC2Ev",{alloc_pair,147}},
+        {"_ZNSt9bad_allocC1Ev",{alloc_pair,159}},{"_ZNSt9bad_allocC2Ev",{alloc_pair,159}},
         {"_ZnwmN2cx2rt18inline_slot_detail17placement_addressE",{"_ZnwmN2cx2rt18inline_slot_detail17placement_addressE",18}},
         {"_ZN2cx2rt23native_exception_detail13message_blockC1EPh",{block_pair,35}},
         {"_ZN2cx2rt23native_exception_detail13message_blockC2EPh",{block_pair,35}},
@@ -155,13 +155,18 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
     }
     std::set<std::string_view> imports,used_imports,definitions,locals;
     std::map<std::string_view,uint32_t> object_symbols;
-    size_t text_sections=0,rodata_sections=0,pc32_relocations=0,plt32_relocations=0,rodata_relocations=0;
+    size_t text_sections=0,rodata_sections=0,pc32_relocations=0,plt32_relocations=0,rodata_relocations=0,eh_sites=0;
     for(uint32_t i=1;i<object.sections.size();++i) {
-        const auto& section=object.sections[i];
+        const auto& section=object.sections[i];size_t expected_eh=0,section_eh=0;
         if(section.kind==SectionKind::Text) {
             ++text_sections;
-            if(section.group==native::object::kNoGroup&&section.size!=0x2159)
-                return reject("unexpected stdexcept ungrouped text extent");
+            if(section.group==native::object::kNoGroup) {
+                if(section.size!=0x2319)return reject("unexpected stdexcept ungrouped text extent");
+                expected_eh=288;
+            } else {
+                if(section.group>=object.groups.size())return reject("unexpected stdexcept text group");
+                if(object.symbol_name(object.groups[section.group].signature)==alloc_pair)expected_eh=6;
+            }
         } else if(section.kind==SectionKind::Rodata) {
             ++rodata_sections;
             if(section.group==native::object::kNoGroup&&section.size!=160)
@@ -172,7 +177,10 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
             if(rel.symbol>=object.symbols.size())return reject("invalid stdexcept relocation symbol");
             const std::string_view name=object.symbol_name(rel.symbol);
             if(expected_imports.count(name))used_imports.insert(name);
-            if(section.kind==SectionKind::Text) {
+            if(rel.type==native::object::R_X86_64_TPOFF32||name==kSelectedEhTop) {
+                if(!selected_eh_top_site(object,section,rel))return reject("unexpected stdexcept EH TLS relocation");
+                ++eh_sites;++section_eh;
+            } else if(section.kind==SectionKind::Text) {
                 if(rel.type==native::object::R_X86_64_PC32)++pc32_relocations;
                 else if(rel.type==native::object::R_X86_64_PLT32)++plt32_relocations;
                 else return reject("unexpected stdexcept text relocation");
@@ -181,8 +189,9 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
                 if(rel.type!=native::object::R_X86_64_64)return reject("unexpected stdexcept rodata relocation");
             } else return reject("unexpected stdexcept relocation section");
         }
+        if(section_eh!=expected_eh)return reject("unexpected stdexcept EH TLS section count");
     }
-    if(text_sections!=8||rodata_sections!=11||pc32_relocations!=328||plt32_relocations!=187||rodata_relocations!=30)
+    if(text_sections!=8||rodata_sections!=11||pc32_relocations!=34||plt32_relocations!=187||rodata_relocations!=30||eh_sites!=294)
         return reject("unexpected stdexcept text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
@@ -200,10 +209,11 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
             continue;
         }
         if(!sym.section) {
-            const auto expected_type=name=="__cppgm_eh_top"||name=="__cppgm_eh_dispatch"?SymbolType::None:
+            const auto expected_type=name==kSelectedEhTop?SymbolType::Tls:
+                name=="__cppgm_eh_dispatch"?SymbolType::None:
                 (name.starts_with("_ZTV")||name.starts_with("_ZTI"))?SymbolType::Object:SymbolType::Function;
             if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.size||sym.value||
-               sym.type!=expected_type||!expected_imports.count(name)||!imports.insert(name).second)
+               sym.type!=expected_type||(name==kSelectedEhTop&&!selected_eh_top_import(object,n))||!expected_imports.count(name)||!imports.insert(name).second)
                 return reject("unproved stdexcept external import "+std::string(name));
             continue;
         }

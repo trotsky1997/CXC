@@ -55,6 +55,7 @@ struct RM
 	bool address32 = false;
 	bool address16 = false;
 	bool ip_relative = false;
+	bool tls_offset = false; // Linux x64 FS:absolute disp32, link-time TPOFF
 	int64_t disp = 0;
 	uint32_t symbol = 0xffffffffu; // image symbol, normally RIP-relative
 	uint32_t subtrahend = 0xffffffffu;
@@ -83,6 +84,13 @@ struct RM
 		rm.symbol = symbol;
 		rm.ip_relative = true;
 		rm.disp = addend;
+		return rm;
+	}
+	static RM tls(uint32_t symbol, int64_t addend = 0)
+	{
+		RM rm = m(kNoReg, addend);
+		rm.symbol = symbol;
+		rm.tls_offset = true;
 		return rm;
 	}
 	bool uses(Reg r) const { return is_reg ? reg == r : (base == r || index == r); }

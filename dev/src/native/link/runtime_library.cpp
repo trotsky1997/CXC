@@ -1,12 +1,14 @@
 #include "native/link/runtime_library.h"
 
 #include <cstring>
+#include <algorithm>
 
 #include "lowir/program.h"
 #include "native/image/image.h"
 #include "native/link/runtime_support.h"
 #include "native/object/object_compiler.h"
 #include "native/runtime/runtime.h"
+#include "../../../../sdk/runtime/include/cx/native_thread_control_abi.hpp"
 
 namespace native {
 
@@ -19,6 +21,8 @@ const char kTlsTemplateStart[]="__cppgm_tls_template_start";
 const char kTlsTemplateEnd[]="__cppgm_tls_template_end";
 const char kTlsBlockStart[]="__cppgm_tls_block_start";
 const char kTlsThreadPointer[]="__cppgm_tls_thread_pointer";
+const char kTlsTemplateAlignment[]="__cppgm_tls_template_alignment";
+const char kFinishThreadSymbol[]="__cppgm_finish_thread";
 
 using object::Binding;
 using object::ObjectFile;
@@ -68,7 +72,8 @@ const Provided kProvided[] = {
 	{ kEntrySymbol, kEntry },
 	{ "__cppgm_exit", kEntry },
 	{ "__cppgm_atexit_head", kEntry },
-	{ "__cppgm_thread_atexit_head", kEntry },
+    { "__cppgm_thread_atexit_head", kSupportOffset + kExitHandlers },
+    { kFinishThreadSymbol, kSupportOffset + kExitHandlers },
 	{ "__dso_handle", kEntry },
 	{ kEhTopSymbol, kEhCore },
 	{ kEhPayloadSymbol, kEhCore },
@@ -107,7 +112,7 @@ const uint32_t kDependencies[kMembers][4] = {
 	{ kMembers, kMembers, kMembers, kMembers },                          // kBuiltins
 	{ kTypeVtables, kMembers, kMembers, kMembers },                      // kFundamental
 	{ kSystem, kTerminate, kMembers, kMembers },                         // kAllocation
-	{ kSupportOffset + kAllocation, kEntry, kMembers, kMembers },        // kExitHandlers
+	{ kSupportOffset + kAllocation, kEntry, kTerminate, kMembers },      // kExitHandlers
 	{ kSupportOffset + kAllocation, kEhCore, kTerminate, kTypeVtables }, // kExceptions
 	{ kTypeVtables, kMembers, kMembers, kMembers },                      // kDynamicCast
 	{ kSupportOffset + kExceptions, kTypeVtables, kMembers, kMembers },  // kBadCast
@@ -190,13 +195,18 @@ class CoreBuilder
 {
 public:
 	uint32_t named(const std::string& name);
-	void define_data(uint32_t symbol, Section section, uint64_t bytes, uint64_t align);
+    void define_data(uint32_t symbol, Section section, uint64_t bytes, uint64_t align);
+    void tls(uint32_t symbol, uint64_t bytes, uint64_t align) {
+        tls_.push_back({symbol,bytes,align});
+    }
 	void to_object(ObjectFile& out) const;
 
 	Image image;
 
 private:
-	std::vector<std::string> names_;
+    struct TlsState { uint32_t symbol; uint64_t bytes, align; };
+    std::vector<TlsState> tls_;
+    std::vector<std::string> names_;
 };
 
 uint32_t CoreBuilder::named(const std::string& name)
@@ -227,7 +237,15 @@ void CoreBuilder::to_object(ObjectFile& out) const
 	for (const uint32_t s : { text, rodata, data })
 		out.sections[s].size = out.sections[s].bytes.size();
 	out.sections[bss].size = image.bss_size();
-	std::vector<uint32_t> symbol_of(image.local_count(), 0);
+    // Every generated state symbol is a genuine ELF TLS identity; no
+    // BSS address may satisfy a thread-pointer-relative reference.
+    uint32_t tbss=0;
+    uint64_t tls_bytes=0, tls_align=1;
+    for (const auto& state:tls_)
+        if (state.bytes) tls_align=std::max(tls_align,state.align);
+    for (const auto& state:tls_)
+        if (state.bytes && !tbss) tbss=out.add_section(".tbss",SectionKind::TlsBss,tls_align);
+    std::vector<uint32_t> symbol_of(image.local_count(), 0);
 	for (uint32_t i = 0; i < image.local_count(); ++i)
 	{
 		const ImageSymbol& from = image.symbol(Image::kLocalSymbols + i);
@@ -238,7 +256,17 @@ void CoreBuilder::to_object(ObjectFile& out) const
 			: from.section == Section::Bss             ? bss
 													   : object::kUndefinedSection;
 		symbol.value = from.offset;
-		symbol.type = from.section == Section::Text ? SymbolType::Function : SymbolType::Object;
+        symbol.type = from.section == Section::Text ? SymbolType::Function : SymbolType::Object;
+        bool tls=false;
+        for(const auto& state:tls_) if(state.symbol==Image::kLocalSymbols+i) {
+            tls=true;
+            if(state.bytes) {
+                tls_bytes=(tls_bytes+state.align-1)&~(state.align-1);
+                symbol.section=tbss;symbol.value=tls_bytes;symbol.size=state.bytes;
+                tls_bytes+=state.bytes;
+            }
+            break;
+        }
 		if (i < names_.size() && !names_[i].empty())
 		{
 			symbol.name = out.add_string(names_[i]);
@@ -246,9 +274,11 @@ void CoreBuilder::to_object(ObjectFile& out) const
 			if (symbol.section == object::kUndefinedSection)
 				symbol.type = SymbolType::None;
 		}
-		symbol_of[i] = out.add_symbol(symbol);
-	}
-	for (const CodeFixup& fixup : image.code_fixups())
+        if(tls) symbol.type=SymbolType::Tls;
+        symbol_of[i] = out.add_symbol(symbol);
+    }
+    if(tbss) out.sections[tbss].size=tls_bytes;
+    for (const CodeFixup& fixup : image.code_fixups())
 	{
 		object::Relocation relocation;
 		relocation.offset = fixup.offset;
@@ -256,7 +286,11 @@ void CoreBuilder::to_object(ObjectFile& out) const
 		relocation.type = fixup.absolute
 			? object::x86_absolute_relocation(fixup.end, fixup.kind == FixupKind::SignedAddress)
 			: object::R_X86_64_PC32;
-		relocation.addend = fixup.absolute ? fixup.addend : static_cast<int64_t>(fixup.addend) - fixup.end;
+        relocation.addend = fixup.absolute ? fixup.addend : static_cast<int64_t>(fixup.addend) - fixup.end;
+        if(fixup.kind==FixupKind::TpOff) {
+            relocation.type=object::R_X86_64_TPOFF32;
+            relocation.addend=fixup.addend;
+        }
 		out.sections[text].relocations.push_back(relocation);
 	}
 	for (const DataFixup& fixup : image.data_fixups())
@@ -296,7 +330,7 @@ void emit_syscall(Assembler& a)
 // then the exit handlers (atexit's and __cxa_atexit's), each a list of
 // {function, next, argument} nodes, most recent first; the finalization
 // arrays last to first, then exit_group(status).
-void emit_entry(CoreBuilder& core,bool static_tls)
+void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit)
 {
 	Image& image = core.image;
 	Assembler a(image.text());
@@ -304,8 +338,10 @@ void emit_entry(CoreBuilder& core,bool static_tls)
 	const uint32_t exit = core.named("__cppgm_exit");
 	const uint32_t head = core.named("__cppgm_atexit_head");
 	core.define_data(head, Section::Bss, 8, 8);
-	const uint32_t thread_head = core.named("__cppgm_thread_atexit_head");
-	core.define_data(thread_head, Section::Bss, 8, 8);
+	const uint32_t thread_head = (core.image.target!=Target::Linux || thread_exit) ? core.named("__cppgm_thread_atexit_head") : 0;
+    if(core.image.target==Target::Linux) {
+        if(thread_exit) core.tls(thread_head,8,8);
+    } else core.define_data(thread_head, Section::Bss, 8, 8);
 	core.define_data(core.named("__dso_handle"), Section::Bss, 8, 8);
 	begin(core, start);
 	const uint32_t init_loop = a.new_label();
@@ -322,7 +358,11 @@ void emit_entry(CoreBuilder& core,bool static_tls)
         a.byte(0xfc); // cld
         a.byte(0xf3);a.byte(0xa4); // rep movsb
         a.lea(RSI,RM::rip(core.named(kTlsThreadPointer),0));
-        a.mov_store(RM::m(RSI,0),RSI,8); // FS:0 self pointer
+        using namespace cx::native::thread_abi;
+        a.mov_store(RM::m(RSI,self_offset),RSI,8); // FS:0 self pointer
+        a.mov_store_imm(RM::m(RSI,storage_offset),0,8);
+        a.mov_store_imm(RM::m(RSI,floor_offset),0,8);
+        a.mov_store(RM::m(RSI,ceiling_offset),R12,8);
         a.mov_ri(RDI,0x1002); // ARCH_SET_FS
         a.mov_ri(RAX,158); // Linux x86-64 arch_prctl
         emit_syscall(a);
@@ -360,9 +400,12 @@ void emit_entry(CoreBuilder& core,bool static_tls)
 	a.push(RBP);
 	a.op(0, false, 0x8b, 1, R12, RM::r(RDI)); // mov r12d, edi
 	// Each list popped one node at a time (a function may register more).
-	const uint32_t lists[2] = { thread_head, head };
-	for (const uint32_t list : lists)
-	{
+    const uint32_t lists[2] = { thread_head, head };
+    if(image.target==Target::Linux && thread_exit)
+        a.call_symbol(core.named(kFinishThreadSymbol));
+    for (unsigned i=image.target==Target::Linux?1u:0u; i<2; ++i)
+    {
+        const uint32_t list=lists[i];
 		const uint32_t pop = a.new_label();
 		const uint32_t empty = a.new_label();
 		a.bind(pop);
@@ -398,10 +441,61 @@ void emit_eh_core(CoreBuilder& core)
 	runtime.eh_selector = core.named(kEhSelectorSymbol);
 	runtime.eh_dispatch = core.named(kEhDispatchSymbol);
 	runtime.eh_uncaught = core.named(kEhUncaughtSymbol);
-	core.define_data(runtime.eh_top, Section::Bss, 8, 8);
-	core.define_data(runtime.eh_payload, Section::Bss, 16, 16);
-	core.define_data(runtime.eh_selector, Section::Bss, 8, 8);
+    runtime.eh_thread_local=core.image.target==Target::Linux;
+    if(runtime.eh_thread_local) {
+        core.tls(runtime.eh_top,8,8);
+        core.tls(runtime.eh_payload,16,16);
+        core.tls(runtime.eh_selector,8,8);
+    } else {
+        core.define_data(runtime.eh_top, Section::Bss, 8, 8);
+        core.define_data(runtime.eh_payload, Section::Bss, 16, 16);
+        core.define_data(runtime.eh_selector, Section::Bss, 8, 8);
+    }
 	emit_dispatcher(core.image, runtime);
+}
+
+// Drain only this thread's list. This entry is called after the worker
+// callback frame has returned; an active/caught/in-flight exception is
+// a violated thread-boundary invariant, not a transferable exception.
+void emit_finish_thread(CoreBuilder& core,bool eh_core,bool exceptions)
+{
+    Image& image=core.image;
+    begin(core,core.named(kFinishThreadSymbol));
+    Assembler a(image.text());
+    const auto head=core.named("__cppgm_thread_atexit_head");
+    const auto top=eh_core?core.named(kEhTopSymbol):0;
+    const auto caught=exceptions?core.named("__cppgm_eh_caught"):0;
+    const auto flight=exceptions?core.named("__cppgm_eh_in_flight"):0;
+    if(exceptions) {core.tls(caught,0,8);core.tls(flight,0,8);}
+    const auto trap=a.new_label(),pop=a.new_label(),done=a.new_label();
+    auto check=[&](uint32_t symbol) {
+        a.mov_load(RAX,RM::tls(symbol),8,false);
+        a.op(0,true,0x85,1,RAX,RM::r(RAX));
+        a.jcc(CC_NE,trap);
+    };
+    a.push(RBX); // preserve caller's RBX; align both callback and release
+    if(eh_core) check(top);
+    if(exceptions) {check(caught);check(flight);}
+    a.bind(pop);
+    a.mov_load(RBX,RM::tls(head),8,false);
+    a.op(0,true,0x85,1,RBX,RM::r(RBX));
+    a.jcc_short(CC_E,done);
+    a.mov_load(RCX,RM::m(RBX,8),8,false);
+    a.mov_store(RM::tls(head),RCX,8);
+    a.mov_load(RDI,RM::m(RBX,16),8,false);
+    a.call_rm(RM::m(RBX,0));
+    a.mov_rr(RDI,RBX);
+    a.call_symbol(core.named("__cppgm_release"));
+    a.jmp_short(pop);
+    a.bind(done);
+    if(eh_core) check(top);
+    if(exceptions) {check(caught);check(flight);}
+    a.pop(RBX); a.byte(0xc3);
+    a.bind(trap);
+    a.call_symbol(core.named("_ZSt9terminatev"));
+    a.byte(0x0f);a.byte(0x0b);
+    a.resolve_labels();
+    image.add_code_fixups(a.fixups(),0);
 }
 
 // Darwin has no mremap. Allocate first, preserve the original on failure,
@@ -561,8 +655,11 @@ void build_core(
 {
 	CoreBuilder core;
 	core.image.target = target;
-	if (members[kEntry])
-		emit_entry(core,static_tls);
+    const bool thread_exit=members[kSupportOffset+kExitHandlers]!=0;
+    if (members[kEntry])
+        emit_entry(core,static_tls,thread_exit);
+    if(target==Target::Linux && thread_exit)
+        emit_finish_thread(core,members[kEhCore]!=0,members[kSupportOffset+kExceptions]!=0);
 	if (members[kEhCore])
 		emit_eh_core(core);
 	if (members[kSystem])
@@ -594,6 +691,23 @@ void build_core(
 
 } // namespace
 
+bool native_thread_state_reserved(const char* name)
+{
+    const char* const names[]={
+        kEhTopSymbol,kEhPayloadSymbol,kEhSelectorSymbol,
+        "__cppgm_eh_caught","__cppgm_eh_in_flight","__cppgm_thread_atexit_head",
+        "__cppgm_search_target","__cppgm_search_count","__cppgm_search_address",
+        "__cppgm_search_public","__cppgm_search_ambiguous",
+        "__cppgm_cast_target","__cppgm_cast_source","__cppgm_cast_source_type",
+        "__cppgm_cast_source_public","__cppgm_cast_down_count","__cppgm_cast_down_address",
+        "__cppgm_cast_cross_count","__cppgm_cast_cross_address","__cppgm_cast_cross_public",
+        kFinishThreadSymbol,kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer,
+        kTlsTemplateAlignment
+    };
+    for(const char* reserved:names) if(std::strcmp(name,reserved)==0)return true;
+    return false;
+}
+
 bool runtime_provides(const char* name)
 {
 	return member_of(name) != kMembers;
@@ -604,6 +718,10 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 {
     RuntimeBuildStats local;auto& work_stats=stats?*stats:local;
     if(static_tls && (!startup || target!=Target::Linux)) {error="static TLS requires generated Linux startup";return false;}
+    if(target!=Target::Linux)
+        for(const auto& name:names) if(name==kFinishThreadSymbol) {
+            error="native thread finish requires Linux x86-64 startup";return false;
+        }
 	std::vector<uint8_t> members(kMembers, 0);
 	std::vector<uint32_t> work;
 	work.reserve(names.size() + 1);
@@ -628,8 +746,14 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 		for (const uint32_t dependency : kDependencies[member])
 			work.push_back(dependency);
 	}
-	out.push_back(ObjectFile());
-	out.back().path = "<runtime library>";
+    const bool thread_state=target==Target::Linux &&
+        (members[kEhCore] || members[kSupportOffset+kExceptions] ||
+         members[kSupportOffset+kDynamicCast] || members[kSupportOffset+kExitHandlers]);
+    static_tls=static_tls || thread_state;
+    if(static_tls && !startup) {error="native thread-local runtime requires generated Linux startup";return false;}
+    work_stats.thread_state_tls=thread_state;
+    out.push_back(ObjectFile());
+    out.back().path = "<runtime library>";
 	build_core(members, names, out.back(), target,static_tls);
     ++work_stats.core_objects;work_stats.tls_startup=static_tls && members[kEntry];
 	bool support = false;
@@ -638,7 +762,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 	if (!support)
 		return true;
 	lowir::Program program;
-	RuntimeProgram runtime(program);
+	RuntimeProgram runtime(program,thread_state);
 	for (uint32_t member = kSupport; member < kMembers; ++member)
 	{
 		if (members[member])

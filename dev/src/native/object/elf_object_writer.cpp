@@ -5,7 +5,6 @@
 #include "native/object/elf_string_bytes.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #if __STDC_HOSTED__
 #include <fstream>

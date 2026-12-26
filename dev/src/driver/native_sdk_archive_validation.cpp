@@ -18,6 +18,32 @@ using native::object::SectionKind;
 using native::object::SymbolType;
 using native::object::Visibility;
 constexpr size_t kArchiveLimit=1024*1024;
+// Exact per-thread EH import emitted by the actual three selected providers.
+// No general TLS or alternate compiler/runtime symbol admission.
+constexpr std::string_view kSelectedEhTop="__cppgm_eh_top";
+bool selected_eh_top_import(const ObjectFile& object,uint32_t symbol) {
+    if(symbol>=object.symbols.size()||object.symbol_name(symbol)!=kSelectedEhTop)return false;
+    const auto& sym=object.symbols[symbol];
+    return sym.section==native::object::kUndefinedSection&&sym.binding==Binding::Global&&
+           sym.visibility==Visibility::Default&&sym.type==SymbolType::Tls&&!sym.size&&!sym.value;
+}
+bool selected_eh_top_site(const ObjectFile& object,const native::object::Section& section,
+                          const native::object::Relocation& rel) {
+    // Exactly the actual FS absolute SIB disp32 memory load/store sequences:
+    // r10 load, r11 load and r11 store. No other segment/register/opcode,
+    // displacement/addend, relocation target or site beyond the stored bytes.
+    if(section.kind!=SectionKind::Text||rel.type!=native::object::R_X86_64_TPOFF32||
+       rel.addend||!selected_eh_top_import(object,rel.symbol)||
+       rel.offset<5||rel.offset>section.size||section.size-rel.offset<4||
+       rel.offset>section.bytes.size()||section.bytes.size()-rel.offset<4)return false;
+    const auto at=static_cast<size_t>(rel.offset);
+    const auto& b=section.bytes;
+    if(b[at-5]!=0x64||b[at-4]!=0x4c||b[at-1]!=0x25)return false;
+    const bool load=b[at-3]==0x8b&&(b[at-2]==0x14||b[at-2]==0x1c);
+    const bool store=b[at-3]==0x89&&b[at-2]==0x1c;
+    return (load||store)&&b[at]==0&&b[at+1]==0&&b[at+2]==0&&b[at+3]==0;
+}
+
 constexpr std::array<std::string_view,2> kMembers={"memory.obj","string.obj"};
 const std::set<std::string_view> kMemoryExports={"memcpy","memmove","memset","memcmp"};
 const std::set<std::string_view> kNetworkExports={
@@ -411,10 +437,13 @@ bool validate_native_sdk_functional_archive(const std::vector<uint8_t>& bytes,
     }
     std::set<std::string_view> imports,definitions,local_literals,used_imports;
     std::map<std::string_view,uint32_t> object_symbols;
-    size_t text_sections=0,rodata_sections=0;
+    size_t text_sections=0,rodata_sections=0,eh_sites=0,pc32=0,plt32=0,abs64=0;
     for(uint32_t i=1;i<object.sections.size();++i) {
         const auto& section=object.sections[i];
-        if(section.kind==SectionKind::Text)++text_sections;
+        if(section.kind==SectionKind::Text) {
+            ++text_sections;
+            if(section.size!=0x35d||section.group!=native::object::kNoGroup)return reject("unexpected exception text extent");
+        }
         else if(section.kind==SectionKind::Rodata)++rodata_sections;
         else if(section.size&&(section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings))
             return reject("unexpected writable, TLS, lifecycle or other loaded material");
@@ -422,15 +451,21 @@ bool validate_native_sdk_functional_archive(const std::vector<uint8_t>& bytes,
             if(rel.symbol>=object.symbols.size())return reject("invalid relocation symbol");
             const auto name=object.symbol_name(rel.symbol);
             if(imports_expected.count(name))used_imports.insert(name);
-            if(section.kind==SectionKind::Text) {
-                if(rel.type!=native::object::R_X86_64_PC32&&rel.type!=native::object::R_X86_64_PLT32)
-                    return reject("unexpected exception text relocation");
+            if(rel.type==native::object::R_X86_64_TPOFF32||name==kSelectedEhTop) {
+                if(!selected_eh_top_site(object,section,rel))return reject("unexpected exception EH TLS relocation");
+                ++eh_sites;
+            } else if(section.kind==SectionKind::Text) {
+                if(rel.type==native::object::R_X86_64_PC32)++pc32;
+                else if(rel.type==native::object::R_X86_64_PLT32)++plt32;
+                else return reject("unexpected exception text relocation");
             } else if(section.kind==SectionKind::Rodata) {
                 if(rel.type!=native::object::R_X86_64_64)return reject("unexpected exception rodata relocation");
+                ++abs64;
             } else return reject("unexpected relocation section");
         }
     }
-    if(text_sections!=1||rodata_sections!=5)return reject("unexpected exception text/rodata section closure");
+    if(text_sections!=1||rodata_sections!=5||eh_sites!=30||pc32!=8||plt32!=16||abs64!=13)
+        return reject("unexpected exception text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
         if(sym.binding==Binding::Local) {
@@ -449,7 +484,7 @@ bool validate_native_sdk_functional_archive(const std::vector<uint8_t>& bytes,
         }
         if(sym.section==native::object::kUndefinedSection) {
             if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||
-               !imports_expected.count(name)||!imports.insert(name).second)
+               !imports_expected.count(name)||(name==kSelectedEhTop&&!selected_eh_top_import(object,n))||!imports.insert(name).second)
                 return reject("unproved external import "+std::string(name));
             continue;
         }
@@ -516,7 +551,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
       "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
-      "_ZN2cx6native21read_stack_soft_limitERy"};
+      "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");
@@ -711,10 +746,25 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>& bytes,
     }
     std::set<std::string_view> imports,used_imports,definitions,locals;
     std::map<std::string_view,uint32_t> object_symbols;
-    size_t text_sections=0,rodata_sections=0;
+    size_t text_sections=0,rodata_sections=0,eh_sites=0,pc32=0,plt32=0,abs64=0;
     for(uint32_t i=1;i<object.sections.size();++i) {
-        const auto& section=object.sections[i];
-        if(section.kind==SectionKind::Text)++text_sections;
+        const auto& section=object.sections[i];size_t expected_eh=0,section_eh=0;
+        if(section.kind==SectionKind::Text) {
+            ++text_sections;
+            if(section.group==native::object::kNoGroup) {
+                if(section.size!=0x68e)return reject("unexpected allocation ungrouped text extent");
+                expected_eh=48;
+            } else {
+                if(section.group>=object.groups.size())return reject("unexpected allocation text group");
+                const std::string_view name=object.symbol_name(object.groups[section.group].signature);
+                if(name=="_ZNSt9exceptionC2Ev") {
+                    if(section.size!=0x10)return reject("unexpected allocation base constructor extent");
+                } else if(name=="_ZNSt9bad_allocC1Ev"||name=="_ZNSt9bad_allocC2Ev"||name==combined) {
+                    if(section.size!=0x9f)return reject("unexpected allocation EH constructor extent");
+                    expected_eh=6;
+                } else return reject("unexpected allocation text group");
+            }
+        }
         else if(section.kind==SectionKind::Rodata)++rodata_sections;
         else if(section.size&&(section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings))
             return reject("unexpected allocation writable, TLS, lifecycle or other loaded material");
@@ -722,15 +772,22 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>& bytes,
             if(rel.symbol>=object.symbols.size())return reject("invalid allocation relocation symbol");
             const std::string_view name=object.symbol_name(rel.symbol);
             if(expected_imports.count(name))used_imports.insert(name);
-            if(section.kind==SectionKind::Text) {
-                if(rel.type!=native::object::R_X86_64_PC32&&rel.type!=native::object::R_X86_64_PLT32)
-                    return reject("unexpected allocation text relocation");
+            if(rel.type==native::object::R_X86_64_TPOFF32||name==kSelectedEhTop) {
+                if(!selected_eh_top_site(object,section,rel))return reject("unexpected allocation EH TLS relocation");
+                ++eh_sites;++section_eh;
+            } else if(section.kind==SectionKind::Text) {
+                if(rel.type==native::object::R_X86_64_PC32)++pc32;
+                else if(rel.type==native::object::R_X86_64_PLT32)++plt32;
+                else return reject("unexpected allocation text relocation");
             } else if(section.kind==SectionKind::Rodata) {
                 if(rel.type!=native::object::R_X86_64_64)return reject("unexpected allocation rodata relocation");
+                ++abs64;
             } else return reject("unexpected allocation relocation section");
         }
+        if(section_eh!=expected_eh)return reject("unexpected allocation EH TLS section count");
     }
-    if(text_sections!=5||rodata_sections!=7)return reject("unexpected allocation text/rodata section closure");
+    if(text_sections!=5||rodata_sections!=7||eh_sites!=66||pc32!=18||plt32!=52||abs64!=16)
+        return reject("unexpected allocation text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
         if(sym.binding==Binding::Local) {
@@ -756,7 +813,7 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>& bytes,
         }
         if(!sym.section) {
             if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||
-               !expected_imports.count(name)||!imports.insert(name).second)return reject("unproved external import "+std::string(name));
+               !expected_imports.count(name)||(name==kSelectedEhTop&&!selected_eh_top_import(object,n))||!imports.insert(name).second)return reject("unproved external import "+std::string(name));
             continue;
         }
         if(sym.visibility!=Visibility::Default||sym.section>=object.sections.size()||!sym.size||

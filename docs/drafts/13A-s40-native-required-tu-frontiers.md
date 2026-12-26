@@ -256,3 +256,11 @@ Actual coherent selected CP23 ELF crossed vector assertion to real Strict
 char_traits_core.hpp12:1 class, 64 complete findings, 5.452370389 s;
 inner crossed AST printer dependency to cppgm.cpp29:2 chrono,10.647972776 s.
 Both compile-only originals rc1, no object/link/target.
+
+## CP24 actual current source frontiers
+After exact descriptor role and clock changes, matching corrected CP24 original
+outer first actual Strict alias cx/stdio.hpp9:1 and native_output.hpp15 class;
+prior descriptor globals and mbstate/position absent in 64 complete findings.
+Original ELF actual5.242580133 s remains char_traits_core.hpp12:1, no object;
+inner actual9.438546114 s crosses chrono to cppgm.cpp31:2 ctime. Both compile-only
+original rc1/no target/link. No repeated sema/CX source probe.

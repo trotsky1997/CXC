@@ -7,6 +7,7 @@
 
 #include "native/image/executable_file.h"
 #include "native/link/runtime_library.h"
+#include "../../../../sdk/runtime/include/cx/native_thread_control_abi.hpp"
 #include "native/link/gpu_symbols.h"
 #include "native/link/link_input_validation.h"
 #include "aarch64/link.h"
@@ -92,7 +93,7 @@ enum LinkerSymbol : uint8_t
 	kInitEnd,
 	kFiniStart,
 	kFiniEnd,
-	kGotBase, kTlsTemplate, kTlsTemplateLimit, kTlsBlock, kTlsPointer
+	kGotBase, kTlsTemplate, kTlsTemplateLimit, kTlsBlock, kTlsPointer, kTlsAlignment
 };
 
 struct GlobalSymbol
@@ -201,7 +202,7 @@ private:
 	std::vector<uint8_t> data_;
 	uint64_t bss_ = 0;
     bool has_tls_=false;
-    uint64_t tls_template_offset_=0,tls_file_bytes_=0,tls_memory_bytes_=0,tls_align_=8;
+    uint64_t tls_template_offset_=0,tls_file_bytes_=0,tls_memory_bytes_=0,tls_align_=alignof(cx::native::thread_abi::Control);
     uint64_t tls_block_offset_=0,tls_pointer_offset_=0;
 
 	uint64_t array_bounds_[4] = { 0, 0, 0, 0 };     // init start/end, fini start/end in constants
@@ -237,6 +238,14 @@ bool Linker::add_object(uint32_t index)
         stats_.input_sections_checked+=checked.sections;
         stats_.input_symbols_checked+=checked.symbols;
         stats_.input_relocations_checked+=checked.relocations;
+        for(uint32_t i=1;i<file.symbols.size();++i) {
+            const auto& symbol=file.symbols[i];
+            if(symbol.section==object::kUndefinedSection ||
+               !native_thread_state_reserved(file.symbol_name(i))) continue;
+            if(file.path!="<runtime library>")
+                return fail(file.path+": native runtime thread state is exclusively linker-owned: "+file.symbol_name(i));
+            if(symbol.type==object::SymbolType::Tls) ++stats_.runtime_thread_state_symbols;
+        }
     }
 	if (target_model::is_aarch64(target_))
 		for (const auto& symbol : file.symbols)
@@ -613,9 +622,10 @@ bool Linker::add_runtime()
 		}
 	}
     if(has_tls_) {
-        const char* const tls_bounds[]={kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer};
-        for(uint32_t i=0;i<4;++i) {
+        const char* const tls_bounds[]={kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer,kTlsTemplateAlignment};
+        for(uint32_t i=0;i<5;++i) {
             const auto found=names_.find(key_of(tls_bounds[i]));
+            if(i==4 && !found) continue; // alignment only requested by actual consumers
             if(!found || globals_[*found].state!=State::Undefined)
                 return fail("static TLS startup boundary is not exclusively linker-defined");
             globals_[*found].state=State::Linker;
@@ -850,13 +860,16 @@ bool Linker::place_static_tls() {
     segment_align_[kData]=std::max(segment_align_[kData],tls_align_);
     segment_align_[kBss]=std::max(segment_align_[kBss],tls_align_);
     tls_block_offset_=align_up(bss_,tls_align_);
-    if(tls_block_offset_>kMaxSegment || tls_memory_bytes_+16>kMaxSegment-tls_block_offset_)
+    constexpr uint64_t control=sizeof(cx::native::thread_abi::Control);
+    if(tls_block_offset_>kMaxSegment || tls_memory_bytes_+control>kMaxSegment-tls_block_offset_)
         return fail("static TLS initial thread storage exceeds address limit");
     tls_pointer_offset_=tls_block_offset_+tls_memory_bytes_;
-    bss_=tls_pointer_offset_+16;
+    bss_=tls_pointer_offset_+control;
     stats_.runtime_tls_file_bytes=tls_file_bytes_;
     stats_.runtime_tls_memory_bytes=tls_memory_bytes_;
-    stats_.runtime_tls_block_bytes=tls_memory_bytes_+16;
+    stats_.runtime_tls_block_bytes=tls_memory_bytes_+control;
+    stats_.runtime_tls_alignment=tls_align_;
+    stats_.runtime_tls_control_bytes=control;
     return true;
 }
 
@@ -1003,6 +1016,7 @@ void Linker::assign_addresses()
             else if(global.offset==kTlsTemplateLimit) global.address=layout_.tls_address+tls_file_bytes_;
             else if(global.offset==kTlsBlock) global.address=layout_.bss_address+tls_block_offset_;
             else if(global.offset==kTlsPointer) global.address=layout_.bss_address+tls_pointer_offset_;
+            else if(global.offset==kTlsAlignment) global.address=tls_align_; // absolute value, never dereferenced
             else global.address=layout_.rodata_address+array_bounds_[global.offset];
 			break;
 		case State::Weak:

@@ -309,3 +309,21 @@ native_descriptor_linux.hpp11/12 global objects then actual stdio aliases;
 64 complete diagnostics (type_traits_core33, allocator7 etc), 11.737062639 s
 actual/13.777550588 s outer, inventory709/14074231 B, one actual source attempted,
 0 object/link/test/Native generation. No source or Strict proof waiver.
+
+## CP24 exact isolated first thread-state and selected archive gate
+Actual first coherent maintenance46 CXX+link40.176149405 s, all3 stamps unchanged,
+producer34799232 B. Full selected runtime first rejected functional unexpected
+text relocation. Actual matching stdio-only0.265407143 s and default core
+thread-state19/19 actual single-thread layout, host encoder unit passed
+(4.196429310 s CLI), no worker execution. Actual identical installer flags on
+three affected providers measured functional5168 B/30, allocation10832 B/66,
+stdexcept32328 B/294 true zero-addend TPOFF32 __cppgm_eh_top UND GLOBAL STT_TLS.
+Exact validator-only1 CXX+link6.964071353 s then full selected retry rejected
+memory text group with actual string-literal pointer comparison warning. Correct
+only lexical name std::string_view, one affected CXX+link4.451299009 s, final
+34803648 B producer, all3 stamps unchanged. Full selected accepted0.376255938 s
+(35303095 B), EH archive controls6/6 and clock installed+3 archive controls
+passed. Original CXC actual10.371942933 s (709 inventory14086691 B), first
+selected stdio type alias instead of descriptor globals, 64 complete findings,
+zero accepted object/link/test/G2. No whole Native generation and no worker
+concurrency claim.

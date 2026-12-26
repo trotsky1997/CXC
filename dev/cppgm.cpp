@@ -26,7 +26,7 @@
 #include "syntax/module_intent_printer.h"
 #include "syntax/syntax_unit.h"
 
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstdlib>
 #include <ctime>
 #if CPPGM_TELEMETRY_ENABLED
@@ -928,10 +928,9 @@ private:
 	unique_ptr<PreprocessorOptions> alternate_;
 };
 
-double milliseconds_since(chrono::steady_clock::time_point start)
-{
-	return chrono::duration<double, milli>(chrono::steady_clock::now() - start).count();
-}
+using cxc::support::phase_now;
+using cxc::support::milliseconds_since;
+using cxc::support::PhaseMark;
 
 // `--stats` (spec section 9): one line of work counters, phase times and
 // the process's peak RSS so far per translation unit, on standard error.
@@ -997,7 +996,7 @@ int run_emit_ast_mode(vector<string> args)
 		const auto& path = invocation.inputs[i];
 		try
 		{
-			const auto start = chrono::steady_clock::now();
+			const auto start = phase_now();
 			unique_ptr<syntax::SyntaxUnit> unit(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
 			syntax::ModuleIntentDocument document;
 			bool module_view = false;
@@ -1025,7 +1024,7 @@ int run_emit_ast_mode(vector<string> args)
 					return EXIT_FAILURE;
 				}
 			const auto parse_ms = milliseconds_since(start);
-			const auto print_start = chrono::steady_clock::now();
+			const auto print_start = phase_now();
 			if (!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
 			    !(module_view?syntax::PrintModuleIntentDocument(document,out):syntax::PrintTranslationUnit(unit->tree(),out))||
 			    !dump_bytes::write_report(out,"end translation unit\n"))
@@ -1121,7 +1120,7 @@ int run_emit_types_mode(vector<string> args)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
+			const PhaseMark parse_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
@@ -1135,7 +1134,7 @@ int run_emit_types_mode(vector<string> args)
                     return EXIT_FAILURE;
                 }
 			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
+			const PhaseMark analyze_start = phase_now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			// The parser's name bindings estimate the unit's (scope, name) pairs.
 			graph.names.reserve(unit.counters().bindings);
@@ -1162,7 +1161,7 @@ int run_emit_types_mode(vector<string> args)
 				throw unit.locate(e);
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
+			const PhaseMark print_start = phase_now();
 			if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
 			   !sema::PrintTypesDump(graph,out)||
 			   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
@@ -1331,7 +1330,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
+			const PhaseMark parse_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
@@ -1346,7 +1345,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 						return EXIT_FAILURE;
 					}
 			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
+			const PhaseMark analyze_start = phase_now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			graph.names.reserve(unit.counters().bindings);
 			try
@@ -1377,7 +1376,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				throw unit.locate(e);
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
+			const PhaseMark print_start = phase_now();
 			if (editor_facts)
 			{
 				const auto lexical_usage = unit.lexical_usage();
@@ -1546,7 +1545,7 @@ int run_emit_lowir_mode(vector<string> args)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point front_start = chrono::steady_clock::now();
+			const PhaseMark front_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			lowering.set_exceptions(options.modes.exceptions);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
@@ -1586,7 +1585,7 @@ int run_emit_lowir_mode(vector<string> args)
 				throw unit.locate(e);
 			}
 			front_ms += milliseconds_since(front_start);
-			const chrono::steady_clock::time_point lower_start = chrono::steady_clock::now();
+			const PhaseMark lower_start = phase_now();
 			try
 			{
 				lowering.lower_unit(unit.tree(), graph, analyzer);
@@ -1659,7 +1658,7 @@ int run_emit_lowir_mode(vector<string> args)
 		if (validate && !lowir::validate_constructed_program(program, diagnostic))
 			throw InternalError("optimized LowIR is invalid: " + lowir::describe(program, diagnostic));
 	}
-	const chrono::steady_clock::time_point write_start = chrono::steady_clock::now();
+	const PhaseMark write_start = phase_now();
 	driver::NativeOutputTransaction transaction(invocation.outfile);
 	string staged;
 	const bool written = transaction.stage_external(staged) &&

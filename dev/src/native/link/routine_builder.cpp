@@ -94,6 +94,14 @@ lowir::SymbolId RuntimeProgram::global(const char* spelling, uint64_t bytes)
 	return symbol;
 }
 
+lowir::SymbolId RuntimeProgram::thread_state(const char* spelling, uint64_t bytes)
+{
+    const auto symbol = global(spelling, bytes);
+    if (thread_state_tls_)
+        program_.symbols[symbol].metadata.storage = ir_model::GSM_THREAD_LOCAL;
+    return symbol;
+}
+
 lowir::SymbolId RuntimeProgram::words(const char* spelling, std::initializer_list<DataWord> items)
 {
 	const lowir::SymbolId symbol = program_.symbol_for(name(spelling));

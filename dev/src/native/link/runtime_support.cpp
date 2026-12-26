@@ -489,7 +489,7 @@ void Support::exit_handlers()
 	// atexit's and __cxa_atexit's list, and __cxa_thread_atexit's (the one
 	// thread's objects, which __cppgm_exit destroys first, 3.6.3p1).
 	const SymbolId head = runtime_.global("__cppgm_atexit_head", 0);
-	const SymbolId thread_head = runtime_.global("__cppgm_thread_atexit_head", 0);
+	const SymbolId thread_head = runtime_.thread_state("__cppgm_thread_atexit_head", 0);
 	const SymbolId symbols[4] = { fn("atexit", Kind::I32, { Kind::Ptr }, true),
 		fn("__cxa_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
 		fn("__cxa_thread_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
@@ -500,8 +500,13 @@ void Support::exit_handlers()
 		// ABI entry points share the thread list drained before static exits.
 		const SymbolId list = k >= 2 ? thread_head : head;
 		RoutineBuilder r(runtime_.program(), symbols[k]);
-		const Value node = r.call(Kind::Ptr, allocate(), { r.integer(24) });
-		r.store(Kind::Ptr, r.param(0), node);
+        const Value node = r.call(Kind::Ptr, allocate(), { r.integer(24) });
+        const BlockId registered = r.block(), exhausted = r.block();
+        r.branch(r.equal(Kind::Ptr, node, r.integer(0)), exhausted, registered);
+        r.enter(exhausted);
+        r.ret(Kind::I32, r.integer(-1));
+        r.enter(registered);
+        r.store(Kind::Ptr, r.param(0), node);
 		const Value next = r.load(Kind::Ptr, r.address(list));
 		r.store(Kind::Ptr, next, node, 8);
 		r.store(Kind::Ptr, k == 0 ? r.integer(0) : r.param(1), node, 16);
@@ -583,11 +588,11 @@ void Support::type_equal()
 // `object`, a virtual base its type information's address shifted.
 void Support::find_base()
 {
-	const SymbolId target = runtime_.global("__cppgm_search_target", 8);
-	const SymbolId count = runtime_.global("__cppgm_search_count", 8);
-	const SymbolId found = runtime_.global("__cppgm_search_address", 8);
-	const SymbolId reached = runtime_.global("__cppgm_search_public", 8);
-	const SymbolId ambiguous = runtime_.global("__cppgm_search_ambiguous", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_search_target", 8);
+	const SymbolId count = runtime_.thread_state("__cppgm_search_count", 8);
+	const SymbolId found = runtime_.thread_state("__cppgm_search_address", 8);
+	const SymbolId reached = runtime_.thread_state("__cppgm_search_public", 8);
+	const SymbolId ambiguous = runtime_.thread_state("__cppgm_search_ambiguous", 8);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId equal = fn("__cppgm_type_equal", Kind::I64, { Kind::Ptr, Kind::Ptr }, false);
 	const SymbolId symbol = fn("__cppgm_find_base", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::I64 }, true);
@@ -669,11 +674,11 @@ void Support::upcast()
 	const SymbolId find = fn("__cppgm_find_base", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::I64 }, false);
 	const SymbolId symbol = fn("__cppgm_upcast", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true);
 	RoutineBuilder r(runtime_.program(), symbol);
-	const SymbolId target = runtime_.global("__cppgm_search_target", 8);
-	const SymbolId count = runtime_.global("__cppgm_search_count", 8);
-	const SymbolId found = runtime_.global("__cppgm_search_address", 8);
-	const SymbolId reached = runtime_.global("__cppgm_search_public", 8);
-	const SymbolId ambiguous = runtime_.global("__cppgm_search_ambiguous", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_search_target", 8);
+	const SymbolId count = runtime_.thread_state("__cppgm_search_count", 8);
+	const SymbolId found = runtime_.thread_state("__cppgm_search_address", 8);
+	const SymbolId reached = runtime_.thread_state("__cppgm_search_public", 8);
+	const SymbolId ambiguous = runtime_.thread_state("__cppgm_search_ambiguous", 8);
 	r.store(Kind::Ptr, r.param(1), r.address(target));
 	r.store(Kind::I64, r.integer(0), r.address(count));
 	r.store(Kind::I64, r.integer(0), r.address(reached));
@@ -830,10 +835,10 @@ void Support::exceptions()
 	find_base();
 	upcast();
 	do_catch();
-	const SymbolId payload = runtime_.global(kEhPayloadSymbol, 0);
-	const SymbolId selector = runtime_.global(kEhSelectorSymbol, 0);
-	const SymbolId caught = runtime_.global("__cppgm_eh_caught", 8);
-	const SymbolId in_flight = runtime_.global("__cppgm_eh_in_flight", 8);
+	const SymbolId payload = runtime_.thread_state(kEhPayloadSymbol, 0);
+	const SymbolId selector = runtime_.thread_state(kEhSelectorSymbol, 0);
+	const SymbolId caught = runtime_.thread_state("__cppgm_eh_caught", 8);
+	const SymbolId in_flight = runtime_.thread_state("__cppgm_eh_in_flight", 8);
 	const SymbolId dispatch = fn(kEhDispatchSymbol, Kind::Void, {}, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId matches = fn("__cppgm_do_catch", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr, Kind::I64 }, false);
@@ -1040,15 +1045,15 @@ void Support::walk()
 {
 	const SymbolId equal = fn("__cppgm_type_equal", Kind::I64, { Kind::Ptr, Kind::Ptr }, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
-	const SymbolId target = runtime_.global("__cppgm_cast_target", 8);
-	const SymbolId source = runtime_.global("__cppgm_cast_source", 8);
-	const SymbolId source_type = runtime_.global("__cppgm_cast_source_type", 8);
-	const SymbolId source_public = runtime_.global("__cppgm_cast_source_public", 8);
-	const SymbolId down_count = runtime_.global("__cppgm_cast_down_count", 8);
-	const SymbolId down_address = runtime_.global("__cppgm_cast_down_address", 8);
-	const SymbolId cross_count = runtime_.global("__cppgm_cast_cross_count", 8);
-	const SymbolId cross_address = runtime_.global("__cppgm_cast_cross_address", 8);
-	const SymbolId cross_public = runtime_.global("__cppgm_cast_cross_public", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_cast_target", 8);
+	const SymbolId source = runtime_.thread_state("__cppgm_cast_source", 8);
+	const SymbolId source_type = runtime_.thread_state("__cppgm_cast_source_type", 8);
+	const SymbolId source_public = runtime_.thread_state("__cppgm_cast_source_public", 8);
+	const SymbolId down_count = runtime_.thread_state("__cppgm_cast_down_count", 8);
+	const SymbolId down_address = runtime_.thread_state("__cppgm_cast_down_address", 8);
+	const SymbolId cross_count = runtime_.thread_state("__cppgm_cast_cross_count", 8);
+	const SymbolId cross_address = runtime_.thread_state("__cppgm_cast_cross_address", 8);
+	const SymbolId cross_public = runtime_.thread_state("__cppgm_cast_cross_public", 8);
 	const SymbolId symbol = fn(
 		"__cppgm_cast_walk", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::Ptr, Kind::I64 }, true);
 	RoutineBuilder r(runtime_.program(), symbol);
@@ -1174,30 +1179,30 @@ void Support::dynamic_cast_member()
 	r.ret(Kind::Ptr, r.integer(0));
 	r.enter(cast);
 	for (const char* name : state)
-		r.store(Kind::I64, r.integer(0), r.address(runtime_.global(name, 8)));
-	r.store(Kind::Ptr, r.param(0), r.address(runtime_.global("__cppgm_cast_source", 8)));
-	r.store(Kind::Ptr, r.param(1), r.address(runtime_.global("__cppgm_cast_source_type", 8)));
-	r.store(Kind::Ptr, r.param(2), r.address(runtime_.global("__cppgm_cast_target", 8)));
+		r.store(Kind::I64, r.integer(0), r.address(runtime_.thread_state(name, 8)));
+	r.store(Kind::Ptr, r.param(0), r.address(runtime_.thread_state("__cppgm_cast_source", 8)));
+	r.store(Kind::Ptr, r.param(1), r.address(runtime_.thread_state("__cppgm_cast_source_type", 8)));
+	r.store(Kind::Ptr, r.param(2), r.address(runtime_.thread_state("__cppgm_cast_target", 8)));
 	const Value vtable = r.load(Kind::Ptr, r.param(0));
 	const Value whole = r.at(r.param(0), r.load(Kind::I64, vtable, -16));
 	r.call(Kind::Void, walk_symbol, { r.load(Kind::Ptr, vtable, -8), whole, r.integer(1), r.integer(0), r.integer(0) });
 	const BlockId down = r.block(), not_down = r.block(), source_open = r.block(), unique = r.block();
 	const BlockId open = r.block(), fail = r.block();
 	r.branch(
-		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_down_count", 8))), r.integer(1)),
+		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_down_count", 8))), r.integer(1)),
 		down, not_down);
 	r.enter(down);
-	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.global("__cppgm_cast_down_address", 8))));
+	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.thread_state("__cppgm_cast_down_address", 8))));
 	r.enter(not_down);
-	r.branch(r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_source_public", 8))), source_open, fail);
+	r.branch(r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_source_public", 8))), source_open, fail);
 	r.enter(source_open);
 	r.branch(
-		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_cross_count", 8))), r.integer(1)),
+		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_cross_count", 8))), r.integer(1)),
 		unique, fail);
 	r.enter(unique);
-	r.branch(r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_cross_public", 8))), open, fail);
+	r.branch(r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_cross_public", 8))), open, fail);
 	r.enter(open);
-	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.global("__cppgm_cast_cross_address", 8))));
+	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.thread_state("__cppgm_cast_cross_address", 8))));
 	r.enter(fail);
 	r.ret(Kind::Ptr, r.integer(0));
 }

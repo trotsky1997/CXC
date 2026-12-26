@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "kernel.hpp"
+#include "native_clock_linux.hpp"
 namespace {
 #include "native_descriptor_linux.hpp"
 }
@@ -111,6 +112,9 @@ int publish_staged_output(const char* staged,std::size_t staged_extent,
     if(destination!=1)return destination<0?destination:invalid;
     return cxc_native_descriptor::checked_descriptor_result(
         kernel(264,at_cwd,reinterpret_cast<long>(staged),at_cwd,reinterpret_cast<long>(target)));
+}
+bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept {
+    return cxc_native_clock::read_linux_clock(1,nanoseconds);
 }
 int read_stack_soft_limit(unsigned long long& bytes) noexcept {
     // Linux x86-64 kernel rlimit64 ABI, not a host struct or generic

@@ -3,7 +3,7 @@
 #if __STDC_HOSTED__
 #error "cx Native output uses the selected freestanding FILE runtime"
 #endif
-#include <cstdio>
+#include <cx/stdio.hpp>
 
 namespace cx::native {
 enum class OutputStatus : unsigned char { ok, invalid_input, io_error };

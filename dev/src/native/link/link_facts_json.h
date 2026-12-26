@@ -103,7 +103,8 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
     if(stats.validated_inputs && stats.validated_image && requested==RelocationDevice::cpu) {
         out << ",\"proof\":{\"scope\":\"native-link-scope-v1\",\"target\":\"linux-x86_64\",\"linker\":\"cxclinker\","
                "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true,"
-               "\"runtimeScope\":\"native-runtime-scope-v1\",\"runtimeTlsStartup\":" << (stats.runtime.tls_startup?"true":"false");
+               "\"runtimeScope\":\"native-runtime-scope-v1\",\"runtimeTlsStartup\":" << (stats.runtime.tls_startup?"true":"false")
+               << ",\"runtimeThreadStateTls\":" << (stats.runtime.thread_state_tls?"true":"false");
         struct Field {const char* name;uint64_t count;};
         const Field fields[]={
             {"objects",stats.objects},{"archiveInputs",stats.archive_inputs},
@@ -118,7 +119,9 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
             {"runtimeSupportObjects",stats.runtime.support_objects},{"runtimeEhMembers",stats.runtime.eh_members},
             {"runtimeRttiMembers",stats.runtime.rtti_members},{"runtimeTlsFileBytes",stats.runtime_tls_file_bytes},
             {"runtimeTlsMemoryBytes",stats.runtime_tls_memory_bytes},{"runtimeTlsBlockBytes",stats.runtime_tls_block_bytes},
-            {"runtimeTlsRelocations",stats.runtime_tls_relocations}};
+            {"runtimeTlsRelocations",stats.runtime_tls_relocations},
+            {"runtimeTlsAlignment",stats.runtime_tls_alignment},{"runtimeTlsControlBytes",stats.runtime_tls_control_bytes},
+            {"runtimeThreadStateSymbols",stats.runtime_thread_state_symbols}};
         for(const auto& field:fields) {out << ',';write_string(out,field.name);out << ':';write_count(out,field.count);}
         if(!stats.sdk_root.empty()) {
             out << ",\"sdkScope\":\"native-sdk-installed-v1\",\"sdkRoot\":";

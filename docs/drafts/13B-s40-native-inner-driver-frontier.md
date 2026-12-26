@@ -82,3 +82,8 @@ to dev/cppgm.cpp29:2 missing chrono in10.647972776 s (one actual original compil
 rc1, no object/link/target). Raw /evidence/S40/receipts/cxc-distinct-inner-g1-cp23-dump-byte-boundary.
 Actual original ast_printer.cpp ordinary source accepted226328 B/65 physical
 inputs after counted-output migration, not a full Strict acceptance.
+
+CP24 coherent original inner crossed chrono to cppgm.cpp31:2 <ctime>
+in9.438546114 s. Actual causal phase clock provider direct and matching installed
+read-only queries passed; no object/link/target on original inner. Raw
+/evidence/S40/receipts/cxc-distinct-required-tu-g1-cp24-thread-state-clock.

@@ -41,4 +41,7 @@ int publish_staged_output(const char* staged,std::size_t staged_extent,
 // Return 0 and publish bytes on success (all bits one means infinity),
 // negative errno and leave caller output unchanged on failure. No setter.
 int read_stack_soft_limit(unsigned long long& bytes) noexcept;
+// Actual Linux CLOCK_MONOTONIC in normalized u64 nanoseconds, opaque epoch.
+// False on OS/representation failure; caller output untouched. No setter.
+bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept;
 }
