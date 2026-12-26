@@ -3,6 +3,8 @@
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
 #include "driver/native_module_import.h"
+#include "driver/native_diagnostic_facts.h"
+#include "sema/native_typed_facts.h"
 #include "sema/native_module_provider.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
@@ -345,6 +347,13 @@ struct Invocation
     std::vector<NativeModuleImportMapping> module_imports;
     std::string module_import_facts;
     NativeModuleImportPlan* module_import_result=nullptr;
+    std::string typed_facts_output,diagnostic_facts_output;
+    sema::NativeTypedFactsReport* typed_facts_result=nullptr;
+    NativeDiagnosticReport* diagnostic_result=nullptr;
+    std::vector<std::string> report_original_outputs;
+    std::string report_original_object;
+    bool* report_alias_invalid=nullptr;
+    bool* report_strict_rejected=nullptr;
 	std::string link_facts_output;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
@@ -1005,6 +1014,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         }
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
+        else if(starts_with(arg,"--typed-facts=")||starts_with(arg,"--diagnostic-facts=")) {
+            auto& slot=starts_with(arg,"--typed-facts=")?invocation.typed_facts_output:invocation.diagnostic_facts_output;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(value.empty()||value=="-"||!slot.empty())throw InvocationError("native facts require one explicit output file");
+            slot=value;
+        }
         else if(starts_with(arg,"--module-import=")) {
             const auto value=arg.substr(sizeof("--module-import=")-1);
             const auto delim=value.find('=');
@@ -1522,16 +1537,31 @@ void write_side_dependencies(
 std::string default_output_name(const Invocation& invocation, const Input& input);
 std::string side_dependencies_path(const Invocation& invocation, const std::string& path);
 
+void record_native_diagnostic(const Invocation& invocation,std::string_view stage,std::string_view message,
+    const SourcePositions* positions=nullptr,uint32_t location=kNoLocation,std::string_view code={})
+{
+    if(invocation.diagnostic_result)
+        invocation.diagnostic_result->add(stage,"error",message,positions,location,code);
+}
+
 bool strict_result(const Invocation& invocation, const NativeStrictReport& report)
 {
-    for (const auto& d : report.findings)
+    for (const auto& d : report.findings) {
         std::cerr << "ERROR: " << d.file << ':' << d.line << ':' << d.column
                   << " [" << d.code << "] " << d.message << '\n';
+        if(invocation.diagnostic_result) {
+            std::optional<NativeDiagnosticPoint> point;
+            if(!d.file.empty()&&d.line&&d.column)point=NativeDiagnosticPoint{d.file,d.line,d.column,{}};
+            invocation.diagnostic_result->add_at("strict","error",d.message,std::move(point),d.code);
+        }
+    }
     if (!report.publish(invocation.safety_report_output)) {
         std::cerr << "ERROR: cannot publish native safety report " << invocation.safety_report_output << '\n';
         return false;
     }
-    return report.accepted();
+    const bool accepted=report.accepted();
+    if(!accepted&&invocation.report_strict_rejected)*invocation.report_strict_rejected=true;
+    return accepted;
 }
 
 // Reuse the read-only, typed LowIR scalar initialization dataflow. A graph
@@ -1665,11 +1695,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 	lowering.set_zero_automatic_variables(invocation.zero_automatic_variables);
 	{
 		syntax::SyntaxUnit unit(options, path);
+        if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
         const bool provider=invocation.module_result!=nullptr;
         const bool importer=invocation.module_import_result!=nullptr;
-        if (!(provider?unit.parse_module_provider(provider_document,invocation.module_provider):
-              importer?unit.parse_module_importer(provider_document):unit.parse()))
+        const bool parsed=provider?unit.parse_module_provider(provider_document,invocation.module_provider):
+                          importer?unit.parse_module_importer(provider_document):unit.parse();
+        if(!invocation.report_original_outputs.empty()) {
+            for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
+                if(!output.empty()&&cxc::gpu_compile::same_compile_facts_path(header,output)) {
+                    if(invocation.report_alias_invalid)*invocation.report_alias_invalid=true;
+                    const char* message="native facts output is the same as a selected header";
+                    std::cerr<<"ERROR: "<<message<<'\n';record_native_diagnostic(invocation,"driver",message);return false;
+                }
+        }
+        if (!parsed)
 		{
 			if (const auto* module = unit.unsupported_module())
 			{
@@ -1690,7 +1730,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             uint32_t location;std::string error;
             if(!load_native_module_imports(provider_document,invocation.module_imports,options.cxx_edition,
                  *invocation.module_import_result,location,error)) {
-                std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';return false;
+                std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';
+                record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
         }
 		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
@@ -1718,11 +1759,35 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 analyzer.analyze(unit.tree(),&plan.specs,&module_bindings,&module_calls);
                 plan.semantic=sema::CheckNativeModuleImport(module_bindings,module_calls,graph,options.cxx_edition);
                 if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records) {
-                    for(const auto& finding:plan.semantic.findings)
+                    for(const auto& finding:plan.semantic.findings) {
                         std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
+                        record_native_diagnostic(invocation,"semantic",finding.message,&unit.positions(),finding.location);
+                    }
                     return false;
                 }
             } else analyzer.analyze(unit.tree());
+            if(invocation.typed_facts_result) {
+                std::vector<sema::NativeTypedImport> imports;
+                std::vector<sema::NativeTypedImportOrigin> origins;
+                if(importer) {
+                    auto& plan=*invocation.module_import_result;
+                    std::unordered_map<const NativeModuleBmiRecord*,std::string> modules;
+                    for(const auto& m:plan.modules) {
+                        imports.push_back({m.name,m.path});
+                        for(const auto& r:m.bmi.exports)modules.emplace(&r,m.name);
+                    }
+                    for(const auto& b:module_bindings) {
+                        const auto it=modules.find(b.record);
+                        if(it!=modules.end()&&b.binding&&b.binding->entity)
+                            origins.push_back({b.binding->entity,it->second});
+                    }
+                }
+                auto& facts=*invocation.typed_facts_result;
+                if(!facts.collect(unit,path,options.cxx_edition,invocation.native_strict,imports,origins)) {
+                    std::cerr<<"ERROR: "<<facts.error<<'\n';record_native_diagnostic(invocation,"semantic",facts.error);
+                    return false;
+                }
+            }
             std::vector<const sema::FunctionEntity*> checked_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
@@ -2025,11 +2090,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		}
 		catch (const sema::SemanticError& e)
 		{
+            record_native_diagnostic(invocation,"semantic",e.what(),&unit.positions(),e.location());
 			std::cerr << "ERROR: " << unit.describe(e.location(), e.what()) << std::endl;
 			return false;
 		}
 		catch (const lower::LoweringError& e)
 		{
+            record_native_diagnostic(invocation,"lowering",e.what(),&unit.positions(),e.location());
 			std::cerr << "ERROR: " << unit.describe(e.location(), e.what()) << std::endl;
 			return false;
 		}
@@ -2192,7 +2259,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = !invocation.native_strict && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !invocation.native_strict && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
@@ -2229,6 +2296,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
             return true;
         lowering.finish();
+        if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {
             auto& plan=*invocation.module_import_result;
             std::unordered_map<std::string,const NativeModuleBmiRecord*> records;
@@ -2420,11 +2488,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// report.
 	catch (const PreprocessError& e)
 	{
+        record_native_diagnostic(invocation,"preprocess",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
 	catch (const lower::LoweringError& e)
 	{
+        record_native_diagnostic(invocation,"lowering",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
@@ -2435,21 +2505,26 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.findings.push_back({"CXN0001","native machine lowering failed: "+std::string(e.what()),input->name,0,0,true});
             return strict_result(invocation,strict);
         }
+        record_native_diagnostic(invocation,"machine",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
 	catch (const abi_mangle::EncodingError& e)
 	{
+        record_native_diagnostic(invocation,"machine",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
 	catch (const LimitError& e)
 	{
+        record_native_diagnostic(invocation,"driver",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
-	if (invocation.stats)
+	if (invocation.stats) {
 		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
+        sema::report_native_typed_facts_stats(std::cerr,object.path,invocation.typed_facts_result);
+    }
 	report_census(stats);
 	return true;
 }
@@ -2655,6 +2730,7 @@ bool write_native_output(
 	if (written)
 		return true;
 	std::cerr << "ERROR: " << error << std::endl;
+    record_native_diagnostic(invocation,"driver",error);
 	return false;
 }
 
@@ -2747,9 +2823,10 @@ int compile_module_provider(Invocation& invocation)
 // resolution and physical object; it does not certify a provider body.
 int compile_module_importer(Invocation& invocation)
 {
-    const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
+    const auto fail=[&](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';record_native_diagnostic(invocation,"driver",e);return EXIT_FAILURE;};
     const auto& input=invocation.inputs.front();
     const auto& output=invocation.output;
+    const auto& original=invocation.report_original_object.empty()?output:invocation.report_original_object;
     const auto& facts=invocation.module_import_facts;
     check_output(invocation,output);check_output(invocation,facts);
     if(cxc::gpu_compile::same_compile_facts_path(output,facts))
@@ -2763,7 +2840,7 @@ int compile_module_importer(Invocation& invocation)
     if(!object_stage.prepare(output,error)||!facts_stage.prepare(facts,error))return fail(error);
     NativeModuleImportPlan plan;invocation.module_import_result=&plan;
     native::object::ObjectFile object;
-    if(!compile_input(input,invocation,object_eh_model(output),object))return EXIT_FAILURE;
+    if(!compile_input(input,invocation,object_eh_model(original),object))return EXIT_FAILURE;
     if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records)return fail("missing typed module import proof");
     // Confirm every retained imported object reference uses a real decoded
     // C symbol from the actually selected expression identities. Optimizer
@@ -2782,7 +2859,7 @@ int compile_module_importer(Invocation& invocation)
         // as STT_NOTYPE. This does not establish a function type: require its
         // independently checked actual typed LowIR declaration and exact ABI
         // representation. Course .obj keeps STT_FUNC.
-        const auto expected=object_eh_model(output)==native::EhModel::Host?
+        const auto expected=object_eh_model(original)==native::EhModel::Host?
             SymbolType::None:SymbolType::Function;
         if(!lowered.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
            sym.visibility!=Visibility::Default||sym.type!=expected||sym.value!=0||sym.size!=0)
@@ -2811,11 +2888,106 @@ int compile_module_importer(Invocation& invocation)
     }
     {
         std::ofstream f(facts_stage.stage(),std::ios::binary);
-        write_native_module_import_facts(f,plan,input.name,output,elf.size());f.close();
+        write_native_module_import_facts(f,plan,input.name,original,elf.size());f.close();
         if(!f)return fail("cannot stage native module importer facts");
     }
     if(!object_stage.publish(error)||!facts_stage.publish(error))return fail(error);
     object_stage.commit();facts_stage.commit();return EXIT_SUCCESS;
+}
+
+int compile_native_reports(Invocation& invocation,bool importer)
+{
+    const auto original=invocation.output;
+    const auto& input=invocation.inputs.front();
+    const auto dep=invocation.dependencies.mode==MakeDependencies::Mode::SideFile?
+        side_dependencies_path(invocation,input.name):std::string{};
+    // Validate every destination before even reserving sibling staging files.
+    const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
+        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts};
+    for(size_t i=0;i<paths.size();++i) {
+        if(paths[i].empty())continue;
+        if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
+        check_output(invocation,paths[i]);
+        for(size_t j=0;j<i;++j)if(!paths[j].empty()&&cxc::gpu_compile::same_compile_facts_path(paths[i],paths[j]))
+            throw InvocationError("native facts outputs must be distinct");
+        for(const auto& mapping:invocation.module_imports)
+            if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
+                throw InvocationError("native facts output aliases an imported BMI");
+    }
+    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts};
+    std::string error;
+    for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
+        std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+    }
+    sema::NativeTypedFactsReport facts;
+    NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
+    bool alias_invalid=false,strict_rejected=false;
+    invocation.report_strict_rejected=&strict_rejected;
+    invocation.report_original_outputs=paths;invocation.report_original_object=original;
+    invocation.report_alias_invalid=&alias_invalid;
+    if(!paths[1].empty())invocation.typed_facts_result=&facts;
+    if(!paths[2].empty())invocation.diagnostic_result=&diagnostics;
+    if(!paths[3].empty())invocation.safety_report_output=safety.stage();
+    if(!paths[4].empty()) {
+        invocation.dependencies.file=dependency.stage();
+        if(invocation.dependencies.targets.empty())invocation.dependencies.targets.push_back(original);
+    }
+    if(!paths[5].empty())invocation.compile_facts_output=compile_facts.stage();
+    bool ok=false;
+    try {
+        if(importer) {
+            invocation.output=object.stage();invocation.module_import_facts=import_facts.stage();
+            ok=compile_module_importer(invocation)==EXIT_SUCCESS;
+        } else {
+            native::object::ObjectFile obj;std::vector<uint8_t> verified;
+            ok=compile_input(input,invocation,object_eh_model(original),obj,nullptr,
+                             invocation.native_strict?&verified:nullptr);
+            if(ok) {
+                if(invocation.native_strict) {
+                    std::ofstream f(object.stage(),std::ios::binary);
+                    f.write(reinterpret_cast<const char*>(verified.data()),verified.size());f.close();
+                    ok=bool(f)&&!verified.empty();
+                    if(!ok)record_native_diagnostic(invocation,"driver","cannot stage verified native object");
+                } else ok=write_native_output(obj,object.stage(),invocation);
+            }
+        }
+    } catch(const std::exception& e) {
+        std::cerr<<"ERROR: "<<e.what()<<'\n';record_native_diagnostic(invocation,"driver",e.what());ok=false;
+    }
+    if(ok&&!paths[1].empty()){
+        std::ofstream f(typed.stage(),std::ios::binary);
+        ok=facts.write(f);f.close();ok=ok&&bool(f);
+        if(!ok){const char* message="cannot stage complete native typed facts";std::cerr<<"ERROR: "<<message<<'\n';record_native_diagnostic(invocation,"driver",message);}
+    }
+    if(!diagnostics.complete())ok=false;
+    // Preserve the established Strict failure receipt contract, but never
+    // publish an accepted Strict receipt when a later facts stage failed.
+    if(!ok&&!alias_invalid&&strict_rejected&&!paths[3].empty()){
+        if(!safety.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
+        safety.commit();
+    }
+    if(!paths[2].empty()&&!alias_invalid) {
+        // No invented fallback diagnostic. If a failed production path
+        // did not expose any real captured error, mark the capture incomplete.
+        if(!ok&&diagnostics.complete()&&std::none_of(diagnostics.diagnostics.begin(),diagnostics.diagnostics.end(),
+            [](const auto& d){return d.severity=="error";}))++diagnostics.omitted;
+        std::ofstream f(diagnostic.stage(),std::ios::binary);
+        diagnostics.write(f,ok);f.close();
+        if(!f){std::cerr<<"ERROR: cannot stage native diagnostic facts\n";return EXIT_FAILURE;}
+        if(!ok) {
+            if(!diagnostic.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
+            diagnostic.commit();return EXIT_FAILURE;
+        }
+    }
+    if(!ok)return EXIT_FAILURE;
+    // Facts are admitted only together with the actual successful object.
+    // Each rename is reversible until the entire output set is published.
+    for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->publish(error)){
+        std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+    }
+    for(size_t i=0;i<paths.size();++i)if(!paths[i].empty())files[i]->commit();
+    return EXIT_SUCCESS;
 }
 
 // Libraries are link inputs: -c compiles the sources and ignores them.
@@ -3632,6 +3804,15 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
            invocation.source_preprocessor(invocation.inputs.front()).cxx_edition<20)
             throw InvocationError("native module provider requires one C++20+ Linux x86-64 CPU source, Strict -c and explicit module, object, BMI and facts outputs");
     }
+    const bool reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
+    if(reporting&&(provider||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
+       invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+       invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
+       invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
+       invocation.inputs.front().name=="-"||invocation.target!=native::Target::Linux||
+       invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+       invocation.source_preprocessor(invocation.inputs.front()).language!=SourceLanguage::Cxx))
+        throw InvocationError("native facts require one Linux x86-64 CPU C++ -c source and explicit object output");
     if (!invocation.safety_report_output.empty() && !invocation.native_strict)
         throw InvocationError("Native safety report requires strict mode");
     if (invocation.native_strict) {
@@ -3765,6 +3946,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(reporting) return compile_native_reports(invocation,importer);
     if(importer) return compile_module_importer(invocation);
     if(provider) return compile_module_provider(invocation);
 	if (link_for_host(invocation))

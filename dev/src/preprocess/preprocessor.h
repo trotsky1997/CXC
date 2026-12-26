@@ -163,6 +163,11 @@ public:
 	}
 	// Whether the location is in a system header.
 	virtual bool in_system_header(uint32_t location) const = 0;
+    // Only source managers with genuine retained location/token evidence
+    // provide diagnostic extents. A point is never fabricated from a sentinel.
+    virtual bool has_diagnostic_location(uint32_t) const { return false; }
+    virtual bool diagnostic_token_end(uint32_t,uint32_t&) const { return false; }
+
 	// Called only for recognized syntax that predates its introducing edition.
 	virtual bool allow_cxx_extension(
 		uint32_t location, uint8_t edition, const char* message, bool suppressible_in_headers = true) const = 0;
@@ -238,6 +243,19 @@ public:
 	bool written_identifier_range(uint32_t location, const std::string& spelling,
 		WrittenIdentifierRange& range) const override;
 	bool in_system_header(uint32_t location) const override;
+    bool has_diagnostic_location(uint32_t location) const override;
+    bool diagnostic_token_end(uint32_t location,uint32_t& inclusive_end) const override;
+    uint32_t source_error_location(const SourceError&) const;
+    using DiagnosticObserver=void(*)(void*,const SourcePositions&,uint32_t,const char*,const char*,const char*);
+    void observe_diagnostics(void* context,DiagnosticObserver observer)
+    {
+        diagnostic_context_=context;diagnostic_observer_=observer;
+    }
+    void note_diagnostic(uint32_t location,const char* stage,const char* severity,const char* message) const
+    {
+        if(diagnostic_observer_)diagnostic_observer_(diagnostic_context_,*this,location,stage,severity,message);
+    }
+
 	bool allow_cxx_extension(
 		uint32_t location, uint8_t edition, const char* message, bool suppressible_in_headers) const override;
 	bool allow_c_extension(uint32_t location, CEdition edition, const char* message) const override;
@@ -409,6 +427,9 @@ private:
 	// Recorded only from tokens actually returned to the parser. Zero marks a
 	// macro-produced or ambiguous location, never a guessed lexical extent.
 	std::map<uint32_t, uint32_t> written_identifier_ends_;
+    void* diagnostic_context_=nullptr;
+    DiagnosticObserver diagnostic_observer_=nullptr;
+
 	SourceStack source_;
 	MacroExpansionState macro_state_;
 	MacroExpander expander_;

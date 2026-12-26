@@ -34,25 +34,31 @@ bool SyntaxUnit::parse()
 	try
 	{
 		tree_ = parser_.parse_translation_unit();
-		if (tree_ == nullptr)
+		if (tree_ == nullptr) {
+            preprocessor_.note_diagnostic(parser_.error_location(),"parse","error","syntax error");
 			error_ = preprocessor_.describe(parser_.error_location(), "syntax error");
+        }
 	}
 	catch (const UnsupportedNativeModule& e)
 	{
 		unsupported_module_ = e.syntax();
 		has_unsupported_module_ = true;
+        preprocessor_.note_diagnostic(e.location(),"parse","error",e.what());
 		error_ = preprocessor_.describe(e.location(), e.what());
 	}
 	catch (const ParseError& e)
 	{
+        preprocessor_.note_diagnostic(e.location(),"parse","error",e.what());
 		error_ = preprocessor_.describe(e.location(), e.what());
 	}
 	catch (const PreprocessError& e)
 	{
+        preprocessor_.note_diagnostic(e.location(),"preprocess","error",e.what());
 		error_ = preprocessor_.describe(e);
 	}
 	catch (const SourceError& e)
 	{
+        preprocessor_.note_diagnostic(preprocessor_.source_error_location(e),"lex","error",e.what());
 		error_ = preprocessor_.describe(e);
 	}
 	catch (const InternalError& e)
@@ -68,11 +74,12 @@ bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan
     try
     {
         if (parser_.parse_module_intent_document(document, scan, provider)) return true;
+        preprocessor_.note_diagnostic(parser_.error_location(),"parse","error","unsupported or invalid module inspection syntax");
         error_ = preprocessor_.describe(parser_.error_location(), "unsupported or invalid module inspection syntax");
     }
-    catch (const ParseError& e) { error_ = preprocessor_.describe(e.location(), e.what()); }
-    catch (const PreprocessError& e) { error_ = preprocessor_.describe(e); }
-    catch (const SourceError& e) { error_ = preprocessor_.describe(e); }
+    catch (const ParseError& e) { preprocessor_.note_diagnostic(e.location(),"parse","error",e.what()); error_ = preprocessor_.describe(e.location(), e.what()); }
+    catch (const PreprocessError& e) { preprocessor_.note_diagnostic(e.location(),"preprocess","error",e.what()); error_ = preprocessor_.describe(e); }
+    catch (const SourceError& e) { preprocessor_.note_diagnostic(preprocessor_.source_error_location(e),"lex","error",e.what()); error_ = preprocessor_.describe(e); }
     catch (const InternalError& e) { throw locate(e); }
     document = {};
     return false;
@@ -82,6 +89,7 @@ bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std:
 {
     if(!inspect_module_source(document,false,true)) return false;
     const auto fail=[&](uint32_t at,const char* message){
+        preprocessor_.note_diagnostic(at,"parse","error",message);
         error_=preprocessor_.describe(at,message); return false;
     };
     if(document.introducer.kind!="module-interface"||!document.introducer.exported||
@@ -109,6 +117,7 @@ bool SyntaxUnit::parse_module_importer(ModuleIntentDocument& document)
 {
     if(!inspect_module_source(document,false))return false;
     const auto fail=[&](uint32_t at,const char* message){
+        preprocessor_.note_diagnostic(at,"parse","error",message);
         error_=preprocessor_.describe(at,message);return false;
     };
     if(!document.introducer.name.empty()||document.has_global_fragment||document.has_private_fragment)

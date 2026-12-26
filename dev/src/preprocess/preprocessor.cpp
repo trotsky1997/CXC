@@ -792,6 +792,7 @@ bool Preprocessor::allow_extension(uint32_t location, uint8_t group, const char*
 	}
 	if (extension_warnings_ == ExtensionWarnings::Errors)
 		return false;
+	note_diagnostic(location,"preprocess","warning",message);
 	std::cerr << describe(location, message) << '\n';
 	return true;
 }
@@ -812,6 +813,31 @@ uint64_t Preprocessor::column_of(uint32_t location) const
 	if (offset > inclusion.file->buffer().size())
 		offset = static_cast<uint32_t>(inclusion.file->buffer().size());
 	return inclusion.file->physical_column(offset);
+}
+
+bool Preprocessor::has_diagnostic_location(uint32_t location) const
+{
+    if(location==kNoLocation || files_.inclusion_count()==0 || location<files_.inclusion(0).base)
+        return false;
+    const auto& inclusion=files_.inclusion_at(location);
+    return uint64_t(location)-inclusion.base<=inclusion.file->buffer().size();
+}
+
+bool Preprocessor::diagnostic_token_end(uint32_t location,uint32_t& inclusive_end) const
+{
+    const auto token=written_identifier_ends_.find(location);
+    if(token==written_identifier_ends_.end() || token->second<=location || !has_diagnostic_location(location))
+        return false;
+    const auto& inclusion=files_.inclusion_at(location);
+    // Existing retained direct-token index rules exclude macro-produced or
+    // ambiguous source tokens. Only physical written source is a range;
+    // a #line remap remains a point, not a range in an unrelated file.
+    if(!inclusion.file->written_input() ||
+       (!inclusion.earlier.empty() && location>=inclusion.earlier.front().until) ||
+       uint64_t(token->second)-inclusion.base>inclusion.file->buffer().size())
+        return false;
+    inclusive_end=token->second-1;
+    return true;
 }
 
 bool Preprocessor::written_identifier_range(uint32_t location, const std::string& spelling,
@@ -943,6 +969,7 @@ void Preprocessor::report_spaced_splices(const SourceFrame& frame) const
 			continue;
 		if (splice_errors_)
 			throw PreprocessError(location, "backslash and newline separated by space [-Wbackslash-newline-escape]");
+		note_diagnostic(location,"preprocess","warning","backslash and newline separated by space [-Wbackslash-newline-escape]");
 		std::cerr << describe(
 						 location, "warning: backslash and newline separated by space [-Wbackslash-newline-escape]")
 				  << '\n';
@@ -981,13 +1008,19 @@ std::string Preprocessor::describe(uint32_t location, const char* message) const
 	return text.str();
 }
 
+uint32_t Preprocessor::source_error_location(const SourceError& error) const
+{
+    // A lexical error owns a physical offset in the actual current source frame.
+    if(files_.inclusion_count()==0)return kNoLocation;
+    const SourceFrame& frame=source_.current();
+    const uint32_t size=frame.file->buffer().size();
+    return frame.base+(error.offset()<size?error.offset():size);
+}
+
 std::string Preprocessor::describe(const SourceError& error) const
 {
-	// A lexical error comes from the file being read, at an offset in its
-	// image.
-	const SourceFrame& frame = source_.current();
-	const uint32_t size = frame.file->buffer().size();
-	return describe(frame.base + (error.offset() < size ? error.offset() : size), error.what());
+    const uint32_t location=source_error_location(error);
+    return location==kNoLocation?error.what():describe(location,error.what());
 }
 
 PreprocessorCounters Preprocessor::counters() const
