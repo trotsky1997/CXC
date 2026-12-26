@@ -52,6 +52,9 @@ CORE_MODULE_BASE="sysroot/usr/lib/cxc/modules/cx.core"
 SYSTEM_BASE="sysroot/usr/lib/cxc/system"
 SYSTEM_HEADER=SYSTEM_BASE+"/include/cxc/system.h"
 SYSTEM_ARCHIVE=SYSTEM_BASE+"/libcxrt-system.a"
+NETWORK_BASE="sysroot/usr/lib/cxc/network"
+NETWORK_HEADER=NETWORK_BASE+"/include/cxc/network.h"
+NETWORK_ARCHIVE=NETWORK_BASE+"/libcxrt-loopback.a"
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -136,8 +139,9 @@ def publish_new(source,destination):
         raise OSError(ctypes.get_errno(),"cannot publish a new SDK root",str(destination))
 
 def component_selection(values):
-    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system") for x in values):
+    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
+    if values==["network"]:return ["core","network"]
     if values==["system"]:return ["core","system"]
     if values==["core-module"]:return ["core","core-headers","core-module"]
     if values==["core-headers"]:return ["core","core-headers"]
@@ -149,7 +153,7 @@ def main():
     p.add_argument("--root",required=True,type=Path)
     p.add_argument("--target",required=True)
     p.add_argument("--json",action="store_true",required=True)
-    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module or system")
+    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module, system or network")
     p.add_argument("--cx-include",type=Path,help="explicit CX support include directory for public Core selection")
     a=p.parse_args()
     if a.target!="linux-x64":raise ValueError("unsupported Native SDK target: "+a.target)
@@ -158,7 +162,8 @@ def main():
     public_headers="core-headers" in selected
     core_module="core-module" in selected
     system="system" in selected
-    profile="native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
+    network="network" in selected
+    profile="native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
     if public_headers:
@@ -173,7 +178,7 @@ def main():
     compiler=a.compiler.absolute();s=ordinary(compiler)
     if not s.st_mode&0o111:raise ValueError("Native CXC is not executable")
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
-    if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1":
+    if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
     stage=Path(tempfile.mkdtemp(prefix=".cxc-native-sdk-",dir=root.parent))
     committed=False
@@ -255,23 +260,32 @@ def main():
                 core_module_elapsed,core_module_bmi_bytes,core_module_object_bytes,core_module_records=module_elapsed,module_bmi_bytes,module_object_bytes,module_records
                 module_elapsed=module_bmi_bytes=module_object_bytes=module_records=0
         system_header_bytes=system_archive_bytes=system_object_bytes=system_elapsed=system_members=0
-        if system:
-            header=SDK/"native-minimal/system/include/cxc/system.h"
-            system_header_bytes=ordinary(header).st_size
-            if not 0<system_header_bytes<=65536:raise ValueError("invalid bounded native system header")
-            (stage/SYSTEM_HEADER).parent.mkdir(parents=True)
-            shutil.copy2(header,stage/SYSTEM_HEADER)
-            files[SYSTEM_HEADER]={"kind":"native-system-header"}
-            src=SDK/"runtime/system_foundation.cpp";ordinary(src);ordinary(SDK/"runtime/kernel.hpp")
-            obj=build/"system.obj"
-            _,system_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
-            system_object_bytes=ordinary(obj).st_size
-            if not 0<system_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual native system object")
-            image=archive_bytes([("system.obj",obj.read_bytes())])
-            (stage/SYSTEM_ARCHIVE).write_bytes(image)
-            system_archive_bytes=len(image);system_members=1
-            files[SYSTEM_ARCHIVE]={"kind":"native-system-archive"}
+        network_header_bytes=network_archive_bytes=network_object_bytes=network_elapsed=network_members=0
+        if system or network:
+            name="network" if network else "system"
+            header=SDK/"native-minimal"/name/"include/cxc"/(name+".h")
+            header_bytes_selected=ordinary(header).st_size
+            if not 0<header_bytes_selected<=65536:raise ValueError("invalid bounded native selected runtime header")
+            header_dest=NETWORK_HEADER if network else SYSTEM_HEADER
+            archive_dest=NETWORK_ARCHIVE if network else SYSTEM_ARCHIVE
+            (stage/header_dest).parent.mkdir(parents=True)
+            shutil.copy2(header,stage/header_dest)
+            files[header_dest]={"kind":"native-"+name+"-header"}
+            src=SDK/"runtime"/("loopback_foundation.cpp" if network else "system_foundation.cpp")
+            ordinary(src);ordinary(SDK/"runtime/kernel.hpp")
+            member="loopback.obj" if network else "system.obj"
+            obj=build/member
+            _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+            object_bytes=ordinary(obj).st_size
+            if not 0<object_bytes<=MAX_OBJECT:raise ValueError("invalid actual native selected runtime object")
+            image=archive_bytes([(member,obj.read_bytes())])
+            (stage/archive_dest).write_bytes(image)
+            files[archive_dest]={"kind":"native-"+name+"-archive"}
             obj.unlink()
+            if network:
+                network_header_bytes,network_archive_bytes,network_object_bytes,network_elapsed,network_members=header_bytes_selected,len(image),object_bytes,elapsed,1
+            else:
+                system_header_bytes,system_archive_bytes,system_object_bytes,system_elapsed,system_members=header_bytes_selected,len(image),object_bytes,elapsed,1
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -286,7 +300,10 @@ def main():
                 (public_headers and d["components"]["core-headers"]["headerExtentBytes"]!=core_header_bytes) or
                 d["work"]["systemHeaderFiles"]!=int(system) or d["work"]["systemArchiveBytes"]!=system_archive_bytes or
                 d["work"]["systemArchiveMembers"]!=system_members or
-                (system and d["components"]["system"]["headerExtentBytes"]!=system_header_bytes)):
+                (system and d["components"]["system"]["headerExtentBytes"]!=system_header_bytes) or
+                d["work"]["networkHeaderFiles"]!=int(network) or d["work"]["networkArchiveBytes"]!=network_archive_bytes or
+                d["work"]["networkArchiveMembers"]!=network_members or
+                (network and d["components"]["network"]["headerExtentBytes"]!=network_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -315,6 +332,8 @@ def main():
             "coreModuleObjectBytes":core_module_object_bytes,"coreModuleRecords":core_module_records,
             "systemHeaderFiles":int(system),"systemHeaderBytes":system_header_bytes,"systemArchiveBytes":system_archive_bytes,
             "systemObjectBytes":system_object_bytes,"systemArchiveMembers":system_members,"systemCompileElapsedNs":system_elapsed,
+            "networkHeaderFiles":int(network),"networkHeaderBytes":network_header_bytes,"networkArchiveBytes":network_archive_bytes,
+            "networkObjectBytes":network_object_bytes,"networkArchiveMembers":network_members,"networkCompileElapsedNs":network_elapsed,
             "discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)

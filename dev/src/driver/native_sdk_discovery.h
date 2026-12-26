@@ -56,6 +56,7 @@ struct NativeSdkDiscovery
     std::string root, manifest, driver, sysroot, include_dir, runtime_archive, error;
     std::string profile, module_bmi, module_object,core_include_dir,core_module_bmi,core_module_object;
     std::string system_include_dir,system_header,system_archive;
+    std::string network_include_dir,network_header,network_archive;
     // Real OS observations; no hashing, full executable read or fallback.
     uint64_t manifest_bytes = 0, path_probes = 0, driver_bytes = 0;
     uint64_t header_files = 0, header_bytes = 0, archive_bytes = 0, archive_members = 0;
@@ -63,20 +64,25 @@ struct NativeSdkDiscovery
     uint64_t core_header_files=0,core_header_bytes=0,core_header_extent_bytes=0;
     uint64_t core_module_bmi_bytes=0,core_module_object_bytes=0,core_module_records=0;
     std::vector<NativeSdkHeaderInput> header_inputs;
-    std::vector<uint8_t> archive_image,system_archive_image;
+    std::vector<uint8_t> archive_image,system_archive_image,network_archive_image;
     uint64_t system_header_files=0,system_header_bytes=0,system_header_extent_bytes=0,system_archive_bytes=0,system_archive_members=0;
+    uint64_t network_header_files=0,network_header_bytes=0,network_header_extent_bytes=0,network_archive_bytes=0,network_archive_members=0;
     std::vector<NativeModuleBmiRecord> module_exports,core_module_exports;
     bool headers_dir = false, libraries_dir = false;
     bool modules_installed=false,modules_selected=false;
     bool system_installed=false,system_selected=false;
+    bool network_installed=false,network_selected=false;
     bool core_headers_installed=false,core_headers_selected=false,core_module_installed=false,core_module_selected=false;
     bool accepted() const { return error.empty() && !root.empty() && !manifest.empty() && !driver.empty() &&
         !sysroot.empty() && !include_dir.empty() && !runtime_archive.empty() && headers_dir && libraries_dir &&
         header_files==kNativeSdkHeaderCount && archive_members>0 &&
-        (profile=="native-minimal" || profile=="native-modular" || profile=="native-core-headers" || profile=="native-core-module" || profile=="native-system") &&
+        (profile=="native-minimal" || profile=="native-modular" || profile=="native-core-headers" || profile=="native-core-module" || profile=="native-system" || profile=="native-network") &&
         system_installed==(profile=="native-system") &&
         (system_selected ? (system_installed && system_header_files==1 && system_header_extent_bytes && !system_header.empty() && !system_include_dir.empty() && !system_archive.empty() && system_archive_bytes && system_archive_members==1) :
          (system_header.empty() && system_include_dir.empty() && system_archive.empty() && !system_header_files && !system_header_bytes && !system_header_extent_bytes && !system_archive_bytes && !system_archive_members)) &&
+        network_installed==(profile=="native-network") &&
+        (network_selected ? (network_installed && network_header_files==1 && network_header_extent_bytes && !network_header.empty() && !network_include_dir.empty() && !network_archive.empty() && network_archive_bytes && network_archive_members==1) :
+         (network_header.empty() && network_include_dir.empty() && network_archive.empty() && !network_header_files && !network_header_bytes && !network_header_extent_bytes && !network_archive_bytes && !network_archive_members)) &&
         core_headers_installed==(profile=="native-core-headers"||profile=="native-core-module") &&
         core_module_installed==(profile=="native-core-module") &&
         (core_headers_selected ? (core_headers_installed && !core_include_dir.empty() && core_header_files==kNativeSdkCoreHeaderCount && core_header_extent_bytes) :
@@ -91,6 +97,6 @@ struct NativeSdkDiscovery
 };
 
 NativeSdkDiscovery discover_native_sdk(const std::string& root,
-    const std::string& expected_version, bool consume = false,bool select_modules=false,bool select_core_headers=false,bool select_core_module=false,bool select_system=false);
+    const std::string& expected_version, bool consume = false,bool select_modules=false,bool select_core_headers=false,bool select_core_module=false,bool select_system=false,bool select_network=false);
 
 } // namespace driver
