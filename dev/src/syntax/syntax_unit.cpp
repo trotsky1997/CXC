@@ -3,8 +3,9 @@
 
 namespace syntax {
 
-SyntaxUnit::SyntaxUnit(const PreprocessorOptions& options,const std::string& path,bool syntax_only,NativeTuDependencyFacts* dependency_facts)
-	: preprocessor_(options,path,nullptr,dependency_facts), post_tokens_(preprocessor_, &preprocessor_.identifiers(), options.literals,
+SyntaxUnit::SyntaxUnit(const PreprocessorOptions& options,const std::string& path,bool syntax_only,NativeTuDependencyFacts* dependency_facts,
+    std::istream* input,const driver::NativeCpp2SourceMap* cpp2_map)
+	: preprocessor_(options,path,input,dependency_facts,cpp2_map), post_tokens_(preprocessor_, &preprocessor_.identifiers(), options.literals,
 										options.target, options.gnu_c(), options.cxx_edition),
 	  tokens_(post_tokens_, spellings_, options.language == SourceLanguage::C),
 	  parser_(tokens_, preprocessor_.identifiers(), arena_, options.hosted, options.cxx_edition >= 14,

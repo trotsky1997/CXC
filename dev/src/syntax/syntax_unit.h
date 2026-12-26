@@ -23,7 +23,8 @@ public:
 	// Throws PreprocessError if the source cannot be opened. Only syntax-only
 	// exercises use lexical hints for undeclared names.
 	SyntaxUnit(const PreprocessorOptions& options,const std::string& path,bool syntax_only=false,
-        NativeTuDependencyFacts* dependency_facts=nullptr);
+        NativeTuDependencyFacts* dependency_facts=nullptr,std::istream* input=nullptr,
+        const driver::NativeCpp2SourceMap* cpp2_map=nullptr);
 
 	// Parses the unit; false after a preprocessing, lexical or syntax error,
 	// described by error().
