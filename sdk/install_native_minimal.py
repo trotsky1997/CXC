@@ -74,9 +74,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp"))
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"

@@ -7,13 +7,16 @@
 #define _GLIBCXX_ARRAY 1
 #endif
 #include <cstddef>
+#ifndef CX_NATIVE_SELECTED_ARRAY
 #include <compare>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 namespace cx::detail::fixed_array {
-template<class T, std::size_t N> struct storage { T elements[N]; };
-template<class T> struct storage<T, 0> { unsigned char empty; };
+template<class T, std::size_t N> struct storage { using type = T[N]; };
+template<class T> struct storage<T, 0> { using type = unsigned char; };
+#ifndef CX_NATIVE_SELECTED_ARRAY
 template<class T, class U> constexpr auto compare(const T& a, const U& b) {
     if constexpr (requires { a <=> b; }) return a <=> b;
     else {
@@ -22,6 +25,7 @@ template<class T, class U> constexpr auto compare(const T& a, const U& b) {
         return std::weak_ordering::equivalent;
     }
 }
+#endif
 }
 namespace std {
 template<class T, size_t N> struct array {
@@ -34,18 +38,20 @@ template<class T, size_t N> struct array {
     using const_pointer = const T*;
     using iterator = T*;
     using const_iterator = const T*;
+#ifndef CX_NATIVE_SELECTED_ARRAY
     using reverse_iterator = std::reverse_iterator<iterator>;
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+#endif
     // Public storage keeps aggregate initialization and automatic element
     // lifetime. N==0 constructs no T and imposes no T default constructor.
-    cx::detail::fixed_array::storage<T,N> storage_;
+    typename cx::detail::fixed_array::storage<T,N>::type storage_;
 
     constexpr pointer data() noexcept {
-        if constexpr (N) return storage_.elements;
+        if constexpr (N) return storage_;
         else return nullptr;
     }
     constexpr const_pointer data() const noexcept {
-        if constexpr (N) return storage_.elements;
+        if constexpr (N) return storage_;
         else return nullptr;
     }
     constexpr iterator begin() noexcept { return data(); }
@@ -54,12 +60,14 @@ template<class T, size_t N> struct array {
     constexpr iterator end() noexcept { if constexpr (N) return data()+N; else return data(); }
     constexpr const_iterator end() const noexcept { if constexpr (N) return data()+N; else return data(); }
     constexpr const_iterator cend() const noexcept { return end(); }
+#ifndef CX_NATIVE_SELECTED_ARRAY
     constexpr reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
     constexpr const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
     constexpr const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
     constexpr reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
     constexpr const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
     constexpr const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+#endif
     [[nodiscard]] constexpr bool empty() const noexcept { return N == 0; }
     constexpr size_type size() const noexcept { return N; }
     constexpr size_type max_size() const noexcept { return N; }
@@ -71,9 +79,11 @@ template<class T, size_t N> struct array {
         if (index >= N) __builtin_trap();
         return data()[index];
     }
+#ifndef CX_NATIVE_SELECTED_ARRAY
     // This no-exception runtime traps rather than throwing out_of_range.
     constexpr reference at(size_type index) { return (*this)[index]; }
     constexpr const_reference at(size_type index) const { return (*this)[index]; }
+#endif
     constexpr reference front() noexcept { return (*this)[0]; }
     constexpr const_reference front() const noexcept { return (*this)[0]; }
     constexpr reference back() noexcept { return (*this)[N ? N-1 : 0]; }
@@ -81,6 +91,7 @@ template<class T, size_t N> struct array {
     constexpr void fill(const T& value) {
         if constexpr (N) for (size_type i=0;i<N;++i) data()[i]=value;
     }
+#ifndef CX_NATIVE_SELECTED_ARRAY
     constexpr void swap(array& other) noexcept(N == 0 || is_nothrow_swappable_v<T>)
         requires(N == 0 || is_swappable_v<T>) {
         if constexpr (N) for (size_type i=0;i<N;++i) {
@@ -88,7 +99,9 @@ template<class T, size_t N> struct array {
             swap(data()[i],other.data()[i]);
         }
     }
+#endif
 };
+#ifndef CX_NATIVE_SELECTED_ARRAY
 template<class T, class... U> requires((is_same_v<T,U>) && ...)
 array(T,U...) -> array<T,1+sizeof...(U)>;
 template<class T,size_t N> constexpr void swap(array<T,N>& a,array<T,N>& b)
@@ -126,14 +139,15 @@ template<size_t I,class T,size_t N> constexpr const T&& get(const array<T,N>&& a
 }
 namespace __cx_array {
 template<class T,size_t N,size_t...I> constexpr auto copy(T(&a)[N],index_sequence<I...>) {
-    return array<remove_cv_t<T>,N>{{{a[I]...}}};
+    return array<remove_cv_t<T>,N>{{a[I]...}};
 }
 template<class T,size_t N,size_t...I> constexpr auto move(T(&a)[N],index_sequence<I...>) {
-    return array<remove_cv_t<T>,N>{{{std::move(a[I])...}}};
+    return array<remove_cv_t<T>,N>{{std::move(a[I])...}};
 }
 }
 template<class T,size_t N> requires(!is_array_v<T> && is_constructible_v<remove_cv_t<T>,T&>)
 constexpr auto to_array(T(&a)[N]) { return __cx_array::copy(a,make_index_sequence<N>{}); }
 template<class T,size_t N> requires(!is_array_v<T> && is_constructible_v<remove_cv_t<T>,T&&>)
 constexpr auto to_array(T(&&a)[N]) { return __cx_array::move(a,make_index_sequence<N>{}); }
+#endif
 }

@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Explicit selected fixed ownership profile. Unsupported tuple,
+// comparison/reverse and throwing at operations are not declared.
+#define CX_NATIVE_SELECTED_ARRAY 1
+#include <cx/array.hpp>
+#undef CX_NATIVE_SELECTED_ARRAY

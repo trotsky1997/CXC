@@ -1,0 +1,47 @@
+# S40: observed distinct required CXC translation-unit frontiers
+
+The prior actual Native Strict original entry receipt has the real
+Make-derived 709-source inventory, one failed entry compile, and no
+accepted generation. As part of the current dependency frontiers, select
+three genuinely independent existing inventory rows only:
+`sema/constant_floating` (actual constant floating semantics producer),
+`native/object/elf_object_writer` (actual native object producer), and
+`opt/cfg_cleanup` (actual CFG optimization). Each is a required own
+source, not a reduced stand-in. Their actual lexical dependency shapes
+differ from the entry driver and from one another, so this separates
+blocked headers or language support without repeating the known finite
+vector rejection in the original entry.
+
+The narrow diagnostic runner reads the actual previous receipt and
+preserves compiler identity, source root, working directory, Strict
+Native target/SDK options and its actual per-source inventory flags.
+Only source, task-owned output, and report paths change. It checks one
+actual compile process and no additional executable or network attempt
+for each row, exact diagnostic acceptance/refusal and output absence
+on actual rejection; successful source-only evidence would not count
+as a link, full product or generation. Save actual raw stdout/stderr,
+trace, exit, structured diagnostics, and available safety/dependency
+facts. Three bounded distinct compile-only actions are the entire
+current probe, no target execution, no host fallback or full selfhost
+claim. The prior original entry and its evidence remain untouched.
+
+Actual observations pending.
+
+The first actual observation run completed in 2.270687752 s (parallel
+observer span 2.140695832 s). All three selected rows were present
+in the exact required inventory and independently refused by the
+actual current Native Strict compiler:
+
+| Required original row | Actual source frontier | Compile wall | Object |
+| --- | --- | ---: | ---: |
+| `sema/constant_floating` (7804 source bytes) | `dev/src/sema/semantic_graph.h:4:2` missing `<stdexcept>` | 0.830346247 s | 0 |
+| `native/object/elf_object_writer` (31857 bytes) | `dev/src/native/object/elf_object_writer.cpp:6:2` missing `<fstream>` | 2.075093336 s | 0 |
+| `opt/cfg_cleanup` (32060 bytes) | `dev/src/opt/cfg_cleanup.cpp:2:2` missing `<queue>` | 0.633808048 s | 0 |
+
+All actual compiler exits 1, each distinct complete preprocess
+diagnostic; no output object, link, target, external compiler or
+network attempt. Observer exit 0 verifies that evidence only, not
+product acceptance. These are three new nonduplicate prerequisite
+families (owned standard exception, actual file stream boundary,
+container work queue), now ordered by genuine required source needs.
+Both selfhost generations remain unaccepted; no repeated entry compile.

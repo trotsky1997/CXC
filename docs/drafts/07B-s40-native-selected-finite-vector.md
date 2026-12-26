@@ -208,3 +208,32 @@ construction. Same source Strict exited 1 in 1.800314562 s,
 64 complete diagnostics, no object. Five audited actions,
 one actual executable each, no alternate compiler or external
 connection. No broad previous vector or argv gate repeated.
+
+### Original CXC production next dependency
+
+The actual selected limits/array/counter full original CXC
+attempt reached the finite vector static assertion in
+native_vector.hpp:311:5–17 through actual cxc_platform.h:17
+and cxc.cpp:3. Its diagnostic has no instantiation trace
+and no false concrete identity is inferred. The earliest
+actual unsupported declaration in the original include
+sequence is cxc_interpret_input_plan.h:20 vector<InputLowering>,
+with the actual InputLowering containing two owned strings
+and a vector<string>. The original header has only
+supported string/size_t vectors in its other visible uses.
+A focused actual original-header isolated compile with the
+same installed selected Native C++29 Strict context checks
+this real source boundary, no replaced aggregate or full
+driver duplicate, before considering genuine generalized
+element lifetime and allocation.
+
+Actual original-header isolated compile returned 1 with
+the same complete selected semantic static assertion
+native_vector.hpp:311:5–17, 1.243240019 s compiler,
+1.344010228 s outer. No object, link or target.
+This independently confirms the production header
+dependency rather than guessing a type from the original
+driver diagnostic. The header itself declares the
+InputLowering vector above; its actual subsequent body
+copies nested owned strings and vector arguments. No
+duplicate original full driver attempted.

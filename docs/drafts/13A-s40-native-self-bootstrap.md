@@ -114,3 +114,25 @@ actual preprocess diagnostic, zero omitted; no safety acceptance or
 dependency success was recorded. This is a measured dependency-frontier
 advance only; neither repository has completed its own-source Native
 Strict bootstrap.
+
+### Selected limits and array frontier
+
+The actual next maintenance producer includes the selected finite limits
+and fixed array headers, and the real device-counter production helper
+extraction; matching installed limits/array and independent actual
+device-counter gates returned 42. The original required real
+`dev/cxc.cpp` was attempted with that new actual Native Strict producer
+and matching combined freestanding sysroot, preserving the real complete
+Make inventory of 709 source paths / 14,030,361 bytes. It crossed the
+previous `<limits>` preprocessing boundary and reached an actual
+semantic rejection in the installed finite vector implementation:
+`cx/native_vector.hpp:311:5..17`, static assertion failed for the
+explicit `supported<T>` predicate, reached via installed vector and the
+actual source inclusion `dev/cxc_platform.h:17` from `dev/cxc.cpp:3`.
+The exact unsupported production instantiation must be identified and
+implemented without broadening the finite trait permissively. Actual
+compile returned 1 in 8.179041091 s; the whole traced attempt 1 in
+10.317901399 s. One complete diagnostic, zero omitted, zero object
+bytes, one attempted / zero accepted / 708 not attempted in G1;
+no link, no G2 attempted / accepted (709 not attempted). This is a
+different actual semantic dependency frontier, not full bootstrap.

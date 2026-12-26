@@ -51,7 +51,7 @@ inline constexpr std::size_t kNativeSdkErrnoHeaderCount=sizeof(kNativeSdkErrnoHe
 inline constexpr const char* kNativeSdkStdioHeaderNames[]={"cstdio","cx/stdio.hpp","cx/stdio_text.hpp","cx/stdio_position.hpp","cx/mbstate.hpp","cx/error_text.hpp","cx/error_string_buffer.hpp"};
 inline constexpr std::size_t kNativeSdkStdioHeaderCount=sizeof(kNativeSdkStdioHeaderNames)/sizeof(kNativeSdkStdioHeaderNames[0]);
 inline constexpr std::size_t kNativeSdkStdioMemberCount=10;
-inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp"};
+inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp"};
 inline constexpr std::size_t kNativeSdkFreestandingHeaderCount=sizeof(kNativeSdkFreestandingHeaderNames)/sizeof(kNativeSdkFreestandingHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/freestanding_cstdlib.hpp"};
