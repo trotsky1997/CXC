@@ -85,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxc", required=True, type=Path)
     parser.add_argument("--cc", required=True, type=Path)
+    parser.add_argument("--native-only", action="store_true", help="assemble original source with the actual CXC integrated assembler")
     parser.add_argument("--ar", required=True, type=Path)
     parser.add_argument("--scratch", required=True, type=Path)
     args = parser.parse_args()
@@ -99,11 +100,13 @@ def main():
         for name, source in (("start", START), ("outer", OUTER),
                              ("inner", INNER), ("optional", OPTIONAL)):
             (directory / f"{name}.s").write_text(source, encoding="ascii")
-            require_exit([cc, "-m64", "-c", f"{name}.s", "-o", f"{name}.o"], directory)
+            assembler = [cxc,"--backend=native","--compile-device=cpu","-x","assembler-with-cpp"] if args.native_only else [cc]
+            require_exit([*assembler, "-m64", "-c", f"{name}.s", "-o", f"{name}.o"], directory)
 
         require_exit([ar, "rcs", "libouter.a", "outer.o"], directory)
         require_exit([ar, "rcs", "libinner.a", "inner.o", "optional.o"], directory)
         link = [cxc, "--internal-link", "-nostdlib", "--compile-device=cpu", "start.o"]
+        if args.native_only: link.insert(1,"--backend=native")
         require_exit([*link, "libouter.a", "libinner.a", "-o", "ordered"], directory)
         # The weak reference must remain unresolved, so the optional member stays unselected.
         require_exit([directory / "ordered"], directory, expected=37)

@@ -99,7 +99,23 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
         }
         out.put('}');
     }
-    out << "]}";
+    out << "]";
+    if(stats.validated_inputs && stats.validated_image && requested==RelocationDevice::cpu) {
+        out << ",\"proof\":{\"scope\":\"native-link-scope-v1\",\"target\":\"linux-x86_64\",\"linker\":\"cxclinker\","
+               "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true";
+        struct Field {const char* name;uint64_t count;};
+        const Field fields[]={
+            {"objects",stats.objects},{"archiveInputs",stats.archive_inputs},
+            {"archiveMembersDecoded",stats.archive_member_decodes},{"archiveMembersSelected",stats.device_archive_selected_members},
+            {"inputSectionsChecked",stats.input_sections_checked},{"inputSymbolsChecked",stats.input_symbols_checked},
+            {"inputRelocationsChecked",stats.input_relocations_checked},{"sections",stats.sections},{"symbols",stats.symbols},
+            {"relocations",stats.relocations},{"entryAddress",stats.entry_address},{"textBytes",stats.text_bytes},
+            {"rodataBytes",stats.rodata_bytes},{"dataBytes",stats.data_bytes},{"bssBytes",stats.bss_bytes},
+            {"executableBytes",stats.executable_bytes}};
+        for(const auto& field:fields) {out << ',';write_string(out,field.name);out << ':';write_count(out,field.count);}
+        out << '}';
+    }
+    out << '}';
     return static_cast<bool>(out);
 }
 

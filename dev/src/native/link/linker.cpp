@@ -8,6 +8,7 @@
 #include "native/image/executable_file.h"
 #include "native/link/runtime_library.h"
 #include "native/link/gpu_symbols.h"
+#include "native/link/link_input_validation.h"
 #include "aarch64/link.h"
 #include "support/flat_map.h"
 
@@ -28,6 +29,8 @@ const uint64_t kNoSlot = ~static_cast<uint64_t>(0);
 // and the zero-filled storage (the user half of the address space).
 const uint64_t kMaxAlign = 1ull << 24;
 const uint64_t kMaxSegment = 1ull << 46;
+// Bound actual file-backed buffers before reserve or alignment padding.
+const uint64_t kMaxFileBytes=512ull<<20;
 
 double milliseconds_since(std::chrono::steady_clock::time_point start)
 {
@@ -155,7 +158,7 @@ private:
 	bool check_undefined();
 	bool layout();
 	bool place(uint32_t object, uint32_t section, std::vector<uint8_t>* buffer, uint8_t segment, uint8_t fill);
-	void assign_got();
+	bool assign_got();
 	void assign_addresses();
 	bool relocate();
 	bool relocate_device_section(uint32_t object, uint32_t section, std::vector<uint8_t>& segment,
@@ -220,6 +223,14 @@ bool Linker::add_object(uint32_t index)
 	ObjectFile& file = objects_[index];
 	if (file.architecture != target_model::describe(target_).architecture)
 		return fail(file.path + ": object architecture differs from link target");
+    if(target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu) {
+        ::native::link::LinkInputValidationStats checked;
+        if(!::native::link::validate_x86_link_input(file,checked,error_)) return false;
+        stats_.input_objects_checked+=checked.objects;
+        stats_.input_sections_checked+=checked.sections;
+        stats_.input_symbols_checked+=checked.symbols;
+        stats_.input_relocations_checked+=checked.relocations;
+    }
 	if (target_model::is_aarch64(target_))
 		for (const auto& symbol : file.symbols)
 			if (symbol.type == object::SymbolType::Tls)
@@ -647,7 +658,7 @@ bool Linker::place(uint32_t object, uint32_t section, std::vector<uint8_t>* buff
 	if (buffer == nullptr)
 	{
 		bss_ = align_up(bss_, from.align);
-		if (from.size > kMaxSegment - bss_)
+		if (bss_>kMaxSegment || from.size > kMaxSegment - bss_)
 			return fail(objects_[object].path + ": zero-filled storage beyond the address space");
 		offset = bss_;
 		bss_ += from.size;
@@ -655,6 +666,8 @@ bool Linker::place(uint32_t object, uint32_t section, std::vector<uint8_t>* buff
 	else
 	{
 		offset = align_up(buffer->size(), from.align);
+        if(offset>kMaxFileBytes || from.size>kMaxFileBytes-offset)
+            return fail(objects_[object].path+": file-backed segment exceeds native link size limit");
 		buffer->resize(offset, fill);
 		buffer->insert(buffer->end(), from.bytes.begin(), from.bytes.end());
 		// The relocations are applied to the segment's copy.
@@ -683,8 +696,12 @@ bool Linker::layout()
 				: kind == SectionKind::Rodata || kind == SectionKind::InitArray || kind == SectionKind::FiniArray
 				? kRodata
 				: 0;
-			if (segment != 0)
-				sizes[segment] = align_up(sizes[segment], section.align) + section.size;
+			if (segment != 0) {
+                const uint64_t aligned=align_up(sizes[segment],section.align);
+                if(aligned>kMaxFileBytes || section.size>kMaxFileBytes-aligned)
+                    return fail(objects_[o].path+": file-backed segment exceeds native link size limit");
+                sizes[segment]=aligned+section.size;
+            }
 		}
 	}
 	text_.reserve(sizes[kText]);
@@ -753,7 +770,7 @@ bool Linker::layout()
 		if (global.state != State::Common)
 			continue;
 		const uint64_t align = global.common_align == 0 ? 1 : global.common_align;
-		if (align > kMaxAlign || global.common_size > kMaxSegment - align_up(bss_, align))
+		if (align > kMaxAlign || align_up(bss_,align)>kMaxSegment || global.common_size > kMaxSegment - align_up(bss_, align))
 			return fail("common symbol " + std::string(global.name.text, global.name.length) + " is too large");
 		if (align > segment_align_[kBss])
 			segment_align_[kBss] = align;
@@ -761,11 +778,10 @@ bool Linker::layout()
 		global.offset = bss_;
 		bss_ += global.common_size;
 	}
-	assign_got();
-	return true;
+	return assign_got();
 }
 
-void Linker::assign_got()
+bool Linker::assign_got()
 {
 	// One slot per symbol a GOT-relative reference names.
 	data_.resize(align_up(data_.size(), 8), 0);
@@ -788,6 +804,7 @@ void Linker::assign_got()
 					if (globals_[g].got == kNoSlot)
 					{
 						globals_[g].got = data_.size();
+                        if(data_.size()>kMaxFileBytes-8) return fail("GOT exceeds native link size limit");
 						data_.resize(data_.size() + 8, 0);
 						++stats_.got_slots;
 					}
@@ -797,12 +814,14 @@ void Linker::assign_got()
 				if (local_got_.find(key) == nullptr)
 				{
 					local_got_.insert(key, data_.size());
+                    if(data_.size()>kMaxFileBytes-8) return fail("GOT exceeds native link size limit");
 					data_.resize(data_.size() + 8, 0);
 					++stats_.got_slots;
 				}
 			}
 		}
 	}
+    return true;
 }
 
 uint64_t Linker::segment_address(uint8_t segment) const
@@ -945,6 +964,15 @@ bool Linker::apply(uint32_t object, const Relocation& relocation, uint8_t* field
 	if (target_model::is_aarch64(target_))
 		return aarch64::apply_relocation(relocation.type, field, room, symbol + relocation.addend, place, error_);
 	const uint64_t got = layout_.data_address + got_base_;
+    if(target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu) {
+        unsigned width=0; uint64_t value=0;
+        if(!::native::link::compute_x86_relocation(relocation.type,symbol,relocation.addend,place,got,width,value))
+            return fail(objects_[object].path+": relocation value out of range or unsupported for "+std::string(objects_[object].symbol_name(relocation.symbol)));
+        if(width>room) return fail(objects_[object].path+": relocation outside its section");
+        for(unsigned k=0;k<width;++k) field[k]=static_cast<uint8_t>(value>>(8*k));
+        return true;
+    }
+
 	if (relocation.type == object::R_X86_64_GOTOFF64)
 		symbol -= got;
 	else if (relocation.type == object::R_X86_64_GOTPC32 || relocation.type == object::R_X86_64_GOTPC64)
@@ -1194,6 +1222,7 @@ bool Linker::relocate()
 			}
 			for (const Relocation& relocation : relocations)
 			{
+                if(target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu && relocation.type==object::R_X86_64_NONE) {++stats_.relocations;continue;}
 				if (relocation.offset >= size)
 					return fail(file.path + ": relocation outside its section");
 				if (!apply(o, relocation, buffer->data() + location.offset + relocation.offset,
@@ -1260,6 +1289,22 @@ bool Linker::link(const std::string& output)
 		entry = names_.find(key_of("main"));
 	if (entry == nullptr || globals_[*entry].state == State::Undefined)
 		return fail("no process entry");
+    const bool checked=target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu;
+    if(checked) {
+        const auto& g=globals_[*entry];
+        if((g.state!=State::Strong && g.state!=State::Weak) ||
+           g.object>=objects_.size() || g.symbol>=objects_[g.object].symbols.size())
+            return fail("process entry is not a text definition");
+        const auto& sym=objects_[g.object].symbols[g.symbol];
+        if(sym.section>=objects_[g.object].sections.size() ||
+           location_[g.object][sym.section].segment!=kText ||
+           sym.value>=objects_[g.object].sections[sym.section].size ||
+           g.address<layout_.text_address || g.address-layout_.text_address>=text_.size())
+            return fail("process entry is not a text definition");
+        stats_.validated_inputs=stats_.input_objects_checked==objects_.size();
+        if(!stats_.validated_inputs) return fail("native linker input proof incomplete");
+        stats_.entry_address=g.address;
+    }
 	stats_.objects = objects_.size();
 	stats_.symbols = globals_.size();
 	stats_.text_bytes = text_.size();
@@ -1268,8 +1313,14 @@ bool Linker::link(const std::string& output)
 	stats_.bss_bytes = bss_;
 	const bool written = write_executable_file(
 		output, layout_, text_, rodata_, data_, bss_, globals_[*entry].address, error_);
+    bool valid=written;
+    if(written && checked) {
+        valid=::native::link::validate_x86_link_image(output,layout_,stats_.entry_address,
+            text_.size(),rodata_.size(),data_.size(),bss_,stats_.executable_bytes,error_);
+        stats_.validated_image=valid;
+    }
 	stats_.link_ms = milliseconds_since(start);
-	return written;
+	return valid;
 }
 
 } // namespace

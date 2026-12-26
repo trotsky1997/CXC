@@ -72,6 +72,12 @@ struct LinkStats
 	telemetry::Counter relocations = 0;
 	telemetry::Counter got_slots = 0;
 	telemetry::Counter runtime_members = 0;
+    uint64_t archive_inputs=0,archive_member_decodes=0,archive_prior_object_visits=0,archive_prior_symbol_visits=0;
+    uint64_t archive_selected_symbol_visits=0,archive_wanted_visits=0,archive_index_lookups=0,archive_index_hits=0,archive_synthetic_main_moves=0;
+    uint64_t input_sections_checked=0,input_symbols_checked=0,input_relocations_checked=0,input_objects_checked=0;
+    uint64_t entry_address=0,executable_bytes=0;
+    bool validated_inputs=false,validated_image=false;
+
 	telemetry::Counter text_bytes = 0;
 	telemetry::Counter rodata_bytes = 0;
 	telemetry::Counter data_bytes = 0;

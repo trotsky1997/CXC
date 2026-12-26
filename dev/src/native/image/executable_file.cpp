@@ -135,7 +135,7 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 		error = "cannot write " + path;
 		return false;
 	}
-	chmod(path.c_str(), kExecutableMode);
+	if(chmod(path.c_str(), kExecutableMode)!=0) {error="cannot set executable mode on "+path;return false;}
 	return true;
 }
 

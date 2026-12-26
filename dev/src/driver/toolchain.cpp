@@ -1,6 +1,7 @@
 #include "driver/toolchain.h"
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
+#include "driver/native_link_transaction.h"
 #include "sema/native_strict_scope.h"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -2583,6 +2584,7 @@ int link_mode(const Invocation& invocation)
 	std::vector<native::object::ObjectFile> objects;
 	objects.reserve(invocation.inputs.size() + 2);
 	native::LinkStats stats;
+    native::link::ArchiveSelectionState archive_selection;
 	auto relocation_device = native::link::RelocationDevice::cpu;
 	if (invocation.preprocessor.source_lex.compile_device == cxc::gpu_compile::Device::gpu)
 		relocation_device = native::link::RelocationDevice::gpu;
@@ -2636,6 +2638,8 @@ int link_mode(const Invocation& invocation)
 			continue;
 		}
 		const std::string path = input.kind == Input::Kind::Library ? find_library(invocation, input.name) : input.name;
+        if (cxc::gpu_compile::same_compile_facts_path(path,output))
+            throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
             cxc::gpu_compile::same_compile_facts_path(path, invocation.link_facts_output))
             throw InvocationError("link facts path is the same as a linker input");
@@ -2645,9 +2649,19 @@ int link_mode(const Invocation& invocation)
 		{
 			native::link::ArchiveDeviceBatch archive;
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
-			    relocation_device, &archive);
+			    relocation_device, &archive,
+                invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr);
 			if (archive.archive)
 			{
+                ++stats.archive_inputs;
+                stats.archive_member_decodes+=archive.member_decodes;
+                stats.archive_prior_object_visits+=archive.prior_object_visits;
+                stats.archive_prior_symbol_visits+=archive.prior_symbol_visits;
+                stats.archive_selected_symbol_visits+=archive.selected_symbol_visits;
+                stats.archive_wanted_visits+=archive.wanted_visits;
+                stats.archive_index_lookups+=archive.index_lookups;
+                stats.archive_index_hits+=archive.index_hits;
+                stats.archive_synthetic_main_moves+=archive.synthetic_main_moves;
 				stats.device_archive_cpu_queries += archive.cpu_queries;
 				stats.device_archive_gpu_queries += archive.gpu_queries;
 				stats.device_archive_candidates += archive.candidates;
@@ -2674,7 +2688,13 @@ int link_mode(const Invocation& invocation)
 		}
 	}
 	std::string error;
-	const bool linked = native::link_executable(objects, output, error, &stats, invocation.target,
+    const bool native_proof=invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu;
+    NativeLinkTransactionFile image,facts_stage;
+    if(native_proof && (!image.prepare(output,error) ||
+        (!invocation.link_facts_output.empty() && !facts_stage.prepare(invocation.link_facts_output,error)))) {
+        std::cerr << "ERROR: " << error << std::endl;return EXIT_FAILURE;
+    }
+	const bool linked = native::link_executable(objects, native_proof?image.stage():output, error, &stats, invocation.target,
 		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device);
 #if CPPGM_TELEMETRY_ENABLED
 	print_archives();
@@ -2706,18 +2726,28 @@ int link_mode(const Invocation& invocation)
 	if (!linked)
 	{
 		// No stale executable is left behind (as the host linker removes it).
-		std::remove(output.c_str());
+		if(!native_proof) std::remove(output.c_str());
 		std::cerr << "ERROR: " << error << std::endl;
 		return EXIT_FAILURE;
 	}
     if (!invocation.link_facts_output.empty())
     {
-        std::ofstream facts(invocation.link_facts_output, std::ios::binary);
-        if (!facts || !native::link::emit_link_facts(facts, relocation_device, stats))
+        std::ofstream facts(native_proof?facts_stage.stage():invocation.link_facts_output, std::ios::binary);
+        const bool written=facts && native::link::emit_link_facts(facts, relocation_device, stats);
+        facts.close();
+        if (!written || !facts)
         {
             std::cerr << "ERROR: cannot write " << invocation.link_facts_output << std::endl;
             return EXIT_FAILURE;
         }
+    }
+    if(native_proof) {
+        if(!stats.validated_inputs || !stats.validated_image ||
+           !image.publish(error) || (!invocation.link_facts_output.empty() && !facts_stage.publish(error))) {
+            std::cerr << "ERROR: " << (error.empty()?"native link proof incomplete":error) << std::endl;
+            return EXIT_FAILURE;
+        }
+        image.commit();facts_stage.commit();
     }
 #if CPPGM_TELEMETRY_ENABLED
 	if (invocation.stats)
@@ -2738,6 +2768,20 @@ int link_mode(const Invocation& invocation)
 				  << " device_archive_selected_members=" << stats.device_archive_selected_members
 				  << " device_archive_original_cpu_queries=" << stats.device_archive_original_cpu_queries
 				  << " device_archive_fallbacks=" << stats.device_archive_fallbacks
+                  << " archive_inputs=" << stats.archive_inputs
+                  << " archive_member_decodes=" << stats.archive_member_decodes
+                  << " archive_selected_members=" << stats.device_archive_selected_members
+                  << " archive_prior_object_visits=" << stats.archive_prior_object_visits
+                  << " archive_prior_symbol_visits=" << stats.archive_prior_symbol_visits
+                  << " archive_selected_symbol_visits=" << stats.archive_selected_symbol_visits
+                  << " archive_wanted_visits=" << stats.archive_wanted_visits
+                  << " archive_index_lookups=" << stats.archive_index_lookups
+                  << " archive_index_hits=" << stats.archive_index_hits
+                  << " archive_synthetic_main_moves=" << stats.archive_synthetic_main_moves
+                  << " input_sections_checked=" << stats.input_sections_checked
+                  << " input_symbols_checked=" << stats.input_symbols_checked
+                  << " input_relocations_checked=" << stats.input_relocations_checked
+                  << " executable_bytes=" << stats.executable_bytes
 				  << " runtime_names=" << stats.runtime_members << " text_bytes=" << stats.text_bytes
 				  << " rodata_bytes=" << stats.rodata_bytes << " data_bytes=" << stats.data_bytes
 				  << " bss_bytes=" << stats.bss_bytes << " runtime_ms=" << stats.runtime_ms
