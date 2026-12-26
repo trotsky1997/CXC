@@ -1969,6 +1969,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
+        report.wide_range_lowir_additions+=r.wide_range_additions;report.wide_range_guard_edges+=r.wide_range_guard_edges;
         report.wide_signed_lowir_comparisons+=r.wide_signed_comparisons;report.wide_signed_lowir_narrowings+=r.wide_signed_narrowings;
         report.wide_signed_lowir_literal_negations+=r.wide_signed_literal_negations;report.wide_signed_guard_edges+=r.wide_signed_guard_edges;
         budget-=r.work_steps;
@@ -1993,6 +1994,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
     if(report.wide_comparisons!=report.wide_lowir_comparisons||
        report.wide_subtractions!=report.wide_lowir_subtractions||
        report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions||
+       report.wide_range_additions!=report.wide_range_lowir_additions||
        report.wide_signed_comparisons!=report.wide_signed_lowir_comparisons||report.wide_signed_narrowings!=report.wide_signed_lowir_narrowings||
        report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
         report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction/narrowing/addition proof differs from typed source operations",path,0,0,true});
@@ -2292,6 +2294,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_write_checks += result.byte_write_checks;
                 strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
                 strict->wide_narrowings+=result.wide_narrowings;strict->wide_additions+=result.wide_additions;
+                strict->wide_range_additions+=result.wide_range_additions;
                 strict->wide_signed_comparisons+=result.wide_signed_comparisons;strict->wide_signed_narrowings+=result.wide_signed_narrowings;
                 strict->wide_signed_literal_negations+=result.wide_signed_literal_negations;
                 checked_objects = std::move(result.checked_objects);

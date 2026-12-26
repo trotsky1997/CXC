@@ -4,26 +4,13 @@
 #include "cxc_interpret_input_plan.h"
 #include "src/driver/interpret_module_report.h"
 #include <algorithm>
-#include <sstream>
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
 
 namespace cxc { namespace interpretation {
 inline std::string quote(const std::string& value) {
-    std::ostringstream output;
-    output << '"';
-    for (unsigned char byte : value) {
-        if (byte == '"' || byte == '\\') output << '\\' << static_cast<char>(byte);
-        else if (byte == '\n') output << "\\n";
-        else if (byte == '\r') output << "\\r";
-        else if (byte == '\t') output << "\\t";
-        else if (byte < 0x20) {
-            static const char digits[] = "0123456789abcdef";
-            output << "\\u00" << digits[byte >> 4] << digits[byte & 15];
-        } else output << static_cast<char>(byte);
-    }
-    output << '"'; return output.str();
+    return output::quote_raw(value);
 }
 inline std::string component(const std::string& self, const char* name) {
     const auto slash = self.find_last_of("/\\");
@@ -36,13 +23,17 @@ inline std::string component(const std::string& self, const char* name) {
 }
 inline int failure(const std::string& message, bool json, const std::string& phase = "invocation",
                    int status = 2, const std::string& diagnostics = {}) {
-    if (json) std::cout << "{\"format\":\"cxc.interpret.v1\",\"mode\":\"interpret\",\"ok\":false,\"error\":{\"code\":"
-        << quote(phase) << ",\"message\":" << quote(message) << ",\"rawDiagnostics\":" << quote(diagnostics) << ",\"location\":null}}\n";
-    else { std::cerr << "cxc: " << message << '\n'; if (!diagnostics.empty()) std::cerr << diagnostics; }
+    if (json) (void)output::write_report(output::stdout_sink(),
+        "{\"format\":\"cxc.interpret.v1\",\"mode\":\"interpret\",\"ok\":false,\"error\":{\"code\":",
+        quote(phase),",\"message\":",quote(message),",\"rawDiagnostics\":",quote(diagnostics),",\"location\":null}}\n");
+    else {
+        (void)output::write_report(output::stderr_sink(),"cxc: ",message,'\n');
+        if(!diagnostics.empty())(void)output::write_report(output::stderr_sink(),diagnostics);
+    }
     return status;
 }
 inline int run_component(const Strings& arguments) {
-    if (arguments.empty() || !executable(arguments.front())) { std::cerr << "cxc: execution component is not installed beside this compiler\n"; return 2; }
+    if (arguments.empty() || !executable(arguments.front())) { (void)output::write_report(output::stderr_sink(),"cxc: execution component is not installed beside this compiler\n"); return 2; }
 #ifdef _WIN32
     // Borrow the normal streams only to make the existing owned duplicate-handle
     // list; the Capture must never close the caller's FILE objects.
@@ -51,7 +42,7 @@ inline int run_component(const Strings& arguments) {
     ChildHandles handles;
     const bool inherited = handles.inherit(borrowed);
     borrowed.out = borrowed.err = nullptr;
-    if (!inherited) { std::cerr << "cxc: cannot inherit component stdio\n"; return 2; }
+    if (!inherited) { (void)output::write_report(output::stderr_sink(),"cxc: cannot inherit component stdio\n"); return 2; }
     STARTUPINFOEXW startup = {};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -62,7 +53,7 @@ inline int run_component(const Strings& arguments) {
     InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
     std::vector<unsigned char> storage(size);
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) { std::cerr << "cxc: cannot prepare component launch\n"; return 2; }
+    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) { (void)output::write_report(output::stderr_sink(),"cxc: cannot prepare component launch\n"); return 2; }
     std::wstring command = child_arguments(arguments);
     PROCESS_INFORMATION child = {};
     const bool started = UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -70,7 +61,7 @@ inline int run_component(const Strings& arguments) {
         CreateProcessW(wide(arguments.front()).c_str(), &command[0], nullptr, nullptr, TRUE,
             EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &child);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
-    if (!started) { std::cerr << "cxc: cannot launch execution component\n"; return 2; }
+    if (!started) { (void)output::write_report(output::stderr_sink(),"cxc: cannot launch execution component\n"); return 2; }
     CloseHandle(child.hThread);
     DWORD status = 2;
     const bool waited = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(child.hProcess, &status);
@@ -78,7 +69,7 @@ inline int run_component(const Strings& arguments) {
     return waited ? static_cast<int>(status) : 2;
 #else
     const auto child = fork();
-    if (child < 0) { std::cerr << "cxc: cannot start execution component\n"; return 2; }
+    if (child < 0) { (void)output::write_report(output::stderr_sink(),"cxc: cannot start execution component\n"); return 2; }
     if (child == 0) {
         std::vector<char*> argv;
         for (const auto& argument : arguments) argv.push_back(const_cast<char*>(argument.c_str()));
@@ -97,13 +88,14 @@ inline int module_failure(const driver::InterpretModuleIssue& issue,const std::s
     const std::string message="native C++ interpretation does not load "+issue.kind+
         (issue.name.empty()?std::string{}:" "+issue.name)+" in "+source;
     if(!json)return failure(message,false,"unsupported",status,diagnostics);
-    std::cout<<"{\"format\":\"cxc.interpret.v1\",\"mode\":\"interpret\",\"ok\":false,\"error\":{"
-        "\"code\":\"unsupported\",\"phase\":\"module\",\"feature\":"<<quote(issue.kind)
-        <<",\"message\":"<<quote(message)<<",\"translationUnit\":"<<quote(source)
-        <<",\"module\":{\"name\":"<<quote(issue.name)<<",\"exported\":"<<(issue.exported?"true":"false")
-        <<",\"identity\":null},\"location\":{\"file\":"<<quote(issue.file)
-        <<",\"line\":"<<issue.line<<",\"column\":"<<issue.column
-        <<"},\"rawDiagnostics\":"<<quote(diagnostics)<<"}}\n";
+    (void)output::write_report(output::stdout_sink(),
+        "{\"format\":\"cxc.interpret.v1\",\"mode\":\"interpret\",\"ok\":false,\"error\":{"
+        "\"code\":\"unsupported\",\"phase\":\"module\",\"feature\":",quote(issue.kind),
+        ",\"message\":",quote(message),",\"translationUnit\":",quote(source),
+        ",\"module\":{\"name\":",quote(issue.name),",\"exported\":",issue.exported?"true":"false",
+        ",\"identity\":null},\"location\":{\"file\":",quote(issue.file),
+        ",\"line\":",static_cast<unsigned long long>(issue.line),",\"column\":",static_cast<unsigned long long>(issue.column),
+        "},\"rawDiagnostics\":",quote(diagnostics),"}}\n");
     return status;
 }
 inline std::string captured(FILE* input) {
@@ -162,10 +154,12 @@ int execute(Request& request, Strings frontend, const std::string& self, int (*n
     if (!request.error.empty()) return failure(request.error, request.json);
     const auto interpreter = component(self, "cxc-interpreter");
     if (request.version) {
-        if (request.json) std::cout << "{\"format\":\"cxc.interpret.capabilities/1\",\"mode\":\"interpret\",\"backend\":\"native\",\"machineCode\":false,\"componentPresent\":"
-            << (executable(interpreter) ? "true" : "false") << ",\"zeroArgumentEntry\":true,\"entryArguments\":true,\"entryArgumentMode\":\"typed-scalars-or-owned-argv\",\"cArgv\":true,\"programArgumentsMax\":256,\"programEntry\":\"fixed (i32, target ptr) -> i32\",\"sourceLanguages\":[\"c\",\"c++\"],\"multipleSources\":true,\"maxTranslationUnits\":256,\"namedModules\":false,\"standardLibraryImport\":false,\"fullCppSemantics\":false}\n";
-        else std::cout << "CXC native C/C++ LowIR interpretation (partial, typed scalars and owned program argv)\n";
-        return 0;
+        auto& out=output::stdout_sink();
+        if(request.json) (void)output::write_report(out,
+            "{\"format\":\"cxc.interpret.capabilities/1\",\"mode\":\"interpret\",\"backend\":\"native\",\"machineCode\":false,\"componentPresent\":",
+            executable(interpreter)?"true":"false",",\"zeroArgumentEntry\":true,\"entryArguments\":true,\"entryArgumentMode\":\"typed-scalars-or-owned-argv\",\"cArgv\":true,\"programArgumentsMax\":256,\"programEntry\":\"fixed (i32, target ptr) -> i32\",\"sourceLanguages\":[\"c\",\"c++\"],\"multipleSources\":true,\"maxTranslationUnits\":256,\"namedModules\":false,\"standardLibraryImport\":false,\"fullCppSemantics\":false}\n");
+        else (void)output::write_report(out,"CXC native C/C++ LowIR interpretation (partial, typed scalars and owned program argv)\n");
+        return output::good(out)?0:2;
     }
     if (request.end_options || request.internal_link)
         return failure("interpret mode requires explicit same-language native sources and no link stage; use --interpret-arg KIND:VALUE or explicit --interpret-argv", request.json);
@@ -178,23 +172,23 @@ int execute(Request& request, Strings frontend, const std::string& self, int (*n
         const auto plan = plan_interpret_inputs(frontend, request.rest, request.frontend_rest_offset, "<temporary>");
         if (!plan.supported()) return failure(plan.error, request.json);
         for (const auto& file : plan.files) execution.push_back(file.lowir);
-        if (request.json) {
-            std::cout << "{\"format\":\"cxc.interpret.plan.v1\",\"mode\":\"interpret\",\"machineCode\":false,\"sourceCount\":"
-                << plan.files.size() << ",\"language\":" << quote(plan.language) << ",\"frontendArgv\":"
-                << arguments_json(plan.files.front().argv) << ",\"frontendCommands\":[";
-            for (std::size_t i=0;i<plan.files.size();++i) {
-                if (i) std::cout << ',';
+        auto& out=output::stdout_sink();
+        if(request.json) {
+            if(!output::write_report(out,"{\"format\":\"cxc.interpret.plan.v1\",\"mode\":\"interpret\",\"machineCode\":false,\"sourceCount\":",
+                static_cast<unsigned long long>(plan.files.size()),",\"language\":",quote(plan.language),",\"frontendArgv\":",
+                arguments_json(plan.files.front().argv),",\"frontendCommands\":["))return 2;
+            for(std::size_t i=0;i<plan.files.size();++i) {
+                if(i&&!output::write_report(out,','))return 2;
                 const auto& file=plan.files[i];
-                std::cout << "{\"source\":" << quote(file.source) << ",\"lowir\":" << quote(file.lowir)
-                    << ",\"argv\":" << arguments_json(file.argv) << '}';
+                if(!output::write_report(out,"{\"source\":",quote(file.source),",\"lowir\":",quote(file.lowir),
+                    ",\"argv\":",arguments_json(file.argv),'}'))return 2;
             }
-            std::cout << "],\"capabilities\":{\"namedModules\":false,\"standardLibraryImport\":false},\"interpreterArgv\":" << arguments_json(execution) << "}\n";
+            (void)output::write_report(out,"],\"capabilities\":{\"namedModules\":false,\"standardLibraryImport\":false},\"interpreterArgv\":",arguments_json(execution),"}\n");
         } else {
-            write_input_plan(std::cout,plan);
-            std::cout << "-- interpreter --\n";
-            for(const auto& arg:execution)std::cout << quote(arg) << '\n';
+            if(!write_input_plan(out,plan)||!output::write_report(out,"-- interpreter --\n"))return 2;
+            for(const auto& arg:execution)if(!output::write_raw_quote(out,arg)||!output::write_report(out,'\n'))return 2;
         }
-        return 0;
+        return output::good(out)?0:2;
     }
     if (!executable(interpreter)) return failure("cxc-interpreter is not installed beside this CXC executable", request.json);
     LoweringFiles files;
@@ -222,7 +216,7 @@ int execute(Request& request, Strings frontend, const std::string& self, int (*n
             return failure("native "+plan.language+" lowering failed for "+file.source,
                 request.json,"lowering",status,diagnostics+output);
         }
-        if(!diagnostics.empty())std::cerr<<diagnostics;
+        if(!diagnostics.empty())(void)output::write_report(output::stderr_sink(),diagnostics);
     }
     for(const auto& lowir:files.lowirs)execution.push_back(lowir);
     return run_component(execution);

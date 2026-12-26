@@ -1470,8 +1470,11 @@ class Check {
                     // Exact distinct LP64 unsigned parameter pair, not
                     // arbitrary computed operands or an allocation pointer.
                     const auto* a=named(x.left);const auto* b=named(x.right);
-                    const bool add=x.op==TokenKind::OP_PLUS&&function_&&function_->type&&
-                        function_->type->canonical->param_count==2&&wide_unsigned(function_->type->canonical->element)&&
+                    const auto* signature=function_&&function_->type?function_->type->canonical:nullptr;
+                    const bool range_signature=signature&&signature->param_count==3&&wide_unsigned(signature->params[0])&&
+                        wide_unsigned(signature->params[1])&&wide_unsigned(signature->params[2]);
+                    const bool add=x.op==TokenKind::OP_PLUS&&signature&&
+                        (signature->param_count==2||range_signature)&&wide_unsigned(signature->element)&&
                         a&&b&&a!=b&&a->kind==EntityKind::Parameter&&b->kind==EntityKind::Parameter&&
                         a->owner==function_->scope&&b->owner==function_->scope&&readable(a)&&readable(b)&&
                         wide_unsigned(a->type)&&wide_unsigned(b->type);
@@ -1481,7 +1484,7 @@ class Check {
                         unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction/guarded-addition scope");break;
                     }
                     if(arithmetic_candidate(&x)) {
-                        if(cmp)++out_.wide_comparisons;else if(sub)++out_.wide_subtractions;else ++out_.wide_additions;
+                        if(cmp)++out_.wide_comparisons;else if(sub)++out_.wide_subtractions;else if(range_signature)++out_.wide_range_additions;else ++out_.wide_additions;
                         pending.push_back(x.right);pending.push_back(x.left);
                     }
                     break;

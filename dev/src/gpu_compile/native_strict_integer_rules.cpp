@@ -32,7 +32,16 @@ Range literal(const lowir::FunctionBody& body,Value v,Type t) {
     return all(t);
 }
 constexpr uint64_t allocation_extent_limit=9223372036854775807ull;
-struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false,allocation_sum_bound=false,signed_low=false,signed_high=false;};
+struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false,allocation_sum_bound=false,signed_low=false,signed_high=false;
+    uint32_t range_pairs=0,range_sums=0,range_nonzero=0;
+};
+// At most three immutable actual parameter identities, indexed 0..2.
+// These bit sets have constant size (9 ordered pairs, 27 ordered triples,
+// 3 nonzero facts); no generic affine graph or pointer relation.
+uint32_t pair_bit(uint32_t offset,uint32_t total){return 1u<<(offset*3+total);}
+uint32_t sum_bit(uint32_t total,uint32_t offset,uint32_t count){return 1u<<(total*9+offset*3+count);}
+struct RangeRemaining {uint32_t total=UINT32_MAX,offset=UINT32_MAX,block=UINT32_MAX;};
+struct InputRangeGuard {uint32_t block=UINT32_MAX;bool bound_on_true=false;uint32_t pair=0,sum=0,nonzero=0;};
 // Only two immutable actual parameter origins are admitted to the
 // allocation extent relation. No generic affine or pointer arithmetic.
 struct RemainingExtent {uint32_t parameter=UINT32_MAX,block=UINT32_MAX;};
@@ -76,27 +85,33 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     }
     // Extra state only for actual typed-source-selected truncations or
     // guarded LP64 allocation additions. Other proofs pay nothing.
-    bool narrow=false,allocation_add=false,signed_narrow=false,signed_wide=false;
+    bool narrow=false,allocation_add=false,range_add=false,signed_narrow=false,signed_wide=false;
     if(source_operations)for(auto i:*source_operations) {
         if(!spend())return out;
         if(i<body.instructions.size()) {
             const auto& in=body.instructions[i];
             if(in.op==Opcode::Convert&&in.type.kind()==K::U32&&
                convert_source_type(in).kind()==K::I64)narrow=true;
-            if(in.op==Opcode::Binary&&in.type.kind()==K::I64&&in.sub==static_cast<uint8_t>(B::Add))allocation_add=true;
+            if(in.op==Opcode::Binary&&in.type.kind()==K::I64&&in.sub==static_cast<uint8_t>(B::Add)) {
+                if(body.parameter_count==3)range_add=true;else allocation_add=true;
+            }
             if(in.op==Opcode::Convert&&in.type.kind()==K::I32&&convert_source_type(in).kind()==K::I64)signed_narrow=signed_wide=true;
             const auto pred=static_cast<C>(in.sub);
             if(in.type.kind()==K::I64&&((in.op==Opcode::Unary&&in.sub==static_cast<uint8_t>(UnaryOp::Neg))||
                (in.op==Opcode::Compare&&(pred==C::Lt||pred==C::Le||pred==C::Gt||pred==C::Ge))))signed_wide=true;
         }
     }
-    const bool track_wide=narrow||allocation_add||signed_narrow;
+    const bool track_wide=narrow||allocation_add||range_add||signed_narrow;
     if(signed_narrow&&(body.parameter_count!=1||body.temps.empty()||body.temps[0].type!=Type::scalar(K::I64))) {
         fail(lowir::kNoId,"CXN0001","signed descriptor narrowing requires one actual LP64 scalar parameter");return out;
     }
     if(allocation_add&&(body.parameter_count!=2||body.temps.size()<2||
        body.temps[0].type!=Type::scalar(K::I64)||body.temps[1].type!=Type::scalar(K::I64))) {
         fail(lowir::kNoId,"CXN0001","allocation extent addition requires exactly two actual LP64 scalar parameters");return out;
+    }
+    if(range_add&&(body.parameter_count!=3||body.temps.size()<3||body.temps[0].type!=Type::scalar(K::I64)||
+       body.temps[1].type!=Type::scalar(K::I64)||body.temps[2].type!=Type::scalar(K::I64))) {
+        fail(lowir::kNoId,"CXN0001","input range addition requires exactly three actual LP64 scalar parameters");return out;
     }
     if(track_wide&&(body.parameter_count>1024||body.parameter_count>body.temps.size()||
        body.blocks.size()*uint64_t(body.parameter_count)>budget)) {
@@ -108,6 +123,8 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     std::vector<WideTest> wide_tests(track_wide?body.temps.size():0);
     std::vector<RemainingExtent> remaining(allocation_add?body.temps.size():0);
     std::vector<ExtentGuard> extent_tests(allocation_add?body.temps.size():0);
+    std::vector<RangeRemaining> range_remaining(range_add?body.temps.size():0);
+    std::vector<InputRangeGuard> range_tests(range_add?body.temps.size():0);
     std::vector<SignedWideLiteral> signed_literals(signed_wide?body.temps.size():0);
     std::vector<SignedWideGuard> signed_tests(signed_narrow?body.temps.size():0);
     if(track_wide) {
@@ -160,6 +177,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     if(track_wide)out.state_cells+=body.blocks.size()*uint64_t(body.parameter_count)+
         2*uint64_t(body.temps.size())+3*uint64_t(body.slots.size());
     if(allocation_add)out.state_cells+=body.blocks.size()+2*uint64_t(body.temps.size());
+    if(range_add)out.state_cells+=3*uint64_t(body.blocks.size())+2*uint64_t(body.temps.size());
     if(signed_wide)out.state_cells+=body.temps.size();
     if(signed_narrow)out.state_cells+=2*uint64_t(body.blocks.size())+body.temps.size();
     if(!spend(out.state_cells))return out;
@@ -192,7 +210,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     for(auto b:order){
         auto& state=states[b];
         if(!state.live)continue;
-        if(!spend(state.slots.size()+state.wide_upper.size()+1))return out;
+        if(!spend(state.slots.size()+state.wide_upper.size()+1+(range_add?3:0)))return out;
         std::fill(version.begin(),version.end(),0);
         auto value_type=[&](Value v,Type fallback){return v.is(ValueKind::Temp)&&v.index<body.temps.size()?body.temps[v.index].type:fallback;};
         auto get=[&](Value v,Type t)->Range {
@@ -289,7 +307,19 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     fail(id,"CXN0001","actual unsigned LP64 operation outside checked comparison/subtraction/guarded-addition");
                 else if(add) {
                     const auto x=parameter(a),y=parameter(c);
-                    if(!allocation_add||x>=2||y>=2||x==y||!state.allocation_sum_bound)
+                    if(range_add) {
+                        bool proved=false;
+                        // The two actual add operands must be exactly the
+                        // offset and count of a proved triple, and the
+                        // offset's nonzero sentinel precondition must hold.
+                        if(x<3&&y<3&&x!=y) {
+                            const auto total=3-x-y; // remaining distinct param in {0,1,2}
+                            proved=((state.range_nonzero&(1u<<x))&&(state.range_sums&sum_bit(total,x,y)))||
+                                   ((state.range_nonzero&(1u<<y))&&(state.range_sums&sum_bit(total,y,x)));
+                        }
+                        if(!proved)fail(id,"CXN0001","unsigned LP64 input range addition lacks proved same three-parameter bounds and nonzero offset on every actual CFG path");
+                        else {++out.wide_range_additions;++out.proved;out.proved_instructions.push_back(id);}
+                    }else if(!allocation_add||x>=2||y>=2||x==y||!state.allocation_sum_bound)
                         fail(id,"CXN0001","unsigned LP64 allocation extent addition lacks proved distinct parameter bound on every actual CFG path");
                     else {++out.wide_additions;++out.proved;out.proved_instructions.push_back(id);}
                 } else {
@@ -301,6 +331,19 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                            a.index<wide_origin.size()&&wide_origin[a.index]<body.parameter_count&&
                            c.is(ValueKind::Integer)&&c.index<body.literals.size()&&!body.literals[c.index].high) {
                             wide_tests[r]={wide_origin[a.index],b,predicate==C::Ule,body.literals[c.index].low};
+                        }
+                        if(range_add&&parameter(a)<3) {
+                            const auto x=parameter(a),y=parameter(c);
+                            if((predicate==C::Eq||predicate==C::Ne)&&c.is(ValueKind::Integer)&&c.index<body.literals.size()&&
+                               !body.literals[c.index].high&&!body.literals[c.index].low)
+                                range_tests[r]={b,predicate==C::Ne,0,0,1u<<x};
+                            else if((predicate==C::Ugt||predicate==C::Ule)&&y<3&&x!=y)
+                                range_tests[r]={b,predicate==C::Ule,pair_bit(x,y),0,0};
+                            else if((predicate==C::Ugt||predicate==C::Ule)&&c.is(ValueKind::Temp)&&c.index<range_remaining.size()) {
+                                const auto rem=range_remaining[c.index];
+                                if(rem.block==b&&rem.total<3&&rem.offset<3&&rem.total!=rem.offset&&x!=rem.total&&x!=rem.offset)
+                                    range_tests[r]={b,predicate==C::Ule,0,sum_bit(rem.total,rem.offset,x),0};
+                            }
                         }
                         if(allocation_add&&(predicate==C::Ugt||predicate==C::Ule)&&parameter(a)<2&&
                            c.is(ValueKind::Temp)&&c.index<remaining.size()) {
@@ -316,6 +359,11 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                         ++out.wide_subtractions;
                         if(allocation_add&&literal_extent(a)&&parameter(c)<2&&state.wide_upper[parameter(c)]<=allocation_extent_limit)
                             remaining[r]={parameter(c),b};
+                        if(range_add) {
+                            const auto total=parameter(a),offset=parameter(c);
+                            if(total<3&&offset<3&&total!=offset&&(state.range_pairs&pair_bit(offset,total)))
+                                range_remaining[r]={total,offset,b};
+                        }
                     }
                     ++out.proved;out.proved_instructions.push_back(id);
                 }
@@ -388,12 +436,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
         }
         const auto& term=body.instructions[body.blocks[b].last];
         for(uint32_t j=0;j<successors[b].size();++j) {
-            if(!spend(state.slots.size()+state.wide_upper.size()+1))return out;
+            if(!spend(state.slots.size()+state.wide_upper.size()+1+(range_add?3:0)))return out;
             const auto d=successors[b][j];auto& dst=states[d];
             auto source=state.slots;
             auto wide=state.wide_upper;
             bool allocation_sum=state.allocation_sum_bound;
             bool signed_low=state.signed_low,signed_high=state.signed_high;
+            uint32_t range_pairs=state.range_pairs,range_sums=state.range_sums,range_nonzero=state.range_nonzero;
             if(track_wide&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&
                term.ops[0].index<wide_tests.size()) {
                 const auto t=wide_tests[term.ops[0].index];
@@ -407,6 +456,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                 const auto t=extent_tests[term.ops[0].index];
                 if(t.block==b&&((j==0)==t.bound_on_true)&&!allocation_sum) {
                     allocation_sum=true;++out.wide_addition_guard_edges;
+                }
+            }
+            if(range_add&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<range_tests.size()) {
+                const auto t=range_tests[term.ops[0].index];
+                if(t.block==b&&((j==0)==t.bound_on_true)&&
+                   ((t.pair&~range_pairs)||(t.sum&~range_sums)||(t.nonzero&~range_nonzero))) {
+                    range_pairs|=t.pair;range_sums|=t.sum;range_nonzero|=t.nonzero;++out.wide_range_guard_edges;
                 }
             }
             if(signed_narrow&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<signed_tests.size()) {
@@ -424,7 +480,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     source[t.slot]=narrowed;
                 }
             }
-            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);dst.allocation_sum_bound=allocation_sum;dst.signed_low=signed_low;dst.signed_high=signed_high;}
+            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);dst.allocation_sum_bound=allocation_sum;dst.signed_low=signed_low;dst.signed_high=signed_high;dst.range_pairs=range_pairs;dst.range_sums=range_sums;dst.range_nonzero=range_nonzero;}
             else {
                 for(uint32_t i=0;i<source.size();++i)dst.slots[i]=join(dst.slots[i],source[i]);
                 // A proof at a merge is a must fact, never the strongest
@@ -432,6 +488,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                 for(uint32_t i=0;i<wide.size();++i)dst.wide_upper[i]=std::max(dst.wide_upper[i],wide[i]);
                 dst.allocation_sum_bound=dst.allocation_sum_bound&&allocation_sum;
                 dst.signed_low=dst.signed_low&&signed_low;dst.signed_high=dst.signed_high&&signed_high;
+                dst.range_pairs&=range_pairs;dst.range_sums&=range_sums;dst.range_nonzero&=range_nonzero;
             }
         }
     }
