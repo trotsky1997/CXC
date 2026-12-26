@@ -22,6 +22,7 @@ unsigned scalar_payload(TypeKind kind) {
     switch(kind) {
     case TypeKind::U8:return 1; // actual C++ bool ABI payload, not SSA-only i1
     case TypeKind::I32: case TypeKind::U32:return 4;
+    case TypeKind::Ptr:return 8;
     default:return 0;
     }
 }
@@ -31,7 +32,7 @@ unsigned store_width(TypeKind kind) {
 }
 bool closed_scalar(Type type,bool result=false) {
     const auto kind=type.kind();
-    return (scalar_payload(kind) || (result && kind==TypeKind::Void)) &&
+    return ((scalar_payload(kind)&&kind!=TypeKind::Ptr) || (result && kind==TypeKind::Void)) &&
         type==Type::scalar(kind);
 }
 struct Boundary {
@@ -88,8 +89,10 @@ class Check {
         if(!work(sig.parameter_count+1))return nullptr;
         for(uint32_t i=0;i<sig.parameter_count;++i) {
             const auto& p=program_.parameters[sig.first_parameter+i];
-            if(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||
-               p.alias!=ir_model::PALM_DEFAULT||p.classes||p.object_bytes||
+            const bool borrow=p.type==Type::pointer(8)&&p.pass==ir_model::PPM_BY_ADDRESS&&
+                (p.object_bytes==1||p.object_bytes==4);
+            if((!borrow&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               p.alias!=ir_model::PALM_DEFAULT||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
             }

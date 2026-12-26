@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace cxc { namespace gpu_compile {
 
@@ -49,6 +50,14 @@ LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::Fu
 // physically close exact direct field addresses and full-width accesses.
 LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
     const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions);
+
+// A closed source-program proof supplies the exact typed readonly
+// referent of each actual symbol's parameter position. Void means scalar
+// by value. No input artifact supplies these contracts.
+using LowirBorrowContracts = std::unordered_map<uint32_t,std::vector<lowir::Type>>;
+LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
+    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,
+    uint32_t symbol,const LowirBorrowContracts&);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and

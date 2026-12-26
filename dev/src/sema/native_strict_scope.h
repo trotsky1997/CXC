@@ -9,6 +9,7 @@ namespace sema {
 struct SemanticGraph;
 struct FunctionEntity;
 struct VariableEntity;
+struct NativeStrictSummarySet;
 class Analyzer;
 struct NativeStrictScopeFinding
 {
@@ -19,12 +20,14 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
+struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
     std::vector<NativeStrictObjectIdentity> checked_objects;
+    std::vector<NativeStrictCallEdge> runtime_edges;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -38,6 +41,9 @@ struct NativeStrictScopeResult
     std::size_t object_layout_checks = 0, object_lifetime_checks = 0, member_access_checks = 0, object_call_checks = 0;
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;
+    std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;
+    std::size_t borrow_forward_checks=0, borrow_read_checks=0;
+    std::size_t external_summary_checks=0, external_summary_reuses=0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs
@@ -46,5 +52,6 @@ struct NativeStrictScopeResult
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
-                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer);
+                                               uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
+                                               const NativeStrictSummarySet* summaries=nullptr);
 }
