@@ -33,6 +33,12 @@ extern const char kInitArrayEnd[];
 extern const char kFiniArrayStart[];
 extern const char kFiniArrayEnd[];
 extern const char kEntrySymbol[];
+extern const char kTlsTemplateStart[],kTlsTemplateEnd[],kTlsBlockStart[],kTlsThreadPointer[];
+struct RuntimeBuildStats {
+    uint64_t member_requests=0,member_hits=0,members_built=0,core_objects=0,support_objects=0;
+    uint64_t eh_members=0,rtti_members=0;
+    bool tls_startup=false;
+};
 
 // Whether the library defines `name`.
 bool runtime_provides(const char* name);
@@ -40,6 +46,6 @@ bool runtime_provides(const char* name);
 // Builds the members defining `names` and, when requested, the process
 // entry. Append the resulting objects to `out`.
 bool build_runtime(const std::vector<std::string>& names, std::vector<object::ObjectFile>& out, std::string& error,
-	Target target, bool startup);
+	Target target, bool startup, bool static_tls=false, RuntimeBuildStats* stats=nullptr);
 
 } // namespace native

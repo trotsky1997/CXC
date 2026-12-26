@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='cxc-s12-symbol-') as tmp:
     run(common+['-c',str(src),'-o',str(obj),'--safety-report='+str(report)])
     rows=[json.loads(l) for l in report.read_text().splitlines()]
     s=rows[-1]
-    assert rows[0]['scope']=='native-abi-scope-v1' and rows[0]['frontend']=='CXCfronted',rows
+    assert rows[0]['scope']=='native-runtime-scope-v1' and rows[0]['frontend']=='CXCfronted',rows
     assert s['accepted'] and s['validatedABI'] and s['validatedMachine'] and s['validatedObject'],rows
     assert s['abiFunctions']==s['machineFunctions']+s['machinePrunedFunctions']==4,s
     assert s['abiSymbolChecks']==4 and s['abiMangledSymbols']==2 and s['abiCLinkageSymbols']==2,s

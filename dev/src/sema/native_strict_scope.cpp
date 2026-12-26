@@ -660,6 +660,16 @@ class Check {
             if(!e) {unknown(root->location,"missing typed operand");continue;}
             if(!step(e->location))return;
             ++out_.expressions;
+            // These operations require runtime semantics not witnessed by the
+            // current closed scalar/fixed-field source and physical proof.
+            if(e->kind==ExprKind::Throw) {
+                unknown(e->location,"exception transfer lacks checked Native unwind and cleanup coverage");continue;
+            }
+            if((e->kind==ExprKind::TypeTrait &&
+                static_cast<const TypeTraitExpr&>(*e).keyword==TokenKind::KW_TYPEID) ||
+               (e->kind==ExprKind::Cast && static_cast<const CastExpr&>(*e).cast==TokenKind::KW_DYNAMIC_CAST)) {
+                unknown(e->location,"RTTI operation lacks checked Native dynamic type and lifetime coverage");continue;
+            }
             if(!e->facts || !scalar(e->facts->type,e->kind==ExprKind::Call) || !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
             }
@@ -671,6 +681,22 @@ class Check {
             }
             switch(e->kind) {
             case ExprKind::Literal:case ExprKind::KeywordLiteral:break;
+            case ExprKind::TypeTrait:{
+                const auto& query=static_cast<const TypeTraitExpr&>(*e);
+                // The semantic producer actually computed the noexcept
+                // predicate for its typed, unevaluated operand. The Native
+                // lowerer materializes this Boolean; it never evaluates the
+                // operand or creates a runtime call edge for this query.
+                if(query.keyword!=TokenKind::KW_NOEXCEPT || query.type ||
+                   !query.operand || !query.operand->facts || !query.operand->facts->type ||
+                   !(e->facts->flags&kFolded) || e->facts->entity ||
+                   e->facts->category!=ValueCategory::PRValue ||
+                   e->facts->type->fundamental!=FundamentalType::Bool || e->facts->value>1) {
+                    unknown(e->location,"exception query has no actual typed unevaluated Boolean result");break;
+                }
+                ++out_.noexcept_expression_checks;
+                break;
+            }
             case ExprKind::Id:{
                 const auto* entity=named(e);
                 if(!readable(entity))unknown(e->location,"untracked or nonlocal scalar read");
@@ -788,6 +814,7 @@ class Check {
                     }
                     if(matched) {
                         ++out_.selected_call_checks;
+                        if(!constant_initializer)++out_.runtime_call_checks;
                         if(callee->instantiated)++out_.template_call_checks;
                         if(const auto* predicate=callee->constraint_predicate) {
                             ++out_.constraint_selection_checks;
@@ -847,6 +874,10 @@ class Check {
     }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
         const auto* entity=binding ? binding->entity : nullptr;
+        if(entity && entity->kind==EntityKind::Variable &&
+           static_cast<const VariableEntity*>(entity)->is_thread_local) {
+            unknown(loc,"thread-local object lacks checked Native per-thread lifetime coverage");return;
+        }
         if(!automatic(entity) || entity->kind!=EntityKind::Variable || !binding_identity(binding)) {
             unknown(loc,"untracked or nonautomatic local declaration or canonical type mismatch");return;
         }
@@ -1063,6 +1094,8 @@ class Check {
             case StmtKind::Declaration:decl(static_cast<const DeclarationStmt*>(s)->declaration,work.selection_alias);break;
             case StmtKind::Expression:expr(static_cast<const ExpressionStmt*>(s)->expression,true);break;
             case StmtKind::Return:returned(static_cast<const ValueStmt&>(*s));break;
+            case StmtKind::Throw:case StmtKind::Try:
+                unknown(s->location,"exception transfer lacks checked Native unwind and cleanup coverage");break;
             case StmtKind::While:{
                 const auto& loop=static_cast<const ConditionalLoopStmt&>(*s);
                 if(loop.condition.declaration || !false_condition(loop.condition.expression)) {
@@ -1214,7 +1247,10 @@ class Check {
                             valid=scalar(sig->params[j]) && checked_type(sig->params[j]) && valid;
                         if(!valid)unknown(d->location,"deleted-reason declaration has no proved inert scalar identity");
                         else ++out_.edition_feature_checks;
-                    } else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                    } else if(i.declared && i.declared->entity && i.declared->entity->kind==EntityKind::Variable &&
+                              static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
+                        unknown(d->location,"thread-local object lacks checked Native per-thread lifetime coverage");
+                    else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
                     else if(!explicit_abi_supported(function(i.declared)))
                         unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
                 }
@@ -1295,6 +1331,16 @@ public:
             // worklist and rehash the Entity-keyed definitions map.
             const auto definition=definitions_.at(f);
             ++out_.functions;
+            ++out_.runtime_function_checks;
+            // A written noexcept contract is not a proof of its body.
+            // This observes only an already-resolved concrete semantic
+            // exception specification; the whole body and all selected
+            // runtime callees below still need independent safety checks.
+            if(f->exception_spec) {
+                if(f->noexcept_pending || graph_.throw_specification(f))
+                    unknown(definition.loc,"function exception specification is not a checked concrete Native contract");
+                else if(f->nothrow)++out_.noexcept_function_checks;
+            }
             out_.checked_functions.push_back(f);
             if(!explicit_abi_supported(f))
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");

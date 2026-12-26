@@ -201,15 +201,19 @@ bool Decoder::read_sections()
 		if ((header.flags & kShfAlloc) == 0 || header.type == kShtNote || header.type == kShtX86_64Unwind ||
 			unwind_section(object_.string(section.name)))
 			continue;
-		if ((header.flags & kShfTls) != 0)
-			return fail("thread-local storage sections are not supported");
+		const bool tls = (header.flags & kShfTls) != 0;
+		if (tls && (object_.architecture != target_model::Architecture::X86_64 ||
+			(header.flags & kShfExecinstr) != 0 ||
+			(header.type != kShtProgbits && header.type != kShtNobits)))
+			return fail("unsupported thread-local storage section");
 		switch (header.type)
 		{
 		case kShtProgbits:
-			section.kind = (header.flags & kShfExecinstr) != 0
+			section.kind = tls ? SectionKind::TlsData :
+				(header.flags & kShfExecinstr) != 0
 				? SectionKind::Text
 				: ((header.flags & kShfWrite) != 0 ? SectionKind::Data : SectionKind::Rodata);
-			if ((header.flags & kShfMerge) != 0)
+			if (!tls && (header.flags & kShfMerge) != 0)
 			{
 				if (header.entry_size == 0 || header.entry_size > UINT32_MAX)
 					return fail("invalid mergeable section entry size");
@@ -218,7 +222,7 @@ bool Decoder::read_sections()
 			}
 			break;
 		case kShtNobits:
-			section.kind = SectionKind::Bss;
+			section.kind = tls ? SectionKind::TlsBss : SectionKind::Bss;
 			break;
 		case kShtInitArray:
 		case kShtPreinitArray:
@@ -234,7 +238,7 @@ bool Decoder::read_sections()
 		if ((section.align & (section.align - 1)) != 0)
 			return fail("section alignment is not a power of two");
 		section.size = header.size;
-		if (section.kind != SectionKind::Bss)
+		if (section.kind != SectionKind::Bss && section.kind != SectionKind::TlsBss)
 			section.bytes.assign(at(header.offset), at(header.offset) + header.size);
 	}
 	return true;
@@ -265,12 +269,13 @@ bool Decoder::read_symbols()
 		uint32_t index = static_cast<uint32_t>(get_le(entry + 6, 2));
 		symbol.value = get_le(entry + 8, 8);
 		symbol.size = get_le(entry + 16, 8);
-		if (type == kSttTls)
-			return fail("thread-local symbols are not supported");
+		if (type == kSttTls && object_.architecture != target_model::Architecture::X86_64)
+			return fail("thread-local symbols are not supported for this ELF target");
 		if (type == kSttGnuIfunc)
 			return fail("indirect function symbols are not supported");
 		symbol.binding = bind == kStbLocal ? Binding::Local : (bind == kStbWeak ? Binding::Weak : Binding::Global);
-		symbol.type = type == kSttFunc                 ? SymbolType::Function
+		symbol.type = type == kSttTls                  ? SymbolType::Tls
+			: type == kSttFunc                         ? SymbolType::Function
 			: type == kSttObject || type == kSttCommon ? SymbolType::Object
 			: type == kSttSection                      ? SymbolType::Section
 			: type == kSttFile                         ? SymbolType::File

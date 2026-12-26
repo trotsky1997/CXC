@@ -48,7 +48,8 @@ int x86_relocation_width(uint32_t type)
     case R_X86_64_GOTPC64: return 8;
     case R_X86_64_PC32: case R_X86_64_PLT32: case R_X86_64_32:
     case R_X86_64_32S: case R_X86_64_GOTPC32: case R_X86_64_GOTPCREL:
-    case R_X86_64_GOTPCRELX: case R_X86_64_REX_GOTPCRELX: return 4;
+    case R_X86_64_GOTPCRELX: case R_X86_64_REX_GOTPCRELX:
+    case R_X86_64_TPOFF32: case R_X86_64_GOTTPOFF: return 4;
     case R_X86_64_16: case R_X86_64_PC16: return 2;
     case R_X86_64_8: case R_X86_64_PC8: return 1;
     default: return -1;
@@ -85,11 +86,9 @@ bool validate_x86_link_input(const ObjectFile& file, LinkInputValidationStats& s
             return reject("invalid section name or alignment at section " + std::to_string(s));
         if (section.kind > SectionKind::MetadataStrings)
             return reject("unsupported section kind at section " + std::to_string(s));
-        if (section.kind == SectionKind::TlsData || section.kind == SectionKind::TlsBss)
-            return reject("thread-local storage sections are not supported");
         if (section.size > kMaxSegment)
             return reject("section exceeds static link address-space limit");
-        if (section.kind == SectionKind::Bss)
+        if (section.kind == SectionKind::Bss || section.kind == SectionKind::TlsBss)
         {
             if (!section.bytes.empty() || !section.relocations.empty())
                 return reject("relocations or stored bytes in zero-filled storage");
@@ -108,6 +107,11 @@ bool validate_x86_link_input(const ObjectFile& file, LinkInputValidationStats& s
                 return reject("unsupported relocation type " + std::to_string(relocation.type));
             if (relocation.symbol >= file.symbols.size())
                 return reject("relocation symbol outside symbol table");
+            const bool tls_relocation = relocation.type == R_X86_64_TPOFF32 ||
+                relocation.type == R_X86_64_GOTTPOFF;
+            const bool tls_symbol = file.symbols[relocation.symbol].type == SymbolType::Tls;
+            if (relocation.type != R_X86_64_NONE && tls_relocation != tls_symbol)
+                return reject("TLS relocation does not match its symbol storage kind");
             if (!contains(relocation.offset, static_cast<uint64_t>(width), section.size))
                 return reject("relocation outside its section");
             stats.relocation_bytes += static_cast<uint64_t>(width);
@@ -121,8 +125,9 @@ bool validate_x86_link_input(const ObjectFile& file, LinkInputValidationStats& s
         if (!name_valid(symbol.name) || symbol.binding > Binding::Weak ||
             symbol.type > SymbolType::Tls || symbol.visibility > Visibility::Protected)
             return reject("invalid symbol name or attributes at symbol " + std::to_string(s));
-        if (symbol.type == SymbolType::Tls)
-            return reject("thread-local symbols are not supported");
+        if (symbol.type == SymbolType::Tls &&
+            (symbol.section == kCommonSection || symbol.section == kAbsoluteSection))
+            return reject("TLS symbol has no actual per-thread storage section");
         if (symbol.section == kCommonSection)
         {
             if (symbol.binding == Binding::Local ||
@@ -135,6 +140,10 @@ bool validate_x86_link_input(const ObjectFile& file, LinkInputValidationStats& s
             if (symbol.section >= file.sections.size())
                 return reject("symbol section index out of range");
             const auto& section = file.sections[symbol.section];
+            const bool tls_section = section.kind == SectionKind::TlsData || section.kind == SectionKind::TlsBss;
+            if ((symbol.type == SymbolType::Tls && !tls_section) ||
+                (tls_section && symbol.type != SymbolType::Tls && symbol.type != SymbolType::Section))
+                return reject("TLS symbol and defining section storage kind disagree");
             if (!unloaded(section.kind) && !contains(symbol.value, symbol.size, section.size))
                 return reject("symbol extent outside its section");
         }
@@ -173,6 +182,7 @@ bool compute_x86_relocation(uint32_t type, uint64_t symbol, int64_t addend,
     if (n < 0) return false;
     width = static_cast<unsigned>(n);
     if (!width) return true;
+    if (type == R_X86_64_TPOFF32) return false; // Dedicated actual TLS-offset path.
     // Keep the arithmetic in a domain that can represent any two addresses
     // and the signed addend without overflowing the host signed arithmetic.
     __int128 result = static_cast<__int128>(symbol) + addend;
@@ -186,6 +196,7 @@ bool compute_x86_relocation(uint32_t type, uint64_t symbol, int64_t addend,
     case R_X86_64_PC32: case R_X86_64_PLT32: case R_X86_64_PC64:
     case R_X86_64_PC16: case R_X86_64_PC8:
     case R_X86_64_GOTPCREL: case R_X86_64_GOTPCRELX: case R_X86_64_REX_GOTPCRELX:
+    case R_X86_64_GOTTPOFF:
         result -= place;
         relative = true;
         break;
@@ -217,7 +228,7 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
 {
     using namespace object;
     const auto reject = [&](const std::string& message) { return fail(error, "linked ELF image: ", message); };
-    const unsigned expected_count = 2 + (rodata_bytes != 0) + (data_bytes != 0 || bss_bytes != 0);
+    const unsigned expected_count = 2 + (rodata_bytes != 0) + (data_bytes != 0 || bss_bytes != 0) + layout.has_tls;
     const uint64_t header_bytes = kElfHeaderBytes + expected_count * kProgramHeaderBytes;
     if (layout.target != Target::Linux || layout.headers != expected_count ||
         layout.has_rodata != (rodata_bytes != 0) ||
@@ -264,6 +275,7 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
     if (layout.has_rodata &&
         !load(4, layout.rodata_offset, layout.rodata_address, rodata_bytes, rodata_bytes))
         return reject("invalid or overlapping readonly segment");
+    uint64_t rw_filesz = 0, rw_memsz = 0;
     if (layout.has_data)
     {
         const auto at = kElfHeaderBytes + row * kProgramHeaderBytes;
@@ -274,6 +286,28 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
             filesz > data_bytes ||
             !load(6, layout.data_offset, layout.data_address, filesz, bss_end - layout.data_address))
             return reject("invalid or overlapping RW segment");
+        rw_filesz = filesz;
+        rw_memsz = bss_end - layout.data_address;
+    }
+    if (layout.has_tls)
+    {
+        const auto at = kElfHeaderBytes + row++ * kProgramHeaderBytes;
+        // A PT_TLS descriptor is a template view within RW LOAD, not a
+        // second overlapping load. Its initialized bytes must actually
+        // be present in the file even when their trailing values are zero.
+        if(!layout.has_data || !power_two(layout.tls_align) ||
+           layout.tls_align > kMaxAlign || !layout.tls_memory_bytes ||
+           layout.tls_file_bytes > layout.tls_memory_bytes ||
+           layout.tls_address < layout.data_address || layout.tls_offset < layout.data_offset ||
+           layout.tls_address % layout.tls_align || layout.tls_offset % layout.tls_align ||
+           layout.tls_address-layout.data_address != layout.tls_offset-layout.data_offset ||
+           !contains(layout.tls_address-layout.data_address,layout.tls_memory_bytes,rw_memsz) ||
+           (layout.tls_file_bytes && !contains(layout.tls_offset-layout.data_offset,layout.tls_file_bytes,rw_filesz)) ||
+           word(at,4)!=7 || word(at+4,4)!=4 || word(at+8,8)!=layout.tls_offset ||
+           word(at+16,8)!=layout.tls_address || word(at+24,8)!=layout.tls_address ||
+           word(at+32,8)!=layout.tls_file_bytes || word(at+40,8)!=layout.tls_memory_bytes ||
+           word(at+48,8)!=layout.tls_align)
+            return reject("invalid PT_TLS initialization template");
     }
     const auto stack = kElfHeaderBytes + row++ * kProgramHeaderBytes;
     if (row != expected_count || word(stack, 4) != 0x6474e551 || word(stack + 4, 4) != 6 ||
@@ -292,7 +326,7 @@ bool validate_x86_link_image(const std::string& path, const ExecutableLayout& la
     executable_bytes = 0;
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const auto end = input.tellg();
-    if (!input || end < 0 || layout.headers < 2 || layout.headers > 4)
+    if (!input || end < 0 || layout.headers < 2 || layout.headers > 5)
         return fail(error, path + ": ", "cannot read linked ELF image");
     const auto file_bytes = static_cast<uint64_t>(end);
     const auto header_bytes = object::kElfHeaderBytes + layout.headers * object::kProgramHeaderBytes;

@@ -37,6 +37,8 @@ void Selector::set_target(Target target)
 	state_->set_target(target);
 }
 
+void Selector::set_static_elf_tls(bool on) { state_->set_static_elf_tls(on); }
+
 void Selector::set_i386_abi(uint8_t regparm, uint8_t stack_alignment, bool code16gcc)
 {
 	state_->set_i386_abi(regparm, stack_alignment, code16gcc);

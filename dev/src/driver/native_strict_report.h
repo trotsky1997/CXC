@@ -51,6 +51,7 @@ struct NativeStrictReport {
     std::size_t template_instance_checks = 0, template_call_checks = 0, template_instance_reuses = 0;
     std::size_t constraint_selection_checks = 0, specialization_checks = 0, normalized_constraint_selection_checks = 0;
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
+    std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool source_accepted() const { return findings.empty() && functions != 0 &&
@@ -70,7 +71,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-abi-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -101,6 +102,10 @@ struct NativeStrictReport {
             << ",\"normalizedConstraintSelectionChecks\":" << normalized_constraint_selection_checks
             << ",\"constantValueChecks\":" << constant_value_checks
             << ",\"constantCallChecks\":" << constant_call_checks
+            << ",\"runtimeFunctionChecks\":" << runtime_function_checks
+            << ",\"runtimeCallChecks\":" << runtime_call_checks
+            << ",\"noexceptFunctionChecks\":" << noexcept_function_checks
+            << ",\"noexceptExpressionChecks\":" << noexcept_expression_checks
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks

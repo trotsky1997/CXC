@@ -253,7 +253,7 @@ void emit_builtin_routine(Image& image, uint32_t symbol, const char* name)
 	a.resolve_labels();
 }
 
-void emit_tls_wrapper(Image& image, uint32_t symbol, uint32_t object, UnwindFacts* facts)
+void emit_tls_wrapper(Image& image, uint32_t symbol, uint32_t object, UnwindFacts* facts, bool static_elf_tls)
 {
 	Assembler a(image.text());
 	align_text(image);
@@ -272,6 +272,8 @@ void emit_tls_wrapper(Image& image, uint32_t symbol, uint32_t object, UnwindFact
 		a.byte(0xc9);
 		facts->leave_end = a.size() - base;
 	}
+	else if(static_elf_tls)
+        a.tls_initial_exec(RAX,object);
 	else
 		a.lea(RAX, RM::rip(object, 0));
 	a.ret();

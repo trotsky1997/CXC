@@ -1660,6 +1660,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->normalized_constraint_selection_checks += result.normalized_constraint_selection_checks;
                 strict->constant_value_checks += result.constant_value_checks;
                 strict->constant_call_checks += result.constant_call_checks;
+                strict->runtime_function_checks += result.runtime_function_checks;
+                strict->runtime_call_checks += result.runtime_call_checks;
+                strict->noexcept_function_checks += result.noexcept_function_checks;
+                strict->noexcept_expression_checks += result.noexcept_expression_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,
@@ -2072,6 +2076,23 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
         if (invocation.native_strict) {
+            // A checked narrow source body is not permission to introduce an
+            // unproved exception/runtime initializer or thread-local effect.
+            for(const auto& sym:program.symbols) {
+                if(sym.metadata.storage==ir_model::GSM_THREAD_LOCAL || sym.metadata.tls_for!=lowir::kNoId ||
+                   sym.metadata.role==ir_model::SR_INIT || sym.metadata.role==ir_model::SR_FINI) {
+                    strict.findings.push_back({"CXN0001","runtime initialization or TLS outside native Strict closed runtime scope",sources.begin->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+            }
+            for(const auto& fn:program.functions) if(fn.body) for(const auto& ins:fn.body->instructions) {
+                const auto op=ins.op;
+                if(op==lowir::Opcode::Exception || op==lowir::Opcode::ExceptionSelector ||
+                   (op>=lowir::Opcode::EhTry && op<=lowir::Opcode::Resume)) {
+                    strict.findings.push_back({"CXN0001","exception effect outside native Strict closed runtime scope",sources.begin->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+            }
             check_strict_initialization(program,sources.begin->name,strict,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
@@ -2782,6 +2803,18 @@ int link_mode(const Invocation& invocation)
                   << " input_symbols_checked=" << stats.input_symbols_checked
                   << " input_relocations_checked=" << stats.input_relocations_checked
                   << " executable_bytes=" << stats.executable_bytes
+                  << " runtime_member_requests=" << stats.runtime.member_requests
+                  << " runtime_member_hits=" << stats.runtime.member_hits
+                  << " runtime_members_built=" << stats.runtime.members_built
+                  << " runtime_core_objects=" << stats.runtime.core_objects
+                  << " runtime_support_objects=" << stats.runtime.support_objects
+                  << " runtime_eh_members=" << stats.runtime.eh_members
+                  << " runtime_rtti_members=" << stats.runtime.rtti_members
+                  << " runtime_tls_file_bytes=" << stats.runtime_tls_file_bytes
+                  << " runtime_tls_memory_bytes=" << stats.runtime_tls_memory_bytes
+                  << " runtime_tls_block_bytes=" << stats.runtime_tls_block_bytes
+                  << " runtime_tls_relocations=" << stats.runtime_tls_relocations
+                  << " runtime_tls_startup=" << (stats.runtime.tls_startup?1:0)
 				  << " runtime_names=" << stats.runtime_members << " text_bytes=" << stats.text_bytes
 				  << " rodata_bytes=" << stats.rodata_bytes << " data_bytes=" << stats.data_bytes
 				  << " bss_bytes=" << stats.bss_bytes << " runtime_ms=" << stats.runtime_ms

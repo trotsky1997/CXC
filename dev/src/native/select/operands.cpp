@@ -263,9 +263,15 @@ void FunctionSelector::load_into(Reg dst, const Operand& src, TypeKind type)
 
 SymbolAccess FunctionSelector::symbol_access(uint32_t symbol) const
 {
-	// Course objects and executables address every symbol directly.
-	if (eh_model_ != EhModel::Host)
+	// Native static ELF TLS uses the actual thread pointer independent of
+	// the exception ABI. Keep ordinary Course addressing unchanged.
+	if (eh_model_ != EhModel::Host) {
+        if(static_elf_tls_) {
+            const auto access=host_symbol_access(program_,symbol,position_independent_,kernel_model_);
+            if(access==SymbolAccess::TlsLocal || access==SymbolAccess::TlsInitial) return access;
+        }
 		return SymbolAccess::Direct;
+    }
 	const SymbolAccess host = host_symbol_access(program_, symbol, position_independent_, kernel_model_);
 	if (!i386_ || host == SymbolAccess::TlsLocal || host == SymbolAccess::TlsInitial)
 		return host;

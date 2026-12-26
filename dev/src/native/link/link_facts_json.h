@@ -102,7 +102,8 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
     out << "]";
     if(stats.validated_inputs && stats.validated_image && requested==RelocationDevice::cpu) {
         out << ",\"proof\":{\"scope\":\"native-link-scope-v1\",\"target\":\"linux-x86_64\",\"linker\":\"cxclinker\","
-               "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true";
+               "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true,"
+               "\"runtimeScope\":\"native-runtime-scope-v1\",\"runtimeTlsStartup\":" << (stats.runtime.tls_startup?"true":"false");
         struct Field {const char* name;uint64_t count;};
         const Field fields[]={
             {"objects",stats.objects},{"archiveInputs",stats.archive_inputs},
@@ -111,7 +112,13 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
             {"inputRelocationsChecked",stats.input_relocations_checked},{"sections",stats.sections},{"symbols",stats.symbols},
             {"relocations",stats.relocations},{"entryAddress",stats.entry_address},{"textBytes",stats.text_bytes},
             {"rodataBytes",stats.rodata_bytes},{"dataBytes",stats.data_bytes},{"bssBytes",stats.bss_bytes},
-            {"executableBytes",stats.executable_bytes}};
+            {"executableBytes",stats.executable_bytes},
+            {"runtimeMemberRequests",stats.runtime.member_requests},{"runtimeMemberHits",stats.runtime.member_hits},
+            {"runtimeMembersBuilt",stats.runtime.members_built},{"runtimeCoreObjects",stats.runtime.core_objects},
+            {"runtimeSupportObjects",stats.runtime.support_objects},{"runtimeEhMembers",stats.runtime.eh_members},
+            {"runtimeRttiMembers",stats.runtime.rtti_members},{"runtimeTlsFileBytes",stats.runtime_tls_file_bytes},
+            {"runtimeTlsMemoryBytes",stats.runtime_tls_memory_bytes},{"runtimeTlsBlockBytes",stats.runtime_tls_block_bytes},
+            {"runtimeTlsRelocations",stats.runtime_tls_relocations}};
         for(const auto& field:fields) {out << ',';write_string(out,field.name);out << ':';write_count(out,field.count);}
         out << '}';
     }

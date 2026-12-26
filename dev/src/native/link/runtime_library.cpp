@@ -15,6 +15,10 @@ const char kInitArrayEnd[] = "__cppgm_init_array_end";
 const char kFiniArrayStart[] = "__cppgm_fini_array_start";
 const char kFiniArrayEnd[] = "__cppgm_fini_array_end";
 const char kEntrySymbol[] = "_start";
+const char kTlsTemplateStart[]="__cppgm_tls_template_start";
+const char kTlsTemplateEnd[]="__cppgm_tls_template_end";
+const char kTlsBlockStart[]="__cppgm_tls_block_start";
+const char kTlsThreadPointer[]="__cppgm_tls_thread_pointer";
 
 using object::Binding;
 using object::ObjectFile;
@@ -292,7 +296,7 @@ void emit_syscall(Assembler& a)
 // then the exit handlers (atexit's and __cxa_atexit's), each a list of
 // {function, next, argument} nodes, most recent first; the finalization
 // arrays last to first, then exit_group(status).
-void emit_entry(CoreBuilder& core)
+void emit_entry(CoreBuilder& core,bool static_tls)
 {
 	Image& image = core.image;
 	Assembler a(image.text());
@@ -307,6 +311,29 @@ void emit_entry(CoreBuilder& core)
 	const uint32_t init_loop = a.new_label();
 	const uint32_t init_done = a.new_label();
 	a.mov_rr(R12, RSP);
+    if(static_tls) {
+        // The initial native thread owns a separate zero-filled TLS block.
+        // Copy the real ELF template, establish its Variant II thread pointer,
+        // and fail before entering user code if the kernel cannot install FS.
+        a.lea(RSI,RM::rip(core.named(kTlsTemplateStart),0));
+        a.lea(RDI,RM::rip(core.named(kTlsBlockStart),0));
+        a.lea(RCX,RM::rip(core.named(kTlsTemplateEnd),0));
+        a.alu_rr(5,RCX,RM::r(RSI),8);
+        a.byte(0xfc); // cld
+        a.byte(0xf3);a.byte(0xa4); // rep movsb
+        a.lea(RSI,RM::rip(core.named(kTlsThreadPointer),0));
+        a.mov_store(RM::m(RSI,0),RSI,8); // FS:0 self pointer
+        a.mov_ri(RDI,0x1002); // ARCH_SET_FS
+        a.mov_ri(RAX,158); // Linux x86-64 arch_prctl
+        emit_syscall(a);
+        const uint32_t initialized=a.new_label();
+        a.op(0,true,0x85,1,RAX,RM::r(RAX));
+        a.jcc_short(CC_E,initialized);
+        a.mov_ri(RDI,127);
+        emit_exit(a,RDI,image.target);
+        a.byte(0x0f);a.byte(0x0b); // no fallthrough after failed setup
+        a.bind(initialized);
+    }
 	// Darwin's process-entry stack need not have call-site alignment.
 	// Keep argc/argv at the original address while aligning every call.
 	if (image.target == Target::MacOS)
@@ -530,12 +557,12 @@ void emit_runtime_type(CoreBuilder& core, const std::string& code)
 }
 
 void build_core(
-	const std::vector<uint8_t>& members, const std::vector<std::string>& names, ObjectFile& out, Target target)
+	const std::vector<uint8_t>& members, const std::vector<std::string>& names, ObjectFile& out, Target target,bool static_tls)
 {
 	CoreBuilder core;
 	core.image.target = target;
 	if (members[kEntry])
-		emit_entry(core);
+		emit_entry(core,static_tls);
 	if (members[kEhCore])
 		emit_eh_core(core);
 	if (members[kSystem])
@@ -573,8 +600,10 @@ bool runtime_provides(const char* name)
 }
 
 bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile>& out, std::string& error,
-	Target target, bool startup)
+	Target target, bool startup,bool static_tls,RuntimeBuildStats* stats)
 {
+    RuntimeBuildStats local;auto& work_stats=stats?*stats:local;
+    if(static_tls && (!startup || target!=Target::Linux)) {error="static TLS requires generated Linux startup";return false;}
 	std::vector<uint8_t> members(kMembers, 0);
 	std::vector<uint32_t> work;
 	work.reserve(names.size() + 1);
@@ -586,15 +615,23 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 	{
 		const uint32_t member = work.back();
 		work.pop_back();
-		if (member >= kMembers || members[member] || (member == kEntry && !startup))
+		if (member >= kMembers || (member == kEntry && !startup))
 			continue;
+        ++work_stats.member_requests;
+        if(members[member]) {++work_stats.member_hits;continue;}
+        ++work_stats.members_built;
+        if(member==kEhCore || member==kSupportOffset+kExceptions || member==kSupportOffset+kBadCast)
+            ++work_stats.eh_members;
+        if(member==kTypeVtables || member==kFundamental || member==kSupportOffset+kDynamicCast)
+            ++work_stats.rtti_members;
 		members[member] = 1;
 		for (const uint32_t dependency : kDependencies[member])
 			work.push_back(dependency);
 	}
 	out.push_back(ObjectFile());
 	out.back().path = "<runtime library>";
-	build_core(members, names, out.back(), target);
+	build_core(members, names, out.back(), target,static_tls);
+    ++work_stats.core_objects;work_stats.tls_startup=static_tls && members[kEntry];
 	bool support = false;
 	for (uint32_t member = kSupport; member < kMembers; ++member)
 		support = support || members[member];
@@ -615,6 +652,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 		error = "runtime library: " + error;
 		return false;
 	}
+    ++work_stats.support_objects;
 	// The library's definitions yield to the program's.
 	for (object::Symbol& symbol : object.symbols)
 	{
