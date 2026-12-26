@@ -77,8 +77,31 @@ rejects real symlinked root/manifest/driver/sysroot, mismatched
 component kind, duplicate escaped JSON member, and a large manifest.
 Failure has no accepted JSON output; all negative components stay
 unexecuted. Existing later SDK installation and header/runtime consumer
-work is not declared complete. Actual test counts and timings pending
-the single shared S15 compiler.
+work is not declared complete. Actual exact S15 shared recovery build/link completed in 30,109.955
+ms, exit 0. No additional compiler build or product repair was needed.
+The independent validator unit linked against the actual shared
+`native_sdk_discovery.o` and passed 44/44, wall 1.439 s. Its positive
+real same-file result measured 200 manifest bytes, 64 driver header bytes
+and 19 pathname probes (the actual scratch root depth). It independently
+confirmed real directory/file kinds, wrong inode, invalid JSON structure,
+decoded-equivalent duplicate fields, path normalization, containment,
+deferred descendants and bounded file reads.
+
+The separate actual public CXC fixture passed 11/11, wall 0.174 s. Its
+three accepted observations (Unicode/space root, undeclared symlinked
+optional descendants, recovery after controlled negative fixtures) each
+recorded exactly 200 manifest bytes, 64 driver header bytes and 20 actual
+pathname probes. They returned the same real root, manifest, driver,
+sysroot and same-file identity. The eight controlled negative runs
+(root symlink, lexical dot-dot, manifest symlink, sysroot symlink,
+driver symlink, decoded-equivalent duplicate JSON key, wrong component
+kind and above-limit manifest) each returned 2 and no accepted stdout;
+the exact diagnostics matched. The fixture runs with an empty PATH and
+only invokes the real copied CXC executable. No negative file is
+executed, no digest is verified or produced, and neither optional
+directory was traversed. Actual positive individual discovery wall
+observations were 3.236079, 1.936443 and 1.942062 ms, with unchanged work
+counts; those are run timings, not performance estimates.
 
 References:
 [RFC 8259 JSON object member names and text limits](https://www.rfc-editor.org/rfc/rfc8259.html),

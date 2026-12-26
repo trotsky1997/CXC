@@ -115,8 +115,8 @@ def main():
                 assert cap["runtimeModel"]=="course-initial-thread"
                 workcounts=doc["work"]
                 assert workcounts["manifestBytes"]==len(data)
-                assert isinstance(workcounts["pathProbes"],int) and 0<workcounts["pathProbes"]<=32
-                assert isinstance(workcounts["driverBytes"],int) and 0<workcounts["driverBytes"]<=4096
+                assert isinstance(workcounts["pathProbes"],int) and workcounts["pathProbes"]==13
+                assert isinstance(workcounts["driverBytes"],int) and workcounts["driverBytes"]==64
                 if tracer:
                     assert any(str(manifest) in s and ("openat(" in s or "open(" in s or "openat2(" in s) for s in audit.splitlines()),audit
                     assert any(str(driver) in s and ("openat(" in s or "open(" in s or "openat2(" in s) for s in audit.splitlines()),audit
@@ -135,23 +135,23 @@ def main():
         assert crowded==first,(crowded,first)
         # Root identity cannot be transferred to a foreign executable merely
         # by pointing its inspection at the same staged descriptor.
-        run("different-driver",executable=compiler,error=r"driver|same.file|identity")
+        run("different-driver",executable=compiler,error=r"native SDK bin/cxc is not the running CXC executable")
         run("unsupported-target",target="s15-unknown-target",error=r"unsupported Native SDK target: s15-unknown-target")
         manifest.unlink()
-        run("missing-manifest",error=r"manifest|sdk\.json")
+        run("missing-manifest",error=r"native SDK manifest share/cxc/sdk\.json is missing, linked or not a regular file")
         manifest.write_bytes(b'{"schema":')
         run("malformed-manifest",error=r"manifest|JSON|parse|descriptor")
         wrong=dict(DOCUMENT,triple="x86_64-w64-mingw32")
         manifest.write_bytes(encoded(wrong))
-        run("wrong-triple",error=r"target|triple|manifest|descriptor")
+        run("wrong-triple",error=r"native SDK manifest triple mismatch")
         wrong=dict(DOCUMENT,frontend="../bin/cxc")
         manifest.write_bytes(encoded(wrong))
-        run("wrong-component-path",error=r"path|driver|frontend|manifest|descriptor")
+        run("wrong-component-path",error=r"native SDK manifest frontend mismatch")
         manifest.write_bytes(data)
         sysroot.rename(root/"sysroot-saved")
-        run("missing-sysroot",error=r"sysroot|directory|path")
+        run("missing-sysroot",error=r"native SDK sysroot is missing, linked or not a directory")
         sysroot.write_text("not a directory\n")
-        run("wrong-sysroot-kind",error=r"sysroot|directory|path")
+        run("wrong-sysroot-kind",error=r"native SDK sysroot is missing, linked or not a directory")
         sysroot.unlink()
         (root/"sysroot-saved").rename(sysroot)
         assert (root/"bin/cxc").is_file() and manifest.read_bytes()==data

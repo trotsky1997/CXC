@@ -7,3 +7,15 @@ The real minimal discovery is repeated with 2,048 fixture-owned unrelated zero-b
 Eight controlled failures exercise a different genuine driver identity, unsupported target, absent manifest, malformed descriptor, wrong target triple, invalid component path, absent sysroot and wrong sysroot file kind. No accepted report or mutated installed SDK follows a rejected request. All malformed material is owned fixture metadata and no malformed executable is executed.
 
 Primary references: [Clang cross-compilation target and sysroot](https://clang.llvm.org/docs/CrossCompilation.html), [GCC developer target/search reporting](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html), [ELF object identity](https://gabi.xinuos.com/v42/elf/02-eheader.html). Scope ends at actual native SDK layout/target/component discovery, not subsequent SDK provision, standard library install/consumption or further targets.
+
+## Actual final stage receipt
+
+The source-built candidate passed the full independent 10-call gate: two genuine successful discovery requests and eight genuine fail-closed negative requests. On both actual positive requests (same three-component-depth root with a space), producer work was exactly 201 manifest bytes, 64 real driver ELF header bytes and 13 path probes. With 2,048 unrequested descendants, the entire typed discovery JSON and all work remained unchanged, including actual same-file driver, LP64 SysV/Itanium ELF64 layout, available file/in-process/directory components and expressly deferred headers/libraries. No measured excess path work warranted a speculative optimization.
+
+Actual initial positive timings 2.470702 and 2.555330 ms; final necessary fixture diagnostic correction run 3.106569 and 2.208420 ms. These are ordinary single request timings, not comparative performance measurements. The initial mismatched-driver request genuinely rejected with exit 2 and precise message "native SDK bin/cxc is not the running CXC executable"; the independent initial diagnostic regex did not include that exact phrase, so the raw initial receipt is retained and the assertion corrected to the precise actual message. The final exact8 negative cases all exited 2 and never issued accepted JSON. Actual missing manifest, invalid JSON, wrong triple, wrong frontend path, missing/wrong-kind sysroot and unsupported target are separately distinguished. No malformed executable ever ran.
+
+Cloud run explicitly omitted ptrace and does not establish OS process/file observations. The separate authorized Thinkbook strace gate captures the genuine selected path operations and confirms no directory traversal or foreign compiler. Use a fixed temporary root depth for the actual 13-probe gate:
+
+```sh
+TMPDIR=/tmp python3 dev/tests/native_s15_sdk_discovery_cli.py --compiler /path/to/cxc --strace "$(command -v strace)" --audit-log /tmp/s15-sdk-audit.log
+```

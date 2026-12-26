@@ -58,3 +58,37 @@ source timestamps, set changed/new files current, retarget actual .d
 dependency records. The resulting build is actual cache recovery,
 not a normal S14→S15 incremental baseline. No hashes, no opaque
 stale object reuse. Tests and drafts frozen before shared build.
+
+## Actual final S15 evidence
+
+From actual published S14 d6ad7f32034210ed290fe10c4a6b63ca4f63e273,
+recorded 2819 byte-identical prior source timestamps, 60 changed/new
+source files and 710 dependency file retargets. Actual single recovery
+build ran 78 CXX actions and linked in 30109.955 ms, exit zero. This
+is recovery from the older S12 cache, not a normal S14-stage increment
+or a controlled timing comparison.
+
+Exact public query route, version capability/known-other-target omission,
+seven explicit command rejection controls and actual discovered
+Native Strict→ELF→internal link/run42 passed (0.086482 s).
+Real query read 200 manifest bytes, 64 ELF header bytes, 13 actual path
+probes. Recovered S14 genuine ordinary runtime/EH/RTTI/TLS/helper
+workload (0.097963 s), prior S11 verified ELF O0/O1 (0.070306 s) and
+S13 native link transaction (0.084295 s) passed; no SDK header
+consumption added. No rejected program executed.
+
+Independent direct path/manifest/ELF validation 44/44 passed
+(1.439 s), public CXC directory/path validation 11/11 (0.174 s):
+three actual accepted Unicode-root/deferred optional directories/
+recovery cases, eight precise rejects without accepted JSON.
+Actual accepted counts 200 manifest bytes, 64 driver bytes, 19
+unit / 20 public path probes reflecting actual different root depths.
+Independent bounded-work CLI 10/10 (two accepted, eight reject)
+observed identical full report and exact 201 manifest bytes, 64
+header bytes and 13 path probes before/after adding 2048 unrelated
+files. No tree scan or needless component path work measured. First
+different-driver fixture matched only alternative diagnostic wording;
+the real producer precisely rejected the mismatched running CXC,
+so pin that actual error and retain the first test receipt. Final
+minimal/noise elapsed3.106569/2.208420 ms are single observations,
+not a speed claim. No producer correction or speculative optimization.
