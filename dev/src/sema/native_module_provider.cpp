@@ -79,7 +79,7 @@ public:
     Check(const SemanticGraph& graph,const NativeStrictScopeResult& strict)
         : graph_(graph),strict_(strict) {}
     NativeModuleProviderResult run(const ModuleIntentDocument& doc,const TranslationUnit& tree,
-        uint32_t builtin_begin,uint32_t builtin_end)
+        uint32_t builtin_begin,uint32_t builtin_end,bool allow_imports)
     {
         const auto& intro=doc.introducer;
         if(intro.kind!="module-interface" || !intro.exported || !intro.complete_introducer ||
@@ -88,13 +88,26 @@ public:
             reject(intro.location,"unsupported Native primary module provider identity or global fragment");
             return finish();
         }
-        if(!doc.imports.empty()) {
+        if(!doc.imports.empty()&&!allow_imports) {
             reject(doc.imports.front().location,"Native module provider cannot depend on imports in this stage");
             return finish();
         }
+        const size_t prefix=doc.imports.size();
+        if(prefix>doc.order.size()) {
+            reject(intro.location,"Native module provider import prefix identity is incomplete");
+            return finish();
+        }
+        for(size_t i=0;i<prefix;++i) {
+            const auto& entry=doc.order[i];const auto& imported=doc.imports[i];
+            if(!entry.import||entry.index!=i||imported.kind!="module-import"||imported.exported||
+               !imported.complete_introducer||imported.fragment!=WrittenModuleFragment::Purview||!imported.attributes.empty()) {
+                reject(imported.location,"Strict module provider chain has invalid actual import prefix identity");
+                return finish();
+            }
+        }
         if(tree.assembly_declarations || tree.has_inline_assembly ||
            doc.declarations.empty() || doc.declarations.size()>kModuleAstEntryBudget ||
-           doc.order.size()!=doc.declarations.size()) {
+           doc.order.size()!=doc.declarations.size()+prefix) {
             reject(intro.location,"Native module provider has unsupported or unbounded declaration material");
             return finish();
         }
@@ -111,7 +124,7 @@ public:
             }
             if(builtin_begin!=builtin_end && declaration->location>=builtin_begin &&
                declaration->location<builtin_end)continue;
-            if(at>=doc.declarations.size() || doc.order[at].import || doc.order[at].index!=at ||
+            if(at>=doc.declarations.size() || doc.order[prefix+at].import || doc.order[prefix+at].index!=at ||
                doc.declarations[at].declaration!=declaration) {
                 reject(declaration->location,"Native module provider declaration tree does not match actual origin");
                 return finish();
@@ -280,8 +293,8 @@ private:
 
 NativeModuleProviderResult CheckNativeModuleProvider(const syntax::ModuleIntentDocument& doc,
     const syntax::TranslationUnit& tree,const SemanticGraph& graph,
-    const NativeStrictScopeResult& strict,uint32_t builtin_begin,uint32_t builtin_end)
+    const NativeStrictScopeResult& strict,uint32_t builtin_begin,uint32_t builtin_end,bool allow_imports)
 {
-    return Check(graph,strict).run(doc,tree,builtin_begin,builtin_end);
+    return Check(graph,strict).run(doc,tree,builtin_begin,builtin_end,allow_imports);
 }
 } // namespace sema

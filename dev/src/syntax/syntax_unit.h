@@ -34,7 +34,7 @@ public:
     bool inspect_module_source(ModuleIntentDocument&, bool scan = false, bool provider = false);
     // A validated primary provider projects the real parsed declaration AST
     // into the same semantic pipeline; never reparses source text.
-    bool parse_module_provider(ModuleIntentDocument&, const std::string&);
+    bool parse_module_provider(ModuleIntentDocument&, const std::string&, bool allow_imports=false);
     bool parse_module_importer(ModuleIntentDocument&);
 
 	const TranslationUnit& tree() const { return *tree_; }

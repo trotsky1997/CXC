@@ -1934,14 +1934,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         NativeModuleImportPlan program_import;
         std::vector<NativeModuleImportMapping> program_mappings;
         auto* module_result=program_unit&&program_unit->provider?&program_bmi:invocation.module_result;
-        auto* module_import_result=program_unit&&!program_unit->provider?&program_import:invocation.module_import_result;
+        auto* module_import_result=program_unit&&!program_unit->imports.empty()?&program_import:invocation.module_import_result;
         const auto& module_provider=program_unit?program_unit->module:invocation.module_provider;
-        if(program_unit&&!program_unit->provider)
+        if(program_unit)
             for(const auto& name:program_unit->imports)program_mappings.push_back({name,group->sources_by_module.at(name)});
         const auto& module_imports=group?program_mappings:invocation.module_imports;
         const auto* module_registry=group?&group->registry:invocation.batch_registry;
         // The summary's admission set is valid only while the graph is
-        // live. Providers have an empty set; consumers get exact bindings.
+        // live. Independent providers have an empty set; actual dependent
+        // providers and consumers get only their exact imported bindings.
         std::unordered_set<const sema::FunctionEntity*> imported_entities;
         struct ModuleBindingGuard {
             sema::NativeStrictSummarySet* summary;
@@ -1954,7 +1955,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         }
         const bool provider=module_result!=nullptr;
         const bool importer=module_import_result!=nullptr;
-        const bool parsed=provider?unit.parse_module_provider(provider_document,module_provider):
+        const bool parsed=provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
         if(!invocation.report_original_outputs.empty()) {
             for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
@@ -2075,7 +2076,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership);
                 if(provider) {
                     const auto module=sema::CheckNativeModuleProvider(provider_document,unit.tree(),graph,result,
-                        unit.builtin_begin(),unit.builtin_end());
+                        unit.builtin_begin(),unit.builtin_end(),program_unit&&!program_unit->imports.empty());
                     if(!module.accepted()) {
                         for(const auto& finding:module.findings)
                             std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
@@ -2584,12 +2585,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     std::cerr<<"ERROR: Strict module program typed interface read-back: "<<error<<'\n';return false;
                 }
                 program_unit->records=read.records;program_unit->bytes=read.bytes;
-            } else {
+            }
+            if(importer) {
                 program_unit->bindings=program_import.semantic.typed_bindings;
                 program_unit->calls=program_import.semantic.imported_calls;
                 program_unit->reuses=program_import.batch_reuses;
                 group->bindings+=program_unit->bindings;group->calls+=program_unit->calls;
                 group->reuses+=program_unit->reuses;
+                if(program_unit->provider) {
+                    group->provider_import_edges+=program_unit->reuses;
+                    group->provider_import_calls+=program_unit->calls;
+                }
             }
         }
 	}
@@ -3755,7 +3761,9 @@ int compile_strict_program(Invocation& invocation)
            <<",\"providerUnits\":"<<group.providers<<",\"importerUnits\":"<<group.units.size()-group.providers
            <<",\"interfaceReads\":"<<group.registry.reads()<<",\"interfaceRecords\":"<<group.registry.records()
            <<",\"interfaceBytes\":"<<group.registry.bytes()<<",\"typedBindings\":"<<group.bindings
-           <<",\"importedCalls\":"<<group.calls<<",\"interfaceReuses\":"<<group.reuses<<",\"units\":[";
+           <<",\"importedCalls\":"<<group.calls<<",\"interfaceReuses\":"<<group.reuses
+           <<",\"chainScope\":\"native-strict-module-chain-v1\",\"providerImportEdges\":"<<group.provider_import_edges
+           <<",\"providerImportedCalls\":"<<group.provider_import_calls<<",\"units\":[";
         for(size_t i=0;i<group.units.size();++i) {
             if(i)out<<',';const auto& u=group.units[i];
             out<<"{\"kind\":\""<<(u.provider?"provider":"importer")<<"\",\"source\":";quote(u.source);

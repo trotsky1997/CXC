@@ -45,5 +45,5 @@ struct NativeModuleProviderResult
 // physical object/ABI, and BMI publication validation remain separate.
 NativeModuleProviderResult CheckNativeModuleProvider(const syntax::ModuleIntentDocument&,
     const syntax::TranslationUnit&,const SemanticGraph&,const NativeStrictScopeResult&,
-    uint32_t builtin_begin=0,uint32_t builtin_end=0);
+    uint32_t builtin_begin=0,uint32_t builtin_end=0,bool allow_imports=false);
 } // namespace sema
