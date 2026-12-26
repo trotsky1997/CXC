@@ -1960,6 +1960,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->array_bounds_checks += result.array_bounds_checks;
                 strict->array_read_checks += result.array_read_checks;
                 strict->array_write_checks += result.array_write_checks;
+                strict->byte_read_checks += result.byte_read_checks;
+                strict->byte_write_checks += result.byte_write_checks;
                 checked_objects = std::move(result.checked_objects);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
@@ -2238,18 +2240,28 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         const uint64_t extent=source_type->bound;
                         const uint64_t width=element && element->kind==sema::TypeKind::Fundamental ?
                             FundamentalTypeSize(element->fundamental,element->target):0;
-                        const unsigned actual_alignment=(extent*width>=16)?4:2;
-                        if(extent==0 || extent>64 || width!=4 || !element || element->cv ||
+                        const bool byte=element && element->kind==sema::TypeKind::Fundamental &&
+                            element->fundamental==FundamentalType::UnsignedChar && width==1;
+                        const bool word=element && element->kind==sema::TypeKind::Fundamental &&
+                            (element->fundamental==FundamentalType::Int ||
+                             element->fundamental==FundamentalType::UnsignedInt) && width==4;
+                        const unsigned actual_alignment=(extent*width>=16)?4:(byte?0:2);
+                        if(extent==0 || extent>64 || (!byte && !word) || !element || element->cv ||
                            source_type->runtime_array() || !physical.is_object() ||
                            physical.bytes!=extent*width || physical.align_log2!=actual_alignment) {
                             object_error("lowered array storage disagrees with checked bounded element layout");continue;
                         }
                         const auto storage=lowering.storage_type(element);
-                        if(!storage.is_integer()) {object_error("lowered array element is not a closed scalar region");continue;}
+                        if(!storage.is_integer() || (byte && storage!=lowir::Type::scalar(lowir::TypeKind::U8)) ||
+                           (word && storage!=lowir::Type::scalar(element->fundamental==FundamentalType::Int ?
+                               lowir::TypeKind::I32:lowir::TypeKind::U32))) {
+                            object_error("lowered array element is not a closed exact-width scalar region");continue;
+                        }
                         auto& dest=(*strict_objects)[e->second];
                         for(uint64_t i=0;i<extent;++i)
                             dest.push_back({o.slot,i*width,storage,"<fixed-array-element>",true});
                         strict->array_physical_regions+=extent;
+                        if(byte)strict->byte_physical_regions+=extent;
                         objects.erase(it);
                         continue;
                     }

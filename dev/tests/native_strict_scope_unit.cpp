@@ -35,6 +35,11 @@ int main(int argc,char** argv) {
                          {"array-upper-bound","CX3001",2},{"array-dynamic-index","CX3003",2},
                          {"array-partial-init","CXN0001",2},{"array-local-escape","CX2004",2},
                          {"array-capacity","CXN0001",2},
+                         {"byte-fixed-read-write",nullptr,0},{"byte-fixed-large",nullptr,0},
+                         {"byte-oob","CX3001",2},{"byte-negative","CX3001",2},
+                         {"byte-dynamic","CX3003",2},{"byte-partial","CXN0001",2},
+                         {"byte-narrow","CXN0001",2},{"byte-narrow-runtime","CXN0001",2},
+                         {"byte-escape","CX2004",2},
                          {"object-bitfield","CXN0001",1},{"object-unknown-ctor","CXN0001",1},
                          {"object-unknown-dtor","CXN0001",1},{"object-virtual-dispatch","CXN0001",1},
                          {"object-slicing","CXN0001",2},{"object-loop-uninit","CXN0001",4},
@@ -160,6 +165,13 @@ int main(int argc,char** argv) {
             assert(result.array_alias_checks==1 && result.array_layout_checks==1 &&
                    result.array_lifetime_checks==1 && result.array_bounds_checks==3 &&
                    result.array_read_checks==2 && result.array_write_checks==1 && result.checked_objects.size()==1);
+        if(std::string(c.name)=="byte-fixed-read-write")
+            assert(result.array_alias_checks==1 && result.array_layout_checks==1 &&
+                   result.array_lifetime_checks==1 && result.array_bounds_checks==6 &&
+                   result.array_read_checks==4 && result.array_write_checks==2 &&
+                   result.byte_read_checks==4 && result.byte_write_checks==2 && result.checked_objects.size()==1);
+        if(std::string(c.name)=="byte-fixed-large")
+            assert(result.byte_read_checks==2 && result.byte_write_checks==1 && result.checked_objects.size()==1);
         assert(result.object_call_checks==0);
         if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
            std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
