@@ -75,7 +75,7 @@ inline constexpr std::size_t kNativeSdkPlatformHeaderCount=sizeof(kNativeSdkPlat
 
 inline constexpr const char* kNativeSdkProcessHeaderNames[]={"cx/native_process_linux.hpp"};
 inline constexpr std::size_t kNativeSdkProcessHeaderCount=sizeof(kNativeSdkProcessHeaderNames)/sizeof(kNativeSdkProcessHeaderNames[0]);
-inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp","map","cx/native_map.hpp","new","cx/native_placement_new.hpp","optional","cx/optional.hpp","cx/native_optional.hpp","unordered_map","unordered_set","cx/unordered_map.hpp","cx/unordered_set.hpp","cx/unordered_table.hpp","valarray","cx/valarray.hpp"};
+inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp","map","cx/native_map.hpp","new","cx/native_placement_new.hpp","optional","cx/optional.hpp","cx/native_optional.hpp","unordered_map","unordered_set","cx/unordered_map.hpp","cx/unordered_set.hpp","cx/unordered_table.hpp","valarray","cx/valarray.hpp","set","cx/native_set.hpp"};
 inline constexpr std::size_t kNativeSdkMemoryHeaderCount=sizeof(kNativeSdkMemoryHeaderNames)/sizeof(kNativeSdkMemoryHeaderNames[0]);
 inline constexpr const char* kNativeSdkStdexceptHeaderNames[]={"stdexcept","cx/native_stdexcept.hpp","cx/native_stdexcept_abi.hpp"};
 inline constexpr std::size_t kNativeSdkStdexceptHeaderCount=sizeof(kNativeSdkStdexceptHeaderNames)/sizeof(kNativeSdkStdexceptHeaderNames[0]);

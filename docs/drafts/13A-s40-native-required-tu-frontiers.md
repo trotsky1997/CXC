@@ -369,3 +369,17 @@ no repeat original backend or CXC entry without changed proof.
 Raw native-postdom-fifo-direct, native-postdom-fifo-corrected,
 native-fixed-wide-records, native-fixed-wide-records-ordinary-observation,
 native-fixed-wide-records-compare.
+
+## CP33 distinct original control-dependence frontier
+
+One actual required original lowir_control_dependence.cpp row7671 B,
+CPU Native Strict current CP32 selected compile-only refused line6:2
+missing <queue> in2.759013790 s. No object/link/target/GPU. Raw
+cxc-required-lowir-control-dependence-cp32. No repeat; exact real FIFO
+scope separately planned for next internal checkpoint.
+CP33 actual focused fixed-record proof now passed (enum2/2, wide10/10,
+integer12/12; real machine/ABI/object true, target42). CP32 earlier
+partial refusal specifically preoptimization integer checker, not emitted
+machine. Real original cxrt new source frontier selected type_traits
+basic substitution after record declarations accepted; full source
+remains refused. No repeated CXC entry absent causal dependency.

@@ -224,7 +224,9 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/unordered_set.hpp","cx/unordered_set.hpp"),
                 ("runtime/include/cx/unordered_table.hpp","cx/unordered_table.hpp"),
                 ("native-minimal/freestanding-memory/include/valarray","valarray"),
-                ("runtime/include/cx/valarray.hpp","cx/valarray.hpp"))
+                ("runtime/include/cx/valarray.hpp","cx/valarray.hpp"),
+                ("native-minimal/freestanding-memory/include/set","set"),
+                ("runtime/include/cx/native_set.hpp","cx/native_set.hpp"))
 
 STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
 STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"

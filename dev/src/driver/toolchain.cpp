@@ -1760,7 +1760,11 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // and actual lowering is a rejection, not an empty successful report.
 using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
 using StrictMutableRegions=std::unordered_map<uint32_t,cxc::gpu_compile::LowirMutableAliases>;
-using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<lowir::InstId>>;
+struct StrictIntegerOperation {
+    lowir::InstId instruction;
+    lowir::SlotId enum_record_slot=lowir::kNoId;
+};
+using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<StrictIntegerOperation>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
     NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions, const sema::NativeStrictSummarySet* summary=nullptr)
 {
@@ -2007,15 +2011,32 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
 }
 
 void check_strict_integer_functions(const lowir::Program& program,const std::string& path,
-    NativeStrictReport& report,const StrictIntegerFunctions& functions)
+    NativeStrictReport& report,const StrictIntegerFunctions& functions,const StrictObjectRegions& objects)
 {
     uint64_t budget=1u<<20;
     for(uint32_t i=0;i<program.functions.size();++i)if(functions.count(i)) {
         const auto& f=program.functions[i];++report.integer_rule_functions;
         if(!f.body) {report.findings.push_back({"CXN0001","missing actual integer rule function",path,0,0,true});return;}
         const auto& operations=functions.at(i);
-        const std::unordered_set<lowir::InstId> selected(operations.begin(),operations.end());
-        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected);
+        std::unordered_set<lowir::InstId> selected;
+        std::unordered_map<lowir::InstId,lowir::SlotId> enum_records;
+        for(const auto& op:operations) {
+            if(!selected.insert(op.instruction).second) {
+                report.findings.push_back({"CXN0001","duplicate actual integer operation",path,0,0,true});return;
+            }
+            if(op.enum_record_slot==lowir::kNoId)continue;
+            const auto region=objects.find(i);
+            // Reconcile with the independently checked source/LowerIR region
+            // table AFTER complete initialization/alias proof succeeded.
+            size_t matches=0;
+            if(region!=objects.end())for(const auto& cell:region->second)
+                if(cell.slot==op.enum_record_slot&&cell.byte_offset==0&&!cell.array_element&&
+                   cell.type==lowir::Type::scalar(lowir::TypeKind::U8))++matches;
+            if(matches!=1||!enum_records.emplace(op.instruction,op.enum_record_slot).second) {
+                report.findings.push_back({"CXN0001","enum comparison lacks exact checked local byte region",path,0,0,true});return;
+            }
+        }
+        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected,&enum_records);
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
@@ -2033,7 +2054,8 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         }
         if(r.findings.empty()){
             const std::unordered_set<lowir::InstId> proved(r.proved_instructions.begin(),r.proved_instructions.end());
-            for(const auto id:functions.at(i))if(!proved.count(id)) {
+            for(const auto& op:operations)if(!proved.count(op.instruction)) {
+                const auto id=op.instruction;
                 const auto loc=id<f.body->instructions.size()?f.body->location_of(f.body->instructions[id]):f.location;
                 const auto file=loc.file&&loc.file<program.names.size()?std::string(program.spelling(loc.file)):path;
                 report.findings.push_back({"CXN0001","typed integer candidate lacks actual proved physical operation",file,loc.line,loc.column,true});
@@ -2746,6 +2768,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         actual.body==lowering.program().functions[f->second].body.get()&&
                         actual.instruction<actual.body->instructions.size()&&
                         unique_integer[f->second].insert(actual.instruction).second;
+                    lowir::SlotId enum_record_slot=lowir::kNoId;
                     if(valid){
                         const auto& ins=actual.body->instructions[actual.instruction];
                         const auto* src=actual.expression;
@@ -2852,8 +2875,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 const auto addr_id=definition(index.ops[0],lowir::TypeKind::Ptr,lowir::Opcode::Addr);
                                 if(addr_id==lowir::kNoId)return false;
                                 const auto& addr=body.instructions[addr_id];
-                                return addr.ops[0].is(lowir::ValueKind::Slot)&&addr.ops[0].index==slot->slot&&!addr.flags&&!addr.extra_count&&
-                                    addr.ops[1].kind==lowir::ValueKind::None&&addr.ops[2].kind==lowir::ValueKind::None;
+                                if(!addr.ops[0].is(lowir::ValueKind::Slot)||addr.ops[0].index!=slot->slot||addr.flags||addr.extra_count||
+                                   addr.ops[1].kind!=lowir::ValueKind::None||addr.ops[2].kind!=lowir::ValueKind::None)return false;
+                                enum_record_slot=slot->slot;return true;
                             };
                             valid=lhs&&rhs&&lhs->kind==sema::TypeKind::Enum&&rhs->kind==sema::TypeKind::Enum&&
                                 lhs->canonical==rhs->canonical&&(param_lhs||record_lhs())&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
@@ -2914,7 +2938,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         }
                     }
                     if(!valid)strict->findings.push_back({"CXN0001","typed integer operation differs from actual lowered identity",path,0,0,true});
-                    else {integer_functions->at(f->second).push_back(actual.instruction);pending_integer.erase(e);}
+                    else {integer_functions->at(f->second).push_back({actual.instruction,enum_record_slot});pending_integer.erase(e);}
                 }
                 for(const auto& [expr,fn]:pending_integer)if(expr) {
                     const auto loc=expr->location;
@@ -3482,7 +3506,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 }
             }
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
-            if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions);
+            if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
                                                         strict.runtime_function_indices.end());
@@ -3493,8 +3517,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     const auto i=integer_functions.find(program.symbols[s].detail);
                     if(i!=integer_functions.end()) {
                         const auto& body=*program.functions[i->first].body;
-                        for(const auto id:i->second) {
-                            const auto& ins=body.instructions[id];
+                        for(const auto& operation:i->second) {
+                            const auto& ins=body.instructions[operation.instruction];
                             const auto op=static_cast<lowir::BinaryOp>(ins.sub);
                             if(ins.op==lowir::Opcode::Binary&&(op==lowir::BinaryOp::Div||op==lowir::BinaryOp::Mod||
                                op==lowir::BinaryOp::UDiv||op==lowir::BinaryOp::UMod)) {

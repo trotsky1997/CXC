@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 namespace cxc::gpu_compile {
 // A conservative, bounded, pre-optimization integer safety gate. Inputs
 // are actual validated LowIR bodies selected by the typed Source policy.
@@ -23,5 +24,8 @@ struct NativeIntegerRuleResult {
     bool accepted()const{return findings.empty()&&checks==proved;}
 };
 NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody&,uint64_t budget,
-    const std::unordered_set<lowir::InstId>* source_operations=nullptr);
+    const std::unordered_set<lowir::InstId>* source_operations=nullptr,
+    // Only driver-transferred exact typed local enum owner slots after the
+    // independently successful full CFG region ownership/init proof.
+    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records=nullptr);
 }

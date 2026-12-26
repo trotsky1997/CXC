@@ -488,3 +488,25 @@ retained consumer, link/target42 in5.819624396 s, 580 exact matched
 map/releases. This is ordinary Native, not full Strict.
 Actual CX original main crossed iostream to set (cx.hpp6:2)
 2.573499436 s, no object/link/target. No repeated unchanged CXC entry.
+
+## CP33 actual checked local enum/wide record and selected ordered set
+
+CP32 refusal was preoptimization LowIR integer validation, before
+machine/ABI; wide comparisons matched 10/10 while enum2→0 did not.
+CP33 exact checked source-owner/slot transfer into integer validator
+keeps prior parameter scope and wider proof restrictions. Same configured
+maintenance 4 CXX+link19.414789551 s, 35360488 B, 3 stamps unchanged.
+Matching selected SDK .744943921 s/36008462 B, actual selected memory
+20→22 headers. Focused actual strict record gate13 observations PASS:
+enum2/2, wide10/10, integer12/12, actual object2432 B, machine58/292 B,
+ABI/object validated, 4096 B target42 and precise refusals. Matching
+actual host parameter8 and record11 units both rc0. Actual unchanged
+CX real record local fixture3080 B, 12 regions/24 reads/24 field writes,
+integer24/24, machine136/655 B, all four validations true, link2obj/
+6 reloc/4096 B target42; escape actual CX2004. No old layout rerun.
+Actual selected set direct with initial fixture refusal then positive
+164 operations/1458 compares/601 matched maps, expected three
+refusals (last only resumed). Installed3 action positive accepted.
+Original CX main crossed set to sstream, 2.804576414 s. Original
+cxrt now first type_traits_core.hpp12:10 template basic substitution,
+3.457406399 s, no object/link/target. No full product acceptance.

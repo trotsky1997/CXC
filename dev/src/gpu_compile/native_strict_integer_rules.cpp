@@ -105,13 +105,58 @@ bool enum_parameter_comparison(const lowir::FunctionBody& body,lowir::InstId sel
     }
     return false;
 }
+// A distinct closed local record origin. Source identity and definite
+// initialized ownership of the region have been independently proved by
+// the driver before this checker. Recheck the actual chain, not a flag:
+// one checked 16B slot, zero-byte FIELD projection, complete U8 load and
+// Eq/Ne immediate, all in the same currently walked CFG block.
+bool enum_record_comparison(const lowir::FunctionBody& body,lowir::InstId selected,
+    lowir::SlotId slot,const std::vector<bool>& seen,const lowir::Block& block) {
+    const auto byte=Type::scalar(K::U8),ptr=Type::scalar(K::Ptr);
+    if(slot>=body.slots.size()||body.slots[slot].type!=Type::object(16,3)||
+       selected>=body.instructions.size())return false;
+    const auto& cmp=body.instructions[selected];
+    if(cmp.op!=Opcode::Compare||cmp.type!=byte||cmp.flags||cmp.extra_count||
+       cmp.result>=body.temps.size()||body.temps[cmp.result].type!=Type::scalar(K::I64)||
+       (cmp.sub!=uint8_t(C::Eq)&&cmp.sub!=uint8_t(C::Ne))||
+       !cmp.ops[1].is(ValueKind::Integer)||cmp.ops[1].index>=body.literals.size()||
+       body.literals[cmp.ops[1].index].high||body.literals[cmp.ops[1].index].low>255||
+       cmp.ops[2].kind!=ValueKind::None)return false;
+    const auto definition=[&](Value v,Type t,Opcode op) {
+        if(!v.is(ValueKind::Temp)||v.index>=body.temps.size())return kNoId;
+        const auto& temp=body.temps[v.index];
+        if(temp.type!=t||temp.def>=body.instructions.size()||!seen[temp.def])return kNoId;
+        const auto& in=body.instructions[temp.def];
+        return in.op==op&&in.result==v.index?temp.def:kNoId;
+    };
+    const auto load_id=definition(cmp.ops[0],byte,Opcode::Load);
+    if(load_id==kNoId)return false;
+    const auto& load=body.instructions[load_id];
+    if(load.type!=byte||(load.flags&~IF_TYPED)||load.extra_count||load.next!=selected||
+       load.ops[1].kind!=ValueKind::None||load.ops[2].kind!=ValueKind::None)return false;
+    const auto index_id=definition(load.ops[0],ptr,Opcode::Index);
+    if(index_id==kNoId)return false;
+    const auto& index=body.instructions[index_id];const auto offset=index.ops[1];
+    if(index.type!=Type::scalar(K::I8)||index.sub!=ir_model::IPK_FIELD||
+       index.index_bounds()!=IndexBounds::InBounds||index.flags||index.extra_count||index.next!=load_id||
+       index.ops[2].kind!=ValueKind::None||!offset.is(ValueKind::Integer)||
+       offset.index>=body.literals.size()||body.literals[offset.index].high||body.literals[offset.index].low)return false;
+    const auto addr_id=definition(index.ops[0],ptr,Opcode::Addr);
+    if(addr_id==kNoId)return false;
+    const auto& addr=body.instructions[addr_id];
+    // No chain may cross a block entry. Each actual next edge is exact.
+    if(block.first==selected||block.first==load_id||block.first==index_id)return false;
+    return addr.type==ptr&&addr.next==index_id&&addr.ops[0].is(ValueKind::Slot)&&addr.ops[0].index==slot&&
+        !addr.flags&&!addr.extra_count&&addr.ops[1].kind==ValueKind::None&&addr.ops[2].kind==ValueKind::None;
+}
 bool precise_compare(Type t,C c) {
     if(c==C::Eq||c==C::Ne)return scoped(t);
     const bool unsigned_pred=c==C::Ult||c==C::Ule||c==C::Ugt||c==C::Uge;
     return (t.kind()==K::U32&&unsigned_pred)||(t.kind()==K::I32&&!unsigned_pred);
 }
 }
-NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& body,uint64_t budget,const std::unordered_set<lowir::InstId>* source_operations){
+NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& body,uint64_t budget,const std::unordered_set<lowir::InstId>* source_operations,
+    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records){
     NativeIntegerRuleResult out;
     const auto fail=[&](lowir::InstId id,const char* code,const char* why,bool unsupported=true){
         if(out.findings.size()<64)out.findings.push_back({id,code,why,unsupported});
@@ -123,6 +168,14 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     if(body.layout.empty()||body.blocks.size()>4096||body.slots.size()>1024||body.temps.size()>65536 ||
        body.blocks.size()*(body.slots.size()+1)>budget) {
         fail(lowir::kNoId,"CXN0001","Native integer rule state budget exceeded");return out;
+    }
+    if(enum_records)for(const auto& [id,slot]:*enum_records) {
+        if(!spend())return out;
+        if(!source_operations||!source_operations->count(id)||id>=body.instructions.size()||
+           body.instructions[id].op!=Opcode::Compare||body.instructions[id].type!=Type::scalar(K::U8)||
+           slot>=body.slots.size()) {
+            fail(id,"CXN0001","invalid typed local enum comparison witness");return out;
+        }
     }
     // Extra state only for actual typed-source-selected truncations or
     // guarded LP64 allocation additions. Other proofs pay nothing.
@@ -279,10 +332,19 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             // never infer an unsigned operation from a naked I64 width.
             if(source_operations&&source_operations->count(id)&&op==Opcode::Compare&&type==Type::scalar(K::U8)) {
                 ++out.checks;
-                if(!spend(body.instructions.size()))return out;
-                if(!enum_parameter_comparison(body,id))
-                    fail(id,"CXN0001","enum equality lacks exact actual single-spill unsigned-byte parameter comparison");
-                else {++out.enum_comparisons;++out.proved;out.proved_instructions.push_back(id);}
+                const auto member=enum_records?enum_records->find(id):
+                    std::unordered_map<lowir::InstId,lowir::SlotId>::const_iterator{};
+                bool proved=false;
+                if(enum_records&&member!=enum_records->end()) {
+                    if(!spend(4))return out;
+                    proved=enum_record_comparison(body,id,member->second,seen,body.blocks[b]);
+                    if(!proved)fail(id,"CXN0001","enum equality lacks exact actual checked local byte field comparison");
+                }else {
+                    if(!spend(body.instructions.size()))return out;
+                    proved=enum_parameter_comparison(body,id);
+                    if(!proved)fail(id,"CXN0001","enum equality lacks exact actual single-spill unsigned-byte parameter comparison");
+                }
+                if(proved){++out.enum_comparisons;++out.proved;out.proved_instructions.push_back(id);}
             }else if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Unary&&type==Type::scalar(K::I64)) {
                 ++out.checks;
                 if(!result||in.sub!=static_cast<uint8_t>(UnaryOp::Neg)||in.flags||in.extra_count||in.ops[1].kind!=ValueKind::None||
