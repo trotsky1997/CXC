@@ -65,6 +65,9 @@ def main():
         assert 'deliberate "quoted" failure' in e["message"] and e["message"] in stderr,e
         missing,_,_=invoke("missing-header")
         single(missing,"preprocess","error",1)
+        lex,_,_=invoke("lex-error")
+        e=single(lex,"lex","error",1)
+        assert e["location"]["column"]==1 and e["range"] is None and "unterminated block comment" in e["message"],e
         parse,_,_=invoke("parse-error")
         single(parse,"parse","error",1)
         sem,_,stderr=invoke("semantic-error")

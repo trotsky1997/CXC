@@ -42,4 +42,13 @@ with tempfile.TemporaryDirectory(prefix="cxc-s19-route-") as w:
     fresh=d/"fresh.o";fresh_facts=d/"fresh.json"
     run([*base,"-c",source,"-o",fresh,"--typed-facts="+str(fresh_facts),"--diagnostic-facts="+str(diag)],1,"undeclared")
     assert not fresh.exists() and not fresh_facts.exists()
-    print("S19_NATIVE_TYPED_FACTS_ROUTE_PASS",facts["work"],facts["lowering"])
+    template=d/"template.cpp";template_facts=d/"template.json";template_obj=d/"template.o"
+    template.write_text("template<class T> T same(T x) { return x; }\nint main(){return same(42);}\n")
+    run([*base,"-c",template,"-o",template_obj,"--typed-facts="+str(template_facts)])
+    t=json.loads(template_facts.read_text())
+    assert t["work"]["templateInstances"]==1
+    instance=next(e for e in t["entities"] if e["instantiated"])
+    primary=next(e for e in t["entities"] if e["id"]==instance["primaryEntityId"])
+    assert instance["name"]==primary["name"]=="same" and instance["id"]!=primary["id"]
+    assert any(e["directCall"] and e["entityId"]==instance["id"] for e in t["expressions"])
+    print("S19_NATIVE_TYPED_FACTS_ROUTE_PASS",facts["work"],facts["lowering"],"real template work",t["work"])

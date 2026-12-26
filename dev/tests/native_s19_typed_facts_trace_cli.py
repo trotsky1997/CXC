@@ -75,11 +75,13 @@ def main():
         pieces += ['  return local_000 + 41;', '}']
         source = d / 'consumer.cpp'
         source.write_text('\n'.join(pieces) + '\n')
-        obj, typed, diag = (d / n for n in ('consumer.o', 'typed.json', 'diagnostic.json'))
+        obj, typed, diag, import_report = (d / n for n in ('consumer.o', 'typed.json', 'diagnostic.json', 'import.json'))
         flags = [f'--module-import={module}={bmi}', '--stats', '-c', source]
-        enabled = run('typed-with-diagnostics', [*flags, '-o', obj, f'--typed-facts={typed}', f'--diagnostic-facts={diag}'])
+        enabled = run('typed-with-diagnostics', [*flags, '-o', obj, f'--module-import-facts={import_report}', f'--typed-facts={typed}', f'--diagnostic-facts={diag}'])
         enabled_stats = stats(enabled)
         report = facts(typed)
+        imported_proof = facts(import_report)
+        assert imported_proof['accepted'] is True and imported_proof['importedCalls'] == repeat
         assert report['schema'] == 'cxc.native-typed-facts.v1' and report['scope'] == 'native-typed-facts-v1', report.keys()
         assert report['frontend'] == 'CXCfronted' and report['accepted'] is True and report['target'] == 'linux-x64'
         assert report['safety'] == 'ordinary-native' and report['columnUnit'] == 'byte'
@@ -165,7 +167,7 @@ def main():
         # The ordinary opt-out is an observable contract, not a speed baseline:
         # no fact tree walk or type/entity query occurs without the requested report.
         plain = d / 'plain.o'
-        disabled = run('without-typed-facts', [*flags, '-o', plain])
+        disabled = run('without-typed-facts', [*flags, '-o', plain, f'--module-import-facts={d / "plain-import.json"}'])
         off = stats(disabled)
         assert off['requested'] == 0
         assert all(value == 0 for key, value in off.items() if key != 'requested'), off
@@ -176,15 +178,15 @@ def main():
 
         # The compiler must not replace prior success artifacts with a failed
         # translation. Only the actual diagnostic report is updated on failure.
-        prior_obj, prior_typed = obj.read_bytes(), typed.read_bytes()
+        prior_obj, prior_typed, prior_import = obj.read_bytes(), typed.read_bytes(), import_report.read_bytes()
         for label, text, token in [
                 ('missing-name', 'import facts.trace;\nint main() { return missing_fact; }\n', 'missing_fact'),
                 ('missing-call', 'import facts.trace;\nint main() { return missing_function(1); }\n', 'missing_function')]:
             bad = d / f'{label}.cpp'
             bad.write_text(text)
-            failure = run(label, [f'--module-import={module}={bmi}', '-c', bad, '-o', obj,
+            failure = run(label, [f'--module-import={module}={bmi}', f'--module-import-facts={import_report}', '-c', bad, '-o', obj,
                                   f'--typed-facts={typed}', f'--diagnostic-facts={diag}'], expected=1)
-            assert obj.read_bytes() == prior_obj and typed.read_bytes() == prior_typed
+            assert obj.read_bytes() == prior_obj and typed.read_bytes() == prior_typed and import_report.read_bytes() == prior_import
             diagnostic = facts(diag)
             assert diagnostic['accepted'] is False and diagnostic['complete'] is True and diagnostic['diagnosticCount'] == len(diagnostic['diagnostics']) >= 1, diagnostic
             print('actual_reject=' + json.dumps(diagnostic, sort_keys=True), flush=True)
@@ -212,7 +214,11 @@ def main():
         assert message.encode() in limit.stderr, limit.stderr.decode(errors='replace')[-4000:]
         assert obj.read_bytes() == prior_obj and typed.read_bytes() == prior_typed
         budget_diag = facts(diag)
-        assert budget_diag['accepted'] is False and any(message in x['message'] for x in budget_diag['diagnostics']), budget_diag
+        assert budget_diag['accepted'] is False and budget_diag['complete'] is True and budget_diag['diagnosticCount'] == 1, budget_diag
+        budget_record, = budget_diag['diagnostics']
+        assert budget_record['message'] == message and budget_record['stage'] == 'semantic' and budget_record['severity'] == 'error'
+        assert budget_record['code'] is None and budget_record['location'] is None and budget_record['range'] is None
+        assert budget_diag['locationQueries'] == budget_diag['rangeQueries'] == 0, budget_diag
         print('actual_identity_budget_reject=' + json.dumps(budget_diag, sort_keys=True), flush=True)
         print(f'S19_NATIVE_TYPED_FACTS_TRACE_PASS invocations={count} conversions={repeat} direct_calls={repeat} audit={"passed" if args.strace else "not_requested"}', flush=True)
 
