@@ -58,6 +58,60 @@ summary and an unproved pointer address use without executing them.
 Source, tests and draft precede the shared S20 compiler build. Measured
 observations follow.
 
+## Actual final S20 observations
+
+The exact shared final Native compiler and its real object closure passed
+the independent typed direct unit **13/13**, wall 6.801 s. Four lawful
+source cases had the expected actual summary/parameter/loan/forward/read
+counts. Nine distinct rejected source cases retained their actual
+Native Strict diagnostics.
+
+Public actual CLI **21/21**, wall 0.152 s: four successful two-source
+groups, four actual internal Native links, four executions each returned
+42, and nine controlled failures. The earlier distinct provider function
+was real; this lane deliberately tests *same-TU* borrower and forwarding
+edges within the explicit group and does not relabel them as cross-TU
+edges. The in-process external registry and true cross-TU edges have
+their separate producer/consumer group tests.
+
+| Actual case | Object bytes | Functions / initialized / ABI | Edges / summary reuse | Borrow params / args / forwards / reads |
+|---|---:|---|---|---|
+| Direct int | 3272 | 3/3/3 | 1/1 | 1/1/0/1 |
+| Forward int | 3632 | 4/4/4 | 2/2 | 2/2/1/1 |
+| Repeated int | 3336 | 3/3/3 | 2/2 | 1/2/0/1 |
+| Mixed bool/unsigned | 3704 | 4/4/4 | 2/2 | 2/2/0/2 |
+
+All four actual scope receipts explicitly reported
+`cxc.native-ownership-facts.v1`, `native-interprocedural-ownership-v1`,
+`bodySafety:proved-closed-source`, two translation units, zero cross-unit
+edges for these fixtures, actual physical object bytes, actual semantic
+function/signature and selected call edges. Borrowed ABI tags were actual
+5 for const int&, 6 for const unsigned&, and 7 for const bool&. The real
+safety reports had zero errors/unsafe with validated object, ABI and
+machine; every checked emitted function was independently initialized
+and verified.
+
+Actual controlled diagnostic source points (all exit 1, no new
+object/ownership proof, no rejected execution):
+
+* Temporary loan: CXN0001 2:26; mutable owner 4:17; initializer
+  self-loan before completion 3:26. They are distinct from an
+  existing lawful immutable owner/checked incoming parameter.
+* Mutable reference parameter CXN0001 1:1 (additional unproved write,
+  read and loan also rejected); actual local reference escape CX2004
+  3:12 with current result-signature refusal also present.
+* Unsupported reference return from incoming parameter CXN0001 2:12
+  (no fabricated CX2004); selected recursive edge CXN0001 2:12;
+  unresolved external callee CXN0001 4:12, no checked body or prior
+  in-process summary; actual unsupported local address materialization
+  CXN0001 2:5.
+
+Affected standalone public Native Strict **171/171**, S19 actual structured
+diagnostics **13/13**, prior S17 provider **17/17** and S18 importer
+**18/18** passed on the final same compiler (combined wall 3.944 s).
+No new product edit was needed after these tests, no external evidence
+or unspecified arbitrary pointer/return behavior was admitted.
+
 References: [C++ reference initialization](https://eel.is/c++draft/dcl.init.ref),
 [object lifetime](https://eel.is/c++draft/basic.life),
 [function calls](https://eel.is/c++draft/expr.call),

@@ -16,7 +16,7 @@ static void test(const std::string& text,bool supported,unsigned errors,bool mis
     uint32_t id=UINT32_MAX;
     for(uint32_t s=0;s<p.symbols.size();++s){
         const auto& sym=p.symbols[s];
-        const auto name=p.spelling(sym.name);
+        const std::string name=p.spelling(sym.name);
         if(name=="callee"&&!unknown)contracts.emplace(s,std::vector<Type>{mismatch?u8:i32});
         if(name=="caller"){id=s;contracts.emplace(s,std::vector<Type>{});}
         if(name=="reader"){id=s;contracts.emplace(s,std::vector<Type>{i32});}

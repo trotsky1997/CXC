@@ -3106,7 +3106,7 @@ int compile_strict_program(Invocation& invocation)
     std::ofstream out(facts.stage(),std::ios::binary);
     const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
     out<<"{\"schema\":\"cxc.native-ownership-facts.v1\",\"scope\":\"native-interprocedural-ownership-v1\",\"accepted\":true,"
-        "\"target\":\"linux-x64\",\"cxxEdition\":"<<invocation.preprocessor.cxx_edition
+        "\"target\":\"linux-x64\",\"cxxEdition\":"<<unsigned(invocation.preprocessor.cxx_edition)
        <<",\"bodySafety\":\"proved-closed-source\",\"object\":";quote(outputs[0]);
     out<<",\"objectBytes\":"<<verified.size()<<",\"sources\":[";
     for(size_t i=0;i<invocation.inputs.size();++i){if(i)out<<',';quote(invocation.inputs[i].name);}
