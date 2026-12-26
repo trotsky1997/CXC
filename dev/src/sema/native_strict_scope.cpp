@@ -108,6 +108,12 @@ class Check {
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
+    // Exact actual namespace declarations, indexed once on first written enum.
+    bool enum_indexed_=false;
+    std::unordered_map<const EnumSpecifier*,const EnumEntity*> enum_definitions_;
+    std::unordered_set<const EnumEntity*> enum_shapes_;
+    std::unordered_set<const EnumeratorEntity*> enum_values_;
+    const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
@@ -325,6 +331,97 @@ class Check {
              ((t->element->fundamental==FundamentalType::Int ||
                t->element->fundamental==FundamentalType::UnsignedInt) &&
               FundamentalTypeSize(t->element->fundamental,t->element->target)==4));
+    }
+    bool enum_type(const Type* t) {
+        return !summaries_&&t&&t->kind==TypeKind::Enum&&!t->cv&&t->dependence!=2&&
+            t->entity&&t->entity->kind==EntityKind::Enum&&
+            enum_shapes_.contains(static_cast<const EnumEntity*>(t->entity))&&
+            same_type(t,t->entity->type);
+    }
+    void enum_declaration(const EnumDecl& declaration) {
+        const auto* spec=declaration.enum_specifier;
+        const auto reject=[&](){unknown(declaration.location,"enumeration outside checked named scoped fixed unsigned-byte declaration");};
+        if(summaries_||!spec||!spec->has_body||!spec->scoped||!spec->underlying||!spec->name||
+           spec->name->qualified()||spec->attributes||!spec->enumerators.size||spec->enumerators.size>256) {reject();return;}
+        if(!enum_indexed_) {
+            enum_indexed_=true;
+            std::vector<const Scope*> work{graph_.global};
+            while(!work.empty()) {
+                const auto* scope=work.back();work.pop_back();
+                if(!scope||!step(declaration.location))return;
+                for(const auto* child=scope->children;child;child=child->next_sibling) {
+                    if(!step(declaration.location))return;
+                    if(child->kind==ScopeKind::Namespace)work.push_back(child);
+                    else if(child->kind==ScopeKind::Enum&&child->entity&&child->entity->kind==EntityKind::Enum) {
+                        const auto* en=static_cast<const EnumEntity*>(child->entity);
+                        if(en->definition&&en->scope==child&&en->owner==scope) {
+                            if(!enum_definitions_.emplace(en->definition,en).second) {reject();return;}
+                        }
+                    }
+                }
+            }
+        }
+        const auto it=enum_definitions_.find(spec);
+        if(it==enum_definitions_.end()){reject();return;}
+        const auto* en=it->second;
+        uint64_t size=0,align=0;
+        if(!en->defined||!en->scoped||!en->fixed||en->negative||en->definition_active||en->templ||
+           !en->name||en->name!=spec->name->last().identifier||!en->owner||en->owner->kind!=ScopeKind::Namespace||
+           !en->scope||en->scope->parent!=en->owner||!en->type||en->type->kind!=TypeKind::Enum||
+           en->type->entity!=en||en->type->cv||en->type->dependence==2||
+           !checked_type(en->type)||!byte_type(en->underlying)||en->underlying->cv||
+           en->underlying->target!=target_model::Target::Linux||!checked_type(en->underlying)||
+           !analyzer_.object_layout(en->type,size,align)||size!=1||align!=1) {reject();return;}
+        const auto* entry=graph_.names.find(en->owner,en->name);
+        const auto* binding=entry?entry->tag:nullptr;
+        if(!binding||binding->kind!=BindingKind::Type||binding->entity!=en||binding->name!=en->name||
+           binding->declared_in!=en->owner||!binding->scoped||!binding_identity(binding)) {reject();return;}
+        std::vector<const EnumeratorEntity*> checked;
+        const auto* actual=en->scope->bindings;
+        for(uint32_t i=0;i<spec->enumerators.size;++i) {
+            const auto& written=spec->enumerators[i];
+            if(!step(written.location))return;
+            const auto* e=graph_.names.find(en->scope,written.name);
+            const auto* b=e?e->value:nullptr;
+            if(written.value||!b||b!=actual||b->kind!=BindingKind::Enumerator||b->declaration!=binding||
+               b->declared_in!=en->scope||b->name!=written.name||!b->entity||b->entity->kind!=EntityKind::Enumerator||
+               !binding_identity(b)) {reject();return;}
+            const auto* v=static_cast<const EnumeratorEntity*>(b->entity);
+            if(v->enumeration!=en||v->owner!=en->scope||v->name!=written.name||v->argument||
+               v->value_dependent||v->extended_value||v->value.bits!=i||
+               !same_type(v->type,en->type)||!same_type(v->value.type,en->type)) {reject();return;}
+            checked.push_back(v);actual=actual->next;
+        }
+        if(actual||!enum_shapes_.insert(en).second){reject();return;}
+        for(const auto* v:checked)enum_values_.insert(v);
+        ++out_.enum_declaration_checks;out_.enum_enumerator_checks+=checked.size();
+    }
+    bool enum_signature(const FunctionEntity* f,const Type* t) {
+        return f&&t&&t->kind==TypeKind::Function&&!t->variadic&&t->param_count==1&&
+            enum_type(t->params[0])&&scalar(t->element)&&t->element->fundamental==FundamentalType::Bool&&
+            !f->member&&!f->templated&&!f->instantiated&&!f->is_constexpr&&!f->is_consteval;
+    }
+    bool enumerator_value(const Expr* operand) {
+        const auto* e=bare(operand);const auto* entity=named(e);
+        if(!entity||entity->kind!=EntityKind::Enumerator||!e||!e->facts||
+           !enum_type(e->facts->type)||e->facts->category!=ValueCategory::PRValue)return false;
+        const auto* v=static_cast<const EnumeratorEntity*>(entity);
+        return enum_values_.contains(v)&&same_type(v->type,e->facts->type)&&
+            (e->facts->flags&kFolded)&&e->facts->value==v->value.bits;
+    }
+    void check_enum_parameter(const FunctionEntity* f,const Type* t,uint32_t loc) {
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(enum_parameter_||!e||e->kind!=EntityKind::Parameter||!b->name||b->declared_in!=f->scope||
+               e->owner!=f->scope||b->name!=e->name||!binding_identity(b)||!same_type(e->type,t->params[0])) {
+                unknown(loc,"enum parameter lacks exact by-value source binding");return;
+            }
+            enum_parameter_=e;
+        }
+        if(!enum_parameter_)unknown(loc,"enum parameter lacks exact by-value source binding");
+        else {out_.enum_parameters.push_back({f,enum_parameter_});++out_.enum_parameter_checks;}
     }
     bool binding_identity(const Binding* b) {
         if(!b || !b->entity)return false;
@@ -807,7 +904,7 @@ class Check {
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
         if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
-            (runtime_scalar(e->type) || borrow_parameters_.contains(e) || e==mutable_bool_parameter_);
+            (runtime_scalar(e->type) || borrow_parameters_.contains(e) || e==mutable_bool_parameter_ || e==enum_parameter_);
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -963,6 +1060,7 @@ class Check {
                left<=2147483647u-right;
     }
     bool value_identity(const Type* a,const Type* b) {
+        if(enum_type(a)&&enum_type(b))return same_type(a,b);
         return value_scalar(a,true) && value_scalar(b,true) && checked_type(a) && checked_type(b) &&
                a->unqualified->canonical==b->unqualified->canonical;
     }
@@ -1154,9 +1252,11 @@ class Check {
         if(c->form!=ConversionForm::Standard || c->constructor || c->argument || c->after ||
            c->ambiguous || c->qualification || c->temporary || c->rvalue_reference ||
            c->function_lvalue || c->implicit_object || c->initializer_list || c->array_list ||
-           c->c_array_extension!=CArrayPointerExtension::None || !value_scalar(source) ||
-           !value_scalar(target) || !value_scalar(c->result) || !value_identity(target,c->result) ||
+           c->c_array_extension!=CArrayPointerExtension::None || (!value_scalar(source)&&!enum_type(source)) ||
+           (!value_scalar(target)&&!enum_type(target)) || (!value_scalar(c->result)&&!enum_type(c->result)) || !value_identity(target,c->result) ||
            c->first!=(facts.category==ValueCategory::PRValue ? LvalueTransform::None : LvalueTransform::LvalueToRvalue))return false;
+        if(enum_type(source)||enum_type(target))
+            return c->second==ValueConversion::None&&c->rank==ConversionRank::Exact&&value_identity(source,target);
         const auto from=source->fundamental,to=target->fundamental;
         switch(c->second) {
         case ValueConversion::None:
@@ -1267,7 +1367,11 @@ class Check {
                  (base->kind==ExprKind::Assign && assignment_statement &&
                   bare(static_cast<const BinaryExpr*>(base)->left) &&
                   bare(static_cast<const BinaryExpr*>(base)->left)->kind==ExprKind::Subscript));
-            if(!e->facts || (!runtime_scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand) ||
+            const bool enum_operand=e->facts&&base&&base->kind==ExprKind::Id&&
+                !constant_initializer&&function_&&!function_->is_constexpr&&!function_->is_consteval&&
+                !function_->instantiated&&enum_type(e->facts->type)&&
+                (named(base)==enum_parameter_||enumerator_value(base));
+            if(!e->facts || (!runtime_scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand&&!enum_operand) ||
                !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a proved direct scalar operand");continue;
             }
@@ -1301,6 +1405,7 @@ class Check {
             }
             case ExprKind::Id:{
                 const auto* entity=named(e);
+                if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
                 if(tls_.contains(entity)) {
                     if(!checked_tls_access(e,entity,false))
                         unknown(e->location,"private TLS read lacks exact scalar value identity");
@@ -1452,6 +1557,16 @@ class Check {
                 const auto before=out_.findings.size();
                 const auto* left=arithmetic_operand_type(x.left);
                 const auto* right=arithmetic_operand_type(x.right);
+                if(enum_type(left)||enum_type(right)) {
+                    if(constant_initializer||!enum_parameter_||named(x.left)!=enum_parameter_||
+                       !enumerator_value(x.right)||!enum_type(left)||!enum_type(right)||!same_type(left,right)||
+                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||
+                       x.facts->type->fundamental!=FundamentalType::Bool) {
+                        unknown(x.location,"enum comparison requires actual by-value parameter and same-enum enumerator equality");break;
+                    }
+                    if(arithmetic_candidate(&x)){++out_.enum_comparison_checks;pending.push_back(x.right);pending.push_back(x.left);}
+                    break;
+                }
                 if(wide_signed(left)||wide_signed(right)||wide_signed(x.facts->type)) {
                     const auto* a=named(x.left);
                     const bool cmp=x.op==TokenKind::OP_LT||x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
@@ -1539,6 +1654,12 @@ class Check {
                                 unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                     "borrow call requires an active initialized immutable scalar owner or checked readonly parameter");
                             }
+                        } else if(enum_type(formal)) {
+                            if(!local_target||constant_initializer||!enum_signature(callee,signature)||
+                               !enumerator_value(call.arguments[i])||!converted_to(call.arguments[i],formal)) {
+                                matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                    "enum argument requires an actual same-enum enumerator and same-TU by-value target");
+                            }else ++out_.enum_argument_checks;
                         } else if(!converted_to(call.arguments[i],formal)) {
                             matched=false;
                             unknown(call.arguments[i]?call.arguments[i]->location:e->location,
@@ -2090,6 +2211,7 @@ class Check {
                 continue;
             }
             switch(d->kind) {
+            case DeclKind::Enum:enum_declaration(static_cast<const EnumDecl&>(*d));break;
             case DeclKind::Class:class_declaration(static_cast<const ClassDecl&>(*d));break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
@@ -2212,7 +2334,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
@@ -2244,8 +2366,10 @@ public:
             bool has_borrow=false;
             const bool mutable_bool=mutable_bool_signature(f,type);
             const bool array_view=readonly_array_signature(f,type);
+            const bool enum_value=enum_signature(f,type);
+            if(enum_value)check_enum_parameter(f,type,definition.loc);
             for(uint32_t i=0;i<type->param_count;++i) {
-                if((mutable_bool||array_view)&&i==0)continue;
+                if((mutable_bool||array_view||enum_value)&&i==0)continue;
                 if(readonly_reference(type->params[i]))has_borrow=true;
                 else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");

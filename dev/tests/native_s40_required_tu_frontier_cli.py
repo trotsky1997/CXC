@@ -9,6 +9,10 @@ SELECTED = {
     "native/object/elf_object_writer": "dev/src/native/object/elf_object_writer.cpp",
     "opt/cfg_cleanup": "dev/src/opt/cfg_cleanup.cpp",
 }
+EXTRA_SELECTED = {
+    "entry/cxc_native": "dev/cppgm.cpp",
+    "lex/post_tokenizer": "dev/src/lex/post_tokenizer.cpp",
+}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -16,17 +20,32 @@ def main():
     p.add_argument("--compiler", type=Path, required=True)
     p.add_argument("--directory", type=Path, required=True)
     p.add_argument("--strace", default="strace")
+    p.add_argument("--tu", choices=[*SELECTED,*EXTRA_SELECTED], action="append", help="Explicit required inventory row; omit for original three-action group")
+    p.add_argument("--refresh-install",type=Path,help="Actual matching corrected installer receipt; only explicit sema row is admitted without repeating outer entry")
     a = p.parse_args()
     prior = json.loads(a.prior_receipt.read_text())
     root = Path(prior["sourceRoot"]).resolve(strict=True)
     driver = a.compiler.resolve(strict=True)
-    assert driver == Path(prior["seedCompiler"]).resolve(strict=True)
+    prior_driver = Path(prior["seedCompiler"]).resolve(strict=True)
+    refreshed=None
+    if a.refresh_install:
+        assert a.tu==["sema/constant_floating"]
+        refreshed=json.loads(a.refresh_install.resolve(strict=True).read_text())
+        assert refreshed["rc"]==0
+        installer=refreshed["argv"]
+        assert installer[installer.index("--component")+1]=="freestanding-runtime"
+        sdk=Path(installer[installer.index("--root")+1]).resolve(strict=True)
+        producer=Path(installer[installer.index("--compiler")+1]).resolve(strict=True)
+        assert driver==sdk/"bin/cxc" and producer.stat().st_size==driver.stat().st_size
+        assert (sdk/"sysroot").is_dir()
+    else:
+        assert driver == prior_driver
     assert prior["schema"] == "cxc.native-self-bootstrap.v1" and prior["status"] == "blocked"
     assert prior["sdkComponent"] == "freestanding-runtime"
     assert prior["generation1"]["attempted"] == 1 and prior["generation1"]["accepted"] == 0
     old = prior["generation1"]["actions"][0]
     assert old["id"] == "entry/cxc" and old["rc"] != 0 and old["objectBytes"] == 0
-    assert old["argv"][0] == str(driver) and "--strict" in old["argv"]
+    assert old["argv"][0] == str(prior_driver) and "--strict" in old["argv"]
     assert "--sdk-component=freestanding-runtime" in old["argv"] and "-ffreestanding" in old["argv"]
     inventory = {row["id"]: row for row in prior["sourceInventory"]}
     assert len(inventory) == prior["sourceCount"]
@@ -50,7 +69,12 @@ def main():
         deps = work/"dependencies.json"
         cmd = []
         for x in old["argv"]:
-            if x.startswith("--safety-report="):
+            if refreshed and x==str(prior_driver):
+                cmd.append(str(driver))
+            elif refreshed and x.startswith("--sysroot="):
+                assert x=="--sysroot="+str(Path(prior["seedSysroot"]).resolve(strict=True))
+                cmd.append("--sysroot="+str(sdk/"sysroot"))
+            elif x.startswith("--safety-report="):
                 cmd.append("--safety-report="+str(safety))
             elif x.startswith("--diagnostic-facts="):
                 cmd.append("--diagnostic-facts="+str(diag))
@@ -100,13 +124,23 @@ def main():
         return actual
 
     started = time.monotonic_ns()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(observe, SELECTED.items()))
+    keys=a.tu or list(SELECTED)
+    assert len(set(keys))==len(keys),"duplicate requested inventory row"
+    if "entry/cxc_native" in keys:
+        assert inventory["entry/cxc_native"]["flags"]==["-Dmain=cxc_native_main"]
+    all_rows={**SELECTED,**EXTRA_SELECTED}
+    selected=[(key,all_rows[key]) for key in keys]
+    if len(selected)==1:
+        results=[observe(selected[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(3,len(selected))) as pool:
+            results=list(pool.map(observe,selected))
     report = {
         "schema":"cxc.native-required-tu-frontier.v1",
         "priorReceipt":str(a.prior_receipt.resolve()),"sourceRoot":str(root),
         "compiler":str(driver),"inventoryCount":len(inventory),
-        "actions":results,"nativeCompiles":len(results),"nativeLinks":0,
+        "refreshedInstallReceipt":str(a.refresh_install.resolve()) if refreshed else None,
+        "selectedRows":keys,"actions":results,"nativeCompiles":len(results),"nativeLinks":0,
         "targetInvoked":False,"fullProductAccepted":False,
         "elapsedNs":time.monotonic_ns()-started,
     }

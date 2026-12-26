@@ -7,6 +7,7 @@
 #include "cxc_interpret_output.h"
 #include "cxc_interpret_input_plan_types.h"
 #include "cxc_interpret_input_language.h"
+#include "cxc_interpret_input_path.h"
 #include <string>
 #include <vector>
 
@@ -94,8 +95,7 @@ inline InputPlan plan_interpret_inputs(const std::vector<std::string>& frontend,
     for (std::size_t n = 0; n < positions.size(); ++n) {
         InputLowering file;
         file.source = rest[positions[n]];
-        file.lowir = temporary_directory + (temporary_directory.back() == '/' || temporary_directory.back() == '\\' ? "" : "/") +
-            "program-" + std::to_string(n) + ".lowir";
+        file.lowir = input_plan_lowir_path(temporary_directory,n);
         file.argv.insert(file.argv.end(), frontend.begin(), frontend.begin() + rest_offset);
         std::size_t source_index = 0;
         for (std::size_t i = 0; i < rest.size(); ++i) {

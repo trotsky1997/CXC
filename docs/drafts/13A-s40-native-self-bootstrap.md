@@ -172,3 +172,36 @@ token). Actual compile8.127624996 s rc1, whole traced attempt
 zero object bytes; 1 attempted /0 accepted /708 deferred G1,
 no link or G2. A concrete new owned decimal formatting prerequisite,
 not a completed source or generation.
+
+### CP17 actual matching producer and original entry
+
+The prior Cloud executor became inaccessible after 121 real maintenance
+CXX starts, with no final binary or acceptance. An isolated dedicated
+WSLc GCC16.2.1 task-only maintenance build used the frozen exact 68
+paths and full configured source, not mixed GCC14 objects. Actual 709
+CXX +1 link, 222.010965209 s, 35360920-byte producer. First selected
+install0.399791113 s. Four positive selected gates then refused
+the actual relocated relative char_traits_core dependency, corrected
+only to its canonical explicit cx include. Same producer installed
+again0.382343890 s and the four previously blocked positives passed
+(three ordinary compile/link/target gates and tuple four actions).
+Arena installed four actions had already passed, not repeated.
+The actual first Strict enum proof rejected ABI signature, so the
+necessary isolated correction used same configured object root but
+actually rebuilt709 dependent CXX +1 link in 232.252250256 s; new
+35403544-byte candidate, selected install0.368599839 s, true corrected
+enum CLI compile/internal link/run42 and seven scope refusals passed.
+Separate actual LowIR 8/8 already passed; no repeat. Neither maintenance
+producer is a Native own-source generation.
+
+The actual full failfast G1 original attempt on the corrected canonical
+header candidate preserves 709 inventory entries/14052498 source
+bytes, actual first original entry/cxc at dev/cxc.cpp compile
+7.639601666 s (outer traced9.497210565 s), rc1, no object. Crossed
+previous std::to_string, next written
+sdk/runtime/include/cx/base64_bytes_core.hpp:8:1 real function
+redefinition included by dev/cxc.cpp:6. One attempted/zero accepted,
+708 deferred, no G1 link or G2. Exact first failure preserved.
+No duplicate outer entry on ABI-only correction; the necessary
+distinct sema source was probed separately with the actual refreshed
+installer receipt and exact original inventory/flags.

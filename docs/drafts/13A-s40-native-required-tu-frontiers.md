@@ -90,3 +90,40 @@ objects, no links/target.
 Observer rc0 verifies the exact source results, not the product.
 This is distinct measured progress from the previous include barriers;
 none of the three required rows was accepted as a Native Strict object.
+
+### CP17 actual required-source wave
+
+The actual matching canonical selected installation admitted the
+previously blocked selected prerequisites. Four distinct actual
+required inventory rows, batched max3, measured batch6.712356823 s
+(outer6.792698527), all actual rc1 with zero object/link/target:
+
+* native/object/elf_object_writer actual3.783542352 s crossed the
+  previously missing trivially-copyable declaration, next exact
+  selected native_unique_ptr.hpp:48:5..17 static assertion on its
+  deliberate single-object boundary.
+* opt/cfg_cleanup actual4.054101027 s crossed the previous
+  Arena <new> requirement, next actual std::min(low,bits) at
+  cfg_cleanup.cpp:89:9..11 undeclared name, despite its existing
+  explicit selected algorithm include.
+* Distinct actual entry/cxc_native (exact inventory flags
+  -Dmain=cxc_native_main)2.259311607 s and lex/post_tokenizer
+  4.342471157 s both reached the same physical
+  preprocess/preprocessor.h:8:2 <unordered_set> barrier. Deduplicate
+  as one dependency issue, retain both required actual observations.
+
+Actual enum ABI correction produced an admitted narrow enum test.
+Only the previously deferred original sema/constant_floating row was
+probed with the refreshed actual matching installed producer;
+the explicit observer retains the previous actual inventory, flags
+and command template, verifies the actual installer result and
+replaces only compiler/sysroot and per-unit outputs, with no other
+outer-source rerun. Actual one Strict compile3.592429984 s (observer
+3.628693213 s) rc1/zero object. The former SourceLanguage enum
+declaration first diagnostic was crossed. Actual64 complete
+diagnostics, zero omitted: first native_exception_base.hpp:6:1
+fixed scalar-field class scope, 4 total in that physical header,
+60 in iosfwd_declarations.hpp; 37 alias,19 template parameter,5
+class,3 template declaration. Actual125 source functions,38 enum
+declaration checks/754 enumerators/7 parameters/12 comparisons;
+no accepted ABI/LowIR/Machine/object. No Native own-source generation.

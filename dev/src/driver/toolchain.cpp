@@ -1998,6 +1998,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
+        report.enum_lowir_comparisons+=r.enum_comparisons;
         report.wide_range_lowir_additions+=r.wide_range_additions;report.wide_range_guard_edges+=r.wide_range_guard_edges;
         report.wide_signed_lowir_comparisons+=r.wide_signed_comparisons;report.wide_signed_lowir_narrowings+=r.wide_signed_narrowings;
         report.wide_signed_lowir_literal_negations+=r.wide_signed_literal_negations;report.wide_signed_guard_edges+=r.wide_signed_guard_edges;
@@ -2023,6 +2024,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
     if(report.wide_comparisons!=report.wide_lowir_comparisons||
        report.wide_subtractions!=report.wide_lowir_subtractions||
        report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions||
+       report.enum_comparison_checks!=report.enum_lowir_comparisons||
        report.wide_range_additions!=report.wide_range_lowir_additions||
        report.wide_signed_comparisons!=report.wide_signed_lowir_comparisons||report.wide_signed_narrowings!=report.wide_signed_lowir_narrowings||
        report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
@@ -2228,6 +2230,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
             std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
+            std::vector<sema::NativeStrictEnumParameter> enum_parameters;
             std::vector<sema::NativeStrictArrayViewParameter> array_view_parameters;
             std::vector<sema::NativeStrictArrayViewCall> array_view_calls;
             std::vector<sema::NativeStrictArrayViewRead> array_view_reads;
@@ -2323,6 +2326,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_write_checks += result.byte_write_checks;
                 strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
                 strict->wide_narrowings+=result.wide_narrowings;strict->wide_additions+=result.wide_additions;
+                strict->enum_declaration_checks+=result.enum_declaration_checks;
+                strict->enum_enumerator_checks+=result.enum_enumerator_checks;
+                strict->enum_parameter_checks+=result.enum_parameter_checks;
+                strict->enum_argument_checks+=result.enum_argument_checks;
+                strict->enum_comparison_checks+=result.enum_comparison_checks;
                 strict->wide_range_additions+=result.wide_range_additions;
                 strict->wide_signed_comparisons+=result.wide_signed_comparisons;strict->wide_signed_narrowings+=result.wide_signed_narrowings;
                 strict->wide_signed_literal_negations+=result.wide_signed_literal_negations;
@@ -2338,6 +2346,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->mutable_bool_read_checks+=result.mutable_bool_read_checks;
                 strict->mutable_bool_write_checks+=result.mutable_bool_write_checks;
                 for(const auto& call:mutable_bool_calls)selected_loan_slots.insert(call.owner);
+                enum_parameters=std::move(result.enum_parameters);
                 array_view_parameters=std::move(result.array_view_parameters);array_view_calls=std::move(result.array_view_calls);
                 array_view_reads=std::move(result.array_view_reads);
                 strict->array_view_parameter_checks+=result.array_view_parameter_checks;
@@ -2419,6 +2428,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_set<uint32_t> indices;
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
                 std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities,array_view_entities;
+                std::unordered_map<const sema::FunctionEntity*,const sema::Entity*> enum_entities;
+                for(const auto& p:enum_parameters)
+                    if(!p.function||!p.parameter||p.parameter->kind!=sema::EntityKind::Parameter||
+                       p.parameter->owner!=p.function->scope||!enum_entities.emplace(p.function,p.parameter).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported exact enum parameter identity",path,0,0,true});
                 for(const auto& p:array_view_parameters)
                     if(p.parameter!=0||!array_view_entities.insert(p.function).second)
                         strict->findings.push_back({"CXN0001","duplicate or unsupported readonly byte view identity",path,0,0,true});
@@ -2462,6 +2476,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     };
                     const bool direct_mutable_bool=mutable_bool_entities.count(entity);
                     const bool direct_array_view=array_view_entities.count(entity);
+                    const auto checked_enum=enum_entities.find(entity);
+                    const bool direct_enum_entity=checked_enum!=enum_entities.end();
                     bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
                         type->param_count==sig.parameter_count && scalar(type->element,true) &&
@@ -2482,9 +2498,26 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 param->element->element&&param->element->element->kind==sema::TypeKind::Fundamental&&
                                 param->element->element->cv==sema::kConst&&param->element->element->fundamental==FundamentalType::UnsignedChar&&
                                 params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==4;
+                            // Only a source-checked enum definition's exact bound parameter may
+                            // cross this ABI boundary. Width alone is not a typed proof.
+                            const auto* en=param&&param->kind==sema::TypeKind::Enum&&param->entity&&
+                                param->entity->kind==sema::EntityKind::Enum?static_cast<const sema::EnumEntity*>(param->entity):nullptr;
+                            const auto* underlying=en?en->underlying:nullptr;
+                            const bool direct_enum=direct_enum_entity&&!invocation.ownership&&i==0&&type->param_count==1&&
+                                type->element->kind==sema::TypeKind::Fundamental&&type->element->fundamental==FundamentalType::Bool&&
+                                sig.result==lowir::Type::scalar(lowir::TypeKind::U8)&&en&&en->defined&&en->scoped&&en->fixed&&
+                                en->definition&&!en->templ&&!param->cv&&param->canonical==en->type->canonical&&
+                                checked_enum->second->type&&checked_enum->second->type->canonical==param->canonical&&
+                                underlying&&underlying->kind==sema::TypeKind::Fundamental&&!underlying->cv&&
+                                underlying->target==target_model::Target::Linux&&underlying->fundamental==FundamentalType::UnsignedChar&&
+                                FundamentalTypeSize(underlying->fundamental,underlying->target)==1&&
+                                lowering.storage_type(param)==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                                params[i].type==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                                params[i].pass==ir_model::PPM_DIRECT&&!params[i].object_bytes&&!params[i].classes;
+                            if(direct_enum_entity&&!direct_enum){valid=false;break;}
                             const bool borrow=direct_ref||direct_view||(tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
                                 params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u));
-                            if((!borrow&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
+                            if((!borrow&&!direct_enum&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
                                params[i].pass!=ir_model::PPM_DIRECT || params[i].object_bytes)) || params[i].classes) {
                                 valid=false;break;
                             }
@@ -2519,6 +2552,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     emitted_symbols.emplace(entity,definition.symbol);
                     if(direct_mutable_bool)strict->mutable_bool_symbols.push_back(definition.symbol);
                     if(direct_array_view)strict->array_view_symbols.push_back(definition.symbol);
+                    if(direct_enum_entity)++strict->enum_abi_parameter_checks;
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
@@ -2627,6 +2661,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto& u=static_cast<const syntax::UnaryExpr&>(*src);
                             valid=u.op==TokenKind::OP_MINUS&&signed_wide(effective(u.operand))&&ins.op==lowir::Opcode::Unary&&
                                 ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg)&&!ins.flags;
+                        } else if(src&&src->facts&&src->facts->type&&src->kind==syntax::ExprKind::Binary&&
+                           ins.type==lowir::Type::scalar(lowir::TypeKind::U8)) {
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
+                            const auto* enumerator=b.right&&b.right->facts?b.right->facts->entity:nullptr;
+                            const auto* param=b.left&&b.left->facts?b.left->facts->entity:nullptr;
+                            const auto literal=ins.ops[1];
+                            valid=lhs&&rhs&&lhs->kind==sema::TypeKind::Enum&&rhs->kind==sema::TypeKind::Enum&&
+                                lhs->canonical==rhs->canonical&&param&&param->kind==sema::EntityKind::Parameter&&
+                                param->owner==e->second->scope&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
+                                enumerator->type->canonical==lhs->canonical&&
+                                (b.op==TokenKind::OP_EQ||b.op==TokenKind::OP_NE)&&
+                                src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&!ins.flags&&
+                                ins.sub==uint8_t(b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne)&&
+                                literal.is(lowir::ValueKind::Integer)&&literal.index<actual.body->literals.size()&&
+                                !actual.body->literals[literal.index].high&&
+                                actual.body->literals[literal.index].low==static_cast<const sema::EnumeratorEntity*>(enumerator)->value.bits;
                         } else if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
                            src->kind==syntax::ExprKind::Binary) {
                             const auto& b=static_cast<const syntax::BinaryExpr&>(*src);

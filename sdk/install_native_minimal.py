@@ -74,9 +74,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp"))
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -90,7 +90,7 @@ OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),
 STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
 STRING_HEADERS=(("native-minimal/freestanding-string/include/string","string"),)+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in (
-        "string.hpp","native_char_string.hpp","owned_char_storage.hpp","char_traits_core.hpp","base64_bytes_core.hpp"))
+        "string.hpp","native_char_string.hpp","owned_char_storage.hpp","native_decimal_tail.hpp","base64_bytes_core.hpp"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -204,7 +204,9 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/forward_list.hpp","cx/forward_list.hpp"),
                 ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"),
                 ("native-minimal/freestanding-memory/include/map","map"),
-                ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"))
+                ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"),
+                ("native-minimal/freestanding-memory/include/new","new"),
+                ("runtime/include/cx/native_placement_new.hpp","cx/native_placement_new.hpp"))
 
 STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
 STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"

@@ -64,6 +64,47 @@ Range refine(Range r,C c,int64_t n){
     }
     return r;
 }
+// Only the actual closed one-block by-value enum origin. General scalar
+// copies, arbitrary slots, address escapes and alternate writes are not
+// evidence. The enclosing Native gate also validates every CFG/ABI/ELF use.
+bool enum_parameter_comparison(const lowir::FunctionBody& body,lowir::InstId selected) {
+    const auto byte=Type::scalar(K::U8);
+    if(body.parameter_count!=1||body.temps.empty()||body.temps[0].type!=byte||
+       body.slots.size()!=1||body.slots[0].type!=byte||body.layout.size()!=1||
+       body.layout.front()>=body.blocks.size()||selected>=body.instructions.size())return false;
+    const auto& cmp=body.instructions[selected];
+    if(cmp.op!=Opcode::Compare||cmp.type!=byte||cmp.flags||cmp.extra_count||
+       cmp.result>=body.temps.size()||body.temps[cmp.result].type!=Type::scalar(K::I64)||
+       (cmp.sub!=uint8_t(C::Eq)&&cmp.sub!=uint8_t(C::Ne))||
+       !cmp.ops[0].is(ValueKind::Temp)||cmp.ops[0].index>=body.temps.size()||
+       !cmp.ops[1].is(ValueKind::Integer)||cmp.ops[1].index>=body.literals.size()||
+       body.literals[cmp.ops[1].index].high||body.literals[cmp.ops[1].index].low>255||
+       cmp.ops[2].kind!=ValueKind::None)return false;
+    const auto load=body.temps[cmp.ops[0].index].def;
+    bool spilled=false,loaded=false,compared=false;
+    const auto& block=body.blocks[body.layout.front()];
+    auto id=block.first;
+    // A linear bounded walk of the actual layout; prohibit any address or
+    // second access to the exact parameter slot, even after the comparison.
+    for(size_t i=0;i<body.instructions.size();++i) {
+        if(id>=body.instructions.size())return false;
+        const auto& in=body.instructions[id];
+        if(in.extra_count)return false;
+        bool slot=false;
+        for(const auto& v:in.ops)if(v.is(ValueKind::Slot))slot=true;
+        if(in.op==Opcode::Store&&in.type==byte&&in.ops[1].is(ValueKind::Slot)&&
+           in.ops[1].index==0&&in.ops[0].is(ValueKind::Temp)&&in.ops[0].index==0&&
+           in.ops[2].kind==ValueKind::None&&!in.flags&&!spilled&&!loaded&&!compared)spilled=true;
+        else if(id==load&&in.op==Opcode::Load&&in.type==byte&&in.ops[0].is(ValueKind::Slot)&&
+           in.ops[0].index==0&&in.ops[1].kind==ValueKind::None&&in.ops[2].kind==ValueKind::None&&
+           !in.flags&&in.result==cmp.ops[0].index&&spilled&&!loaded&&!compared)loaded=true;
+        else if(slot)return false;
+        if(id==selected){if(!loaded||compared)return false;compared=true;}
+        if(id==block.last)return spilled&&loaded&&compared;
+        id=in.next;
+    }
+    return false;
+}
 bool precise_compare(Type t,C c) {
     if(c==C::Eq||c==C::Ne)return scoped(t);
     const bool unsigned_pred=c==C::Ult||c==C::Ule||c==C::Ugt||c==C::Uge;
@@ -236,7 +277,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             // unsigned operations reach this separately checked branch.
             // Never treat its uint64 range as an int64 interval, and
             // never infer an unsigned operation from a naked I64 width.
-            if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Unary&&type==Type::scalar(K::I64)) {
+            if(source_operations&&source_operations->count(id)&&op==Opcode::Compare&&type==Type::scalar(K::U8)) {
+                ++out.checks;
+                if(!spend(body.instructions.size()))return out;
+                if(!enum_parameter_comparison(body,id))
+                    fail(id,"CXN0001","enum equality lacks exact actual single-spill unsigned-byte parameter comparison");
+                else {++out.enum_comparisons;++out.proved;out.proved_instructions.push_back(id);}
+            }else if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Unary&&type==Type::scalar(K::I64)) {
                 ++out.checks;
                 if(!result||in.sub!=static_cast<uint8_t>(UnaryOp::Neg)||in.flags||in.extra_count||in.ops[1].kind!=ValueKind::None||
                    in.ops[2].kind!=ValueKind::None||!a.is(ValueKind::Integer)||a.index>=body.literals.size()||

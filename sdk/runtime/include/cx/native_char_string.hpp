@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/owned_char_storage.hpp>
+#include <cx/native_char_traits.hpp>
 #include <cx/native_allocator.hpp>
+#include <cx/native_decimal_tail.hpp>
 
 // Finite runtime-only char specialization for the explicitly selected
 // Native freestanding SDK, not a complete or throwing/constexpr ISO
@@ -10,9 +12,6 @@
 namespace cx::rt { struct native_char_string_access; }
 
 namespace std {
-
-template<class Char> struct char_traits;
-template<> struct char_traits<char> : cx::rt::char_traits_core {};
 
 template<class Char,class Traits=char_traits<Char>,class Allocator=allocator<Char>>
 class basic_string;
@@ -314,6 +313,18 @@ namespace cx::rt {
 // standard string behavior changes; the old destination stays live on
 // allocation/capacity refusal.
 struct native_char_string_access {
+    static std::string from_decimal(unsigned long long magnitude,bool negative) {
+        char digits[21];
+        const unsigned first=native_decimal_tail(digits,magnitude,negative);
+        std::string result;
+        if(!result.storage_.try_assign(digits+first,21-first))throw std::bad_alloc();
+        return result;
+    }
+    static std::string from_signed_decimal(long long value) {
+        const bool negative=value<0;
+        const auto bits=static_cast<unsigned long long>(value);
+        return from_decimal(negative?0ULL-bits:bits,negative);
+    }
     static bool try_copy(std::string& destination,const std::string& source) noexcept {
         return destination.storage_.try_assign_from(source.storage_);
     }
@@ -321,4 +332,14 @@ struct native_char_string_access {
         return source && destination.storage_.try_assign(source,char_traits_core::length(source));
     }
 };
+}
+
+namespace std {
+// Exact selected integer overloads. No floating/locale or constexpr promise.
+inline string to_string(int value) { return cx::rt::native_char_string_access::from_signed_decimal(value); }
+inline string to_string(unsigned int value) { return cx::rt::native_char_string_access::from_decimal(value,false); }
+inline string to_string(long value) { return cx::rt::native_char_string_access::from_signed_decimal(value); }
+inline string to_string(unsigned long value) { return cx::rt::native_char_string_access::from_decimal(value,false); }
+inline string to_string(long long value) { return cx::rt::native_char_string_access::from_signed_decimal(value); }
+inline string to_string(unsigned long long value) { return cx::rt::native_char_string_access::from_decimal(value,false); }
 }

@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdlib>
 #include <cstddef>
-#include "char_traits_core.hpp"
+#include <cx/char_traits_core.hpp>
 #include "base64_bytes_core.hpp"
 #include <cx/utility_core.hpp>
 

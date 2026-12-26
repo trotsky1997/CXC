@@ -7,6 +7,7 @@
 namespace syntax { struct TranslationUnit; struct Expr; }
 namespace sema {
 struct SemanticGraph;
+struct Entity;
 struct FunctionEntity;
 struct VariableEntity;
 struct NativeStrictSummarySet;
@@ -24,6 +25,7 @@ struct NativeStrictObjectIdentity { const FunctionEntity* function; const Variab
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
+struct NativeStrictEnumParameter {const FunctionEntity* function;const Entity* parameter;};
 struct NativeStrictArrayViewParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
 struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
@@ -43,10 +45,12 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
     std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
     // Distinct closed view source identities; no generic pointer admission.
+    std::vector<NativeStrictEnumParameter> enum_parameters;
     std::vector<NativeStrictArrayViewParameter> array_view_parameters;
     std::vector<NativeStrictArrayViewCall> array_view_calls;
     std::vector<NativeStrictArrayViewRead> array_view_reads;
     std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
