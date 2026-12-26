@@ -133,14 +133,18 @@ void write_native_module_bmi_json(std::ostream& o,const NativeModuleBmi& b,const
       <<",\"bmiBytes\":"<<work.bytes<<",\"bmiReadRecords\":"<<work.records;
     if(provider){o<<",\"source\":";quoted(o,source);o<<",\"object\":";quoted(o,object);o<<",\"bmi\":";quoted(o,bmi);
         o<<",\"objectBytes\":"<<object_bytes<<",\"bmiWriteRecords\":"<<written_records<<",\"validatedObject\":true";}
-    o<<",\"exportRecords\":[";
-    bool first=true;for(const auto& r:b.exports){if(!first)o<<',';first=false;
+    o<<",\"exportRecords\":"; write_native_module_exports_json(o,b.exports);
+    o<<"}\n";
+}
+void write_native_module_exports_json(std::ostream& o,const std::vector<NativeModuleBmiRecord>& records){
+    o<<'[';
+    bool first=true;for(const auto& r:records){if(!first)o<<',';first=false;
         o<<"{\"name\":";quoted(o,r.name);o<<",\"symbol\":";quoted(o,r.symbol);
         o<<",\"returnType\":";quoted(o,type(r.result));o<<",\"parameterTypes\":[";
         for(size_t i=0;i<r.parameters.size();++i){if(i)o<<',';quoted(o,type(r.parameters[i]));}
         o<<"],\"file\":";quoted(o,r.file);o<<",\"line\":"<<r.line<<",\"column\":"<<r.column
           <<",\"linkage\":\"C\",\"attachment\":\"global-module\",\"noexcept\":"<<(r.is_noexcept?"true":"false")<<'}';
     }
-    o<<"]}\n";
+    o<<']';
 }
 }

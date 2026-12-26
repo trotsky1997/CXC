@@ -28,6 +28,7 @@ bool encode_native_module_bmi(const NativeModuleBmi&,std::vector<uint8_t>&,Nativ
 bool decode_native_module_bmi(const std::vector<uint8_t>&,NativeModuleBmi&,NativeModuleBmiWork&,std::string&);
 bool read_native_module_bmi(const std::string&,NativeModuleBmi&,NativeModuleBmiWork&,std::string&,
                             uint64_t max_bytes=kNativeModuleBmiByteLimit);
+void write_native_module_exports_json(std::ostream&,const std::vector<NativeModuleBmiRecord>&);
 void write_native_module_bmi_json(std::ostream&,const NativeModuleBmi&,const NativeModuleBmiWork&,
                                   const std::string& source={},const std::string& object={},
                                   const std::string& bmi={},uint64_t object_bytes=0,uint64_t written_records=0);
