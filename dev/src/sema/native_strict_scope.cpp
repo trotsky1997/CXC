@@ -281,6 +281,15 @@ class Check {
     bool same_type(const Type* a,const Type* b) {
         return checked_type(a) && checked_type(b) && a->canonical==b->canonical;
     }
+    static bool bounded_array_type(const Type* t) {
+        return t && t->kind==TypeKind::Array && !t->cv && !t->function_cv &&
+            !t->owner && !t->runtime_array() && !t->c_variably_modified &&
+            t->bound>=1 && t->bound<=64 && t->dependence!=2 &&
+            scalar(t->element) && !t->element->cv && t->element->dependence!=2 &&
+            (t->element->fundamental==FundamentalType::Int ||
+             t->element->fundamental==FundamentalType::UnsignedInt) &&
+            FundamentalTypeSize(t->element->fundamental,t->element->target)==4;
+    }
     bool binding_identity(const Binding* b) {
         if(!b || !b->entity)return false;
         // Analyzer::declare_in conservatively marks every block binding
@@ -296,7 +305,7 @@ class Check {
             constexpr uint8_t known_dependent=2;
             const bool concrete=type && type->dependence!=known_dependent &&
                 (scalar(type,true) || (reference(type) && scalar(type->element) &&
-                    type->element->dependence!=known_dependent) || checked_class(type));
+                    type->element->dependence!=known_dependent) || checked_class(type) || bounded_array_type(type));
             if(!function_ || function_->templated || !home || home->kind!=ScopeKind::Block ||
                home!=b->entity->owner || !enclosing_scope(function_->scope,home) || !concrete)return false;
         }
@@ -431,7 +440,12 @@ class Check {
            !binding_identity(binding)) {
             unknown(loc,"type alias outside the checked native scalar type identity");return false;
         }
-        if(!alias_type(binding->type)) {
+        if(bounded_array_type(binding->type)) {
+            if(!checked_type(binding->type->element)) {
+                unknown(loc,"bounded array alias lacks exact scalar element identity");return false;
+            }
+            ++out_.array_alias_checks;
+        } else if(!alias_type(binding->type)) {
             if(!inert_namespace_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
             }
@@ -466,6 +480,7 @@ class Check {
         const auto* c=e->facts->conversion;
         if(c && c->form==ConversionForm::Reference && c->temporary)return Origin::temporary;
         if(const auto* owner=member_owner(e))return automatic(owner) ? Origin::automatic : Origin::unknown;
+        if(const auto* owner=array_owner(e))return automatic(owner) ? Origin::automatic : Origin::unknown;
         const auto* entity=named(e);
         if(!entity || !entity->type)return Origin::unknown;
         if(reference(entity->type)) {
@@ -640,6 +655,52 @@ class Check {
            !record || record->variable!=field || record->ordinal>=shape->size() ||
            (*shape)[record->ordinal]!=record || field->owner!=ClassOf(owner->type)->scope)return nullptr;
         return owner;
+    }
+    const VariableEntity* array_owner(const Expr* e) const {
+        const auto* root=bare(e);
+        if(!root || root->kind!=ExprKind::Subscript || !root->facts ||
+           (root->facts->flags&(kOperatorCall|kCommuted)))return nullptr;
+        const auto& sub=static_cast<const SubscriptExpr&>(*root);
+        const auto* base=bare(sub.base);const auto* entity=named(base);
+        if(sub.extended_subscript || sub.multi_arguments.size || !base || !base->facts || !sub.index ||
+           !entity || entity->kind!=EntityKind::Variable || !bounded_array_type(entity->type) ||
+           !base->facts->type || base->facts->category!=ValueCategory::LValue ||
+           base->facts->type->canonical!=entity->type->canonical)return nullptr;
+        const auto local=locals_.find(entity);
+        const auto* c=base->facts->conversion;
+        if(local==locals_.end()||!local->second.admitted || !c ||
+           c->form!=ConversionForm::Standard || c->constructor || c->temporary ||
+           c->first!=LvalueTransform::ArrayToPointer || c->second!=ValueConversion::None ||
+           c->qualification || !c->target || !c->result ||
+           c->target->kind!=TypeKind::Pointer || c->result->kind!=TypeKind::Pointer ||
+           !c->target->element || !c->result->element ||
+           c->target->element->canonical!=entity->type->element->canonical ||
+           c->result->element->canonical!=entity->type->element->canonical)return nullptr;
+        return static_cast<const VariableEntity*>(entity);
+    }
+    const Type* checked_subscript(const Expr* e,bool write) {
+        const auto* root=bare(e);const auto* owner=array_owner(root);
+        if(!owner)return nullptr;
+        if(!loops_.empty()) {
+            unknown(root->location,"array access outside checked fixed local scalar storage");return nullptr;
+        }
+        const auto& sub=static_cast<const SubscriptExpr&>(*root);
+        const auto* actual=root->facts->type;
+        if(root->facts->category!=ValueCategory::LValue || !actual ||
+           !same_type(actual,owner->type->element) || (write && (actual->cv||root->facts->conversion)))return nullptr;
+        int64_t index=0;
+        if(!literal_number(sub.index,index)) {
+            finding(root->location,"CX3003","array index lacks a proved constant bound",true);return nullptr;
+        }
+        if(index<0 || static_cast<uint64_t>(index)>=owner->type->bound) {
+            finding(root->location,"CX3001","constant array index is outside checked extent",false);return nullptr;
+        }
+        const auto before=out_.findings.size();
+        expr(sub.index);
+        if(exhausted_||out_.findings.size()!=before)return nullptr;
+        ++out_.array_bounds_checks;
+        if(write)++out_.array_write_checks;else ++out_.array_read_checks;
+        return actual;
     }
     const Type* checked_member(const Expr* e,bool write) {
         const auto* root=bare(e);
@@ -997,6 +1058,12 @@ class Check {
                 }
                 break;
             }
+            case ExprKind::Subscript:{
+                const auto before=out_.findings.size();
+                if(!checked_subscript(e,false) && out_.findings.size()==before)
+                    unknown(e->location,"array access lacks exact local scalar storage identity");
+                break;
+            }
             case ExprKind::Member:{
                 const auto before=out_.findings.size();
                 if(!checked_member(e,false) && out_.findings.size()==before)
@@ -1046,7 +1113,17 @@ class Check {
                     unknown(e->location,"unproven assignment target or operation");break;
                 }
                 const auto* lhs=bare(a.left);
-                if(lhs && lhs->kind==ExprKind::Member) {
+                if(lhs && lhs->kind==ExprKind::Subscript) {
+                    const auto before=out_.findings.size();
+                    const auto* type=checked_subscript(lhs,true);
+                    if(!type || lhs!=a.left) {
+                        if(out_.findings.size()==before)unknown(e->location,"unproved bounded array assignment target");
+                    } else {
+                        if(!converted_to(a.right,type))unknown(a.right?a.right->location:e->location,"array assignment result does not match actual element type");
+                        ++out_.expressions;
+                        pending.push_back(a.right);
+                    }
+                } else if(lhs && lhs->kind==ExprKind::Member) {
                     const auto before=out_.findings.size();
                     const auto* type=checked_member(lhs,true);
                     if(!type || lhs!=a.left) {
@@ -1161,6 +1238,39 @@ class Check {
             }
         }
     }
+    void local_array(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        const auto* type=object->type;
+        const auto* value=init?init->expression:nullptr;
+        if(!bounded_array_type(type) || object->is_constexpr || object->alignment_request ||
+           object->is_mutable || !loops_.empty() || !init || init->array_copy ||
+           (init->kind!=InitializerKind::Braced && init->kind!=InitializerKind::Assign) ||
+           !value || value->kind!=ExprKind::BracedInit) {
+            unknown(loc,"array requires checked fixed scalar local lifetime and full explicit initializer");return;
+        }
+        const auto& list=static_cast<const BracedInitList&>(*value);
+        if(list.designators || list.has_c_designators || list.union_member || list.result_source ||
+           list.elements.size!=type->bound || !list.facts || !list.facts->type ||
+           !same_type(list.facts->type,type) || list.facts->single_class_element) {
+            unknown(loc,"array initializer lacks exact typed element coverage");return;
+        }
+        uint64_t bytes=0,alignment=0;
+        const uint64_t width=FundamentalTypeSize(type->element->fundamental,type->element->target);
+        if(!checked_type(type->element)||!analyzer_.object_layout(type,bytes,alignment)||
+           width!=4||alignment!=width||bytes!=width*type->bound) {
+            unknown(loc,"array layout lacks exact bounded scalar storage");return;
+        }
+        ++out_.array_layout_checks;
+        const auto before=out_.findings.size();
+        for(const auto* item:list.elements) {
+            if(!step(loc))return;
+            if(!converted_to(item,type->element))unknown(item?item->location:loc,"array initializer lacks actual scalar element conversion");
+            expr(item);
+        }
+        if(exhausted_||out_.findings.size()!=before)return;
+        remember(object,{Origin::automatic,true,nullptr},loc);
+        out_.checked_objects.push_back({function_,object});
+        ++out_.array_lifetime_checks;
+    }
     void local_object(const VariableEntity* object,const Initializer* init,uint32_t loc) {
         const auto* shape=checked_class(object->type);
         const auto* cls=shape ? ClassOf(object->type) : nullptr;
@@ -1240,6 +1350,9 @@ class Check {
         }
         const auto* type=entity->type;
         const auto* value=initializer(init);
+        if(type->kind==TypeKind::Array) {
+            local_array(static_cast<const VariableEntity*>(entity),init,loc);return;
+        }
         if(type->kind==TypeKind::Class) {
             local_object(static_cast<const VariableEntity*>(entity),init,loc);return;
         }

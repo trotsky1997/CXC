@@ -21,6 +21,7 @@ struct LowirObjectFieldRegion {
     uint64_t byte_offset;
     lowir::Type type;
     std::string name;
+    bool array_element=false; // exact source-checked contiguous scalar array cell
 };
 
 struct LowirSlotInitPartitions {

@@ -112,6 +112,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
     std::vector<SlotId> root(body.temps.size(),kNoId);
     std::vector<uint32_t> field(body.temps.size(),kNoId);
     std::vector<bool> object(body.slots.size(),false);
+    std::vector<uint32_t> first_array(body.slots.size(),kNoId);
     out.field_access.assign(body.instructions.size(),kNoId);
     std::vector<InstId> active;
     std::vector<bool> seen(body.instructions.size(),false);
@@ -123,7 +124,8 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
     // source projection. Regions are fixed, disjoint scalar storage.
     SlotId prior=kNoId;
     uint64_t end=0;
-    for (const auto& r:regions) {
+    for (std::size_t region_index=0;region_index<regions.size();++region_index) {
+        const auto& r=regions[region_index];
         if (r.slot>=body.slots.size() || !body.slots[r.slot].type.is_object() ||
             !r.type.is_integer() || !storage_bytes(r.type))
             return fail(kNoId,"invalid closed object field region");
@@ -132,8 +134,22 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         if ((prior!=kNoId && r.slot<prior) || (prior==r.slot && r.byte_offset<end) ||
             r.byte_offset%bytes || r.byte_offset>size || bytes>size-r.byte_offset)
             return fail(kNoId,"overlapping, unordered or out-of-bounds object field region");
+        if(prior!=kNoId && prior!=r.slot && first_array[prior]!=kNoId &&
+           end!=body.slots[prior].type.bytes)
+            return fail(kNoId,"incomplete fixed array physical element closure");
+        if(r.array_element) {
+            if(prior!=r.slot) {
+                if(r.byte_offset) return fail(kNoId,"fixed array does not begin at element zero");
+                first_array[r.slot]=static_cast<uint32_t>(region_index);
+            } else if(first_array[r.slot]==kNoId || regions[first_array[r.slot]].type!=r.type ||
+                      r.byte_offset!=end)
+                return fail(kNoId,"noncontiguous or mixed fixed array physical elements");
+        } else if(prior==r.slot && first_array[r.slot]!=kNoId)
+            return fail(kNoId,"array and ordinary field regions cannot mix");
         object[r.slot]=true; prior=r.slot; end=r.byte_offset+bytes;
     }
+    if(prior!=kNoId && first_array[prior]!=kNoId && end!=body.slots[prior].type.bytes)
+        return fail(kNoId,"incomplete fixed array physical element closure");
     for (SlotId s=0;s<body.slots.size();++s)
         if (body.slots[s].type.is_object() && !object[s])
             return fail(kNoId,"object storage lacks checked source field regions");
@@ -174,17 +190,28 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         if (inst.op!=Opcode::Index) continue;
         const auto base=inst.ops[0], off=inst.ops[1];
         if (!pointer_temp(base) || root[base.index]==kNoId ||
-            inst.sub!=ir_model::IPK_FIELD || inst.index_bounds()!=IndexBounds::InBounds ||
-            inst.type!=Type::scalar(TypeKind::I8) || !off.is(ValueKind::Integer) ||
+            inst.index_bounds()!=IndexBounds::InBounds || !off.is(ValueKind::Integer) ||
             off.index>=body.literals.size() || body.literals[off.index].high ||
             inst.flags || inst.ops[2].kind!=ValueKind::None || inst.extra_count ||
             inst.result>=body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
             body.temps[inst.result].def!=id)
             return fail(id,"unsupported object field address");
-        const auto key=std::make_pair(root[base.index],body.literals[off.index].low);
+        const auto slot=root[base.index];
+        uint64_t offset=body.literals[off.index].low;
+        const bool array=first_array[slot]!=kNoId;
+        if(array) {
+            const auto& elem=regions[first_array[slot]];
+            const auto width=storage_bytes(elem.type);
+            if(inst.sub!=ir_model::IPK_ARRAY_ELEMENT || inst.type!=elem.type || !width ||
+               offset>=body.slots[slot].type.bytes/width)
+                return fail(id,"fixed array physical index has no exact in-range scalar region");
+            offset*=width;
+        } else if(inst.sub!=ir_model::IPK_FIELD || inst.type!=Type::scalar(TypeKind::I8))
+            return fail(id,"unsupported object field address");
+        const auto key=std::make_pair(slot,offset);
         const auto it=std::lower_bound(regions.begin(),regions.end(),key,
             [](const auto& r,const auto& k){return std::make_pair(r.slot,r.byte_offset)<k;});
-        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key)
+        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key || it->array_element!=array)
             return fail(id,"object field address has no checked region");
         field[inst.result]=static_cast<uint32_t>(it-regions.begin());
         out.address[id]=true;

@@ -1954,6 +1954,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->union_read_checks += result.union_read_checks;
                 strict->union_write_checks += result.union_write_checks;
                 strict->union_merge_checks += result.union_merge_checks;
+                strict->array_alias_checks += result.array_alias_checks;
+                strict->array_layout_checks += result.array_layout_checks;
+                strict->array_lifetime_checks += result.array_lifetime_checks;
+                strict->array_bounds_checks += result.array_bounds_checks;
+                strict->array_read_checks += result.array_read_checks;
+                strict->array_write_checks += result.array_write_checks;
                 checked_objects = std::move(result.checked_objects);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
@@ -2225,8 +2231,29 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                        o.slot>=o.body->slots.size() || !strict_objects) {
                         object_error("object slot does not belong to the checked runtime body");continue;
                     }
-                    const auto* cls=sema::ClassOf(o.variable->type);
                     const auto physical=o.body->slots[o.slot].type;
+                    const auto* source_type=o.variable->type;
+                    if(source_type && source_type->kind==sema::TypeKind::Array) {
+                        const auto* element=source_type->element;
+                        const uint64_t extent=source_type->bound;
+                        const uint64_t width=element && element->kind==sema::TypeKind::Fundamental ?
+                            FundamentalTypeSize(element->fundamental,element->target):0;
+                        const unsigned actual_alignment=(extent*width>=16)?4:2;
+                        if(extent==0 || extent>64 || width!=4 || !element || element->cv ||
+                           source_type->runtime_array() || !physical.is_object() ||
+                           physical.bytes!=extent*width || physical.align_log2!=actual_alignment) {
+                            object_error("lowered array storage disagrees with checked bounded element layout");continue;
+                        }
+                        const auto storage=lowering.storage_type(element);
+                        if(!storage.is_integer()) {object_error("lowered array element is not a closed scalar region");continue;}
+                        auto& dest=(*strict_objects)[e->second];
+                        for(uint64_t i=0;i<extent;++i)
+                            dest.push_back({o.slot,i*width,storage,"<fixed-array-element>",true});
+                        strict->array_physical_regions+=extent;
+                        objects.erase(it);
+                        continue;
+                    }
+                    const auto* cls=sema::ClassOf(o.variable->type);
                     if(!cls || cls->layout!=sema::FactState::Done || !physical.is_object() ||
                        physical.bytes!=cls->size || physical.align_log2>=64 ||
                        (uint64_t(1)<<physical.align_log2)!=cls->alignment) {
