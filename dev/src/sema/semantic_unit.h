@@ -52,6 +52,53 @@ private:
     std::vector<const Type*> types;
 };
 
+// Exact actual trivial-copy fold and selected base observations only.
+// A reused site with differing semantic identity is permanently unusable.
+struct TrivialCopyFold {
+    const Type* operand=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0;
+};
+struct TrivialCopyBase {
+    const syntax::Expr* expression=nullptr;
+    const Type* type=nullptr;
+};
+struct TrivialCopyObservations {
+    const TrivialCopyFold* find_fold(const void* site) const {
+        if(!site)return nullptr;
+        const auto i=fold_sites.find(site);
+        return i==PointerMap::kMissing||!folds[i].operand?nullptr:&folds[i];
+    }
+    const TrivialCopyBase* find_base(const void* site) const {
+        if(!site)return nullptr;
+        const auto i=base_sites.find(site);
+        return i==PointerMap::kMissing||!bases[i].type?nullptr:&bases[i];
+    }
+    void remember_fold(const void* site,const Type* operand,const Type* result,uint64_t bits) {
+        if(!site||!operand||!result||bits>1||!operand->canonical||!result->canonical)return;
+        operand=operand->canonical;result=result->canonical;
+        const auto i=fold_sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            auto& f=folds[i];if(f.operand!=operand||f.result!=result||f.bits!=bits)f={};return;
+        }
+        if(folds.size()>=PointerMap::kMissing)return;
+        fold_sites.set(site,static_cast<uint32_t>(folds.size()));folds.push_back({operand,result,bits});
+    }
+    void remember_base(const void* site,const syntax::Expr* expr,const Type* type) {
+        if(!site||!expr||!type)return;
+        const auto i=base_sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            auto& b=bases[i];if(b.expression!=expr||b.type!=type)b={};return;
+        }
+        if(bases.size()>=PointerMap::kMissing)return;
+        base_sites.set(site,static_cast<uint32_t>(bases.size()));bases.push_back({expr,type});
+    }
+private:
+    PointerMap fold_sites,base_sites;
+    std::vector<TrivialCopyFold> folds;
+    std::vector<TrivialCopyBase> bases;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -81,6 +128,7 @@ struct SemanticGraph
 	}
 	LogicalOrBaseObservations logical_or_bases;
     const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
+    TrivialCopyObservations trivial_copy_observations;
 	PointerMap runtime_bound_sites;
 	std::vector<const RuntimeTypeEvaluation*> runtime_bound_plans;
 	const FunctionEntity* scope_cleanup(const VariableEntity* variable) const

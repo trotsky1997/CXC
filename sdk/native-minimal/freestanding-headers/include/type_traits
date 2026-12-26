@@ -14,6 +14,9 @@ using cx::rt::enable_if_t;
 using cx::rt::conditional;
 using cx::rt::conditional_t;
 using cx::rt::is_same;
+// Actual compiler unevaluated implicit conversion; complete-type/void/
+// array trait preconditions apply. This is not an arbitrary runtime cast.
+template<class From,class To> struct is_convertible : bool_constant<__is_convertible(From,To)> {};
 using cx::rt::remove_reference;
 using cx::rt::remove_reference_t;
 using cx::rt::remove_const;

@@ -726,3 +726,33 @@ Distinct actual original leaf_register_assignment.cpp7838 B,
 inventory flags[],matching CP41 Strict CPU compile-only refusal
 3.763723170 s first source73:5 std::sort undeclared,no object/link/
 target/GPU. No speculative fixes or repeat. No full Native generation.
+
+## CP42 trivial copy, convertibility, leaf register assignment
+
+Actual direct trivial-copy ordinary4/4,14 static assertions and
+contrary refusal. Exact30 differing paths,including actual leaf
+production proven in this checkpoint and existing wrapper refresh,
+joint170 CXX+link97.427885621 s/35961392 B,three config stamps
+unchanged. Selected install .666733546 s/36612606 B,shared46→47.
+Actual new sparse observation host unit .807348272 s/61392 B,
+target0 .005773803 s,affected report1.832860398 s/150856 B,target0
+.071014977 s. Matching selected Strict trivial-copy12/12.
+Actual selected convertibility ordinary source5/5 and installed
+positive3/3,42 assertions/zero trait side effects/one actual
+conversion, source/installed wrapper1692 B exact. Actual original
+CX main advances vendor json.hpp327→3433:45 std::is_object<T>::value
+undeclared nested name,3.897036523 s rc1,no object.
+Actual causal original cxrt advances class to remaining
+is_trivially_copyable_v variable template type_traits_core22:1,
+3.512832988 s rc1,64 complete0 omitted,traits2→1,no object.
+Actual ordinary corrected leaf_register_assignment production121616 B/
+90 IDs349023 B/2.843051802 s matching CP41; retained with3 genuine
+providers and actual expanded assertion-enabled unit,6/6,
+internal21 objects4936reloc139648 B,target0 1.015737813 s,
+374 exact map/releases67198 B zero outstanding,256 bound/257 refusal,
+ABI/overlap/reuse/tie/duplicate/real composition/effects controls.
+Liveness input supplied not recomputed, no Strict/GPU claim.
+Distinct original lowir_live_borrow_uses.cpp11238 B flags[],matching
+CP42 actual Strict CPU compile-only rc1 3.689411017 s,source188:37
+instructions.rbegin() no member,no object/link/target/GPU. Advisory
+analysis not source-language lifetime proof. No full Native generation.

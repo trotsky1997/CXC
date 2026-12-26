@@ -499,3 +499,22 @@ previously proved register production integrated in this coherent
 maintenance producer,not repeated. Selected remove_pointer actual
 Strict13/13; causal CX original cxrt advances to is_trivially_copyable
 typed intrinsic,no object. No full Native generation.
+
+## CP42 actual live borrow frontier and leaf closure
+
+Distinct original lowir_live_borrow_uses.cpp11238 B flags[],
+matching CP42 Native Strict CPU compile-only rc1 3.689411017 s,
+source188:37 instructions.rbegin() no member. No object/link/
+target/GPU. Actual analysis is advisory only,not source-language
+lifetime proof. Raw cxc-required-lowir-live-borrow-uses-cp42.
+Prior actual leaf-register original Strict refusal retained;
+corrected production ordinary121616 B/90 IDs349023 B, matching CP41
+2.843051802 s,three genuine same-producer providers59048/104160/
+81912 B and actual existing expanded unit218040 B active asserts,
+internal21 objects4936 reloc139648 B1.548911154 s,target0
+1.015737813 s,374 exact map/releases67198 B zero outstanding.
+Actual liveness input supplied not recomputed,no Strict/GPU claim.
+Verified leaf source integrated into CP42 coherent maintenance
+producer. Causal CX original main reaches selected is_object
+dependency and cxrt remaining trivial-copy variable template,
+no object. No full Native generation.

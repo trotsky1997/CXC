@@ -901,6 +901,18 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		if (type == nullptr)
 			error(base.location, "an invalid decltype-specifier as a base");
 		type = type->unqualified;
+        // Retain only actual exact single builtin trait base selection.
+        // The actual dependent result or concrete cloned expression is
+        // observed without reconstructing a base or evaluating the trait.
+        if(semantic()&&specifier.bases.size==1&&base.name&&base.name->components.size==1&&
+           base.name->last().has_arguments&&base.name->last().arguments.size==1) {
+            const auto& a=base.name->last().arguments[0];
+            if(!a.type&&!a.pack&&a.expression&&a.expression->kind==syntax::ExprKind::BuiltinTrait) {
+                const auto& trait=static_cast<const syntax::BuiltinTraitExpr&>(*a.expression);
+                if(trait.trait==GnuTrait::IsTriviallyCopyable&&trait.types.size==1&&!trait.operand)
+                    graph_.trivial_copy_observations.remember_base(entity,a.expression,type);
+            }
+        }
 		// A dependent base waits for the instantiations (README: resolved
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))

@@ -137,11 +137,16 @@ int main(int argc, char** argv) {
     report.remove_pointer_cv_checks=2;assert(!report.accepted());report.remove_pointer_cv_checks=3;
     report.remove_pointer_predicate_checks=2;assert(!report.accepted());report.remove_pointer_predicate_checks=3;
     report.remove_pointer_impl_checks=2;assert(!report.accepted());report.remove_pointer_impl_checks=3;assert(report.accepted());
+    report.trivial_copy_concrete_checks=4;report.trivial_copy_fold_checks=4;report.trivial_copy_value_checks=4;
+    assert(!report.accepted());report.trivial_copy_pattern_checks=1;assert(report.accepted());
+    report.trivial_copy_fold_checks=3;assert(!report.accepted());report.trivial_copy_fold_checks=4;
+    report.trivial_copy_value_checks=5;assert(!report.accepted());report.trivial_copy_value_checks=4;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);
     assert(out.str().find("\"sameTypeValueChecks\":6")!=std::string::npos);
     assert(out.str().find("\"removePointerSelectorChecks\":3")!=std::string::npos);
+    assert(out.str().find("\"trivialCopyFoldChecks\":4")!=std::string::npos);
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
     assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
     assert(out.str().find("\"cxxEdition\":26") != std::string::npos);
