@@ -58,3 +58,9 @@ prerequisite, now actual64 complete Strict findings first selected
 char_traits_core.hpp12:1 class scope, compile7.075162589 s/no object.
 Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp19-alias-compare-transaction.
 No whole-source acceptance.
+
+
+CP20 actual matching original inner driver crossed <set> in
+backend Options and next reached support/stack_budget.h11:2
+missing <sys/resource.h>; actual8.268499398 s rc1, zero object,
+link or target. Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp20-exception-boundary.

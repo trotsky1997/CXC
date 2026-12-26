@@ -64,7 +64,7 @@ inline constexpr std::size_t kNativeSdkOutputHeaderCount=sizeof(kNativeSdkOutput
 inline constexpr const char* kNativeSdkStringHeaderNames[]={"string","cx/string.hpp","cx/native_char_string.hpp","cx/owned_char_storage.hpp","cx/native_decimal_tail.hpp","cx/base64_bytes_core.hpp"};
 inline constexpr std::size_t kNativeSdkStringHeaderCount=sizeof(kNativeSdkStringHeaderNames)/sizeof(kNativeSdkStringHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkFunctionalHeaderNames[]={"functional","cx/native_functional.hpp","cx/native_exception_base.hpp",
+inline constexpr const char* kNativeSdkFunctionalHeaderNames[]={"functional","exception","cx/native_functional.hpp","cx/native_exception_base.hpp",
     "cx/copyable_enum_callback.hpp","cx/inline_object_slot.hpp","cx/functional_core.hpp","cx/floating_hash_core.hpp","cx/scalar_hash_core.hpp","cx/text_hash_core.hpp"};
 inline constexpr std::size_t kNativeSdkFunctionalHeaderCount=sizeof(kNativeSdkFunctionalHeaderNames)/sizeof(kNativeSdkFunctionalHeaderNames[0]);
 inline constexpr const char* kNativeSdkVectorHeaderNames[]={"vector","cx/vector.hpp","cx/native_vector.hpp"};

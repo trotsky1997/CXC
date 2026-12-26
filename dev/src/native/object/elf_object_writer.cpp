@@ -1,5 +1,6 @@
 #include "native/object/elf_object.h"
 #include "native/object/elf_symbol_order.h"
+#include "native/object/elf_anchor_order.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -749,8 +750,7 @@ AssemblyWriter::AssemblyWriter(const ObjectFile& object, AssemblySink& out)
 			if (symbol.size && symbol.value + symbol.size <= object.sections[section].size)
 				offsets.push_back(symbol.value + symbol.size);
 		}
-		std::sort(offsets.begin(), offsets.end());
-		offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
+		order_unique_elf_anchors(offsets);
 	}
 }
 

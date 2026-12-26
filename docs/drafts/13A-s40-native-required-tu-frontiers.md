@@ -193,3 +193,37 @@ five distinct original required rows, max3 parallel batch
 
 Precise trace/diagnostic receipts retained. No completion of
 the dual real Native Strict bootstrap.
+
+### CP20 actual changed and matching relevant original rows
+
+Two changed-source probes on the existing actual matching CP19
+producer prior to maintenance, no repeated unchanged probes.
+sema/constant_floating actual ordinary source accepted after
+precise include dependency boundary (separate real ordinary
+receipt); actual changed Strict compile2.064456727 s rc1,64
+complete zero omitted. Former type_traits/exception/stdexcept/
+owner diagnostics now zero; first target_model.h52:1 class
+scope. Actual source functions125→76; remaining native_numeric_limits19,
+constant_values9,target_model7,semantic_types5,subobject_address5,
+native_bounded_sine5,native_floating_classification4,
+math_trig_reduction3,integral_arithmetic2,binary1282,token_kind2,
+fundamental_type1. No accepted LowIR/ABI/object. New CX changed
+source cxrt crossed ranges, actual cxrt.cpp5:2 <atomic>,
+1.488111221 s/outer1.595170362, no object.
+
+New actual matching CP20 producer three affected required rows,
+max3 actual batch8.330427750 s/outer8.459805896 s:
+* native/object/elf_object_writer3.613580262 s crossed actual
+  sort/unique, next elf_object_writer.cpp898:48 undeclared std
+  at std::max(at, strings[s].offset).
+* opt/cfg_cleanup5.813477661 s crossed actual layout inequality
+  and reached Strict64 complete zero omitted, first type_traits_core
+  9:19 template parameter outside basic substitution. Actual
+  33 type_traits/19 algorithm_primitives/4 utility/3 exception/
+  2 owner/2 native_char_traits/1 char_traits_core. 47 template
+  declarations/7 params/7 classes/2 alias/1 explicit spec.
+  No accepted object.
+* entry/cxc_native8.268499398 s crossed actual Wasm set dependency,
+  next support/stack_budget.h11:2 <sys/resource.h>.
+All current matching original attempts rc1/no object/link/target.
+No unrelated unchanged source or successful Native generation claim.

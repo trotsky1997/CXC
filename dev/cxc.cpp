@@ -4,6 +4,7 @@
 #include "cxc_interpret.h"
 #include "src/driver/cli_value_options.h"
 #include "src/driver/driver_sysroot_arguments.h"
+#include "src/driver/driver_linked_gnu_policy.h"
 #include "src/support/driver_base64_string.h"
 #include "src/support/driver_quoted_string.h"
 #ifndef CXC_CROSS_MINGW
@@ -82,11 +83,7 @@ using ::driver::begins;
 
 bool hosted()
 {
-#ifdef CXC_LINK_GNU
-	return true;
-#else
-	return false;
-#endif
+    return driver::linked_gnu_available();
 }
 
 bool gpu_stage_built()
@@ -447,8 +444,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 	if (request.engine == "native")
 		request.error = "this Windows cross driver only emits code through the hosted backend";
 #endif
-	if (request.engine == "gcc" && !hosted())
-		request.error = "this CXC build has no linked GNU driver";
+	driver::require_linked_gnu(request.engine,request.error);
 	if (request.native && request.engine != "native")
 		request.error = "this compilation requires --backend=native";
 #ifndef CXC_CROSS_MINGW
@@ -494,23 +490,6 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 	}
 }
 
-// The linked GCC driver locates its libexec, specs and libraries relative
-// to argv[0]. For an SDK nested under CX's prefix, give it the SDK path.
-std::string choose(const std::string& self, const Request& request)
-{
-	if (request.engine == "native")
-		return self;
-	const size_t slash = self.find_last_of("/\\");
-	const std::string dir = slash == std::string::npos ? "." : self.substr(0, slash);
-#ifdef _WIN32
-	const char* name = "g++.exe";
-#else
-	const char* name = "g++";
-#endif
-	const std::string nested = dir + "/../lib/cxc/gcc/bin/" + name;
-	return executable(nested) ? nested : dir + "/" + name;
-}
-
 Strings command(const std::string& engine, Request& request)
 {
 	const bool native = request.engine == "native";
@@ -527,25 +506,7 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-std=" + request.standard);
 	args.push_back("-D__CXC__=100");
 	args.push_back(native ? "-D__CXC_NATIVE__=1" : "-D__CXC_HOSTED__=1");
-#if defined(__linux__) && !defined(CXC_CROSS_MINGW)
-	// In the namespace launcher this prefix is mounted on /usr. A directly
-	// executed application distribution has its own relocated /usr instead.
-	// Infer it from the real driver path, never from PATH or the project.
-	const std::string nested = "/sdk/usr/lib/cx/lib/cxc/bin/g++";
-	if (!native && engine.size() >= nested.size() &&
-		engine.compare(engine.size() - nested.size(), nested.size(), nested) == 0)
-	{
-		const std::string root = engine.substr(0, engine.size() - nested.size()) + "/sdk";
-		const bool foreign = driver::has_foreign_sysroot(request.rest);
-		if (!foreign)
-		{
-			if (access((root + "/usr/include/stdint.h").c_str(), R_OK) ||
-				access((root + "/usr/lib/Scrt1.o").c_str(), R_OK))
-				request.error = "incomplete CX application sysroot";
-			args.push_back("--sysroot=" + root);
-		}
-	}
-#endif
+	driver::append_linked_gnu_sysroot(native,engine,request.rest,args,request.error);
 	// A relocatable SDK can provide newer ABI symbols than the system loader.
 	// Avoid embedding an absolute build-machine RUNPATH into ordinary programs.
 	if (!native && !request.compile_only && !request.static_runtime && !request.c_input &&
@@ -1595,7 +1556,7 @@ int run(const Strings& raw,const char* const* environment=nullptr)
 		request.interpret = false;
 	}
 	const std::string self = program_path(args[0]);
-	const std::string selected = choose(self, request);
+	const std::string selected = driver::choose_engine_path(self,request.engine);
 	Strings cmd = command(selected, request);
 	if (request.interpret)
 	{

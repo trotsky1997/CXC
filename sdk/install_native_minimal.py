@@ -177,7 +177,8 @@ def publish_new(source,destination):
 FUNCTIONAL_BASE="sysroot/usr/lib/cxc/freestanding-functional"
 FUNCTIONAL_INCLUDE=FUNCTIONAL_BASE+"/include"
 FUNCTIONAL_ARCHIVE=FUNCTIONAL_BASE+"/libcxrt-functional.a"
-FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional","functional"),)+tuple(
+FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional","functional"),
+                    ("native-minimal/freestanding-functional/include/exception","exception"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in ("native_functional.hpp","native_exception_base.hpp",
         "copyable_enum_callback.hpp","inline_object_slot.hpp","functional_core.hpp","floating_hash_core.hpp",
         "scalar_hash_core.hpp","text_hash_core.hpp"))

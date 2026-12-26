@@ -2,6 +2,7 @@
 #include "support/cfg_ready_queue.h"
 #include "support/cfg_switch_range.h"
 #include "support/cfg_block_edge.h"
+#include "support/cfg_layout_changed.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -916,7 +917,7 @@ bool restore_definition_order(FunctionContext& context)
 		context.left_ordered = true;
 	else
 		layout = topological_layout(body, layout);
-	const bool moved = layout != body.layout;
+	const bool moved = detail::cfg_layout_changed(layout, body.layout);
 	body.layout.swap(layout);
 	return moved;
 }

@@ -251,3 +251,22 @@ predicate for the hosted/sysroot route. Actual compile7.914044772
 s, outer traced9.869107109 s, 709 actual required inventory rows /
 14064484 source bytes, 1 attempted/0 accepted/708 deferred no
 object/link/G2. No Native own-source generation.
+
+### CP20 actual scoped maintenance and original entry
+
+Current 38 differing CXC paths were applied to the same configured
+GCC16 maintenance cache. Actual232 affected CXX +1 link,
+88.584593823 s, new 34742240-byte producer; all three config stamp
+identities unchanged,477 of 709 configured actions not repeated.
+The exact 35/20/6 selected package added one genuine <exception>
+wrapper (functional10/23366 B, existing 5610 B archive unchanged).
+Actual selected install first0.663414615 s,35237310 B total.
+Actual installed exception positive-only4/4 first3.094671635 s;
+all earlier seven scoped direct gates preserved, no duplicates.
+
+Current original CXC entry crossed R_OK/linked GNU capability
+boundary, next dev/cxc.cpp667:34..36 undeclared std in actual
+std::strchr on its quoted diagnostic hex validation. Actual original
+compile7.712174477 s / outer9.765628341 s, 709 inventory rows/
+14063131 source bytes, 1 attempted/0 accepted/708 deferred without
+object/link/G2. No Native own-source generation.
