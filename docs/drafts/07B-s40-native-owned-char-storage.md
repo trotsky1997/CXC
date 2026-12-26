@@ -146,3 +146,32 @@ original/resumed actions separately observed one real executable,
 without alternate compiler/linker or connect; none was repeated.
 This is concrete production adaptation and ordinary SDK
 ownership, not full standard string or dual Strict bootstrap.
+
+The subsequent actual selected finite char-string package reuses
+the same dynamic owner with only its utility include changed to
+the actual earlier selected installed utility/traits root, avoiding
+duplicated header definitions in the coherent SDK. The newly
+affected owner-only gate exercises the current selected SDK
+inspect, ordinary compile/link/target and Strict control once,
+with exact changed installed utility identity. The already
+verified actual production base64 diagnostic report above is
+unchanged: the fresh affected gate intentionally does not repeat
+it and reports that fact explicitly, never inferring a new test.
+
+The actual affected owner-only gate passed all five actions
+(2.627682194 s outer / 2.554884655 s inner) on the new combined
+selected string runtime SDK. Actual inspect 0.059163413 s,
+ordinary compile 0.742338376 s, internal link 0.368784646 s,
+target42 0.043019643 s, and Strict refusal 1.236120011 s.
+Actual typed facts are the same 2,303 walk nodes / two template
+entities / 20 dependencies; physical input evidence now resolves
+the selected shared utility/traits, 35,903 bytes, 21 identities,
+58 probes. The actual 25,456-byte object and 37,024-byte
+image (14 objects, five archives, 61 sections, 218 symbols,
+745 relocations) reproduce actual 14 matched allocation/releases,
+core2/output1/cstdlib1 selected and exact 15 binary/encoded output
+bytes. Strict retained 64 complete CXN0001 diagnostics and no
+object. The observation explicitly records driverReport=null and
+unchanged-prior-actual-report-not-repeated; no second production
+base64 diagnostic test was invoked. The original verified report
+above remains actual separate evidence.

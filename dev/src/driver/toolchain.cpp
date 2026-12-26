@@ -932,6 +932,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.cstdlib_include_dir);
         if(invocation.native_sdk.output_selected)
             options.system_include_paths.push_back(invocation.native_sdk.output_include_dir);
+        if(invocation.native_sdk.string_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.string_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1370,7 +1372,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount:0) ||
            (invocation.sdk_output && invocation.native_sdk.output_archive_image.empty()) ||
            (invocation.sdk_cstdlib && invocation.native_sdk.cstdlib_archive_image.empty()) ||
            (invocation.sdk_stdio && invocation.native_sdk.stdio_archive_image.empty()) ||
@@ -1733,6 +1735,13 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
     LowirBorrowContracts borrow_contracts;
     const LowirMutableBoolSymbols direct_mutable(report.mutable_bool_symbols.begin(),report.mutable_bool_symbols.end());
     const bool direct_mutable_mode=!direct_mutable.empty();
+    const LowirArrayViewSymbols direct_array_views(report.array_view_symbols.begin(),report.array_view_symbols.end());
+    const bool direct_array_mode=!direct_array_views.empty();
+    std::vector<std::array<uint32_t,3>> actual_array_view_calls;
+    std::vector<std::pair<uint32_t,uint32_t>> actual_array_view_reads;
+    if(direct_array_mode&&(summary||direct_mutable_mode||!tls_regions.empty()||direct_array_views.size()!=report.array_view_parameter_checks)) {
+        report.findings.push_back(location({},"CXN0001","readonly byte view requires distinct same-TU scope",true));return;
+    }
     std::vector<std::array<uint32_t,3>> actual_mutable_bool_calls;
     if(direct_mutable_mode&&(summary||!tls_regions.empty()||direct_mutable.size()!=report.mutable_bool_parameter_checks)) {
         report.findings.push_back(location({},"CXN0001","mutable bool proof requires distinct same-TU scalar context",true));return;
@@ -1753,7 +1762,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             }
         }
         for(const auto& e:summary->edges)source_edges.insert((uint64_t(e.caller)<<32)|e.callee);
-    } else if(direct_mutable_mode) {
+    } else if(direct_mutable_mode||direct_array_mode) {
         // The actual checked source ABI identities are the only admitted
         // pointer contract. Other functions retain scalar value arguments.
         for(const auto& abi:report.abi_source_symbols) {
@@ -1768,6 +1777,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             if(direct_mutable.count(abi.symbol)) {
                 if(n!=1) {report.findings.push_back(location({},"CXN0001","mutable bool actual body lacks sole parameter",true));return;}
                 types[0]=lowir::Type::scalar(lowir::TypeKind::U8);
+            }
+            if(direct_array_views.count(abi.symbol)) {
+                if(n!=2) {report.findings.push_back(location({},"CXN0001","readonly byte view actual body lacks exact parameter arity",true));return;}
+                types[0]=lowir::Type::object(4,0);
             }
             borrow_contracts.emplace(abi.symbol,std::move(types));
         }
@@ -1813,11 +1826,11 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         static const LowirMutableAliases no_mutable;
         const auto m=mutable_regions.find(index);
         const auto& aliases=m==mutable_regions.end()?no_mutable:m->second;
-        if(direct_mutable_mode&&!borrow_symbols.count(index)) {
+        if((direct_mutable_mode||direct_array_mode)&&!borrow_symbols.count(index)) {
             report.findings.push_back(location(function.location,"CXN0001","missing actual source identity for mutable bool context",true));return;
         }
-        const auto graphs = summary||direct_mutable_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
-             direct_mutable_mode?&direct_mutable:nullptr) :
+        const auto graphs = summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
+             direct_mutable_mode?&direct_mutable:nullptr,direct_array_mode?&direct_array_views:nullptr) :
              lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
@@ -1832,6 +1845,13 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.mutable_bool_lowir_calls+=graphs.mutable_bool_calls.size();
             report.mutable_bool_lowir_reads+=graphs.mutable_bool_reads;
             report.mutable_bool_lowir_writes+=graphs.mutable_bool_writes;
+        }
+        if(direct_array_mode) {
+            for(const auto& [callee,owner]:graphs.array_view_calls)actual_array_view_calls.push_back({borrow_symbols.at(index),callee,owner});
+            for(auto offset:graphs.array_view_read_offsets)actual_array_view_reads.emplace_back(borrow_symbols.at(index),offset);
+            report.array_view_lowir_calls+=graphs.array_view_calls.size();
+            report.array_view_lowir_reads+=graphs.array_view_read_offsets.size();
+            report.array_view_owner_cells+=graphs.array_view_owner_cells;
         }
         report.tls_address_checks+=graphs.tls_addresses;
         for(const auto& [sym,use]:graphs.tls_uses) {
@@ -1901,6 +1921,16 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
            report.mutable_bool_read_checks!=report.mutable_bool_lowir_reads||
            report.mutable_bool_write_checks!=report.mutable_bool_lowir_writes)
             report.findings.push_back(location({},"CXN0001","actual mutable bool call/owner/read/write identity differs from checked source",true));
+    }
+    if(direct_array_mode) {
+        std::vector<std::array<uint32_t,3>> expected;
+        std::unordered_set<uint32_t> called;
+        for(const auto& e:report.array_view_calls) {expected.push_back({e.caller,e.callee,e.owner});called.insert(e.callee);}
+        auto expected_reads=report.array_view_reads;
+        std::sort(expected.begin(),expected.end());std::sort(actual_array_view_calls.begin(),actual_array_view_calls.end());
+        std::sort(expected_reads.begin(),expected_reads.end());std::sort(actual_array_view_reads.begin(),actual_array_view_reads.end());
+        if(expected!=actual_array_view_calls||expected_reads!=actual_array_view_reads||called!=direct_array_views)
+            report.findings.push_back(location({},"CXN0001","actual readonly byte view call/owner/byte offset differs from checked source",true));
     }
     for(const auto& tls:report.tls_identities)
         if(tls_counts[tls.symbol]!=std::make_pair(tls.reads,tls.writes))
@@ -2146,6 +2176,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
             std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
+            std::vector<sema::NativeStrictArrayViewParameter> array_view_parameters;
+            std::vector<sema::NativeStrictArrayViewCall> array_view_calls;
+            std::vector<sema::NativeStrictArrayViewRead> array_view_reads;
             std::vector<const sema::FunctionEntity*> arithmetic_functions;
             std::unordered_set<const sema::VariableEntity*> selected_loan_slots;
             std::vector<sema::NativeStrictIntegerCandidate> integer_candidates;
@@ -2250,6 +2283,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->mutable_bool_read_checks+=result.mutable_bool_read_checks;
                 strict->mutable_bool_write_checks+=result.mutable_bool_write_checks;
                 for(const auto& call:mutable_bool_calls)selected_loan_slots.insert(call.owner);
+                array_view_parameters=std::move(result.array_view_parameters);array_view_calls=std::move(result.array_view_calls);
+                array_view_reads=std::move(result.array_view_reads);
+                strict->array_view_parameter_checks+=result.array_view_parameter_checks;
+                strict->array_view_argument_checks+=result.array_view_argument_checks;
+                strict->array_view_read_checks+=result.array_view_read_checks;
                 arithmetic_functions=std::move(result.arithmetic_functions);
                 integer_candidates=std::move(result.integer_candidates);
                 for(const auto& c:integer_candidates)selected_integer_candidates.insert(c.expression);
@@ -2325,7 +2363,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     checked_functions.begin(),checked_functions.end());
                 std::unordered_set<uint32_t> indices;
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
-                std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities;
+                std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities,array_view_entities;
+                for(const auto& p:array_view_parameters)
+                    if(p.parameter!=0||!array_view_entities.insert(p.function).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported readonly byte view identity",path,0,0,true});
                 for(const auto& p:mutable_bool_parameters)
                     if(p.parameter!=0||!mutable_bool_entities.insert(p.function).second)
                         strict->findings.push_back({"CXN0001","duplicate or unsupported mutable bool parameter identity",path,0,0,true});
@@ -2365,6 +2406,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             (allow_void && t->fundamental==FundamentalType::Void);
                     };
                     const bool direct_mutable_bool=mutable_bool_entities.count(entity);
+                    const bool direct_array_view=array_view_entities.count(entity);
                     bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
                         type->param_count==sig.parameter_count && scalar(type->element,true) &&
@@ -2379,7 +2421,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 param->element->kind==sema::TypeKind::Fundamental&&!param->element->cv&&
                                 param->element->fundamental==FundamentalType::Bool&&
                                 params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==1;
-                            const bool borrow=direct_ref||(tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
+                            const bool direct_view=direct_array_view&&!invocation.ownership&&i==0&&type->param_count==2&&
+                                param->kind==sema::TypeKind::LValueReference&&!param->cv&&param->element&&
+                                param->element->kind==sema::TypeKind::Array&&param->element->bound==4&&
+                                param->element->element&&param->element->element->kind==sema::TypeKind::Fundamental&&
+                                param->element->element->cv==sema::kConst&&param->element->element->fundamental==FundamentalType::UnsignedChar&&
+                                params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==4;
+                            const bool borrow=direct_ref||direct_view||(tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
                                 params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u));
                             if((!borrow&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
                                params[i].pass!=ir_model::PPM_DIRECT || params[i].object_bytes)) || params[i].classes) {
@@ -2415,6 +2463,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     emitted_symbols.emplace(entity,definition.symbol);
                     if(direct_mutable_bool)strict->mutable_bool_symbols.push_back(definition.symbol);
+                    if(direct_array_view)strict->array_view_symbols.push_back(definition.symbol);
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
@@ -2589,7 +2638,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 for(const auto& o:checked_objects)
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
-                std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots;
+                std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots,view_slots;
+                std::unordered_set<const sema::VariableEntity*> view_owners;
+                for(const auto& call:array_view_calls)view_owners.insert(call.owner);
                 for(const auto& o:object_slots) {
                     if(selected_loan_slots.count(o.variable)) {
                         if(!loan_slots.emplace(o.variable,&o).second)object_error("duplicate physical lexical loan slot identity");
@@ -2632,6 +2683,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             dest.push_back({o.slot,i*width,storage,"<fixed-array-element>",true});
                         strict->array_physical_regions+=extent;
                         if(byte)strict->byte_physical_regions+=extent;
+                        if(view_owners.count(o.variable)&&(!byte||extent!=4||!view_slots.emplace(o.variable,&o).second))
+                            object_error("readonly byte view owner lacks distinct exact four-cell source region");
                         objects.erase(it);
                         continue;
                     }
@@ -2669,6 +2722,24 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         ++strict->union_physical_regions;
                     }
                     objects.erase(it);
+                }
+                for(const auto& call:array_view_calls) {
+                    const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);
+                    const auto o=view_slots.find(call.owner);
+                    if(f==emitted_entities.end()||from==emitted_symbols.end()||to==emitted_symbols.end()||
+                       !array_view_entities.count(call.callee)||o==view_slots.end()||f->second>=program.functions.size()||
+                       !o->second->body||program.functions[f->second].body.get()!=o->second->body||
+                       o->second->slot>=o->second->body->slots.size()||o->second->body->slots[o->second->slot].type!=lowir::Type::object(4,0)) {
+                        object_error("readonly byte view call lacks exact actual typed caller/callee/local array slot");continue;
+                    }
+                    strict->array_view_calls.push_back({from->second,to->second,o->second->slot});
+                }
+                for(const auto& read:array_view_reads) {
+                    const auto f=emitted_symbols.find(read.function);
+                    if(f==emitted_symbols.end()||!array_view_entities.count(read.function)||read.offset>=4) {
+                        object_error("readonly byte view read lacks exact actual source function and byte offset");continue;
+                    }
+                    strict->array_view_reads.emplace_back(f->second,read.offset);
                 }
                 for(const auto& call:mutable_bool_calls) {
                     const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);

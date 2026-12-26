@@ -4,6 +4,7 @@
 #include "cxc_interpret.h"
 #include "src/driver/cli_value_options.h"
 #include "../sdk/runtime/include/cx/base64_bytes_core.hpp"
+#include "src/support/utf8_prefix_length.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/driver/native_sdk_discovery.h"
 #include "src/driver/native_module_bmi.h"
@@ -648,22 +649,16 @@ Strings command(const std::string& engine, Request& request)
 // surrogate code points and incomplete sequences.
 size_t utf8_length(const std::string& value, size_t i)
 {
-	unsigned char c = value[i];
-	if (c < 0x80)
-		return 1;
-	if (c < 0xc2 || c > 0xf4)
-		return 0;
-	size_t n = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-	if (n > value.size() - i)
-		return 0;
-	unsigned char next = value[i + 1];
-	if ((c == 0xe0 && next < 0xa0) || (c == 0xed && next >= 0xa0) || (c == 0xf0 && next < 0x90) ||
-		(c == 0xf4 && next >= 0x90))
-		return 0;
-	for (size_t k = 1; k < n; ++k)
-		if ((value[i + k] & 0xc0) != 0x80)
-			return 0;
-	return n;
+    if (i >= value.size()) return 0;
+    const unsigned char first = value[i];
+    if (first < 0x80) return 1; // preserve the hot ASCII path, no snapshot
+    const size_t remaining = value.size() - i;
+    const unsigned available = remaining < 4 ? static_cast<unsigned>(remaining) : 4;
+    const unsigned char bytes[4] = {first,
+        available > 1 ? static_cast<unsigned char>(value[i+1]) : static_cast<unsigned char>(0),
+        available > 2 ? static_cast<unsigned char>(value[i+2]) : static_cast<unsigned char>(0),
+        available > 3 ? static_cast<unsigned char>(value[i+3]) : static_cast<unsigned char>(0)};
+    return utf8_prefix_length(bytes, available);
 }
 
 bool text_bytes(const std::string& value)
@@ -1239,7 +1234,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1363,6 +1358,7 @@ int sdk_inspect(const Strings& raw)
               << (discovered.freestanding_headers_installed?",\"freestanding-headers\"":"")
               << (discovered.cstdlib_installed?",\"freestanding-cstdlib\"":"")
               << (discovered.output_installed?",\"freestanding-output\"":"")
+              << (discovered.string_installed?",\"freestanding-string\"":"")
               << "],\"selectedComponents\":[\"core\"" << (discovered.modules_selected?",\"modules\"":"")
               << (discovered.core_headers_selected?",\"core-headers\"":"")
               << (discovered.core_module_selected?",\"core-module\"":"")
@@ -1373,6 +1369,7 @@ int sdk_inspect(const Strings& raw)
               << (discovered.freestanding_headers_selected?",\"freestanding-headers\"":"")
               << (discovered.cstdlib_selected?",\"freestanding-cstdlib\"":"")
               << (discovered.output_selected?",\"freestanding-output\"":"")
+              << (discovered.string_selected?",\"freestanding-string\"":"")
               << "],\"components\":{";
     auto component=[](const char* name,const char* kind,const std::string& path) {
         std::cout << quoted(name) << ":{\"available\":true,\"kind\":" << quoted(kind)
@@ -1443,6 +1440,12 @@ int sdk_inspect(const Strings& raw)
                   << ",\"archiveBytes\":" << discovered.cstdlib_archive_bytes
                   << ",\"archiveMembers\":" << discovered.cstdlib_archive_members << '}';
     }
+    if(discovered.string_selected) {
+        std::cout << ",\"freestanding-string\":{\"kind\":\"native-freestanding-char-string-headers\",\"available\":true,\"scope\":\"native-owned-char-string-v1\",\"includePath\":"
+                  << quoted(discovered.string_include_dir)
+                  << ",\"headerExtentBytes\":" << discovered.string_header_extent_bytes
+                  << ",\"headerFiles\":" << discovered.string_header_files << '}';
+    }
     if(discovered.output_selected) {
         std::cout << ",\"freestanding-output\":{\"kind\":\"native-freestanding-output-runtime\",\"available\":true,\"scope\":\"native-explicit-file-output-v1\",\"includePath\":"
                   << quoted(discovered.output_include_dir) << ",\"archive\":" << quoted(discovered.output_archive)
@@ -1460,8 +1463,8 @@ int sdk_inspect(const Strings& raw)
                   << ",\"archiveMembers\":" << discovered.network_archive_members << '}';
     }
     std::cout << "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
               << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes
@@ -1496,6 +1499,8 @@ int sdk_inspect(const Strings& raw)
               << ",\"cstdlibHeaderBytes\":" << discovered.cstdlib_header_bytes
               << ",\"cstdlibArchiveBytes\":" << discovered.cstdlib_archive_bytes
               << ",\"cstdlibArchiveMembers\":" << discovered.cstdlib_archive_members
+              << ",\"stringHeaderFiles\":" << discovered.string_header_files
+              << ",\"stringHeaderBytes\":" << discovered.string_header_bytes
               << ",\"outputHeaderFiles\":" << discovered.output_header_files
               << ",\"outputHeaderBytes\":" << discovered.output_header_bytes
               << ",\"outputArchiveBytes\":" << discovered.output_archive_bytes

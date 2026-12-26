@@ -87,6 +87,10 @@ OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
 OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
 OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
 OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),)
+STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
+STRING_HEADERS=(("native-minimal/freestanding-string/include/string","string"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in (
+        "string.hpp","native_char_string.hpp","owned_char_storage.hpp","char_traits_core.hpp","base64_bytes_core.hpp"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -173,7 +177,7 @@ def publish_new(source,destination):
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -204,6 +208,7 @@ def main():
     freestanding_headers="freestanding-headers" in selected
     freestanding_cstdlib="freestanding-cstdlib" in selected
     freestanding_output="freestanding-output" in selected
+    freestanding_string="freestanding-string" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -221,6 +226,8 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_string and version.get("freestandingStringScope")!="native-owned-char-string-v1":
+        raise ValueError("compiler lacks exact Native freestanding string scope")
     if freestanding_output and version.get("freestandingOutputScope")!="native-freestanding-output-v1":
         raise ValueError("selected CXC lacks actual explicit Native output provider")
     if freestanding_cstdlib and version.get("freestandingCstdlibScope")!="native-freestanding-cstdlib-v1":
@@ -452,6 +459,14 @@ def main():
             image=archive_bytes(actual_members)
             (stage/CSTDLIB_ARCHIVE).write_bytes(image);files[CSTDLIB_ARCHIVE]={"kind":"native-cstdlib-archive"}
             cstdlib_archive_bytes=len(image);cstdlib_members=len(actual_members)
+        string_header_bytes=0
+        if freestanding_string:
+            for original,name in STRING_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native string header")
+                rel=STRING_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-string-header"};string_header_bytes+=size
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -484,7 +499,10 @@ def main():
                 (freestanding_cstdlib and d["components"]["freestanding-cstdlib"]["headerExtentBytes"]!=cstdlib_header_bytes) or
                 d["work"]["outputHeaderFiles"]!=(len(OUTPUT_HEADERS) if freestanding_output else 0) or
                 d["work"]["outputArchiveBytes"]!=output_archive_bytes or d["work"]["outputArchiveMembers"]!=output_members or
-                (freestanding_output and d["components"]["freestanding-output"]["headerExtentBytes"]!=output_header_bytes)):
+                (freestanding_output and d["components"]["freestanding-output"]["headerExtentBytes"]!=output_header_bytes) or
+                d["work"]["stringHeaderFiles"]!=(len(STRING_HEADERS) if freestanding_string else 0) or
+                d["work"]["stringHeaderBytes"]!=0 or
+                (freestanding_string and d["components"]["freestanding-string"]["headerExtentBytes"]!=string_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -522,6 +540,7 @@ def main():
             "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
             "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
             "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
+            "stringHeaderFiles":len(STRING_HEADERS) if freestanding_string else 0,"stringHeaderBytes":string_header_bytes,
             "outputHeaderFiles":len(OUTPUT_HEADERS) if freestanding_output else 0,"outputHeaderBytes":output_header_bytes,
             "outputArchiveBytes":output_archive_bytes,"outputObjectBytes":output_object_bytes,"outputArchiveMembers":output_members,"outputCompileElapsedNs":output_elapsed,
             "discovery":discovered},separators=(",",":")))

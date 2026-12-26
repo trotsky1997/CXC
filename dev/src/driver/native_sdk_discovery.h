@@ -61,6 +61,9 @@ inline constexpr std::size_t kNativeSdkCstdlibMemberCount=3;
 inline constexpr const char* kNativeSdkOutputHeaderNames[]={"cx/native_output.hpp"};
 inline constexpr std::size_t kNativeSdkOutputHeaderCount=sizeof(kNativeSdkOutputHeaderNames)/sizeof(kNativeSdkOutputHeaderNames[0]);
 
+inline constexpr const char* kNativeSdkStringHeaderNames[]={"string","cx/string.hpp","cx/native_char_string.hpp","cx/owned_char_storage.hpp","cx/char_traits_core.hpp","cx/base64_bytes_core.hpp"};
+inline constexpr std::size_t kNativeSdkStringHeaderCount=sizeof(kNativeSdkStringHeaderNames)/sizeof(kNativeSdkStringHeaderNames[0]);
+
 struct NativeSdkHeaderInput
 {
     std::string path, text;
@@ -73,7 +76,7 @@ struct NativeSdkDiscovery
     std::string profile, module_bmi, module_object,core_include_dir,core_module_bmi,core_module_object;
     std::string system_include_dir,system_header,system_archive;
     std::string network_include_dir,network_header,network_archive;
-    std::string errno_include_dir,errno_archive,stdio_include_dir,stdio_archive,freestanding_include_dir,cstdlib_include_dir,cstdlib_archive,output_include_dir,output_archive;
+    std::string errno_include_dir,errno_archive,stdio_include_dir,stdio_archive,freestanding_include_dir,cstdlib_include_dir,cstdlib_archive,output_include_dir,output_archive,string_include_dir;
     // Real OS observations; no hashing, full executable read or fallback.
     uint64_t manifest_bytes = 0, path_probes = 0, driver_bytes = 0;
     uint64_t header_files = 0, header_bytes = 0, archive_bytes = 0, archive_members = 0;
@@ -89,13 +92,14 @@ struct NativeSdkDiscovery
     uint64_t freestanding_header_files=0,freestanding_header_bytes=0,freestanding_header_extent_bytes=0;
     uint64_t cstdlib_header_files=0,cstdlib_header_bytes=0,cstdlib_header_extent_bytes=0,cstdlib_archive_bytes=0,cstdlib_archive_members=0;
     uint64_t output_header_files=0,output_header_bytes=0,output_header_extent_bytes=0,output_archive_bytes=0,output_archive_members=0;
+    uint64_t string_header_files=0,string_header_bytes=0,string_header_extent_bytes=0;
     std::vector<NativeModuleBmiRecord> module_exports,core_module_exports;
     bool headers_dir = false, libraries_dir = false;
     bool modules_installed=false,modules_selected=false;
     bool system_installed=false,system_selected=false;
     bool network_installed=false,network_selected=false;
     bool errno_installed=false,errno_selected=false;
-    bool stdio_installed=false,stdio_selected=false,freestanding_headers_installed=false,freestanding_headers_selected=false,cstdlib_installed=false,cstdlib_selected=false,output_installed=false,output_selected=false;
+    bool stdio_installed=false,stdio_selected=false,freestanding_headers_installed=false,freestanding_headers_selected=false,cstdlib_installed=false,cstdlib_selected=false,output_installed=false,output_selected=false,string_installed=false,string_selected=false;
     bool core_headers_installed=false,core_headers_selected=false,core_module_installed=false,core_module_selected=false;
     bool accepted() const { return error.empty() && !root.empty() && !manifest.empty() && !driver.empty() &&
         !sysroot.empty() && !include_dir.empty() && !runtime_archive.empty() && headers_dir && libraries_dir &&
@@ -106,6 +110,10 @@ struct NativeSdkDiscovery
         freestanding_headers_installed==(profile=="native-freestanding-headers"||profile=="native-freestanding-runtime") &&
         cstdlib_installed==(profile=="native-freestanding-runtime") &&
         output_installed==(profile=="native-freestanding-runtime") &&
+        string_installed==(profile=="native-freestanding-runtime") &&
+        (string_selected ? (string_installed && cstdlib_selected && output_selected && freestanding_headers_selected &&
+          string_header_files==kNativeSdkStringHeaderCount && string_header_extent_bytes && !string_include_dir.empty()) :
+         (string_include_dir.empty() && !string_header_files && !string_header_bytes && !string_header_extent_bytes)) &&
         (output_selected ? (output_installed && stdio_selected && errno_selected && cstdlib_selected &&
           output_header_files==kNativeSdkOutputHeaderCount && output_header_extent_bytes && !output_include_dir.empty() &&
           !output_archive.empty() && output_archive_bytes && output_archive_members==1) :

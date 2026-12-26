@@ -22,9 +22,13 @@ def main():
                         help="audit retained actual SDK query and compile; execute only remaining actions")
     resume.add_argument("--resume-report-only", action="store_true",
                         help="audit retained query/compile/link/target/Strict; execute only actual report")
+    p.add_argument("--owner-only", action="store_true",
+                   help="fresh affected owner/installed dependency gate only; do not repeat prior driver report")
     p.add_argument("--report-work", type=Path, default=Path("/tmp"),
                    help="Linux-internal parent for the private actual non-UTF8 source path")
     a = p.parse_args()
+    if a.owner_only and (a.resume_after_compile or a.resume_report_only):
+        p.error("--owner-only requires a fresh affected gate")
     driver = a.compiler.resolve(strict=True)
     sdk = driver.parent.parent
     out = a.directory.resolve()
@@ -82,7 +86,8 @@ def main():
     inspect = json.loads(run("sdk-inspect", [driver, "sdk", "inspect", "--root", sdk,
                        "--target", "linux-x64", "--json", "--component", "freestanding-runtime"], 0)[0].stdout)
     assert inspect["selectedComponents"] == ["core", "freestanding-errno", "freestanding-stdio",
-            "freestanding-headers", "freestanding-cstdlib", "freestanding-output"], inspect
+            "freestanding-headers", "freestanding-cstdlib", "freestanding-output",
+            "freestanding-string"], inspect
     output_component = inspect["components"]["freestanding-output"]
     assert output_component["available"] is True, output_component
 
@@ -95,17 +100,17 @@ def main():
     instances = [x for x in t["entities"] if x.get("instantiated")]
     assert t["work"]["templateInstances"] == len(instances)
     assert "emit_base64_bytes" in {x["name"] for x in instances}, instances
-    # The relative new owned source headers are selected physically;
-    # utility_core's angle include resolves the installed selected
-    # traits header, not an unrelated source-root duplicate.
+    # Relative owned source headers and the actual shared selected
+    # utility/traits identities are distinct; no source duplicate.
     expected = {own / h for h in ("owned_char_storage.hpp", "base64_bytes_core.hpp",
-                                   "char_traits_core.hpp", "utility_core.hpp")}
+                                   "char_traits_core.hpp")}
     expected |= {sdk / "sysroot/usr/include" / h for h in
                  ("cstddef", "stddef.h", "limits.h", "cstring", "string.h")}
     lib = sdk / "sysroot/usr/lib/cxc"
     expected |= {lib / "freestanding-cstdlib/include" / h for h in
                  ("cstdlib", "cx/freestanding_cstdlib.hpp")}
     expected.add(lib / "freestanding-headers/include/cx/type_traits_core.hpp")
+    expected.add(lib / "freestanding-headers/include/cx/utility_core.hpp")
     expected.add(lib / "freestanding-output/include/cx/native_output.hpp")
     expected |= {lib / "freestanding-stdio/include" / h for h in
                  ("cstdio", "cx/stdio.hpp", "cx/stdio_text.hpp", "cx/stdio_position.hpp",
@@ -148,30 +153,34 @@ def main():
     strict = json.loads(diag.read_text())
     assert strict["accepted"] is False and any(x["stage"] == "strict" for x in strict["diagnostics"])
 
-    # Actual affected production dev/cxc.cpp compile-report path. A
-    # real Linux filename with a non-UTF-8 byte triggers binary
-    # diagnostic capture; the product must encode its exact bytes.
-    # The evidence directory may be a Windows-backed bind mount and
-    # cannot create arbitrary Linux byte filenames. Use an exclusive
-    # Linux-internal task temporary; retain the actual source bytes,
-    # path byte identity and raw diagnostic outside it.
-    source_bytes = b"int main(){ return undeclared_name; }\n"
-    (out / "binary-report-source.cpp").write_bytes(source_bytes)
-    with tempfile.TemporaryDirectory(prefix="native-binary-report-",
-                                    dir=a.report_work.resolve(strict=True)) as report_work:
-        bad_source = os.fsencode(report_work) + b"/invalid-\xff.cpp"
-        with open(bad_source, "wb") as file:
-            file.write(source_bytes)
-        (out / "binary-report-path.hex").write_text(bad_source.hex())
-        no_object = out / "invalid-report.obj"
-        report_result, _ = run("driver-binary-report",
-                                [*base, "--json", "-c", bad_source, "-o", no_object], 1)
-        report = json.loads(report_result.stdout)
-        assert report["schema"] == "cxc.compile.v1" and report["ok"] is False and not no_object.exists()
-        assert report["stderrEncoding"] == "base64", report
-        actual_error = base64.b64decode(report["stderr"], validate=True)
-        assert report["stderrBytes"] == len(actual_error) and bad_source in actual_error, report
-        (out / "driver-binary-report-decoded.bin").write_bytes(actual_error)
+    report = None
+    driver_source_hex = None
+    if not a.owner_only:
+        # Actual affected production dev/cxc.cpp compile-report path. A
+        # real Linux filename with a non-UTF-8 byte triggers binary
+        # diagnostic capture; the product must encode its exact bytes.
+        # The evidence directory may be a Windows-backed bind mount and
+        # cannot create arbitrary Linux byte filenames. Use an exclusive
+        # Linux-internal task temporary; retain the actual source bytes,
+        # path byte identity and raw diagnostic outside it.
+        source_bytes = b"int main(){ return undeclared_name; }\n"
+        (out / "binary-report-source.cpp").write_bytes(source_bytes)
+        with tempfile.TemporaryDirectory(prefix="native-binary-report-",
+                                        dir=a.report_work.resolve(strict=True)) as report_work:
+            bad_source = os.fsencode(report_work) + b"/invalid-\xff.cpp"
+            with open(bad_source, "wb") as file:
+                file.write(source_bytes)
+            (out / "binary-report-path.hex").write_text(bad_source.hex())
+            no_object = out / "invalid-report.obj"
+            report_result, _ = run("driver-binary-report",
+                                    [*base, "--json", "-c", bad_source, "-o", no_object], 1)
+            report = json.loads(report_result.stdout)
+            assert report["schema"] == "cxc.compile.v1" and report["ok"] is False and not no_object.exists()
+            assert report["stderrEncoding"] == "base64", report
+            actual_error = base64.b64decode(report["stderr"], validate=True)
+            assert report["stderrBytes"] == len(actual_error) and bad_source in actual_error, report
+            (out / "driver-binary-report-decoded.bin").write_bytes(actual_error)
+        driver_source_hex = bad_source.hex()
 
     observation = {"scope": "native-owned-char-storage-production-base64",
                    "fullNativeStrictSelfBootstrapAccepted": False,
@@ -183,9 +192,11 @@ def main():
                    "rawOutputBytes": len(result.stdout), "rawOutputHex": result.stdout.hex(),
                    "strictDiagnostics": strict, "driverReport": report,
                    "actualActions": actions,
-                   "driverBinarySourcePathHex": bad_source.hex(),
-                   "observationMode": "retained-report-only" if a.resume_report_only else (
-                       "retained-compile-resumed" if a.resume_after_compile else "actual-execution"),
+                   "driverBinarySourcePathHex": driver_source_hex,
+                   "driverReportMode": "unchanged-prior-actual-report-not-repeated" if a.owner_only else "actual-report",
+                   "observationMode": "affected-owner-only" if a.owner_only else (
+                       "retained-report-only" if a.resume_report_only else (
+                       "retained-compile-resumed" if a.resume_after_compile else "actual-execution")),
                    "elapsedNs": None if resumed else time.monotonic_ns() - started,
                    "resumedElapsedNs": time.monotonic_ns() - started if resumed else None}
     (out / "observation.json").write_text(json.dumps(observation, indent=2))

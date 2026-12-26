@@ -115,6 +115,7 @@ class Check {
     std::unordered_map<const Entity*,ActiveLoans> owner_loans_;
     bool arithmetic_in_function_=false;
     std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
+    const Entity* array_view_parameter_=nullptr;
     const Entity* mutable_bool_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,bool> external_matches_;
     std::vector<std::vector<const Entity*>> scopes_;
@@ -610,6 +611,81 @@ class Check {
         out_.mutable_bool_calls.push_back({function_,callee,static_cast<const VariableEntity*>(entity)});
         ++out_.mutable_bool_argument_checks;++out_.lookup_identity_checks;++out_.expressions;
         return true;
+    }
+    bool readonly_four_byte_array(const Type* t) {
+        return t&&t->kind==TypeKind::Array&&!t->cv&&!t->function_cv&&!t->owner&&
+            !t->runtime_array()&&!t->c_variably_modified&&t->bound==4&&t->dependence!=2&&
+            byte_type(t->element)&&t->element->cv==kConst&&t->element->dependence!=2&&
+            checked_type(t)&&checked_type(t->element);
+    }
+    bool readonly_array_signature(const FunctionEntity* f,const Type* t) {
+        return !summaries_&&f&&t&&t->kind==TypeKind::Function&&!t->variadic&&t->param_count==2&&
+            t->params[0]&&t->params[0]->kind==TypeKind::LValueReference&&!t->params[0]->cv&&
+            readonly_four_byte_array(t->params[0]->element)&&checked_type(t->params[0])&&
+            uint32(t->params[1])&&uint32(t->element)&&!f->member&&!f->templated&&!f->instantiated&&
+            !f->is_constexpr&&!f->is_consteval;
+    }
+    void check_array_view_parameter(const FunctionEntity* f,const Type* t,uint32_t loc) {
+        uint32_t index=0;
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(index>=2||!e||e->kind!=EntityKind::Parameter||!b->name||b->declared_in!=f->scope||
+               e->owner!=f->scope||b->name!=e->name||!binding_identity(b)||!same_type(e->type,t->params[index])) {
+                unknown(loc,"readonly byte view lacks exact ordered parameter binding");return;
+            }
+            if(index==0)array_view_parameter_=e;
+            ++index;
+        }
+        uint64_t bytes=0,align=0;
+        if(index!=2||!array_view_parameter_||!analyzer_.object_layout(t->params[0]->element,bytes,align)||bytes!=4||align!=1) {
+            unknown(loc,"readonly byte view lacks exact four-byte referent layout");return;
+        }
+        out_.array_view_parameters.push_back({f,0});++out_.array_view_parameter_checks;
+    }
+    bool check_array_view_argument(const Expr* arg,const FunctionEntity* callee,const Type* formal) {
+        const auto* e=bare(arg);const auto* entity=named(e);
+        if(!arg||!step(arg->location)||!e||e!=arg||!e->facts||!entity||entity->kind!=EntityKind::Variable||
+           !automatic(entity)||!bounded_array_type(entity->type)||entity->type->bound!=4||!byte_type(entity->type->element)||
+           !readonly_four_byte_array(formal->element)||entity->type->element->unqualified!=formal->element->element->unqualified||
+           e->facts->category!=ValueCategory::LValue||!same_type(e->facts->type,entity->type)||
+           (e->facts->flags&(kBitField|kOperatorCall))||!loops_.empty())return false;
+        const auto local=locals_.find(entity);const auto loan=owner_loans_.find(entity);
+        if(local==locals_.end()||!local->second.admitted||!local->second.borrow_owner_ready||
+           (loan!=owner_loans_.end()&&(loan->second.shared||loan->second.exclusive)))return false;
+        const auto* c=e->facts->conversion;
+        if(!c||c->form!=ConversionForm::Reference||c->rank!=ConversionRank::Exact||c->rvalue_reference||
+           c->temporary||c->function_lvalue||c->implicit_object||c->constructor||c->argument||c->after||c->ambiguous||
+           c->initializer_list||c->array_list||c->first!=LvalueTransform::None||c->second!=ValueConversion::None||
+           c->c_array_extension!=CArrayPointerExtension::None||!same_type(c->target,formal)||!same_type(c->result,formal->element))return false;
+        out_.array_view_calls.push_back({function_,callee,static_cast<const VariableEntity*>(entity)});
+        ++out_.array_view_argument_checks;++out_.lookup_identity_checks;++out_.expressions;
+        return true;
+    }
+    const Type* checked_array_view_read(const Expr* root) {
+        if(!array_view_parameter_||!root||root->kind!=ExprKind::Subscript||!root->facts||
+           (root->facts->flags&(kOperatorCall|kCommuted)))return nullptr;
+        const auto& sub=static_cast<const SubscriptExpr&>(*root);
+        const auto* base=bare(sub.base);
+        if(!base||named(base)!=array_view_parameter_)return nullptr;
+        const auto* array=array_view_parameter_->type->element;
+        const auto* actual=root->facts->type;
+        const auto* c=base->facts?base->facts->conversion:nullptr;
+        if(sub.extended_subscript||sub.multi_arguments.size||!sub.index||!loops_.empty()||!base->facts||
+           base->facts->category!=ValueCategory::LValue||!same_type(base->facts->type,array)||
+           !same_type(actual,array->element)||root->facts->category!=ValueCategory::LValue||
+           !c||c->form!=ConversionForm::Standard||c->constructor||c->argument||c->after||c->temporary||
+           c->first!=LvalueTransform::ArrayToPointer||c->second!=ValueConversion::None||c->qualification||
+           c->c_array_extension!=CArrayPointerExtension::None||!c->target||!c->result||c->target->kind!=TypeKind::Pointer||c->result->kind!=TypeKind::Pointer||
+           !same_type(c->target->element,array->element)||!same_type(c->result->element,array->element))return nullptr;
+        int64_t index=0;
+        if(!literal_number(sub.index,index)) {finding(root->location,"CX3003","readonly byte view index lacks a proved constant bound",true);return nullptr;}
+        if(index<0||index>=4) {finding(root->location,"CX3001","constant readonly byte view index is outside checked extent",false);return nullptr;}
+        if(!root->facts->conversion||root->facts->conversion->first!=LvalueTransform::LvalueToRvalue)return nullptr;
+        const auto before=out_.findings.size();expr(sub.index);
+        if(exhausted_||out_.findings.size()!=before)return nullptr;
+        out_.array_view_reads.push_back({function_,static_cast<uint32_t>(index)});++out_.array_view_read_checks;return actual;
     }
     bool readonly_reference(const Type* t) {
         return summaries_ && t && t->kind==TypeKind::LValueReference && !t->cv &&
@@ -1224,7 +1300,7 @@ class Check {
             }
             case ExprKind::Subscript:{
                 const auto before=out_.findings.size();
-                if(!checked_subscript(e,false) && out_.findings.size()==before)
+                if(!checked_array_view_read(e) && out_.findings.size()==before && !checked_subscript(e,false) && out_.findings.size()==before)
                     unknown(e->location,"array access lacks exact local scalar storage identity");
                 break;
             }
@@ -1393,7 +1469,12 @@ class Check {
                     else for(uint32_t i=0;i<call.arguments.size;++i) {
                         const auto* formal=signature->params[i];
                         if(reference(formal)) {
-                            if(mutable_bool_signature(callee,signature)) {
+                            if(i==0&&readonly_array_signature(callee,signature)) {
+                                if(constant_initializer||!local_target||!check_array_view_argument(call.arguments[i],callee,formal)) {
+                                    matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                        "readonly byte view requires an initialized direct local four-byte array without a live loan");
+                                }
+                            } else if(mutable_bool_signature(callee,signature)) {
                                 if(constant_initializer||!local_target||!check_mutable_bool_argument(call.arguments[i],callee,formal)) {
                                     matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                         "mutable bool call requires a direct initialized local owner without a live loan");
@@ -1471,7 +1552,7 @@ class Check {
             expr(item);
         }
         if(exhausted_||out_.findings.size()!=before)return;
-        remember(object,{Origin::automatic,true,nullptr},loc);
+        remember(object,{Origin::automatic,true,nullptr,true},loc);
         out_.checked_objects.push_back({function_,object});
         ++out_.array_lifetime_checks;
     }
@@ -2076,7 +2157,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
@@ -2107,14 +2188,16 @@ public:
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             bool has_borrow=false;
             const bool mutable_bool=mutable_bool_signature(f,type);
+            const bool array_view=readonly_array_signature(f,type);
             for(uint32_t i=0;i<type->param_count;++i) {
-                if(mutable_bool&&i==0)continue;
+                if((mutable_bool||array_view)&&i==0)continue;
                 if(readonly_reference(type->params[i]))has_borrow=true;
                 else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");
             }
             if(has_borrow)check_borrow_parameters(f,type,definition.loc);
             if(mutable_bool)check_mutable_bool_parameter(f,type,definition.loc);
+            if(array_view)check_array_view_parameter(f,type,definition.loc);
             body(definition.body->body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
                !guaranteed_return(definition.body->body))

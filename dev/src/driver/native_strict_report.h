@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace driver {
@@ -30,6 +31,12 @@ struct NativeStrictReport {
     std::vector<MutableBoolCall> mutable_bool_calls;
     std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
     std::size_t mutable_bool_lowir_calls=0,mutable_bool_lowir_reads=0,mutable_bool_lowir_writes=0;
+    std::vector<uint32_t> array_view_symbols;
+    struct ArrayViewCall {uint32_t caller,callee,owner;};
+    std::vector<ArrayViewCall> array_view_calls;
+    std::vector<std::pair<uint32_t,uint32_t>> array_view_reads;
+    std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t array_view_lowir_calls=0,array_view_lowir_reads=0,array_view_owner_cells=0;
     struct TlsIdentity {uint32_t symbol,initial_bits;bool unsigned_value;std::string object_name;std::size_t reads,writes;};
     struct TlsUse {uint32_t function,symbol;std::size_t reads,writes;};
     std::vector<TlsIdentity> tls_identities;
@@ -86,6 +93,9 @@ struct NativeStrictReport {
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
     bool accepted() const { return source_accepted() &&
+        array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
+        array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
+        array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
         mutable_bool_symbols.size()==mutable_bool_parameter_checks&&
         mutable_bool_calls.size()==mutable_bool_argument_checks&&mutable_bool_lowir_calls==mutable_bool_argument_checks&&
         mutable_bool_lowir_reads==mutable_bool_read_checks&&mutable_bool_lowir_writes==mutable_bool_write_checks &&
@@ -106,7 +116,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -155,6 +165,12 @@ struct NativeStrictReport {
             << ",\"mutableBoolLowirCalls\":" << mutable_bool_lowir_calls
             << ",\"mutableBoolLowirReads\":" << mutable_bool_lowir_reads
             << ",\"mutableBoolLowirWrites\":" << mutable_bool_lowir_writes
+            << ",\"arrayViewParameterChecks\":" << array_view_parameter_checks
+            << ",\"arrayViewArgumentChecks\":" << array_view_argument_checks
+            << ",\"arrayViewReadChecks\":" << array_view_read_checks
+            << ",\"arrayViewLowirCalls\":" << array_view_lowir_calls
+            << ",\"arrayViewLowirReads\":" << array_view_lowir_reads
+            << ",\"arrayViewOwnerCells\":" << array_view_owner_cells
             << ",\"integerRuleFunctions\":" << integer_rule_functions
             << ",\"integerRuleChecks\":" << integer_rule_checks
             << ",\"integerRuleProved\":" << integer_rule_proved

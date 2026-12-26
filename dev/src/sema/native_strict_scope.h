@@ -24,6 +24,9 @@ struct NativeStrictObjectIdentity { const FunctionEntity* function; const Variab
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
+struct NativeStrictArrayViewParameter {const FunctionEntity* function;uint32_t parameter;};
+struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
+struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
 struct NativeStrictScopeResult
@@ -39,6 +42,11 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictIntegerCandidate> integer_candidates;
     std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
     std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
+    // Distinct closed view source identities; no generic pointer admission.
+    std::vector<NativeStrictArrayViewParameter> array_view_parameters;
+    std::vector<NativeStrictArrayViewCall> array_view_calls;
+    std::vector<NativeStrictArrayViewRead> array_view_reads;
+    std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
