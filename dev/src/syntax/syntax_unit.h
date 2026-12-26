@@ -29,7 +29,10 @@ public:
 	bool parse();
 
     // Internal, single-use syntax inspection; does not populate tree_.
-    bool inspect_module_source(ModuleIntentDocument&, bool scan = false);
+    bool inspect_module_source(ModuleIntentDocument&, bool scan = false, bool provider = false);
+    // A validated primary provider projects the real parsed declaration AST
+    // into the same semantic pipeline; never reparses source text.
+    bool parse_module_provider(ModuleIntentDocument&, const std::string&);
 
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }

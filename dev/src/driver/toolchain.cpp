@@ -1,6 +1,8 @@
 #include "driver/toolchain.h"
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
+#include "driver/native_module_bmi.h"
+#include "sema/native_module_provider.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
 #include <filesystem>
@@ -337,6 +339,8 @@ struct Invocation
 	std::string compile_facts_output;
 	bool native_strict = false;
 	std::string safety_report_output;
+    std::string module_provider,module_bmi,module_facts;
+    NativeModuleBmi* module_result=nullptr;
 	std::string link_facts_output;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
@@ -854,7 +858,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
     const bool sdk=!invocation.native_sdk.root.empty();
-	if (!add_host_environment(options, invocation.target, sdk?StandardIncludes::None:includes, gcc_install_dir, host_error))
+	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
     if(sdk) {
@@ -868,7 +872,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
         options.system_include_paths.push_back(invocation.native_sdk.include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only)
+	if (preprocess_only || !invocation.module_provider.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -997,6 +1001,13 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         }
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
+        else if(starts_with(arg,"--module-provider=")||starts_with(arg,"--module-bmi=")||starts_with(arg,"--module-facts=")) {
+            auto& slot=starts_with(arg,"--module-provider=")?invocation.module_provider:
+                       starts_with(arg,"--module-bmi=")?invocation.module_bmi:invocation.module_facts;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module provider requires one explicit value for each option");
+            slot=value;
+        }
         else if (starts_with(arg, "--emit-link-facts="))
         {
             const auto file = arg.substr(sizeof("--emit-link-facts=") - 1);
@@ -1631,7 +1642,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 	lowering.set_zero_automatic_variables(invocation.zero_automatic_variables);
 	{
 		syntax::SyntaxUnit unit(options, path);
-		if (!unit.parse())
+        syntax::ModuleIntentDocument provider_document;
+        const bool provider=invocation.module_result!=nullptr;
+        if (!(provider?unit.parse_module_provider(provider_document,invocation.module_provider):unit.parse()))
 		{
 			if (const auto* module = unit.unsupported_module())
 			{
@@ -1666,6 +1679,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
 			analyzer.analyze(unit.tree());
             std::vector<const sema::FunctionEntity*> checked_functions;
+            std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             if (strict) {
                 // Check all physically selected headers, even if their
@@ -1685,6 +1699,32 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
                 auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer);
+                if(provider) {
+                    const auto module=sema::CheckNativeModuleProvider(provider_document,unit.tree(),graph,result,
+                        unit.builtin_begin(),unit.builtin_end());
+                    if(!module.accepted()) {
+                        for(const auto& finding:module.findings)
+                            std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
+                        return false;
+                    }
+                    auto& bmi=*invocation.module_result;
+                    bmi.module=module.module;bmi.edition=options.cxx_edition;
+                    bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked);
+                    bmi.private_functions=static_cast<uint32_t>(module.private_functions.size());
+                    for(const auto& e:module.exports) {
+                        NativeModuleBmiRecord record;
+                        record.name=e.name;record.symbol=e.symbol;
+                        if(!provider_export_entities.emplace(e.entity,e.symbol).second)
+                            throw InvocationError("duplicate native module provider typed export identity");
+                        record.result=static_cast<uint8_t>(e.result);
+                        for(auto t:e.parameters)record.parameters.push_back(static_cast<uint8_t>(t));
+                        record.is_noexcept=e.is_noexcept;
+                        record.file=unit.positions().file_of(e.location);
+                        record.line=unit.positions().line_of(e.location);
+                        record.column=unit.positions().column_of(e.location);
+                        bmi.exports.push_back(std::move(record));
+                    }
+                }
                 strict->source_functions_checked += result.functions;
                 strict->cxx_edition = options.cxx_edition;
                 strict->edition_feature_checks += result.edition_feature_checks;
@@ -1808,12 +1848,24 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     else if(name!=definition.abi_object_name) {
                         fail_abi("lowered object name differs from actual typed ABI mangler result");continue;
                     }
+                    if(provider) {
+                        auto exported=provider_export_entities.find(entity);
+                        if(exported!=provider_export_entities.end()) {
+                            if(!entity->c_linkage||fallback||name!=exported->second||
+                               (s.metadata.binding!=ir_model::SBM_STRONG&&s.metadata.binding!=ir_model::SBM_DEFAULT)||s.metadata.visibility!=ir_model::SV_DEFAULT) {
+                                fail_abi("native module export entity disagrees with its actual lowered C ABI definition");continue;
+                            }
+                            provider_export_entities.erase(exported);
+                        }
+                    }
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
                 }
+                if(provider && !provider_export_entities.empty())
+                    strict->findings.push_back({"CXN0001","native module typed export has no actual checked lowered definition",path,0,0,true});
                 std::unordered_set<const sema::FunctionEntity*> witnessed;
                 for (const auto& proof : graph.constant_call_proofs)
                     witnessed.insert(proof.function);
@@ -2533,6 +2585,76 @@ int compile_lto_object(const Invocation& invocation)
 			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
 		return EXIT_FAILURE;
 	return write_native_output(object, output, invocation) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// All provider outputs are private stages until the exact typed interface,
+// actual object/ABI/machine proof, and serialized BMI read-back succeed.
+// Rollback preserves prior complete regular files on publication failure.
+int compile_module_provider(Invocation& invocation)
+{
+    const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
+    const auto& input=invocation.inputs.front();
+    const auto safety_path=invocation.safety_report_output;
+    const std::vector<std::string> paths={invocation.output,invocation.module_bmi,invocation.module_facts,safety_path};
+    for(size_t i=0;i<paths.size();++i) {
+        if(paths[i].empty())continue;
+        check_output(invocation,paths[i]);
+        for(size_t j=0;j<i;++j)
+            if(!paths[j].empty()&&cxc::gpu_compile::same_compile_facts_path(paths[i],paths[j]))
+                return fail("native module provider outputs must be distinct");
+    }
+    NativeLinkTransactionFile object_stage,bmi_stage,facts_stage,safety_stage;
+    std::string error;
+    if(!object_stage.prepare(paths[0],error)||!bmi_stage.prepare(paths[1],error)||
+       !facts_stage.prepare(paths[2],error)||(!safety_path.empty()&&!safety_stage.prepare(safety_path,error)))
+        return fail(error);
+    NativeModuleBmi typed;
+    invocation.module_result=&typed;
+    if(!safety_path.empty())invocation.safety_report_output=safety_stage.stage();
+    native::object::ObjectFile object;
+    std::vector<uint8_t> elf;
+    if(!compile_input(input,invocation,object_eh_model(paths[0]),object,nullptr,&elf))return EXIT_FAILURE;
+    if(elf.empty())return fail("missing verified native module provider object");
+    std::unordered_set<std::string> exports;
+    for(const auto& record:typed.exports)exports.insert(record.symbol);
+    // The prior Strict object proof has already verified exact emitted
+    // semantic identities and real ELF read-back. Check public object
+    // definitions against the typed provider export set, not source text.
+    using namespace native::object;
+    for(uint32_t i=0;i<object.symbols.size();++i) {
+        const auto& sym=object.symbols[i];
+        if(sym.binding==Binding::Local||sym.type==SymbolType::Section||sym.type==SymbolType::File)continue;
+        if(sym.section==kUndefinedSection) return fail("native module provider has an unresolved external symbol");
+        if(sym.type!=SymbolType::Function||sym.binding!=Binding::Global||
+            sym.visibility!=Visibility::Default||sym.section>=object.sections.size()||
+            object.sections[sym.section].kind!=SectionKind::Text||!sym.size||
+            exports.erase(std::string(object.symbol_name(i)))!=1)
+            return fail("native module provider object exposes a definition outside its typed export set");
+    }
+    if(!exports.empty())return fail("native module provider object is missing a typed export definition");
+    std::vector<uint8_t> image;NativeModuleBmiWork written,read;
+    if(!encode_native_module_bmi(typed,image,written,error))return fail(error);
+    auto write_bytes=[](const std::string& path,const std::vector<uint8_t>& bytes){
+        std::ofstream f(path,std::ios::binary);f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+        f.close();return bool(f);
+    };
+    if(!write_bytes(object_stage.stage(),elf)||!write_bytes(bmi_stage.stage(),image))
+        return fail("cannot stage native module provider object or BMI");
+    NativeModuleBmi decoded;
+    if(!read_native_module_bmi(bmi_stage.stage(),decoded,read,error)||decoded!=typed||
+       written.records!=read.records||written.bytes!=read.bytes)
+        return fail("native module BMI read-back failed: "+error);
+    {
+        std::ofstream f(facts_stage.stage(),std::ios::binary);
+        write_native_module_bmi_json(f,decoded,read,input.name,paths[0],paths[1],elf.size(),written.records);
+        f.close();if(!f)return fail("cannot stage native module provider facts");
+    }
+    if(!object_stage.publish(error)||!bmi_stage.publish(error)||
+        (!safety_path.empty()&&!safety_stage.publish(error))||!facts_stage.publish(error))
+        return fail(error);
+    object_stage.commit();bmi_stage.commit();facts_stage.commit();
+    if(!safety_path.empty())safety_stage.commit();
+    return EXIT_SUCCESS;
 }
 
 // Libraries are link inputs: -c compiles the sources and ignores them.
@@ -3316,7 +3438,22 @@ int debug_type_request(const std::string& arg)
 
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
-    const Invocation invocation = parse(args, base);
+    Invocation invocation = parse(args, base);
+    const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
+    if(provider) {
+        if(!native_module_name(invocation.module_provider)||invocation.module_bmi.empty()||
+           invocation.module_facts.empty()||invocation.output.empty()||invocation.output=="-"||
+           !invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
+           invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+           invocation.whole_source_lto||invocation.dependencies.mode!=MakeDependencies::Mode::None||
+           !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+           invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
+           invocation.inputs.front().name=="-"||invocation.target!=native::Target::Linux||
+           invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+           invocation.source_preprocessor(invocation.inputs.front()).language!=SourceLanguage::Cxx||
+           invocation.source_preprocessor(invocation.inputs.front()).cxx_edition<20)
+            throw InvocationError("native module provider requires one C++20+ Linux x86-64 CPU source, Strict -c and explicit module, object, BMI and facts outputs");
+    }
     if (!invocation.safety_report_output.empty() && !invocation.native_strict)
         throw InvocationError("Native safety report requires strict mode");
     if (invocation.native_strict) {
@@ -3450,6 +3587,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(provider) return compile_module_provider(invocation);
 	if (link_for_host(invocation))
 		return host_link_mode(invocation);
 	return invocation.compile_only ? compile_mode(invocation) : link_mode(invocation);
