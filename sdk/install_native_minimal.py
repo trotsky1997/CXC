@@ -193,7 +193,9 @@ VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),)
 PLATFORM_BASE="sysroot/usr/lib/cxc/freestanding-platform"
 PLATFORM_INCLUDE=PLATFORM_BASE+"/include"
 PLATFORM_ARCHIVE=PLATFORM_BASE+"/libcxrt-platform.a"
-PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_platform_linux.hpp"),)
+PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_platform_linux.hpp"),
+                  ("runtime/include/cx/native_physical_memory.hpp","cx/native_physical_memory.hpp"))
+PLATFORM_MEMBERS=(("native_platform_linux.cpp","platform.obj"),("native_physical_memory.cpp","physmem.obj"))
 
 PROCESS_BASE="sysroot/usr/lib/cxc/freestanding-process"
 PROCESS_INCLUDE=PROCESS_BASE+"/include"
@@ -588,16 +590,21 @@ def main():
                 rel=PLATFORM_INCLUDE+"/"+name
                 (stage/rel).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(src,stage/rel);files[rel]={"kind":"native-platform-header"};platform_header_bytes+=size
+            actual_members=[]
             with tempfile.TemporaryDirectory(prefix=".cxc-native-platform-",dir=root.parent) as private_build:
-                obj=Path(private_build)/"platform.obj";src=SDK/"runtime/native_platform_linux.cpp";ordinary(src)
-                _,platform_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
-                    "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
-                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
-                platform_object_bytes=ordinary(obj).st_size
-                if not 0<platform_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native platform object")
-                image=archive_bytes([("platform.obj",obj.read_bytes())])
+                output=Path(private_build)
+                for filename,member in PLATFORM_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native platform object")
+                    platform_elapsed+=elapsed;platform_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+                image=archive_bytes(actual_members)
             (stage/PLATFORM_ARCHIVE).write_bytes(image);files[PLATFORM_ARCHIVE]={"kind":"native-platform-archive"}
-            platform_archive_bytes=len(image);platform_members=1
+            platform_archive_bytes=len(image);platform_members=len(actual_members)
         process_header_bytes=process_archive_bytes=process_object_bytes=process_elapsed=process_members=0
         if freestanding_process:
             for original,name in PROCESS_HEADERS:

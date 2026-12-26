@@ -70,7 +70,7 @@ inline constexpr std::size_t kNativeSdkFunctionalHeaderCount=sizeof(kNativeSdkFu
 inline constexpr const char* kNativeSdkVectorHeaderNames[]={"vector","cx/vector.hpp","cx/native_vector.hpp"};
 inline constexpr std::size_t kNativeSdkVectorHeaderCount=sizeof(kNativeSdkVectorHeaderNames)/sizeof(kNativeSdkVectorHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkPlatformHeaderNames[]={"cx/native_platform_linux.hpp"};
+inline constexpr const char* kNativeSdkPlatformHeaderNames[]={"cx/native_platform_linux.hpp","cx/native_physical_memory.hpp"};
 inline constexpr std::size_t kNativeSdkPlatformHeaderCount=sizeof(kNativeSdkPlatformHeaderNames)/sizeof(kNativeSdkPlatformHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkProcessHeaderNames[]={"cx/native_process_linux.hpp"};
@@ -165,7 +165,7 @@ struct NativeSdkDiscovery
           !worker_header_extent_bytes && !worker_archive_bytes && !worker_archive_members)) &&
         (platform_selected ? (platform_installed && vector_selected && functional_selected && string_selected &&
           platform_header_files==kNativeSdkPlatformHeaderCount && platform_header_extent_bytes && !platform_include_dir.empty() &&
-          !platform_archive.empty() && platform_archive_bytes && platform_archive_members==1) :
+          !platform_archive.empty() && platform_archive_bytes && platform_archive_members==2) :
          (platform_include_dir.empty() && platform_archive.empty() && !platform_header_files && !platform_header_bytes &&
           !platform_header_extent_bytes && !platform_archive_bytes && !platform_archive_members)) &&
         (functional_selected ? (functional_installed && string_selected && cstdlib_selected &&

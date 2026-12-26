@@ -397,3 +397,22 @@ integral_constant<bool,true>::value and integral_constant<int,4>::value,
 plus main. No NTTP link or target; exact zero-runtime-storage proof
 unresolved and not checked off. Next dependency work may proceed, but
 no original CXC re-probe or Native generation is claimed for this gate.
+
+## CP29 actual bounded constant storage, out_of_range and physical memory
+The sole coherent configured maintenance build actual5 CXX+1 link
+27.655111126 s, candidate35092000 B, exact28 source/test/doc byte-differing
+inputs, all three config stamps unchanged. Full matching selected SDK
+actual1.171524439 s/35625443 B, shared39 headers78169 B; stdexcept3 headers
+3635 B, actual36712 B object/39768 B archive; platform2 headers3772 B,
+2 actual objects8944 B/9686 B archive. All seven matching actual gate
+groups pass, including true NTTP zero-storage Strict13 observations,
+ordinary retained ODR storage23 observations, exact archive controls6+4,
+installed out_of_range, vector::at and real sysinfo physical-memory
+positives. Prior direct exception/vector ownership all mapped releases
+observed, no legacy EH-arena expectation. No repeated direct negatives
+or worker run. Actual original CXC entry remains refused, inventory
+709/14153470 B, attempted1 accepted0, actual53.245389034 s
+(outer54.916519415 s concurrent wave), first char_traits_core.hpp13:1
+class, next type_traits_core.hpp11:1. No accepted original object,
+link, target or successful Native generation. Timings reflect actual
+shared-resource wave, not isolated benchmark ratios.

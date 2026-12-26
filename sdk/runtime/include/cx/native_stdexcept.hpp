@@ -11,4 +11,5 @@ inline logic_error::logic_error(const string& text):logic_error(text.data(),text
 inline runtime_error::runtime_error(const string& text):runtime_error(text.data(),text.size()) {}
 inline length_error::length_error(const string& text):logic_error(text) {}
 inline invalid_argument::invalid_argument(const string& text):logic_error(text) {}
+inline out_of_range::out_of_range(const string& text):logic_error(text) {}
 }

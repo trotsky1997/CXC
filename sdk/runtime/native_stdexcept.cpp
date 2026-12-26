@@ -83,5 +83,6 @@ T& T::operator=(const T& other)noexcept {logic_error::operator=(other);return *t
 T::~T()noexcept=default;
 CX_NATIVE_LOGIC_DERIVED(length_error)
 CX_NATIVE_LOGIC_DERIVED(invalid_argument)
+CX_NATIVE_LOGIC_DERIVED(out_of_range)
 #undef CX_NATIVE_LOGIC_DERIVED
 }

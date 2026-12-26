@@ -427,12 +427,18 @@ public:
     const_iterator cend() const noexcept { return end(); }
     reference operator[](size_type i) { require(i<size()); return storage_.at(i); }
     const_reference operator[](size_type i) const { require(i<size()); return storage_.at(i); }
-    reference at(size_type i) { return (*this)[i]; }
-    const_reference at(size_type i) const { return (*this)[i]; }
-    reference front() { return at(0); }
-    const_reference front() const { return at(0); }
-    reference back() { require(!empty()); return at(size()-1); }
-    const_reference back() const { require(!empty()); return at(size()-1); }
+    reference at(size_type i) {
+        if(i>=size())throw out_of_range("selected vector index exceeds size");
+        return storage_.at(i);
+    }
+    const_reference at(size_type i) const {
+        if(i>=size())throw out_of_range("selected vector index exceeds size");
+        return storage_.at(i);
+    }
+    reference front() { return (*this)[0]; }
+    const_reference front() const { return (*this)[0]; }
+    reference back() { require(!empty()); return storage_.at(size()-1); }
+    const_reference back() const { require(!empty()); return storage_.at(size()-1); }
     void reserve(size_type n) { check_length(n);require_storage(storage_.try_reserve(n)); }
     void resize(size_type n) { check_length(n);require_storage(storage_.try_resize(n)); }
     void resize(size_type n,const T& value) { check_length(n);require_storage(storage_.try_resize(n,value)); }

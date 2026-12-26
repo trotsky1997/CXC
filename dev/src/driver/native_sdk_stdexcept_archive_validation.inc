@@ -57,6 +57,14 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         "_ZNSt16invalid_argumentD2Ev",
         "_ZNSt16invalid_argumentD0Ev",
         "_ZNSt16invalid_argumentD1Ev",
+        "_ZNSt12out_of_rangeC2EPKc",
+        "_ZNSt12out_of_rangeC1EPKc",
+        "_ZNSt12out_of_rangeC2ERKS_",
+        "_ZNSt12out_of_rangeC1ERKS_",
+        "_ZNSt12out_of_rangeaSERKS_",
+        "_ZNSt12out_of_rangeD2Ev",
+        "_ZNSt12out_of_rangeD0Ev",
+        "_ZNSt12out_of_rangeD1Ev",
     };
     const std::set<std::string_view> local_functions={
         "_ZN2cx2rt23native_exception_detail12_GLOBAL__N_17payloadEPNS1_13message_blockE",
@@ -85,7 +93,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         "_ZTVN10__cxxabiv120__si_class_type_infoE",
     };
     const std::set<std::string_view> tables={
-        "_ZTVSt11logic_error","_ZTVSt13runtime_error","_ZTVSt12length_error","_ZTVSt16invalid_argument"};
+        "_ZTVSt11logic_error","_ZTVSt13runtime_error","_ZTVSt12length_error","_ZTVSt16invalid_argument","_ZTVSt12out_of_range"};
     // Three actual paired constructor groups, and four exact single
     // callable groups. Signatures and member definitions are separate facts.
     constexpr std::string_view alloc_pair="__cppgm_comdat_exports.19:_ZNSt9bad_allocC1Ev19:_ZNSt9bad_allocC2Ev";
@@ -103,13 +111,14 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         {"_ZNSt9exceptionC2Ev",{"_ZNSt9exceptionC2Ev",16}},
         {"_ZN2cx2rt20native_shared_detail12strong_countC1Em",{count_pair,28}},
         {"_ZN2cx2rt20native_shared_detail12strong_countC2Em",{count_pair,28}}};
-    // Exact RTTI for four newly owned classes and the already selected
+    // Exact RTTI for five newly owned classes and the already selected
     // base class identity; no other RTTI material may be admitted.
     const std::map<std::string_view,uint64_t> rtti={
         {"_ZTSSt11logic_error",16},{"_ZTSSt9exception",13},{"_ZTISt9exception",16},
         {"_ZTISt11logic_error",24},{"_ZTSSt13runtime_error",18},{"_ZTISt13runtime_error",24},
         {"_ZTSSt12length_error",17},{"_ZTISt12length_error",24},
-        {"_ZTSSt16invalid_argument",21},{"_ZTISt16invalid_argument",24}};
+        {"_ZTSSt16invalid_argument",21},{"_ZTISt16invalid_argument",24},
+        {"_ZTSSt12out_of_range",17},{"_ZTISt12out_of_range",24}};
     std::map<std::string_view,uint64_t> group_text;
     for(const auto& [name,fn]:weak_functions) {
         const auto [i,added]=group_text.emplace(fn.signature,fn.size);
@@ -161,15 +170,15 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         if(section.kind==SectionKind::Text) {
             ++text_sections;
             if(section.group==native::object::kNoGroup) {
-                if(section.size!=0x2319)return reject("unexpected stdexcept ungrouped text extent");
-                expected_eh=288;
+                if(section.size!=0x2839)return reject("unexpected stdexcept ungrouped text extent");
+                expected_eh=336;
             } else {
                 if(section.group>=object.groups.size())return reject("unexpected stdexcept text group");
                 if(object.symbol_name(object.groups[section.group].signature)==alloc_pair)expected_eh=6;
             }
         } else if(section.kind==SectionKind::Rodata) {
             ++rodata_sections;
-            if(section.group==native::object::kNoGroup&&section.size!=160)
+            if(section.group==native::object::kNoGroup&&section.size!=200)
                 return reject("unexpected stdexcept vtable section extent");
         } else if(section.size&&(section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings))
             return reject("unexpected stdexcept writable, TLS, lifecycle or other loaded material");
@@ -191,7 +200,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         }
         if(section_eh!=expected_eh)return reject("unexpected stdexcept EH TLS section count");
     }
-    if(text_sections!=8||rodata_sections!=11||pc32_relocations!=34||plt32_relocations!=187||rodata_relocations!=30||eh_sites!=294)
+    if(text_sections!=8||rodata_sections!=13||pc32_relocations!=41||plt32_relocations!=213||rodata_relocations!=37||eh_sites!=342)
         return reject("unexpected stdexcept text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
@@ -243,7 +252,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
        definitions.size()!=functions.size()+tables.size()+weak_functions.size()+rtti.size()||
        locals.size()!=local_functions.size()+paired.size()||
        object_symbols.size()!=tables.size()+rtti.size())return reject("missing exact stdexcept ABI identity closure");
-    // Independent exact vtable and RTTI relocation slot identities. Four
+    // Independent exact vtable and RTTI relocation slot identities. Five
     // vtables each have a zero offset-to-top word, actual destructor
     // C++ variants, and the real inherited or overriding what().
     using Slot=std::pair<std::string_view,int64_t>;
@@ -265,11 +274,14 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
        !slots("_ZTVSt13runtime_error",{{"_ZTISt13runtime_error",0},{"_ZNSt13runtime_errorD1Ev",0},{"_ZNSt13runtime_errorD0Ev",0},{"_ZNKSt13runtime_error4whatEv",0}},8)||
        !slots("_ZTVSt12length_error",{{"_ZTISt12length_error",0},{"_ZNSt12length_errorD1Ev",0},{"_ZNSt12length_errorD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
        !slots("_ZTVSt16invalid_argument",{{"_ZTISt16invalid_argument",0},{"_ZNSt16invalid_argumentD1Ev",0},{"_ZNSt16invalid_argumentD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
+       !slots("_ZTVSt12out_of_range",{{"_ZTISt12out_of_range",0},{"_ZNSt12out_of_rangeD1Ev",0},{"_ZNSt12out_of_rangeD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
        !slots("_ZTISt9exception",{{"_ZTVN10__cxxabiv117__class_type_infoE",16},{"_ZTSSt9exception",0}},0)||
        !slots("_ZTISt11logic_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt11logic_error",0},{"_ZTISt9exception",0}},0)||
        !slots("_ZTISt13runtime_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt13runtime_error",0},{"_ZTISt9exception",0}},0)||
        !slots("_ZTISt12length_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt12length_error",0},{"_ZTISt11logic_error",0}},0)||
        !slots("_ZTISt16invalid_argument",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt16invalid_argument",0},{"_ZTISt11logic_error",0}},0)||
+       !slots("_ZTISt12out_of_range",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt12out_of_range",0},{"_ZTISt11logic_error",0}},0)||
+       !slots("_ZTSSt12out_of_range",{},0)||
        !slots("_ZTSSt9exception",{},0)||!slots("_ZTSSt11logic_error",{},0)||!slots("_ZTSSt13runtime_error",{},0)||
        !slots("_ZTSSt12length_error",{},0)||!slots("_ZTSSt16invalid_argument",{},0))
         return reject("stdexcept vtable/RTTI pointer slot identity mismatch");

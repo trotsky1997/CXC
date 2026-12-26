@@ -695,7 +695,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native21read_realtime_secondsERx","_ZN2cx6native17read_peak_rss_kibERy"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
-    if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");
+    if(members.size()!=2||members[0].name!="platform.obj"||members[1].name!="physmem.obj")return reject("requires actual platform.obj then physmem.obj");
     const auto& member=members[0];
     if(!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)return reject("invalid member extent");
     ObjectFile object;object.path=member.name;
@@ -758,14 +758,68 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
             return reject("unexpected or non-callable export "+std::string(name));
     }
     if(definitions!=expected||literal_mask!=15)return reject("exact platform callable/literal closure is missing");
+    // The second member is the actual finite Linux x64 RAM query, not
+    // a new general sysinfo/POSIX facility. Exact private helper identities,
+    // extent and callsites are independent of the original path provider.
+    const auto& ram_member=members[1];
+    if(!ram_member.size||ram_member.offset>bytes.size()||ram_member.size>bytes.size()-ram_member.offset)
+        return reject("invalid physical memory member extent");
+    ObjectFile ram;ram.path=ram_member.name;
+    const auto ram_first=bytes.begin()+ram_member.offset;
+    if(!native::object::decode_elf_object(std::vector<uint8_t>(ram_first,ram_first+ram_member.size),ram,why))return reject(why);
+    native::link::LinkInputValidationStats ram_checked;
+    if(ram.architecture!=target_model::Architecture::X86_64||!native::link::validate_x86_link_input(ram,ram_checked,why))
+        return reject("invalid physical memory ELF "+why);
+    if(!ram.groups.empty()||ram.symbols.size()!=4)return reject("unexpected physical memory symbol/group closure");
+    constexpr std::string_view ram_export="cxcrt_physical_memory_bytes";
+    constexpr std::string_view kernel="_ZN12_GLOBAL__N_16kernelElllllll";
+    constexpr std::string_view multiply="_ZN2cx6native6detailL29checked_physical_memory_bytesEyj";
+    struct RamSymbol {std::string_view name;Binding binding;uint64_t value,size;};
+    const std::array<RamSymbol,3> ram_symbols={{{ram_export,Binding::Global,0,199},
+        {kernel,Binding::Local,0xd0,106},{multiply,Binding::Local,0x140,43}}};
+    std::set<std::string_view> ram_seen;
+    uint32_t ram_text=0;
+    for(uint32_t n=1;n<ram.symbols.size();++n) {
+        const auto& sym=ram.symbols[n];const std::string_view name=ram.symbol_name(n);
+        const auto want=std::find_if(ram_symbols.begin(),ram_symbols.end(),[&](const RamSymbol& v){return v.name==name;});
+        if(want==ram_symbols.end()||!ram_seen.insert(name).second||sym.binding!=want->binding||
+           sym.type!=SymbolType::Function||sym.visibility!=Visibility::Default||sym.value!=want->value||
+           sym.size!=want->size||!sym.section||sym.section>=ram.sections.size()||
+           ram.sections[sym.section].kind!=SectionKind::Text||(ram_text&&ram_text!=sym.section))
+            return reject("unexpected physical memory symbol identity/extent "+std::string(name));
+        ram_text=sym.section;
+    }
+    if(!ram_text||ram_seen.size()!=ram_symbols.size())return reject("missing physical memory callable closure");
+    for(uint32_t i=0;i<ram.sections.size();++i) {
+        const auto& section=ram.sections[i];
+        if(i==ram_text) {
+            if(section.size!=0x16b||section.align!=16||section.bytes.size()!=section.size||
+               section.group!=native::object::kNoGroup||section.relocations.size()!=2)
+                return reject("unexpected physical memory text extent");
+            unsigned mask=0;
+            for(const auto& rel:section.relocations) {
+                const auto bit=rel.offset==0xa8?1u:rel.offset==0xc1?2u:0u;
+                if(!bit||(mask&bit)||rel.symbol>=ram.symbols.size()||
+                   ram.symbol_name(rel.symbol)!=(bit==1?kernel:multiply)||
+                   rel.type!=native::object::R_X86_64_PLT32||rel.addend!=-4||
+                   section.bytes[rel.offset-1]!=0xe8||section.bytes[rel.offset]||section.bytes[rel.offset+1]||
+                   section.bytes[rel.offset+2]||section.bytes[rel.offset+3])
+                    return reject("unexpected physical memory local call relocation");
+                mask|=bit;
+            }
+            if(mask!=3)return reject("missing physical memory local call closure");
+        } else if((section.kind!=SectionKind::Null&&section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings)||
+                  section.size||!section.relocations.empty()||section.group!=native::object::kNoGroup)
+            return reject("unexpected physical memory other material");
+    }
     const auto index=archive::symbol_index(bytes,members);
-    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size()+1)
         return reject("required GNU32 index does not cover actual definitions");
     std::set<std::string_view> indexed;
     for(const auto& entry:index.entries)
-        if(entry.member!=0||!definitions.count(entry.name)||!indexed.insert(entry.name).second)
+        if((entry.member==0?!definitions.count(entry.name):entry.member!=1||entry.name!=ram_export)||!indexed.insert(entry.name).second)
             return reject("index/member definition mismatch: "+entry.name);
-    member_count=1;return true;
+    member_count=2;return true;
 }
 bool validate_native_sdk_process_archive(const std::vector<uint8_t>& bytes,
                                         uint64_t& member_count,std::string& error)

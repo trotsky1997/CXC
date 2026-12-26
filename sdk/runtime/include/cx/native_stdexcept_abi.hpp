@@ -65,4 +65,12 @@ public:
     invalid_argument& operator=(const invalid_argument&) noexcept;
     ~invalid_argument() noexcept override;
 };
+class out_of_range : public logic_error {
+public:
+    explicit out_of_range(const char*);
+    inline explicit out_of_range(const string&);
+    out_of_range(const out_of_range&) noexcept;
+    out_of_range& operator=(const out_of_range&) noexcept;
+    ~out_of_range() noexcept override;
+};
 }

@@ -310,3 +310,16 @@ data symbols (bool false/true and int4). This violates the tested
 zero-runtime-storage contract. No NTTP link/target was run, no complete
 rule or product acceptance is claimed, and original CXC frontiers were
 not repeated while this causal physical gate remains unresolved.
+
+## CP29 actual physical constant-demand repair and original frontier
+The prior NTTP physical gate now passes: actual Strict13/13 observations,
+2240 B object with no trait storage symbols, actual target42 and nine
+precise refusals. Separate actual ordinary ODR controls23/23 retain all five
+required weak physical definitions and real relocations, target42.
+Actual original CXC entry inventory709/14153470 B, attempted1 accepted0,
+actual53.245389034 s (outer54.916519415 s, concurrent wave), still first
+char_traits_core.hpp13:1 class outside checked fixed scalar-field object,
+next type_traits_core.hpp11:1 template outside native basic concrete
+function proof. No accepted original object/link/target. This is not
+general owning class or template support. Raw
+/evidence/S40/receipts/cxc-full-selected-g1-cp29-constant-exception-memory.

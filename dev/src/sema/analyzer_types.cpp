@@ -2195,6 +2195,9 @@ uint64_t Analyzer::array_bound(const syntax::Expr& bound, Scope* scope, bool* ru
 	// 8.3.4p1: an integral constant expression converted to std::size_t,
 	// greater than zero.
 	Constant value;
+	// Record the actual demand-list boundary before typing this expression.
+	// A previous address/ODR/explicit demand must never be consumed.
+	const size_t demand_begin = demanded_variables_.size();
 	// Semantics mode types it first (a constexpr call, 5.19p2; a class
 	// operand's conversion to std::size_t).
 	if (semantic() && template_depth_ == 0)
@@ -2249,7 +2252,88 @@ uint64_t Analyzer::array_bound(const syntax::Expr& bound, Scope* scope, bool* ru
 		substitution_error(bound.location, failure);
 		return 1;
 	}
-	return value.bits;
+    // The Course static_constant path eagerly requests a template's static
+    // data member even when a type-only bound reads its published value.
+    // Consume only the new provisional demand of the precisely checked
+    // expression below; ordinary address/ODR and explicit roots remain.
+    if (semantic() && !c_source_ && !host_objects_ && types_.target()==target_model::Target::Linux &&
+        template_depth_==0 && value.bits>=1 && value.bits<=64 && demanded_variables_.size()==demand_begin+1)
+    {
+        const auto only_value_read = [&]() -> bool {
+            const auto strip=[](const syntax::Expr* e) {
+                while(e&&e->kind==syntax::ExprKind::Paren)e=static_cast<const syntax::ParenExpr*>(e)->inner;
+                return e;
+            };
+            const auto integral=[](const Type* t) {
+                return t&&t->kind==TypeKind::Fundamental&&!(t->cv&~kConst)&&
+                    (t->fundamental==FundamentalType::Bool||t->fundamental==FundamentalType::Int||
+                     t->fundamental==FundamentalType::UnsignedInt);
+            };
+            const auto* e=strip(&bound);const auto* id=e;
+            uint64_t add=0;
+            if(e&&e->kind==syntax::ExprKind::Binary) {
+                const auto* op=static_cast<const syntax::BinaryExpr*>(e);
+                const auto* literal=strip(op->right);
+                if(op->op!=TokenKind::OP_PLUS||!e->facts||(e->facts->flags&kOperatorCall)||
+                   !integral(e->facts->type)||!literal||literal->kind!=syntax::ExprKind::Literal||
+                   !literal->facts||!integral(literal->facts->type)||literal->facts->value>64)return false;
+                id=strip(op->left);add=literal->facts->value;
+            }
+            if(!id||id->kind!=syntax::ExprKind::Id||!id->facts||!(id->facts->flags&kStaticConstant)||
+               !integral(id->facts->type)||!id->facts->entity||id->facts->entity->kind!=EntityKind::Variable)return false;
+            const auto* name=static_cast<const syntax::IdExpr*>(id)->name;
+            if(!name||name->components.size<2||name->dependent_qualifier||
+               name->last().kind!=syntax::NameComponentKind::Identifier||name->last().has_arguments)return false;
+            const auto* v=static_cast<const VariableEntity*>(id->facts->entity);
+            if(demanded_variables_.back()!=v||!v->templ||!v->templ->demanded||v->templ->explicit_definition||
+               !v->templ->pattern||!v->is_static||!v->is_constexpr||v->member||v->is_thread_local||v->is_extern||
+               v->constant!=ConstantState::Value||!integral(v->type)||v->type->cv!=kConst||
+               !v->value.type||v->value.type->canonical!=v->type->unqualified->canonical||
+               v->value.bits>64||v->value.bits+add!=value.bits||id->facts->value!=v->value.bits||
+               id->facts->type->unqualified->canonical!=v->type->unqualified->canonical)return false;
+            // Restrict to the actual primary's static member initialized solely
+            // by its same-typed direct non-type parameter, not a body, call,
+            // address, reference, partial or external declaration.
+            const auto* pattern=v->templ->pattern;
+            const auto* instance=v->owner&&v->owner->kind==ScopeKind::Class&&v->owner->entity&&
+                v->owner->entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(v->owner->entity):nullptr;
+            const auto* f=instance?instance->templ:nullptr;
+            const auto* primary=f?f->pattern:nullptr;const auto* pf=primary?primary->templ:nullptr;
+            const auto* h=pf?pf->head:nullptr;
+            if(!f||f->role!=TemplateRole::Specialization||f->partial||f->explicit_specialization||
+               f->explicit_instantiation||f->extern_instantiation||!pf||pf->role!=TemplateRole::Template||
+               !h||h->count!=2||!h->parameters||!pf->definition_parameters||
+               f->argument_count!=2||!f->arguments||!f->arguments[0]||!f->arguments[1]||
+               f->arguments[0]->canonical!=v->type->unqualified->canonical||
+               f->arguments[1]->kind!=TypeKind::Value||f->arguments[1]->entity||
+               !f->arguments[1]->element||f->arguments[1]->element->canonical!=v->value.type->canonical||
+               f->arguments[1]->bound!=v->value.bits||pattern->owner!=primary->scope||pattern->name!=v->name||
+               !pattern->is_static||!pattern->is_constexpr||pattern->member||!pattern->type||
+               !pattern->member_initializer||pattern->member_initializer->kind!=syntax::InitializerKind::Assign)return false;
+            const auto* tp=h->parameters[0];const auto* vp=h->parameters[1];
+            if(!tp||!vp||tp->non_type||tp->pack||tp->template_template||!vp->non_type||vp->pack||vp->template_template||
+               !tp->type||!vp->value_type||vp->value_type->canonical!=tp->type->canonical||
+               pattern->type->unqualified->canonical!=tp->type->canonical)return false;
+            const auto* init=strip(pattern->member_initializer->expression);
+            if(!init||init->kind!=syntax::ExprKind::Id)return false;
+            const auto* iname=static_cast<const syntax::IdExpr*>(init)->name;
+            if(!iname||iname->global||iname->dependent_qualifier||iname->components.size!=1||
+               iname->last().kind!=syntax::NameComponentKind::Identifier||iname->last().has_arguments||
+               iname->last().identifier!=vp->name)return false;
+            const auto* entry=names_.find(pf->definition_parameters,vp->name);
+            const auto* binding=entry?entry->value:nullptr;
+            return binding&&binding->kind==BindingKind::TemplateValue&&binding->entity==vp&&
+                binding->type&&binding->type->canonical==vp->value_type->canonical;
+        };
+        if(only_value_read()) {
+            // Reset only this just-appended demand. A later address,
+            // reference or explicit instantiation follows the ordinary
+            // demand path and restores storage; no global lowering bypass.
+            demanded_variables_.back()->templ->demanded=false;
+            demanded_variables_.pop_back();
+        }
+    }
+    return value.bits;
 }
 
 bool Analyzer::complete_pointee(const Type* pointer, uint32_t location)
