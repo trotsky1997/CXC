@@ -1,6 +1,8 @@
 # CPPGM Assignment Roadmap
 
-> **M2 最新执行规则：** [64 阶段 Native-first / strict-safe-first / efficiency-first](docs/milestones/0.1.0-m2-native-strict-roadmap.md)。当前仅 S09；下方原任务和旧勾选是历史细分及证据，不代表新版阶段完成；与最新规则冲突的排期、兼容和 Hosted 条款均不再适用。
+> **M2 最新执行规则：** [64 阶段 Native-first / strict-safe-first / efficiency-first](docs/milestones/0.1.0-m2-native-strict-roadmap.md)。当前仅 S40；已发布 S01–S39，S41 及以后冻结；下方原任务和旧勾选是历史细分及证据，不代表新版阶段完成；与最新规则冲突的排期、兼容和 Hosted 条款均不再适用。
+
+> **SIMD 专项计划：** [Native SIMD 支持与优化](docs/milestones/0.1.0-m2-native-simd-plan.md) 已纳入 64 阶段：S56/57/58 目标 ABI 与 Wasm、S60 专门 Native CPU SIMD 与分派、S62 真实向量核消费、S63 自动向量化与 Strict 优化、S64 发行整合。保持 S40 唯一当前执行阶段，未来 SIMD 工作不提前启动。
 
 This is the canonical assignment order for the active assignment buildout.
 Detailed contracts live in each `paN/README.md`; implementation is cumulative
@@ -8,7 +10,7 @@ under `dev/` and `dev/src/`.
 
 ## Active milestone sequence
 
-[Native-first / strict-safe-first / efficiency-first 64-stage plan](docs/milestones/0.1.0-m2-native-strict-roadmap.md). S09 is the only active stage. Historical tags remain unchanged; they do not satisfy the revised gates.
+[Native-first / strict-safe-first / efficiency-first 64-stage plan](docs/milestones/0.1.0-m2-native-strict-roadmap.md). S40 is the only active stage; S01–S39 are published and later stages remain frozen. Historical tags remain unchanged; they do not satisfy the revised gates.
 
 | Range | Milestones |
 | --- | --- |
