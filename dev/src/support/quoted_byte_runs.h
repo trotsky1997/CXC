@@ -3,7 +3,7 @@
 #include <cstddef>
 
 namespace cxc::support {
-enum class QuoteControls { short_lf_cr_tab, unicode_all };
+enum class QuoteControls { short_lf_cr_tab, unicode_all, assembly_octal };
 
 // One counted-byte escape core for actual CXC diagnostic JSON and
 // interpretation plans. The caller chooses its existing control style
@@ -20,7 +20,11 @@ bool emit_quoted_bytes(Emit& emit,const char* data,std::size_t size,
     while(i<size) {
         const auto byte=static_cast<unsigned char>(data[i]);
         char escaped[6];std::size_t count=0;
-        if(byte>=0x80) {
+        if(controls==QuoteControls::assembly_octal&&(byte<32||byte>=127)) {
+            escaped[0]='\\';escaped[1]=static_cast<char>('0'+(byte>>6));
+            escaped[2]=static_cast<char>('0'+((byte>>3)&7));
+            escaped[3]=static_cast<char>('0'+(byte&7));count=4;
+        } else if(byte>=0x80) {
             const std::size_t width=high_width(i);
             if(width) {
                 if(width>size-i)return false;

@@ -33,4 +33,7 @@ bool validate_native_sdk_process_archive(const std::vector<uint8_t>&,
 // Exact selected native allocation/typed-failure material, not generic COMDAT.
 bool validate_native_sdk_memory_archive(const std::vector<uint8_t>&,
                                         uint64_t& member_count,std::string& error);
+// Exact scoped stdexcept provider, observed ABI identities only.
+bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>&,
+                                            uint64_t& member_count,std::string& error);
 }

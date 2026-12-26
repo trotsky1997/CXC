@@ -66,8 +66,8 @@ def main():
         data=obj.read_bytes();assert data[:6]==b"\x7fELF\x02\x01" and int.from_bytes(data[16:18],"little")==1
         actual=json.loads(dep.read_text());assert actual["accepted"] and actual["objectBytes"]==len(data)
         paths={Path(row["path"]).resolve(strict=True) for row in actual["inputs"]}
-        assert {source,repo/"dev/cxc_interpret_output.h",repo/"dev/src/support/quoted_byte_runs.h"}<=paths
-        assert all(path.is_relative_to(sdk) or path in {source,repo/"dev/cxc_interpret_output.h",repo/"dev/src/support/quoted_byte_runs.h"} for path in paths),paths
+        assert {source,repo/"dev/cxc_interpret_output.h",repo/"dev/src/support/quoted_byte_runs.h",repo/"dev/src/support/byte_output.h"}<=paths
+        assert all(path.is_relative_to(sdk) or path in {source,repo/"dev/cxc_interpret_output.h",repo/"dev/src/support/quoted_byte_runs.h",repo/"dev/src/support/byte_output.h"} for path in paths),paths
         assert any(path.name=="native_output.hpp" and path.is_relative_to(sdk) for path in paths)
         result["objectBytes"]=len(data);result["actualInputCount"]=len(paths)
         app=root/"interpret-output.app";facts=evidence/"link.json"

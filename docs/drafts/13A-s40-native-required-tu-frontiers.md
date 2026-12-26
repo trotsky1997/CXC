@@ -45,3 +45,20 @@ product acceptance. These are three new nonduplicate prerequisite
 families (owned standard exception, actual file stream boundary,
 container work queue), now ordered by genuine required source needs.
 Both selfhost generations remain unaccepted; no repeated entry compile.
+
+After the actual selected stdexcept and native file/heap changes,
+the same three actual required source rows were retried once on the
+new matching installed producer (no prior unchanged blocker repeats).
+Parallel observer span 3.470290626 s, outer 3.561459092 s:
+
+| Required original row | New actual source frontier | Compile wall |
+| --- | --- | ---: |
+| `sema/constant_floating` | `dev/src/sema/constant_floating.cpp:3:2` missing `<cmath>` after stdexcept | 2.902799905 s |
+| `native/object/elf_object_writer` | actual source13:2 missing `<unordered_set>` after fstream migration | 3.393800136 s |
+| `opt/cfg_cleanup` | `dev/src/lowir/program.h:5:2` missing `<unordered_map>` after queue migration | 2.650593531 s |
+
+Actual each returned1 with one complete preprocess diagnostic,
+zero object bytes, no link/target/foreign process/network attempt.
+The observer accepted only the actual evidence; these three distinct
+new concrete dependency families do not count as a successful
+selfhost generation.

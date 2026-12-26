@@ -66,7 +66,7 @@ public:
     basic_string(size_type count,char fill,const allocator_type& = allocator_type())
         : basic_string() { resize(count,fill); }
     basic_string(const basic_string& other) : basic_string() {
-        require(storage_.try_assign_from(other.storage_));
+        if(!storage_.try_assign_from(other.storage_))throw bad_alloc();
     }
     basic_string(basic_string&& other) noexcept : storage_(cx::rt::move(other.storage_)) {}
     basic_string(const basic_string& other,size_type position,size_type count=npos,
@@ -77,7 +77,7 @@ public:
         assign(other.data()+position,n);
     }
     basic_string& operator=(const basic_string& other) {
-        require(storage_.try_assign_from(other.storage_)); return *this;
+        if(!storage_.try_assign_from(other.storage_))throw bad_alloc(); return *this;
     }
     basic_string& operator=(basic_string&& other) noexcept {
         storage_ = cx::rt::move(other.storage_); return *this;

@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#if __STDC_HOSTED__
 #include <fstream>
-#include <iostream>
+#endif
+#include "support/byte_output.h"
+#include "support/file_bytes.h"
+#include "support/quoted_byte_runs.h"
 #include <limits>
 #include <unordered_set>
 
@@ -576,15 +580,7 @@ bool write_elf_object(const ObjectFile& object, const std::string& path, std::st
 {
 	std::vector<uint8_t> image;
 	encode_elf_object(object, image);
-	std::FILE* file = std::fopen(path.c_str(), "wb");
-	if (file == nullptr)
-	{
-		error = "cannot write " + path;
-		return false;
-	}
-	const bool written = std::fwrite(image.data(), 1, image.size(), file) == image.size();
-	const bool closed = std::fclose(file) == 0;
-	if (!written || !closed)
+	if (cxc::support::file_bytes::write(path.c_str(),image.data(),image.size())!=cxc::support::file_bytes::Status::ok)
 	{
 		error = "cannot write " + path;
 		return false;
@@ -594,25 +590,23 @@ bool write_elf_object(const ObjectFile& object, const std::string& path, std::st
 
 namespace {
 
-void assembly_quote(std::ostream& out, const char* first, size_t count)
+namespace byte_output=cxc::support::byte_output;
+#if __STDC_HOSTED__
+using AssemblySink=std::ostream;
+#else
+using AssemblySink=cx::native::OutputStream;
+#endif
+
+void assembly_quote(AssemblySink& out,const char* first,size_t count)
 {
-	out << '"';
-	for (size_t i = 0; i < count; ++i)
-	{
-		const unsigned char byte = static_cast<unsigned char>(first[i]);
-		if (byte == '"' || byte == '\\')
-			out << '\\' << char(byte);
-		else if (byte >= 32 && byte < 127)
-			out << char(byte);
-		else
-			out << '\\' << char('0' + (byte >> 6)) << char('0' + ((byte >> 3) & 7)) << char('0' + (byte & 7));
-	}
-	out << '"';
+    auto emit=[&](const char* data,std::size_t n){return byte_output::write_data(out,data,n);};
+    auto raw_high=[](std::size_t)->std::size_t{return 1;};
+    (void)cxc::support::emit_quoted_bytes(emit,first,count,cxc::support::QuoteControls::assembly_octal,raw_high);
 }
 
-void assembly_quote(std::ostream& out, const std::string& text)
+void assembly_quote(AssemblySink& out,const std::string& text)
 {
-	assembly_quote(out, text.data(), text.size());
+    assembly_quote(out,text.data(),text.size());
 }
 
 const char* aarch64_assembly_relocation(uint32_t type)
@@ -684,7 +678,7 @@ const char* assembly_relocation(uint32_t type)
 class AssemblyWriter
 {
 public:
-	AssemblyWriter(const ObjectFile& object, std::ostream& out);
+	AssemblyWriter(const ObjectFile& object, AssemblySink& out);
 	bool write(std::string& error);
 
 private:
@@ -696,7 +690,7 @@ private:
 	bool relocations(uint32_t index, std::string& error);
 
 	const ObjectFile& object_;
-	std::ostream& out_;
+	AssemblySink& out_;
 	std::vector<std::string> symbols_, sections_;
 	std::vector<std::vector<uint32_t>> definitions_;
 	std::vector<std::vector<AssemblyString>> strings_;
@@ -704,7 +698,7 @@ private:
 	std::vector<std::vector<uint64_t>> anchors_;
 };
 
-AssemblyWriter::AssemblyWriter(const ObjectFile& object, std::ostream& out)
+AssemblyWriter::AssemblyWriter(const ObjectFile& object, AssemblySink& out)
 	: object_(object), out_(out), symbols_(object.symbols.size()), sections_(object.sections.size()),
 	  definitions_(object.sections.size()), strings_(object.sections.size()), fragments_(object.sections.size()),
 	  anchors_(object.sections.size())
@@ -764,16 +758,16 @@ void AssemblyWriter::symbol(uint32_t index)
 	const std::string& name = symbols_[index];
 	if (symbol.binding != Binding::Local)
 	{
-		out_ << (symbol.binding == Binding::Global ? "\t.globl " : "\t.weak ");
+		(void)byte_output::write_report(out_,(symbol.binding == Binding::Global ? "\t.globl " : "\t.weak "));
 		assembly_quote(out_, name);
-		out_ << '\n';
+		(void)byte_output::write_report(out_,'\n');
 	}
 	if (symbol.visibility != Visibility::Default)
 	{
 		const char* const visibility[] = { "", "\t.internal ", "\t.hidden ", "\t.protected " };
-		out_ << visibility[static_cast<unsigned>(symbol.visibility)];
+		(void)byte_output::write_report(out_,visibility[static_cast<unsigned>(symbol.visibility)]);
 		assembly_quote(out_, name);
-		out_ << '\n';
+		(void)byte_output::write_report(out_,'\n');
 	}
 	const char* type = symbol.type == SymbolType::Function ? "function"
 		: symbol.type == SymbolType::Object                ? "object"
@@ -781,47 +775,47 @@ void AssemblyWriter::symbol(uint32_t index)
 														   : nullptr;
 	if (type != nullptr)
 	{
-		out_ << "\t.type ";
+		(void)byte_output::write_report(out_,"\t.type ");
 		assembly_quote(out_, name);
-		out_ << ", @" << type << '\n';
+		(void)byte_output::write_report(out_,", @",type,'\n');
 	}
 	if (symbol.section == kUndefinedSection)
 		return;
 	if (symbol.section == kCommonSection || symbol.section == kAbsoluteSection)
 	{
-		out_ << (symbol.section == kCommonSection ? "\t.comm " : "\t.set ");
+		(void)byte_output::write_report(out_,(symbol.section == kCommonSection ? "\t.comm " : "\t.set "));
 		assembly_quote(out_, name);
-		out_ << ", ";
+		(void)byte_output::write_report(out_,", ");
 		if (symbol.section == kCommonSection)
-			out_ << symbol.size << ", ";
-		out_ << symbol.value << '\n';
+			(void)byte_output::write_report(out_,symbol.size,", ");
+		(void)byte_output::write_report(out_,symbol.value,'\n');
 		return;
 	}
 	if (symbol.value > object_.sections[symbol.section].size)
 	{
 		// GNU .set may deliberately put an alias beyond its section.
-		out_ << "\t.set ";
+		(void)byte_output::write_report(out_,"\t.set ");
 		assembly_quote(out_, name);
-		out_ << ", " << sections_[symbol.section] << '+' << symbol.value << '\n';
+		(void)byte_output::write_report(out_,", ",sections_[symbol.section],'+',symbol.value,'\n');
 	}
 	else
 	{
 		assembly_quote(out_, name);
-		out_ << ":\n";
+		(void)byte_output::write_report(out_,":\n");
 	}
 	if (symbol.size != 0)
 	{
-		out_ << "\t.size ";
+		(void)byte_output::write_report(out_,"\t.size ");
 		assembly_quote(out_, name);
-		out_ << ", ";
+		(void)byte_output::write_report(out_,", ");
 		if (!fragments_[symbol.section].empty() && symbol.value + symbol.size <= object_.sections[symbol.section].size)
 		{
-			out_ << anchor(symbol.section, symbol.value + symbol.size) << '-';
+			(void)byte_output::write_report(out_,anchor(symbol.section, symbol.value + symbol.size),'-');
 			assembly_quote(out_, name);
 		}
 		else
-			out_ << symbol.size;
-		out_ << '\n';
+			(void)byte_output::write_report(out_,symbol.size);
+		(void)byte_output::write_report(out_,'\n');
 	}
 }
 
@@ -829,35 +823,34 @@ void AssemblyWriter::select_section(uint32_t index)
 {
 	const Section& section = object_.sections[index];
 	const uint64_t flags = section_flags(section);
-	out_ << "\t.section ";
+	(void)byte_output::write_report(out_,"\t.section ");
 	assembly_quote(out_, object_.string(section.name));
-	out_ << ",\"";
+	(void)byte_output::write_report(out_,",\"");
 	const char attributes[] = { 'a', 'w', 'x', 'M', 'S', 'T' };
 	const uint64_t bits[] = { kShfAlloc, kShfWrite, kShfExecinstr, kShfMerge, kShfStrings, kShfTls };
 	for (size_t i = 0; i < sizeof attributes; ++i)
 		if (flags & bits[i])
-			out_ << attributes[i];
+			(void)byte_output::write_report(out_,attributes[i]);
 	if (section.group != kNoGroup)
-		out_ << 'G';
+		(void)byte_output::write_report(out_,'G');
 	const uint32_t type = section.elf_note ? kShtNote : section_type(section.kind);
-	out_ << "\",@"
-		 << (type == kShtNobits             ? "nobits"
+	(void)byte_output::write_report(out_,"\",@",(type == kShtNobits             ? "nobits"
 					: type == kShtInitArray ? "init_array"
 					: type == kShtFiniArray ? "fini_array"
 					: type == kShtNote      ? "note"
-											: "progbits");
+											: "progbits"));
 	if (flags & kShfMerge)
-		out_ << ',' << merge_entry_size(section);
+		(void)byte_output::write_report(out_,',',merge_entry_size(section));
 	if (section.group != kNoGroup)
 	{
-		out_ << ',';
+		(void)byte_output::write_report(out_,',');
 		assembly_quote(out_, symbols_[object_.groups[section.group].signature]);
-		out_ << ",comdat";
+		(void)byte_output::write_report(out_,",comdat");
 	}
-	out_ << ",unique," << index << '\n';
+	(void)byte_output::write_report(out_,",unique,",index,'\n');
 	if (section.align > 1)
-		out_ << "\t.balign " << section.align << '\n';
-	out_ << sections_[index] << ":\n";
+		(void)byte_output::write_report(out_,"\t.balign ",section.align,'\n');
+	(void)byte_output::write_report(out_,sections_[index],":\n");
 }
 
 void AssemblyWriter::bytes(const Section& section, uint64_t first, uint64_t last)
@@ -866,7 +859,7 @@ void AssemblyWriter::bytes(const Section& section, uint64_t first, uint64_t last
 		return;
 	if (section.kind == SectionKind::Bss || section.kind == SectionKind::TlsBss)
 	{
-		out_ << "\t.zero " << last - first << '\n';
+		(void)byte_output::write_report(out_,"\t.zero ",last - first,'\n');
 		return;
 	}
 	while (object_.architecture == target_model::Architecture::AArch64 && section.kind == SectionKind::Text &&
@@ -874,15 +867,17 @@ void AssemblyWriter::bytes(const Section& section, uint64_t first, uint64_t last
 	{
 		const uint32_t word = uint32_t(section.bytes[first]) | (uint32_t(section.bytes[first + 1]) << 8) |
 			(uint32_t(section.bytes[first + 2]) << 16) | (uint32_t(section.bytes[first + 3]) << 24);
-		out_ << "\t.inst 0x" << std::hex << word << std::dec << '\n';
+		(void)byte_output::write_report(out_,"\t.inst 0x");
+        (void)byte_output::write_hex_word(out_,word);
+        (void)byte_output::write_report(out_,'\n');
 		first += 4;
 	}
 	while (first < last)
 	{
-		out_ << "\t.byte " << unsigned(section.bytes[first++]);
+		(void)byte_output::write_report(out_,"\t.byte ",unsigned(section.bytes[first++]));
 		for (unsigned i = 1; i < 16 && first < last; ++i)
-			out_ << ',' << unsigned(section.bytes[first++]);
-		out_ << '\n';
+			(void)byte_output::write_report(out_,',',unsigned(section.bytes[first++]));
+		(void)byte_output::write_report(out_,'\n');
 	}
 }
 
@@ -904,7 +899,7 @@ void AssemblyWriter::contents(uint32_t index)
 		if (a < offsets.size() && label <= definition && label <= string && label <= fragment)
 		{
 			bytes(section, at, label);
-			out_ << anchor(index, label) << ":\n";
+			(void)byte_output::write_report(out_,anchor(index, label),":\n");
 			at = label;
 			++a;
 		}
@@ -918,7 +913,7 @@ void AssemblyWriter::contents(uint32_t index)
 		else if (fragment <= string)
 		{
 			bytes(section, at, fragment);
-			out_ << fragments[f++]->text << '\n';
+			(void)byte_output::write_report(out_,fragments[f++]->text,'\n');
 			at = fragment + 4;
 		}
 		else
@@ -927,9 +922,9 @@ void AssemblyWriter::contents(uint32_t index)
 			const uint64_t end = strings[s].offset + strings[s].size;
 			at = std::min(std::min(definition, end), std::min(fragment, label));
 			s += at == end;
-			out_ << "\t.ascii ";
+			(void)byte_output::write_report(out_,"\t.ascii ");
 			assembly_quote(out_, reinterpret_cast<const char*>(section.bytes.data() + string), at - string);
-			out_ << '\n';
+			(void)byte_output::write_report(out_,'\n');
 		}
 	}
 	bytes(section, at, section.size);
@@ -952,21 +947,21 @@ bool AssemblyWriter::relocations(uint32_t index, std::string& error)
 			error = "relocation has no assembly spelling";
 			return false;
 		}
-		out_ << "\t.reloc ";
+		(void)byte_output::write_report(out_,"\t.reloc ");
 		if (fragments_[index].empty())
-			out_ << sections_[index] << '+' << relocation.offset;
+			(void)byte_output::write_report(out_,sections_[index],'+',relocation.offset);
 		else
-			out_ << anchor(index, relocation.offset);
-		out_ << ", " << name;
+			(void)byte_output::write_report(out_,anchor(index, relocation.offset));
+		(void)byte_output::write_report(out_,", ",name);
 		if (relocation.symbol != 0)
 		{
-			out_ << ", ";
+			(void)byte_output::write_report(out_,", ");
 			assembly_quote(out_, symbols_[relocation.symbol]);
 			if (relocation.addend >= 0)
-				out_ << '+';
-			out_ << relocation.addend;
+				(void)byte_output::write_report(out_,'+');
+			(void)byte_output::write_report(out_,relocation.addend);
 		}
-		out_ << '\n';
+		(void)byte_output::write_report(out_,'\n');
 	}
 	return true;
 }
@@ -992,7 +987,7 @@ bool AssemblyWriter::write(std::string& error)
 		if (!relocations(i, error))
 			return false;
 	}
-	out_ << "\t.section .note.GNU-stack,\"\",@progbits\n";
+	(void)byte_output::write_report(out_,"\t.section .note.GNU-stack,\"\",@progbits\n");
 	return true;
 }
 
@@ -1000,30 +995,47 @@ bool AssemblyWriter::write(std::string& error)
 
 bool write_elf_assembly(const ObjectFile& object, const std::string& path, std::string& error)
 {
-	if (path == "-")
-	{
-		AssemblyWriter writer(object, std::cout);
-		if (!writer.write(error))
-			return false;
-		std::cout.flush();
-		if (std::cout)
-			return true;
-	}
-	else
-	{
-		std::ofstream stream(path);
-		if (stream)
-		{
-			AssemblyWriter writer(object, stream);
-			if (!writer.write(error))
-				return false;
-			stream.close();
-			if (stream)
-				return true;
-		}
-	}
-	error = "cannot write " + path;
-	return false;
+    if(path=="-")
+    {
+        auto& sink=byte_output::stdout_sink();
+        AssemblyWriter writer(object,sink);
+        if(!writer.write(error))return false;
+        if(byte_output::flush(sink))return true;
+    }
+    else
+    {
+#if __STDC_HOSTED__
+        // Honest hosted maintenance path retains the actual standard file
+        // stream (including its platform text-mode behavior).
+        std::ofstream stream(path);
+        if(stream)
+        {
+            AssemblyWriter writer(object,stream);
+            if(!writer.write(error))return false;
+            stream.close();
+            if(stream)return true;
+        }
+#else
+        // Selected Native FILE owner, explicit byte sink, checked flush
+        // and exactly one close even when assembly generation fails.
+        cxc::support::file_bytes::Owner file(path.c_str(),"wb");
+        if(file)
+        {
+            bool generated=false,flushed=false;
+            {
+                cx::native::OutputStream sink(file.get());
+                AssemblyWriter writer(object,sink);
+                generated=writer.write(error);
+                if(generated)flushed=byte_output::flush(sink);
+            }
+            const bool closed=file.close();
+            if(!generated)return false;
+            if(flushed&&closed)return true;
+        }
+#endif
+    }
+    error="cannot write "+path;
+    return false;
 }
 
 } // namespace object

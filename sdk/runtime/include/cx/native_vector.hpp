@@ -2,6 +2,7 @@
 #pragma once
 #include <string>
 #include <initializer_list>
+#include <stdexcept>
 #include <cx/inline_object_slot.hpp>
 #include <cstddef>
 #include <cstdlib>
@@ -9,9 +10,19 @@
 
 namespace cx::rt::finite_vector_detail {
 
+template<class> struct array_type : false_type {};
+template<class T,std::size_t N> struct array_type<T[N]> : true_type {};
+template<class T> struct array_type<T[]> : true_type {};
+
+// Complete, unqualified non-array object, real nonthrowing relocation
+// and destruction. No bit-proxy vector<bool>, unsupported alignment,
+// throwing relocation or arbitrary custom allocator facade. Copy may
+// genuinely throw; publication is after staged construction succeeds.
 template<class T> struct supported : bool_constant<
-    is_same<T,std::string>::value || is_same<T,char*>::value ||
-    is_same<T,std::size_t>::value || is_same<T,unsigned char>::value> {};
+    is_same<T,remove_cv_t<T>>::value && !is_same<T,bool>::value &&
+    !is_reference<T>::value && !array_type<T>::value &&
+    alignof(T)<=16 && noexcept(T(cx::rt::declval<T&&>())) &&
+    noexcept(cx::rt::declval<T&>().~T())> {};
 
 template<class T> constexpr std::size_t maximum_count() noexcept {
     // Actual selected allocator has an additional PTRDIFF_MAX overhead
@@ -28,10 +39,10 @@ template<class T> unsigned char* allocate_bytes(std::size_t count) noexcept {
 // Ordinary C++ allocated storage and genuine per-element placement
 // lifetimes, using the same actual unique placement address as the
 // proved inline lifetime helper. Only the live prefix is destroyed.
-// malloc provides suitably aligned array storage for these finite
-// types; no raw representation copy of a nontrivial string.
+// malloc provides suitably aligned array storage for these checked
+// complete types; no raw representation copy of a nontrivial string.
 template<class T> class owner {
-    static_assert(supported<T>::value, "unsupported selected finite vector element type");
+    static_assert(supported<T>::value, "unsupported selected vector element lifetime");
     static_assert(alignof(T) <= 16);
     unsigned char* bytes_ = nullptr;
     std::size_t size_ = 0;
@@ -45,10 +56,8 @@ template<class T> class owner {
     const T* slot(std::size_t i) const noexcept {
         return reinterpret_cast<const T*>(bytes_+i*sizeof(T));
     }
-    static void destroy(T* value) noexcept {
-        if constexpr (is_same<T,std::string>::value) value->~T();
-    }
-    static T* default_at(void* destination) noexcept {
+    static void destroy(T* value) noexcept { value->~T(); }
+    static T* default_at(void* destination) {
         return ::new (placement{destination}) T();
     }
     static T* move_at(void* destination,T& source) noexcept {
@@ -75,9 +84,23 @@ template<class T> class owner {
     }
 
     template<class U>
-    bool copy_tail(const U& value) noexcept {
-        T* result = default_at(address(bytes_,size_));
-        if (!copy_value(*result,value)) { destroy(result); return false; }
+    static T* copy_at(void* destination,const U& value) {
+        if constexpr (is_same<T,std::string>::value) {
+            // Preserve the exact existing fallible char owner clone.
+            T* result=default_at(destination);
+            if (!copy_value(*result,value)) { destroy(result); return nullptr; }
+            return result;
+        } else {
+            static_assert(is_same<T,remove_cv_t<U>>::value,
+                          "selected vector range requires the exact element type");
+            // Actual copy construction (not default+assignment or raw
+            // copying); a failed constructor starts no element lifetime.
+            return ::new (placement{destination}) T(value);
+        }
+    }
+    template<class U>
+    bool copy_tail(const U& value) {
+        if (!copy_at(address(bytes_,size_),value)) return false;
         ++size_;
         return true;
     }
@@ -121,10 +144,10 @@ template<class T> class owner {
         const auto distance=last-first;
         if (distance<0) return false;
         count=static_cast<std::size_t>(distance);
-        return count<=maximum_count<T>();
+        return true;
     }
     template<class Input>
-    bool build_range(Input first,Input last) noexcept {
+    bool build_range(Input first,Input last) {
         std::size_t n=0;
         if (!range_count(first,last,n) || !try_reserve(n)) return false;
         for (;first!=last;++first) if (!copy_tail(*first)) return false;
@@ -165,6 +188,11 @@ public:
     T& at(std::size_t i) noexcept { return *slot(i); }
     const T& at(std::size_t i) const noexcept { return *slot(i); }
 
+    template<class Input>
+    static bool range_size(Input first,Input last,std::size_t& n) noexcept {
+        return range_count(first,last,n);
+    }
+
     bool position(const T* value,std::size_t& index) const noexcept {
         if (value==data()) { index=0; return true; }
         if (!bytes_) return false;
@@ -189,14 +217,27 @@ public:
         return true;
     }
 
-    bool try_push_back(const T& value) noexcept {
+    bool try_push_back(const T& value) {
         if (size_==maximum_count<T>()) return false;
         if (size_<cap_) return copy_tail(value);
-        // Source may alias the existing vector. Clone before any growth;
-        // a failed copy or allocation leaves the original vector live.
-        T staged{};
-        if (!copy_value(staged,value) || !ensure(size_+1)) return false;
-        move_at(address(bytes_,size_),staged); ++size_; return true;
+        // Single fresh storage allocation. Copy the possibly aliased
+        // source into its final vacant position BEFORE moving any
+        // existing element. Failure leaves pointer/capacity/size/value
+        // unchanged; no extra staging allocation or nontrivial memcpy.
+        const std::size_t requested=growth(size_+1);
+        unsigned char* fresh=allocate_bytes<T>(requested);
+        if (!fresh) return false;
+        try {
+            if (!copy_at(address(fresh,size_),value)) {
+                std::free(fresh); return false;
+            }
+        } catch(...) { std::free(fresh); throw; }
+        for(std::size_t i=0;i<size_;++i) {
+            move_at(address(fresh,i),*slot(i)); destroy(slot(i));
+        }
+        if(bytes_)std::free(bytes_);
+        bytes_=fresh;cap_=requested;++size_;
+        return true;
     }
     bool try_push_back(T&& value) noexcept {
         if (size_==maximum_count<T>()) return false;
@@ -213,17 +254,32 @@ public:
         ++size_; return true;
     }
 
-    bool try_resize(std::size_t n) noexcept {
+    bool try_resize(std::size_t n) {
         if (n>maximum_count<T>()) return false;
         if (n<size_) {
             while (size_>n) { --size_; destroy(slot(size_)); }
             return true;
         }
-        if (!ensure(n)) return false;
-        while (size_<n) { default_at(address(bytes_,size_)); ++size_; }
+        if(n==size_)return true;
+        if constexpr(noexcept(T())) {
+            if (!ensure(n)) return false;
+            while (size_<n) { default_at(address(bytes_,size_)); ++size_; }
+        } else {
+            // Throwing default construction cannot relocate the old
+            // owner first. Stage every new lifetime, then publish by
+            // nonthrowing move only after allocation has succeeded.
+            owner tail;
+            const auto extra=n-size_;
+            if(!tail.try_reserve(extra))return false;
+            while(tail.size_<extra) {
+                default_at(address(tail.bytes_,tail.size_));++tail.size_;
+            }
+            if(!ensure(n))return false;
+            publish_insert(size_,tail);
+        }
         return true;
     }
-    bool try_resize(std::size_t n,const T& value) noexcept {
+    bool try_resize(std::size_t n,const T& value) {
         if (n<=size_) return try_resize(n);
         if (n>maximum_count<T>()) return false;
         owner staged;
@@ -234,7 +290,7 @@ public:
         publish_insert(size_,staged); return true;
     }
 
-    bool try_copy_from(const owner& source) noexcept {
+    bool try_copy_from(const owner& source) {
         if (this==&source) return true;
         owner staged;
         if (!staged.try_reserve(source.size_)) return false;
@@ -242,24 +298,34 @@ public:
             if (!staged.copy_tail(*source.slot(i))) return false;
         swap(staged); return true;
     }
-    bool try_assign(std::size_t n,const T& value) noexcept {
+    bool try_assign(std::size_t n,const T& value) {
         owner staged;
         if (!staged.try_reserve(n)) return false;
         for (std::size_t i=0;i<n;++i) if (!staged.copy_tail(value)) return false;
         swap(staged); return true;
     }
     template<class Input>
-    bool try_assign(Input first,Input last) noexcept {
+    bool try_assign(Input first,Input last) {
         owner staged;
         if (!staged.build_range(first,last)) return false;
         swap(staged); return true;
     }
 
-    bool try_insert(std::size_t at,const T& value) noexcept {
+    bool try_insert(std::size_t at,const T& value) {
         if (at>size_ || size_==maximum_count<T>()) return false;
-        T staged{};
-        if (!copy_value(staged,value) || !ensure(size_+1)) return false;
-        shift_right(at,1); move_at(address(bytes_,at),staged); ++size_; return true;
+        if(at==size_)return try_push_back(value);
+        if constexpr(is_same<T,std::string>::value) {
+            T staged{};
+            if (!copy_value(staged,value) || !ensure(size_+1)) return false;
+            shift_right(at,1); move_at(address(bytes_,at),staged);
+        } else {
+            // Actual copy before any relocation; no default constructor
+            // or assignment required of this complete element type.
+            T staged(value);
+            if(!ensure(size_+1))return false;
+            shift_right(at,1);move_at(address(bytes_,at),staged);
+        }
+        ++size_; return true;
     }
     bool try_insert(std::size_t at,T&& value) noexcept {
         if (at>size_ || size_==maximum_count<T>()) return false;
@@ -273,7 +339,7 @@ public:
         shift_right(at,1); move_at(address(bytes_,at),staged); ++size_; return true;
     }
     template<class Input>
-    bool try_insert(std::size_t at,Input first,Input last) noexcept {
+    bool try_insert(std::size_t at,Input first,Input last) {
         std::size_t n=0;
         if (at>size_ || !range_count(first,last,n) || n>maximum_count<T>()-size_) return false;
         if (!n) return true;
@@ -281,9 +347,14 @@ public:
             // A failed fallible copy removes only the just-constructed
             // suffix; the old owner and source range are unchanged.
             const std::size_t old=size_;
-            for (;first!=last;++first) if (!copy_tail(*first)) {
-                while (size_>old) { --size_; destroy(slot(size_)); }
-                return false;
+            try {
+                for (;first!=last;++first) if (!copy_tail(*first)) {
+                    while (size_>old) { --size_; destroy(slot(size_)); }
+                    return false;
+                }
+            } catch(...) {
+                while(size_>old) {--size_;destroy(slot(size_));}
+                throw;
             }
             return true;
         }
@@ -309,9 +380,19 @@ namespace std {
 template<class T,class Alloc=allocator<T>> class vector;
 template<class T> class vector<T,allocator<T>> {
     static_assert(cx::rt::finite_vector_detail::supported<T>::value,
-                  "unsupported selected finite Native vector element");
+                  "unsupported selected Native vector element lifetime");
     cx::rt::finite_vector_detail::owner<T> storage_;
     static void require(bool valid) { if (!valid) __builtin_trap(); }
+    static void require_storage(bool accepted) { if(!accepted)throw bad_alloc(); }
+    void check_length(size_t n) const {
+        if(n>max_size())throw length_error("selected vector capacity exceeds max_size");
+    }
+    void check_append(size_t n) const {
+        if(n>max_size()-size())throw length_error("selected vector capacity exceeds max_size");
+    }
+    template<class Input> size_t checked_range(Input first,Input last) const {
+        size_t count=0;require(storage_.range_size(first,last,count));return count;
+    }
     size_t index(const T* position) const {
         size_t result=0; require(storage_.position(position,result)); return result;
     }
@@ -326,9 +407,9 @@ public:
     vector(initializer_list<T> elements) { assign(elements); }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     vector(Input first,Input last) { assign(first,last); }
-    vector(const vector& source) { require(storage_.try_copy_from(source.storage_)); }
+    vector(const vector& source) { require_storage(storage_.try_copy_from(source.storage_)); }
     vector(vector&& source) noexcept : storage_(cx::rt::move(source.storage_)) {}
-    vector& operator=(const vector& source) { require(storage_.try_copy_from(source.storage_)); return *this; }
+    vector& operator=(const vector& source) { require_storage(storage_.try_copy_from(source.storage_)); return *this; }
     vector& operator=(vector&& source) noexcept { storage_=cx::rt::move(source.storage_); return *this; }
     vector& operator=(initializer_list<T> elements) { assign(elements); return *this; }
 
@@ -352,31 +433,31 @@ public:
     const_reference front() const { return at(0); }
     reference back() { require(!empty()); return at(size()-1); }
     const_reference back() const { require(!empty()); return at(size()-1); }
-    void reserve(size_type n) { require(storage_.try_reserve(n)); }
-    void resize(size_type n) { require(storage_.try_resize(n)); }
-    void resize(size_type n,const T& value) { require(storage_.try_resize(n,value)); }
+    void reserve(size_type n) { check_length(n);require_storage(storage_.try_reserve(n)); }
+    void resize(size_type n) { check_length(n);require_storage(storage_.try_resize(n)); }
+    void resize(size_type n,const T& value) { check_length(n);require_storage(storage_.try_resize(n,value)); }
     void clear() noexcept { storage_.clear(); }
-    void push_back(const T& value) { require(storage_.try_push_back(value)); }
-    void push_back(T&& value) { require(storage_.try_push_back(cx::rt::move(value))); }
+    void push_back(const T& value) { check_append(1);require_storage(storage_.try_push_back(value)); }
+    void push_back(T&& value) { check_append(1);require_storage(storage_.try_push_back(cx::rt::move(value))); }
     void pop_back() { require(!empty()); require(storage_.try_erase(size()-1,1)); }
-    void assign(size_type n,const T& value) { require(storage_.try_assign(n,value)); }
+    void assign(size_type n,const T& value) { check_length(n);require_storage(storage_.try_assign(n,value)); }
     // The real compiler-created const backing array lives through this
     // call. Copy it transactionally through the same checked range owner;
     // never retain the descriptor or borrow its element storage.
     void assign(initializer_list<T> elements) {
-        require(storage_.try_assign(elements.begin(),elements.end()));
+        assign(elements.begin(),elements.end());
     }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
-    void assign(Input first,Input last) { require(storage_.try_assign(first,last)); }
+    void assign(Input first,Input last) { check_length(checked_range(first,last));require_storage(storage_.try_assign(first,last)); }
     iterator insert(const_iterator position,const T& value) {
-        const size_type i=index(position); require(storage_.try_insert(i,value)); return at_position(i);
+        const size_type i=index(position); check_append(1);require_storage(storage_.try_insert(i,value)); return at_position(i);
     }
     iterator insert(const_iterator position,T&& value) {
-        const size_type i=index(position); require(storage_.try_insert(i,cx::rt::move(value))); return at_position(i);
+        const size_type i=index(position); check_append(1);require_storage(storage_.try_insert(i,cx::rt::move(value))); return at_position(i);
     }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     iterator insert(const_iterator position,Input first,Input last) {
-        const size_type i=index(position); require(storage_.try_insert(i,first,last)); return at_position(i);
+        const size_type i=index(position); check_append(checked_range(first,last));require_storage(storage_.try_insert(i,first,last)); return at_position(i);
     }
     iterator erase(const_iterator position) {
         const size_type i=index(position); require(storage_.try_erase(i,1)); return at_position(i);

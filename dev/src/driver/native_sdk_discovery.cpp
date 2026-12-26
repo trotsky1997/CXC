@@ -53,6 +53,8 @@ constexpr std::string_view kProcessIncludePrefix="sysroot/usr/lib/cxc/freestandi
 constexpr std::string_view kProcessArchivePath="sysroot/usr/lib/cxc/freestanding-process/libcxrt-process.a";
 constexpr std::string_view kMemoryIncludePrefix="sysroot/usr/lib/cxc/freestanding-memory/include/";
 constexpr std::string_view kMemoryArchivePath="sysroot/usr/lib/cxc/freestanding-memory/libcxrt-memory.a";
+constexpr std::string_view kStdexceptIncludePrefix="sysroot/usr/lib/cxc/freestanding-stdexcept/include/";
+constexpr std::string_view kStdexceptArchivePath="sysroot/usr/lib/cxc/freestanding-stdexcept/libcxrt-stdexcept.a";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -76,7 +78,8 @@ public:
         constexpr size_t platform_start=vector_start+kNativeSdkVectorHeaderCount;
         constexpr size_t process_start=platform_start+kNativeSdkPlatformHeaderCount+1;
         constexpr size_t memory_start=process_start+kNativeSdkProcessHeaderCount+1;
-        std::array<bool,memory_start+kNativeSdkMemoryHeaderCount+1> seen{};
+        constexpr size_t stdexcept_start=memory_start+kNativeSdkMemoryHeaderCount+1;
+        std::array<bool,stdexcept_start+kNativeSdkStdexceptHeaderCount+1> seen{};
         std::string selected_profile;
         if (!object([&](const std::string& key) {
             unsigned bit = 0;
@@ -115,6 +118,11 @@ public:
                     else if(std::string_view(path).starts_with(kMemoryIncludePrefix)) {
                         auto name=std::string_view(path).substr(kMemoryIncludePrefix.size());
                         for(size_t i=0;i<kNativeSdkMemoryHeaderCount;++i)if(name==kNativeSdkMemoryHeaderNames[i]){component=memory_start+i;wanted_kind="native-memory-header";break;}
+                    }
+                    else if(path==kStdexceptArchivePath) {component=stdexcept_start+kNativeSdkStdexceptHeaderCount;wanted_kind="native-stdexcept-archive";}
+                    else if(std::string_view(path).starts_with(kStdexceptIncludePrefix)) {
+                        auto name=std::string_view(path).substr(kStdexceptIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkStdexceptHeaderCount;++i)if(name==kNativeSdkStdexceptHeaderNames[i]){component=stdexcept_start+i;wanted_kind="native-stdexcept-header";break;}
                     }
                     else if(path==kPlatformArchivePath) {component=platform_start+kNativeSdkPlatformHeaderCount;wanted_kind="native-platform-archive";}
                     else if(std::string_view(path).starts_with(kPlatformIncludePrefix)) {
@@ -236,6 +244,7 @@ public:
         const bool has_cstdlib=selected_profile=="native-freestanding-runtime";
         for(size_t i=0;i<=kNativeSdkProcessHeaderCount;++i)if(seen[process_start+i]!=has_cstdlib){error="native freestanding process manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkMemoryHeaderCount;++i)if(seen[memory_start+i]!=has_cstdlib){error="native freestanding memory manifest closure mismatch";return false;}
+        for(size_t i=0;i<=kNativeSdkStdexceptHeaderCount;++i)if(seen[stdexcept_start+i]!=has_cstdlib){error="native freestanding stdexcept manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkPlatformHeaderCount;++i)if(seen[platform_start+i]!=has_cstdlib){error="native freestanding platform manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkFunctionalHeaderCount;++i)if(seen[functional_start+i]!=has_cstdlib){error="native freestanding functional manifest closure mismatch";return false;}
         for(size_t i=0;i<kNativeSdkVectorHeaderCount;++i)if(seen[vector_start+i]!=has_cstdlib){error="native freestanding vector manifest closure mismatch";return false;}
@@ -472,6 +481,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.functional_installed=false;result.functional_selected=false;result.functional_include_dir.clear();result.functional_archive.clear();result.functional_archive_image.clear();
         result.process_installed=false;result.process_selected=false;result.process_include_dir.clear();result.process_archive.clear();result.process_archive_image.clear();
         result.memory_installed=false;result.memory_selected=false;result.memory_include_dir.clear();result.memory_archive.clear();result.memory_archive_image.clear();
+        result.stdexcept_installed=false;result.stdexcept_selected=false;result.stdexcept_include_dir.clear();result.stdexcept_archive.clear();result.stdexcept_archive_image.clear();
         result.platform_installed=false;result.platform_selected=false;result.platform_include_dir.clear();result.platform_archive.clear();result.platform_archive_image.clear();
         result.vector_installed=false;result.vector_selected=false;result.vector_include_dir.clear();
         result.string_installed=false;result.string_selected=false;result.string_include_dir.clear();
@@ -535,6 +545,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.platform_installed=result.cstdlib_installed;
     result.process_installed=result.cstdlib_installed;
     result.memory_installed=result.cstdlib_installed;
+    result.stdexcept_installed=result.cstdlib_installed;
     const bool select_cstdlib=select_stdio&&select_freestanding_headers;
     if(select_cstdlib&&!result.cstdlib_installed)
         return reject("native freestanding cstdlib is not installed in the combined runtime profile");
@@ -965,6 +976,20 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.memory_include_dir=root+"/"+std::string(kMemoryIncludePrefix.substr(0,kMemoryIncludePrefix.size()-1));
         result.memory_archive=root+"/"+std::string(kMemoryArchivePath);
         result.memory_selected=true;
+        auto stdexcept=directory(cxc.get(),"freestanding-stdexcept",result);
+        if(!stdexcept||!read_selected_headers(stdexcept.get(),kNativeSdkStdexceptHeaderNames,kNativeSdkStdexceptHeaderCount,
+             kStdexceptIncludePrefix,result.stdexcept_header_files,result.stdexcept_header_bytes,result.stdexcept_header_extent_bytes))
+            return reject("native freestanding stdexcept header missing, linked or not bounded");
+        auto stdexcept_archive=ordinary(stdexcept.get(),"libcxrt-stdexcept.a",ar,result);
+        if(!stdexcept_archive||ar.st_size<=0||uint64_t(ar.st_size)>kArchiveLimit)return reject("native freestanding stdexcept archive is not bounded");
+        std::vector<uint8_t> stdexcept_image(static_cast<size_t>(ar.st_size));
+        if(!read_exact(stdexcept_archive.get(),reinterpret_cast<char*>(stdexcept_image.data()),stdexcept_image.size(),result.stdexcept_archive_bytes)||!at_eof(stdexcept_archive.get(),result.stdexcept_archive_bytes))
+            return reject("cannot read complete freestanding stdexcept archive");
+        if(!validate_native_sdk_stdexcept_archive(stdexcept_image,result.stdexcept_archive_members,error))return reject(error);
+        if(consume)result.stdexcept_archive_image=std::move(stdexcept_image);
+        result.stdexcept_include_dir=root+"/"+std::string(kStdexceptIncludePrefix.substr(0,kStdexceptIncludePrefix.size()-1));
+        result.stdexcept_archive=root+"/"+std::string(kStdexceptArchivePath);
+        result.stdexcept_selected=true;
     }
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";

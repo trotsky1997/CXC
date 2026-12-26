@@ -5,23 +5,12 @@
 #include "src/support/checked_input_range_end.h"
 #include <cstddef>
 #include "cxc_interpret_output.h"
+#include "cxc_interpret_input_plan_types.h"
 #include <string>
 #include <vector>
 
 namespace cxc { namespace interpretation {
 
-struct InputLowering {
-    std::string source;
-    std::string lowir;
-    std::vector<std::string> argv;
-};
-
-struct InputPlan {
-    std::vector<InputLowering> files;
-    std::string language;
-    std::string error;
-    bool supported() const { return error.empty() && !files.empty(); }
-};
 
 inline bool input_plan_starts(const std::string& s, const char* prefix) {
     return s.compare(0, std::char_traits<char>::length(prefix), prefix) == 0;

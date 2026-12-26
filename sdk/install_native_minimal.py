@@ -74,9 +74,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp"))
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -199,12 +199,22 @@ MEMORY_INCLUDE=MEMORY_BASE+"/include"
 MEMORY_ARCHIVE=MEMORY_BASE+"/libcxrt-memory.a"
 MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/native_allocator.hpp","cx/native_allocator.hpp"),
-                ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"))
+                ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"),
+                ("native-minimal/freestanding-headers/include/forward_list","forward_list"),
+                ("runtime/include/cx/forward_list.hpp","cx/forward_list.hpp"),
+                ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"))
+
+STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
+STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"
+STDEXCEPT_ARCHIVE=STDEXCEPT_BASE+"/libcxrt-stdexcept.a"
+STDEXCEPT_HEADERS=(("native-minimal/freestanding-stdexcept/include/stdexcept","stdexcept"),
+                   ("runtime/include/cx/native_stdexcept.hpp","cx/native_stdexcept.hpp"),
+                   ("runtime/include/cx/native_stdexcept_abi.hpp","cx/native_stdexcept_abi.hpp"))
 
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory","freestanding-stdexcept"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -241,6 +251,7 @@ def main():
     freestanding_platform="freestanding-platform" in selected
     freestanding_process="freestanding-process" in selected
     freestanding_memory="freestanding-memory" in selected
+    freestanding_stdexcept="freestanding-stdexcept" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -262,6 +273,8 @@ def main():
         raise ValueError("compiler lacks exact Native freestanding process scope")
     if freestanding_memory and version.get("freestandingMemoryScope")!="native-selected-allocation-v1":
         raise ValueError("compiler lacks exact Native freestanding memory scope")
+    if freestanding_stdexcept and version.get("freestandingStdexceptScope")!="native-finite-stdexcept-v1":
+        raise ValueError("compiler lacks exact Native freestanding stdexcept scope")
     if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
         raise ValueError("compiler lacks exact Native freestanding platform scope")
     if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
@@ -600,6 +613,30 @@ def main():
                 image=archive_bytes([("allocation.obj",obj.read_bytes())])
             (stage/MEMORY_ARCHIVE).write_bytes(image);files[MEMORY_ARCHIVE]={"kind":"native-memory-archive"}
             memory_archive_bytes=len(image);memory_members=1
+        stdexcept_header_bytes=stdexcept_archive_bytes=stdexcept_object_bytes=stdexcept_elapsed=stdexcept_members=0
+        if freestanding_stdexcept:
+            for original,name in STDEXCEPT_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native stdexcept header")
+                rel=STDEXCEPT_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-stdexcept-header"};stdexcept_header_bytes+=size
+            # The existing private stdio manifest remains complete while
+            # the complete actual combined runtime is still being assembled.
+            # Use the genuine owned ABI source include directory; never
+            # expose the unselected partially assembled sysroot headers.
+            # EH is required.
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-stdexcept-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"stdexcept.obj";src=SDK/"runtime/native_stdexcept.cpp";ordinary(src)
+                _,stdexcept_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-I",SDK/"runtime/include","-c",src,"-o",obj])
+                stdexcept_object_bytes=ordinary(obj).st_size
+                if not 0<stdexcept_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native stdexcept object")
+                image=archive_bytes([("stdexcept.obj",obj.read_bytes())])
+            (stage/STDEXCEPT_ARCHIVE).write_bytes(image);files[STDEXCEPT_ARCHIVE]={"kind":"native-stdexcept-archive"}
+            stdexcept_archive_bytes=len(image);stdexcept_members=1
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -654,7 +691,11 @@ def main():
                 d["work"]["memoryHeaderFiles"]!=(len(MEMORY_HEADERS) if freestanding_memory else 0) or
                 d["work"]["memoryHeaderBytes"]!=0 or
                 d["work"]["memoryArchiveBytes"]!=memory_archive_bytes or d["work"]["memoryArchiveMembers"]!=memory_members or
-                (freestanding_memory and d["components"]["freestanding-memory"]["headerExtentBytes"]!=memory_header_bytes)):
+                (freestanding_memory and d["components"]["freestanding-memory"]["headerExtentBytes"]!=memory_header_bytes) or
+                d["work"]["stdexceptHeaderFiles"]!=(len(STDEXCEPT_HEADERS) if freestanding_stdexcept else 0) or
+                d["work"]["stdexceptHeaderBytes"]!=0 or
+                d["work"]["stdexceptArchiveBytes"]!=stdexcept_archive_bytes or d["work"]["stdexceptArchiveMembers"]!=stdexcept_members or
+                (freestanding_stdexcept and d["components"]["freestanding-stdexcept"]["headerExtentBytes"]!=stdexcept_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -698,6 +739,9 @@ def main():
             "memoryHeaderFiles":len(MEMORY_HEADERS) if freestanding_memory else 0,"memoryHeaderBytes":memory_header_bytes,
             "memoryArchiveBytes":memory_archive_bytes,"memoryObjectBytes":memory_object_bytes,
             "memoryArchiveMembers":memory_members,"memoryCompileElapsedNs":memory_elapsed,
+            "stdexceptHeaderFiles":len(STDEXCEPT_HEADERS) if freestanding_stdexcept else 0,"stdexceptHeaderBytes":stdexcept_header_bytes,
+            "stdexceptArchiveBytes":stdexcept_archive_bytes,"stdexceptObjectBytes":stdexcept_object_bytes,
+            "stdexceptArchiveMembers":stdexcept_members,"stdexceptCompileElapsedNs":stdexcept_elapsed,
             "platformHeaderFiles":len(PLATFORM_HEADERS) if freestanding_platform else 0,"platformHeaderBytes":platform_header_bytes,
             "platformArchiveBytes":platform_archive_bytes,"platformObjectBytes":platform_object_bytes,
             "platformArchiveMembers":platform_members,"platformCompileElapsedNs":platform_elapsed,

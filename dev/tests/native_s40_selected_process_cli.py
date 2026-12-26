@@ -73,7 +73,7 @@ def main():
                 assert memory["available"] and memory["kind"]=="native-freestanding-allocation-runtime"
                 assert memory["scope"]=="native-selected-allocation-v1"
                 memory_root=Path(memory["includePath"])
-                memory_headers=[memory_root/name for name in ("memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp")]
+                memory_headers=[memory_root/name for name in ("memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp")]
                 assert all(path.is_file() and path.is_relative_to(sdk) for path in memory_headers)
                 assert memory["headerFiles"]==work["memoryHeaderFiles"]==len(memory_headers)
                 assert memory["headerExtentBytes"]==sum(path.stat().st_size for path in memory_headers)

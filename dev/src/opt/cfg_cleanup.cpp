@@ -1,5 +1,5 @@
 #include <algorithm>
-#include <queue>
+#include "support/cfg_ready_queue.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -832,7 +832,7 @@ std::vector<BlockId> topological_layout(const FunctionBody& body, const std::vec
 	std::vector<uint32_t> fill(first.begin(), first.end() - 1), next(edges.size());
 	for (const std::pair<uint32_t, uint32_t>& e : edges)
 		next[fill[e.first]++] = e.second;
-	std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> ready;
+	detail::CfgReadyQueue<> ready;
 	for (BlockId b : body.layout)
 		if (indegree[b] == 0)
 			ready.push(rank[b]);

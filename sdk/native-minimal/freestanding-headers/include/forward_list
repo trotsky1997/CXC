@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#define CX_NATIVE_SELECTED_FORWARD_LIST 1
+#include <cx/forward_list.hpp>
+#undef CX_NATIVE_SELECTED_FORWARD_LIST

@@ -136,3 +136,20 @@ compile returned 1 in 8.179041091 s; the whole traced attempt 1 in
 bytes, one attempted / zero accepted / 708 not attempted in G1;
 no link, no G2 attempted / accepted (709 not attempted). This is a
 different actual semantic dependency frontier, not full bootstrap.
+
+### Selected G1 dependency closure frontier
+
+The actual next maintenance producer and matching SDK passed the
+selected stdexcept archive, installed generalized-vector, forward-list,
+expected, and actual object writer production assembly gates. The
+original required `dev/cxc.cpp` was then attempted once with the actual
+39,409,632-byte new Native Strict producer and matching combined
+sysroot. Its complete Make inventory is 709 actual paths, 14,038,112
+source bytes. The previous finite-vector unsupported-element assertion
+is crossed. The new complete actual semantic diagnostic is no member
+of that name, `dev/cxc_interpret_input_plan.h:37:38..49`, the actual
+existing `std::string::find_last_of("/\\")` call. Actual compile
+6.400648216 s returned1, whole traced attempt8.261520143 s. No
+object, 1 attempted / 0 accepted / 708 not attempted G1, no link
+and no G2. This is a measured new semantic dependency frontier,
+not a product or generation acceptance.

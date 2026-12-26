@@ -797,3 +797,5 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>& bytes,
     member_count=1;return true;
 }
 }
+
+#include "driver/native_sdk_stdexcept_archive_validation.inc"
