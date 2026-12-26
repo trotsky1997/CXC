@@ -604,3 +604,8 @@ The cloud workspace was reset. The source, test and documentation deltas above w
 - [x] 03A / PA31 exact original reentrant-result SFINAE: original C++11 syntax-only accepted current native CXC; supplemental ELF64 actual GNU nm fallback and member symbols, linked native member identity/value42 and fallback17 exit0. No-fallback blocked insertion compile-only rejects line2:30, no execution. Source, unit/actual symbol+runtime instrumentation and 03A draft complete; no general recursive-template termination, full PA31 or hosted claim.
 
 - [x] 03A / PA31 exact original dependent function-type partial specialization and bool-value aliases: native C++11 original passes, actual ELF64 GNU nm distinct false/true overloads and long argument, linked runtime values17/29/42 exit0; mismatched specialization reference compile-only exit1 line2:21. Source, unit/actual object+runtime instrumentation and 03A draft complete; no generalized partial-specialization, full PA31 or hosted claim.
+
+
+## Native 前沿技术专项（现有阶段内、未启动）
+
+[Clang/GNU 与 WG21 前沿技术的自有实现阶段计划](docs/milestones/0.1.0-m2-experimental-native-technology-plan.md)：S40B 安全证明与边界、S49/S50 诊断消费、S54 语义 VM/反射/Contracts/Metaclasses、S60 矩阵/SIMD/显式并行/有界事务实验、S62 核消费、S63 证明驱动优化、S64 发行。66 正式阶段不变，S40 当前，其余冻结。
