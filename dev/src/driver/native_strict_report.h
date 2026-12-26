@@ -41,6 +41,7 @@ struct NativeStrictReport {
     std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
+    std::size_t type_only_selector_empty_primary_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
     std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
@@ -135,7 +136,9 @@ struct NativeStrictReport {
         (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
         static_member_class_checks<=static_member_declaration_checks&&static_member_body_checks<=static_member_declaration_checks&&
         static_member_body_checks==static_member_abi_checks+static_member_constant_only_checks&&static_member_runtime_calls==static_member_lowir_calls&&
-        type_only_template_checks==type_only_template_alias_checks&&type_only_template_partial_checks<=type_only_template_checks&&
+        type_only_template_alias_checks<=type_only_template_checks&&
+        type_only_template_checks-type_only_template_alias_checks==type_only_selector_empty_primary_checks&&
+        type_only_template_partial_checks<=type_only_template_checks&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
         (!enum_parameter_checks||enum_declaration_checks)&&
         wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
@@ -247,6 +250,7 @@ struct NativeStrictReport {
             << ",\"typeOnlyForwardAliasChecks\":" << type_only_forward_alias_checks
             << ",\"typeOnlyTemplateChecks\":" << type_only_template_checks
             << ",\"typeOnlyTemplateAliasChecks\":" << type_only_template_alias_checks
+            << ",\"typeOnlySelectorEmptyPrimaryChecks\":" << type_only_selector_empty_primary_checks
             << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
             << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks

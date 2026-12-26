@@ -2,20 +2,13 @@
 #pragma once
 #include <cx/type_identity_patterns.hpp>
 #include <cx/value_identity_patterns.hpp>
+#include <cx/bool_selector_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
 namespace cx::rt {
 
 
-
-template<bool, class T = void> struct enable_if {};
-template<class T> struct enable_if<true,T> { using type = T; };
-template<bool B, class T = void> using enable_if_t = typename enable_if<B,T>::type;
-
-template<bool, class T, class F> struct conditional { using type = T; };
-template<class T, class F> struct conditional<false,T,F> { using type = F; };
-template<bool B, class T, class F> using conditional_t = typename conditional<B,T,F>::type;
 
 template<class T, class U> struct is_same : false_type {};
 template<class T> struct is_same<T,T> : true_type {};

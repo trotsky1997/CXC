@@ -65,8 +65,26 @@ int main(int argc, char** argv) {
     report.object_field_reads=1;
     report.object_field_writes=1;
     assert(report.accepted());
+    // Exact accounting: a verified empty selector primary is not an alias.
+    // Missing, excess, underflow and unrelated partial counts remain refused.
+    report.type_only_template_checks=4;report.type_only_template_alias_checks=3;
+    report.type_only_template_partial_checks=2;
+    assert(!report.accepted());
+    report.type_only_selector_empty_primary_checks=1;
+    assert(report.accepted());
+    report.type_only_selector_empty_primary_checks=2;
+    assert(!report.accepted());
+    report.type_only_selector_empty_primary_checks=1;
+    report.type_only_template_alias_checks=5;
+    assert(!report.accepted());
+    report.type_only_template_alias_checks=3;
+    report.type_only_template_partial_checks=5;
+    assert(!report.accepted());
+    report.type_only_template_partial_checks=2;
+    assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
+    assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
     assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
     assert(out.str().find("\"cxxEdition\":26") != std::string::npos);

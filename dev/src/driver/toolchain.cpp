@@ -2410,6 +2410,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->type_only_forward_alias_checks+=result.type_only_forward_alias_checks;
                 strict->type_only_template_checks+=result.type_only_template_checks;
                 strict->type_only_template_alias_checks+=result.type_only_template_alias_checks;
+                strict->type_only_selector_empty_primary_checks+=result.type_only_selector_empty_primary_checks;
                 strict->type_only_template_partial_checks+=result.type_only_template_partial_checks;
                 strict->type_only_template_demand_checks+=result.type_only_template_demand_checks;
                 strict->enum_declaration_checks+=result.enum_declaration_checks;

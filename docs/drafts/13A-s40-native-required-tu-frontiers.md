@@ -398,3 +398,17 @@ Native Strict CPU compile-only rc1 2.833060561 s: line32:11
 no member of that name at actual edges.emplace_back(to, from).
 No object/link/target/GPU. Raw cxc-required-lowir-cfg-cp34.
 No change to edge algorithm or unrelated probe repeated.
+
+## CP35 actual original CFG and cxrt frontiers
+
+Actual production lowir_cfg.cpp crossed prior missing emplace_back
+member by exact typed pair push; real original fixture and consumer,
+6/6 ordinary Native actions8.925229314 s, target42, 12 objects/
+2631 relocations/69744 B image, 60 matched maps/releases5861 B.
+Five invalid graph cases tested. No O(E²) optimization or broad
+vector facade; original Strict still not claimed.
+Actual selected Strict bool-selector final11/11 and earlier accounting
+failure preserved. One causally changed required CX cxrt actual source
+4.727068000 s rc1, first type_traits_core.hpp13:1 is_same false_type
+class template, 64 complete/0 omitted, 20 type_traits findings, no
+object/link/target. Raw cxrt-selected-bool-selector-frontier.

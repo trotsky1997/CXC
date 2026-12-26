@@ -546,3 +546,28 @@ Fresh actual selected CX transaction first refused unknown schema
 field; corrected canonical schema actual target42 and six refusals
 PASS, 7 actual actions, 4.194331236 s child total, exact prior bytes
 preserved, actual 72 B measured map/release. No full Native generation.
+
+## CP35 actual selected bool selectors and original CFG
+
+Actual ordinary bool selectors five observations PASS; actual CFG
+production and existing fixture plus consumer six actions target42,
+79992/114384/76760 B objects, 12 object/2631 relocation/69744 B
+image, 60 matched maps/releases5861 B. Actual previously proven CP34
+control-dependence two production files now integrated into configured
+producer without repeating prior gate. Exact coherent18 changed paths,
+9 CXX+link19.786672783 s, compiler35537056 B, three stamps unchanged;
+selected shared39→40 + one genuine header, no archive change.
+First actual Strict bool selected compile rc1 .169389380 s with
+zero errors and all four proof stages true, rejected final reconciliation
+because verified empty primary absent from count. Exact dedicated
+accounting fix 3 CXX+link19.995150124 s, same extent changed bytes,
+selected install .634282749 s/36185354 B. Actual affected host report
+unit pass, compile-link1.733063418 s and target .078407972 s.
+Matching actual Strict11 observations PASS, earlier direct ordinary
+not repeated. Actual original CX main crossed private fstream
+to arguments.hpp4:2 deque after byte-identical verifier move;
+source-only boundary plus one actual original refused2.920298377 s.
+One actual cxrt original now crosses bool selector into type_traits
+is_same template declaration, 4.727068000 s rc1; 64 complete/0 omitted,
+typeOnly14/13/7 forward4, empty-primary1, source57, no object/link/target.
+No full generation.
