@@ -2,6 +2,7 @@
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
+#include "driver/native_module_bmi_json.h"
 #include "driver/native_module_import.h"
 #include "driver/native_diagnostic_facts.h"
 #include "sema/native_typed_facts.h"
@@ -3779,8 +3780,8 @@ int compile_module_provider(Invocation& invocation)
         return fail("native module BMI read-back failed: "+error);
     {
         std::ofstream f(facts_stage.stage(),std::ios::binary);
-        write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
-        f.close();if(!f)return fail("cannot stage native module provider facts");
+        const bool ok=write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
+        f.close();if(!ok||!f)return fail("cannot stage native module provider facts");
     }
     if(invocation.dependency_facts_result) {
         invocation.dependency_facts_result->object=original_object;

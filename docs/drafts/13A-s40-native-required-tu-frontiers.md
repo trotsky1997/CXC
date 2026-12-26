@@ -239,3 +239,12 @@ observed dependency frontiers, not coherent Strict acceptance. Corrected actual
 producer34747024 B, one refreshed-install original sema observation2.027981498 s,
 first target_model.h82:1, 3/17/17 inert records/fields/bytes and 92 demand edges;
 64 complete findings, no object/link/target. No duplicate other original probes.
+
+## CP22 coherent actual source frontiers
+After selected target vocabulary/output/numeric source changes, actual changed
+sema original on coherent CP21 in1.910657410 s crossed target_model to
+fundamental_type.h77 global; no Strict object. The new coherent CP22 maintenance
+producer then observed actual ELF vector range static assertion native_vector.hpp94:13
+in3.494803537 s and inner driver ast_printer.h3:2 missing include in8.204998480 s
+(after previous semantic_dump dependency crossed). Both exact original required
+compiles rc1, no accepted objects/link/target. No repeated unchanged sema/cxrt.

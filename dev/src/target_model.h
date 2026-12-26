@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include "target_model_records.h"
+#include "target_model_target.h"
 
 // Target vocabulary. Architecture, execution environment, object format and
 // language data layout are distinct facts, selected before source analysis.
@@ -42,19 +43,6 @@ enum class CallingConvention : std::uint8_t
 	Aapcs64,
 	DarwinAarch64,
 	SysVI386
-};
-
-enum class Target : std::uint8_t
-{
-	Linux,
-	MacOS,
-	Wasm32,
-	Wasi,
-	Emscripten,
-	AArch64Linux,
-	AArch64MacOS,
-	I386Linux,
-	Wasm64
 };
 
 enum class WasmFunctionAttribute : std::uint8_t

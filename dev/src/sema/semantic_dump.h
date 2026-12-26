@@ -1,11 +1,13 @@
 #pragma once
 
-#include <ostream>
+#include <iosfwd>
 #include <string>
 
-#include "sema/analyzer.h"
-
 namespace sema {
+
+struct Type;
+struct WideEnumeratorEntity;
+struct SemanticGraph;
 
 // Appends the course spelling of a type (scopes-and-types.md): `const
 // pointer to int`, `array of 0 T` for an unknown bound, `function of (P1,

@@ -16,6 +16,7 @@
 #include <limits>
 #include <utility>
 #include <functional>
+#include <cx/native_accumulate.hpp>
 
 namespace cx::detail::numeric {
 template<class T>
@@ -93,17 +94,6 @@ constexpr T* midpoint(T* a, T* b) noexcept {
 template<class ForwardIt, class T>
 constexpr void iota(ForwardIt first, ForwardIt last, T value) {
     for (; first != last; ++first, ++value) *first = value;
-}
-
-template<class InputIt, class T>
-constexpr T accumulate(InputIt first, InputIt last, T init) {
-    for (; first != last; ++first) init = std::move(init) + *first;
-    return init;
-}
-template<class InputIt, class T, class BinaryOperation>
-constexpr T accumulate(InputIt first, InputIt last, T init, BinaryOperation op) {
-    for (; first != last; ++first) init = op(std::move(init), *first);
-    return init;
 }
 
 template<class InputIt1, class InputIt2, class T>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "target_model.h"
 #include <vector>
 
 #include "sema/semantic_graph.h"

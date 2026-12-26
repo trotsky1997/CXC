@@ -1,10 +1,12 @@
 #pragma once
 
-#include <ostream>
+#include <iosfwd>
 
-#include "sema/analyzer.h"
+namespace syntax { struct TranslationUnit; }
 
 namespace sema {
+
+struct SemanticGraph;
 
 // Writes the PA7 `--emit-semantics` view of one translation unit analyzed in
 // semantics mode, rooted at `translation-unit`: its declarations in source

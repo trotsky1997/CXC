@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include "target_model.h"
+#include "target_model_target.h"
 
 // The fundamental types of [basic.fundamental] 3.9.1.
 enum class FundamentalType : uint8_t

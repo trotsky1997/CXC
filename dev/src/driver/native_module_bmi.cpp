@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <ostream>
 #include <unordered_set>
 
 namespace driver {
@@ -48,17 +47,6 @@ struct Reader {
         std::string s(reinterpret_cast<const char*>(v.data()+pos),n);pos+=n;return s;
     }
 };
-void quoted(std::ostream& o,const std::string& s) {
-    const char* digits="0123456789abcdef";
-    o.put('"');
-    for(unsigned char c:s){
-        if(c=='"'||c=='\\')o.put('\\'),o.put(char(c));
-        else if(c<32)o<<"\\u00"<<digits[c>>4]<<digits[c&15];
-        else o.put(char(c));
-    }
-    o.put('"');
-}
-const char* type(uint8_t t){const char* names[]={"void","i32","u32","bool"};return t<=3?names[t]:"invalid";}
 }
 bool native_module_name(const std::string& s) {
     if(s.empty()||s.size()>string_limit)return false;
@@ -122,29 +110,5 @@ bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeMod
     f.seekg(0);if(!f.read(reinterpret_cast<char*>(v.data()),v.size())||f.peek()!=std::char_traits<char>::eof()){
         error="cannot read exact native module BMI extent";return false;}
     return decode_native_module_bmi(v,b,w,error);
-}
-void write_native_module_bmi_json(std::ostream& o,const NativeModuleBmi& b,const NativeModuleBmiWork& work,
-                                  const std::string& source,const std::string& object,const std::string& bmi,
-                                  uint64_t object_bytes,uint64_t written_records){
-    const bool provider=!source.empty();
-    o<<"{\"schema\":\""<<(provider?"cxc.native-module-provider.v1":"cxc.native-module-bmi.v1")<<"\",\"scope\":\"native-module-provider-v1\",\"accepted\":true,\"validatedBmi\":true,\"module\":";
-    quoted(o,b.module);o<<",\"target\":\"linux-x64\",\"cxxEdition\":"<<b.edition<<",\"typedDeclarations\":"<<b.typed_declarations
-      <<",\"privateFunctions\":"<<b.private_functions<<",\"exportedFunctions\":"<<b.exports.size()
-      <<",\"bmiBytes\":"<<work.bytes<<",\"bmiReadRecords\":"<<work.records;
-    if(provider){o<<",\"source\":";quoted(o,source);o<<",\"object\":";quoted(o,object);o<<",\"bmi\":";quoted(o,bmi);
-        o<<",\"objectBytes\":"<<object_bytes<<",\"bmiWriteRecords\":"<<written_records<<",\"validatedObject\":true";}
-    o<<",\"exportRecords\":"; write_native_module_exports_json(o,b.exports);
-    o<<"}\n";
-}
-void write_native_module_exports_json(std::ostream& o,const std::vector<NativeModuleBmiRecord>& records){
-    o<<'[';
-    bool first=true;for(const auto& r:records){if(!first)o<<',';first=false;
-        o<<"{\"name\":";quoted(o,r.name);o<<",\"symbol\":";quoted(o,r.symbol);
-        o<<",\"returnType\":";quoted(o,type(r.result));o<<",\"parameterTypes\":[";
-        for(size_t i=0;i<r.parameters.size();++i){if(i)o<<',';quoted(o,type(r.parameters[i]));}
-        o<<"],\"file\":";quoted(o,r.file);o<<",\"line\":"<<r.line<<",\"column\":"<<r.column
-          <<",\"linkage\":\"C\",\"attachment\":\"global-module\",\"noexcept\":"<<(r.is_noexcept?"true":"false")<<'}';
-    }
-    o<<']';
 }
 }

@@ -1,6 +1,8 @@
 #include "sema/semantics_dump.h"
+#include "sema/analyzer.h"
 
 #include <cstring>
+#include <ostream>
 #include <deque>
 #include <string>
 #include <unordered_set>

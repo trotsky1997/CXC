@@ -71,3 +71,8 @@ stack_budget.h/sys-resource to semantic_dump.h3:2 missing include, actual
 /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp21-assert-stack-record.
 Coherent build cache corrected separately; no duplicate inner probe before
 this dependency changes, no coherent Strict entry acceptance claimed.
+
+CP22 new coherent actual original inner source crossed semantic_dump.h
+forward declarations to ast_printer.h3:2 missing include; actual8.204998480 s,
+rc1/no object/link/target. Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp22-target-output-numeric.
+Actual 7 declaration identities compiled without stream body, no general stream proof.

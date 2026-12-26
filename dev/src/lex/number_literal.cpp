@@ -1,4 +1,5 @@
 #include "lex/number_literal.h"
+#include "target_model.h"
 
 #include <cfloat>
 #include <cmath>

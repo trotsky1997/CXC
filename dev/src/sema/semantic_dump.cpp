@@ -1,5 +1,7 @@
 #include "sema/semantic_dump.h"
+#include "sema/analyzer.h"
 
+#include <ostream>
 #include <vector>
 
 #include "lex/identifier_table.h"

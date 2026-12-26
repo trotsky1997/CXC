@@ -286,3 +286,15 @@ source entry crossed strchr to std::cout undeclared at cxc.cpp667:2 in
 7.812361089 s (709 inventory/14066848 B, 0 object or link). This dependency
 frontier is not an accepted coherent product action. Fresh coherent sema only
 remains blocked target_model.h82:1, no full bootstrap generations.
+
+## CP22 coherent maintenance and original source
+All44 exact joint source/test/draft byte differences were written at current
+mtime, never preserving stale source timestamps. Single actual configured
+maintenance618 CXX+link211.602775490 s, producer34782160 B, unchanged all3 stamps.
+Matching selected runtime installation0.605896732 s, exact affected production
+CLI6/6 in0.552105916 s, real provider/inspect/ordinary importer/internal link/target42
+BMI5/5 in0.984369999 s (3752/1208 B objects, BMI692 B, executable4096 B),
+selected numeric positive3/3 in3.064611207 s. Actual original outer CXC
+entry crossed std::cout to cxc.cpp836:4 std::replace undeclared; actual8.654177613 s,
+709 inventory/14073348 B, one source attempted, no object/link/test/G2. The
+maintenance artifact is not a Native self-host generation.
