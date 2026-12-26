@@ -283,3 +283,16 @@ outer13.893432385 s, no object/link/target. No repeated sema/ELF source
 whose preceding actual blocker was unchanged. Raw actual receipts retain
 cxc-full-selected-g1-cp26-guard-lease-output-rss and
 cxc-distinct-inner-g1-cp26-guard-lease-output-rss.
+
+## CP27 actual narrow static member proof and original frontier
+The corrected matching Native Strict static-scalar scope passed the exact
+same-TU direct body/demand/LowIR/ABI/physical gate and ordinary selected
+integer traits. Original CXC entry remains fail-closed: 709 required source
+identities/14136432 bytes, attempted1 accepted0, actual7.785944019 s
+(outer8.022768918 s), first char_traits_core.hpp13:1 class declaration
+outside checked fixed scalar-field object scope, then type_traits_core.hpp
+9:19 template parameter outside native basic type substitution.
+64 complete findings, zero omitted, no accepted object/link/target.
+This is not proof of a general character-buffer class. Unchanged inner and
+ELF first blockers were not repeated.
+Raw /evidence/S40/receipts/cxc-full-selected-g1-cp27-editor-static-traits-demand.

@@ -2,6 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <cstring>
+#include <cx/char_int_traits_core.hpp>
 
 namespace cx::rt {
 
@@ -9,7 +10,7 @@ namespace cx::rt {
 // prerequisites. Valid source/destination extents are the caller's
 // responsibility. This is not full std::char_traits (streams/state/
 // comparison categories/constexpr bulk operations are not supplied).
-struct char_traits_core {
+struct char_traits_core : char_int_traits_core {
     using char_type = char;
     using int_type = int;
 
@@ -54,9 +55,6 @@ struct char_traits_core {
         return static_cast<unsigned char>(c);
     }
     static constexpr char_type to_char_type(int_type c) noexcept { return static_cast<char_type>(c); }
-    static constexpr bool eq_int_type(int_type a,int_type b) noexcept { return a == b; }
-    static constexpr int_type eof() noexcept { return -1; }
-    static constexpr int_type not_eof(int_type c) noexcept { return c == eof() ? 0 : c; }
 };
 
 } // namespace cx::rt

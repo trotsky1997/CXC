@@ -1,10 +1,9 @@
 #include "sema/editor_facts_dump.h"
+#include "sema/editor_json_bytes.h"
 
 #include <cstdint>
 #include <map>
-#include <ostream>
 #include <set>
-#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -32,33 +31,8 @@
 #include "preprocess/source/source_stack.h"
 
 namespace sema {
+using cxc::support::byte_output::write_report;
 namespace editor_dump_detail {
-
-void WriteString(std::ostream& out, const std::string& value)
-{
-    static const char hex[] = "0123456789abcdef";
-    out.put('"');
-    for (unsigned char c : value) {
-        switch (c) {
-        case '"': out << "\\\""; break;
-        case '\\': out << "\\\\"; break;
-        case '\b': out << "\\b"; break;
-        case '\f': out << "\\f"; break;
-        case '\n': out << "\\n"; break;
-        case '\r': out << "\\r"; break;
-        case '\t': out << "\\t"; break;
-        default:
-            if (c < 0x20) {
-                out << "\\u00";
-                out.put(hex[c >> 4]);
-                out.put(hex[c & 15]);
-            } else {
-                out.put(static_cast<char>(c));
-            }
-        }
-    }
-    out.put('"');
-}
 
 const Type* ExpectedType(const ExprFacts& facts)
 {
@@ -140,32 +114,32 @@ public:
 	}
 };
 
-void WriteTypeId(std::ostream& out, EditorTypeTable& types, const Type* type)
+bool WriteTypeId(cxc::support::DumpOutput& out, EditorTypeTable& types, const Type* type)
 {
     const uint32_t id = types.intern(type);
-    if (id) out << std::to_string(id);
-    else out << "null";
+    if (id) {if(!write_report(out,std::to_string(id)))return false;}
+    else {if(!write_report(out,"null"))return false;}
+    return true;
 }
 
-void WriteLocation(std::ostream& out, const EditorLocation& location)
+bool WriteLocation(cxc::support::DumpOutput& out, const EditorLocation& location)
 {
-    out << "\"file\":";
-    editor_dump_detail::WriteString(out, location.file);
-    out << ",\"line\":" << std::to_string(location.line)
-        << ",\"column\":" << std::to_string(location.column);
+    {if(!write_report(out,"\"file\":"))return false;}
+    {if(!editor_dump_detail::WriteString(out, location.file))return false;}
+    {if(!write_report(out,",\"line\":", std::to_string(location.line), ",\"column\":", std::to_string(location.column)))return false;}
 	if (location.extent == EditorExtent::ByteRange) {
-		out << ",\"extent\":\"byte-range\",\"range\":{\"file\":";
-		editor_dump_detail::WriteString(out, location.source.file);
-		out << ",\"beginByte\":" << location.source.beginByte
-			<< ",\"endByte\":" << location.source.endByte << '}';
-	} else out << ",\"extent\":\"point\"";
+		{if(!write_report(out,",\"extent\":\"byte-range\",\"range\":{\"file\":"))return false;}
+		{if(!editor_dump_detail::WriteString(out, location.source.file))return false;}
+		{if(!write_report(out,",\"beginByte\":", location.source.beginByte, ",\"endByte\":", location.source.endByte, '}'))return false;}
+	} else {if(!write_report(out,",\"extent\":\"point\""))return false;}
+    return true;
 }
 
 } // namespace
 
-void PrintEditorFacts(const syntax::TranslationUnit& unit,
+bool PrintEditorFacts(const syntax::TranslationUnit& unit,
                       const SourcePositions& positions,
-                      const std::string& unit_id, std::ostream& out, const SemanticGraph* graph,
+                      const std::string& unit_id, cxc::support::DumpOutput& out, const SemanticGraph* graph,
                       const std::string& device, const SourceLexicalUsage* lexical_usage)
 {
     FactsCollector collector;
@@ -193,7 +167,20 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
     }
     struct ShapeQuery { uint32_t location, source, target; const char* context; };
     std::vector<ShapeQuery> shape_queries;
-    std::ostringstream observations;
+    {if(!write_report(out,"{\"format\":\"cxc.editor-facts.v1\",\"unit\":"))return false;}
+    {if(!editor_dump_detail::WriteString(out, unit_id))return false;}
+    if (lexical_usage) {
+        const auto cpu = lexical_usage->cpu_files;
+        const auto gpu = lexical_usage->gpu_files;
+        {if(!write_report(out,",\"lexicalAnalysis\":{\"requested\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out, device))return false;}
+        {if(!write_report(out,",\"status\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out, cpu || gpu ? "computed" : "empty"))return false;}
+        {if(!write_report(out,",\"device\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out, cpu && gpu ? "mixed" : gpu ? "gpu" : cpu ? "cpu" : "none"))return false;}
+        {if(!write_report(out,",\"cpuFiles\":", cpu, ",\"gpuFiles\":", gpu, '}'))return false;}
+    }
+    {if(!write_report(out,",\"columnUnit\":\"byte\",\"observations\":["))return false;}
     bool first = true;
     for (const EditorObservation& observation : collector.observations) {
         const EditorLocation location = observation.written_identifier ?
@@ -201,21 +188,21 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
 				std::string(observation.written_identifier->spelling, observation.written_identifier->length)) :
 			editor_location(positions, observation.location);
         if (!location.hasPoint) continue;
-        if (!first) observations << ',';
+        if (!first) {if(!write_report(out,','))return false;}
         first = false;
-        observations << '{';
-        WriteLocation(observations, location);
+        {if(!write_report(out,'{'))return false;}
+        {if(!WriteLocation(out, location))return false;}
         const bool declaration = observation.kind == EditorObservationKind::Declaration;
         const ExprFacts* expr = observation.expression;
-        observations << ",\"computed\":";
-        WriteTypeId(observations, types, expr ? expr->type : nullptr);
-        observations << ",\"declared\":";
+        {if(!write_report(out,",\"computed\":"))return false;}
+        {if(!WriteTypeId(out, types, expr ? expr->type : nullptr))return false;}
+        {if(!write_report(out,",\"declared\":"))return false;}
         const Type* declared_type=observation.binding ? observation.binding->type : nullptr;
         if(!declared_type && expr && expr->entity && observation.source_expression &&
             (observation.source_expression->kind==syntax::ExprKind::Id ||
              observation.source_expression->kind==syntax::ExprKind::Member))
             declared_type=expr->entity->type;
-        WriteTypeId(observations, types, declared_type);
+        {if(!WriteTypeId(out, types, declared_type))return false;}
         const Type* expected_type=expr ? editor_dump_detail::ExpectedType(*expr) : nullptr;
         const char* expected_context=expected_type ? "conversion" : nullptr;
         const auto context=collector.contextualTypes.find(observation.source_expression);
@@ -227,8 +214,8 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
             case EditorExpectedContext::return_value: expected_context="return-value"; break;
             }
         }
-        observations << ",\"expected\":";
-        WriteTypeId(observations, types, expected_type);
+        {if(!write_report(out,",\"expected\":"))return false;}
+        {if(!WriteTypeId(out, types, expected_type))return false;}
         if (expr && expr->type && shape_queries.size() < 4096) {
             const auto source_id = types.intern(expr->type);
             if (declared_type && shape_queries.size() < 4096)
@@ -237,8 +224,8 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
                 shape_queries.push_back({observation.location,source_id,types.intern(expected_type),"computed-expected"});
         }
         if(expected_context) {
-            observations << ",\"expectedContext\":";
-            editor_dump_detail::WriteString(observations,expected_context);
+            {if(!write_report(out,",\"expectedContext\":"))return false;}
+            {if(!editor_dump_detail::WriteString(out,expected_context))return false;}
         }
         EditorOptionalValueAccess optional_access;
         if (observation.source_expression &&
@@ -249,15 +236,15 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
                 if (last.kind == syntax::NameComponentKind::Identifier && last.identifier) {
                     const auto point = editor_identifier_location(positions, last.location,
                         std::string(last.identifier->spelling,last.identifier->length));
-                    observations << ",\"optionalValueAccess\":{\"state\":";
-                    editor_dump_detail::WriteString(observations,
+                    {if(!write_report(out,",\"optionalValueAccess\":{\"state\":"))return false;}
+                    {if(!editor_dump_detail::WriteString(out,
                         optional_access.state==EditorOptionalState::DisengagedTemporary ?
-                        "disengaged-temporary" : "unknown");
-                    observations << ",\"receiverTypeId\":";
-                    WriteTypeId(observations,types,optional_access.receiver_type);
-                    observations << ",\"member\":{";
-                    WriteLocation(observations,point);
-                    observations << "}}";
+                        "disengaged-temporary" : "unknown"))return false;}
+                    {if(!write_report(out,",\"receiverTypeId\":"))return false;}
+                    {if(!WriteTypeId(out,types,optional_access.receiver_type))return false;}
+                    {if(!write_report(out,",\"member\":{"))return false;}
+                    {if(!WriteLocation(out,point))return false;}
+                    {if(!write_report(out,"}}"))return false;}
                 }
             }
         }
@@ -265,185 +252,148 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
         if (expr && ClassifyEditorConversion(*expr, conversion_kind)) {
             const char* kind = conversion_kind == EditorConversionLint::IntegerRangeExclusion ? "integer-range-exclusion" :
                 conversion_kind == EditorConversionLint::FloatWidthReduction ? "float-width-reduction" : "float-to-int-domain";
-            observations << ",\"conversion\":{\"kind\":";
-            editor_dump_detail::WriteString(observations, kind);
-            observations << ",\"destination\":";
-            WriteTypeId(observations, types, expr->conversion->result);
-            observations << "}";
+            {if(!write_report(out,",\"conversion\":{\"kind\":"))return false;}
+            {if(!editor_dump_detail::WriteString(out, kind))return false;}
+            {if(!write_report(out,",\"destination\":"))return false;}
+            {if(!WriteTypeId(out, types, expr->conversion->result))return false;}
+            {if(!write_report(out,"}"))return false;}
         }
         if(declaration && observation.binding && observation.binding->entity &&
            observation.binding->entity->kind==EntityKind::Function){
             const auto& function=*static_cast<const FunctionEntity*>(observation.binding->entity);
             const auto exception=GetEditorExceptionFacts(function);
             if(exception.noexcept_value!=EditorNoexcept::Unknown)
-                observations<<",\"declaredNoexcept\":"<<(exception.noexcept_value==EditorNoexcept::NonThrowing?"true":"false");
+                {if(!write_report(out,",\"declaredNoexcept\":", (exception.noexcept_value==EditorNoexcept::NonThrowing?"true":"false")))return false;}
         }
         if (declaration && observation.binding) {
             if (const auto* hidden=EditorShadowedBinding(*observation.binding)) {
                 const auto* name=observation.binding->name;
                 const auto* old=hidden->name;
                 if(name && old) {
-                    observations << ",\"localShadow\":{\"name\":";
-                    editor_dump_detail::WriteString(observations,std::string(name->spelling,name->length));
-                    observations << ",\"hiddenDeclaration\":";
-                    editor_dump_detail::WriteString(observations,std::string(old->spelling,old->length));
+                    {if(!write_report(out,",\"localShadow\":{\"name\":"))return false;}
+                    {if(!editor_dump_detail::WriteString(out,std::string(name->spelling,name->length)))return false;}
+                    {if(!write_report(out,",\"hiddenDeclaration\":"))return false;}
+                    {if(!editor_dump_detail::WriteString(out,std::string(old->spelling,old->length)))return false;}
                     const bool same_scope=hidden->declared_in==observation.binding->declared_in;
-                    observations << ",\"sameScope\":"<<(same_scope?"true":"false")
-                        <<",\"nestedScope\":"<<(same_scope?"false":"true")<<",\"distinctSemanticIdentity\":true}";
+                    {if(!write_report(out,",\"sameScope\":", (same_scope?"true":"false"), ",\"nestedScope\":", (same_scope?"false":"true"), ",\"distinctSemanticIdentity\":true}"))return false;}
                 }
             }
         }
         if (observation.danglingReturnObject) {
-            observations << ",\"danglingReferenceReturn\":{\"returnsReference\":true,\"refersToLocalStorage\":true,\"storageDiesAtReturn\":true,\"objectName\":";
+            {if(!write_report(out,",\"danglingReferenceReturn\":{\"returnsReference\":true,\"refersToLocalStorage\":true,\"storageDiesAtReturn\":true,\"objectName\":"))return false;}
             const auto* name=observation.danglingReturnObject->name;
-            editor_dump_detail::WriteString(observations,name?std::string(name->spelling,name->length):std::string());
+            {if(!editor_dump_detail::WriteString(out,name?std::string(name->spelling,name->length):std::string()))return false;}
             const auto owner=entity_identity.find(observation.danglingReturnObject);
-            if(owner!=entity_identity.end())observations<<",\"ownerEntityId\":"<<owner->second;
+            if(owner!=entity_identity.end()){if(!write_report(out,",\"ownerEntityId\":", owner->second))return false;}
             if(observation.danglingReturnType) {
-                observations<<",\"referenceKind\":";
-                editor_dump_detail::WriteString(observations,observation.danglingReturnType->kind==TypeKind::LValueReference?"lvalue":"rvalue");
-                observations<<",\"referenceType\":"<<types.intern(observation.danglingReturnType);
+                {if(!write_report(out,",\"referenceKind\":"))return false;}
+                {if(!editor_dump_detail::WriteString(out,observation.danglingReturnType->kind==TypeKind::LValueReference?"lvalue":"rvalue"))return false;}
+                {if(!write_report(out,",\"referenceType\":", types.intern(observation.danglingReturnType)))return false;}
             }
             const auto declaration=declaration_locations.find(observation.danglingReturnObject);
             if(declaration!=declaration_locations.end()) {
                 const auto owner_point=editor_location(positions,declaration->second);
-                if(owner_point.hasPoint){observations<<",\"ownerLocation\":{";WriteLocation(observations,owner_point);observations<<'}';}
+                if(owner_point.hasPoint){{if(!write_report(out,",\"ownerLocation\":{"))return false;}{if(!WriteLocation(out,owner_point))return false;}{if(!write_report(out,'}'))return false;}}
             }
-            observations << '}';
+            {if(!write_report(out,'}'))return false;}
         }
         if (observation.discardedNonvoidCall) {
-            observations << ",\"ignoredResult\":{\"nonvoid\":true,\"nodiscard\":"
-                << (expr && HasEditorNodiscardContract(expr->entity) ? "true" : "false")
-                << ",\"standaloneExpressionStatement\":true";
+            {if(!write_report(out,",\"ignoredResult\":{\"nonvoid\":true,\"nodiscard\":", (expr && HasEditorNodiscardContract(expr->entity) ? "true" : "false"), ",\"standaloneExpressionStatement\":true"))return false;}
             if (expr) if (const auto reason=EditorNodiscardReason(expr->entity)) {
-                observations << ",\"reason\":";
-                editor_dump_detail::WriteString(observations,*reason);
+                {if(!write_report(out,",\"reason\":"))return false;}
+                {if(!editor_dump_detail::WriteString(out,*reason))return false;}
             }
-            observations << '}';
+            {if(!write_report(out,'}'))return false;}
         }
         if (expr) {
             const auto call = DescribeEditorCall(*expr, types);
             if (call.available) {
-                observations << ",\"callContext\":{\"returnType\":" << call.return_type
-                    << ",\"arityKnown\":" << (call.arity_known ? "true" : "false")
-                    << ",\"variadic\":" << (call.variadic ? "true" : "false") << ",\"parameters\":[";
+                {if(!write_report(out,",\"callContext\":{\"returnType\":", call.return_type, ",\"arityKnown\":", (call.arity_known ? "true" : "false"), ",\"variadic\":", (call.variadic ? "true" : "false"), ",\"parameters\":["))return false;}
                 for (std::size_t index = 0; index < call.parameters.size(); ++index) {
-                    if (index) observations << ',';
+                    if (index) {if(!write_report(out,','))return false;}
                     const auto& parameter = call.parameters[index];
-                    observations << "{\"position\":" << parameter.position << ",\"type\":" << parameter.type
-                        << ",\"name\":";
-                    editor_dump_detail::WriteString(observations, parameter.name);
-                    observations << '}';
+                    {if(!write_report(out,"{\"position\":", parameter.position, ",\"type\":", parameter.type, ",\"name\":"))return false;}
+                    {if(!editor_dump_detail::WriteString(out, parameter.name))return false;}
+                    {if(!write_report(out,'}'))return false;}
                 }
-                observations << "]}";
+                {if(!write_report(out,"]}"))return false;}
             }
         }
         const auto* observed_entity = observation.binding ? observation.binding->entity : expr ? expr->entity : nullptr;
         const auto constraints = SummarizeEditorConstraintObservations(observed_entity);
         if (constraints.template_head_known || constraints.predicate_known) {
-            observations << ",\"constraintContext\":{\"templateHeadKnown\":" << (constraints.template_head_known?"true":"false")
-                << ",\"parameterCount\":" << constraints.parameter_count
-                << ",\"predicateKnown\":" << (constraints.predicate_known?"true":"false")
-                << ",\"hasDefinition\":" << (constraints.has_definition?"true":"false")
-                << ",\"hasTrailing\":" << (constraints.has_trailing?"true":"false")
-                << ",\"typeConstraintCount\":" << constraints.type_constraint_count
-                << ",\"normalizationState\":" << unsigned(constraints.normalization_state)
-                << ",\"parameters\":[";
+            {if(!write_report(out,",\"constraintContext\":{\"templateHeadKnown\":", (constraints.template_head_known?"true":"false"), ",\"parameterCount\":", constraints.parameter_count, ",\"predicateKnown\":", (constraints.predicate_known?"true":"false"), ",\"hasDefinition\":", (constraints.has_definition?"true":"false"), ",\"hasTrailing\":", (constraints.has_trailing?"true":"false"), ",\"typeConstraintCount\":", constraints.type_constraint_count, ",\"normalizationState\":", unsigned(constraints.normalization_state), ",\"parameters\":["))return false;}
             for(std::size_t index=0;index<constraints.parameters.size();++index) {
-                if(index)observations<<',';
+                if(index){if(!write_report(out,','))return false;}
                 const auto& parameter=constraints.parameters[index];
-                observations<<"{\"position\":"<<parameter.index<<",\"depth\":"<<parameter.depth<<",\"kind\":";
-                editor_dump_detail::WriteString(observations,parameter.template_template?"template":parameter.non_type?"value":"type");
-                observations<<",\"pack\":"<<(parameter.pack?"true":"false")
-                    <<",\"hasValueType\":"<<(parameter.has_value_type?"true":"false")<<'}';
+                {if(!write_report(out,"{\"position\":", parameter.index, ",\"depth\":", parameter.depth, ",\"kind\":"))return false;}
+                {if(!editor_dump_detail::WriteString(out,parameter.template_template?"template":parameter.non_type?"value":"type"))return false;}
+                {if(!write_report(out,",\"pack\":", (parameter.pack?"true":"false"), ",\"hasValueType\":", (parameter.has_value_type?"true":"false"), '}'))return false;}
             }
-            observations<<"]}";
+            {if(!write_report(out,"]}"))return false;}
         }
         const auto found = entity_at.find(OccurrenceKey(observation.kind, observation.location));
         if (found != entity_at.end() && found->second)
-            observations << ",\"entity\":" << std::to_string(found->second);
-        observations << ",\"kind\":\"" << (declaration ? "declaration" : "expression") << "\"}";
+            {if(!write_report(out,",\"entity\":", std::to_string(found->second)))return false;}
+        {if(!write_report(out,",\"kind\":\"", (declaration ? "declaration" : "expression"), "\"}"))return false;}
     }
 
-    out << "{\"format\":\"cxc.editor-facts.v1\",\"unit\":";
-    editor_dump_detail::WriteString(out, unit_id);
-    if (lexical_usage) {
-        const auto cpu = lexical_usage->cpu_files;
-        const auto gpu = lexical_usage->gpu_files;
-        out << ",\"lexicalAnalysis\":{\"requested\":";
-        editor_dump_detail::WriteString(out, device);
-        out << ",\"status\":";
-        editor_dump_detail::WriteString(out, cpu || gpu ? "computed" : "empty");
-        out << ",\"device\":";
-        editor_dump_detail::WriteString(out, cpu && gpu ? "mixed" : gpu ? "gpu" : cpu ? "cpu" : "none");
-        out << ",\"cpuFiles\":" << cpu << ",\"gpuFiles\":" << gpu << '}';
-    }
-    out << ",\"columnUnit\":\"byte\",\"observations\":[" << observations.str() << "],\"types\":[";
+    {if(!write_report(out,"],\"types\":["))return false;}
     first = true;
     for (const EditorTypeRow& row : types.rows()) {
-        if (!first) out << ',';
+        if (!first) {if(!write_report(out,','))return false;}
         first = false;
-        out << "{\"id\":" << std::to_string(row.id) << ",\"spelling\":";
-        editor_dump_detail::WriteString(out, row.spelling);
-        out<<",\"kind\":"<<std::to_string(static_cast<unsigned>(row.kind))
-           <<",\"cv\":"<<static_cast<unsigned>(row.cv)
-           <<",\"refQualifier\":"<<static_cast<unsigned>(row.ref)
-           <<",\"element\":"<<row.element_id<<",\"variadic\":"<<(row.variadic?"true":"false")
-           <<",\"parameters\":[";
-        for(std::size_t i=0;i<row.parameter_ids.size();++i){if(i)out<<',';out<<row.parameter_ids[i];}
-        out<<']';
-        if(row.kind==TypeKind::MemberPointer)out<<",\"owner\":"<<row.owner_id;
-        out<<",\"typeKindName\":";
-        editor_dump_detail::WriteString(out,std::string(editor_type_kind_name(row.kind)));
-        out<<",\"typeAttributes\":"<<editor_type_attributes_json(*row.type);
+        {if(!write_report(out,"{\"id\":", std::to_string(row.id), ",\"spelling\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out, row.spelling))return false;}
+        {if(!write_report(out,",\"kind\":", std::to_string(static_cast<unsigned>(row.kind)), ",\"cv\":", static_cast<unsigned>(row.cv), ",\"refQualifier\":", static_cast<unsigned>(row.ref), ",\"element\":", row.element_id, ",\"variadic\":", (row.variadic?"true":"false"), ",\"parameters\":["))return false;}
+        for(std::size_t i=0;i<row.parameter_ids.size();++i){if(i){if(!write_report(out,','))return false;}{if(!write_report(out,row.parameter_ids[i]))return false;}}
+        {if(!write_report(out,']'))return false;}
+        if(row.kind==TypeKind::MemberPointer){if(!write_report(out,",\"owner\":", row.owner_id))return false;}
+        {if(!write_report(out,",\"typeKindName\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out,std::string(editor_type_kind_name(row.kind))))return false;}
+        {if(!write_report(out,",\"typeAttributes\":", editor_type_attributes_json(*row.type)))return false;}
         const auto display=SpellEditorType(row.type);
-        if(display.status==EditorTypeSpellingStatus::Supported){out<<",\"cppSpelling\":";editor_dump_detail::WriteString(out,display.spelling);}
-        out<<'}';
+        if(display.status==EditorTypeSpellingStatus::Supported){{if(!write_report(out,",\"cppSpelling\":"))return false;}{if(!editor_dump_detail::WriteString(out,display.spelling))return false;}}
+        {if(!write_report(out,'}'))return false;}
     }
-    out << "],\"entities\":[";
+    {if(!write_report(out,"],\"entities\":["))return false;}
     first = true;
     for (const EditorEntityRow& row : entities.entities) {
-        if (!first) out << ',';
+        if (!first) {if(!write_report(out,','))return false;}
         first = false;
-        out << "{\"id\":" << std::to_string(row.id)
-            << ",\"kind\":" << std::to_string(static_cast<unsigned>(row.kind))
-            << ",\"storageFlags\":" << static_cast<unsigned>(row.storage)
-            << ",\"isVariable\":" << (row.is_variable ? "true" : "false")
-            << ",\"isFunction\":" << (row.is_function ? "true" : "false")
-            << ",\"constexprState\":" << static_cast<unsigned>(row.constexpr_state)
-            << ",\"noexceptState\":" << static_cast<unsigned>(row.noexcept_state);
+        {if(!write_report(out,"{\"id\":", std::to_string(row.id), ",\"kind\":", std::to_string(static_cast<unsigned>(row.kind)), ",\"storageFlags\":", static_cast<unsigned>(row.storage), ",\"isVariable\":", (row.is_variable ? "true" : "false"), ",\"isFunction\":", (row.is_function ? "true" : "false"), ",\"constexprState\":", static_cast<unsigned>(row.constexpr_state), ",\"noexceptState\":", static_cast<unsigned>(row.noexcept_state)))return false;}
         if (!row.name.empty()) {
-            out << ",\"name\":";
-            editor_dump_detail::WriteString(out, row.name);
+            {if(!write_report(out,",\"name\":"))return false;}
+            {if(!editor_dump_detail::WriteString(out, row.name))return false;}
         }
-        out << '}';
+        {if(!write_report(out,'}'))return false;}
     }
     EditorInlayCollector inlays(unit_id);
     const auto inlayFacts=inlays.collect(collector.inlayObservations,
         [](const Identifier* name){return std::string(name->spelling,name->length);});
-    out << "],\"inlayObservations\":[";
+    {if(!write_report(out,"],\"inlayObservations\":["))return false;}
     first=true;
     for(const auto& fact:inlayFacts.facts) {
         const auto location=editor_location(positions,fact.location);
         if(!location.hasPoint || fact.typeSpelling.empty())continue;
-        if(!first)out<<',';
-        first=false;out<<'{';
-        WriteLocation(out,location);
-        out<<",\"kind\":\"auto\",\"type\":";
-        editor_dump_detail::WriteString(out,fact.typeSpelling);
-        out<<",\"name\":";
-        editor_dump_detail::WriteString(out,fact.name);out<<'}';
+        if(!first){if(!write_report(out,','))return false;}
+        first=false;{if(!write_report(out,'{'))return false;}
+        {if(!WriteLocation(out,location))return false;}
+        {if(!write_report(out,",\"kind\":\"auto\",\"type\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out,fact.typeSpelling))return false;}
+        {if(!write_report(out,",\"name\":"))return false;}
+        {if(!editor_dump_detail::WriteString(out,fact.name))return false;}{if(!write_report(out,'}'))return false;}
     }
-    out << "],\"noexceptThrows\":[";
+    {if(!write_report(out,"],\"noexceptThrows\":["))return false;}
     first=true;
     for(const auto point:collector.noexceptThrows){
         const auto location=editor_location(positions,point);
         if(!location.hasPoint)continue;
-        if(!first)out<<',';
-        first=false;out<<'{';WriteLocation(out,location);
-        out<<",\"nonthrowing\":true,\"escapesBoundary\":true}";
+        if(!first){if(!write_report(out,','))return false;}
+        first=false;{if(!write_report(out,'{'))return false;}{if(!WriteLocation(out,location))return false;}
+        {if(!write_report(out,",\"nonthrowing\":true,\"escapesBoundary\":true}"))return false;}
     }
-    out << ']';
+    {if(!write_report(out,']'))return false;}
     if (graph) {
         using namespace cxc::gpu_compile;
         std::vector<EditorScopeBatchPoint> points;
@@ -456,25 +406,24 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
                 std::string(name->spelling,name->length)});
         }
         const auto batch = describe_editor_scope_batch(*graph, points, device);
-        out << ",\"scopeLookups\":{\"requested\":"; editor_dump_detail::WriteString(out,batch.requested);
-        out << ",\"device\":"; editor_dump_detail::WriteString(out,batch.used);
-        out << ",\"status\":"; editor_dump_detail::WriteString(out,batch.status);
-        if (!batch.error.empty()) { out << ",\"error\":"; editor_dump_detail::WriteString(out,batch.error); }
-        out << ",\"rows\":[";
+        {if(!write_report(out,",\"scopeLookups\":{\"requested\":"))return false;} {if(!editor_dump_detail::WriteString(out,batch.requested))return false;}
+        {if(!write_report(out,",\"device\":"))return false;} {if(!editor_dump_detail::WriteString(out,batch.used))return false;}
+        {if(!write_report(out,",\"status\":"))return false;} {if(!editor_dump_detail::WriteString(out,batch.status))return false;}
+        if (!batch.error.empty()) { {if(!write_report(out,",\"error\":"))return false;} {if(!editor_dump_detail::WriteString(out,batch.error))return false;} }
+        {if(!write_report(out,",\"rows\":["))return false;}
         bool first_row = true;
         for (const auto& row : batch.rows) {
             const auto location = editor_location(positions, row.point.location);
             if (!location.hasPoint) continue;
-            if (!first_row) out << ',';
+            if (!first_row) {if(!write_report(out,','))return false;}
             first_row = false;
-            out << '{'; WriteLocation(out,location);
-            out << ",\"scopeId\":" << row.point.scope << ",\"name\":";
-            editor_dump_detail::WriteString(out,row.point.name);
-            out << ",\"state\":"; editor_dump_detail::WriteString(out,row.state);
-            out << ",\"resolvedScopeId\":" << row.resolved_scope << ",\"matchCount\":" << row.matches
-                << ",\"unsupportedFlags\":" << row.unsupported << '}';
+            {if(!write_report(out,'{'))return false;} {if(!WriteLocation(out,location))return false;}
+            {if(!write_report(out,",\"scopeId\":", row.point.scope, ",\"name\":"))return false;}
+            {if(!editor_dump_detail::WriteString(out,row.point.name))return false;}
+            {if(!write_report(out,",\"state\":"))return false;} {if(!editor_dump_detail::WriteString(out,row.state))return false;}
+            {if(!write_report(out,",\"resolvedScopeId\":", row.resolved_scope, ",\"matchCount\":", row.matches, ",\"unsupportedFlags\":", row.unsupported, '}'))return false;}
         }
-        out << "]}";
+        {if(!write_report(out,"]}"))return false;}
     }
     if (!shape_queries.empty()) {
         using namespace cxc::gpu_compile;
@@ -524,28 +473,29 @@ void PrintEditorFacts(const syntax::TranslationUnit& unit,
         for (const auto& query : shape_queries) material.pairs.push_back({index(query.source),index(query.target)});
         const auto requested = device=="gpu" ? Device::gpu : device=="auto" ? Device::automatic : Device::cpu;
         auto result = type_shape_equal(material,requested);
-        out << ",\"typeShapeQueries\":{\"requested\":"; editor_dump_detail::WriteString(out,device);
-        out << ",\"device\":"; editor_dump_detail::WriteString(out,result.used==Device::gpu?"gpu":"cpu");
-        out << ",\"status\":"; editor_dump_detail::WriteString(out,result?"computed":"unavailable");
-        if(!result) {out<<",\"error\":";editor_dump_detail::WriteString(out,result.error);}
-        out << ",\"rows\":[";
+        {if(!write_report(out,",\"typeShapeQueries\":{\"requested\":"))return false;} {if(!editor_dump_detail::WriteString(out,device))return false;}
+        {if(!write_report(out,",\"device\":"))return false;} {if(!editor_dump_detail::WriteString(out,result.used==Device::gpu?"gpu":"cpu"))return false;}
+        {if(!write_report(out,",\"status\":"))return false;} {if(!editor_dump_detail::WriteString(out,result?"computed":"unavailable"))return false;}
+        if(!result) {{if(!write_report(out,",\"error\":"))return false;}{if(!editor_dump_detail::WriteString(out,result.error))return false;}}
+        {if(!write_report(out,",\"rows\":["))return false;}
         bool first_shape=true;
         if(result) for(std::size_t i=0;i<shape_queries.size() && i<result.value.size();++i) {
             const auto& query=shape_queries[i];
             const auto location=editor_location(positions,query.location);
             if(!location.hasPoint)continue;
-            if(!first_shape)out<<',';first_shape=false;
-            out<<'{';WriteLocation(out,location);
-            out<<",\"sourceTypeId\":"<<query.source<<",\"targetTypeId\":"<<query.target<<",\"context\":";
-            editor_dump_detail::WriteString(out,query.context);
-            out<<",\"shapeEquality\":";
+            if(!first_shape){if(!write_report(out,','))return false;}first_shape=false;
+            {if(!write_report(out,'{'))return false;}{if(!WriteLocation(out,location))return false;}
+            {if(!write_report(out,",\"sourceTypeId\":", query.source, ",\"targetTypeId\":", query.target, ",\"context\":"))return false;}
+            {if(!editor_dump_detail::WriteString(out,query.context))return false;}
+            {if(!write_report(out,",\"shapeEquality\":"))return false;}
             const auto answer=result.value[i];
-            editor_dump_detail::WriteString(out,answer==TypeShapeEquality::equal?"equal":answer==TypeShapeEquality::different?"different":"unknown");
-            out<<'}';
+            {if(!editor_dump_detail::WriteString(out,answer==TypeShapeEquality::equal?"equal":answer==TypeShapeEquality::different?"different":"unknown"))return false;}
+            {if(!write_report(out,'}'))return false;}
         }
-        out<<"]}";
+        {if(!write_report(out,"]}"))return false;}
     }
-    out << '}';
+    {if(!write_report(out,'}'))return false;}
+    return cxc::support::byte_output::good(out);
 }
 
 } // namespace sema

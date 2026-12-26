@@ -36,6 +36,8 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictScopeFinding> findings;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
+    std::vector<const FunctionEntity*> checked_static_members;
+    std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;
     std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<NativeStrictCallEdge> runtime_edges;
@@ -73,6 +75,7 @@ struct NativeStrictScopeResult
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,static_member_runtime_calls=0,static_member_demand_checks=0;
     std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;
     std::size_t borrow_forward_checks=0, borrow_read_checks=0;
     std::size_t external_summary_checks=0, external_summary_reuses=0;

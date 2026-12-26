@@ -354,3 +354,22 @@ char_traits_core.hpp12:1, 11.349604168 s and 64 complete findings (zero
 omitted). No accepted original object, link, target, or full Native
 generation. Worker provider and concurrent execution remain unmerged and
 unproved; independent guard/lease evidence is recorded in its own drafts.
+
+## CP27 actual bounded proof and original source inventory
+The coherent maintenance candidate built9 CXX +1 link44.291700635 s
+and installed0.799740152 s. The scoped static-member proof initially
+refused actual ordinary non-template direct member demands (not an
+instantiation flag). Exact source correction, one CXX+1 link12.034206129 s,
+produced35002072 B, three config stamps unchanged across both builds.
+Matching final selected install1.695182707 s/35519001 B, shared38 actual
+headers/77960 B. Actual strict/ordinary static-member/traits gate15/15
+passed in5.085801275 s including exact negative controls; the independent
+production editor route6/6 (stdout/file3875 B byte-identical, three alias
+refusals and parse failure preserving prior file) was retained from the
+first coherent candidate; no repeated run after unrelated proof correction.
+Original actual CXC source inventory709/14136432 B, first original
+char_traits_core.hpp13:1 class still refused, 64 complete findings (zero
+omitted) in7.785944019 s, outer8.022768918 s. No object/link/target or
+accepted Native generation. Isolated worker link/run evidence remains
+separate from the canonical product; this checkpoint does not integrate
+worker providers.

@@ -116,6 +116,9 @@ class Check {
     std::unordered_set<const ClassEntity*> type_only_patterns_;
     std::unordered_set<const ClassEntity*> inert_byte_records_;
     std::unordered_set<const ClassEntity*> inert_opaque_classes_;
+    std::unordered_set<const ClassEntity*> static_scalar_classes_;
+    std::unordered_map<const FunctionEntity*,Definition> static_scalar_members_;
+    std::unordered_map<const FunctionEntity*,std::unordered_set<const FunctionEntity*>> static_direct_demands_;
     const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
@@ -350,7 +353,7 @@ class Check {
         return true;
     }
     void check_inert_demands() {
-        if(type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty())return;
+        if(type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty()&&static_scalar_classes_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
@@ -363,6 +366,12 @@ class Check {
                 if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
                     const auto* cls=static_cast<const ClassEntity*>(scope->entity);
                     const auto* facts=cls->templ;
+                    if(static_scalar_classes_.contains(cls)) {
+                        ++out_.static_member_demand_checks;
+                        if(!node->call||!static_scalar_members_.contains(f)||!definitions_.contains(f)) {
+                            unknown(UINT32_MAX,"static scalar class demand lacks a checked same-TU direct member body");return;
+                        }
+                    }
                     if(inert_byte_records_.contains(cls)) {
                         unknown(UINT32_MAX,"runtime member demand from checked inert byte record is outside Native scope");return;
                     }
@@ -432,8 +441,32 @@ class Check {
     // Called only with the actual selected typed FunctionEntity from a
     // direct call. A demanded, completed same-TU instantiation must have
     // its own typed cloned FunctionBody, distinct from the primary syntax.
+    bool direct_static_demand(const FunctionEntity* f,uint32_t loc) {
+        if(!function_)return false;
+        // Analyzer::function_body records odr-use for inline members in
+        // their own demand list; bodies always emitted use root demands.
+        // definition_demanded is an instantiation flag, not this ordinary
+        // non-template body's actual selected-call evidence.
+        const auto* owner=function_->inline_member?function_:nullptr;
+        auto [it,inserted]=static_direct_demands_.try_emplace(owner);
+        if(inserted)for(const auto* node=owner?owner->demands:graph_.root_demands;node;node=node->next) {
+            if(!step(loc))return false;
+            if(node->function&&node->call&&static_scalar_members_.contains(node->function))
+                it->second.insert(node->function);
+        }
+        return it->second.contains(f);
+    }
     bool demanded_definition(const FunctionEntity* f,uint32_t loc) {
         if(!f)return false;
+        if(const auto stored=static_scalar_members_.find(f);stored!=static_scalar_members_.end()) {
+            if(summaries_||!direct_static_demand(f,loc)||!f->defined||f->unanalyzed_body||
+               !f->scope||f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||
+               !f->body||!f->body->body||f->body->body!=stored->second.body->body||
+               f->body->try_block||f->body->ctor_initializer||f->body->reserved_call)
+                return false;
+            if(definitions_.emplace(f,stored->second).second)order_.push_back(f);
+            return true;
+        }
         if(definitions_.contains(f)) {
             if(f->instantiated)++out_.template_instance_reuses;
             return true;
@@ -762,6 +795,70 @@ class Check {
     // A named, still incomplete namespace record has a semantic identity
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
+    bool static_scalar_class(const ClassDecl& decl) {
+        const auto& spec=decl.specifier;
+        const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
+        if(summaries_||!written||written->key!=TokenKind::KW_STRUCT||!plain_name(written->name)||
+           written->name->qualified()||written->final||written->has_base_clause||
+           !written->bases.empty()||written->attributes||written->pack||written->members.empty()||
+           written->members.size>64)return false;
+        const ClassEntity* cls=nullptr;
+        std::vector<std::pair<const FunctionEntity*,Definition>> methods;
+        for(const auto* d:written->members) {
+            if(!d||!step(decl.location))return false;
+            if(d->kind==DeclKind::Access) {
+                if(static_cast<const AccessDecl&>(*d).access!=TokenKind::KW_PUBLIC)return false;
+                continue;
+            }
+            if(d->kind!=DeclKind::Function)return false;
+            const auto& m=static_cast<const FunctionDecl&>(*d);
+            const auto* b=m.declared;
+            const auto* f=function(b);
+            const auto* owner=f?f->owner:nullptr;
+            const auto* sig=f&&f->type?f->type->canonical:nullptr;
+            if(!f||!owner||owner->kind!=ScopeKind::Class||!owner->entity||owner->entity->kind!=EntityKind::Class||
+               !b||b->declared_in!=owner||b->access!=Access::Public||!binding_identity(b)||
+               !f->name||b->name!=f->name||!f->member||!f->is_static||f->has_implicit_object()||
+               f->explicit_object||f->is_virtual||f->constructor||f->destructor||f->implicit||
+               f->templated||f->instantiated||f->deleted||f->is_consteval||!f->defined||
+               f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||
+               !f->inline_member||m.attributes||!m.body.body||m.body.try_block||
+               m.body.ctor_initializer||m.body.reserved_call||!explicit_abi_supported(f)||
+               !sig||sig->kind!=TypeKind::Function||sig->variadic||sig->function_cv||
+               !scalar(sig->element,true)||!checked_type(sig->element)||sig->param_count>8)return false;
+            for(uint32_t i=0;i<sig->param_count;++i) {
+                if(!step(d->location)||!scalar(sig->params[i])||!checked_type(sig->params[i])||
+                   (f->default_arguments&&f->default_arguments[i]))return false;
+            }
+            const auto* actual=static_cast<const ClassEntity*>(owner->entity);
+            if(cls&&actual!=cls)return false;
+            cls=actual;
+            const auto* entry=graph_.names.find(owner,f->name);
+            // This first scope deliberately excludes overload sets and
+            // any inherited/using member. One exact actual binding.
+            if(!entry||!entry->functions||entry->functions->next||!entry->functions->binding||
+               entry->functions->binding->entity!=f||entry->functions->binding->declared_in!=owner||
+               !binding_identity(entry->functions->binding))return false;
+            methods.push_back({f,{&m.body,d->location}});
+        }
+        if(methods.empty()||!cls||!cls->name||cls->name!=written->name->last().identifier||
+           !cls->owner||cls->owner->kind!=ScopeKind::Namespace||!cls->scope||cls->scope->entity!=cls||
+           cls->key!=TokenKind::KW_STRUCT||!cls->complete||!cls->empty||cls->anonymous||cls->templ||
+           cls->members||cls->member_count||cls->bases||cls->base_count||cls->dynamic||cls->polymorphic||
+           cls->user_declared_constructor||cls->members_initialized||cls->has_conversion_functions||
+           cls->dependent_bases||cls->inherits_constructors||cls->alignment_request||cls->pack||cls->packed||
+           cls->may_alias||!cls->type||cls->type->kind!=TypeKind::Class||cls->type->entity!=cls||
+           cls->type->cv||cls->type->dependence==2||!checked_type(cls->type))return false;
+        const auto* entry=graph_.names.find(cls->owner,cls->name);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||tag->kind!=BindingKind::Type||tag->entity!=cls||tag->declared_in!=cls->owner||
+           tag->name!=cls->name||!binding_identity(tag)||static_scalar_classes_.contains(cls))return false;
+        for(const auto& m:methods)if(static_scalar_members_.contains(m.first))return false;
+        static_scalar_classes_.insert(cls);
+        for(const auto& m:methods)static_scalar_members_.emplace(m);
+        ++out_.static_member_class_checks;out_.static_member_declaration_checks+=methods.size();
+        return true; // No object layout or class_shapes_ admission.
+    }
     bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
         if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
            !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
@@ -1951,6 +2048,10 @@ class Check {
                         if(!constant_initializer) {
                             ++out_.runtime_call_checks;
                             if(summaries_)out_.runtime_edges.push_back({function_,callee,e->location});
+                            if(static_scalar_members_.contains(callee)) {
+                                out_.static_member_calls.push_back({function_,callee,e->location});
+                                ++out_.static_member_runtime_calls;
+                            }
                         }
                         if(callee->instantiated)++out_.template_call_checks;
                         if(const auto* predicate=callee->constraint_predicate) {
@@ -2488,7 +2589,8 @@ class Check {
             case DeclKind::Enum:enum_declaration(static_cast<const EnumDecl&>(*d));break;
             case DeclKind::Class:
                 if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
-                   !inert_byte_record(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
+                   !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
+                   !static_scalar_class(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
                 break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
@@ -2645,6 +2747,9 @@ public:
                 else if(f->nothrow)++out_.noexcept_function_checks;
             }
             out_.checked_functions.push_back(f);
+            if(static_scalar_members_.contains(f)) {
+                out_.checked_static_members.push_back(f);++out_.static_member_body_checks;
+            }
             if(!explicit_abi_supported(f))
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;

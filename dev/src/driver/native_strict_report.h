@@ -84,6 +84,9 @@ struct NativeStrictReport {
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
+        static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
+        static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
     uint64_t integer_rule_functions=0,integer_rule_checks=0,integer_rule_proved=0,integer_rule_work_steps=0,integer_rule_state_cells=0;
     uint64_t shared_loan_checks=0,exclusive_loan_checks=0,lexical_loan_ends=0,mutable_alias_writes=0;
     std::vector<NativeStrictDiagnostic> findings;
@@ -112,6 +115,8 @@ struct NativeStrictReport {
         wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
         inert_record_bytes==inert_record_field_checks&&inert_record_declaration_checks<=inert_record_field_checks&&
         (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
+        static_member_class_checks<=static_member_declaration_checks&&static_member_body_checks<=static_member_declaration_checks&&
+        static_member_body_checks==static_member_abi_checks+static_member_constant_only_checks&&static_member_runtime_calls==static_member_lowir_calls&&
         type_only_template_checks==type_only_template_alias_checks&&type_only_template_partial_checks<=type_only_template_checks&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
         (!enum_parameter_checks||enum_declaration_checks)&&
@@ -133,7 +138,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -225,6 +230,15 @@ struct NativeStrictReport {
             << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
             << ",\"lexicalLoanEnds\":" << lexical_loan_ends
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
+            << ",\"staticMemberClassChecks\":" << static_member_class_checks
+            << ",\"staticMemberDeclarationChecks\":" << static_member_declaration_checks
+            << ",\"staticMemberBodyChecks\":" << static_member_body_checks
+            << ",\"staticMemberRuntimeCalls\":" << static_member_runtime_calls
+            << ",\"staticMemberDemandChecks\":" << static_member_demand_checks
+            << ",\"staticMemberAbiChecks\":" << static_member_abi_checks
+            << ",\"staticMemberConstantOnlyChecks\":" << static_member_constant_only_checks
+            << ",\"staticMemberLowirCalls\":" << static_member_lowir_calls
+            << ",\"staticMemberLowirWork\":" << static_member_lowir_work
             << ",\"sdkInertOpaqueAliasChecks\":" << sdk_inert_opaque_alias_checks
             << ",\"sdkInertOpaqueForwardChecks\":" << sdk_inert_opaque_forward_checks
             << ",\"sdkInertOpaqueDemandChecks\":" << sdk_inert_opaque_demand_checks

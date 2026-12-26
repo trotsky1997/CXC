@@ -2,6 +2,7 @@
 
 #include "driver/host_environment.h"
 #include "driver/native_output_transaction.h"
+#include "driver/editor_facts_output.h"
 #include "gpu_compile/native_compile_facts.hpp"
 #include "driver/cli_value_options.h"
 #include "driver/host_link.h"
@@ -32,7 +33,6 @@
 #if CPPGM_TELEMETRY_ENABLED
 #include "support/peak_rss.h"
 #endif
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -1295,34 +1295,23 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		return EXIT_FAILURE;
 	}
 	SourcePreprocessors preprocessors(invocation);
-	// Standalone editor facts retain their independent output contract.
-	// A semantic dump is a whole-program artifact; never truncate an input
-	// or publish partial analysis, including a later translation-unit error.
+	// Explicit file artifacts (including editor facts) stage once and publish
+	// only complete output. Stdout editor facts borrow the live standard sink.
 	const auto aliases_output = [&](const string& path) {
 		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile, path);
 	};
-	driver::NativeOutputTransaction transaction(invocation.outfile);
-	ofstream output_file;
-	ostream* editor_output = &cout;
-	if (!editor_facts)
-	{
-		for (const auto& path : invocation.inputs)
-			if (aliases_output(path)) {
+	driver::SemanticArtifactOutput artifact(invocation.outfile,editor_facts);
+	if(artifact.file_destination())
+		for(const auto& path:invocation.inputs)
+			if(aliases_output(path)) {
 				cerr << "ERROR: semantic output aliases source input: " << path << endl;
 				return EXIT_FAILURE;
 			}
-		if (!transaction.open()) {
-			cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
-			return EXIT_FAILURE;
-		}
-		if(!dump_bytes::write_report(transaction.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
+	if(!artifact.open()) {
+		cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
 	}
-	else if (!invocation.outfile.empty() && invocation.outfile != "-")
-	{
-		output_file.open(invocation.outfile, ios::binary);
-		if (!output_file) { cerr << "ERROR: cannot open semantic output file" << endl; return EXIT_FAILURE; }
-		editor_output = &output_file;
-	}
+	if(!editor_facts&&!dump_bytes::write_report(artifact.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1335,7 +1324,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				cerr << "ERROR: " << unit.error() << endl;
 				return EXIT_FAILURE;
 			}
-			if (!editor_facts)
+			if (artifact.file_destination())
 				for (const auto& header : unit.dependency_headers(true))
 					if (aliases_output(header)) {
 						cerr << "ERROR: semantic output aliases included header: " << header << endl;
@@ -1377,11 +1366,11 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			if (editor_facts)
 			{
 				const auto lexical_usage = unit.lexical_usage();
-				sema::PrintEditorFacts(unit.tree(), unit.positions(), invocation.inputs[i], *editor_output, &graph,
-					editor_device, &lexical_usage);
+				if(!sema::PrintEditorFacts(unit.tree(),unit.positions(),invocation.inputs[i],artifact.output(),&graph,
+					editor_device,&lexical_usage))return EXIT_FAILURE;
 			}
 			else {
-				auto& out=transaction.output();
+				auto& out=artifact.output();
 				if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
 				   !sema::PrintSemanticsDump(unit.tree(),graph,out)||
 				   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
@@ -1399,15 +1388,11 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			return EXIT_FAILURE;
 		}
 	}
-	if (!editor_facts) {
-		if (!transaction.commit()) {
-			cerr << "ERROR: cannot publish semantic output: " << invocation.outfile << endl;
-			return EXIT_FAILURE;
-		}
-		return EXIT_SUCCESS;
+	if(!artifact.finish()) {
+		cerr << "ERROR: cannot finish semantic output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
 	}
-	editor_output->flush();
-	return *editor_output ? EXIT_SUCCESS : EXIT_FAILURE;
+	return EXIT_SUCCESS;
 }
 
 bool consume_flag(vector<string>& args, const char* flag)

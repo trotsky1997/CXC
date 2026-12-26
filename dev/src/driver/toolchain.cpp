@@ -2215,7 +2215,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return false;
                 }
             }
-            std::vector<const sema::FunctionEntity*> checked_functions;
+            std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<sema::NativeStrictCallEdge> static_member_calls;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
@@ -2367,6 +2368,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
+                checked_static_members=std::move(result.checked_static_members);
+                static_member_calls=std::move(result.static_member_calls);
+                strict->static_member_class_checks+=result.static_member_class_checks;
+                strict->static_member_declaration_checks+=result.static_member_declaration_checks;
+                strict->static_member_body_checks+=result.static_member_body_checks;
+                strict->static_member_runtime_calls+=result.static_member_runtime_calls;
+                strict->static_member_demand_checks+=result.static_member_demand_checks;
                 strict->statements += result.statements;
                 strict->expressions += result.expressions;
                 strict->returns += result.returns;
@@ -2428,6 +2436,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // constant-call observation can be counted as compile-only.
                 std::unordered_set<const sema::FunctionEntity*> remaining(
                     checked_functions.begin(),checked_functions.end());
+                const std::unordered_set<const sema::FunctionEntity*> static_members(checked_static_members.begin(),checked_static_members.end());
                 std::unordered_set<uint32_t> indices;
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
                 std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities,array_view_entities;
@@ -2477,6 +2486,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                              FundamentalTypeSize(t->fundamental,t->target)==8) ||
                             (allow_void && t->fundamental==FundamentalType::Void);
                     };
+                    const bool direct_static_member=static_members.count(entity);
+                    if(direct_static_member&&(!entity->member||!entity->is_static||entity->has_implicit_object()||entity->is_virtual||entity->explicit_object)) {
+                        fail_abi("checked static member has an unsupported implicit object or virtual ABI");continue;
+                    }
                     const bool direct_mutable_bool=mutable_bool_entities.count(entity);
                     const bool direct_array_view=array_view_entities.count(entity);
                     const auto checked_enum=enum_entities.find(entity);
@@ -2556,6 +2569,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if(direct_mutable_bool)strict->mutable_bool_symbols.push_back(definition.symbol);
                     if(direct_array_view)strict->array_view_symbols.push_back(definition.symbol);
                     if(direct_enum_entity)++strict->enum_abi_parameter_checks;
+                    if(direct_static_member)++strict->static_member_abi_checks;
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
@@ -2603,6 +2617,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if (!remaining.count(function)) continue;
                     if (function->is_constexpr && witnessed.count(function)) {
                         ++strict->constant_only_functions;
+                        if(static_members.count(function))++strict->static_member_constant_only_checks;
                         continue;
                     }
                     const uint32_t loc = function->body && function->body->body
@@ -2611,6 +2626,50 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         loc==kNoLocation?path:unit.positions().file_of(loc),
                         loc==kNoLocation?0:unit.positions().line_of(loc),
                         loc==kNoLocation?0:unit.positions().column_of(loc),true});
+                }
+                if(!static_members.empty()) {
+                    // One bounded pass over actual lowered bodies only for
+                    // the new selected static-member proof. Match the exact
+                    // caller/callee identity multiset, not a generic call count.
+                    std::unordered_set<uint32_t> targets;
+                    std::unordered_map<uint64_t,std::size_t> expected;
+                    const auto fail_member=[&](const char* why){
+                        strict->findings.push_back({"CXN0001",why,path,0,0,true});
+                    };
+                    for(const auto* fn:static_members) {
+                        const auto it=emitted_symbols.find(fn);
+                        if(it!=emitted_symbols.end())targets.insert(it->second);
+                    }
+                    for(const auto& call:static_member_calls) {
+                        const auto from=emitted_entities.find(call.caller),to=emitted_symbols.find(call.callee);
+                        if(from==emitted_entities.end()||to==emitted_symbols.end()||!targets.count(to->second)) {
+                            fail_member("typed static member call lacks actual emitted caller/callee identity");continue;
+                        }
+                        ++expected[(uint64_t(from->second)<<32)|to->second];
+                    }
+                    const auto& program=lowering.program();
+                    std::size_t budget=1u<<18;
+                    for(const auto& [entity,index]:emitted_entities) {
+                        if(index>=program.functions.size()||!program.functions[index].body) {
+                            fail_member("static member audit lacks actual lowered function");continue;
+                        }
+                        const auto& body=*program.functions[index].body;
+                        if(body.instructions.size()>budget) {
+                            fail_member("static member lowered call audit work budget exceeded");break;
+                        }
+                        budget-=body.instructions.size();strict->static_member_lowir_work+=body.instructions.size();
+                        for(const auto& ins:body.instructions)if(ins.op==lowir::Opcode::Call&&
+                           ins.ops[0].kind==lowir::ValueKind::Symbol&&targets.count(ins.ops[0].index)) {
+                            const auto key=(uint64_t(index)<<32)|ins.ops[0].index;
+                            const auto it=expected.find(key);
+                            if(it==expected.end()||!it->second) {
+                                fail_member("actual lowered static member call lacks exact typed source edge");continue;
+                            }
+                            --it->second;++strict->static_member_lowir_calls;
+                        }
+                    }
+                    for(const auto& [edge,count]:expected)if(count)
+                        fail_member("typed static member call lacks exact actual lowered call");
                 }
                 for(const auto* fn:arithmetic_functions) {
                     const auto it=emitted_entities.find(fn);
