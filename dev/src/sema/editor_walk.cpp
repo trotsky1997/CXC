@@ -20,18 +20,22 @@ class Walker
 public:
 	Walker(EditorWalkVisitor& visitor, uint32_t budget) : visitor_(visitor), remaining_(budget) {}
 
-	void unit(const syntax::TranslationUnit& unit)
+	EditorWalkResult unit(const syntax::TranslationUnit& unit)
 	{
 		for (uint32_t i = unit.declarations.size; i != 0; --i)
 			push(Work::Kind::Decl, unit.declarations[i - 1], false);
 		run();
+        return {visited_,!truncated_&&stack_.empty()};
 	}
 
 private:
 	void push(Work::Kind kind, const void* node, bool escaping, const Type* result)
 	{
-		if (node != nullptr && remaining_ != 0)
-			stack_.push_back(Work{ kind, node, escaping, result });
+		if(node==nullptr)return;
+        // The pending stack consumes the same finite budget as visited work.
+        // Do not silently exhaust a report's pending capacity.
+        if(stack_.size()>=remaining_){truncated_=true;return;}
+        stack_.push_back(Work{kind,node,escaping,result});
 	}
 	void push(Work::Kind kind, const void* node, bool escaping)
 	{
@@ -78,7 +82,7 @@ private:
 		{
 			const Work work = stack_.back();
 			stack_.pop_back();
-			--remaining_;
+			--remaining_;++visited_;
 			escaping_noexcept_ = work.escaping_noexcept;
 			return_type_ = work.return_type;
 			switch (work.kind)
@@ -301,14 +305,15 @@ private:
 	EditorWalkVisitor& visitor_;
 	bool escaping_noexcept_ = false;
 	const Type* return_type_ = nullptr;
-	uint32_t remaining_;
+	uint32_t remaining_,visited_=0;
+    bool truncated_=false;
 	std::vector<Work> stack_;
 };
 } // namespace
 
-void WalkEditorFacts(const syntax::TranslationUnit& unit, EditorWalkVisitor& visitor, EditorWalkOptions options)
+EditorWalkResult WalkEditorFacts(const syntax::TranslationUnit& unit, EditorWalkVisitor& visitor, EditorWalkOptions options)
 {
-	Walker(visitor, options.node_budget).unit(unit);
+	return Walker(visitor, options.node_budget).unit(unit);
 }
 
 } // namespace sema

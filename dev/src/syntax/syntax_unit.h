@@ -37,6 +37,11 @@ public:
 
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }
+    void observe_diagnostics(void* context,Preprocessor::DiagnosticObserver observer)
+    {
+        preprocessor_.observe_diagnostics(context,observer);
+    }
+
 	const NativeModuleSyntax* unsupported_module() const { return has_unsupported_module_ ? &unsupported_module_ : nullptr; }
 	// The unit's interned identifiers (semantic analysis interns the keys
 	// of operator and special member names there).

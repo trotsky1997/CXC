@@ -33,14 +33,15 @@ public:
 };
 
 // Traversal is iterative and bounded. Nodes beyond the per-call budget are
-// skipped; repeated pointers are visited once. Callbacks receive only nodes
+// skipped. Callbacks receive only nodes
 // present in the supplied syntax tree and bindings attached to those nodes.
 struct EditorWalkOptions
 {
 	uint32_t node_budget = 1u << 20;
 };
 
-void WalkEditorFacts(const syntax::TranslationUnit&, EditorWalkVisitor&,
+struct EditorWalkResult { uint32_t visited=0; bool complete=true; };
+EditorWalkResult WalkEditorFacts(const syntax::TranslationUnit&, EditorWalkVisitor&,
 	EditorWalkOptions = {});
 
 } // namespace sema

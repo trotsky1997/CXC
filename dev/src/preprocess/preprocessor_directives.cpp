@@ -150,6 +150,7 @@ void Preprocessor::run_warning(const PPToken& directive)
 	const std::string message = diagnostic_directive_text("#warning");
 	if (warnings_as_errors_)
 		throw PreprocessError(directive.begin, message.c_str());
+	note_diagnostic(directive.begin,"preprocess","warning",message.c_str());
 	std::cerr << describe(directive.begin, ("warning: " + message).c_str()) << '\n';
 }
 
