@@ -62,12 +62,12 @@ bool SyntaxUnit::parse()
 	return tree_ != nullptr;
 }
 
-bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan)
+bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan, bool provider)
 {
     document = {};
     try
     {
-        if (parser_.parse_module_intent_document(document, scan)) return true;
+        if (parser_.parse_module_intent_document(document, scan, provider)) return true;
         error_ = preprocessor_.describe(parser_.error_location(), "unsupported or invalid module inspection syntax");
     }
     catch (const ParseError& e) { error_ = preprocessor_.describe(e.location(), e.what()); }
@@ -76,6 +76,33 @@ bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan
     catch (const InternalError& e) { throw locate(e); }
     document = {};
     return false;
+}
+
+bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std::string& name)
+{
+    if(!inspect_module_source(document,false,true)) return false;
+    const auto fail=[&](uint32_t at,const char* message){
+        error_=preprocessor_.describe(at,message); return false;
+    };
+    if(document.introducer.kind!="module-interface"||!document.introducer.exported||
+        document.introducer.name!=name)
+        return fail(document.introducer.location,"native module provider name or primary interface does not match");
+    if(!document.imports.empty())
+        return fail(document.imports.front().location,"native module provider does not support imports (S18)");
+    if(document.has_global_fragment||!document.introducer.attributes.empty())
+        return fail(document.introducer.location,"unsupported native module provider global fragment or attributes");
+    if(!dependency_headers(true).empty())
+        return fail(document.introducer.location,"native module provider does not support included declarations");
+    std::vector<Decl*> declarations;
+    declarations.reserve(document.declarations.size());
+    for(const auto& entry:document.declarations) {
+        if(!entry.declaration) return fail(document.introducer.location,"invalid native module declaration identity");
+        declarations.push_back(const_cast<Decl*>(entry.declaration));
+    }
+    tree_=arena_.allocate_array<TranslationUnit>(1);
+    tree_->declarations={arena_.copy_array(declarations.data(),declarations.size()),
+                         static_cast<uint32_t>(declarations.size())};
+    return true;
 }
 
 InternalError SyntaxUnit::locate(const InternalError& error) const

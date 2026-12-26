@@ -5,6 +5,7 @@
 #include "src/driver/cli_value_options.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/driver/native_sdk_discovery.h"
+#include "src/driver/native_module_bmi.h"
 #endif
 #include <algorithm>
 #include <memory>
@@ -311,7 +312,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
 				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
-			request.native |= begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+			request.native |= begins(arg, "--module-provider=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
@@ -1237,7 +1238,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"moduleProviderScope\":\"native-module-provider-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1362,7 +1363,7 @@ int sdk_inspect(const Strings& raw)
     component("libraries","archive",discovered.runtime_archive);
     std::cout << "},"
                  "\"capabilities\":{\"nativeCompile\":true,\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
               << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes
@@ -1373,9 +1374,26 @@ int sdk_inspect(const Strings& raw)
 #endif
 }
 
+int module_inspect(const Strings& args)
+{
+    auto fail=[](const std::string& e){std::cerr<<"cxc: "<<e<<'\n';return 2;};
+#if defined(__linux__) && defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
+    if(args.size()!=6||args[2]!="inspect"||args[3]!="--bmi"||args[4].empty()||
+       args[4]=="-"||args[5]!="--json")
+        return fail("usage: cxc module inspect --bmi PATH --json");
+    driver::NativeModuleBmi b;driver::NativeModuleBmiWork w;std::string error;
+    if(!driver::read_native_module_bmi(args[4],b,w,error))return fail(error);
+    driver::write_native_module_bmi_json(std::cout,b,w);
+    return std::cout?0:1;
+#else
+    (void)args;return fail("native module BMI inspection requires Linux x86-64 CXC");
+#endif
+}
+
 int run(const Strings& raw)
 {
     if(raw.size()>1 && raw[1]=="sdk") return sdk_inspect(raw);
+    if(raw.size()>1 && raw[1]=="module") return module_inspect(raw);
 	// Only a literal first token introduces a command. Normalize it to the
 	// shared driver planner before any capture or backend dispatch.
 	Strings args(raw);

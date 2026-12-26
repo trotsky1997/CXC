@@ -59,7 +59,7 @@ TranslationUnit* Parser::parse_translation_unit()
 	return unit;
 }
 
-bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool scan)
+bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool scan, bool provider)
 {
     result = {};
     if (c_source_ || !cxx20_) return fail();
@@ -137,6 +137,7 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
                        (!scan && intent->kind == "header-unit-import") ||
                        intent->kind == "standard-library-import"))
         {
+            if(provider) throw ParseError(intent->location,"native module provider does not support imports (S18)");
             if (!intent->complete_introducer || (global_fragment && pending.introducer.name.empty()) ||
                 (!pending.introducer.name.empty() && ordinary_in_purview) ||
                 (intent->exported && !can_export()))
