@@ -73,7 +73,7 @@ FRONTEND_OBJ_BASENAMES_lowir2native := $(FRONTEND_PHASE_BASENAMES_lowir) lowir/t
 # encoding and the object back end (native/object), the linker and its
 # runtime library (native/link), and the driver that runs them.
 FRONTEND_PHASE_BASENAMES_object := native/object/object_file native/object/coff_object_writer native/object/coff_object_reader native/object/coff_archive_reader native/object/elf_object_writer native/object/elf_object_reader native/object/macho_sections native/object/macho_relocations native/object/macho_object_writer native/object/macho_object_reader native/object/macho_input_relocations native/object/host_unwind native/object/function_census native/object/dwarf_bytes native/object/dwarf_lines native/object/dwarf_types native/object/dwarf_scopes native/object/object_compiler
-FRONTEND_PHASE_BASENAMES_link := native/link/routine_builder native/link/runtime_support native/link/runtime_library native/link/linker
+FRONTEND_PHASE_BASENAMES_link := native/link/routine_builder native/link/runtime_support native/link/runtime_library native/link/linker native/link/link_input_validation
 # lowir2native links an executable needing link mode's runtime library.
 FRONTEND_OBJ_BASENAMES_lowir2native += $(FRONTEND_PHASE_BASENAMES_object) $(FRONTEND_PHASE_BASENAMES_link)
 FRONTEND_OBJ_BASENAMES_cppgm += $(FRONTEND_PHASE_BASENAMES_native) $(FRONTEND_PHASE_BASENAMES_object) $(FRONTEND_PHASE_BASENAMES_link) native/object/native_strict_machine native/object/native_strict_abi driver/host_environment driver/host_link driver/integer_predefines driver/aarch64_environment driver/wasm_environment driver/native_assembly driver/make_dependencies driver/toolchain

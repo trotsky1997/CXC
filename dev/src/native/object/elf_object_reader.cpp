@@ -156,13 +156,14 @@ bool Decoder::read_strings()
 	if (symtab_ == 0)
 		return true;
 	const SectionHeader& table = headers_[symtab_];
-	if (table.entry_size != kSymbolBytes || table.link >= headers_.size() || headers_[table.link].type != kShtStrtab)
+	if (table.entry_size != kSymbolBytes || table.size % kSymbolBytes || table.link >= headers_.size() ||
+		headers_[table.link].type != kShtStrtab)
 		return fail("malformed symbol table");
 	const SectionHeader& names = headers_[table.link];
-	if (names.size == 0 || *at(names.offset) != '\0')
+	if (names.size == 0 || names.size > UINT32_MAX || *at(names.offset) != '\0' ||
+		*at(names.offset + names.size - 1) != '\0')
 		return fail("malformed string table");
 	object_.strings.assign(at(names.offset), at(names.offset) + names.size);
-	object_.strings.push_back('\0');
 	return true;
 }
 
@@ -171,6 +172,8 @@ bool Decoder::add_sections()
 	if (headers_.empty())
 		return true;
 	const SectionHeader& table = headers_[names_];
+	if (!table.size || *at(table.offset) != '\0' || *at(table.offset + table.size - 1) != '\0')
+		return fail("malformed section name table");
 	section_of_.assign(headers_.size(), 0);
 	for (size_t i = 1; i < headers_.size(); ++i)
 	{
@@ -305,7 +308,7 @@ bool Decoder::read_groups()
 		const SectionHeader& header = headers_[i];
 		if (header.type != kShtGroup)
 			continue;
-		if (header.size < 4 || header.link != symtab_ || header.info == 0 || header.info >= object_.symbols.size())
+		if (header.size < 4 || header.size % 4 || header.link != symtab_ || header.info == 0 || header.info >= object_.symbols.size())
 			return fail("malformed section group");
 		if ((get_le(at(header.offset), 4) & kGrpComdat) == 0)
 			continue;
@@ -334,7 +337,8 @@ bool Decoder::read_relocations()
 		const SectionHeader& header = headers_[i];
 		if (header.type != kShtRela)
 			continue;
-		if (header.info == 0 || header.info >= headers_.size() || header.entry_size != kRelaBytes)
+		if (header.info == 0 || header.info >= headers_.size() || header.entry_size != kRelaBytes ||
+			header.size % kRelaBytes)
 			return fail("malformed relocation table");
 		const uint32_t target = section_of_[header.info];
 		if (target == 0 || object_.sections[target].kind == SectionKind::Null)

@@ -1225,6 +1225,13 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 		}
 	}
 	std::cout << "]";
+#ifdef __linux__
+    native::Target link_target=native::host_target();
+    const bool known_target=!request.no_defaults && !request.target_modifier_opaque &&
+        (request.requested_targets.empty() || native::parse_target(request.requested_targets.back(),link_target));
+    if(request.engine=="native" && request.compile_device=="cpu" && known_target && link_target==native::Target::Linux)
+        std::cout << ",\"linkProofScope\":\"native-link-scope-v1\"";
+#endif
 	describe_target_selection(request);
 	std::cout << ",\"argv\":[";
 	for (size_t i = 0; i < argv.size(); ++i)

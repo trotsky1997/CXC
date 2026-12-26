@@ -12,10 +12,11 @@ namespace native::link {
 namespace obj = native::object;
 namespace {
 
-void collect(const obj::ObjectFile& file, std::set<std::string>& defined, std::vector<std::string>& wanted)
+void collect(const obj::ObjectFile& file, std::set<std::string>& defined, std::vector<std::string>& wanted,uint64_t& visits)
 {
 	for (unsigned i = 1; i < file.symbols.size(); ++i)
 	{
+		++visits;
 		const auto& sym = file.symbols[i];
 		if (sym.binding == obj::Binding::Local)
 			continue;
@@ -35,7 +36,7 @@ bool provides(const obj::ObjectFile& file,const std::string& name)
 }
 
 bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& objects, std::string& error,
-    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats)
+    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats, ArchiveSelectionState* persistent)
 {
 	using Device = RelocationDevice;
 	const auto darwin = target_model::is_darwin(target);
@@ -78,6 +79,7 @@ bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& obje
 			report.reason = error;
 			return false;
 		}
+		++report.member_decodes;
 		for (unsigned s = 1; s < file.symbols.size(); ++s)
 			if (file.symbols[s].binding != obj::Binding::Local && file.symbols[s].section != obj::kUndefinedSection)
 			{
@@ -123,13 +125,21 @@ bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& obje
 		}
 		report.candidates = rows.size();
 	}
-	std::set<std::string> defined;
-	std::vector<std::string> wanted;
-	for (const auto& file : objects)
-		collect(file, defined, wanted);
-	// An implicit course entry references main, including when supplied by an archive.
-	if (implicit_main && !defined.count("_start"))
-		wanted.emplace_back("main");
+    ArchiveSelectionState local_selection;
+    auto& selection=persistent && device==Device::cpu && target==target_model::Target::Linux ? *persistent : local_selection;
+    auto& defined=selection.defined;
+    auto& wanted=selection.wanted;
+    // Each previously appended object is collected once across the ordered
+    // input stream. Selected members below are already collected on insertion.
+    for(;selection.object_prefix<objects.size();++selection.object_prefix) {
+        ++report.prior_object_visits;
+        collect(objects[selection.object_prefix],defined,wanted,report.prior_symbol_visits);
+    }
+    // A synthetic main reference is temporary, after existing real
+    // references but before references from members selected in this archive.
+    // Keeping it in persistent state would change later archive order.
+    const size_t main_reference=implicit_main && !defined.count("_start") ? wanted.size() : SIZE_MAX;
+    if(main_reference!=SIZE_MAX) wanted.emplace_back("main");
 	if (report.eligible)
 	{
 		bool accelerated = true;
@@ -191,7 +201,7 @@ bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& obje
 					member = old->second;
 				}
 				auto& file = candidates[member];
-				collect(file,defined,wanted); objects.push_back(std::move(file)); ++report.selected_members;
+				collect(file,defined,wanted,report.selected_symbol_visits); objects.push_back(std::move(file)); ++report.selected_members;
 			}
 			cursor = end;
 		}
@@ -200,17 +210,27 @@ bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& obje
 	}
 	for (size_t i = 0; i < wanted.size(); ++i)
 	{
+        ++report.wanted_visits;
 		if (defined.count(wanted[i]))
 			continue;
 		++report.original_cpu_queries;
+        ++report.index_lookups;
 		const auto member = index.find(wanted[i]);
 		if (member == index.end())
 			continue;
+        ++report.index_hits;
 		auto& file = candidates[member->second];
-		collect(file, defined, wanted);
+		collect(file, defined, wanted,report.selected_symbol_visits);
 		objects.push_back(std::move(file));
 		++report.selected_members;
 	}
+    selection.object_prefix=objects.size();
+    if(main_reference!=SIZE_MAX) {
+        // Only selected-member references appended since this archive began
+        // move; no traversal or copy of the old object prefix.
+        report.synthetic_main_moves=wanted.size()-main_reference-1;
+        wanted.erase(wanted.begin()+main_reference);
+    }
 	report.completed = true;
 	return true;
 }
