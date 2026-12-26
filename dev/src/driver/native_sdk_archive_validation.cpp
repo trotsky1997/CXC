@@ -19,13 +19,16 @@ using native::object::Visibility;
 constexpr size_t kArchiveLimit=1024*1024;
 constexpr std::array<std::string_view,2> kMembers={"memory.obj","string.obj"};
 const std::set<std::string_view> kMemoryExports={"memcpy","memmove","memset","memcmp"};
+const std::set<std::string_view> kSystemExports={
+    "cx_sys_fs_open_dir","cx_sys_fs_open_read","cx_sys_fs_open_exclusive","cx_sys_fs_read","cx_sys_fs_write",
+    "cx_sys_fs_sync","cx_sys_fs_close","cx_sys_fs_rename","cx_sys_fs_unlink","cx_sys_env_get","cx_sys_run_task"};
 const std::set<std::string_view> kStringExports={
     "strlen","strnlen","strncmp","strcmp","strchr","strrchr","memchr",
     "wcslen","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr"};
 }
 
 bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
-                                 uint64_t& member_count,std::string& error)
+                                 uint64_t& member_count,std::string& error,bool system)
 {
     member_count=0;
     error.clear();
@@ -38,12 +41,12 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
     std::string material_error;
     if(!archive::members(bytes,members,material_error))
         return reject(material_error);
-    if(members.size()!=kMembers.size())
-        return reject("must contain exactly memory.obj and string.obj");
+    if(members.size()!=(system?1:kMembers.size()))
+        return reject(system?"must contain exactly system.obj":"must contain exactly memory.obj and string.obj");
     std::map<std::string,size_t> definitions;
     for(size_t i=0;i<members.size();++i) {
         const auto& member=members[i];
-        if(member.name!=kMembers[i]||member.size==0)
+        if(member.name!=(system?std::string_view("system.obj"):kMembers[i])||member.size==0)
             return reject("member identity/order must be memory.obj then string.obj");
         // members() already checked representable contained spans. Repeat
         // the cheap span predicate at this independent consumer boundary.
@@ -66,7 +69,7 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
                 return reject(member.name+": unexpected TLS or process lifecycle material");
         if(!object.groups.empty())
             return reject(member.name+": unexpected COMDAT material");
-        const auto& expected=i==0?kMemoryExports:kStringExports;
+        const auto& expected=system?kSystemExports:i==0?kMemoryExports:kStringExports;
         size_t exported=0;
         for(size_t n=1;n<object.symbols.size();++n) {
             const auto& symbol=object.symbols[n];

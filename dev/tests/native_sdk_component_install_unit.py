@@ -21,6 +21,9 @@ class Selection(unittest.TestCase):
         self.assertIn("cx/core/core_scalar_api.hpp",m.CORE_HEADERS)
     def test_unrequested_combination(self):
         with self.assertRaises(ValueError): m.component_selection(["modules","core-module"])
+    def test_system_closure(self): self.assertEqual(m.component_selection(["system"]),["core","system"])
+    def test_system_combination(self):
+        with self.assertRaises(ValueError): m.component_selection(["system","core-headers"])
     def test_unsupported(self):
         with self.assertRaises(ValueError): m.component_selection(["std"])
     def test_duplicates(self):

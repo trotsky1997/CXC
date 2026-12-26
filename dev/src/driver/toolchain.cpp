@@ -329,6 +329,7 @@ struct Input
 	bool inferred_c;
 	bool course_object;
     bool sdk_runtime=false;
+    bool sdk_system=false;
 };
 
 struct Invocation
@@ -412,7 +413,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false;
+    bool sdk_core_headers=false,sdk_system=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -898,6 +899,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
         options.system_include_paths.push_back(invocation.native_sdk.include_dir);
         if(invocation.native_sdk.core_headers_selected)
             options.system_include_paths.push_back(invocation.native_sdk.core_include_dir);
+        if(invocation.native_sdk.system_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.system_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty())
@@ -1031,9 +1034,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.emit_lowir = true;
         else if(arg=="--strict-program") invocation.strict_program=true;
         else if(starts_with(arg,"--sdk-component=")) {
-            if(invocation.sdk_core_headers || arg!="--sdk-component=core-headers")
+            if(invocation.sdk_core_headers || invocation.sdk_system ||
+               (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system"))
                 throw InvocationError("unsupported or duplicate Native SDK compile component");
-            invocation.sdk_core_headers=true;
+            invocation.sdk_core_headers=arg=="--sdk-component=core-headers";
+            invocation.sdk_system=arg=="--sdk-component=system";
         }
         else if(starts_with(arg,"--ownership-facts=")) {
             if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
@@ -1295,8 +1300,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.inputs.push_back(source_input(arg));
 	}
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
-    if(invocation.sdk_core_headers && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
-        throw InvocationError("Native Core header selection requires explicit installed Linux --sysroot");
+    if((invocation.sdk_core_headers||invocation.sdk_system) && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
+        throw InvocationError("Native SDK component selection requires explicit installed Linux --sysroot");
     if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
         const std::string suffix="/sysroot";
         if(!ends_with(invocation.sysroot,suffix.c_str()) || invocation.sysroot.size()<=suffix.size())
@@ -1307,10 +1312,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
            invocation.no_standard_libraries || invocation.no_startfiles || invocation.wasm_link.requested())
             throw InvocationError("unsupported options for installed Native SDK CPU static link");
         const std::string prefix=invocation.sysroot.substr(0,invocation.sysroot.size()-suffix.size());
-        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers);
+        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0) ||
+           (invocation.sdk_system && invocation.native_sdk.system_archive_image.empty()) ||
            invocation.native_sdk.archive_image.empty())
             throw InvocationError("installed Native SDK input closure was not loaded");
         for(const auto& path:invocation.preprocessor.system_include_paths)
@@ -1353,7 +1359,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 #endif
         if(!invocation.compile_only && !invocation.syntax_only && !invocation.preprocess_only &&
            invocation.dependencies.mode!=MakeDependencies::Mode::Only)
+        {
+            if(invocation.sdk_system)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.system_archive,false,false,false,true});
             invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.runtime_archive,false,false,true});
+        }
     }
 	return invocation;
 }
@@ -3704,6 +3714,9 @@ int link_mode(const Invocation& invocation)
         if(!invocation.native_sdk.root.empty() && !input.sdk_runtime &&
            cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.runtime_archive))
             throw InvocationError("Native SDK runtime archive is already selected by --sysroot");
+        if(invocation.sdk_system && !input.sdk_system &&
+           cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.system_archive))
+            throw InvocationError("Native system archive is already selected by SDK component");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -3717,9 +3730,16 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_system) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.system_archive_members)
+                        throw InvocationError("actual Native system archive member closure differs");
+                    stats.sdk_system_archive=invocation.native_sdk.system_archive;
+                    stats.sdk_system_members_decoded=archive.member_decodes;
+                    stats.sdk_system_members_selected=archive.selected_members;
+                }
                 if(input.sdk_runtime) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.archive_members)
                         throw InvocationError("actual Native SDK runtime archive member closure differs");
