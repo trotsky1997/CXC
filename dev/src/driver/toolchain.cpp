@@ -8,6 +8,7 @@
 #include "sema/native_module_provider.h"
 #include "driver/native_module_batch.h"
 #include "driver/native_module_batch_registry.h"
+#include "driver/native_strict_module_program.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
 #include "driver/native_cpp2.h"
@@ -350,6 +351,8 @@ struct Invocation
 	std::string compile_facts_output;
 	bool native_strict = false;
     bool strict_program=false;
+    std::string strict_module_manifest;
+    NativeStrictModuleProgram* module_program=nullptr;
     std::string ownership_facts;
     sema::NativeStrictSummarySet* ownership=nullptr;
 	std::string safety_report_output;
@@ -894,7 +897,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
     const bool sdk=!invocation.native_sdk.root.empty();
-	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty()||!invocation.module_batch.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
+	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty()||!invocation.module_batch.empty()||!invocation.strict_module_manifest.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
     if(sdk) {
@@ -916,7 +919,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.errno_include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty())
+	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -1046,6 +1049,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
         else if(arg=="--strict-program") invocation.strict_program=true;
+        else if(starts_with(arg,"--strict-module-program=")) {
+            const auto path=arg.substr(sizeof("--strict-module-program=")-1);
+            if(path.empty()||path=="-"||!invocation.strict_module_manifest.empty())
+                throw InvocationError("Strict module program requires one explicit manifest");
+            invocation.strict_module_manifest=path;invocation.strict_program=true;
+        }
         else if(starts_with(arg,"--sdk-component=")) {
             if(invocation.sdk_core_headers || invocation.sdk_system || invocation.sdk_network || invocation.sdk_errno ||
                (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system" && arg!="--sdk-component=network" && arg!="--sdk-component=freestanding-errno"))
@@ -1352,7 +1361,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 throw InvocationError("installed Native SDK cannot use an external system include directory");
         invocation.host_link.internal=true;
     }
-	if (invocation.inputs.empty() && invocation.module_batch.empty() && invocation.module_batch_facts.empty())
+	if (invocation.inputs.empty() && invocation.module_batch.empty() && invocation.module_batch_facts.empty() && invocation.strict_module_manifest.empty())
 		throw InvocationError("no input files");
 	configure_compile_output(invocation, assembly_output);
 	// GCC's -pthread defines _REENTRANT ahead of every -D and -U.
@@ -1680,6 +1689,15 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         return;
     }
     report.validated_lowir = true;
+    LowirTlsRegions tls_regions;
+    std::unordered_map<uint32_t,std::pair<std::size_t,std::size_t>> tls_counts;
+    std::unordered_map<uint32_t,uint32_t> tls_function_symbols;
+    for(const auto& tls:report.tls_identities)
+        tls_regions.emplace(tls.symbol,lowir::Type::scalar(tls.unsigned_value?lowir::TypeKind::U32:lowir::TypeKind::I32));
+    if(!tls_regions.empty())
+        for(uint32_t i=0;i<program.symbols.size();++i)
+            if(program.symbols[i].kind==lowir::SymbolKind::FunctionDefinition)
+                tls_function_symbols.emplace(program.symbols[i].detail,i);
     LowirBorrowContracts borrow_contracts;
     std::unordered_map<uint32_t,uint32_t> borrow_symbols;
     std::unordered_set<uint64_t> source_edges;
@@ -1740,13 +1758,23 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         const auto m=mutable_regions.find(index);
         const auto& aliases=m==mutable_regions.end()?no_mutable:m->second;
         const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases) :
-             lower_closed_lexical_slot_init_partitions(body,regions,aliases);
+             lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
             report.findings.push_back(location(loc, "CXN0001",
                 "unsupported native initialization coverage: " + graphs.unsupported, true));
             continue;
+        }
+        report.tls_address_checks+=graphs.tls_addresses;
+        for(const auto& [sym,use]:graphs.tls_uses) {
+            const auto fn=tls_function_symbols.find(index);
+            if(fn==tls_function_symbols.end()) {
+                report.findings.push_back(location(function.location,"CXN0001","private TLS access has no checked function identity",true));return;
+            }
+            report.tls_uses.push_back({fn->second,sym,use.first,use.second});
+            auto& count=tls_counts[sym];count.first+=use.first;count.second+=use.second;
+            report.tls_lowir_reads+=use.first;report.tls_lowir_writes+=use.second;
         }
         report.closed_alias_reads += graphs.closed_alias_reads;
         report.mutable_alias_writes+=graphs.mutable_alias_writes;
@@ -1795,6 +1823,9 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
     }
+    for(const auto& tls:report.tls_identities)
+        if(tls_counts[tls.symbol]!=std::make_pair(tls.reads,tls.writes))
+            report.findings.push_back(location({},"CXN0001","actual LowIR private TLS access counts disagree with checked source identity",true));
     if (report.initialized_functions != report.functions || report.functions == 0)
         report.findings.push_back(location({}, "CXN0001",
             "Native Strict requires complete source and lowered-function coverage", true));
@@ -1881,9 +1912,34 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr);
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
-        const bool provider=invocation.module_result!=nullptr;
-        const bool importer=invocation.module_import_result!=nullptr;
-        const bool parsed=provider?unit.parse_module_provider(provider_document,invocation.module_provider):
+        auto* group=invocation.module_program;
+        auto* program_unit=group?group->unit(path):nullptr;
+        if(group&&!program_unit)throw InvocationError("missing Strict module program source identity");
+        NativeModuleBmi program_bmi;
+        NativeModuleImportPlan program_import;
+        std::vector<NativeModuleImportMapping> program_mappings;
+        auto* module_result=program_unit&&program_unit->provider?&program_bmi:invocation.module_result;
+        auto* module_import_result=program_unit&&!program_unit->provider?&program_import:invocation.module_import_result;
+        const auto& module_provider=program_unit?program_unit->module:invocation.module_provider;
+        if(program_unit&&!program_unit->provider)
+            for(const auto& name:program_unit->imports)program_mappings.push_back({name,group->sources_by_module.at(name)});
+        const auto& module_imports=group?program_mappings:invocation.module_imports;
+        const auto* module_registry=group?&group->registry:invocation.batch_registry;
+        // The summary's admission set is valid only while the graph is
+        // live. Providers have an empty set; consumers get exact bindings.
+        std::unordered_set<const sema::FunctionEntity*> imported_entities;
+        struct ModuleBindingGuard {
+            sema::NativeStrictSummarySet* summary;
+            const std::unordered_set<const sema::FunctionEntity*>* previous;
+            ~ModuleBindingGuard(){if(summary)summary->admitted_module_bindings=previous;}
+        } binding_guard{group?invocation.ownership:nullptr,invocation.ownership?invocation.ownership->admitted_module_bindings:nullptr};
+        if(group) {
+            if(!invocation.ownership)throw InvocationError("Strict module program needs a live source summary");
+            invocation.ownership->admitted_module_bindings=&imported_entities;
+        }
+        const bool provider=module_result!=nullptr;
+        const bool importer=module_import_result!=nullptr;
+        const bool parsed=provider?unit.parse_module_provider(provider_document,module_provider):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
         if(!invocation.report_original_outputs.empty()) {
             for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
@@ -1912,14 +1968,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		}
         if(importer) {
             uint32_t location;std::string error;
-            if(!load_native_module_imports(provider_document,invocation.module_imports,options.cxx_edition,
-                 *invocation.module_import_result,location,error,invocation.batch_registry)) {
+            if(!load_native_module_imports(provider_document,module_imports,options.cxx_edition,
+                 *module_import_result,location,error,module_registry)) {
                 std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';
                 record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
         }
 		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
-		graph.names.reserve(unit.counters().bindings+(importer?invocation.module_import_result->specs.size():0));
+		graph.names.reserve(unit.counters().bindings+(importer?module_import_result->specs.size():0));
 		sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
 		analyzer.set_source_language(options);
 		analyzer.set_atomics_enabled(options.atomics_enabled);
@@ -1939,7 +1995,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		try
 		{
             if(importer) {
-                auto& plan=*invocation.module_import_result;
+                auto& plan=*module_import_result;
                 analyzer.analyze(unit.tree(),&plan.specs,&module_bindings,&module_calls);
                 plan.semantic=sema::CheckNativeModuleImport(module_bindings,module_calls,graph,options.cxx_edition);
                 if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records) {
@@ -1949,12 +2005,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     return false;
                 }
+                if(group)for(const auto& binding:module_bindings)
+                    imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
             } else analyzer.analyze(unit.tree());
             if(invocation.typed_facts_result) {
                 std::vector<sema::NativeTypedImport> imports;
                 std::vector<sema::NativeTypedImportOrigin> origins;
                 if(importer) {
-                    auto& plan=*invocation.module_import_result;
+                    auto& plan=*module_import_result;
                     std::unordered_map<const NativeModuleBmiRecord*,std::string> modules;
                     for(const auto& m:plan.modules) {
                         imports.push_back({m.name,m.path});
@@ -1975,6 +2033,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> checked_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
+            std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<const sema::FunctionEntity*> arithmetic_functions;
             std::unordered_set<const sema::VariableEntity*> selected_loan_slots;
@@ -2007,7 +2066,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
                         return false;
                     }
-                    auto& bmi=*invocation.module_result;
+                    auto& bmi=*module_result;
                     bmi.module=module.module;bmi.edition=options.cxx_edition;
                     bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked);
                     bmi.private_functions=static_cast<uint32_t>(module.private_functions.size());
@@ -2048,6 +2107,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_read_checks += result.byte_read_checks;
                 strict->byte_write_checks += result.byte_write_checks;
                 checked_objects = std::move(result.checked_objects);
+                checked_tls=std::move(result.checked_tls);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
                 strict->lexical_loan_ends+=result.lexical_loan_ends;
@@ -2115,7 +2175,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
                 selected_integer_candidates.empty()?nullptr:&integer_operations);
-            if(importer && module_calls.size()!=invocation.module_import_result->semantic.imported_calls) {
+            if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }
             if (strict) {
@@ -2302,6 +2362,25 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 auto object_error=[&](const char* reason) {
                     strict->findings.push_back({"CXN0001",reason,path,0,0,true});
                 };
+                for(const auto& tls:checked_tls) {
+                    const auto sym=lowering.existing_variable_symbol(tls.variable);
+                    if(sym>=program.symbols.size()) {object_error("checked private TLS identity has no actual LowIR symbol");continue;}
+                    const auto& symbol=program.symbols[sym];
+                    if(symbol.kind!=lowir::SymbolKind::GlobalDefinition||symbol.detail>=program.globals.size()||
+                       symbol.metadata.storage!=ir_model::GSM_THREAD_LOCAL||symbol.metadata.binding!=ir_model::SBM_INTERNAL||
+                       symbol.metadata.tls_for!=lowir::kNoId) {object_error("actual TLS storage has no exact private definition");continue;}
+                    const auto& g=program.globals[symbol.detail];
+                    if(!g.typed||g.type!=lowir::Type::scalar(tls.unsigned_value?lowir::TypeKind::U32:lowir::TypeKind::I32)||
+                       !((g.init==lowir::GlobalInit::Zero&&!tls.initial_bits)||
+                         (g.init==lowir::GlobalInit::Constant&&g.constant.kind==lowir::ValueKind::Integer&&
+                          uint32_t(g.constant.bits.low)==tls.initial_bits))) {
+                        object_error("actual TLS initializer differs from checked literal scalar");continue;
+                    }
+                    const auto n=symbol.metadata.object?symbol.metadata.object:symbol.name;
+                    if(!n||n>=program.names.size()) {object_error("actual TLS has no object spelling");continue;}
+                    strict->tls_identities.push_back({sym,tls.initial_bits,tls.unsigned_value,program.spelling(n),tls.reads,tls.writes});
+                    ++strict->tls_declaration_checks;strict->tls_read_checks+=tls.reads;strict->tls_write_checks+=tls.writes;
+                }
                 for(const auto& o:checked_objects)
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
                 std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots;
@@ -2479,6 +2558,25 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
 			throw unit.locate(e);
 		}
+        if(program_unit) {
+            if(program_unit->provider) {
+                std::vector<uint8_t> image;NativeModuleBmi decoded;
+                NativeModuleBmiWork written,read;std::string error;
+                if(!encode_native_module_bmi(program_bmi,image,written,error)||
+                   !decode_native_module_bmi(image,decoded,read,error)||decoded!=program_bmi||
+                   read.records!=written.records||read.bytes!=written.bytes||
+                   !group->registry.add(program_unit->module,path,std::move(decoded),read,error)) {
+                    std::cerr<<"ERROR: Strict module program typed interface read-back: "<<error<<'\n';return false;
+                }
+                program_unit->records=read.records;program_unit->bytes=read.bytes;
+            } else {
+                program_unit->bindings=program_import.semantic.typed_bindings;
+                program_unit->calls=program_import.semantic.imported_calls;
+                program_unit->reuses=program_import.batch_reuses;
+                group->bindings+=program_unit->bindings;group->calls+=program_unit->calls;
+                group->reuses+=program_unit->reuses;
+            }
+        }
 	}
 	return true;
 }
@@ -2717,8 +2815,11 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.native_strict) {
             // A checked narrow source body is not permission to introduce an
             // unproved exception/runtime initializer or thread-local effect.
-            for(const auto& sym:program.symbols) {
-                if(sym.metadata.storage==ir_model::GSM_THREAD_LOCAL || sym.metadata.tls_for!=lowir::kNoId ||
+            std::unordered_set<uint32_t> checked_tls_symbols;
+            for(const auto& tls:strict.tls_identities)checked_tls_symbols.insert(tls.symbol);
+            for(uint32_t i=0;i<program.symbols.size();++i) {
+                const auto& sym=program.symbols[i];
+                if((sym.metadata.storage==ir_model::GSM_THREAD_LOCAL&&!checked_tls_symbols.count(i)) || sym.metadata.tls_for!=lowir::kNoId ||
                    sym.metadata.role==ir_model::SR_INIT || sym.metadata.role==ir_model::SR_FINI) {
                     strict.findings.push_back({"CXN0001","runtime initialization or TLS outside native Strict closed runtime scope",sources.begin->name,0,0,true});
                     return strict_result(invocation,strict);
@@ -2843,7 +2944,48 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(expected.kind==2)++strict.abi_c_linkage_symbols;
             }
             strict.validated_abi=true;
-            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols);
+            // Match physical local ELF TLS regions and their actual initial bytes
+            // to source/LowIR identities before admitting local-exec machine code.
+            std::unordered_map<std::string,const NativeStrictReport::TlsIdentity*> tls_by_name;
+            std::unordered_map<uint32_t,uint32_t> tls_object_symbols;
+            std::unordered_map<uint32_t,bool> tls_unsigned;
+            std::unordered_set<uint64_t> tls_locations;
+            for(const auto& t:strict.tls_identities)
+                if(!tls_by_name.emplace(t.object_name,&t).second)return fail("duplicate typed TLS object name");
+            for(uint32_t i=1;i<object.symbols.size();++i) {
+                const auto& a=object.symbols[i];
+                if(a.type!=native::object::SymbolType::Tls)continue;
+                if(a.name>=object.strings.size()||!a.section||a.section>=object.sections.size()||
+                   a.binding!=native::object::Binding::Local||a.size!=4||a.value%4)
+                    return fail("actual TLS object lacks exact private scalar layout");
+                const auto found=tls_by_name.find(std::string(object.symbol_name(i)));
+                if(found==tls_by_name.end())return fail("actual TLS symbol has no checked source identity");
+                const auto& t=*found->second;const auto& section=object.sections[a.section];
+                if(a.value>section.size||section.size-a.value<4||section.align<4||
+                   !section.relocations.empty()||a.value>UINT32_MAX||
+                   !tls_locations.insert((uint64_t(a.section)<<32)|a.value).second)
+                    return fail("invalid or overlapping actual TLS physical region");
+                uint32_t bits=0;
+                if(section.kind==native::object::SectionKind::TlsData) {
+                    if(a.value>section.bytes.size()||section.bytes.size()-a.value<4)return fail("missing actual TLS initial bytes");
+                    for(unsigned j=0;j<4;++j)bits|=uint32_t(section.bytes[a.value+j])<<(j*8);
+                } else if(section.kind!=native::object::SectionKind::TlsBss)
+                    return fail("actual TLS symbol is not in physical local TLS storage");
+                if(bits!=t.initial_bits||!tls_object_symbols.emplace(t.symbol,i).second)
+                    return fail("actual TLS physical initial bytes differ from checked identity");
+                tls_unsigned.emplace(t.symbol,t.unsigned_value);++strict.tls_physical_regions;
+            }
+            if(strict.tls_physical_regions!=strict.tls_declaration_checks)
+                return fail("missing actual private TLS physical storage");
+            std::vector<native::NativeStrictTlsMachineAccess> tls_machine_accesses;
+            for(const auto& use:strict.tls_uses) {
+                const auto i=tls_object_symbols.find(use.symbol);
+                if(i==tls_object_symbols.end())return fail("private TLS machine access lacks actual object symbol");
+                tls_machine_accesses.push_back({use.function,i->second,tls_unsigned.at(use.symbol),use.reads,use.writes});
+            }
+            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
+                tls_machine_accesses.empty()?nullptr:&tls_machine_accesses);
+            strict.tls_relocation_checks=machine.tls_relocation_checks;
             strict.machine_functions=machine.functions;
             strict.machine_instructions=machine.instructions;
             strict.machine_code_bytes=machine.code_bytes;
@@ -3561,6 +3703,11 @@ int compile_strict_program(Invocation& invocation)
         return EXIT_FAILURE;
     }
     if(verified.empty()||summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
+    if(invocation.module_program && (invocation.module_program->registry.reads()!=invocation.module_program->providers ||
+       invocation.module_program->calls!=summary.cross_edges)) {
+        std::cerr<<"ERROR: Strict module program actual import call edges disagree with checked combined source proof\n";
+        return EXIT_FAILURE;
+    }
     std::ofstream image(object.stage(),std::ios::binary);
     image.write(reinterpret_cast<const char*>(verified.data()),verified.size());image.close();
     if(!image)return EXIT_FAILURE;
@@ -3586,7 +3733,25 @@ int compile_strict_program(Invocation& invocation)
        <<",\"edges\":"<<summary.edges.size()<<",\"crossUnitEdges\":"<<summary.cross_edges
        <<",\"summaryBuilds\":"<<summary.functions.size()<<",\"summaryReuses\":"<<summary.reuses
        <<",\"borrowParameterChecks\":"<<summary.borrow_params<<",\"borrowArgumentChecks\":"<<summary.borrow_args
-       <<",\"borrowForwardChecks\":"<<summary.borrow_forward<<",\"borrowReadChecks\":"<<summary.borrow_reads<<"}}\n";
+       <<",\"borrowForwardChecks\":"<<summary.borrow_forward<<",\"borrowReadChecks\":"<<summary.borrow_reads<<'}';
+    if(invocation.module_program) {
+        const auto& group=*invocation.module_program;
+        out<<",\"moduleProgram\":{\"scope\":\"native-strict-module-program-v1\",\"manifestBytes\":"<<group.manifest_bytes
+           <<",\"providerUnits\":"<<group.providers<<",\"importerUnits\":"<<group.units.size()-group.providers
+           <<",\"interfaceReads\":"<<group.registry.reads()<<",\"interfaceRecords\":"<<group.registry.records()
+           <<",\"interfaceBytes\":"<<group.registry.bytes()<<",\"typedBindings\":"<<group.bindings
+           <<",\"importedCalls\":"<<group.calls<<",\"interfaceReuses\":"<<group.reuses<<",\"units\":[";
+        for(size_t i=0;i<group.units.size();++i) {
+            if(i)out<<',';const auto& u=group.units[i];
+            out<<"{\"kind\":\""<<(u.provider?"provider":"importer")<<"\",\"source\":";quote(u.source);
+            out<<",\"module\":";quote(u.module);out<<",\"imports\":[";
+            for(size_t j=0;j<u.imports.size();++j){if(j)out<<',';quote(u.imports[j]);}
+            out<<"],\"interfaceRecords\":"<<u.records<<",\"interfaceBytes\":"<<u.bytes
+               <<",\"typedBindings\":"<<u.bindings<<",\"importedCalls\":"<<u.calls<<",\"interfaceReuses\":"<<u.reuses<<'}';
+        }
+        out<<"]}";
+    }
+    out<<"}\n";
     out.close();if(!out)return EXIT_FAILURE;
     for(auto* f:files)if(!f->publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
     for(auto* f:files)f->commit();
@@ -4403,7 +4568,23 @@ int debug_type_request(const std::string& arg)
 
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
+
     Invocation invocation = parse(args, base);
+    NativeStrictModuleProgram module_program;
+    if(!invocation.strict_module_manifest.empty()) {
+        if(!invocation.native_strict||!invocation.compile_only||!invocation.inputs.empty()||
+           !invocation.module_batch.empty()||!invocation.module_batch_facts.empty()||
+           !invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty()||
+           !invocation.module_imports.empty()||!invocation.module_import_facts.empty()||
+           invocation.native_sdk.root.empty()||invocation.preprocessor.cxx_edition<20||invocation.preprocessor.language!=SourceLanguage::Cxx)
+            throw InvocationError("Strict module program requires an explicit same-invocation C++20+ group, no external BMI or positional source");
+        std::string error;
+        if(!read_strict_module_program(invocation.strict_module_manifest,
+              {invocation.output,invocation.safety_report_output,invocation.ownership_facts},module_program,error))
+            throw InvocationError(error);
+        for(const auto& u:module_program.units)invocation.inputs.push_back(Input{Input::Kind::Source,u.source,false,false});
+        invocation.module_program=&module_program;
+    }
     const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
     const bool importer=!invocation.module_imports.empty()||!invocation.module_import_facts.empty();
     const bool cpp2=std::any_of(invocation.inputs.begin(),invocation.inputs.end(),

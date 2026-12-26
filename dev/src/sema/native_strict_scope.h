@@ -19,6 +19,7 @@ struct NativeStrictScopeFinding
     uint32_t location = UINT32_MAX;
     bool unsupported = false;
 };
+struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
 struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
@@ -29,6 +30,7 @@ struct NativeStrictScopeResult
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
     std::vector<NativeStrictObjectIdentity> checked_objects;
+    std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;

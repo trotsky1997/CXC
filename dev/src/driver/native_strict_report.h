@@ -23,6 +23,12 @@ struct NativeStrictReport {
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
+    struct TlsIdentity {uint32_t symbol,initial_bits;bool unsigned_value;std::string object_name;std::size_t reads,writes;};
+    struct TlsUse {uint32_t function,symbol;std::size_t reads,writes;};
+    std::vector<TlsIdentity> tls_identities;
+    std::vector<TlsUse> tls_uses;
+    std::size_t tls_declaration_checks=0,tls_read_checks=0,tls_write_checks=0,tls_lowir_reads=0,tls_lowir_writes=0;
+    std::size_t tls_address_checks=0,tls_physical_regions=0,tls_relocation_checks=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0,array_physical_regions=0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
@@ -68,12 +74,15 @@ struct NativeStrictReport {
         union_physical_regions<=union_lifetime_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
         array_bounds_checks==array_read_checks+array_write_checks &&
+        tls_read_checks==tls_lowir_reads && tls_write_checks==tls_lowir_writes &&
+        tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
     bool accepted() const { return source_accepted() &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
+        tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
         machine_section_checks && machine_symbol_checks>=machine_functions &&
@@ -85,7 +94,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -154,6 +163,11 @@ struct NativeStrictReport {
             << ",\"byteReadChecks\":" << byte_read_checks
             << ",\"byteWriteChecks\":" << byte_write_checks
             << ",\"bytePhysicalRegions\":" << byte_physical_regions
+            << ",\"tlsDeclarationChecks\":" << tls_declaration_checks
+            << ",\"tlsReadChecks\":" << tls_read_checks << ",\"tlsWriteChecks\":" << tls_write_checks
+            << ",\"tlsLowirReads\":" << tls_lowir_reads << ",\"tlsLowirWrites\":" << tls_lowir_writes
+            << ",\"tlsAddressChecks\":" << tls_address_checks << ",\"tlsPhysicalRegions\":" << tls_physical_regions
+            << ",\"tlsRelocationChecks\":" << tls_relocation_checks
             << ",\"objectMemoryRegions\":" << object_memory_regions
             << ",\"objectFieldReads\":" << object_field_reads
             << ",\"objectFieldWrites\":" << object_field_writes

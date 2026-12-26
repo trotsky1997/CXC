@@ -90,6 +90,7 @@ class Check {
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    std::unordered_map<const Entity*,std::size_t> tls_;
     // A known member is the actual semantic DataMember identity; nullptr
     // means no must-active alternative survives the checked paths.
     using UnionState=std::unordered_map<const Entity*,const DataMember*>;
@@ -620,6 +621,44 @@ class Check {
         external_matches_.emplace(f,matched);
         return matched;
     }
+    bool checked_tls_access(const Expr* expression,const Entity* entity,bool write) {
+        const auto it=tls_.find(entity);
+        if(it==tls_.end()||!expression||!expression->facts||!function_||function_->is_constexpr||function_->is_consteval)
+            return false;
+        const auto& facts=*expression->facts;
+        if(facts.category!=ValueCategory::LValue||!same_type(entity->type,facts.type))return false;
+        if(write) {
+            if(facts.conversion||facts.type->cv)return false;
+            ++out_.checked_tls[it->second].writes;
+        } else {
+            if(!facts.conversion||facts.conversion->form!=ConversionForm::Standard||
+               facts.conversion->first!=LvalueTransform::LvalueToRvalue)return false;
+            ++out_.checked_tls[it->second].reads;
+        }
+        ++out_.lookup_identity_checks;
+        return true;
+    }
+    void tls_declaration(const Binding* binding,const Initializer* init,uint32_t loc) {
+        const auto* v=static_cast<const VariableEntity*>(binding->entity);
+        const auto* value=initializer(init);
+        int64_t number=0;
+        // Only namespace-private exact four-byte integral storage and an
+        // independently typed literal initializer; no dynamic initializer,
+        // block lifetime, external/inline TLS, or same-program imported TLS.
+        if(summaries_||tls_.size()>=16||!v->defined||!v->internal_linkage||!v->is_static||v->is_extern||
+           v->is_inline||v->member||v->templ||v->constructor||v->throwing_initializer||v->alignment_request||
+           !v->owner||v->owner->kind!=ScopeKind::Namespace||v->owner->parent||
+           !v->type||v->type->cv||(!int32(v->type)&&!uint32(v->type))||!binding_identity(binding)||
+           !value||!literal_number(value,number)||!converted_to(value,v->type)||
+           !same_type(v->type,arithmetic_operand_type(value))||graph_.asm_label(v)) {
+            unknown(loc,"thread-local object lacks checked private constant scalar TLS coverage");return;
+        }
+        if(!tls_.emplace(v,out_.checked_tls.size()).second) {
+            unknown(loc,"duplicate private TLS definition identity");return;
+        }
+        out_.checked_tls.push_back({v,static_cast<uint32_t>(number),uint32(v->type),0,0});
+        ++out_.constant_value_checks;
+    }
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
         if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
@@ -1068,6 +1107,11 @@ class Check {
             }
             case ExprKind::Id:{
                 const auto* entity=named(e);
+                if(tls_.contains(entity)) {
+                    if(!checked_tls_access(e,entity,false))
+                        unknown(e->location,"private TLS read lacks exact scalar value identity");
+                    break;
+                }
                 if(owner_conflict(entity,e->location,false))break;
                 if(!readable(entity))unknown(e->location,"untracked or nonlocal scalar read");
                 else {
@@ -1170,6 +1214,11 @@ class Check {
                             }
                         } else pending.push_back(a.right);
                     }
+                } else if(tls_.contains(named(a.left))) {
+                    const auto* entity=named(a.left);
+                    if(lhs!=a.left||!converted_to(a.right,entity->type)||!checked_tls_access(lhs,entity,true))
+                        unknown(e->location,"private TLS write lacks exact scalar value identity");
+                    else {++out_.expressions;pending.push_back(a.right);}
                 } else if(owner_conflict(named(a.left),e->location,true)) {
                     break;
                 } else if(!writeable(named(a.left)) || active_indices_.count(named(a.left)))
@@ -1820,7 +1869,7 @@ class Check {
                         else ++out_.edition_feature_checks;
                     } else if(i.declared && i.declared->entity && i.declared->entity->kind==EntityKind::Variable &&
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
-                        unknown(d->location,"thread-local object lacks checked Native per-thread lifetime coverage");
+                        tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
                     else if(!explicit_abi_supported(function(i.declared)))
                         unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
@@ -1935,6 +1984,8 @@ public:
                out_.findings.size()==before && scalar(result_,true))
                 ++out_.borrow_summary_functions;
         }
+        for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
+            unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         deny_cycles();
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);

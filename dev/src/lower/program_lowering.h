@@ -627,6 +627,8 @@ public:
 	lowir::SymbolId function_symbol(const sema::FunctionEntity* function);
 	lowir::SymbolId inline_copy(const sema::FunctionEntity* function);
 	lowir::SymbolId variable_symbol(const sema::VariableEntity* variable);
+    // Observe the actual lowering map without creating a missing symbol.
+    lowir::SymbolId existing_variable_symbol(const sema::VariableEntity* v) const {return symbols_.find(v);}
 	// A constructor's or destructor's ABI entry (Itanium 5.1.4.3): the
 	// complete entry is the function's symbol; a constructor's base entry
 	// is a definition of its own (a destructor's base subobjects use the

@@ -31,6 +31,8 @@ struct LowirSlotInitPartitions {
     std::size_t closed_alias_reads = 0;
     std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0;
     std::size_t mutable_alias_writes=0;
+    std::unordered_map<uint32_t,std::pair<std::size_t,std::size_t>> tls_uses;
+    std::size_t tls_addresses=0;
 
     bool supported() const { return unsupported.empty(); }
 };
@@ -61,8 +63,9 @@ using LowirBorrowContracts = std::unordered_map<uint32_t,std::vector<lowir::Type
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,
     uint32_t symbol,const LowirBorrowContracts&,const LowirMutableAliases& mutable_aliases={});
+using LowirTlsRegions = std::unordered_map<uint32_t,lowir::Type>;
 LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
-    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,const LowirMutableAliases&);
+    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,const LowirMutableAliases&,const LowirTlsRegions* tls=nullptr);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and

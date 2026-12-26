@@ -72,6 +72,8 @@ struct SlotFact {
 // every such store has the same referent and the CFG validates each read.
 // Reject unsupported layouts and uses before exposing any alias projection.
 struct ClosedScalarAliases {
+    std::vector<uint32_t> tls_access;
+    std::size_t tls_addresses=0;
     std::vector<SlotId> read_owner;
     std::vector<SlotId> write_owner;
     std::vector<bool> address;
@@ -83,9 +85,12 @@ struct ClosedScalarAliases {
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr)
 {
     ClosedScalarAliases out;
+    if(tls)out.tls_access.assign(body.instructions.size(),kNoId);
+    std::vector<uint32_t> tls_owner(tls?body.temps.size():0,kNoId);
+    std::vector<unsigned char> tls_uses(tls?body.temps.size():0,0);
     out.read_owner.assign(body.instructions.size(),kNoId);
     const bool has_mutable=mutable_aliases&&!mutable_aliases->empty();
     if(has_mutable)out.write_owner.assign(body.instructions.size(),kNoId);
@@ -171,6 +176,14 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             const auto& inst = body.instructions[id];
             if (inst.op == Opcode::Addr) {
                 const auto origin = inst.ops[0];
+                if(tls && origin.is(ValueKind::Symbol) && tls->count(origin.index)) {
+                    if(inst.flags||inst.result>=body.temps.size()||!body.temps[inst.result].type.is_pointer()||
+                       body.temps[inst.result].def!=id||inst.ops[1].kind!=ValueKind::None||
+                       inst.ops[2].kind!=ValueKind::None||inst.extra_count)
+                        return fail(id,"invalid direct TLS address definition");
+                    tls_owner[inst.result]=origin.index;out.address[id]=true;++out.tls_addresses;
+                    if(id==body.blocks[b].last)break;id=inst.next;continue;
+                }
                 if (!origin.is(ValueKind::Slot) || origin.index >= body.slots.size() ||
                     (!body.slots[origin.index].type.is_integer() && !object[origin.index]) ||
                     inst.result >= body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
@@ -252,7 +265,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto& inst = body.instructions[id];
         if (inst.result != kNoId && inst.result < body.temps.size() &&
             body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId &&
-            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void())
+            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void() && (!tls||tls_owner[inst.result]==kNoId))
             return fail(id,"pointer-producing instruction outside closed scalar aliases");
         if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
             return fail(id,"invalid extended alias operands");
@@ -280,12 +293,21 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         if(call)out.proved_calls[id]=true;
         for (int i=0;i<3;++i) {
             auto operand=inst.ops[i];
+            if(tls && operand.is(ValueKind::Symbol) && tls->count(operand.index) &&
+               !(inst.op==Opcode::Addr&&i==0&&out.address[id]))return fail(id,"private TLS symbol escapes its direct address");
             if (pointer_slot(operand)) {
                 if (!(inst.op==Opcode::Load && i==0 && inst.type.is_pointer()) &&
                     !(inst.op==Opcode::Store && i==1 && inst.type.is_pointer()))
                     return fail(id,"pointer slot escapes its binding");
             }
             if (!pointer_temp(operand)) continue;
+            if(tls && tls_owner[operand.index]!=kNoId) {
+                const auto sym=tls_owner[operand.index];
+                if(((inst.op==Opcode::Load&&i==0)||(inst.op==Opcode::Store&&i==1)) &&
+                   inst.type==tls->at(sym)&&!(inst.flags&~IF_TYPED)&&!inst.extra_count&&
+                   inst.ops[2].kind==ValueKind::None&&++tls_uses[operand.index]==1) {out.tls_access[id]=sym;continue;}
+                return fail(id,"private TLS address escapes or has non-exact/repeated access");
+            }
             if (root[operand.index]!=kNoId) {
                 if (inst.op==Opcode::Index && i==0 && out.address[id]) continue;
                 return fail(id,"object root address escapes its field projection");
@@ -319,6 +341,8 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             return fail(id,"pointer escapes or is used by an unsupported access");
         }
     }
+    if(tls)for(size_t i=0;i<tls_owner.size();++i)if(tls_owner[i]!=kNoId&&tls_uses[i]!=1)
+        return fail(kNoId,"unused private TLS address");
     return out;
 }
 }
@@ -329,6 +353,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
+    if(aliases)out.tls_addresses=aliases->tls_addresses;
     auto fail = [&](const char* why, std::uint32_t inst = UINT32_MAX) {
         out.partitions.clear();
         out.unsupported = why;
@@ -441,6 +466,11 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
             if (closed_address) address_operand = 0;
+            else if(aliases&&!aliases->tls_access.empty()&&aliases->tls_access[id]!=kNoId) {
+                address_operand=inst.op==Opcode::Load?0:1;
+                auto& uses=out.tls_uses[aliases->tls_access[id]];
+                if(inst.op==Opcode::Load)++uses.first;else ++uses.second;
+            }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
@@ -618,9 +648,9 @@ LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
 
 LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
     const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
-    const LowirMutableAliases& mutable_aliases)
+    const LowirMutableAliases& mutable_aliases,const LowirTlsRegions* tls)
 {
-    auto aliases=prove_closed_scalar_aliases(body,regions,kNoId,nullptr,&mutable_aliases);
+    auto aliases=prove_closed_scalar_aliases(body,regions,kNoId,nullptr,&mutable_aliases,tls);
     if(!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;

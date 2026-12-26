@@ -211,6 +211,8 @@ class Validator {
     const std::vector<MachineFunctionRange>& ranges_;
     const std::unordered_set<uint32_t>* division_symbols_;
     NativeStrictMachineResult out_;
+    const std::vector<NativeStrictTlsMachineAccess>* tls_;
+    std::unordered_map<uint64_t,NativeStrictTlsMachineAccess> tls_remaining_;
     std::vector<std::vector<const MachineFunctionRange*>> by_section_;
     std::vector<std::vector<const Relocation*>> relocs_;
     std::unordered_map<uint64_t,const MachineFunctionRange*> entries_;
@@ -255,6 +257,8 @@ class Validator {
                 if(!width||!reloc->symbol||reloc->symbol>=object_.symbols.size()||
                    reloc->offset<prior_end||!fits(reloc->offset,width,sec.bytes.size()))
                     return reject("native machine relocation bounds, type or overlap",reloc->symbol,reloc->offset);
+                if((reloc->type==R_X86_64_TPOFF32||reloc->type==R_X86_64_GOTTPOFF)&&sec.kind!=SectionKind::Text)
+                    return reject("TLS relocation outside checked code",reloc->symbol,reloc->offset);
                 prior_end=reloc->offset+width;
             }
         }
@@ -336,6 +340,35 @@ class Validator {
         return fits(target.value,delta,object_.sections[target.section].size)&&
             entries_.count(entry_key(target.section,target.value+delta))!=0;
     }
+    // Exact emitted local-exec address materialization, immediately consumed by
+    // one full-width scalar access. No general FS addressing or indirect
+    // address is accepted. Relocation identifies the in-memory proved region.
+    uint64_t tls_sequence(const Section& sec,const MachineFunctionRange& range,uint64_t at,uint64_t end,
+                          const std::vector<const Relocation*>& relocs,std::size_t& ri) {
+        static constexpr uint8_t prefix[]={0x64,0x4c,0x8b,0x14,0x25,0,0,0,0,0x49,0x81,0xc2,0,0,0,0};
+        if(!tls_||end-at<19||!std::equal(std::begin(prefix),std::end(prefix),sec.bytes.begin()+at)||
+           ri>=relocs.size())return 0;
+        const auto& reloc=*relocs[ri];
+        if(reloc.offset!=at+12||reloc.type!=R_X86_64_TPOFF32||reloc.addend!=0)return 0;
+        const auto it=tls_remaining_.find((uint64_t(range.lowir_symbol)<<32)|reloc.symbol);
+        if(it==tls_remaining_.end())return 0;
+        auto& use=it->second;
+        const auto p=sec.bytes[at+16],op=sec.bytes[at+17],modrm=sec.bytes[at+18];
+        const bool direct=(modrm&0xc7)==2;
+        const bool read=direct&& (use.unsigned_value?((p==0x41||p==0x45)&&op==0x8b):((p==0x49||p==0x4d)&&op==0x63));
+        const bool write=direct&&(p==0x41||p==0x45)&&op==0x89;
+        const bool immediate=p==0x41&&op==0xc7&&modrm==2&&end-at>=23;
+        // Do not let an access overwrite the address scratch register on its
+        // way to a separate use; the address never escapes this sequence.
+        if(!read&&!write&&!immediate)return 0;
+        const auto next=at+(immediate?23:19);
+        if(ri+1<relocs.size()&&relocs[ri+1]->offset<next)return 0;
+        auto& remaining=read?use.reads:use.writes;
+        if(!remaining)return 0;
+        --remaining;++ri;++out_.tls_relocation_checks;
+        out_.instructions+=3;out_.code_bytes+=next-at;
+        return next;
+    }
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
         const uint64_t end=range.offset+range.size;
@@ -344,6 +377,7 @@ class Validator {
         Transfer final=Transfer::None;
         for(uint64_t at=range.offset;at<end;) {
             starts[at-range.offset]=1;
+            if(const auto next=tls_sequence(sec,range,at,end,relocs,ri)) {at=next;final=Transfer::None;continue;}
             Decoded decoded;
             if(!Decoder(sec.bytes,at,end,division_symbols_&&division_symbols_->count(range.lowir_symbol)).run(decoded))
                 return reject("unsupported or truncated native scalar machine instruction",range.object_symbol,at);
@@ -382,9 +416,15 @@ class Validator {
         ++out_.functions;return true;
     }
 public:
-    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div):object_(obj),ranges_(ranges),division_symbols_(div){}
+    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls):object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls){}
     NativeStrictMachineResult run() {
         if(!check_object()||!check_ranges())return std::move(out_);
+        if(tls_)for(const auto& e:*tls_) {
+            if(!e.object_symbol||e.object_symbol>=object_.symbols.size()||object_.symbols[e.object_symbol].type!=SymbolType::Tls||
+               (!e.reads&&!e.writes)||!tls_remaining_.emplace((uint64_t(e.function)<<32)|e.object_symbol,e).second) {
+                reject("invalid checked TLS machine access identity");return std::move(out_);
+            }
+        }
         for(uint32_t section=1;section<object_.sections.size();++section) {
             const auto& sec=object_.sections[section];
             if(sec.kind!=SectionKind::Text)continue;
@@ -404,12 +444,15 @@ public:
                 reject("native machine relocation lacks owned instruction",kNone,relocs[ri]->offset);return std::move(out_);
             }
         }
+        for(const auto& [key,use]:tls_remaining_)if(use.reads||use.writes) {
+            reject("checked TLS memory access has no emitted relocation witness");break;
+        }
         return std::move(out_);
     }
 };
 }
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
-                                                       const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols) {
-    return Validator(object,ranges,division_symbols).run();
+                                                       const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols,const std::vector<NativeStrictTlsMachineAccess>* tls) {
+    return Validator(object,ranges,division_symbols,tls).run();
 }
 }
