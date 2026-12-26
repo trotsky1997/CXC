@@ -103,6 +103,15 @@ int main(int argc, char** argv) {
     assert(!report.accepted());
     report.cv_composition_result_checks=10;
     assert(report.accepted());
+    report.unary_type_primary_checks=3;report.unary_type_partial_checks=2;
+    assert(!report.accepted());
+    report.unary_type_partial_checks=3;report.unary_type_concrete_checks=15;report.unary_type_value_checks=14;
+    assert(!report.accepted());
+    report.unary_type_value_checks=15;report.unary_const_checks=7;report.unary_lvalue_checks=4;report.unary_rvalue_checks=3;
+    assert(!report.accepted());
+    report.unary_rvalue_checks=4;assert(report.accepted());
+    report.unary_const_checks=16;assert(!report.accepted());
+    report.unary_const_checks=7;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

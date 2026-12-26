@@ -44,6 +44,8 @@ struct NativeStrictReport {
     std::size_t type_only_selector_empty_primary_checks=0;
     std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
     std::size_t cv_composition_pattern_checks=0,cv_composition_forward_checks=0,cv_composition_concrete_checks=0,cv_composition_result_checks=0;
+    std::size_t unary_type_primary_checks=0,unary_type_partial_checks=0,unary_type_concrete_checks=0,unary_type_value_checks=0;
+    std::size_t unary_const_checks=0,unary_lvalue_checks=0,unary_rvalue_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
     std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
@@ -145,6 +147,10 @@ struct NativeStrictReport {
         (!same_type_concrete_checks||same_type_partial_checks)&&
         cv_composition_result_checks<=cv_composition_concrete_checks&&
         (!(cv_composition_concrete_checks||cv_composition_forward_checks)||cv_composition_pattern_checks)&&
+        unary_type_primary_checks==unary_type_partial_checks&&unary_type_concrete_checks==unary_type_value_checks&&
+        (!unary_type_concrete_checks||unary_type_primary_checks)&&unary_const_checks<=unary_type_concrete_checks&&
+        unary_lvalue_checks<=unary_type_concrete_checks-unary_const_checks&&
+        unary_rvalue_checks==unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
         (!enum_parameter_checks||enum_declaration_checks)&&
         wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
@@ -265,6 +271,13 @@ struct NativeStrictReport {
             << ",\"cvCompositionForwardChecks\":" << cv_composition_forward_checks
             << ",\"cvCompositionConcreteChecks\":" << cv_composition_concrete_checks
             << ",\"cvCompositionResultChecks\":" << cv_composition_result_checks
+            << ",\"unaryTypePrimaryChecks\":" << unary_type_primary_checks
+            << ",\"unaryTypePartialChecks\":" << unary_type_partial_checks
+            << ",\"unaryTypeConcreteChecks\":" << unary_type_concrete_checks
+            << ",\"unaryTypeValueChecks\":" << unary_type_value_checks
+            << ",\"unaryConstChecks\":" << unary_const_checks
+            << ",\"unaryLvalueChecks\":" << unary_lvalue_checks
+            << ",\"unaryRvalueChecks\":" << unary_rvalue_checks
             << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
             << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks

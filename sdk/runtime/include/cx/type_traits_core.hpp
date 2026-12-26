@@ -5,6 +5,7 @@
 #include <cx/bool_selector_patterns.hpp>
 #include <cx/same_type_patterns.hpp>
 #include <cx/cv_composition_patterns.hpp>
+#include <cx/unary_type_predicates.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
@@ -14,12 +15,6 @@ namespace cx::rt {
 
 
 
-template<class T> struct is_const : false_type {};
-template<class T> struct is_const<const T> : true_type {};
-template<class T> struct is_lvalue_reference : false_type {};
-template<class T> struct is_lvalue_reference<T&> : true_type {};
-template<class T> struct is_rvalue_reference : false_type {};
-template<class T> struct is_rvalue_reference<T&&> : true_type {};
 template<class T> struct is_reference
     : bool_constant<is_lvalue_reference<T>::value || is_rvalue_reference<T>::value> {};
 

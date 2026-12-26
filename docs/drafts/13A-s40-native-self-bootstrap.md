@@ -621,3 +621,28 @@ unchanged path_conversion object, target0 assertions. Original main
 crosses variant to ranges3.779497979 s rc1, cxrt crosses remove_cv
 to is_const5.401524365 s rc1, 64 complete diagnostics,14 type_traits
 findings; no original object/link/target/full generation.
+
+## CP38 actual unary type predicates and API header boundary
+
+Actual unary predicate ordinary4/4 (17 static assertions and contrary
+refusal), coherent17 differing CXC paths, 5 CXX+link21.865865794 s,
+35783776 B producer, three stamps unchanged. Exact selected shared
+42→43 one real header, matching install .653560756 s/36433374 B.
+Actual selected Strict12 observations PASS (unary 3 primary/3
+partial/15 concrete/15 values, exact const7/lvalue4/rvalue4 and two
+affected same-type helper controls); affected host report unit actual
+compile-link2.148370780 s/146760 B target .086890510 s rc0.
+No prior ordinary or same-type entire gate repeated.
+Actual CX API command source-boundary verified original call and
+definition, 4 complete-header owners, removed only one incidental
+8-edge include chain, no compiler/link/target in boundary check.
+One actual original main crosses ranges to editor_semantic_delta
+deque, 4.320326729 s rc1 no object. One causal actual original cxrt
+crosses unary is_const to is_reference OR type_traits_core18:1,
+3.877789712 s rc1 64 complete/0 omitted, 8 traits findings vs14;
+actual unary3/3 concrete0/value0, source57, no object/link/target.
+Distinct actual original lowir_use_def.cpp3955 B flags[] CPU
+Native Strict compile-only rc1 4.631553476 s, 64 complete/0
+omitted, first selected native_exception_base.hpp6:1 class scope,
+unique_ptr16/utility11/traits8 etc. No object/link/target/GPU.
+No full Native generation.

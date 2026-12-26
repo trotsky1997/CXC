@@ -439,3 +439,16 @@ separate actual CP36 matching ordinary SDK, no full Strict claim.
 Actual selected cv proof now passed, original CX cxrt first is_const
 after remove_cv, actual5.401524365 s64 complete0 omitted, no object.
 Original CX main crossing variant to ranges recorded.
+
+## CP38 distinct original use-def frontier
+
+Actual unchanged gpu_compile/lowir_use_def.cpp3955 B inventory flags
+empty, matching CP38 actual selected compiler Native Strict CPU
+compile-only rc1 4.631553476 s, 64 complete/0 omitted. First selected
+native_exception_base.hpp6:1 class outside checked scalar field
+scope; actual selected native_unique_ptr16, utility11, type_traits8,
+allocator7, char_string5, exception_base4, utility_core4,
+inline_object_slot4 findings among 64. No object/link/target/GPU,
+raw cxc-required-lowir-use-def-cp38. No speculative optimization.
+Selected unary fixture actual Strict12/12, causal original cxrt
+first is_reference OR predicate after unary roles crossed, no object.

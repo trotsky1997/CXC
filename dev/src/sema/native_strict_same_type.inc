@@ -86,22 +86,8 @@
             static_cast<const ClassEntity*>(t->entity):nullptr;
         return cls&&class_shapes_.contains(cls)&&same_type(t->unqualified,cls->type);
     }
-    bool type_only_same_concrete_alias(const Binding* binding) {
-        const auto* ty=binding?binding->type:nullptr;
-        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
-            static_cast<const ClassEntity*>(ty->entity):nullptr;
-        const auto* f=cls?cls->templ:nullptr;
-        if(!f||f->role!=TemplateRole::Specialization||f->dependent||f->explicit_specialization||
-           f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
-           f->argument_count!=2||!f->arguments||!binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||
-           !binding->entity||binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type))return false;
-        const auto it=same_type_patterns_.find(f->pattern);
-        if(it==same_type_patterns_.end()||!it->second.partial||
-           !same_type_query_operand(f->arguments[0])||!same_type_query_operand(f->arguments[1])||
-           !cls->complete||!cls->empty||cls->members||cls->member_count||cls->dynamic||cls->polymorphic)return false;
-        const bool equal=f->arguments[0]->canonical==f->arguments[1]->canonical;
-        if(equal?f->partial!=it->second.partial:f->partial!=nullptr)return false;
-        const auto* base=same_type_base(cls,equal);if(!base||!base->scope)return false;
+    bool checked_inherited_predicate_value(const ClassEntity* cls,const ClassEntity* base,bool equal) {
+        if(!base||!base->scope)return false;
         // The inherited member is the actual instantiated static data
         // member of the selected integral_constant base. Its pattern
         // identity and actual typed constant must match the chosen bool.
@@ -125,6 +111,24 @@
            v->value.bits!=uint64_t(equal))return false;
         // No own shadow definition may substitute for inherited value.
         if(graph_.names.find(cls->scope,pattern->name))return false;
+        return true;
+    }
+    bool type_only_same_concrete_alias(const Binding* binding) {
+        const auto* ty=binding?binding->type:nullptr;
+        const auto* cls=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
+            static_cast<const ClassEntity*>(ty->entity):nullptr;
+        const auto* f=cls?cls->templ:nullptr;
+        if(!f||f->role!=TemplateRole::Specialization||f->dependent||f->explicit_specialization||
+           f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
+           f->argument_count!=2||!f->arguments||!binding->declared_in||binding->declared_in->kind!=ScopeKind::Namespace||
+           !binding->entity||binding->entity->owner!=binding->declared_in||!same_type(ty,cls->type))return false;
+        const auto it=same_type_patterns_.find(f->pattern);
+        if(it==same_type_patterns_.end()||!it->second.partial||
+           !same_type_query_operand(f->arguments[0])||!same_type_query_operand(f->arguments[1])||
+           !cls->complete||!cls->empty||cls->members||cls->member_count||cls->dynamic||cls->polymorphic)return false;
+        const bool equal=f->arguments[0]->canonical==f->arguments[1]->canonical;
+        if(equal?f->partial!=it->second.partial:f->partial!=nullptr)return false;
+        if(!checked_inherited_predicate_value(cls,same_type_base(cls,equal),equal))return false;
         ++out_.same_type_concrete_checks;++out_.same_type_value_checks;
         return true;
     }

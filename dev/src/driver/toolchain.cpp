@@ -2419,6 +2419,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->cv_composition_forward_checks+=result.cv_composition_forward_checks;
                 strict->cv_composition_concrete_checks+=result.cv_composition_concrete_checks;
                 strict->cv_composition_result_checks+=result.cv_composition_result_checks;
+                strict->unary_type_primary_checks+=result.unary_type_primary_checks;
+                strict->unary_type_partial_checks+=result.unary_type_partial_checks;
+                strict->unary_type_concrete_checks+=result.unary_type_concrete_checks;
+                strict->unary_type_value_checks+=result.unary_type_value_checks;
+                strict->unary_const_checks+=result.unary_const_checks;
+                strict->unary_lvalue_checks+=result.unary_lvalue_checks;
+                strict->unary_rvalue_checks+=result.unary_rvalue_checks;
                 strict->type_only_template_partial_checks+=result.type_only_template_partial_checks;
                 strict->type_only_template_demand_checks+=result.type_only_template_demand_checks;
                 strict->enum_declaration_checks+=result.enum_declaration_checks;
