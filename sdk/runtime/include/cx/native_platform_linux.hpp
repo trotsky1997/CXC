@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstddef>
+
+#if !defined(__linux__) || !defined(__x86_64__) || __STDC_HOSTED__
+#error "cx/native_platform_linux.hpp requires the explicit Native Linux x64 freestanding scope"
+#endif
+
+namespace cx::native {
+// The caller provides a real readable extent, including exactly the final
+// NUL for path operations. It owns the complete directory mutation policy.
+// No ambient PATH search, shell, arbitrary syscall or standard POSIX facade.
+static constexpr std::size_t capture_path_max_extent=4096;
+static constexpr std::size_t executable_path_max_bytes=8192;
+
+// Actual readlink of this process's executable; positive result is counted
+// bytes, not NUL-terminated. Caller handles full-capacity/truncation.
+long read_executable_path(char* destination,std::size_t capacity) noexcept;
+// 1 regular and executable for real IDs; 0 nonregular; negative kernel errno
+// for stat/access errors. Follows symlinks as the actual driver did.
+int is_executable(const char* path,std::size_t extent) noexcept;
+// Actual exclusive 0600 read/write capture; success an owned CLOEXEC fd >=3.
+// On duplication failure close the original; caller owns path cleanup.
+int open_capture(const char* path,std::size_t extent) noexcept;
+// Consume a valid owned descriptor; -1 already closed. Never retry close.
+int close_capture(int& descriptor) noexcept;
+// Actual unlink/rmdir semantics on caller-owned capture paths, no recursive
+// deletion. Return 0 on success, negative errno on failure.
+int remove_capture_file(const char* path,std::size_t extent) noexcept;
+int remove_capture_directory(const char* path,std::size_t extent) noexcept;
+}

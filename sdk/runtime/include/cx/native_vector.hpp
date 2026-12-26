@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <string>
+#include <initializer_list>
 #include <cx/inline_object_slot.hpp>
 #include <cstddef>
 #include <cstdlib>
@@ -343,12 +344,14 @@ public:
     vector() noexcept = default;
     explicit vector(size_type n) { resize(n); }
     vector(size_type n,const T& value) { assign(n,value); }
+    vector(initializer_list<T> elements) { assign(elements); }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     vector(Input first,Input last) { assign(first,last); }
     vector(const vector& source) { require(storage_.try_copy_from(source.storage_)); }
     vector(vector&& source) noexcept : storage_(cx::rt::move(source.storage_)) {}
     vector& operator=(const vector& source) { require(storage_.try_copy_from(source.storage_)); return *this; }
     vector& operator=(vector&& source) noexcept { storage_=cx::rt::move(source.storage_); return *this; }
+    vector& operator=(initializer_list<T> elements) { assign(elements); return *this; }
 
     size_type size() const noexcept { return storage_.size(); }
     size_type capacity() const noexcept { return storage_.capacity(); }
@@ -378,6 +381,12 @@ public:
     void push_back(T&& value) { require(storage_.try_push_back(cx::rt::move(value))); }
     void pop_back() { require(!empty()); require(storage_.try_erase(size()-1,1)); }
     void assign(size_type n,const T& value) { require(storage_.try_assign(n,value)); }
+    // The real compiler-created const backing array lives through this
+    // call. Copy it transactionally through the same checked range owner;
+    // never retain the descriptor or borrow its element storage.
+    void assign(initializer_list<T> elements) {
+        require(storage_.try_assign(elements.begin(),elements.end()));
+    }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     void assign(Input first,Input last) { require(storage_.try_assign(first,last)); }
     iterator insert(const_iterator position,const T& value) {

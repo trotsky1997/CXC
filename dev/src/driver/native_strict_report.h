@@ -27,6 +27,8 @@ struct NativeStrictReport {
     std::size_t wide_comparisons=0,wide_subtractions=0,wide_lowir_comparisons=0,wide_lowir_subtractions=0;
     std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
     std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
+    std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
+    std::size_t wide_signed_literal_negations=0,wide_signed_lowir_literal_negations=0,wide_signed_guard_edges=0;
     std::vector<uint32_t> mutable_bool_symbols;
     struct MutableBoolCall {uint32_t caller,callee,owner;};
     std::vector<MutableBoolCall> mutable_bool_calls;
@@ -103,6 +105,8 @@ struct NativeStrictReport {
         wide_comparisons==wide_lowir_comparisons&&wide_subtractions==wide_lowir_subtractions &&
         wide_narrowings==wide_lowir_narrowings&&(!wide_narrowings||wide_narrow_guard_edges) &&
         wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
+        wide_signed_comparisons==wide_signed_lowir_comparisons&&wide_signed_narrowings==wide_signed_lowir_narrowings&&
+        wide_signed_literal_negations==wide_signed_lowir_literal_negations&&(!wide_signed_narrowings||wide_signed_guard_edges>=2) &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
@@ -118,7 +122,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -163,6 +167,13 @@ struct NativeStrictReport {
             << ",\"wideAdditionChecks\":" << wide_additions
             << ",\"wideLowirAdditions\":" << wide_lowir_additions
             << ",\"wideAdditionGuardEdges\":" << wide_addition_guard_edges
+            << ",\"wideSignedComparisonChecks\":" << wide_signed_comparisons
+            << ",\"wideSignedLowirComparisons\":" << wide_signed_lowir_comparisons
+            << ",\"wideSignedNarrowingChecks\":" << wide_signed_narrowings
+            << ",\"wideSignedLowirNarrowings\":" << wide_signed_lowir_narrowings
+            << ",\"wideSignedGuardEdges\":" << wide_signed_guard_edges
+            << ",\"wideSignedLiteralNegationChecks\":" << wide_signed_literal_negations
+            << ",\"wideSignedLowirLiteralNegations\":" << wide_signed_lowir_literal_negations
             << ",\"mutableBoolParameterChecks\":" << mutable_bool_parameter_checks
             << ",\"mutableBoolArgumentChecks\":" << mutable_bool_argument_checks
             << ",\"mutableBoolReadChecks\":" << mutable_bool_read_checks

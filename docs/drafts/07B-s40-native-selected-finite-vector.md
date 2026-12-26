@@ -136,3 +136,75 @@ facts, genuine internal link with both physical objects, target
 actual cxc_native_main body; no full driver invocation or Strict
 heap claim. Prior eight-action vector and string gates are not
 repeated.
+
+The separate actual handoff passed first 4/4 audited actions,
+outer 36.609936375 s/inner 35.340195698 s (actual execution
+timing; no comparison or normalized speed claim). Caller object
+51,168 bytes compiled in 29.631753681 s: 8 template instances,
+274 direct calls, 4,550 walked nodes, 20 input identities,
+103,455 actual input bytes, 113 probes. The independent callee
+object 1,576 bytes compiled in 1.727457028 s, zero header
+dependencies, one input identity and 597 source bytes; actual
+99 walked nodes. Actual internal link 2.472854485 s, validated
+7 objects including selected runtime material, 6 archives,
+4 of 18 decoded members, 407 relocations, image 20,480 bytes.
+Target returned 42 in 0.093308511 s after exactly five live
+ordered argument strings and six table entries including null;
+the actual cross-TU callee verified each byte through argc and
+char** and the caller checked unchanged owner/table after call.
+The actual trace observed 12 allocator mappings and 12 matching
+unmaps with no outstanding mapping. Each of the four actions
+had one observed execve, no alternate tool or connection. No
+previous comprehensive vector/char-string gate repeated.
+
+### Actual finite vector list initialization dependency
+
+Real current production sources require the compiler's concrete
+const initializer-list backing rather than interpreting a
+braced count as count construction. The existing toolchain.cpp
+validation paths at 3601/3866/3980 construct vectors of owned
+output path strings; module_probe.cpp:33 creates the string
+spelling pair; return_tables.cpp:561 and lowir_interprocedural_
+effects.cpp:157 create single initial size_t elements. This
+finite vector now consumes the actual selected initializer_list
+header from the genuine existing freestanding-headers component.
+The constructor and assignment share exactly the same checked
+transactional range owner, copying each actual const element
+before publishing; no retention of the backing descriptor, no
+raw string copy, no new allocator or new arbitrary element
+types. The ordinary selected vector remains limited to string,
+size_t, unsigned char and char*. List assignment uses the same
+copy transaction; the actual pre-existing count constructor
+remains independently distinct.
+
+A distinct actual fixture checks the real output paths and
+spelling construction shapes, independent owned strings after
+the list dies or the input owner changes, alias-safe replacement
+and empty assignment, existing size_t singleton versus count,
+and the selected byte/pointer types with null sentinel.
+Actual narrowing of an out-of-range byte brace must refuse
+rather than reinterpret it as count, and identical source
+Strict must not confer unproved heap or pointer safety. Actual
+source dependency facts must include the exact selected
+initializer_list, string and vector implementation headers.
+No duplicate broad vector/argv gate or full bootstrap claim.
+
+Actual first pass 5/5, outer 4.624397956 s / inner
+4.516913974 s, on installed-signed-platform-list-runtime.
+Exact selected vector closure 3 files, 39,463 bytes; genuine
+freestanding headers now 9 files, 15,597 bytes, including the
+actual initializer_list dependency. Ordinary compile
+1.049818156 s, 103,872-byte object, 23 template instances,
+318 direct calls, 4,849 walked nodes, 21 input identities,
+106,309 bytes and 122 actual probes. Internal link
+0.618158231 s, 6 validated objects, 7 archives, actual 4 of
+19 members selected and 1,060 relocations, produced 32,768-byte
+image. Actual target 42 in 0.106702644 s after all 14 check
+groups, 41 allocation mappings and 41 matching releases.
+Real byte narrowing exited 1 in 0.773026112 s: one complete
+semantic diagnostic "narrowing conversion in list-initialization"
+at the actual source 3:47, no object, not an alternate count
+construction. Same source Strict exited 1 in 1.800314562 s,
+64 complete diagnostics, no object. Five audited actions,
+one actual executable each, no alternate compiler or external
+connection. No broad previous vector or argv gate repeated.

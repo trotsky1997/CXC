@@ -505,4 +505,72 @@ bool validate_native_sdk_functional_archive(const std::vector<uint8_t>& bytes,
         if(entry.member!=0||!definitions.count(entry.name)||!indexed.insert(entry.name).second)return reject("index/member definition mismatch: "+entry.name);
     member_count=1;return true;
 }
+bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
+                                         uint64_t& member_count,std::string& error)
+{
+    member_count=0;error.clear();
+    const auto reject=[&](std::string why){error="native freestanding platform archive: "+std::move(why);return false;};
+    if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    const std::set<std::string_view> expected={
+      "_ZN2cx6native20read_executable_pathEPcm","_ZN2cx6native13is_executableEPKcm",
+      "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
+      "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm"};
+    std::vector<archive::Member> members;std::string why;
+    if(!archive::members(bytes,members,why))return reject(why);
+    if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");
+    const auto& member=members[0];
+    if(!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)return reject("invalid member extent");
+    ObjectFile object;object.path=member.name;
+    const auto first=bytes.begin()+member.offset;
+    if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),object,why))return reject(why);
+    if(object.architecture!=target_model::Architecture::X86_64)return reject("expected x86-64 ELF object");
+    native::link::LinkInputValidationStats checked;
+    if(!native::link::validate_x86_link_input(object,checked,why))return reject(why);
+    if(!object.groups.empty())return reject("unexpected COMDAT material");
+    for(const auto& section:object.sections) {
+        if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray||section.kind==SectionKind::TlsData||
+           section.kind==SectionKind::TlsBss||((section.kind==SectionKind::Data||section.kind==SectionKind::Bss)&&section.size))
+            return reject("unexpected writable, lifecycle or TLS material");
+        for(const auto& rel:section.relocations)
+            if(section.kind!=SectionKind::Text||
+               (rel.type!=native::object::R_X86_64_PC32&&rel.type!=native::object::R_X86_64_PLT32))
+                return reject("unexpected platform relocation");
+    }
+    std::set<std::string_view> definitions;
+    bool executable_literal=false;
+    for(uint32_t n=1;n<object.symbols.size();++n) {
+        const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
+        if(sym.section==native::object::kUndefinedSection||sym.section>=object.sections.size())
+            return reject("unproved external or unbounded symbol "+std::string(name));
+        const auto& section=object.sections[sym.section];
+        if(!sym.size||sym.value>section.size||sym.size>section.size-sym.value)return reject("unbounded symbol extent");
+        if(sym.binding==Binding::Local) {
+            if((sym.type!=SymbolType::Function||section.kind!=SectionKind::Text)&&
+               (sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata))
+                return reject("unexpected local platform material");
+            if(name=="@__strlit__1") {
+                constexpr std::string_view literal="/proc/self/exe";
+                if(executable_literal||sym.type!=SymbolType::Object||sym.size!=literal.size()+1||
+                   sym.value>section.bytes.size()||sym.size>section.bytes.size()-sym.value||
+                   !std::equal(literal.begin(),literal.end(),section.bytes.begin()+sym.value)||
+                   section.bytes[sym.value+literal.size()]!=0)
+                    return reject("unexpected self executable path literal extent");
+                executable_literal=true;
+            }
+            continue;
+        }
+        if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
+           section.kind!=SectionKind::Text||!expected.count(name)||!definitions.insert(name).second)
+            return reject("unexpected or non-callable export "+std::string(name));
+    }
+    if(definitions!=expected||!executable_literal)return reject("exact platform callable closure is missing");
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+        return reject("required GNU32 index does not cover actual definitions");
+    std::set<std::string_view> indexed;
+    for(const auto& entry:index.entries)
+        if(entry.member!=0||!definitions.count(entry.name)||!indexed.insert(entry.name).second)
+            return reject("index/member definition mismatch: "+entry.name);
+    member_count=1;return true;
+}
 }

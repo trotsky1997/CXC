@@ -92,6 +92,8 @@ struct LinkStats
     uint64_t sdk_stdio_members_decoded=0,sdk_stdio_members_selected=0;
     std::string sdk_cstdlib_archive;
     uint64_t sdk_cstdlib_members_decoded=0,sdk_cstdlib_members_selected=0;
+    std::string sdk_platform_archive;
+    uint64_t sdk_platform_members_decoded=0,sdk_platform_members_selected=0;
     std::string sdk_functional_archive;
     uint64_t sdk_functional_members_decoded=0,sdk_functional_members_selected=0;
     std::string sdk_output_archive;

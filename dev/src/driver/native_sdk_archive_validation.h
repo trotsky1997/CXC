@@ -24,4 +24,7 @@ bool validate_native_sdk_output_archive(const std::vector<uint8_t>&,
 // Exact two selected exception ABI leaves; only their observed RTTI COMDAT identities.
 bool validate_native_sdk_functional_archive(const std::vector<uint8_t>&,
                                             uint64_t& member_count,std::string& error);
+// Exact ordinary Native Linux platform path provider, no unresolved imports.
+bool validate_native_sdk_platform_archive(const std::vector<uint8_t>&,
+                                          uint64_t& member_count,std::string& error);
 }

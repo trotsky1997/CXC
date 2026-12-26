@@ -340,6 +340,7 @@ struct Input
     bool sdk_cstdlib=false;
     bool sdk_output=false;
     bool sdk_functional=false;
+    bool sdk_platform=false;
 };
 
 struct Invocation
@@ -427,7 +428,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false,sdk_functional=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false,sdk_functional=false,sdk_platform=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -939,6 +940,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.functional_include_dir);
         if(invocation.native_sdk.vector_selected)
             options.system_include_paths.push_back(invocation.native_sdk.vector_include_dir);
+        if(invocation.native_sdk.platform_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.platform_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1090,6 +1093,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.sdk_cstdlib=arg=="--sdk-component=freestanding-runtime";
             invocation.sdk_output=invocation.sdk_cstdlib;
             invocation.sdk_functional=invocation.sdk_cstdlib;
+            invocation.sdk_platform=invocation.sdk_cstdlib;
             invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
@@ -1378,7 +1382,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount+kNativeSdkFunctionalHeaderCount+kNativeSdkVectorHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount+kNativeSdkFunctionalHeaderCount+kNativeSdkVectorHeaderCount+kNativeSdkPlatformHeaderCount:0) ||
+           (invocation.sdk_platform && invocation.native_sdk.platform_archive_image.empty()) ||
            (invocation.sdk_functional && invocation.native_sdk.functional_archive_image.empty()) ||
            (invocation.sdk_output && invocation.native_sdk.output_archive_image.empty()) ||
            (invocation.sdk_cstdlib && invocation.native_sdk.cstdlib_archive_image.empty()) ||
@@ -1437,6 +1442,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             // Combined cstdlib has three actual providers and consumes
             // the one shared host allocator from the following FILE archive.
             // Its remaining errno/base dependencies follow both.
+            if(invocation.sdk_platform)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.platform_archive,false,false,false,false,false,false,false,false,false,false,true});
             if(invocation.sdk_functional)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.functional_archive,false,false,false,false,false,false,false,false,false,true});
             if(invocation.sdk_output)
@@ -1962,6 +1969,8 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
+        report.wide_signed_lowir_comparisons+=r.wide_signed_comparisons;report.wide_signed_lowir_narrowings+=r.wide_signed_narrowings;
+        report.wide_signed_lowir_literal_negations+=r.wide_signed_literal_negations;report.wide_signed_guard_edges+=r.wide_signed_guard_edges;
         budget-=r.work_steps;
         report.integer_rule_checks+=r.checks;report.integer_rule_proved+=r.proved;
         report.integer_rule_work_steps+=r.work_steps;report.integer_rule_state_cells+=r.state_cells;
@@ -1983,7 +1992,9 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
     }
     if(report.wide_comparisons!=report.wide_lowir_comparisons||
        report.wide_subtractions!=report.wide_lowir_subtractions||
-       report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions)
+       report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions||
+       report.wide_signed_comparisons!=report.wide_signed_lowir_comparisons||report.wide_signed_narrowings!=report.wide_signed_lowir_narrowings||
+       report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
         report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction/narrowing/addition proof differs from typed source operations",path,0,0,true});
 }
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
@@ -2281,6 +2292,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_write_checks += result.byte_write_checks;
                 strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
                 strict->wide_narrowings+=result.wide_narrowings;strict->wide_additions+=result.wide_additions;
+                strict->wide_signed_comparisons+=result.wide_signed_comparisons;strict->wide_signed_narrowings+=result.wide_signed_narrowings;
+                strict->wide_signed_literal_negations+=result.wide_signed_literal_negations;
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
                 strict->shared_loan_checks+=result.shared_loan_checks;
@@ -2411,7 +2424,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         if(!t || t->kind!=sema::TypeKind::Fundamental)return false;
                         return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
                             t->fundamental==FundamentalType::Bool ||
-                            (t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+                            (t->target==target_model::Target::Linux&&(t->fundamental==FundamentalType::UnsignedLongInt||t->fundamental==FundamentalType::LongInt)&&
                              FundamentalTypeSize(t->fundamental,t->target)==8) ||
                             (allow_void && t->fundamental==FundamentalType::Void);
                     };
@@ -2555,6 +2568,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
                                 FundamentalTypeSize(t->fundamental,t->target)==8;
                         };
+                        const auto signed_wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!(t->cv&~sema::kConst)&&
+                                t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::LongInt&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
                         const auto effective=[](const syntax::Expr* e)->const sema::Type* {
                             if(!e||!e->facts)return nullptr;
                             const auto* c=e->facts->conversion;
@@ -2564,18 +2582,31 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                            ins.op==lowir::Opcode::Convert) {
                             const auto& cast=static_cast<const syntax::CastExpr&>(*src);
                             const auto* operand=cast.operand;
-                            valid=cast.cast==TokenKind::KW_STATIC_CAST&&operand&&operand->facts&&wide(operand->facts->type)&&
-                                src->facts->type->fundamental==FundamentalType::UnsignedInt&&
+                            const bool unsigned_cast=operand&&operand->facts&&wide(operand->facts->type)&&
+                                src->facts->type->fundamental==FundamentalType::UnsignedInt&&ins.type==lowir::Type::scalar(lowir::TypeKind::U32);
+                            const bool signed_cast=operand&&operand->facts&&signed_wide(operand->facts->type)&&
+                                src->facts->type->fundamental==FundamentalType::Int&&ins.type==lowir::Type::scalar(lowir::TypeKind::I32);
+                            valid=cast.cast==TokenKind::KW_STATIC_CAST&&(unsigned_cast||signed_cast)&&
                                 FundamentalTypeSize(src->facts->type->fundamental,src->facts->type->target)==4&&
-                                ins.type==lowir::Type::scalar(lowir::TypeKind::U32)&&
                                 lowir::convert_source_type(ins)==lowir::Type::scalar(lowir::TypeKind::I64)&&
                                 ins.sub==static_cast<uint8_t>(lowir::ConvertOp::Trunc)&&!ins.flags;
+                        } else if(src&&src->facts&&signed_wide(src->facts->type)&&src->kind==syntax::ExprKind::Unary&&
+                           ins.type==lowir::Type::scalar(lowir::TypeKind::I64)) {
+                            const auto& u=static_cast<const syntax::UnaryExpr&>(*src);
+                            valid=u.op==TokenKind::OP_MINUS&&signed_wide(effective(u.operand))&&ins.op==lowir::Opcode::Unary&&
+                                ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg)&&!ins.flags;
                         } else if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
                            src->kind==syntax::ExprKind::Binary) {
                             const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
                             const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
+                            const bool signed_cmp=signed_wide(lhs)&&signed_wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
                             valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
-                            if(valid&&(b.op==TokenKind::OP_MINUS||b.op==TokenKind::OP_PLUS))
+                            if(signed_cmp) {
+                                using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
+                                switch(b.op) {case TokenKind::OP_LT:expected=C::Lt;break;case TokenKind::OP_LE:expected=C::Le;break;
+                                case TokenKind::OP_GT:expected=C::Gt;break;case TokenKind::OP_GE:expected=C::Ge;break;default:known=false;break;}
+                                valid=known&&src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&ins.sub==static_cast<uint8_t>(expected);
+                            } else if(valid&&(b.op==TokenKind::OP_MINUS||b.op==TokenKind::OP_PLUS))
                                 valid=wide(src->facts->type)&&ins.op==lowir::Opcode::Binary&&ins.sub==static_cast<uint8_t>(
                                     b.op==TokenKind::OP_MINUS?lowir::BinaryOp::Sub:lowir::BinaryOp::Add);
                             else if(valid) {
@@ -4281,6 +4312,8 @@ int link_mode(const Invocation& invocation)
             throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
         if(invocation.sdk_cstdlib && !input.sdk_cstdlib && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.cstdlib_archive))
             throw InvocationError("Native freestanding cstdlib archive is already selected by SDK component");
+        if(invocation.sdk_platform && !input.sdk_platform && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.platform_archive))
+            throw InvocationError("Native freestanding platform archive is already selected by SDK component");
         if(invocation.sdk_functional && !input.sdk_functional && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.functional_archive))
             throw InvocationError("Native freestanding functional archive is already selected by SDK component");
         if(invocation.sdk_output && !input.sdk_output && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.output_archive))
@@ -4298,9 +4331,16 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_platform) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.platform_archive_members)
+                        throw InvocationError("actual Native freestanding platform archive member closure differs");
+                    stats.sdk_platform_archive=invocation.native_sdk.platform_archive;
+                    stats.sdk_platform_members_decoded=archive.member_decodes;
+                    stats.sdk_platform_members_selected=archive.selected_members;
+                }
                 if(input.sdk_functional) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.functional_archive_members)
                         throw InvocationError("actual Native freestanding functional archive member closure differs");

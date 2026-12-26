@@ -50,8 +50,15 @@ bool wide_unsigned(const Type* t) {
         t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
         FundamentalTypeSize(t->fundamental,t->target)==8;
 }
+// Signed LP64 raw descriptor result: direct parameter and literal only;
+// no general signed wide arithmetic or local owning storage.
+bool wide_signed(const Type* t) {
+    return t&&t->kind==TypeKind::Fundamental&&!(t->cv&~kConst)&&
+        t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::LongInt&&
+        FundamentalTypeSize(t->fundamental,t->target)==8;
+}
 bool runtime_scalar(const Type* t,bool allow_void=false) {
-    return scalar(t,allow_void)||wide_unsigned(t);
+    return scalar(t,allow_void)||wide_unsigned(t)||wide_signed(t);
 }
 bool value_scalar(const Type* t,bool allow_void=false) {
     return runtime_scalar(t,allow_void)||byte_type(t);
@@ -1020,18 +1027,36 @@ class Check {
         out_.integer_candidates.push_back({function_,expression});
         return true;
     }
+    static bool positive_signed_wide_literal(const Expr* operand) {
+        const auto* e=bare(operand);
+        if(!e||e->kind!=ExprKind::Literal||!e->facts||e->facts->entity||e->facts->category!=ValueCategory::PRValue||
+           !wide_signed(e->facts->type)||!wide_signed(arithmetic_operand_type(e))||e->facts->value>uint64_t(INT64_MAX))return false;
+        const auto& l=static_cast<const LiteralExpr&>(*e);
+        const auto* c=e->facts->conversion;
+        return !l.floating&&!l.imaginary&&!l.bit_int&&!l.has_string_value&&
+            (!c||(c->form==ConversionForm::Standard&&!c->constructor&&!c->argument&&!c->after&&!c->qualification&&
+                  !c->ambiguous&&c->first==LvalueTransform::None&&c->second==ValueConversion::None));
+    }
+    static bool signed_wide_literal(const Expr* operand) {
+        const auto* e=bare(operand);
+        if(positive_signed_wide_literal(e))return true;
+        return e&&e->kind==ExprKind::Unary&&e->facts&&wide_signed(e->facts->type)&&
+            static_cast<const UnaryExpr&>(*e).op==TokenKind::OP_MINUS&&positive_signed_wide_literal(static_cast<const UnaryExpr&>(*e).operand);
+    }
     bool checked_wide_narrowing(const CastExpr& cast) {
         // Only an actual explicit, direct LP64 unsigned scalar parameter
         // converted to the exact unsigned int type. The actual CFG proof
         // separately has to establish the upper bound for this origin on
         // every path; a syntactic cast or a written guard isn't proof.
         const auto* operand=bare(cast.operand);const auto* entity=named(operand);
+        const bool signed_narrow=cast.facts&&int32(cast.facts->type)&&entity&&wide_signed(entity->type)&&
+            function_&&function_->type&&function_->type->canonical->param_count==1&&int32(function_->type->canonical->element);
         if(summaries_||!function_||function_->is_constexpr||function_->is_consteval||function_->instantiated||
-           cast.cast!=TokenKind::KW_STATIC_CAST||!cast.facts||!uint32(cast.facts->type)||
+           cast.cast!=TokenKind::KW_STATIC_CAST||!cast.facts||(!uint32(cast.facts->type)&&!signed_narrow)||
            cast.facts->category!=ValueCategory::PRValue||cast.facts->entity||
            (cast.facts->flags&(kReferenceCast|kBaseCast|kDerivedCast|kRuntimeCheck|kRuntimeTypeEvaluation|kOperatorCall))||
            !operand||operand!=cast.operand||!operand->facts||!entity||entity->kind!=EntityKind::Parameter||
-           entity->owner!=function_->scope||!readable(entity)||!wide_unsigned(entity->type)||
+           entity->owner!=function_->scope||!readable(entity)||(!wide_unsigned(entity->type)&&!signed_narrow)||
            !same_type(entity->type,operand->facts->type)||operand->facts->category!=ValueCategory::LValue||
            (operand->facts->flags&(kBitField|kOperatorCall)))return false;
         const auto* c=operand->facts->conversion;
@@ -1042,7 +1067,8 @@ class Check {
            c->c_array_extension!=CArrayPointerExtension::None||!value_identity(c->target,cast.facts->type)||
            !value_identity(c->result,cast.facts->type)||!step(operand->location))return false;
         if(!arithmetic_candidate(&cast))return false;
-        ++out_.expressions;++out_.lookup_identity_checks;++out_.conversion_checks;++out_.wide_narrowings;
+        ++out_.expressions;++out_.lookup_identity_checks;++out_.conversion_checks;
+        if(signed_narrow)++out_.wide_signed_narrowings;else ++out_.wide_narrowings;
         return true;
     }
     bool builtin_integer_unary(const UnaryExpr& u) {
@@ -1245,9 +1271,9 @@ class Check {
                !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a proved direct scalar operand");continue;
             }
-            if(wide_unsigned(e->facts->type)&&(summaries_||constant_initializer||
+            if((wide_unsigned(e->facts->type)||wide_signed(e->facts->type))&&(summaries_||constant_initializer||
                (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated)))) {
-                unknown(e->location,"unsigned LP64 value outside checked same-TU runtime scalar scope");continue;
+                unknown(e->location,"LP64 value outside checked same-TU runtime scalar scope");continue;
             }
             // Parentheses share their operand's actual ExprFacts. Check
             // that single sequence at the underlying expression, not at
@@ -1321,7 +1347,7 @@ class Check {
                 const auto before=out_.findings.size();
                 if(constant_initializer||!checked_wide_narrowing(cast)) {
                     if(out_.findings.size()==before)
-                        unknown(e->location,"cast outside checked direct unsigned LP64 narrowing scope");
+                        unknown(e->location,"cast outside checked direct LP64 narrowing scope");
                 }
                 break;
             }
@@ -1347,6 +1373,13 @@ class Check {
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
                 const auto before=out_.findings.size();
+                if(wide_signed(arithmetic_operand_type(u.operand))) {
+                    if(u.op!=TokenKind::OP_MINUS||!wide_signed(u.facts->type)||!positive_signed_wide_literal(u.operand)||
+                       !arithmetic_candidate(&u)) {
+                        if(out_.findings.size()==before)unknown(e->location,"signed LP64 unary operation outside representable literal negation");
+                    } else {++out_.wide_signed_literal_negations;pending.push_back(u.operand);}
+                    break;
+                }
                 if(wide_unsigned(arithmetic_operand_type(u.operand))) {
                     unknown(e->location,"unsigned LP64 unary operation outside checked runtime distance scope");break;
                 }
@@ -1419,6 +1452,17 @@ class Check {
                 const auto before=out_.findings.size();
                 const auto* left=arithmetic_operand_type(x.left);
                 const auto* right=arithmetic_operand_type(x.right);
+                if(wide_signed(left)||wide_signed(right)||wide_signed(x.facts->type)) {
+                    const auto* a=named(x.left);
+                    const bool cmp=x.op==TokenKind::OP_LT||x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
+                    if(summaries_||constant_initializer||!cmp||!wide_signed(left)||!wide_signed(right)||!same_type(left,right)||
+                       x.facts->type->fundamental!=FundamentalType::Bool||!a||a->kind!=EntityKind::Parameter||
+                       !function_||a->owner!=function_->scope||!wide_signed(a->type)||!readable(a)||!signed_wide_literal(x.right)) {
+                        unknown(x.location,"signed LP64 comparison requires an actual parameter and representable literal bound");break;
+                    }
+                    if(arithmetic_candidate(&x)) {++out_.wide_signed_comparisons;pending.push_back(x.right);pending.push_back(x.left);}
+                    break;
+                }
                 if(wide_unsigned(left)||wide_unsigned(right)||wide_unsigned(x.facts->type)) {
                     const bool cmp=x.op==TokenKind::OP_EQ||x.op==TokenKind::OP_NE||x.op==TokenKind::OP_LT||
                         x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
@@ -1703,7 +1747,7 @@ class Check {
             }
             return;
         }
-        if(!runtime_scalar(type)||(wide_unsigned(type)&&(summaries_||
+        if(!runtime_scalar(type)||wide_signed(type)||(wide_unsigned(type)&&(summaries_||
             (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated))))) {
             unknown(loc,"local declaration outside scalar coverage");return;
         }
@@ -2190,9 +2234,9 @@ public:
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
             const auto admitted_value=[&](const Type* t,bool allow_void=false) {
-                return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&wide_unsigned(t));
+                return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&(wide_unsigned(t)||wide_signed(t)));
             };
-            if(!admitted_value(result_,true) || !checked_type(result_) || type->variadic)
+            if(!admitted_value(result_,true) || wide_signed(result_) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             bool has_borrow=false;
             const bool mutable_bool=mutable_bool_signature(f,type);

@@ -32,11 +32,13 @@ Range literal(const lowir::FunctionBody& body,Value v,Type t) {
     return all(t);
 }
 constexpr uint64_t allocation_extent_limit=9223372036854775807ull;
-struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false,allocation_sum_bound=false;};
+struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false,allocation_sum_bound=false,signed_low=false,signed_high=false;};
 // Only two immutable actual parameter origins are admitted to the
 // allocation extent relation. No generic affine or pointer arithmetic.
 struct RemainingExtent {uint32_t parameter=UINT32_MAX,block=UINT32_MAX;};
 struct ExtentGuard {uint32_t block=UINT32_MAX;bool bound_on_true=false;};
+struct SignedWideLiteral {bool known=false;int64_t value=0;};
+struct SignedWideGuard {uint32_t block=UINT32_MAX;bool bound_on_true=false,lower=false;};
 struct WideTest {uint32_t parameter=UINT32_MAX,block=UINT32_MAX;bool bound_on_true=false;uint64_t bound=UINT64_MAX;};
 struct Origin {uint32_t slot=UINT32_MAX,version=UINT32_MAX,block=UINT32_MAX;};
 struct Test {uint32_t slot=UINT32_MAX,version=UINT32_MAX,block=UINT32_MAX;C predicate=C::Eq;int64_t value=0;};
@@ -74,7 +76,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     }
     // Extra state only for actual typed-source-selected truncations or
     // guarded LP64 allocation additions. Other proofs pay nothing.
-    bool narrow=false,allocation_add=false;
+    bool narrow=false,allocation_add=false,signed_narrow=false,signed_wide=false;
     if(source_operations)for(auto i:*source_operations) {
         if(!spend())return out;
         if(i<body.instructions.size()) {
@@ -82,9 +84,16 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             if(in.op==Opcode::Convert&&in.type.kind()==K::U32&&
                convert_source_type(in).kind()==K::I64)narrow=true;
             if(in.op==Opcode::Binary&&in.type.kind()==K::I64&&in.sub==static_cast<uint8_t>(B::Add))allocation_add=true;
+            if(in.op==Opcode::Convert&&in.type.kind()==K::I32&&convert_source_type(in).kind()==K::I64)signed_narrow=signed_wide=true;
+            const auto pred=static_cast<C>(in.sub);
+            if(in.type.kind()==K::I64&&((in.op==Opcode::Unary&&in.sub==static_cast<uint8_t>(UnaryOp::Neg))||
+               (in.op==Opcode::Compare&&(pred==C::Lt||pred==C::Le||pred==C::Gt||pred==C::Ge))))signed_wide=true;
         }
     }
-    const bool track_wide=narrow||allocation_add;
+    const bool track_wide=narrow||allocation_add||signed_narrow;
+    if(signed_narrow&&(body.parameter_count!=1||body.temps.empty()||body.temps[0].type!=Type::scalar(K::I64))) {
+        fail(lowir::kNoId,"CXN0001","signed descriptor narrowing requires one actual LP64 scalar parameter");return out;
+    }
     if(allocation_add&&(body.parameter_count!=2||body.temps.size()<2||
        body.temps[0].type!=Type::scalar(K::I64)||body.temps[1].type!=Type::scalar(K::I64))) {
         fail(lowir::kNoId,"CXN0001","allocation extent addition requires exactly two actual LP64 scalar parameters");return out;
@@ -99,6 +108,8 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     std::vector<WideTest> wide_tests(track_wide?body.temps.size():0);
     std::vector<RemainingExtent> remaining(allocation_add?body.temps.size():0);
     std::vector<ExtentGuard> extent_tests(allocation_add?body.temps.size():0);
+    std::vector<SignedWideLiteral> signed_literals(signed_wide?body.temps.size():0);
+    std::vector<SignedWideGuard> signed_tests(signed_narrow?body.temps.size():0);
     if(track_wide) {
         for(uint32_t i=0;i<body.parameter_count;++i)
             if(body.temps[i].type==Type::scalar(K::I64))wide_origin[i]=i;
@@ -149,6 +160,8 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     if(track_wide)out.state_cells+=body.blocks.size()*uint64_t(body.parameter_count)+
         2*uint64_t(body.temps.size())+3*uint64_t(body.slots.size());
     if(allocation_add)out.state_cells+=body.blocks.size()+2*uint64_t(body.temps.size());
+    if(signed_wide)out.state_cells+=body.temps.size();
+    if(signed_narrow)out.state_cells+=2*uint64_t(body.blocks.size())+body.temps.size();
     if(!spend(out.state_cells))return out;
     for(auto& s:states) {
         s.slots.reserve(body.slots.size());for(const auto& sl:body.slots)s.slots.push_back(all(sl.type));
@@ -205,7 +218,51 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             // unsigned operations reach this separately checked branch.
             // Never treat its uint64 range as an int64 interval, and
             // never infer an unsigned operation from a naked I64 width.
-            if(narrow&&source_operations&&source_operations->count(id)&&
+            if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Unary&&type==Type::scalar(K::I64)) {
+                ++out.checks;
+                if(!result||in.sub!=static_cast<uint8_t>(UnaryOp::Neg)||in.flags||in.extra_count||in.ops[1].kind!=ValueKind::None||
+                   in.ops[2].kind!=ValueKind::None||!a.is(ValueKind::Integer)||a.index>=body.literals.size()||
+                   body.literals[a.index].high||body.literals[a.index].low>uint64_t(INT64_MAX))
+                    fail(id,"CXN0001","signed LP64 negation is not a representable actual literal");
+                else {
+                    signed_literals[r]={true,-static_cast<int64_t>(body.literals[a.index].low)};
+                    ++out.wide_signed_literal_negations;++out.proved;out.proved_instructions.push_back(id);
+                }
+            }else if(signed_narrow&&source_operations&&source_operations->count(id)&&op==Opcode::Convert&&
+               type==Type::scalar(K::I32)&&convert_source_type(in)==Type::scalar(K::I64)) {
+                ++out.checks;
+                const auto param=a.is(ValueKind::Temp)&&a.index<wide_origin.size()?wide_origin[a.index]:UINT32_MAX;
+                if(!result||in.sub!=static_cast<uint8_t>(ConvertOp::Trunc)||in.flags||in.extra_count||
+                   in.ops[1].kind!=ValueKind::None||in.ops[2].kind!=ValueKind::None||param!=0||!state.signed_low||!state.signed_high)
+                    fail(id,"CXN0001","signed LP64 descriptor narrowing lacks both proved bounds on the same actual parameter on every CFG path");
+                else {
+                    ++out.wide_signed_narrowings;++out.proved;out.proved_instructions.push_back(id);
+                    temps[r]={INT32_MIN,INT32_MAX};
+                }
+            }else if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Compare&&type==Type::scalar(K::I64)&&
+               (static_cast<C>(in.sub)==C::Lt||static_cast<C>(in.sub)==C::Le||static_cast<C>(in.sub)==C::Gt||static_cast<C>(in.sub)==C::Ge)) {
+                ++out.checks;
+                SignedWideLiteral bound;
+                if(c.is(ValueKind::Integer)&&c.index<body.literals.size()&&!body.literals[c.index].high) {
+                    const auto bits=body.literals[c.index].low;
+                    bound={true,bits<=uint64_t(INT64_MAX)?static_cast<int64_t>(bits):-1-static_cast<int64_t>(UINT64_MAX-bits)};
+                } else if(c.is(ValueKind::Temp)&&c.index<signed_literals.size())bound=signed_literals[c.index];
+                if(!result||in.flags||in.extra_count||in.ops[2].kind!=ValueKind::None||!bound.known)
+                    fail(id,"CXN0001","signed LP64 comparison lacks actual literal bound identity");
+                else {
+                    ++out.wide_signed_comparisons;++out.proved;out.proved_instructions.push_back(id);
+                    const auto pred=static_cast<C>(in.sub);
+                    const auto param=a.is(ValueKind::Temp)&&a.index<wide_origin.size()?wide_origin[a.index]:UINT32_MAX;
+                    // A lower or upper fact is recorded only on the true
+                    // safe branch of this exact compare, for immutable param0.
+                    if(signed_narrow&&param==0) {
+                        if((pred==C::Lt||pred==C::Ge)&&bound.value>=INT32_MIN)
+                            signed_tests[r]={b,pred==C::Ge,true};
+                        else if((pred==C::Gt||pred==C::Le)&&bound.value<=INT32_MAX)
+                            signed_tests[r]={b,pred==C::Le,false};
+                    }
+                }
+            }else if(narrow&&source_operations&&source_operations->count(id)&&
                op==Opcode::Convert&&type==Type::scalar(K::U32)&&
                convert_source_type(in)==Type::scalar(K::I64)) {
                 ++out.checks;
@@ -336,6 +393,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             auto source=state.slots;
             auto wide=state.wide_upper;
             bool allocation_sum=state.allocation_sum_bound;
+            bool signed_low=state.signed_low,signed_high=state.signed_high;
             if(track_wide&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&
                term.ops[0].index<wide_tests.size()) {
                 const auto t=wide_tests[term.ops[0].index];
@@ -351,6 +409,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     allocation_sum=true;++out.wide_addition_guard_edges;
                 }
             }
+            if(signed_narrow&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<signed_tests.size()) {
+                const auto t=signed_tests[term.ops[0].index];
+                if(t.block==b&&((j==0)==t.bound_on_true)) {
+                    bool& bound=t.lower?signed_low:signed_high;
+                    if(!bound){bound=true;++out.wide_signed_guard_edges;}
+                }
+            }
             if(term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<tests.size()){
                 const auto t=tests[term.ops[0].index];
                 if(t.slot<source.size()&&t.block==b&&version[t.slot]==t.version){
@@ -359,13 +424,14 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     source[t.slot]=narrowed;
                 }
             }
-            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);dst.allocation_sum_bound=allocation_sum;}
+            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);dst.allocation_sum_bound=allocation_sum;dst.signed_low=signed_low;dst.signed_high=signed_high;}
             else {
                 for(uint32_t i=0;i<source.size();++i)dst.slots[i]=join(dst.slots[i],source[i]);
                 // A proof at a merge is a must fact, never the strongest
                 // independently observed branch.
                 for(uint32_t i=0;i<wide.size();++i)dst.wide_upper[i]=std::max(dst.wide_upper[i],wide[i]);
                 dst.allocation_sum_bound=dst.allocation_sum_bound&&allocation_sum;
+                dst.signed_low=dst.signed_low&&signed_low;dst.signed_high=dst.signed_high&&signed_high;
             }
         }
     }
