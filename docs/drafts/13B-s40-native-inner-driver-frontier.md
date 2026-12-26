@@ -41,3 +41,11 @@ one dependency issue assigned to its owner, no same-error retry.
 Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-enum-traits-tuple-view-arena/entry-cxc_native
 and batch observation (four actual required actions, 6.712356823 s
 batch elapsed). No successful Native Strict generation claim.
+
+Actual CP18 matching distinct inner required entry crossed
+unordered_set and reached native_output_transaction.h:4:2 missing
+filesystem. One actual original Strict compile 5.159814975 s,
+exit1, no object/link/target; raw
+/evidence/S40/receipts/cxc-distinct-required-tu-g1-cp18-unordered-optional-concepts/entry-cxc_native.
+The next exact source blocker is distinct; no repeated prior
+unordered_set attempt.

@@ -11,6 +11,43 @@ namespace cx::detail::unordered{
 template<class Key>struct set_key{const Key& operator()(const Key& value)const noexcept{return value;}};
 }
 namespace std{
+#ifdef CX_NATIVE_SELECTED_UNORDERED
+template<class Key,class Hash=hash<Key>,class Equal=equal_to<Key>,class Allocator=allocator<Key>>
+class unordered_set:private cx::detail::unordered::table<Key,Key,cx::detail::unordered::set_key<Key>,Hash,Equal,Allocator,false>{
+    using base=cx::detail::unordered::table<Key,Key,cx::detail::unordered::set_key<Key>,Hash,Equal,Allocator,false>;
+public:
+    using key_type=Key;using value_type=Key;using hasher=Hash;using key_equal=Equal;using allocator_type=Allocator;
+    using size_type=size_t;using difference_type=ptrdiff_t;
+    using reference=const Key&;using const_reference=const Key&;using pointer=const Key*;using const_pointer=const Key*;
+    using iterator=typename base::iterator;using const_iterator=typename base::const_iterator;
+    unordered_set()=default;
+    explicit unordered_set(size_type count,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
+        :base(count,hash,equal,a){}
+    unordered_set(initializer_list<Key> values,size_type count=0,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
+        :base(count,hash,equal,a){insert(values.begin(),values.end());}
+    unordered_set(const unordered_set&)=default;
+    unordered_set(unordered_set&&)=default;
+    unordered_set& operator=(const unordered_set&)=default;
+    unordered_set& operator=(unordered_set&&)=default;
+    using base::begin;using base::end;using base::cbegin;using base::cend;
+    using base::empty;using base::size;using base::max_size;using base::get_allocator;
+    using base::hash_function;using base::key_eq;
+    using base::bucket_count;using base::max_bucket_count;using base::bucket;using base::bucket_size;
+    using base::rehash;using base::reserve;using base::clear;
+    iterator find(const Key& key){return base::find(key);}
+    const_iterator find(const Key& key)const{return base::find(key);}
+    bool contains(const Key& key)const{return base::contains(key);}
+    size_type count(const Key& key)const{return base::count(key);}
+    pair<iterator,bool> insert(const Key& value){return base::emplace_key(value,value);}
+    pair<iterator,bool> insert(Key&& value){return base::emplace_key(value,std::move(value));}
+    pair<iterator,bool> emplace(const Key& value){return insert(value);}
+    pair<iterator,bool> emplace(Key&& value){return insert(std::move(value));}
+    template<class It>void insert(It first,It last){while(first!=last){insert(*first);++first;}}
+    iterator erase(const_iterator where)noexcept{return base::erase(where);}
+    iterator erase(const_iterator first,const_iterator last)noexcept{return base::erase(first,last);}
+    size_type erase(const Key& key){return base::erase_key(key);}
+};
+#else
 template<class Key,class Hash=hash<Key>,class Equal=equal_to<Key>,class Allocator=allocator<Key>>
 class unordered_set:private cx::detail::unordered::table<Key,Key,cx::detail::unordered::set_key<Key>,Hash,Equal,Allocator,false>{
     using base=cx::detail::unordered::table<Key,Key,cx::detail::unordered::set_key<Key>,Hash,Equal,Allocator,false>;
@@ -93,4 +130,5 @@ template<class K,class H,class E,class A,class Pred>
 typename unordered_set<K,H,E,A>::size_type erase_if(unordered_set<K,H,E,A>& values,Pred predicate){
     size_t erased=0;for(auto it=values.begin();it!=values.end();)if(predicate(*it)){it=values.erase(it);++erased;}else ++it;return erased;
 }
+#endif
 }

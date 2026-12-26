@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "support/cfg_ready_queue.h"
+#include "support/cfg_switch_range.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -86,8 +87,8 @@ bool CfgCleanup::drop_impossible_switch_cases(BlockId pred, Instruction& term, s
 		if (!v.is(ValueKind::Integer))
 			return false;
 		const uint64_t bits = normalize_integer(term.type, body_.literals[v.index]).low;
-		low = std::min(low, bits);
-		high = std::max(high, bits);
+		low = detail::cfg_switch_min(low, bits);
+		high = detail::cfg_switch_max(high, bits);
 	}
 	if (low > high)
 		return false;

@@ -7,13 +7,65 @@
 #define _GLIBCXX_UNORDERED_MAP 1
 #endif
 #include "unordered_table.hpp"
+#ifndef CX_NATIVE_SELECTED_UNORDERED
 #include <tuple>
+#endif
 namespace cx::detail::unordered{
 template<class Key,class T>struct map_key{
     const Key& operator()(const std::pair<const Key,T>& value)const noexcept{return value.first;}
 };
 }
 namespace std{
+#ifdef CX_NATIVE_SELECTED_UNORDERED
+template<class Key,class T,class Hash=hash<Key>,class Equal=equal_to<Key>,
+         class Allocator=allocator<pair<const Key,T>>>
+class unordered_map:private cx::detail::unordered::table<Key,pair<const Key,T>,cx::detail::unordered::map_key<Key,T>,Hash,Equal,Allocator,true>{
+    using base=cx::detail::unordered::table<Key,pair<const Key,T>,cx::detail::unordered::map_key<Key,T>,Hash,Equal,Allocator,true>;
+public:
+    using key_type=Key;using mapped_type=T;using value_type=pair<const Key,T>;
+    using hasher=Hash;using key_equal=Equal;using allocator_type=Allocator;
+    using size_type=size_t;using difference_type=ptrdiff_t;
+    using reference=value_type&;using const_reference=const value_type&;
+    using pointer=value_type*;using const_pointer=const value_type*;
+    using iterator=typename base::iterator;using const_iterator=typename base::const_iterator;
+    unordered_map()=default;
+    explicit unordered_map(size_type count,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
+        :base(count,hash,equal,a){}
+    unordered_map(initializer_list<value_type> values,size_type count=0,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
+        :base(count,hash,equal,a){insert(values.begin(),values.end());}
+    unordered_map(const unordered_map&)=default;
+    unordered_map(unordered_map&&)=default;
+    unordered_map& operator=(const unordered_map&)=default;
+    unordered_map& operator=(unordered_map&&)=default;
+    using base::begin;using base::end;using base::cbegin;using base::cend;
+    using base::empty;using base::size;using base::max_size;using base::get_allocator;
+    using base::hash_function;using base::key_eq;
+    using base::bucket_count;using base::max_bucket_count;using base::bucket;using base::bucket_size;
+    using base::rehash;using base::reserve;using base::clear;
+    iterator find(const Key& key){return base::find(key);}
+    const_iterator find(const Key& key)const{return base::find(key);}
+    bool contains(const Key& key)const{return base::contains(key);}
+    size_type count(const Key& key)const{return base::count(key);}
+    template<class K,class V>pair<iterator,bool> emplace(K&& key,V&& value){
+        return base::emplace_key(key,std::forward<K>(key),std::forward<V>(value));
+    }
+    template<class K>pair<iterator,bool> try_emplace(K&& key){
+        return base::emplace_key(key,std::forward<K>(key));
+    }
+    template<class K,class V>pair<iterator,bool> try_emplace(K&& key,V&& value){
+        return emplace(std::forward<K>(key),std::forward<V>(value));
+    }
+    pair<iterator,bool> insert(const value_type& value){return emplace(value.first,value.second);}
+    pair<iterator,bool> insert(value_type&& value){return emplace(value.first,std::move(value.second));}
+    template<class It>void insert(It first,It last){while(first!=last){insert(*first);++first;}}
+    T& operator[](const Key& key){return try_emplace(key).first->second;}
+    T& operator[](Key&& key){return try_emplace(std::move(key)).first->second;}
+    iterator erase(iterator where)noexcept{return base::erase(const_iterator(where));}
+    iterator erase(const_iterator where)noexcept{return base::erase(where);}
+    iterator erase(const_iterator first,const_iterator last)noexcept{return base::erase(first,last);}
+    size_type erase(const Key& key){return base::erase_key(key);}
+};
+#else
 template<class Key,class T,class Hash=hash<Key>,class Equal=equal_to<Key>,
          class Allocator=allocator<pair<const Key,T>>>
 class unordered_map:private cx::detail::unordered::table<Key,pair<const Key,T>,
@@ -128,4 +180,5 @@ template<class K,class T,class H,class E,class A,class Pred>
 typename unordered_map<K,T,H,E,A>::size_type erase_if(unordered_map<K,T,H,E,A>& values,Pred predicate){
     size_t erased=0;for(auto it=values.begin();it!=values.end();)if(predicate(*it)){it=values.erase(it);++erased;}else ++it;return erased;
 }
+#endif
 }

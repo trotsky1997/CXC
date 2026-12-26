@@ -46,6 +46,16 @@ template<> struct equal_to<void> {
 // possible; only the actual vendor-required finite types are supplied.
 template<class T> struct hash;
 template<> struct hash<bool> : cx::rt::scalar_hash<bool> {};
+template<> struct hash<int32_t> {
+    constexpr size_t operator()(int32_t value)const noexcept {
+        return cx::rt::scalar_hash<int64_t>{}(static_cast<int64_t>(value));
+    }
+};
+template<> struct hash<uint32_t> {
+    constexpr size_t operator()(uint32_t value)const noexcept {
+        return cx::rt::scalar_hash<uint64_t>{}(static_cast<uint64_t>(value));
+    }
+};
 template<> struct hash<int64_t> : cx::rt::scalar_hash<int64_t> {};
 template<> struct hash<uint64_t> : cx::rt::scalar_hash<uint64_t> {};
 template<> struct hash<uint8_t> : cx::rt::scalar_hash<uint8_t> {};

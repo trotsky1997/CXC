@@ -3,7 +3,7 @@
 #include "cxc_platform.h"
 #include "cxc_interpret.h"
 #include "src/driver/cli_value_options.h"
-#include "../sdk/runtime/include/cx/base64_bytes_core.hpp"
+#include "src/support/driver_base64_string.h"
 #include "src/support/driver_quoted_string.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/driver/native_sdk_discovery.h"
@@ -662,21 +662,7 @@ bool text_bytes(const std::string& value)
 	return true;
 }
 
-std::string base64(const std::string& value)
-{
-    std::string result;
-    std::size_t encoded = 0;
-    if (cx::rt::base64_encoded_size(value.size(),encoded) && encoded <= result.max_size())
-        result.reserve(encoded);
-    auto sink = [&](const char* bytes,std::size_t count) {
-        result.append(bytes,count);
-        return true;
-    };
-    // std::string owns the current production result; the identical
-    // byte encoder also has a finite Native allocation-backed sink.
-    (void)cx::rt::emit_base64_bytes(value.data(),value.size(),sink);
-    return result;
-}
+using ::cxc::support::base64;
 // Validate the compact record grammar emitted by the pinned C++ frontend
 // before embedding anything in the driver's one JSON document. A partial
 // record after an interrupted compiler must not invalidate the envelope.

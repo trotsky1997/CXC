@@ -5,7 +5,7 @@
 #endif
 #include <cx/native_exception_base.hpp>
 #include <cstddef>
-#include <cx/iosfwd_declarations.hpp>
+#include <cx/native_string_fwd.hpp>
 
 namespace cx::rt::native_exception_detail {
 struct message_block;

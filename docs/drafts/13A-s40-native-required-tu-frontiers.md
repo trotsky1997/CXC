@@ -127,3 +127,34 @@ fixed scalar-field class scope, 4 total in that physical header,
 class,3 template declaration. Actual125 source functions,38 enum
 declaration checks/754 enumerators/7 parameters/12 comparisons;
 no accepted ABI/LowIR/Machine/object. No Native own-source generation.
+
+### CP18 actual five distinct original required sources
+
+On the new matching selected candidate, exact current original
+entry receipt reused as genuine per-unit inventory/flag template.
+Actual five independent original compile actions batched max3,
+observer8.641536886 s outer8.713667246 s; all rc1/no object/link/target.
+
+* sema/constant_floating actual3.989735770 s, 64 complete zero
+  omitted. First native_exception_base.hpp:6:1 fixed scalar-field
+  class boundary; actual prior iosfwd catalog60 becomes zero.
+  Remaining physical headers type_traits_core43,
+  native_stdexcept_abi7, native_exception_base4, utility_core4,
+  native_string_fwd3, owned_char_storage2, char_traits_core1.
+  41 template declarations/13 class/7 template params/3 aliases.
+  Actual125 source functions,38 enum declarations/754 enumerators/
+  7 parameters/12 comparisons, no accepted LowIR/ABI/object.
+* native/object/elf_object_writer3.393118471 s crosses actual
+  unique_ptr array barrier next elf_object_writer.cpp727:3..5,
+  written std::stable_sort absent selected algorithm.
+* opt/cfg_cleanup3.669936356 s crosses actual previous min/max
+  absence; next cfg_cleanup.cpp822:22..24, std::make_pair absent.
+* entry/cxc_native5.159814975 s crosses unordered_set, next
+  native_output_transaction.h:4:2 written <filesystem>.
+* lex/post_tokenizer4.601054584 s crosses same prior shared header,
+  now selected native_vector.hpp382:5..17 actual element lifetime
+  static assertion. Exact owning type still to be diagnosed, no
+  blanket widening.
+
+Precise prior and current raw source traces, diagnostics and
+zero-object evidence retained. No full-product acceptance claim.

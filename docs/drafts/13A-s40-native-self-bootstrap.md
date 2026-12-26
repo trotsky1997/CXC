@@ -205,3 +205,27 @@ redefinition included by dev/cxc.cpp:6. One attempted/zero accepted,
 No duplicate outer entry on ABI-only correction; the necessary
 distinct sema source was probed separately with the actual refreshed
 installer receipt and exact original inventory/flags.
+
+### CP18 actual scoped prerequisite and original entry
+
+The true missing-cmp stamp churn was corrected only in the existing
+three configuration stamp publication recipes. Exact focused 8
+observations (5 helper and 3 actual Make calls) passed; same bytes
+preserved all inode and mtime, one deliberate compile flag change
+affected only its stamp, zero compiler objects/link. The subsequent
+necessary CP18 exact 58 changed source paths used same GCC16
+configured cache and preserved all three actual stamp identities.
+295 actual affected CXX +1 link, 111.948199161 s, 34714096-byte
+producer. Actual matching 32/18/6 selected install1.441989297 s,
+35188604 bytes total; five installed positive gates all PASS
+(string-fwd4, base643, optional3, unordered3, concepts3), bounded
+max3 parallel span6.668485374 s. No unrelated direct gate repeated.
+
+Original CXC failfast actual entry/cxc crossed previous physical
+base64 function identity conflict. Exact 709 inventory rows /
+14054815 source bytes, first actual compile7.298551026 s, whole
+traced attempt9.215540552 s, rc1 precisely dev/cxc.cpp:541:24..26
+undeclared std in actual std::any_of predicate expression on the
+driver's request.rest sysroot flags. No object/link/G2,
+1 attempted/0 accepted/708 deferred. No current G1/G2 acceptance
+or whole-product Native generation.

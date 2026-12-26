@@ -74,9 +74,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view","concepts"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp"))
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -206,7 +206,15 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("native-minimal/freestanding-memory/include/map","map"),
                 ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"),
                 ("native-minimal/freestanding-memory/include/new","new"),
-                ("runtime/include/cx/native_placement_new.hpp","cx/native_placement_new.hpp"))
+                ("runtime/include/cx/native_placement_new.hpp","cx/native_placement_new.hpp"),
+                ("native-minimal/freestanding-memory/include/optional","optional"),
+                ("runtime/include/cx/optional.hpp","cx/optional.hpp"),
+                ("runtime/include/cx/native_optional.hpp","cx/native_optional.hpp"),
+                ("native-minimal/freestanding-memory/include/unordered_map","unordered_map"),
+                ("native-minimal/freestanding-memory/include/unordered_set","unordered_set"),
+                ("runtime/include/cx/unordered_map.hpp","cx/unordered_map.hpp"),
+                ("runtime/include/cx/unordered_set.hpp","cx/unordered_set.hpp"),
+                ("runtime/include/cx/unordered_table.hpp","cx/unordered_table.hpp"))
 
 STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
 STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"

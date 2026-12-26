@@ -2,13 +2,8 @@
 #pragma once
 // Physical shared declaration catalog; no stream/type-trait/state
 // definitions, host bits headers, I/O body, or allocation.
+#include <cx/native_string_fwd.hpp>
 namespace std {
-// Declarations only: selected char/string definitions may follow or have
-// been seen already. In particular, basic_string's defaults are defined
-// by its actual selected string header, not repeated here.
-template<class C> struct char_traits;
-template<class T> class allocator;
-template<class C, class Traits, class Alloc> class basic_string;
 class ios_base;
 template<class C, class Traits = char_traits<C>> class basic_ios;
 template<class C, class Traits = char_traits<C>> class basic_streambuf;
