@@ -110,7 +110,7 @@ def version_accepted(rec, stdout, producer):
     return (rec["rc"]==0 and version.get("backend")=="native" and version.get("frontend")=="CXCfronted" and
             version.get("inProcess") is True and Path(version.get("executable","")).resolve()==producer),version
 
-def run_generation(root, producer, sysroot, output, source_inventory, state, checkpoint):
+def run_generation(root, producer, sysroot, output, source_inventory, state, checkpoint, component=None):
     output.mkdir()
     state["producer"]=str(producer)
     argv=[producer,"--backend=native","--version","--json"]
@@ -121,6 +121,7 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
     if not query["accepted"]:
         return {"phase":"version","message":"actual Native CXC producer identity query rejected"}
     base=[producer,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23",f"--sysroot={sysroot}"]
+    if component=="freestanding-errno":base.extend(["--sdk-component=freestanding-errno","-ffreestanding"])
     objects=[]
     for item in source_inventory:
         ident=item["id"]
@@ -174,6 +175,7 @@ def main():
     p.add_argument("--compiler",type=Path,required=True)
     p.add_argument("--sysroot",type=Path,required=True)
     p.add_argument("--directory",type=Path,required=True)
+    p.add_argument("--sdk-component",choices=["freestanding-errno"])
     a=p.parse_args();root=a.source_root.resolve(strict=True);producer=a.compiler.resolve(strict=True)
     sysroot=a.sysroot.resolve(strict=True);out=a.directory.resolve()
     if out.is_relative_to(root) or out.is_relative_to(sysroot.parent) or out.exists():
@@ -183,7 +185,7 @@ def main():
     selected,manifest=inventory(root,out)
     count=len(selected)
     r={"schema":SCHEMA,"status":"blocked","sourceRoot":str(root),"seedCompiler":str(producer),
-       "seedSysroot":str(sysroot),"sourceCount":count,"sourceInventory":selected,"manifestQuery":manifest,
+       "seedSysroot":str(sysroot),"sdkComponent":a.sdk_component,"sourceCount":count,"sourceInventory":selected,"manifestQuery":manifest,
        "sourceBytes":sum(x["sourceBytes"] for x in selected),"generation1":blank_generation(count),
        "generation2":blank_generation(count),"blockedAt":None}
     def checkpoint():write_receipt(out,r)
@@ -191,7 +193,7 @@ def main():
     for number,generator in ((1,producer),(2,None)):
         g=r[f"generation{number}"]
         if generator is None:generator=Path(r["generation1"]["binary"])
-        blocked=run_generation(root,generator,sysroot,out/f"generation{number}",selected,g,checkpoint)
+        blocked=run_generation(root,generator,sysroot,out/f"generation{number}",selected,g,checkpoint,a.sdk_component)
         if blocked:
             r["blockedAt"]={"generation":number,**blocked};checkpoint()
             print(json.dumps({"schema":SCHEMA,"status":"blocked","sourceCount":count,"blockedAt":r["blockedAt"]}))
