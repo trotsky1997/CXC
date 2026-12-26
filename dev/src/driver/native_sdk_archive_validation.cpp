@@ -515,7 +515,8 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native20read_executable_pathEPcm","_ZN2cx6native13is_executableEPKcm",
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
-      "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m"};
+      "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
+      "_ZN2cx6native21read_stack_soft_limitERy"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");

@@ -1,8 +1,8 @@
-#include <algorithm>
 #include "support/cfg_ready_queue.h"
 #include "support/cfg_switch_range.h"
 #include "support/cfg_block_edge.h"
 #include "support/cfg_layout_changed.h"
+#include "support/cfg_stamp_dead.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -264,7 +264,7 @@ bool CfgCleanup::preserve_definitions(const std::vector<uint8_t>& dead)
 		stamped.resize(body_.instructions.size(), 0);
 	if (++c_.passed_stamp == 0)
 	{
-		std::fill(stamped.begin(), stamped.end(), 0);
+		detail::cfg_reset_stamps(stamped);
 		c_.passed_stamp = 1;
 	}
 	const uint32_t stamp = c_.passed_stamp;
@@ -418,7 +418,7 @@ bool CfgCleanup::remove_unreachable()
 			work.push_back(cfg_.handlers[k]);
 	}
 	if (any && !body_.code_labels.empty())
-		any = std::find(dead.begin(), dead.end(), 1) != dead.end();
+		any = detail::cfg_has_dead_block(dead);
 	if (!any || !preserve_definitions(dead))
 		return false;
 	for (BlockId b : body_.layout)
@@ -878,7 +878,7 @@ bool restore_definition_order(FunctionContext& context)
 		passed.resize(body.instructions.size(), 0);
 	if (++context.passed_stamp == 0)
 	{
-		std::fill(passed.begin(), passed.end(), 0);
+		detail::cfg_reset_stamps(passed);
 		context.passed_stamp = 1;
 	}
 	const uint32_t stamp = context.passed_stamp;

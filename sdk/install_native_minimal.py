@@ -86,7 +86,9 @@ CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto
 OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
 OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
 OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
-OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),)
+OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),
+                ("native-minimal/freestanding-output/include/cassert","cassert"),
+                ("runtime/include/cx/native_assert.hpp","cx/native_assert.hpp"))
 STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
 STRING_HEADERS=(("native-minimal/freestanding-string/include/string","string"),)+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in (

@@ -3,9 +3,11 @@
 #include <cmath>
 #if !__STDC_HOSTED__
 #include <cx/native_bounded_sine.hpp>
+#include "sema/native_x87_zero_division.h"
+#else
+#include <limits>
 #endif
 #include <cstring>
-#include <limits>
 
 #include "lex/extended_float.h"
 #include "sema/floating/binary128.h"
@@ -72,6 +74,7 @@ bool CStaticFloatingZeroDivision(const ConstValue& left, const ConstValue& right
 		result = Binary128Value(left.type, value.low, value.high);
 		return true;
 	}
+#if __STDC_HOSTED__
 	if (right.floating != 0)
 		return false;
 	const long double infinity = std::numeric_limits<long double>::infinity();
@@ -79,6 +82,11 @@ bool CStaticFloatingZeroDivision(const ConstValue& left, const ConstValue& right
 		: left.floating == 0                                          ? std::numeric_limits<long double>::quiet_NaN()
 		: std::signbit(left.floating) != std::signbit(right.floating) ? -infinity
 																	  : infinity;
+#else
+    long double value;
+    if (!detail::native_x87_zero_division_special(left.floating, right.floating, value))
+        return false;
+#endif
 	result = FloatingValue(left.type, value);
 	return true;
 }

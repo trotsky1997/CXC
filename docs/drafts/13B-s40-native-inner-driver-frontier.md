@@ -64,3 +64,10 @@ CP20 actual matching original inner driver crossed <set> in
 backend Options and next reached support/stack_budget.h11:2
 missing <sys/resource.h>; actual8.268499398 s rc1, zero object,
 link or target. Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp20-exception-boundary.
+
+CP21 prior mixed-maintenance candidate original inner driver crossed
+stack_budget.h/sys-resource to semantic_dump.h3:2 missing include, actual
+8.656928984 s, rc1, zero object/link/target. Raw prior mixed
+/evidence/S40/receipts/cxc-distinct-required-tu-g1-cp21-assert-stack-record.
+Coherent build cache corrected separately; no duplicate inner probe before
+this dependency changes, no coherent Strict entry acceptance claimed.

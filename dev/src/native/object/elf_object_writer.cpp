@@ -1,6 +1,7 @@
 #include "native/object/elf_object.h"
 #include "native/object/elf_symbol_order.h"
 #include "native/object/elf_anchor_order.h"
+#include "native/object/elf_contents_bounds.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -895,7 +896,7 @@ void AssemblyWriter::contents(uint32_t index)
 	while (d < definitions.size() || s < strings.size() || f < fragments.size() || a < offsets.size())
 	{
 		const uint64_t definition = d < definitions.size() ? object_.symbols[definitions[d]].value : UINT64_MAX;
-		const uint64_t string = s < strings.size() ? std::max(at, strings[s].offset) : UINT64_MAX;
+		const uint64_t string = s < strings.size() ? elf_string_start(at, strings[s].offset) : UINT64_MAX;
 		const uint64_t fragment = f < fragments.size() ? fragments[f]->offset : UINT64_MAX;
 		const uint64_t label = a < offsets.size() ? offsets[a] : UINT64_MAX;
 		if (a < offsets.size() && label <= definition && label <= string && label <= fragment)
@@ -907,7 +908,7 @@ void AssemblyWriter::contents(uint32_t index)
 		}
 		else if (definition <= string && definition <= fragment)
 		{
-			const uint64_t next = std::min(definition, section.size);
+			const uint64_t next = elf_definition_end(definition, section.size);
 			bytes(section, at, next);
 			at = next;
 			symbol(definitions[d++]);
@@ -922,7 +923,7 @@ void AssemblyWriter::contents(uint32_t index)
 		{
 			bytes(section, at, string);
 			const uint64_t end = strings[s].offset + strings[s].size;
-			at = std::min(std::min(definition, end), std::min(fragment, label));
+			at = elf_string_limit(definition, end, fragment, label);
 			s += at == end;
 			(void)byte_output::write_report(out_,"\t.ascii ");
 			assembly_quote(out_, reinterpret_cast<const char*>(section.bytes.data() + string), at - string);

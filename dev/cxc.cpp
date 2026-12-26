@@ -7,6 +7,7 @@
 #include "src/driver/driver_linked_gnu_policy.h"
 #include "src/support/driver_base64_string.h"
 #include "src/support/driver_quoted_string.h"
+#include "src/support/driver_fact_records.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/driver/native_sdk_discovery.h"
 #include "src/driver/native_module_bmi.h"
@@ -604,123 +605,12 @@ Strings command(const std::string& engine, Request& request)
 
 // Return the length of one Unicode scalar value, rejecting overlong forms,
 // surrogate code points and incomplete sequences.
-using ::cxc::support::utf8_length;
 using ::cxc::support::quoted;
 
-bool text_bytes(const std::string& value)
-{
-	for (size_t i = 0; i < value.size();)
-	{
-		size_t n = utf8_length(value, i);
-		if (!n || !value[i])
-			return false;
-		i += n;
-	}
-	return true;
-}
+using ::cxc::support::text_bytes;
 
 using ::cxc::support::base64;
-// Validate the compact record grammar emitted by the pinned C++ frontend
-// before embedding anything in the driver's one JSON document. A partial
-// record after an interrupted compiler must not invalidate the envelope.
-class FactRecords
-{
-	const std::string& bytes;
-	size_t pos;
-
-	bool take(char c)
-	{
-		while (pos < bytes.size() && (bytes[pos] == ' ' || bytes[pos] == '\t'))
-			++pos;
-		if (pos == bytes.size() || bytes[pos] != c)
-			return false;
-		++pos;
-		return true;
-	}
-
-	bool token(const char* expected)
-	{
-		const size_t n = std::strlen(expected);
-		if (bytes.compare(pos, n, expected) != 0)
-			return false;
-		pos += n;
-		return true;
-	}
-
-	bool string_body()
-	{
-		while (pos < bytes.size())
-		{
-			unsigned char c = bytes[pos++];
-			if (c == '"')
-				return true;
-			if (c < 32)
-				return false;
-			if (c != '\\')
-				continue;
-			if (pos == bytes.size())
-				return false;
-			char escape = bytes[pos++];
-			if (escape == 'u')
-			{
-				for (int n = 0; n < 4; ++n)
-					if (pos == bytes.size() || !std::strchr("0123456789abcdefABCDEF", bytes[pos++]))
-						return false;
-			}
-			else if (!std::strchr("\"\\/bfnrt", escape))
-				return false;
-		}
-		return false;
-	}
-
-	bool value(unsigned depth)
-	{
-		if (depth > 32)
-			return false;
-		if (take('"'))
-			return string_body();
-		bool object = take('{');
-		if (object || take('['))
-		{
-			char end = object ? '}' : ']';
-			if (take(end))
-				return true;
-			do
-			{
-				if (object && (!take('"') || !string_body() || !take(':')))
-					return false;
-				if (!value(depth + 1))
-					return false;
-			} while (take(','));
-			return take(end);
-		}
-		if (token("true") || token("false") || token("null"))
-			return true;
-		if (pos < bytes.size() && bytes[pos] == '-')
-			++pos;
-		if (pos == bytes.size() || bytes[pos] < '0' || bytes[pos] > '9')
-			return false;
-		if (bytes[pos++] != '0')
-			while (pos < bytes.size() && bytes[pos] >= '0' && bytes[pos] <= '9')
-				++pos;
-		return true;
-	}
-
-public:
-	explicit FactRecords(const std::string& input) : bytes(input), pos(0) {}
-
-	bool valid()
-	{
-		if (!text_bytes(bytes))
-			return false;
-		const char prefix[] = "{\"schema\": \"cxc.diagnostic-facts.v1\", \"kind\": \"diagnostic\",";
-		while (pos < bytes.size())
-			if (bytes.compare(pos, sizeof(prefix) - 1, prefix) || !value(0) || !take('\n'))
-				return false;
-		return true;
-	}
-};
-
+using ::cxc::support::FactRecords;
 
 // During bootstrapping the same driver source may be linked to a previous
 // generation of GCC. Advertise optional output only for a matching frontend.
@@ -1120,7 +1010,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1408,7 +1298,7 @@ int sdk_inspect(const Strings& raw)
     }
     std::cout << "},"
                  "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
               << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes

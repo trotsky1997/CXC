@@ -114,6 +114,7 @@ class Check {
     std::unordered_set<const EnumEntity*> enum_shapes_;
     std::unordered_set<const EnumeratorEntity*> enum_values_;
     std::unordered_set<const ClassEntity*> type_only_patterns_;
+    std::unordered_set<const ClassEntity*> inert_byte_records_;
     const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
@@ -308,18 +309,22 @@ class Check {
         if(partial)++out_.type_only_template_partial_checks;
         return true;
     }
-    void check_type_only_demands() {
-        if(type_only_patterns_.empty())return;
+    void check_inert_demands() {
+        if(type_only_patterns_.empty()&&inert_byte_records_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
-                ++out_.type_only_template_demand_checks;
+                if(!type_only_patterns_.empty())++out_.type_only_template_demand_checks;
+                if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
                 const auto* scope=f->owner;
                 if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
                     const auto* cls=static_cast<const ClassEntity*>(scope->entity);
                     const auto* facts=cls->templ;
+                    if(inert_byte_records_.contains(cls)) {
+                        unknown(UINT32_MAX,"runtime member demand from checked inert byte record is outside Native scope");return;
+                    }
                     if(type_only_patterns_.contains(cls)||(facts&&
                        (type_only_patterns_.contains(facts->pattern)||type_only_patterns_.contains(facts->partial)))) {
                         unknown(UINT32_MAX,"runtime member demand from checked type-only template is outside Native scope");return;
@@ -557,6 +562,74 @@ class Check {
         const auto* cls=ClassOf(type);
         const auto it=class_shapes_.find(cls);
         return it==class_shapes_.end() ? nullptr : &it->second;
+    }
+    // Separate declaration/layout identity only. This does not add a
+    // record to the runtime class_shapes_ map, and never permits storage,
+    // field access, class return or member execution.
+    bool inert_byte_record(const ClassDecl& decl) {
+        if(summaries_)return false;
+        const auto& spec=decl.specifier;
+        const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
+        if(!written||written->key!=TokenKind::KW_STRUCT||written->final||!written->name||
+           !plain_name(written->name)||written->name->components.size!=1||written->name->global||
+           written->has_base_clause||!written->bases.empty()||written->attributes||written->pack||
+           written->members.empty()||written->members.size>64)return false;
+        const ClassEntity* cls=nullptr;
+        std::vector<const DataMember*> fields;
+        bool non_scalar_byte=false;
+        for(const auto* d:written->members) {
+            if(!d||!step(decl.location)||d->kind!=DeclKind::Simple)return false;
+            const auto& members=static_cast<const SimpleDecl&>(*d);
+            if(members.attributes||members.decomposition||members.declarators.size!=1)return false;
+            const auto& entry=members.declarators[0];
+            const auto* binding=entry.declared;
+            const auto* field=binding?binding->entity:nullptr;
+            const auto* scope=field?field->owner:nullptr;
+            if(!field||field->kind!=EntityKind::Variable||!field->name||!scope||scope->kind!=ScopeKind::Class||
+               !scope->entity||scope->entity->kind!=EntityKind::Class||binding->declared_in!=scope||
+               binding->name!=field->name||!binding_identity(binding)||entry.initializer||!field->type||field->type->cv||
+               field->type->target!=target_model::Target::Linux)return false;
+            const bool byte=byte_type(field->type)||enum_type(field->type);
+            const bool boolean=scalar(field->type)&&field->type->fundamental==FundamentalType::Bool&&
+                FundamentalTypeSize(field->type->fundamental,field->type->target)==1;
+            if(!byte&&!boolean)return false;
+            non_scalar_byte|=byte;
+            const auto* owner=static_cast<const ClassEntity*>(scope->entity);
+            const auto* variable=static_cast<const VariableEntity*>(field);
+            const auto* member=variable->data_member;
+            const auto* lookup=graph_.names.find(scope,field->name);
+            if((cls&&cls!=owner)||!lookup||lookup->value!=binding||!variable->member||variable->is_static||
+               variable->is_mutable||variable->member_initializer||variable->alignment_request||
+               !member||member->variable!=field||member->ordinal!=fields.size()||
+               member->access!=Access::Public||member->bit_field||member->packed||member->overlapping)return false;
+            cls=owner;fields.push_back(member);
+        }
+        // All-scalar records retain their existing runtime proof route.
+        if(!non_scalar_byte||!cls||!cls->name||cls->name!=written->name->last().identifier||
+           cls->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||
+           !cls->scope||cls->scope->entity!=cls||cls->member_count!=fields.size()||
+           !cls->type||!checked_type(cls->type)||ClassOf(cls->type)!=cls||
+           cls->anonymous||!cls->complete||cls->templ||cls->not_aggregate||cls->user_declared_constructor||
+           cls->members_initialized||cls->dynamic||cls->polymorphic||cls->bases||cls->base_count||
+           cls->has_conversion_functions||cls->dependent_bases||cls->inherits_constructors||
+           cls->packed||cls->may_alias||cls->pack||cls->alignment_request||
+           (cls->destructor&&(!cls->destructor->trivial||cls->destructor->deleted)))return false;
+        const auto* name=graph_.names.find(cls->owner,cls->name);
+        const auto* class_binding=name?name->tag:nullptr;
+        if(!class_binding||class_binding->kind!=BindingKind::Type||class_binding->entity!=cls||
+           class_binding->name!=cls->name||class_binding->declared_in!=cls->owner||
+           !binding_identity(class_binding))return false;
+        uint64_t size=0,alignment=0;
+        if(!analyzer_.object_layout(cls->type,size,alignment)||cls->layout!=FactState::Done||
+           size!=fields.size()||alignment!=1||cls->contains_volatile||cls->contains_volatile_or_union)return false;
+        const auto* member=cls->members;
+        for(std::size_t i=0;i<fields.size();++i) {
+            if(member!=fields[i]||member->offset!=8*i)return false;
+            member=member->next;
+        }
+        if(member||cls->last_member!=fields.back()||!inert_byte_records_.insert(cls).second)return false;
+        ++out_.inert_record_declaration_checks;out_.inert_record_field_checks+=fields.size();out_.inert_record_bytes+=size;
+        return true;
     }
     void class_declaration(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
@@ -2320,7 +2393,9 @@ class Check {
             }
             switch(d->kind) {
             case DeclKind::Enum:enum_declaration(static_cast<const EnumDecl&>(*d));break;
-            case DeclKind::Class:class_declaration(static_cast<const ClassDecl&>(*d));break;
+            case DeclKind::Class:
+                if(!inert_byte_record(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
+                break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
                 for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
@@ -2495,7 +2570,7 @@ public:
         }
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
-        check_type_only_demands();
+        check_inert_demands();
         deny_cycles();
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);

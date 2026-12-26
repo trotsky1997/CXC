@@ -22,7 +22,12 @@ def main():
     p.add_argument("--strace", default="strace")
     p.add_argument("--tu", choices=[*SELECTED,*EXTRA_SELECTED], action="append", help="Explicit required inventory row; omit for original three-action group")
     p.add_argument("--refresh-install",type=Path,help="Actual matching corrected installer receipt; only explicit sema row is admitted without repeating outer entry")
+    p.add_argument("--changed-source", action="append", choices=["sema/constant_floating","opt/cfg_cleanup"],
+                   help="Explicitly re-observe a modified original source with its prior actual inventory/flags; record old and current sizes")
     a = p.parse_args()
+    changes=set(a.changed_source or [])
+    assert len(changes)==len(a.changed_source or [])
+    assert not changes or (a.tu and changes<=set(a.tu) and not a.refresh_install)
     prior = json.loads(a.prior_receipt.read_text())
     root = Path(prior["sourceRoot"]).resolve(strict=True)
     driver = a.compiler.resolve(strict=True)
@@ -59,7 +64,12 @@ def main():
         row = inventory[key]
         assert row["relative"] == rel
         src = Path(row["source"]).resolve(strict=True)
-        assert src == root/rel and src.stat().st_size == row["sourceBytes"]
+        assert src == root/rel
+        current_source_bytes=src.stat().st_size
+        if key not in changes:
+            assert current_source_bytes == row["sourceBytes"]
+        else:
+            assert current_source_bytes != row["sourceBytes"], "source update must change physical byte extent"
         assert src != Path(old["source"])
         work = d/key.replace("/", "-")
         work.mkdir()
@@ -101,7 +111,9 @@ def main():
         raw = trace.read_text()
         executed = re.findall(r'execve\("([^"]+)"', raw)
         actual = {
-            "row": row, "argv": cmd, "cwd": str(cwd), "rc": proc.returncode,
+             "row": row, "originalInventorySourceBytes":row["sourceBytes"],
+            "currentSourceBytes":current_source_bytes,"changedSourceExplicitlySelected":key in changes,
+            "argv": cmd, "cwd": str(cwd), "rc": proc.returncode,
             "elapsedNs": elapsed, "executed": executed, "objectExists": obj.is_file(),
             "objectBytes": obj.stat().st_size if obj.is_file() else 0,
             "diagnostics": json.loads(diag.read_text()) if diag.is_file() else None,
@@ -140,7 +152,7 @@ def main():
         "priorReceipt":str(a.prior_receipt.resolve()),"sourceRoot":str(root),
         "compiler":str(driver),"inventoryCount":len(inventory),
         "refreshedInstallReceipt":str(a.refresh_install.resolve()) if refreshed else None,
-        "selectedRows":keys,"actions":results,"nativeCompiles":len(results),"nativeLinks":0,
+        "selectedRows":keys,"changedSourceRows":sorted(changes),"actions":results,"nativeCompiles":len(results),"nativeLinks":0,
         "targetInvoked":False,"fullProductAccepted":False,
         "elapsedNs":time.monotonic_ns()-started,
     }

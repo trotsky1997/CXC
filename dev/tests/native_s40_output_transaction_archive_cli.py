@@ -7,6 +7,7 @@ from native_s40_selected_process_memory_archive_cli import elf_sections
 LITERALS={b"@__strlit__1":b"./\0",b"@__constexpr_template__1":b".cxc-output-\0",
           b"@__constexpr_template__2":b"/payload\0",b"@__strlit__2":b"/proc/self/exe\0"}
 EXPORT=b"_ZN2cx6native21publish_staged_outputEPKcmS2_m"
+STACK_EXPORT=b"_ZN2cx6native21read_stack_soft_limitERy"
 def locate(data,wanted):
     start,_,sections=elf_sections(data,b"platform.obj")
     symbols,=[s for s in sections if s[1]==2];strings=sections[symbols[6]]
@@ -29,14 +30,15 @@ def wrong_identity(data):
     name=b"@__constexpr_template__1";off,info,_,_,_,_=locate(data,name)
     assert info==1
     changed=bytearray(data);changed[off+len(name)-1]=ord("9");return changed
-def wrong_export(data):
-    off,info,_,_,_,_=locate(data,EXPORT)
+def wrong_export(data,name=EXPORT):
+    off,info,_,_,_,_=locate(data,name)
     assert info==0x12
     changed=bytearray(data);changed[off+1]=ord("X");return changed
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler",type=Path,required=True);p.add_argument("--directory",type=Path,required=True)
     p.add_argument("--install-receipt",type=Path,required=True);p.add_argument("--strace",default="strace")
+    p.add_argument("--stack-only",action="store_true",help="only new CP21 callable control; do not repeat CP19 controls")
     a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
     accepted=json.loads(a.install_receipt.read_text());discovery=accepted["discovery"]
     assert accepted["accepted"] and discovery["accepted"] and discovery["root"]==str(sdk)
@@ -70,6 +72,8 @@ def main():
                  ("wrong-literal-identity",wrong_identity(original),"unexpected platform literal identity")]
         for i,(name,expected) in enumerate(LITERALS.items()):
             changes.append(("wrong-literal-"+str(i+1),wrong_literal(original,name,expected),"unexpected platform literal extent or bytes "+name.decode()))
+        if a.stack_only:
+            changes=[("wrong-stack-export",wrong_export(original,STACK_EXPORT),"unexpected or non-callable export")]
         for i,(label,damaged,want) in enumerate(changes):
             target.write_bytes(damaged)
             if i==0:probe("unselected-default",root,False,0)
@@ -80,7 +84,7 @@ def main():
         restored=probe("restored",root,True,0)
         assert restored["components"]["freestanding-platform"]["archiveBytes"]==len(original)
     assert archive.read_bytes()==original
-    result={"scope":"actual-native-output-platform-archive-controls","retainedInstallReceipt":str(a.install_receipt),
+    result={"scope":"actual-native-stack-platform-archive-control" if a.stack_only else "actual-native-output-platform-archive-controls","retainedInstallReceipt":str(a.install_receipt),
             "actions":events,"negatives":negatives,"originalArchiveUnchanged":True,"elapsedSeconds":time.monotonic()-start}
     (out/"observation.json").write_text(json.dumps(result,indent=2));print(json.dumps(result));return 0
 if __name__=="__main__":raise SystemExit(main())

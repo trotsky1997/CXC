@@ -37,4 +37,8 @@ int output_destination_allowed(const char* path,std::size_t extent) noexcept;
 // non-racing owned context; no durability/hostile-parent guarantee.
 int publish_staged_output(const char* staged,std::size_t staged_extent,
                           const char* target,std::size_t target_extent) noexcept;
+// Actual query-only Linux initial process stack soft resource limit.
+// Return 0 and publish bytes on success (all bits one means infinity),
+// negative errno and leave caller output unchanged on failure. No setter.
+int read_stack_soft_limit(unsigned long long& bytes) noexcept;
 }

@@ -227,3 +227,15 @@ max3 actual batch8.330427750 s/outer8.459805896 s:
   next support/stack_budget.h11:2 <sys/resource.h>.
 All current matching original attempts rc1/no object/link/target.
 No unrelated unchanged source or successful Native generation claim.
+
+## CP21 actual source frontiers
+The ordinary changed-source probes on the existing CP20 producer crossed the actual
+CFG algorithm include (5.538992501 s Strict; algorithm findings 19→0) and sema
+numeric_limits (1.981099797 s; numeric_limits findings 19→0). Both retained
+complete 64 findings and no object. The preliminary mixed-cache CP21 producer
+then reported actual ELF static assertion native_vector.hpp94:13 in 3.616706658 s
+and inner driver semantic_dump.h3:2 missing include in 8.656928984 s; these are
+observed dependency frontiers, not coherent Strict acceptance. Corrected actual
+producer34747024 B, one refreshed-install original sema observation2.027981498 s,
+first target_model.h82:1, 3/17/17 inert records/fields/bytes and 92 demand edges;
+64 complete findings, no object/link/target. No duplicate other original probes.

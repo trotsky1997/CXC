@@ -112,4 +112,19 @@ int publish_staged_output(const char* staged,std::size_t staged_extent,
     return cxc_native_descriptor::checked_descriptor_result(
         kernel(264,at_cwd,reinterpret_cast<long>(staged),at_cwd,reinterpret_cast<long>(target)));
 }
+int read_stack_soft_limit(unsigned long long& bytes) noexcept {
+    // Linux x86-64 kernel rlimit64 ABI, not a host struct or generic
+    // resource interface. pid=0 is this process, RLIMIT_STACK=3 and
+    // new_limit=NULL ensures the syscall cannot change either limit.
+    struct KernelRlimit64 {unsigned long long current,maximum;};
+    static_assert(sizeof(KernelRlimit64)==16&&alignof(KernelRlimit64)==8&&
+                  __builtin_offsetof(KernelRlimit64,current)==0&&
+                  __builtin_offsetof(KernelRlimit64,maximum)==8);
+    KernelRlimit64 actual{};
+    const long result=kernel(302,0,3,0,reinterpret_cast<long>(&actual));
+    if(result<0)return cxc_native_descriptor::checked_descriptor_result(result);
+    if(result!=0)return invalid;
+    bytes=actual.current;
+    return 0;
+}
 }

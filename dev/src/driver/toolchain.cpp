@@ -2326,6 +2326,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->byte_write_checks += result.byte_write_checks;
                 strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
                 strict->wide_narrowings+=result.wide_narrowings;strict->wide_additions+=result.wide_additions;
+                strict->inert_record_declaration_checks+=result.inert_record_declaration_checks;
+                strict->inert_record_field_checks+=result.inert_record_field_checks;
+                strict->inert_record_bytes+=result.inert_record_bytes;
+                strict->inert_record_demand_checks+=result.inert_record_demand_checks;
                 strict->type_only_template_checks+=result.type_only_template_checks;
                 strict->type_only_template_alias_checks+=result.type_only_template_alias_checks;
                 strict->type_only_template_partial_checks+=result.type_only_template_partial_checks;

@@ -270,3 +270,19 @@ std::strchr on its quoted diagnostic hex validation. Actual original
 compile7.712174477 s / outer9.765628341 s, 709 inventory rows/
 14063131 source bytes, 1 attempted/0 accepted/708 deferred without
 object/link/G2. No Native own-source generation.
+
+## CP21 measured maintenance and actual frontier
+Initial interrupted mixed source overlay: 107 CXX starts, no link, rc-2 in
+41.484529312 s, no new producer. Resumed 509 CXX + link in170.935391648 s
+produced a mixed-cache candidate34742848 B; actual first record gate exposed
+stale native_strict_scope.o ABI counters. Read-only dependency closure identified
+107 stale objects among614 actual affected; 507 already rebuilt correctly.
+Exact invalidation of only those107 object mtimes, preserving bytes and source,
+then actual107 CXX + link68.300380090 s, no extra/missing objects, three configuration
+stamps unchanged; coherent maintenance producer34747024 B and selected install
+0.595915524 s. New physical scope symbols and matching Strict declaration gate
+13/13 in1.607952392 s. No semantic waiver. Prior mixed candidate actual outer
+source entry crossed strchr to std::cout undeclared at cxc.cpp667:2 in
+7.812361089 s (709 inventory/14066848 B, 0 object or link). This dependency
+frontier is not an accepted coherent product action. Fresh coherent sema only
+remains blocked target_model.h82:1, no full bootstrap generations.
