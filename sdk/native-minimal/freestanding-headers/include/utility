@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/utility_core.hpp>
+#include <cstddef>
+namespace std {
+using cx::rt::move;
+using cx::rt::forward;
+using cx::rt::declval;
+using cx::rt::pair;
+// Actual finite integer-pack materialization, not a generated list or
+// unbounded recursive template request. Current tuple pack arity <=8.
+template<class T,T... I> struct integer_sequence {
+    static_assert(cx::rt::is_same<T,char>::value||cx::rt::is_same<T,signed char>::value||
+        cx::rt::is_same<T,unsigned char>::value||cx::rt::is_same<T,short>::value||
+        cx::rt::is_same<T,unsigned short>::value||cx::rt::is_same<T,int>::value||
+        cx::rt::is_same<T,unsigned int>::value||cx::rt::is_same<T,long>::value||
+        cx::rt::is_same<T,unsigned long>::value||cx::rt::is_same<T,long long>::value||
+        cx::rt::is_same<T,unsigned long long>::value,"selected sequence needs supported integral type");
+    using value_type=T;
+    static constexpr size_t size() noexcept{return sizeof...(I);}
+};
+template<size_t... I> using index_sequence=integer_sequence<size_t,I...>;
+namespace selected_sequence_detail {
+template<class T,T N,bool Done,T... I> struct generate;
+template<class T,T N,T... I> struct generate<T,N,true,I...>{
+    using type=integer_sequence<T,I...>;
+};
+template<class T,T N,T... I> struct generate<T,N,false,I...>{
+    using type=typename generate<T,N-1,(N==1),N-1,I...>::type;
+};
+template<class T,T N,bool Valid> struct bounded;
+template<class T,T N> struct bounded<T,N,true>{
+    using type=typename generate<T,N,(N==0)>::type;
+};
+template<class T,T N> struct bounded<T,N,false>{
+    static_assert(N>=0&&N<=128,"selected integer sequence extent exceeds 128");
+};
+}
+template<class T,T N> using make_integer_sequence=typename selected_sequence_detail::bounded<T,N,(N>=0&&N<=128)>::type;
+template<size_t N> using make_index_sequence=make_integer_sequence<size_t,N>;
+template<class... T> using index_sequence_for=make_index_sequence<sizeof...(T)>;
+}

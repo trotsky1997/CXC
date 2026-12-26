@@ -2,28 +2,26 @@
 #pragma once
 
 #include "src/driver/cli_value_options.h"
+#include "src/support/checked_input_range_end.h"
 #include <cstddef>
-#include <ostream>
+#include "cxc_interpret_output.h"
+#include "cxc_interpret_input_plan_types.h"
+#include "cxc_interpret_input_language.h"
+#include "cxc_interpret_input_path.h"
 #include <string>
 #include <vector>
 
 namespace cxc { namespace interpretation {
 
-struct InputLowering {
-    std::string source;
-    std::string lowir;
-    std::vector<std::string> argv;
-};
 
-struct InputPlan {
-    std::vector<InputLowering> files;
-    std::string language;
-    std::string error;
-    bool supported() const { return error.empty() && !files.empty(); }
-};
-
-inline bool input_plan_starts(const std::string& s, const char* prefix) {
-    return s.compare(0, std::char_traits<char>::length(prefix), prefix) == 0;
+// All actual callers pass literal option prefixes. Their array extent
+// carries the byte count, not a raw C-string scan (twice in the old compare).
+// A counted prefix may contain NUL; the required final terminator is not
+// part of the prefix. A missing final terminator fails closed.
+template<std::size_t N>
+inline bool input_plan_starts(const std::string& s,const char (&prefix)[N]) {
+    static_assert(N>0);
+    return prefix[N-1]=='\0' && s.compare(0,N-1,prefix,N-1)==0;
 }
 
 inline bool input_plan_value_option(const std::string& s) {
@@ -43,16 +41,6 @@ inline bool input_plan_forbidden(const std::string& s) {
         input_plan_starts(s, "--library-directory=") || s == "--for-linker" || s == "--force-link";
 }
 
-inline std::string input_plan_language(const std::string& source) {
-    const std::size_t slash = source.find_last_of("/\\");
-    const std::size_t dot = source.find_last_of('.');
-    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
-    const std::string ext = source.substr(dot);
-    if (ext == ".c") return "c";
-    if (ext == ".C" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".CPP" ||
-        ext == ".cppm" || ext == ".ixx" || ext == ".mpp" || ext == ".cxxm") return "c++";
-    return {};
-}
 
 // frontend is the complete native argv, including argv[0]. rest_offset is the
 // position at which the driver appended Request.rest. No filesystem access is
@@ -67,7 +55,8 @@ inline InputPlan plan_interpret_inputs(const std::vector<std::string>& frontend,
         plan.error = error;
         return plan;
     };
-    if (frontend.empty() || rest_offset == 0 || rest_offset > frontend.size() || rest.size() > frontend.size() - rest_offset)
+    const std::size_t rest_end = checked_input_range_end(frontend.size(),rest_offset,rest.size());
+    if (!rest_end)
         return fail("invalid native frontend argument range");
     for (std::size_t i = 0; i < rest.size(); ++i)
         if (frontend[rest_offset + i] != rest[i]) return fail("native frontend arguments do not match request");
@@ -112,8 +101,7 @@ inline InputPlan plan_interpret_inputs(const std::vector<std::string>& frontend,
     for (std::size_t n = 0; n < positions.size(); ++n) {
         InputLowering file;
         file.source = rest[positions[n]];
-        file.lowir = temporary_directory + (temporary_directory.back() == '/' || temporary_directory.back() == '\\' ? "" : "/") +
-            "program-" + std::to_string(n) + ".lowir";
+        file.lowir = input_plan_lowir_path(temporary_directory,n);
         file.argv.insert(file.argv.end(), frontend.begin(), frontend.begin() + rest_offset);
         std::size_t source_index = 0;
         for (std::size_t i = 0; i < rest.size(); ++i) {
@@ -122,7 +110,7 @@ inline InputPlan plan_interpret_inputs(const std::vector<std::string>& frontend,
                 ++source_index;
             } else file.argv.push_back(rest[i]);
         }
-        file.argv.insert(file.argv.end(), frontend.begin() + rest_offset + rest.size(), frontend.end());
+        file.argv.insert(file.argv.end(), frontend.begin() + rest_end, frontend.end());
         file.argv.push_back("--emit-lowir");
         file.argv.push_back("-o");
         file.argv.push_back(file.lowir);
@@ -131,25 +119,12 @@ inline InputPlan plan_interpret_inputs(const std::vector<std::string>& frontend,
     return plan;
 }
 
-inline void write_input_plan(std::ostream& out, const InputPlan& plan) {
-    if (!plan.supported()) { out << "Unsupported input plan: " << plan.error << '\n'; return; }
-    for (const auto& file : plan.files) {
-        out << "Source: " << file.source << '\n' << "LowIR: " << file.lowir << '\n';
-        for (std::size_t i = 0; i < file.argv.size(); ++i) {
-            out << '"';
-            for (unsigned char c : file.argv[i]) {
-                if (c == '"' || c == '\\') out << '\\' << static_cast<char>(c);
-                else if (c == '\n') out << "\\n";
-                else if (c == '\r') out << "\\r";
-                else if (c == '\t') out << "\\t";
-                else if (c < 32) {
-                    static const char hex[] = "0123456789abcdef";
-                    out << "\\u00" << hex[c >> 4] << hex[c & 15];
-                } else out << static_cast<char>(c);
-            }
-            out << "\"\n";
-        }
-    }
+template<class Sink>
+bool write_input_plan(Sink& out,const InputPlan& plan) {
+    if(!plan.supported())return output::write_plan_error(out,plan.error);
+    for(const auto& file:plan.files)
+        if(!output::write_plan_file(out,file.source,file.lowir,file.argv))return false;
+    return true;
 }
 
 } } // namespace cxc::interpretation

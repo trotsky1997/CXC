@@ -4,9 +4,11 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "sema/native_strict_allocation_source.h"
 namespace syntax { struct TranslationUnit; struct Expr; }
 namespace sema {
 struct SemanticGraph;
+struct Entity;
 struct FunctionEntity;
 struct VariableEntity;
 struct NativeStrictSummarySet;
@@ -19,20 +21,57 @@ struct NativeStrictScopeFinding
     uint32_t location = UINT32_MAX;
     bool unsupported = false;
 };
-struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
+struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
+struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; };
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
+struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
+struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
+struct NativeStrictEnumParameter {const FunctionEntity* function;const Entity* parameter;};
+struct NativeStrictArrayViewParameter {const FunctionEntity* function;uint32_t parameter;};
+struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
+struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
+    NativeAllocationSourceIdentity provisional_allocation;
+    std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
+    std::vector<const FunctionEntity*> checked_static_members;
+    std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;
+    std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;
     std::vector<NativeStrictIntegerCandidate> integer_candidates;
+    std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
+    std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
+    // Distinct closed view source identities; no generic pointer admission.
+    std::vector<NativeStrictEnumParameter> enum_parameters;
+    std::vector<NativeStrictArrayViewParameter> array_view_parameters;
+    std::vector<NativeStrictArrayViewCall> array_view_calls;
+    std::vector<NativeStrictArrayViewRead> array_view_reads;
+    std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
+    std::size_t type_only_selector_empty_primary_checks=0;
+    std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
+    std::size_t cv_composition_pattern_checks=0,cv_composition_forward_checks=0,cv_composition_concrete_checks=0,cv_composition_result_checks=0;
+    std::size_t unary_type_primary_checks=0,unary_type_partial_checks=0,unary_type_concrete_checks=0,unary_type_value_checks=0;
+    std::size_t unary_const_checks=0,unary_lvalue_checks=0,unary_rvalue_checks=0;
+    std::size_t unary_pointer_checks=0;
+    std::size_t pointer_delegate_pattern_checks=0,pointer_delegate_concrete_checks=0,pointer_delegate_cv_checks=0,pointer_delegate_impl_checks=0,pointer_delegate_value_checks=0;
+    std::size_t remove_pointer_pattern_checks=0,remove_pointer_forward_checks=0,remove_pointer_concrete_checks=0,remove_pointer_cv_checks=0,remove_pointer_predicate_checks=0,remove_pointer_impl_checks=0,remove_pointer_selector_checks=0,remove_pointer_result_checks=0;
+    std::size_t trivial_copy_pattern_checks=0,trivial_copy_concrete_checks=0,trivial_copy_fold_checks=0,trivial_copy_value_checks=0;
+    std::size_t trivial_copy_forward_pattern_checks=0,trivial_copy_forward_value_checks=0,trivial_copy_forward_fold_checks=0,trivial_copy_forward_member_checks=0;
+    std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
+    std::size_t type_only_forward_alias_checks=0;
+    std::size_t type_only_void_pack_alias_checks=0;
+    std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
+    std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -44,11 +83,17 @@ struct NativeStrictScopeResult
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks = 0, object_lifetime_checks = 0, member_access_checks = 0, object_call_checks = 0;
+    std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0;
     std::size_t byte_read_checks=0,byte_write_checks=0;
+    std::size_t wide_comparisons=0,wide_subtractions=0,wide_narrowings=0,wide_additions=0,wide_range_additions=0;
+    std::size_t wide_signed_comparisons=0,wide_signed_narrowings=0,wide_signed_literal_negations=0;
+    std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0;
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;
+    std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,static_member_runtime_calls=0,static_member_demand_checks=0;
     std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;
     std::size_t borrow_forward_checks=0, borrow_read_checks=0;
     std::size_t external_summary_checks=0, external_summary_reuses=0;
@@ -62,5 +107,6 @@ struct NativeStrictScopeResult
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
-                                               const NativeStrictSummarySet* summaries=nullptr);
+                                               const NativeStrictSummarySet* summaries=nullptr,
+                                               const NativeAllocationRoleSource* allocation_role=nullptr);
 }

@@ -2,9 +2,13 @@
 #pragma once
 #include "driver/native_output_transaction.h"
 #include "support/json_string.h"
+#include "gpu_compile/native_strict_allocation_lifetime.hpp"
+#include "native/object/native_runtime_obligation_record.h"
+#include "sema/native_strict_allocation_source.h"
 #include <cstdint>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace driver {
@@ -15,14 +19,63 @@ struct NativeStrictDiagnostic {
 };
 
 struct NativeStrictReport {
+    bool provisional_runtime=false;
+    cxc::gpu_compile::NativeAllocationLifetimeIdentity provisional_allocation;
+    cxc::gpu_compile::NativeAllocationLifetimeLowir provisional_lowir;
+    native::NativeRuntimeAllocationRecord provisional_record;
+    uint32_t provisional_function_index=UINT32_MAX;
+    uint64_t provisional_extent=0;
+    std::size_t provisional_role_declarations=0;
+    bool provisional_machine=false;
     std::size_t functions = 0;
     unsigned cxx_edition = 0;
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
+    std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0,wide_record_enum_regions=0,wide_record_u64_regions=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
+    std::size_t wide_comparisons=0,wide_subtractions=0,wide_lowir_comparisons=0,wide_lowir_subtractions=0;
+    std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
+    std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
+    std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
+    std::size_t type_only_selector_empty_primary_checks=0;
+    std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
+    std::size_t cv_composition_pattern_checks=0,cv_composition_forward_checks=0,cv_composition_concrete_checks=0,cv_composition_result_checks=0;
+    std::size_t unary_type_primary_checks=0,unary_type_partial_checks=0,unary_type_concrete_checks=0,unary_type_value_checks=0;
+    std::size_t unary_const_checks=0,unary_lvalue_checks=0,unary_rvalue_checks=0;
+    std::size_t unary_pointer_checks=0;
+    std::size_t pointer_delegate_pattern_checks=0,pointer_delegate_concrete_checks=0,pointer_delegate_cv_checks=0,pointer_delegate_impl_checks=0,pointer_delegate_value_checks=0;
+    std::size_t remove_pointer_pattern_checks=0,remove_pointer_forward_checks=0,remove_pointer_concrete_checks=0,remove_pointer_cv_checks=0,remove_pointer_predicate_checks=0,remove_pointer_impl_checks=0,remove_pointer_selector_checks=0,remove_pointer_result_checks=0;
+    std::size_t trivial_copy_pattern_checks=0,trivial_copy_concrete_checks=0,trivial_copy_fold_checks=0,trivial_copy_value_checks=0;
+    std::size_t trivial_copy_forward_pattern_checks=0,trivial_copy_forward_value_checks=0,trivial_copy_forward_fold_checks=0,trivial_copy_forward_member_checks=0;
+    std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
+    std::size_t type_only_forward_alias_checks=0;
+    std::size_t type_only_void_pack_alias_checks=0;
+    std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
+    std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
+    std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
+    std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
+    std::size_t wide_signed_literal_negations=0,wide_signed_lowir_literal_negations=0,wide_signed_guard_edges=0;
+    std::vector<uint32_t> mutable_bool_symbols;
+    struct MutableBoolCall {uint32_t caller,callee,owner;};
+    std::vector<MutableBoolCall> mutable_bool_calls;
+    std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
+    std::size_t mutable_bool_lowir_calls=0,mutable_bool_lowir_reads=0,mutable_bool_lowir_writes=0;
+    std::vector<uint32_t> array_view_symbols;
+    struct ArrayViewCall {uint32_t caller,callee,owner;};
+    std::vector<ArrayViewCall> array_view_calls;
+    std::vector<std::pair<uint32_t,uint32_t>> array_view_reads;
+    std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t array_view_lowir_calls=0,array_view_lowir_reads=0,array_view_owner_cells=0;
+    struct TlsIdentity {uint32_t symbol,initial_bits;bool unsigned_value;std::string object_name;std::size_t reads,writes;};
+    struct TlsUse {uint32_t function,symbol;std::size_t reads,writes;};
+    std::vector<TlsIdentity> tls_identities;
+    std::vector<TlsUse> tls_uses;
+    std::size_t tls_declaration_checks=0,tls_read_checks=0,tls_write_checks=0,tls_lowir_reads=0,tls_lowir_writes=0;
+    std::size_t tls_address_checks=0,tls_physical_regions=0,tls_relocation_checks=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0,array_physical_regions=0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
@@ -56,6 +109,10 @@ struct NativeStrictReport {
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
+    std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
+        static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
+        static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
     uint64_t integer_rule_functions=0,integer_rule_checks=0,integer_rule_proved=0,integer_rule_work_steps=0,integer_rule_state_cells=0;
     uint64_t shared_loan_checks=0,exclusive_loan_checks=0,lexical_loan_ends=0,mutable_alias_writes=0;
     std::vector<NativeStrictDiagnostic> findings;
@@ -66,14 +123,62 @@ struct NativeStrictReport {
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
+        wide_record_enum_regions+wide_record_u64_regions<=object_memory_regions &&
+        wide_record_layout_checks<=object_layout_checks && wide_record_lifetime_checks<=object_lifetime_checks &&
+        wide_record_reads+wide_record_writes<=member_access_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
         array_bounds_checks==array_read_checks+array_write_checks &&
+        tls_read_checks==tls_lowir_reads && tls_write_checks==tls_lowir_writes &&
+        tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool accepted() const { return source_accepted() &&
+    bool checked_body_and_object() const { return source_accepted() &&
+        array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
+        array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
+        array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
+        mutable_bool_symbols.size()==mutable_bool_parameter_checks&&
+        mutable_bool_calls.size()==mutable_bool_argument_checks&&mutable_bool_lowir_calls==mutable_bool_argument_checks&&
+        mutable_bool_lowir_reads==mutable_bool_read_checks&&mutable_bool_lowir_writes==mutable_bool_write_checks &&
+        wide_comparisons==wide_lowir_comparisons&&wide_subtractions==wide_lowir_subtractions &&
+        wide_narrowings==wide_lowir_narrowings&&(!wide_narrowings||wide_narrow_guard_edges) &&
+        wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
+        inert_record_bytes==inert_record_field_checks&&inert_record_declaration_checks<=inert_record_field_checks&&
+        (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
+        static_member_class_checks<=static_member_declaration_checks&&static_member_body_checks<=static_member_declaration_checks&&
+        static_member_body_checks==static_member_abi_checks+static_member_constant_only_checks&&static_member_runtime_calls==static_member_lowir_calls&&
+        type_only_template_alias_checks<=type_only_template_checks&&
+        type_only_template_checks-type_only_template_alias_checks==type_only_selector_empty_primary_checks&&
+        type_only_template_partial_checks<=type_only_template_checks&&
+        same_type_partial_checks<=same_type_primary_checks&&same_type_concrete_checks==same_type_value_checks&&
+        (!same_type_concrete_checks||same_type_partial_checks)&&
+        cv_composition_result_checks<=cv_composition_concrete_checks&&
+        (!(cv_composition_concrete_checks||cv_composition_forward_checks)||cv_composition_pattern_checks)&&
+        unary_type_primary_checks==unary_type_partial_checks&&unary_type_concrete_checks==unary_type_value_checks&&
+        (!unary_type_concrete_checks||unary_type_primary_checks)&&unary_const_checks<=unary_type_concrete_checks&&
+        unary_lvalue_checks<=unary_type_concrete_checks-unary_const_checks&&
+        unary_rvalue_checks<=unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks&&
+        unary_pointer_checks==unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks-unary_rvalue_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_cv_checks&&pointer_delegate_concrete_checks==pointer_delegate_impl_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_value_checks&&(!pointer_delegate_concrete_checks||pointer_delegate_pattern_checks)&&
+        remove_pointer_concrete_checks==remove_pointer_cv_checks&&remove_pointer_concrete_checks==remove_pointer_predicate_checks&&
+        remove_pointer_concrete_checks==remove_pointer_impl_checks&&remove_pointer_concrete_checks==remove_pointer_selector_checks&&
+        remove_pointer_result_checks<=remove_pointer_concrete_checks&&(!remove_pointer_forward_checks||remove_pointer_pattern_checks)&&
+        (!remove_pointer_concrete_checks||remove_pointer_pattern_checks)&&
+        trivial_copy_concrete_checks==trivial_copy_fold_checks&&trivial_copy_concrete_checks==trivial_copy_value_checks&&
+        (!trivial_copy_concrete_checks||trivial_copy_pattern_checks)&&
+        trivial_copy_forward_value_checks==trivial_copy_forward_fold_checks&&trivial_copy_forward_value_checks==trivial_copy_forward_member_checks&&
+        (!trivial_copy_forward_value_checks||trivial_copy_forward_pattern_checks)&&
+        reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
+        reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
+        enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
+        (!enum_parameter_checks||enum_declaration_checks)&&
+        wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
+        wide_signed_comparisons==wide_signed_lowir_comparisons&&wide_signed_narrowings==wide_signed_lowir_narrowings&&
+        wide_signed_literal_negations==wide_signed_lowir_literal_negations&&(!wide_signed_narrowings||wide_signed_guard_edges>=2) &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
+        tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
         machine_section_checks && machine_symbol_checks>=machine_functions &&
@@ -83,9 +188,43 @@ struct NativeStrictReport {
         abi_stack_argument_bytes%8==0 && abi_stack_argument_bytes/8==abi_stack_arguments &&
         abi_symbol_checks>=abi_mangled_symbols && abi_symbol_checks-abi_mangled_symbols>=abi_c_linkage_symbols; }
 
+    bool accepted() const {return !provisional_runtime&&checked_body_and_object();}
+    bool provisional_complete() const {
+        return provisional_runtime&&checked_body_and_object()&&provisional_role_declarations==2&&
+            provisional_function_index!=UINT32_MAX&&provisional_lowir.covered()&&
+            provisional_extent==provisional_lowir.extent&&provisional_machine&&
+            provisional_record.lowir_correlation==provisional_allocation.function&&
+            provisional_record.extent==provisional_extent;
+    }
+    bool write_provisional(std::ostream& out,const std::string& source,const std::string& object,
+                           const std::string& archive,const sema::NativeAllocationRoleSource& role) const {
+        if(!provisional_complete())return false;
+        out<<"{\"schema\":\"cxc.native-runtime-obligations.v1\",\"scope\":\"native-selected-runtime-obligations-v1\","
+              "\"provisional\":true,\"accepted\":false,\"compileProofComplete\":true,\"source\":";
+        support::write_json_string(out,source);out<<",\"object\":";
+        support::write_json_string(out,object);out<<",\"objectBytes\":"<<object_bytes<<",\"cxxEdition\":"<<cxx_edition
+            <<",\"roleHeader\":";
+        support::write_json_string(out,role.path);out<<",\"roleDevice\":"<<role.device<<",\"roleInode\":"<<role.inode
+            <<",\"selectedArchive\":";support::write_json_string(out,archive);
+        out<<",\"providerMember\":\"alloc.obj\",\"sourceFunctions\":"<<source_functions_checked
+            <<",\"initializedFunctions\":"<<initialized_functions<<",\"machineFunctions\":"<<machine_functions
+            <<",\"validatedLowIR\":true,\"validatedABI\":true,\"validatedMachine\":true,\"validatedObject\":true,"
+              "\"obligations\":[{\"kind\":\"allocation-lifecycle\",\"function\":";
+        support::write_json_string(out,provisional_record.function);out<<",\"section\":";
+        support::write_json_string(out,provisional_record.section);
+        out<<",\"offset\":"<<provisional_record.offset<<",\"size\":"<<provisional_record.size
+            <<",\"extent\":"<<provisional_extent<<",\"lowirCorrelation\":"<<provisional_record.lowir_correlation
+            <<",\"binding\":"<<unsigned(provisional_record.binding)<<",\"visibility\":"<<unsigned(provisional_record.visibility)
+            <<",\"allocationField\":15,\"releaseField\":35,\"privateCells\":"<<provisional_lowir.cells
+            <<",\"loads\":"<<provisional_lowir.loads<<",\"stores\":"<<provisional_lowir.stores
+            <<",\"uses\":"<<provisional_lowir.uses<<",\"exitPaths\":"<<provisional_lowir.exit_paths
+            <<",\"work\":"<<provisional_lowir.work<<"}]}\n";
+        return bool(out);
+    }
+
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -120,6 +259,102 @@ struct NativeStrictReport {
             << ",\"runtimeCallChecks\":" << runtime_call_checks
             << ",\"noexceptFunctionChecks\":" << noexcept_function_checks
             << ",\"noexceptExpressionChecks\":" << noexcept_expression_checks
+            << ",\"wideComparisonChecks\":" << wide_comparisons
+            << ",\"wideSubtractionChecks\":" << wide_subtractions
+            << ",\"wideLowirComparisons\":" << wide_lowir_comparisons
+            << ",\"wideLowirSubtractions\":" << wide_lowir_subtractions
+            << ",\"wideNarrowingChecks\":" << wide_narrowings
+            << ",\"wideLowirNarrowings\":" << wide_lowir_narrowings
+            << ",\"wideNarrowingGuardEdges\":" << wide_narrow_guard_edges
+            << ",\"wideAdditionChecks\":" << wide_additions
+            << ",\"wideLowirAdditions\":" << wide_lowir_additions
+            << ",\"wideAdditionGuardEdges\":" << wide_addition_guard_edges
+            << ",\"inertRecordDeclarationChecks\":" << inert_record_declaration_checks
+            << ",\"inertRecordFieldChecks\":" << inert_record_field_checks
+            << ",\"inertRecordBytes\":" << inert_record_bytes
+            << ",\"inertRecordDemandChecks\":" << inert_record_demand_checks
+            << ",\"inertValuePrimaryChecks\":" << inert_value_primary_checks
+            << ",\"inertValueAliasTemplateChecks\":" << inert_value_alias_template_checks
+            << ",\"inertBooleanValueAliasChecks\":" << inert_boolean_value_alias_checks
+            << ",\"inertValueDemandChecks\":" << inert_value_demand_checks
+            << ",\"typeOnlyVoidPackAliasChecks\":" << type_only_void_pack_alias_checks
+            << ",\"typeOnlyForwardAliasChecks\":" << type_only_forward_alias_checks
+            << ",\"typeOnlyTemplateChecks\":" << type_only_template_checks
+            << ",\"typeOnlyTemplateAliasChecks\":" << type_only_template_alias_checks
+            << ",\"typeOnlySelectorEmptyPrimaryChecks\":" << type_only_selector_empty_primary_checks
+            << ",\"sameTypePrimaryChecks\":" << same_type_primary_checks
+            << ",\"sameTypePartialChecks\":" << same_type_partial_checks
+            << ",\"sameTypeConcreteChecks\":" << same_type_concrete_checks
+            << ",\"sameTypeValueChecks\":" << same_type_value_checks
+            << ",\"cvCompositionPatternChecks\":" << cv_composition_pattern_checks
+            << ",\"cvCompositionForwardChecks\":" << cv_composition_forward_checks
+            << ",\"cvCompositionConcreteChecks\":" << cv_composition_concrete_checks
+            << ",\"cvCompositionResultChecks\":" << cv_composition_result_checks
+            << ",\"unaryTypePrimaryChecks\":" << unary_type_primary_checks
+            << ",\"unaryTypePartialChecks\":" << unary_type_partial_checks
+            << ",\"unaryTypeConcreteChecks\":" << unary_type_concrete_checks
+            << ",\"unaryTypeValueChecks\":" << unary_type_value_checks
+            << ",\"unaryConstChecks\":" << unary_const_checks
+            << ",\"unaryLvalueChecks\":" << unary_lvalue_checks
+            << ",\"unaryRvalueChecks\":" << unary_rvalue_checks
+            << ",\"unaryPointerChecks\":" << unary_pointer_checks
+            << ",\"pointerDelegatePatternChecks\":" << pointer_delegate_pattern_checks
+            << ",\"pointerDelegateConcreteChecks\":" << pointer_delegate_concrete_checks
+            << ",\"pointerDelegateCvChecks\":" << pointer_delegate_cv_checks
+            << ",\"pointerDelegateImplChecks\":" << pointer_delegate_impl_checks
+            << ",\"pointerDelegateValueChecks\":" << pointer_delegate_value_checks
+            << ",\"removePointerPatternChecks\":" << remove_pointer_pattern_checks
+            << ",\"removePointerForwardChecks\":" << remove_pointer_forward_checks
+            << ",\"removePointerConcreteChecks\":" << remove_pointer_concrete_checks
+            << ",\"removePointerCvChecks\":" << remove_pointer_cv_checks
+            << ",\"removePointerPredicateChecks\":" << remove_pointer_predicate_checks
+            << ",\"removePointerImplChecks\":" << remove_pointer_impl_checks
+            << ",\"removePointerSelectorChecks\":" << remove_pointer_selector_checks
+            << ",\"removePointerResultChecks\":" << remove_pointer_result_checks
+            << ",\"trivialCopyPatternChecks\":" << trivial_copy_pattern_checks
+            << ",\"trivialCopyConcreteChecks\":" << trivial_copy_concrete_checks
+            << ",\"trivialCopyFoldChecks\":" << trivial_copy_fold_checks
+            << ",\"trivialCopyValueChecks\":" << trivial_copy_value_checks
+            << ",\"trivialCopyForwardPatternChecks\":" << trivial_copy_forward_pattern_checks
+            << ",\"trivialCopyForwardValueChecks\":" << trivial_copy_forward_value_checks
+            << ",\"trivialCopyForwardFoldChecks\":" << trivial_copy_forward_fold_checks
+            << ",\"trivialCopyForwardMemberChecks\":" << trivial_copy_forward_member_checks
+            << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
+            << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
+            << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks
+            << ",\"referenceOrValueChecks\":" << reference_or_value_checks
+            << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
+            << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
+            << ",\"enumDeclarationChecks\":" << enum_declaration_checks
+            << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
+            << ",\"enumParameterChecks\":" << enum_parameter_checks
+            << ",\"enumAbiParameterChecks\":" << enum_abi_parameter_checks
+            << ",\"enumArgumentChecks\":" << enum_argument_checks
+            << ",\"enumComparisonChecks\":" << enum_comparison_checks
+            << ",\"enumLowirComparisons\":" << enum_lowir_comparisons
+            << ",\"wideRangeAdditionChecks\":" << wide_range_additions
+            << ",\"wideRangeLowirAdditions\":" << wide_range_lowir_additions
+            << ",\"wideRangeGuardEdges\":" << wide_range_guard_edges
+            << ",\"wideSignedComparisonChecks\":" << wide_signed_comparisons
+            << ",\"wideSignedLowirComparisons\":" << wide_signed_lowir_comparisons
+            << ",\"wideSignedNarrowingChecks\":" << wide_signed_narrowings
+            << ",\"wideSignedLowirNarrowings\":" << wide_signed_lowir_narrowings
+            << ",\"wideSignedGuardEdges\":" << wide_signed_guard_edges
+            << ",\"wideSignedLiteralNegationChecks\":" << wide_signed_literal_negations
+            << ",\"wideSignedLowirLiteralNegations\":" << wide_signed_lowir_literal_negations
+            << ",\"mutableBoolParameterChecks\":" << mutable_bool_parameter_checks
+            << ",\"mutableBoolArgumentChecks\":" << mutable_bool_argument_checks
+            << ",\"mutableBoolReadChecks\":" << mutable_bool_read_checks
+            << ",\"mutableBoolWriteChecks\":" << mutable_bool_write_checks
+            << ",\"mutableBoolLowirCalls\":" << mutable_bool_lowir_calls
+            << ",\"mutableBoolLowirReads\":" << mutable_bool_lowir_reads
+            << ",\"mutableBoolLowirWrites\":" << mutable_bool_lowir_writes
+            << ",\"arrayViewParameterChecks\":" << array_view_parameter_checks
+            << ",\"arrayViewArgumentChecks\":" << array_view_argument_checks
+            << ",\"arrayViewReadChecks\":" << array_view_read_checks
+            << ",\"arrayViewLowirCalls\":" << array_view_lowir_calls
+            << ",\"arrayViewLowirReads\":" << array_view_lowir_reads
+            << ",\"arrayViewOwnerCells\":" << array_view_owner_cells
             << ",\"integerRuleFunctions\":" << integer_rule_functions
             << ",\"integerRuleChecks\":" << integer_rule_checks
             << ",\"integerRuleProved\":" << integer_rule_proved
@@ -129,11 +364,31 @@ struct NativeStrictReport {
             << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
             << ",\"lexicalLoanEnds\":" << lexical_loan_ends
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
+            << ",\"staticMemberClassChecks\":" << static_member_class_checks
+            << ",\"staticMemberDeclarationChecks\":" << static_member_declaration_checks
+            << ",\"staticMemberBodyChecks\":" << static_member_body_checks
+            << ",\"staticMemberRuntimeCalls\":" << static_member_runtime_calls
+            << ",\"staticMemberDemandChecks\":" << static_member_demand_checks
+            << ",\"staticMemberAbiChecks\":" << static_member_abi_checks
+            << ",\"staticMemberConstantOnlyChecks\":" << static_member_constant_only_checks
+            << ",\"staticMemberLowirCalls\":" << static_member_lowir_calls
+            << ",\"staticMemberLowirWork\":" << static_member_lowir_work
+            << ",\"sdkInertOpaqueAliasChecks\":" << sdk_inert_opaque_alias_checks
+            << ",\"sdkInertOpaqueForwardChecks\":" << sdk_inert_opaque_forward_checks
+            << ",\"sdkInertOpaqueDemandChecks\":" << sdk_inert_opaque_demand_checks
             << ",\"sdkInertTypeAliasChecks\":" << sdk_inert_type_alias_checks
             << ",\"sdkHeaderInputs\":" << sdk_header_inputs
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"wideRecordLayoutChecks\":" << wide_record_layout_checks
+            << ",\"wideRecordLifetimeChecks\":" << wide_record_lifetime_checks
+            << ",\"wideRecordEnumFields\":" << wide_record_enum_fields
+            << ",\"wideRecordU64Fields\":" << wide_record_u64_fields
+            << ",\"wideRecordReads\":" << wide_record_reads
+            << ",\"wideRecordWrites\":" << wide_record_writes
+            << ",\"wideRecordEnumRegions\":" << wide_record_enum_regions
+            << ",\"wideRecordU64Regions\":" << wide_record_u64_regions
             << ",\"objectLayoutChecks\":" << object_layout_checks
             << ",\"objectLifetimeChecks\":" << object_lifetime_checks
             << ",\"memberAccessChecks\":" << member_access_checks
@@ -154,6 +409,11 @@ struct NativeStrictReport {
             << ",\"byteReadChecks\":" << byte_read_checks
             << ",\"byteWriteChecks\":" << byte_write_checks
             << ",\"bytePhysicalRegions\":" << byte_physical_regions
+            << ",\"tlsDeclarationChecks\":" << tls_declaration_checks
+            << ",\"tlsReadChecks\":" << tls_read_checks << ",\"tlsWriteChecks\":" << tls_write_checks
+            << ",\"tlsLowirReads\":" << tls_lowir_reads << ",\"tlsLowirWrites\":" << tls_lowir_writes
+            << ",\"tlsAddressChecks\":" << tls_address_checks << ",\"tlsPhysicalRegions\":" << tls_physical_regions
+            << ",\"tlsRelocationChecks\":" << tls_relocation_checks
             << ",\"objectMemoryRegions\":" << object_memory_regions
             << ",\"objectFieldReads\":" << object_field_reads
             << ",\"objectFieldWrites\":" << object_field_writes

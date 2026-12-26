@@ -394,6 +394,7 @@ uint32_t ObjectCompiler::named_section(lowir::NameId name, SectionKind kind)
 
 void ObjectCompiler::declare_symbols()
 {
+    runtime_.eh_thread_local = image_.target == Target::Linux && eh_model_ == EhModel::Course;
 	const char* const names[] = { kEhTopSymbol, kEhPayloadSymbol, kEhSelectorSymbol, kEhDispatchSymbol,
 		kEhUncaughtSymbol, kEhCatchSymbol };
 	uint32_t* const slots[] = { &runtime_.eh_top, &runtime_.eh_payload, &runtime_.eh_selector, &runtime_.eh_dispatch,
@@ -604,7 +605,9 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
     mir_.record_abi_calls=stats_.strict_machine;
     auto check_abi=[&] {
         if(!stats_.strict_machine)return;
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_);
+        const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
+            &stats_.provisional_allocation_abi:nullptr;
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation);
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
         stats_.abi_parameter_checks+=proof.parameter_checks;
@@ -1261,10 +1264,14 @@ uint32_t ObjectCompiler::object_symbol(uint32_t image_symbol)
 		{
 			const char* name = runtime_names_[image_symbol - Image::kLocalSymbols];
 			symbol.name = out_->add_string(name, std::strlen(name));
-			symbol.binding = Binding::Global;
-		}
-		else
-			symbol.type = SymbolType::Object;
+            symbol.binding = Binding::Global;
+            if (runtime_.eh_thread_local &&
+                (image_symbol == runtime_.eh_top || image_symbol == runtime_.eh_payload ||
+                 image_symbol == runtime_.eh_selector))
+                symbol.type = SymbolType::Tls;
+        }
+        else
+            symbol.type = SymbolType::Object;
 		return object_symbol_[index] = out_->add_symbol(symbol);
 	}
 	const lowir::Symbol& s = program_.symbols[image_symbol];

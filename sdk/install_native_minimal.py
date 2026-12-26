@@ -55,6 +55,47 @@ SYSTEM_ARCHIVE=SYSTEM_BASE+"/libcxrt-system.a"
 NETWORK_BASE="sysroot/usr/lib/cxc/network"
 NETWORK_HEADER=NETWORK_BASE+"/include/cxc/network.h"
 NETWORK_ARCHIVE=NETWORK_BASE+"/libcxrt-loopback.a"
+ERRNO_BASE="sysroot/usr/lib/cxc/freestanding-errno"
+ERRNO_INCLUDE=ERRNO_BASE+"/include"
+ERRNO_ARCHIVE=ERRNO_BASE+"/libcxrt-errno.a"
+ERRNO_HEADERS=(("native-minimal/freestanding-errno/include/cerrno","cerrno"),
+               ("runtime/include/cx/cerrno.hpp","cx/cerrno.hpp"),
+               ("runtime/include/cx/errno.hpp","cx/errno.hpp"))
+STDIO_BASE="sysroot/usr/lib/cxc/freestanding-stdio"
+STDIO_INCLUDE=STDIO_BASE+"/include"
+STDIO_ARCHIVE=STDIO_BASE+"/libcxrt-stdio.a"
+STDIO_HEADERS=(("native-minimal/freestanding-stdio/include/cstdio","cstdio"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in
+    ("stdio.hpp","stdio_text.hpp","stdio_position.hpp","mbstate.hpp","error_text.hpp","error_string_buffer.hpp"))
+STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sync.obj"),
+               ("wide_multibyte.cpp","wide.obj"),("utf8.cpp","utf8.obj"),("utf32.cpp","utf32.obj"),
+               ("stdio_text.cpp","stdio_text.obj"),("stdio_position.cpp","stdio_pos.obj"),
+               ("strerror.cpp","strerror.obj"),("error_string_buffer.cpp","error_buf.obj"))
+FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
+FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
+FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view","concepts","compare","numeric"))+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp","type_identity_patterns.hpp","native_compare.hpp","native_accumulate.hpp","char_int_traits_core.hpp","value_identity_patterns.hpp","bool_selector_patterns.hpp","same_type_patterns.hpp","cv_composition_patterns.hpp","unary_type_predicates.hpp","reference_or_patterns.hpp","pointer_predicate_patterns.hpp","remove_pointer_patterns.hpp","trivial_copy_patterns.hpp"))
+CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
+CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
+CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
+CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib"),
+                 ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"),
+                 ("runtime/include/cx/float_parse.hpp","cx/float_parse.hpp"),
+                 ("runtime/include/cx/native_allocation_api.hpp","cx/native_allocation_api.hpp"))
+CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"),("float_parse.cpp","float_parse.obj"))
+OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
+OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
+OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
+OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),
+                ("native-minimal/freestanding-output/include/cassert","cassert"),
+                ("runtime/include/cx/native_assert.hpp","cx/native_assert.hpp"),
+                ("runtime/include/cx/native_output_api.hpp","cx/native_output_api.hpp"))
+STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
+STRING_HEADERS=(("native-minimal/freestanding-string/include/string","string"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in (
+        "string.hpp","native_char_string.hpp","owned_char_storage.hpp","native_decimal_tail.hpp","base64_bytes_core.hpp"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -138,9 +179,90 @@ def publish_new(source,destination):
     if fn(-100,os.fsencode(source),-100,os.fsencode(destination),1)!=0:
         raise OSError(ctypes.get_errno(),"cannot publish a new SDK root",str(destination))
 
+FUNCTIONAL_BASE="sysroot/usr/lib/cxc/freestanding-functional"
+FUNCTIONAL_INCLUDE=FUNCTIONAL_BASE+"/include"
+FUNCTIONAL_ARCHIVE=FUNCTIONAL_BASE+"/libcxrt-functional.a"
+FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional","functional"),
+                    ("native-minimal/freestanding-functional/include/exception","exception"))+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in ("native_functional.hpp","native_exception_base.hpp",
+        "copyable_enum_callback.hpp","inline_object_slot.hpp","functional_core.hpp","floating_hash_core.hpp",
+        "scalar_hash_core.hpp","text_hash_core.hpp"))
+VECTOR_INCLUDE="sysroot/usr/lib/cxc/freestanding-vector/include"
+VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in ("vector.hpp","native_vector.hpp"))
+
+PLATFORM_BASE="sysroot/usr/lib/cxc/freestanding-platform"
+PLATFORM_INCLUDE=PLATFORM_BASE+"/include"
+PLATFORM_ARCHIVE=PLATFORM_BASE+"/libcxrt-platform.a"
+PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_platform_linux.hpp"),
+                  ("runtime/include/cx/native_physical_memory.hpp","cx/native_physical_memory.hpp"))
+PLATFORM_MEMBERS=(("native_platform_linux.cpp","platform.obj"),("native_physical_memory.cpp","physmem.obj"))
+
+PROCESS_BASE="sysroot/usr/lib/cxc/freestanding-process"
+PROCESS_INCLUDE=PROCESS_BASE+"/include"
+PROCESS_ARCHIVE=PROCESS_BASE+"/libcxrt-process.a"
+PROCESS_HEADERS=(("runtime/include/cx/native_process_linux.hpp","cx/native_process_linux.hpp"),)
+MEMORY_BASE="sysroot/usr/lib/cxc/freestanding-memory"
+MEMORY_INCLUDE=MEMORY_BASE+"/include"
+MEMORY_ARCHIVE=MEMORY_BASE+"/libcxrt-memory.a"
+MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
+                ("runtime/include/cx/native_allocator.hpp","cx/native_allocator.hpp"),
+                ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"),
+                ("native-minimal/freestanding-headers/include/forward_list","forward_list"),
+                ("runtime/include/cx/forward_list.hpp","cx/forward_list.hpp"),
+                ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"),
+                ("native-minimal/freestanding-memory/include/map","map"),
+                ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"),
+                ("native-minimal/freestanding-memory/include/new","new"),
+                ("runtime/include/cx/native_placement_new.hpp","cx/native_placement_new.hpp"),
+                ("native-minimal/freestanding-memory/include/optional","optional"),
+                ("runtime/include/cx/optional.hpp","cx/optional.hpp"),
+                ("runtime/include/cx/native_optional.hpp","cx/native_optional.hpp"),
+                ("native-minimal/freestanding-memory/include/unordered_map","unordered_map"),
+                ("native-minimal/freestanding-memory/include/unordered_set","unordered_set"),
+                ("runtime/include/cx/unordered_map.hpp","cx/unordered_map.hpp"),
+                ("runtime/include/cx/unordered_set.hpp","cx/unordered_set.hpp"),
+                ("runtime/include/cx/unordered_table.hpp","cx/unordered_table.hpp"),
+                ("native-minimal/freestanding-memory/include/valarray","valarray"),
+                ("runtime/include/cx/valarray.hpp","cx/valarray.hpp"),
+                ("native-minimal/freestanding-memory/include/set","set"),
+                ("runtime/include/cx/native_set.hpp","cx/native_set.hpp"))
+
+STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
+STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"
+STDEXCEPT_ARCHIVE=STDEXCEPT_BASE+"/libcxrt-stdexcept.a"
+STDEXCEPT_HEADERS=(("native-minimal/freestanding-stdexcept/include/stdexcept","stdexcept"),
+                   ("runtime/include/cx/native_stdexcept.hpp","cx/native_stdexcept.hpp"),
+                   ("runtime/include/cx/native_stdexcept_abi.hpp","cx/native_stdexcept_abi.hpp"))
+WORKER_BASE="sysroot/usr/lib/cxc/freestanding-worker"
+WORKER_INCLUDE=WORKER_BASE+"/include"
+WORKER_ARCHIVE=WORKER_BASE+"/libcxrt-worker.a"
+WORKER_HEADERS=(("runtime/include/cx/native_worker.hpp","cx/native_worker.hpp"),)
+WORKER_MEMBERS=(("threads.cpp","worker.obj"),("tls_storage.cpp","tls.obj"))
+SYSTEM_ERROR_BASE="sysroot/usr/lib/cxc/freestanding-system-error"
+SYSTEM_ERROR_INCLUDE=SYSTEM_ERROR_BASE+"/include"
+SYSTEM_ERROR_ARCHIVE=SYSTEM_ERROR_BASE+"/libcxrt-system-error.a"
+SYSTEM_ERROR_HEADERS=(("native-minimal/freestanding-stdexcept/include/system_error","system_error"),
+                      ("runtime/include/cx/native_system_error.hpp","cx/native_system_error.hpp"))
+SYSTEM_ERROR_MEMBERS=(("native_system_error.cpp","syserror.obj"),)
+FS_PATHS_BASE="sysroot/usr/lib/cxc/freestanding-fs-paths"
+FS_PATHS_INCLUDE=FS_PATHS_BASE+"/include"
+FS_PATHS_ARCHIVE=FS_PATHS_BASE+"/libcxrt-fs-paths.a"
+FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesystem_path_native.hpp"),
+                  ("native-minimal/freestanding-fs-paths/include/filesystem","filesystem"),
+                  ("runtime/include/cx/native_filesystem.hpp","cx/native_filesystem.hpp"),
+                  ("runtime/include/cx/native_filesystem_path.hpp","cx/native_filesystem_path.hpp"),
+                  ("runtime/include/cx/native_shared_ptr.hpp","cx/native_shared_ptr.hpp"),
+                  ("runtime/include/cx/native_shared_count.hpp","cx/native_shared_count.hpp"))
+FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"))
+
 def component_selection(values):
-    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network") for x in values):
+    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory","freestanding-stdexcept","freestanding-worker","freestanding-system-error","freestanding-fs-paths"]
+    if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
+    if values==["freestanding-headers"]:return ["core","freestanding-headers"]
+    if values==["freestanding-errno"]:return ["core","freestanding-errno"]
     if values==["network"]:return ["core","network"]
     if values==["system"]:return ["core","system"]
     if values==["core-module"]:return ["core","core-headers","core-module"]
@@ -153,7 +275,7 @@ def main():
     p.add_argument("--root",required=True,type=Path)
     p.add_argument("--target",required=True)
     p.add_argument("--json",action="store_true",required=True)
-    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module, system or network")
+    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module, system, network, freestanding-errno, freestanding-stdio, freestanding-headers or freestanding-runtime")
     p.add_argument("--cx-include",type=Path,help="explicit CX support include directory for public Core selection")
     a=p.parse_args()
     if a.target!="linux-x64":raise ValueError("unsupported Native SDK target: "+a.target)
@@ -163,7 +285,22 @@ def main():
     core_module="core-module" in selected
     system="system" in selected
     network="network" in selected
-    profile="native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
+    freestanding_errno="freestanding-errno" in selected
+    freestanding_stdio="freestanding-stdio" in selected
+    freestanding_headers="freestanding-headers" in selected
+    freestanding_cstdlib="freestanding-cstdlib" in selected
+    freestanding_output="freestanding-output" in selected
+    freestanding_string="freestanding-string" in selected
+    freestanding_functional="freestanding-functional" in selected
+    freestanding_vector="freestanding-vector" in selected
+    freestanding_platform="freestanding-platform" in selected
+    freestanding_process="freestanding-process" in selected
+    freestanding_memory="freestanding-memory" in selected
+    freestanding_stdexcept="freestanding-stdexcept" in selected
+    freestanding_worker="freestanding-worker" in selected
+    freestanding_system_error="freestanding-system-error" in selected
+    freestanding_fs_paths="freestanding-fs-paths" in selected
+    profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
     if public_headers:
@@ -180,6 +317,34 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_process and version.get("freestandingProcessScope")!="native-pinned-sibling-process-v1":
+        raise ValueError("compiler lacks exact Native freestanding process scope")
+    if freestanding_memory and version.get("freestandingMemoryScope")!="native-selected-allocation-v1":
+        raise ValueError("compiler lacks exact Native freestanding memory scope")
+    if freestanding_stdexcept and version.get("freestandingStdexceptScope")!="native-finite-stdexcept-v1":
+        raise ValueError("compiler lacks exact Native freestanding stdexcept scope")
+    if freestanding_worker and version.get("freestandingWorkerScope")!="native-joinable-worker-v1":
+        raise ValueError("compiler lacks exact Native freestanding worker scope")
+    if freestanding_system_error and version.get("freestandingSystemErrorScope")!="native-selected-system-error-v1":
+        raise ValueError("compiler lacks exact Native freestanding system_error scope")
+    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v1":
+        raise ValueError("compiler lacks exact Native freestanding fs_paths scope")
+    if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
+        raise ValueError("compiler lacks exact Native freestanding platform scope")
+    if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
+        raise ValueError("compiler lacks exact Native freestanding functional scope")
+    if freestanding_vector and version.get("freestandingVectorScope")!="native-finite-vector-v1":
+        raise ValueError("compiler lacks exact Native freestanding vector scope")
+    if freestanding_string and version.get("freestandingStringScope")!="native-owned-char-string-v1":
+        raise ValueError("compiler lacks exact Native freestanding string scope")
+    if freestanding_output and version.get("freestandingOutputScope")!="native-freestanding-output-v1":
+        raise ValueError("selected CXC lacks actual explicit Native output provider")
+    if freestanding_cstdlib and version.get("freestandingCstdlibScope")!="native-freestanding-cstdlib-v1":
+        raise ValueError("selected CXC lacks actual scoped freestanding cstdlib provider")
+    if (freestanding_stdio or freestanding_headers) and version.get("freestandingRuntimeScope")!="native-freestanding-runtime-v1":
+        raise ValueError("selected CXC lacks actual scoped freestanding runtime profile")
+    if freestanding_errno and version.get("freestandingErrnoScope")!="native-freestanding-errno-v1":
+        raise ValueError("current Native freestanding errno producer is required")
     stage=Path(tempfile.mkdtemp(prefix=".cxc-native-sdk-",dir=root.parent))
     committed=False
     try:
@@ -286,12 +451,335 @@ def main():
                 network_header_bytes,network_archive_bytes,network_object_bytes,network_elapsed,network_members=header_bytes_selected,len(image),object_bytes,elapsed,1
             else:
                 system_header_bytes,system_archive_bytes,system_object_bytes,system_elapsed,system_members=header_bytes_selected,len(image),object_bytes,elapsed,1
+        errno_header_bytes=errno_archive_bytes=errno_object_bytes=errno_elapsed=errno_members=0
+        if freestanding_errno:
+            for original,name in ERRNO_HEADERS:
+                src=SDK/original
+                size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding errno header")
+                rel=ERRNO_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel)
+                files[rel]={"kind":"native-errno-header"}
+                errno_header_bytes+=size
+            src=SDK/"runtime/errno.cpp";ordinary(src)
+            obj=build/"errno.obj"
+            _,errno_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                "-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+            errno_object_bytes=ordinary(obj).st_size
+            if not 0<errno_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual errno runtime object")
+            image=archive_bytes([("errno.obj",obj.read_bytes())])
+            (stage/ERRNO_ARCHIVE).write_bytes(image);files[ERRNO_ARCHIVE]={"kind":"native-errno-archive"}
+            errno_archive_bytes=len(image);errno_members=1;obj.unlink()
+        stdio_header_bytes=stdio_archive_bytes=stdio_object_bytes=stdio_elapsed=stdio_members=freestanding_header_bytes=0
+        if freestanding_stdio:
+            # The genuine already-built core+errno subset is a complete
+            # freestanding-errno SDK in the private, unpublished stage.
+            # Consume that real selected subset for each actual stdio
+            # runtime compile; bare C++ -ffreestanding is not an implicit
+            # Native compiler mode. Final manifest is written only after
+            # every stdio member and selected header has been produced.
+            (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1",
+                "profile":"native-freestanding-errno","version":version["version"],
+                "host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot",
+                "files":files},separators=(",",":")))
+            for original,name in STDIO_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding stdio header")
+                rel=STDIO_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-stdio-header"};stdio_header_bytes+=size
+            actual_members=[]
+            # The explicit selected SDK is input-only. Keep actual compile
+            # outputs in a distinct private sibling directory; the driver
+            # must continue to refuse mutation inside any selected SDK root.
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-stdio-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in STDIO_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-errno","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"runtime/include","-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual freestanding stdio object")
+                    stdio_elapsed+=elapsed;stdio_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/STDIO_ARCHIVE).write_bytes(image);files[STDIO_ARCHIVE]={"kind":"native-stdio-archive"}
+            stdio_archive_bytes=len(image);stdio_members=len(actual_members)
+        output_header_bytes=output_archive_bytes=output_object_bytes=output_elapsed=output_members=0
+        if freestanding_output:
+            # The genuinely completed core+errno+stdio subset is a private
+            # complete stdio SDK. The selected output provider consumes its
+            # real <cstdio>/FILE ABI, never a host stream facade.
+            (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1",
+                "profile":"native-freestanding-stdio","version":version["version"],
+                "host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot",
+                "files":files},separators=(",",":")))
+            for original,name in OUTPUT_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native output header")
+                rel=OUTPUT_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-output-header"};output_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-output-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"output.obj";src=SDK/"runtime/native_output.cpp";ordinary(src)
+                _,output_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                output_object_bytes=ordinary(obj).st_size
+                if not 0<output_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native output object")
+                image=archive_bytes([("output.obj",obj.read_bytes())])
+            (stage/OUTPUT_ARCHIVE).write_bytes(image);files[OUTPUT_ARCHIVE]={"kind":"native-output-archive"}
+            output_archive_bytes=len(image);output_members=1
+        if freestanding_headers:
+            for original,name in FREESTANDING_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding bounded header")
+                rel=FREESTANDING_HEADERS_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-freestanding-header"};freestanding_header_bytes+=size
+        cstdlib_header_bytes=cstdlib_archive_bytes=cstdlib_object_bytes=cstdlib_elapsed=cstdlib_members=0
+        if freestanding_cstdlib:
+            # Combined profile shares the actual host allocator already
+            # provided by the stdio archive. Compile only the four actual
+            # cstdlib providers against the genuine private core+errno
+            # manifest, in an output-only sibling as for stdio.
+            for original,name in CSTDLIB_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding cstdlib header")
+                rel=CSTDLIB_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-cstdlib-header"};cstdlib_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-cstdlib-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in CSTDLIB_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-errno","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"runtime/include","-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual freestanding cstdlib object")
+                    cstdlib_elapsed+=elapsed;cstdlib_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/CSTDLIB_ARCHIVE).write_bytes(image);files[CSTDLIB_ARCHIVE]={"kind":"native-cstdlib-archive"}
+            cstdlib_archive_bytes=len(image);cstdlib_members=len(actual_members)
+        string_header_bytes=0
+        if freestanding_string:
+            for original,name in STRING_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native string header")
+                rel=STRING_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-string-header"};string_header_bytes+=size
+        functional_header_bytes=functional_archive_bytes=functional_object_bytes=functional_elapsed=functional_members=0
+        if freestanding_functional:
+            # The true private core+errno+stdio SDK is complete already.
+            # This provider is the existing exception_base source and its
+            # direct local declaration only; keep actual EH enabled and do
+            # not consume the not-yet-published combined component.
+            for original,name in FUNCTIONAL_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native functional header")
+                rel=FUNCTIONAL_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-functional-header"};functional_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-functional-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"exception.obj";src=SDK/"runtime/exception_base.cpp";ordinary(src)
+                _,functional_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-DCX_NATIVE_SELECTED_FUNCTIONAL=1","-c",src,"-o",obj])
+                functional_object_bytes=ordinary(obj).st_size
+                if not 0<functional_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native functional object")
+                image=archive_bytes([("exception.obj",obj.read_bytes())])
+            (stage/FUNCTIONAL_ARCHIVE).write_bytes(image);files[FUNCTIONAL_ARCHIVE]={"kind":"native-functional-archive"}
+            functional_archive_bytes=len(image);functional_members=1
+        vector_header_bytes=0
+        if freestanding_vector:
+            for original,name in VECTOR_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native vector header")
+                rel=VECTOR_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-vector-header"};vector_header_bytes+=size
+        platform_header_bytes=platform_archive_bytes=platform_object_bytes=platform_elapsed=platform_members=0
+        if freestanding_platform:
+            for original,name in PLATFORM_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native platform header")
+                rel=PLATFORM_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-platform-header"};platform_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-platform-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in PLATFORM_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native platform object")
+                    platform_elapsed+=elapsed;platform_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+                image=archive_bytes(actual_members)
+            (stage/PLATFORM_ARCHIVE).write_bytes(image);files[PLATFORM_ARCHIVE]={"kind":"native-platform-archive"}
+            platform_archive_bytes=len(image);platform_members=len(actual_members)
+        process_header_bytes=process_archive_bytes=process_object_bytes=process_elapsed=process_members=0
+        if freestanding_process:
+            for original,name in PROCESS_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native process header")
+                rel=PROCESS_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-process-header"};process_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-process-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"process.obj";src=SDK/"runtime/native_process_linux.cpp";ordinary(src)
+                _,process_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","-fno-exceptions","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                process_object_bytes=ordinary(obj).st_size
+                if not 0<process_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native process object")
+                image=archive_bytes([("process.obj",obj.read_bytes())])
+            (stage/PROCESS_ARCHIVE).write_bytes(image);files[PROCESS_ARCHIVE]={"kind":"native-process-archive"}
+            process_archive_bytes=len(image);process_members=1
+        memory_header_bytes=memory_archive_bytes=memory_object_bytes=memory_elapsed=memory_members=0
+        if freestanding_memory:
+            for original,name in MEMORY_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native memory header")
+                rel=MEMORY_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-memory-header"};memory_header_bytes+=size
+            # The existing private stdio manifest remains complete while
+            # the complete actual combined runtime is still being assembled.
+            # The provider includes the actual source-owned C allocator
+            # declarations directly, without routing an unselected SDK header.
+            # EH is required.
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-memory-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"allocation.obj";src=SDK/"runtime/native_memory_allocation.cpp";ordinary(src)
+                _,memory_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-c",src,"-o",obj])
+                memory_object_bytes=ordinary(obj).st_size
+                if not 0<memory_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native memory object")
+                image=archive_bytes([("allocation.obj",obj.read_bytes())])
+            (stage/MEMORY_ARCHIVE).write_bytes(image);files[MEMORY_ARCHIVE]={"kind":"native-memory-archive"}
+            memory_archive_bytes=len(image);memory_members=1
+        stdexcept_header_bytes=stdexcept_archive_bytes=stdexcept_object_bytes=stdexcept_elapsed=stdexcept_members=0
+        if freestanding_stdexcept:
+            for original,name in STDEXCEPT_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native stdexcept header")
+                rel=STDEXCEPT_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-stdexcept-header"};stdexcept_header_bytes+=size
+            # The existing private stdio manifest remains complete while
+            # the complete actual combined runtime is still being assembled.
+            # Use the genuine owned ABI source include directory; never
+            # expose the unselected partially assembled sysroot headers.
+            # EH is required.
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-stdexcept-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"stdexcept.obj";src=SDK/"runtime/native_stdexcept.cpp";ordinary(src)
+                _,stdexcept_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-I",SDK/"runtime/include","-c",src,"-o",obj])
+                stdexcept_object_bytes=ordinary(obj).st_size
+                if not 0<stdexcept_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native stdexcept object")
+                image=archive_bytes([("stdexcept.obj",obj.read_bytes())])
+            (stage/STDEXCEPT_ARCHIVE).write_bytes(image);files[STDEXCEPT_ARCHIVE]={"kind":"native-stdexcept-archive"}
+            stdexcept_archive_bytes=len(image);stdexcept_members=1
+        worker_header_bytes=worker_archive_bytes=worker_object_bytes=worker_elapsed=worker_members=0
+        if freestanding_worker:
+            for original,name in WORKER_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native worker header")
+                rel=WORKER_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-worker-header"};worker_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-worker-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in WORKER_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"native-minimal/freestanding-memory/include","-I",SDK/"runtime/include",
+                        "-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native worker object")
+                    worker_elapsed+=elapsed;worker_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/WORKER_ARCHIVE).write_bytes(image);files[WORKER_ARCHIVE]={"kind":"native-worker-archive"}
+            worker_archive_bytes=len(image);worker_members=len(actual_members)
+        system_error_header_bytes=system_error_archive_bytes=system_error_object_bytes=system_error_elapsed=system_error_members=0
+        if freestanding_system_error:
+            for original,name in SYSTEM_ERROR_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native system_error header")
+                rel=SYSTEM_ERROR_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-system-error-header"};system_error_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-system-error-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in SYSTEM_ERROR_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"native-minimal/freestanding-stdexcept/include",
+                        "-I",SDK/"native-minimal/freestanding-string/include",
+                        "-I",SDK/"native-minimal/freestanding-cstdlib/include",
+                        "-I",SDK/"native-minimal/freestanding-headers/include","-I",SDK/"runtime/include",
+                        "-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native system_error object")
+                    system_error_elapsed+=elapsed;system_error_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/SYSTEM_ERROR_ARCHIVE).write_bytes(image);files[SYSTEM_ERROR_ARCHIVE]={"kind":"native-system-error-archive"}
+            system_error_archive_bytes=len(image);system_error_members=len(actual_members)
+        fs_paths_header_bytes=fs_paths_archive_bytes=fs_paths_object_bytes=fs_paths_elapsed=fs_paths_members=0
+        if freestanding_fs_paths:
+            for original,name in FS_PATHS_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native fs_paths header")
+                rel=FS_PATHS_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-fs-paths-header"};fs_paths_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-fs-paths-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in FS_PATHS_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                        "-DCX_NATIVE_SELECTED_FS_PATHS=1","-fno-exceptions",
+                        "-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native fs_paths object")
+                    fs_paths_elapsed+=elapsed;fs_paths_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/FS_PATHS_ARCHIVE).write_bytes(image);files[FS_PATHS_ARCHIVE]={"kind":"native-fs-paths-archive"}
+            fs_paths_archive_bytes=len(image);fs_paths_members=len(actual_members)
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
         build.rmdir()
         def discovery(prefix):
-            raw,_=actual([prefix/"bin/cxc","sdk","inspect","--root",prefix,"--target","linux-x64","--json"]+(["--component",selected[-1]] if len(selected)>1 else []))
+            raw,_=actual([prefix/"bin/cxc","sdk","inspect","--root",prefix,"--target","linux-x64","--json"]+(["--component",a.component[0]] if len(selected)>1 else []))
             d=json.loads(raw)
             if (not d.get("accepted") or d.get("root")!=str(prefix) or d["work"]["archiveMembers"]!=2 or d.get("assemblyScope")!="native-sdk-components-v1" or d.get("installedComponents")!=selected or d.get("selectedComponents")!=selected or
                 (d["work"]["moduleBmiBytes"],d["work"]["moduleObjectBytes"],d["work"]["moduleRecords"])!=(module_bmi_bytes,module_object_bytes,module_records) or
@@ -303,7 +791,60 @@ def main():
                 (system and d["components"]["system"]["headerExtentBytes"]!=system_header_bytes) or
                 d["work"]["networkHeaderFiles"]!=int(network) or d["work"]["networkArchiveBytes"]!=network_archive_bytes or
                 d["work"]["networkArchiveMembers"]!=network_members or
-                (network and d["components"]["network"]["headerExtentBytes"]!=network_header_bytes)):
+                (network and d["components"]["network"]["headerExtentBytes"]!=network_header_bytes) or
+                d["work"]["errnoHeaderFiles"]!=(len(ERRNO_HEADERS) if freestanding_errno else 0) or
+                d["work"]["errnoArchiveBytes"]!=errno_archive_bytes or
+                d["work"]["errnoArchiveMembers"]!=errno_members or
+                (freestanding_errno and d["components"]["freestanding-errno"]["headerExtentBytes"]!=errno_header_bytes) or
+                d["work"]["stdioHeaderFiles"]!=(len(STDIO_HEADERS) if freestanding_stdio else 0) or
+                d["work"]["stdioArchiveBytes"]!=stdio_archive_bytes or d["work"]["stdioArchiveMembers"]!=stdio_members or
+                (freestanding_stdio and d["components"]["freestanding-stdio"]["headerExtentBytes"]!=stdio_header_bytes) or
+                d["work"]["freestandingHeaderFiles"]!=(len(FREESTANDING_HEADERS) if freestanding_headers else 0) or
+                (freestanding_headers and d["components"]["freestanding-headers"]["headerExtentBytes"]!=freestanding_header_bytes) or
+                d["work"]["cstdlibHeaderFiles"]!=(len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0) or
+                d["work"]["cstdlibArchiveBytes"]!=cstdlib_archive_bytes or d["work"]["cstdlibArchiveMembers"]!=cstdlib_members or
+                (freestanding_cstdlib and d["components"]["freestanding-cstdlib"]["headerExtentBytes"]!=cstdlib_header_bytes) or
+                d["work"]["outputHeaderFiles"]!=(len(OUTPUT_HEADERS) if freestanding_output else 0) or
+                d["work"]["outputArchiveBytes"]!=output_archive_bytes or d["work"]["outputArchiveMembers"]!=output_members or
+                (freestanding_output and d["components"]["freestanding-output"]["headerExtentBytes"]!=output_header_bytes) or
+                d["work"]["stringHeaderFiles"]!=(len(STRING_HEADERS) if freestanding_string else 0) or
+                d["work"]["stringHeaderBytes"]!=0 or
+                (freestanding_string and d["components"]["freestanding-string"]["headerExtentBytes"]!=string_header_bytes) or
+                d["work"]["functionalHeaderFiles"]!=(len(FUNCTIONAL_HEADERS) if freestanding_functional else 0) or
+                d["work"]["functionalHeaderBytes"]!=0 or
+                d["work"]["functionalArchiveBytes"]!=functional_archive_bytes or d["work"]["functionalArchiveMembers"]!=functional_members or
+                (freestanding_functional and d["components"]["freestanding-functional"]["headerExtentBytes"]!=functional_header_bytes) or
+                d["work"]["vectorHeaderFiles"]!=(len(VECTOR_HEADERS) if freestanding_vector else 0) or
+                d["work"]["vectorHeaderBytes"]!=0 or
+                (freestanding_vector and d["components"]["freestanding-vector"]["headerExtentBytes"]!=vector_header_bytes) or
+                d["work"]["platformHeaderFiles"]!=(len(PLATFORM_HEADERS) if freestanding_platform else 0) or
+                d["work"]["platformHeaderBytes"]!=0 or
+                d["work"]["platformArchiveBytes"]!=platform_archive_bytes or d["work"]["platformArchiveMembers"]!=platform_members or
+                (freestanding_platform and d["components"]["freestanding-platform"]["headerExtentBytes"]!=platform_header_bytes) or
+                d["work"]["processHeaderFiles"]!=(len(PROCESS_HEADERS) if freestanding_process else 0) or
+                d["work"]["processHeaderBytes"]!=0 or
+                d["work"]["processArchiveBytes"]!=process_archive_bytes or d["work"]["processArchiveMembers"]!=process_members or
+                (freestanding_process and d["components"]["freestanding-process"]["headerExtentBytes"]!=process_header_bytes) or
+                d["work"]["memoryHeaderFiles"]!=(len(MEMORY_HEADERS) if freestanding_memory else 0) or
+                d["work"]["memoryHeaderBytes"]!=0 or
+                d["work"]["memoryArchiveBytes"]!=memory_archive_bytes or d["work"]["memoryArchiveMembers"]!=memory_members or
+                (freestanding_memory and d["components"]["freestanding-memory"]["headerExtentBytes"]!=memory_header_bytes) or
+                d["work"]["stdexceptHeaderFiles"]!=(len(STDEXCEPT_HEADERS) if freestanding_stdexcept else 0) or
+                d["work"]["stdexceptHeaderBytes"]!=0 or
+                d["work"]["stdexceptArchiveBytes"]!=stdexcept_archive_bytes or d["work"]["stdexceptArchiveMembers"]!=stdexcept_members or
+                (freestanding_stdexcept and d["components"]["freestanding-stdexcept"]["headerExtentBytes"]!=stdexcept_header_bytes) or
+                d["work"]["workerHeaderFiles"]!=(len(WORKER_HEADERS) if freestanding_worker else 0) or
+                d["work"]["workerHeaderBytes"]!=0 or
+                d["work"]["workerArchiveBytes"]!=worker_archive_bytes or d["work"]["workerArchiveMembers"]!=worker_members or
+                (freestanding_worker and d["components"]["freestanding-worker"]["headerExtentBytes"]!=worker_header_bytes) or
+                d["work"]["systemErrorHeaderFiles"]!=(len(SYSTEM_ERROR_HEADERS) if freestanding_system_error else 0) or
+                d["work"]["systemErrorHeaderBytes"]!=0 or
+                d["work"]["systemErrorArchiveBytes"]!=system_error_archive_bytes or d["work"]["systemErrorArchiveMembers"]!=system_error_members or
+                (freestanding_system_error and d["components"]["freestanding-system-error"]["headerExtentBytes"]!=system_error_header_bytes) or
+                d["work"]["fsPathsHeaderFiles"]!=(len(FS_PATHS_HEADERS) if freestanding_fs_paths else 0) or
+                d["work"]["fsPathsHeaderBytes"]!=0 or
+                d["work"]["fsPathsArchiveBytes"]!=fs_paths_archive_bytes or d["work"]["fsPathsArchiveMembers"]!=fs_paths_members or
+                (freestanding_fs_paths and d["components"]["freestanding-fs-paths"]["headerExtentBytes"]!=fs_paths_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -334,6 +875,43 @@ def main():
             "systemObjectBytes":system_object_bytes,"systemArchiveMembers":system_members,"systemCompileElapsedNs":system_elapsed,
             "networkHeaderFiles":int(network),"networkHeaderBytes":network_header_bytes,"networkArchiveBytes":network_archive_bytes,
             "networkObjectBytes":network_object_bytes,"networkArchiveMembers":network_members,"networkCompileElapsedNs":network_elapsed,
+            "errnoHeaderFiles":len(ERRNO_HEADERS) if freestanding_errno else 0,"errnoHeaderBytes":errno_header_bytes,
+            "errnoArchiveBytes":errno_archive_bytes,"errnoObjectBytes":errno_object_bytes,"errnoArchiveMembers":errno_members,"errnoCompileElapsedNs":errno_elapsed,
+            "stdioHeaderFiles":len(STDIO_HEADERS) if freestanding_stdio else 0,"stdioHeaderBytes":stdio_header_bytes,
+            "stdioArchiveBytes":stdio_archive_bytes,"stdioObjectBytes":stdio_object_bytes,"stdioArchiveMembers":stdio_members,"stdioCompileElapsedNs":stdio_elapsed,
+            "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
+            "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
+            "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
+            "processHeaderFiles":len(PROCESS_HEADERS) if freestanding_process else 0,"processHeaderBytes":process_header_bytes,
+            "processArchiveBytes":process_archive_bytes,"processObjectBytes":process_object_bytes,
+            "processArchiveMembers":process_members,"processCompileElapsedNs":process_elapsed,
+            "memoryHeaderFiles":len(MEMORY_HEADERS) if freestanding_memory else 0,"memoryHeaderBytes":memory_header_bytes,
+            "memoryArchiveBytes":memory_archive_bytes,"memoryObjectBytes":memory_object_bytes,
+            "memoryArchiveMembers":memory_members,"memoryCompileElapsedNs":memory_elapsed,
+            "stdexceptHeaderFiles":len(STDEXCEPT_HEADERS) if freestanding_stdexcept else 0,"stdexceptHeaderBytes":stdexcept_header_bytes,
+            "stdexceptArchiveBytes":stdexcept_archive_bytes,"stdexceptObjectBytes":stdexcept_object_bytes,
+            "stdexceptArchiveMembers":stdexcept_members,"stdexceptCompileElapsedNs":stdexcept_elapsed,
+            "workerHeaderFiles":len(WORKER_HEADERS) if freestanding_worker else 0,"workerHeaderBytes":worker_header_bytes,
+            "workerArchiveBytes":worker_archive_bytes,"workerObjectBytes":worker_object_bytes,
+            "workerArchiveMembers":worker_members,"workerCompileElapsedNs":worker_elapsed,
+            "systemErrorHeaderFiles":len(SYSTEM_ERROR_HEADERS) if freestanding_system_error else 0,"systemErrorHeaderBytes":system_error_header_bytes,
+            "systemErrorArchiveBytes":system_error_archive_bytes,"systemErrorObjectBytes":system_error_object_bytes,
+            "systemErrorArchiveMembers":system_error_members,"systemErrorCompileElapsedNs":system_error_elapsed,
+
+            "fsPathsHeaderFiles":len(FS_PATHS_HEADERS) if freestanding_fs_paths else 0,"fsPathsHeaderBytes":fs_paths_header_bytes,
+            "fsPathsArchiveBytes":fs_paths_archive_bytes,"fsPathsObjectBytes":fs_paths_object_bytes,
+            "fsPathsArchiveMembers":fs_paths_members,"fsPathsCompileElapsedNs":fs_paths_elapsed,
+
+            "platformHeaderFiles":len(PLATFORM_HEADERS) if freestanding_platform else 0,"platformHeaderBytes":platform_header_bytes,
+            "platformArchiveBytes":platform_archive_bytes,"platformObjectBytes":platform_object_bytes,
+            "platformArchiveMembers":platform_members,"platformCompileElapsedNs":platform_elapsed,
+            "functionalHeaderFiles":len(FUNCTIONAL_HEADERS) if freestanding_functional else 0,"functionalHeaderBytes":functional_header_bytes,
+            "functionalArchiveBytes":functional_archive_bytes,"functionalObjectBytes":functional_object_bytes,
+            "functionalArchiveMembers":functional_members,"functionalCompileElapsedNs":functional_elapsed,
+            "vectorHeaderFiles":len(VECTOR_HEADERS) if freestanding_vector else 0,"vectorHeaderBytes":vector_header_bytes,
+            "stringHeaderFiles":len(STRING_HEADERS) if freestanding_string else 0,"stringHeaderBytes":string_header_bytes,
+            "outputHeaderFiles":len(OUTPUT_HEADERS) if freestanding_output else 0,"outputHeaderBytes":output_header_bytes,
+            "outputArchiveBytes":output_archive_bytes,"outputObjectBytes":output_object_bytes,"outputArchiveMembers":output_members,"outputCompileElapsedNs":output_elapsed,
             "discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)

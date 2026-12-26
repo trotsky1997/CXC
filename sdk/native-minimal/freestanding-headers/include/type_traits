@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/type_traits_core.hpp>
+namespace std {
+using cx::rt::integral_constant;
+using cx::rt::bool_constant;
+using cx::rt::true_type;
+using cx::rt::false_type;
+using cx::rt::type_identity;
+using cx::rt::type_identity_t;
+using cx::rt::void_t;
+using cx::rt::enable_if;
+using cx::rt::enable_if_t;
+using cx::rt::conditional;
+using cx::rt::conditional_t;
+using cx::rt::is_same;
+// Actual compiler unevaluated implicit conversion; complete-type/void/
+// array trait preconditions apply. This is not an arbitrary runtime cast.
+template<class From,class To> struct is_convertible : bool_constant<__is_convertible(From,To)> {};
+using cx::rt::remove_reference;
+using cx::rt::remove_reference_t;
+using cx::rt::remove_const;
+using cx::rt::remove_volatile;
+using cx::rt::remove_cv;
+using cx::rt::remove_cv_t;
+using cx::rt::remove_cvref;
+using cx::rt::remove_cvref_t;
+using cx::rt::is_const;
+using cx::rt::is_lvalue_reference;
+using cx::rt::is_rvalue_reference;
+using cx::rt::is_reference;
+using cx::rt::is_pointer;
+// Actual type-category query: functions, references and cv void are not
+// object types. Incomplete objects do not need layout or construction.
+template<class T> struct is_object : bool_constant<__is_object(T)> {};
+using cx::rt::remove_pointer;
+using cx::rt::remove_pointer_t;
+using cx::rt::is_trivially_copyable;
+using cx::rt::is_trivially_copyable_v;
+// Selected Native intrinsic asks whether destruction is well-formed
+// (including accessibility/deletion) AND trivial. Not the legacy
+// __has_trivial_destructor predicate or the stricter copyability trait.
+// Keep this Native-only spelling out of shared hosted maintenance headers.
+template<class T> struct is_trivially_destructible : bool_constant<__is_trivially_destructible(T)> {};
+template<class T> inline constexpr bool is_trivially_destructible_v = is_trivially_destructible<T>::value;
+}

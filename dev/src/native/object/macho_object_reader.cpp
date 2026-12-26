@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
+#include "support/file_bytes.h"
 #include <iterator>
 
 namespace native {
@@ -259,13 +259,13 @@ bool decode_macho_object(const std::vector<uint8_t>& bytes, ObjectFile& object, 
 
 bool read_macho_object(const std::string& path, ObjectFile& object, std::string& error)
 {
-	std::ifstream file(path, std::ios::binary);
-	if (!file)
+	std::vector<uint8_t> bytes;
+	const auto status=cxc::support::file_bytes::read(path.c_str(),bytes);
+	if(status!=cxc::support::file_bytes::Status::ok)
 	{
-		error = "cannot read " + path;
+		error=(status==cxc::support::file_bytes::Status::size_failed?"unsupported file size for ":"cannot read ")+path;
 		return false;
 	}
-	const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 	object.path = path;
 	return decode_macho_object(bytes, object, error);
 }

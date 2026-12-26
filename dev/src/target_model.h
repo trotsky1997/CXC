@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include "target_model_records.h"
+#include "target_model_target.h"
 
 // Target vocabulary. Architecture, execution environment, object format and
 // language data layout are distinct facts, selected before source analysis.
@@ -43,47 +45,6 @@ enum class CallingConvention : std::uint8_t
 	SysVI386
 };
 
-enum class MemberFunctionTag : std::uint8_t
-{
-	Function,
-	Adjustment
-};
-
-struct CxxAbi
-{
-	std::uint8_t word_bytes;
-	MemberFunctionTag member_function_tag;
-	bool indirect_member_function;
-	bool structor_returns_this;
-	std::uint8_t guard_bytes;
-};
-
-enum class ByteOrder : std::uint8_t
-{
-	Little,
-	Big
-};
-
-enum class ExtendedFloat : std::uint8_t
-{
-	X87,
-	Binary64,
-	Binary128
-};
-
-enum class Target : std::uint8_t
-{
-	Linux,
-	MacOS,
-	Wasm32,
-	Wasi,
-	Emscripten,
-	AArch64Linux,
-	AArch64MacOS,
-	I386Linux,
-	Wasm64
-};
-
 enum class WasmFunctionAttribute : std::uint8_t
 {
 	None,
@@ -106,16 +67,6 @@ inline WasmFunctionAttribute wasm_function_attribute(const char* text, std::size
 	return WasmFunctionAttribute::None;
 }
 
-struct DataLayout
-{
-	std::uint8_t pointer_bytes;
-	std::uint8_t long_bytes;
-	std::uint8_t long_double_bytes;
-	std::uint8_t long_double_alignment;
-	ExtendedFloat long_double_format;
-	ByteOrder byte_order;
-};
-
 struct Description
 {
 	Architecture architecture;
@@ -123,22 +74,6 @@ struct Description
 	ObjectFormat object_format;
 	CallingConvention calling_convention;
 	DataLayout layout;
-};
-
-struct OptimizationModel
-{
-	bool scaled_memory_operands;
-	bool locals_survive_calls;
-	bool floating_literal_loads;
-	bool packed_i32_multiply;
-	// The vector registers that hold floating values in a loop (a Wasm
-	// engine's are its host's; SSE2's sixteen are the smaller bank).
-	std::uint8_t floating_registers;
-	// Two adjacent float stores are worth one eight-byte store of a lane pair,
-	// so that a later eight-byte copy of the pair forwards from one store
-	// (AArch64's stp already writes the pair at once; a Wasm engine's code is
-	// counted in instructions).
-	bool pairs_float_stores;
 };
 
 constexpr bool is_wasm(Target target)

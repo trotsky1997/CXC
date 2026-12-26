@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Actual selected exception base and existing ABI leaf declarations.
+// No exception_ptr, current_exception, terminate handler or uncaught
+// query facade: their ownership/runtime contracts are not selected.
+#include <cx/native_exception_base.hpp>

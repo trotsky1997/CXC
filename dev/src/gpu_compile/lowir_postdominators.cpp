@@ -1,9 +1,7 @@
 #include "lowir_postdominators.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <vector>
 
@@ -74,22 +72,29 @@ LowirPostDominatorResult lowir_postdominators(const LowirCfg& cfg) {
     for (std::uint32_t to = 0; to < n; ++to) {
         for (std::uint32_t i = cfg.predecessor_offsets[to];
              i < cfg.predecessor_offsets[to + 1]; ++i) {
-            successors[cfg.predecessors[i]].push_back(to);
+            // The outer loop visits destination indices monotonically.
+            // For each predecessor, duplicates of this destination are
+            // therefore adjacent in its own row, without a sort/erase.
+            auto& row = successors[cfg.predecessors[i]];
+            if (row.empty() || row.back() != to) {
+                row.push_back(to);
+                ++result.unique_successor_edges;
+            }
         }
-    }
-    for (std::vector<std::uint32_t>& row : successors) {
-        std::sort(row.begin(), row.end());
-        row.erase(std::unique(row.begin(), row.end()), row.end());
     }
 
     std::vector<std::uint8_t> reachable(n, 0);
+    // Each node is marked before enqueue, so at most n live entries are
+    // ever appended. Retain that one reservation for both FIFO traversals.
+    std::vector<std::uint32_t> work;
+    work.reserve(n);
+    result.work_capacity = work.capacity();
+    std::size_t head = 0;
     if (n != 0) {
-        std::deque<std::uint32_t> work;
         reachable[cfg.entry] = 1;
         work.push_back(cfg.entry);
-        while (!work.empty()) {
-            const std::uint32_t node = work.front();
-            work.pop_front();
+        while (head < work.size()) {
+            const std::uint32_t node = work[head++];
             for (std::uint32_t succ : successors[node]) {
                 if (!reachable[succ]) {
                     reachable[succ] = 1;
@@ -99,28 +104,37 @@ LowirPostDominatorResult lowir_postdominators(const LowirCfg& cfg) {
         }
     }
 
+    result.forward_enqueued = work.size();
+    result.forward_read = head;
+    result.forward_capacity = work.capacity();
+    work.clear();
+    head = 0;
+
     // Mark nodes that can reach any real exit by traversing predecessor edges
-    // backwards from reachable blocks with no successors.
+    // backwards from reachable blocks with no successors. Reuse the same
+    // reserved work storage; marking still precedes every enqueue.
     std::vector<std::uint8_t> can_reach_exit(n, 0);
-    std::deque<std::uint32_t> reverse_work;
     for (std::uint32_t node = 0; node < n; ++node) {
         if (reachable[node] && successors[node].empty()) {
             can_reach_exit[node] = 1;
-            reverse_work.push_back(node);
+            work.push_back(node);
         }
     }
-    while (!reverse_work.empty()) {
-        const std::uint32_t node = reverse_work.front();
-        reverse_work.pop_front();
+    while (head < work.size()) {
+        const std::uint32_t node = work[head++];
         for (std::uint32_t i = cfg.predecessor_offsets[node];
              i < cfg.predecessor_offsets[node + 1]; ++i) {
             const std::uint32_t pred = cfg.predecessors[i];
             if (reachable[pred] && !can_reach_exit[pred]) {
                 can_reach_exit[pred] = 1;
-                reverse_work.push_back(pred);
+                work.push_back(pred);
             }
         }
     }
+
+    result.reverse_enqueued = work.size();
+    result.reverse_read = head;
+    result.reverse_capacity = work.capacity();
 
     result.status.resize(n, LowirPostDominatorStatus::Unreachable);
     for (std::uint32_t node = 0; node < n; ++node) {
@@ -131,7 +145,7 @@ LowirPostDominatorResult lowir_postdominators(const LowirCfg& cfg) {
         }
     }
 
-    result.words_per_row = (total + 63u) / 64u;
+    result.words_per_row = total / 64u + (total % 64u != 0);
     result.post_dominator_bits.assign(static_cast<std::size_t>(total) * result.words_per_row, 0);
     result.post_dominators.resize(total);
     result.immediate_post_dominator.assign(n, LowirPostDominatorResult::kNoImmediatePostDominator);
@@ -201,8 +215,8 @@ LowirPostDominatorResult lowir_postdominators(const LowirCfg& cfg) {
             bool nearest = true;
             for (std::uint32_t other : result.post_dominators[node]) {
                 if (other == node || other == candidate) continue;
-                // A nearer postdominator is itself postdominated by candidate.
-                if (!bit_is_set(result.post_dominator_bits, result.words_per_row, other, candidate)) {
+                // The nearest candidate is itself postdominated by every other strict postdominator.
+                if (!bit_is_set(result.post_dominator_bits, result.words_per_row, candidate, other)) {
                     nearest = false;
                     break;
                 }

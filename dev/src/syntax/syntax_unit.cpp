@@ -86,9 +86,9 @@ bool SyntaxUnit::inspect_module_source(ModuleIntentDocument& document, bool scan
     return false;
 }
 
-bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std::string& name)
+bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std::string& name,bool allow_imports)
 {
-    if(!inspect_module_source(document,false,true)) return false;
+    if(!inspect_module_source(document,false,!allow_imports)) return false;
     const auto fail=[&](uint32_t at,const char* message){
         preprocessor_.note_diagnostic(at,"parse","error",message);
         error_=preprocessor_.describe(at,message); return false;
@@ -96,8 +96,18 @@ bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std:
     if(document.introducer.kind!="module-interface"||!document.introducer.exported||
         document.introducer.name!=name)
         return fail(document.introducer.location,"native module provider name or primary interface does not match");
-    if(!document.imports.empty())
+    if(!document.imports.empty()&&!allow_imports)
         return fail(document.imports.front().location,"native module provider does not support imports (S18)");
+    if(allow_imports) {
+        bool declarations=false;
+        for(const auto& entry:document.order) {
+            if(!entry.import){declarations=true;continue;}
+            const auto& i=document.imports.at(entry.index);
+            if(declarations||i.kind!="module-import"||i.exported||!i.complete_introducer||
+               i.fragment!=WrittenModuleFragment::Purview||!i.attributes.empty())
+                return fail(i.location,"Strict module provider chain supports only ordinary named import prefix declarations");
+        }
+    }
     if(document.has_global_fragment||!document.introducer.attributes.empty())
         return fail(document.introducer.location,"unsupported native module provider global fragment or attributes");
     if(!dependency_headers(true).empty())

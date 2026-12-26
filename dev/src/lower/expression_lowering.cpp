@@ -510,7 +510,7 @@ RValue FunctionLowering::rvalue(const syntax::Expr& expr)
 		return call(call_expr);
 	}
 	case syntax::ExprKind::Cast:
-		return cast(*e, *static_cast<const syntax::CastExpr&>(*e).operand);
+		return integer_rule_operation(*e,cast(*e, *static_cast<const syntax::CastExpr&>(*e).operand));
 	case syntax::ExprKind::FunctionalCast:
 	{
 		const syntax::FunctionalCastExpr& functional = static_cast<const syntax::FunctionalCastExpr&>(*e);
@@ -2008,7 +2008,16 @@ RValue FunctionLowering::comparison(const syntax::BinaryExpr& expr, const RValue
 		return vector_compare(expr, left, right);
 	if (type->unqualified->kind == sema::TypeKind::Complex)
 		return logical_result(complex_equal(expr.op == TokenKind::OP_EQ, type, left, right), expr.facts->type);
-	return scalar_comparison(expr.op, type, left, right, expr.facts->type);
+    // The source-selected enum comparison must identify the actual Compare,
+    // not the subsequent Boolean width conversion that logical_result emits.
+    if(type->kind==sema::TypeKind::Enum&&lowering_.integer_candidate_entities_&&
+       lowering_.integer_candidate_entities_->count(&expr)&&
+       (expr.op==TokenKind::OP_EQ||expr.op==TokenKind::OP_NE)) {
+        const auto predicate=expr.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne;
+        const auto cmp=compare(predicate,ComparisonType(left.type,lowering_.storage_type(type)),left,right,false);
+        return logical_result(integer_rule_operation(expr,cmp),expr.facts->type);
+    }
+	return integer_rule_operation(expr,scalar_comparison(expr.op, type, left, right, expr.facts->type));
 }
 
 RValue FunctionLowering::scalar_comparison(

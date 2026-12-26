@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <set>
+#include <unordered_set>
 #include <string>
 #include <vector>
 
@@ -15,7 +15,9 @@ namespace backend {
 
 struct WasmLinkOptions
 {
-	std::set<std::string> imports;
+	// Membership only: parser inserts names, linker tests count, and
+	// no caller observes traversal order. Reuse the owned hash table.
+	std::unordered_set<std::string> imports;
 	bool export_table = false;
 	bool export_constructors = false;
 	// Link-time identical code folding over resolved Wasm objects.

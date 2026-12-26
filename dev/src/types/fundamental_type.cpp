@@ -1,4 +1,5 @@
 #include "types/fundamental_type.h"
+#include "target_model.h"
 
 const char* FundamentalTypeName(FundamentalType type)
 {

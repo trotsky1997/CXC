@@ -1,5 +1,8 @@
-#include <algorithm>
-#include <queue>
+#include "support/cfg_ready_queue.h"
+#include "support/cfg_switch_range.h"
+#include "support/cfg_block_edge.h"
+#include "support/cfg_layout_changed.h"
+#include "support/cfg_stamp_dead.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -86,8 +89,8 @@ bool CfgCleanup::drop_impossible_switch_cases(BlockId pred, Instruction& term, s
 		if (!v.is(ValueKind::Integer))
 			return false;
 		const uint64_t bits = normalize_integer(term.type, body_.literals[v.index]).low;
-		low = std::min(low, bits);
-		high = std::max(high, bits);
+		low = detail::cfg_switch_min(low, bits);
+		high = detail::cfg_switch_max(high, bits);
 	}
 	if (low > high)
 		return false;
@@ -261,7 +264,7 @@ bool CfgCleanup::preserve_definitions(const std::vector<uint8_t>& dead)
 		stamped.resize(body_.instructions.size(), 0);
 	if (++c_.passed_stamp == 0)
 	{
-		std::fill(stamped.begin(), stamped.end(), 0);
+		detail::cfg_reset_stamps(stamped);
 		c_.passed_stamp = 1;
 	}
 	const uint32_t stamp = c_.passed_stamp;
@@ -415,7 +418,7 @@ bool CfgCleanup::remove_unreachable()
 			work.push_back(cfg_.handlers[k]);
 	}
 	if (any && !body_.code_labels.empty())
-		any = std::find(dead.begin(), dead.end(), 1) != dead.end();
+		any = detail::cfg_has_dead_block(dead);
 	if (!any || !preserve_definitions(dead))
 		return false;
 	for (BlockId b : body_.layout)
@@ -818,7 +821,7 @@ std::vector<BlockId> topological_layout(const FunctionBody& body, const std::vec
 				const InstId def = body.temps[v.index].def;
 				const BlockId d = def != kNoId ? block_of[def] : kNoId;
 				if (d != kNoId && d != b)
-					edges.push_back(std::make_pair(d, b));
+					edges.push_back(detail::cfg_block_edge(d, b));
 			});
 		}
 	std::vector<uint32_t> first(n + 1, 0), indegree(n, 0);
@@ -832,7 +835,7 @@ std::vector<BlockId> topological_layout(const FunctionBody& body, const std::vec
 	std::vector<uint32_t> fill(first.begin(), first.end() - 1), next(edges.size());
 	for (const std::pair<uint32_t, uint32_t>& e : edges)
 		next[fill[e.first]++] = e.second;
-	std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> ready;
+	detail::CfgReadyQueue<> ready;
 	for (BlockId b : body.layout)
 		if (indegree[b] == 0)
 			ready.push(rank[b]);
@@ -875,7 +878,7 @@ bool restore_definition_order(FunctionContext& context)
 		passed.resize(body.instructions.size(), 0);
 	if (++context.passed_stamp == 0)
 	{
-		std::fill(passed.begin(), passed.end(), 0);
+		detail::cfg_reset_stamps(passed);
 		context.passed_stamp = 1;
 	}
 	const uint32_t stamp = context.passed_stamp;
@@ -914,7 +917,7 @@ bool restore_definition_order(FunctionContext& context)
 		context.left_ordered = true;
 	else
 		layout = topological_layout(body, layout);
-	const bool moved = layout != body.layout;
+	const bool moved = detail::cfg_layout_changed(layout, body.layout);
 	body.layout.swap(layout);
 	return moved;
 }

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/iterator_core.hpp>
+#include <cx/utility_core.hpp>
+namespace std {
+using cx::rt::input_iterator_tag;
+using cx::rt::forward_iterator_tag;
+using cx::rt::bidirectional_iterator_tag;
+using cx::rt::random_access_iterator_tag;
+using cx::rt::iterator_traits;
+// Actual output adapter: every assignment inserts one owned value.
+// No inferred range traversal or separate buffer.
+template<class Container> class front_insert_iterator {
+    Container* container_;
+public:
+    using container_type=Container;
+    explicit front_insert_iterator(Container& container) noexcept : container_(__builtin_addressof(container)) {}
+    front_insert_iterator& operator=(const typename Container::value_type& item) {
+        container_->push_front(item);return *this;
+    }
+    front_insert_iterator& operator=(typename Container::value_type&& item) {
+        container_->push_front(cx::rt::move(item));return *this;
+    }
+    front_insert_iterator& operator*() noexcept { return *this; }
+    front_insert_iterator& operator++() noexcept { return *this; }
+    front_insert_iterator operator++(int) noexcept { return *this; }
+};
+template<class Container> front_insert_iterator<Container> front_inserter(Container& container) noexcept {
+    return front_insert_iterator<Container>(container);
+}
+}

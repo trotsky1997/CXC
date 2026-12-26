@@ -7,6 +7,9 @@
 #include "native/object/object_file.h"
 #include "native/link/gpu_relocations.h"
 #include "native/link/runtime_library.h"
+#include "native/link/native_strict_runtime_obligation.h"
+#include "native/object/native_runtime_obligation_record.h"
+#include <array>
 #include "native/link/gpu_archives.h"
 #include "native/target.h"
 #include "support/telemetry.h"
@@ -64,8 +67,25 @@ struct DeviceSymbolBatch
 	std::string reason;
 };
 
+// Final link correlation is not a standalone Strict source proof.
+struct RuntimeObligationSite {
+    uint32_t object=UINT32_MAX,section=UINT32_MAX,target_object=UINT32_MAX,target_symbol=UINT32_MAX;
+    uint64_t offset=0,place=0,target=0,image_offset=0;
+    std::array<uint8_t,4> field{};
+    bool observed=false;
+};
+struct RuntimeObligationClosure {
+    bool requested=false,closed=false;
+    link::NativeAllocationInputObligation input;
+    link::NativeAllocationProviderBinding provider;
+    NativeRuntimeAllocationRecord record;
+    std::string caller_path;
+    std::array<RuntimeObligationSite,4> sites{};
+};
+
 struct LinkStats
 {
+    RuntimeObligationClosure obligation;
 	telemetry::Counter objects = 0;
 	telemetry::Counter sections = 0;
 	telemetry::Counter discarded_groups = 0;
@@ -80,12 +100,32 @@ struct LinkStats
     bool validated_inputs=false,validated_image=false;
     RuntimeBuildStats runtime;
     uint64_t runtime_tls_file_bytes=0,runtime_tls_memory_bytes=0,runtime_tls_block_bytes=0,runtime_tls_relocations=0;
+    uint64_t runtime_tls_alignment=0,runtime_tls_control_bytes=0,runtime_thread_state_symbols=0;
     std::string sdk_root,sdk_sysroot,sdk_runtime_archive;
     uint64_t sdk_runtime_members_decoded=0,sdk_runtime_members_selected=0;
     std::string sdk_system_archive;
     uint64_t sdk_system_members_decoded=0,sdk_system_members_selected=0;
     std::string sdk_network_archive;
     uint64_t sdk_network_members_decoded=0,sdk_network_members_selected=0;
+    std::string sdk_errno_archive;
+    uint64_t sdk_errno_members_decoded=0,sdk_errno_members_selected=0;
+    std::string sdk_stdio_archive;
+    uint64_t sdk_stdio_members_decoded=0,sdk_stdio_members_selected=0;
+    std::string sdk_cstdlib_archive;
+    uint64_t sdk_cstdlib_members_decoded=0,sdk_cstdlib_members_selected=0;
+    std::string sdk_process_archive,sdk_memory_archive,sdk_stdexcept_archive,sdk_worker_archive,sdk_system_error_archive,sdk_fs_paths_archive;
+    uint64_t sdk_process_members_decoded=0,sdk_process_members_selected=0;
+    uint64_t sdk_memory_members_decoded=0,sdk_memory_members_selected=0;
+    uint64_t sdk_stdexcept_members_decoded=0,sdk_stdexcept_members_selected=0;
+    uint64_t sdk_worker_members_decoded=0,sdk_worker_members_selected=0;
+    uint64_t sdk_system_error_members_decoded=0,sdk_system_error_members_selected=0;
+    uint64_t sdk_fs_paths_members_decoded=0,sdk_fs_paths_members_selected=0;
+    std::string sdk_platform_archive;
+    uint64_t sdk_platform_members_decoded=0,sdk_platform_members_selected=0;
+    std::string sdk_functional_archive;
+    uint64_t sdk_functional_members_decoded=0,sdk_functional_members_selected=0;
+    std::string sdk_output_archive;
+    uint64_t sdk_output_members_decoded=0,sdk_output_members_selected=0;
 
 
 	telemetry::Counter text_bytes = 0;

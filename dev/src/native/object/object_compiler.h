@@ -8,6 +8,7 @@
 #include "gpu_compile/stages.hpp"
 #include "native/object/object_file.h"
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_abi.h"
 #include "native/select/selector.h"
 #include "native/x86/emitter.h"
 
@@ -82,6 +83,7 @@ struct ObjectStats
     // Actual post-placement code range identities. Collected only for the
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
+    NativeStrictAllocationAbiIdentity provisional_allocation_abi;
     uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;

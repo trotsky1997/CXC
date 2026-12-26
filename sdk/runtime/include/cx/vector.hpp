@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if defined(CX_NATIVE_SELECTED_FINITE_VECTOR)
+#include <cx/native_vector.hpp>
+#else
 #if __STDC_HOSTED__
 #error "cx/vector.hpp is the freestanding implementation. Use <vector> for hosted programs."
 #endif
@@ -667,3 +670,5 @@ constexpr size_t erase_if(vector<T, A>& values, Predicate pred)
 	return n;
 }
 }
+
+#endif // CX_NATIVE_SELECTED_FINITE_VECTOR

@@ -1453,6 +1453,27 @@ bool Analyzer::own_arguments(const TemplateHead* head, const Type* const* canoni
 	return true;
 }
 
+const ClassEntity* Analyzer::existing_unary_class_specialization(const ClassEntity* primary,const Type* argument)
+{
+    if(!primary||!argument||!argument->canonical)return nullptr;
+    const Type* canonical=argument->canonical;
+    const SpecializationKey key{primary,&canonical,1};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
+}
+
+const ClassEntity* Analyzer::existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no)
+{
+    if(!primary||!primary->templ||!primary->templ->head||primary->templ->head->count!=3||
+       !boolean||!boolean->canonical||boolean->kind!=TypeKind::Value||boolean->entity||boolean->bound>1||
+       !boolean->element||boolean->element->kind!=TypeKind::Fundamental||boolean->element->fundamental!=FundamentalType::Bool||
+       !yes||!yes->canonical||!no||!no->canonical)return nullptr;
+    const Type* canonical[3]={boolean->canonical,yes->canonical,no->canonical};
+    const SpecializationKey key{primary,canonical,3};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
+}
+
 ClassEntity* Analyzer::class_specialization(
 	ClassEntity* templ, const TypeList& arguments, uint32_t location, bool fatal)
 {

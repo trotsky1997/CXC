@@ -1,8 +1,13 @@
 #include "sema/constant_floating.h"
 
 #include <cmath>
-#include <cstring>
+#if !__STDC_HOSTED__
+#include <cx/native_bounded_sine.hpp>
+#include "sema/native_x87_zero_division.h"
+#else
 #include <limits>
+#endif
+#include <cstring>
 
 #include "lex/extended_float.h"
 #include "sema/floating/binary128.h"
@@ -69,6 +74,7 @@ bool CStaticFloatingZeroDivision(const ConstValue& left, const ConstValue& right
 		result = Binary128Value(left.type, value.low, value.high);
 		return true;
 	}
+#if __STDC_HOSTED__
 	if (right.floating != 0)
 		return false;
 	const long double infinity = std::numeric_limits<long double>::infinity();
@@ -76,12 +82,18 @@ bool CStaticFloatingZeroDivision(const ConstValue& left, const ConstValue& right
 		: left.floating == 0                                          ? std::numeric_limits<long double>::quiet_NaN()
 		: std::signbit(left.floating) != std::signbit(right.floating) ? -infinity
 																	  : infinity;
+#else
+    long double value;
+    if (!detail::native_x87_zero_division_special(left.floating, right.floating, value))
+        return false;
+#endif
 	result = FloatingValue(left.type, value);
 	return true;
 }
 
 ConstValue ConstantSine(const ConstValue& value)
 {
+#if __STDC_HOSTED__
 	const Type* type = value.type;
 	if (value.kind == ValueKind::Binary128)
 	{
@@ -112,6 +124,37 @@ ConstValue ConstantSine(const ConstValue& value)
 	default:
 		return ConstValue();
 	}
+#else
+    const Type* type=value.type;
+    if(value.kind==ValueKind::Binary128)
+        return Binary128Zero(value)?value:ConstValue();
+    if(value.kind!=ValueKind::Floating||!std::isfinite(value.floating))
+        return ConstValue();
+    // Only certified target-rounded constants are published. The bounded
+    // runtime approximation has a distinct API and cannot be returned
+    // as an exact constant on an unproved rounding interval.
+    switch(FloatingRepresentation(type->fundamental,type->target)) {
+    case FundamentalType::Float: {
+        float result=0;
+        if(cx::rt::try_constant_sine(static_cast<float>(value.floating),result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    case FundamentalType::Double: {
+        double result=0;
+        if(cx::rt::try_constant_sine(static_cast<double>(value.floating),result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    case FundamentalType::LongDouble: {
+        long double result=0;
+        if(cx::rt::try_constant_sine(value.floating,result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    default:return ConstValue();
+    }
+#endif
 }
 
 bool ConvertBinary128(ConstValue& value, const Type* target)

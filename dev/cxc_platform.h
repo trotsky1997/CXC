@@ -1,10 +1,22 @@
 #pragma once
 
+#if defined(__linux__) && defined(__x86_64__)
+#include "../sdk/runtime/native_descriptor_linux.hpp"
+#else
 #include <cerrno>
+#endif
+#if __STDC_HOSTED__
 #include <cstdio>
+#else
+#include <cx/stdio.hpp>
+#endif
 #include <cstdlib>
 #include <cstring>
+#if __STDC_HOSTED__
 #include <iostream>
+#else
+#include <cx/native_output_api.hpp>
+#endif
 #include <string>
 #include <vector>
 
@@ -17,14 +29,33 @@
 #endif
 #include <windows.h>
 #include <io.h>
-#else
+#elif __STDC_HOSTED__
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#elif defined(__linux__) && defined(__x86_64__)
+#include <cx/native_platform_linux.hpp>
+#else
+#error "Native driver platform requires the explicit Linux x64 scope"
 #endif
 
 namespace cxc {
 typedef std::vector<std::string> Strings;
+
+// Existing hosted maintenance retains its standard stream semantics. The
+// selected Native path uses the actual explicit byte-range output API; the
+// real string owner remains a separate required library dependency.
+inline void driver_error(const std::string& message)
+{
+#if __STDC_HOSTED__
+	std::cerr << "cxc: " << message << '\n';
+#else
+	auto& sink=cx::native::standard_error();
+	(void)(cx::native::output_write(sink,"cxc: ",5) &&
+		cx::native::output_write(sink,message.data(),message.size()) &&
+		cx::native::output_write(sink,"\n",1));
+#endif
+}
 
 #ifdef _WIN32
 // The driver's manifest selects the UTF-8 active code page on modern Windows.
@@ -82,7 +113,11 @@ inline std::string program_path(const std::string& fallback)
 		return narrow(buffer.data());
 #elif defined(__linux__)
 	char buffer[8192];
+#if __STDC_HOSTED__
 	const ssize_t size = readlink("/proc/self/exe", buffer, sizeof(buffer));
+#else
+	const long size = cx::native::read_executable_path(buffer, sizeof(buffer));
+#endif
 	if (size > 0 && static_cast<size_t>(size) < sizeof(buffer))
 		return std::string(buffer, static_cast<size_t>(size));
 #endif
@@ -94,9 +129,11 @@ inline bool executable(const std::string& path)
 #ifdef _WIN32
 	const DWORD attrs = GetFileAttributesW(wide(path).c_str());
 	return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
-#else
+#elif __STDC_HOSTED__
 	struct stat status;
 	return stat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode) && access(path.c_str(), X_OK) == 0;
+#else
+	return cx::native::is_executable(path.c_str(), path.size()+1) == 1;
 #endif
 }
 
@@ -118,6 +155,7 @@ struct Capture
 #else
 		if (!create)
 			return std::fopen(path.c_str(), "rb");
+#if __STDC_HOSTED__
 		int fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
 		if (fd < 0)
 			return nullptr;
@@ -129,9 +167,18 @@ struct Capture
 				return nullptr;
 			fd = copy;
 		}
+#else
+		int fd = cx::native::open_capture(path.c_str(), path.size()+1);
+		if (fd < 0)
+			return nullptr;
+#endif
 		FILE* stream = fdopen(fd, "w+b");
 		if (!stream)
+#if __STDC_HOSTED__
 			close(fd);
+#else
+			(void)cx::native::close_capture(fd);
+#endif
 		return stream;
 #endif
 	}
@@ -158,7 +205,13 @@ struct Capture
 		if (directory.empty())
 			return false;
 #else
+#if __STDC_HOSTED__
 		std::string path = std::string(P_tmpdir) + "/cxc-json-XXXXXX";
+#else
+		// Native Linux capture uses the same fixed temporary root; the
+		// actual mkdtemp provider exclusively creates its 0700 directory.
+		std::string path("/tmp/cxc-json-XXXXXX");
+#endif
 		if (!mkdtemp(&path[0]))
 			return false;
 		directory = path;
@@ -186,11 +239,17 @@ struct Capture
 		DeleteFileW(wide(directory + "/err").c_str());
 		DeleteFileW(wide(facts_path()).c_str());
 		RemoveDirectoryW(wide(directory).c_str());
-#else
+#elif __STDC_HOSTED__
 		unlink((directory + "/out").c_str());
 		unlink((directory + "/err").c_str());
 		unlink(facts_path().c_str());
 		rmdir(directory.c_str());
+#else
+		const std::string output=directory+"/out", error=directory+"/err", facts=facts_path();
+		(void)cx::native::remove_capture_file(output.c_str(),output.size()+1);
+		(void)cx::native::remove_capture_file(error.c_str(),error.size()+1);
+		(void)cx::native::remove_capture_file(facts.c_str(),facts.size()+1);
+		(void)cx::native::remove_capture_directory(directory.c_str(),directory.size()+1);
 #endif
 		directory.clear();
 	}
@@ -308,41 +367,73 @@ struct Redirect
 
 	static bool replace(int from, int to)
 	{
+#if defined(__linux__) && defined(__x86_64__)
+		// Preserve the actual redirect retry contract; each raw primitive
+		// invocation has bounded work and exposes interruptions precisely.
+		int result;
+		do { result = cxc_native_descriptor::replace(from, to); }
+		while (result == cxc_native_descriptor::interrupted());
+		return result >= 0;
+#else
 		while (dup2(from, to) < 0)
 			if (errno != EINTR)
 				return false;
 		return true;
+#endif
 	}
 
-	static void flush()
+	static bool flush()
 	{
+#if __STDC_HOSTED__
 		std::cout.flush();
 		std::cerr.flush();
 		std::fflush(nullptr);
+		return true; // Preserve existing maintenance behavior.
+#else
+		return cx::native::flush_standard_output();
+#endif
 	}
 
 	bool restore()
 	{
-		flush();
-		bool ok = true;
+		// Restore owned descriptors even if a Native output flush reports
+		// failure; the restoration result then remains unsuccessful.
+		bool ok = flush();
 		for (int i = 0; i != 2; ++i)
 			if (original[i] != -1)
 			{
 				if (!replace(original[i], i + 1))
 					ok = false;
+#if defined(__linux__) && defined(__x86_64__)
+				(void)cxc_native_descriptor::close_owned(original[i]);
+#else
 				close(original[i]);
 				original[i] = -1;
+#endif
 			}
 		return ok;
 	}
 
 	bool start(const Capture& files)
 	{
-		flush();
-		original[0] = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
-		original[1] = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
-		return original[0] >= 0 && original[1] >= 0 && replace(fileno(files.out), STDOUT_FILENO) &&
-			replace(fileno(files.err), STDERR_FILENO);
+		// POSIX standard descriptor numbers are exactly these two values;
+		// the explicit Native provider does not supply a fake unistd.h.
+		constexpr int output_fd=1,error_fd=2;
+		if (!flush())
+			return false;
+#if defined(__linux__) && defined(__x86_64__)
+		// The stored sentinel stays -1 for all failures; raw errors remain
+		// available at the common primitive boundary.
+		const int out_backup = cxc_native_descriptor::duplicate_cloexec(output_fd);
+		const int err_backup = cxc_native_descriptor::duplicate_cloexec(error_fd);
+		original[0] = out_backup < 0 ? -1 : out_backup;
+		original[1] = err_backup < 0 ? -1 : err_backup;
+#else
+		original[0] = fcntl(output_fd, F_DUPFD_CLOEXEC, 3);
+		original[1] = fcntl(error_fd, F_DUPFD_CLOEXEC, 3);
+#endif
+		return original[0] >= 0 && original[1] >= 0 && replace(fileno(files.out), output_fd) &&
+			replace(fileno(files.err), error_fd);
 	}
 
 	~Redirect()

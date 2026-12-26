@@ -15,6 +15,7 @@
 #include "opt/bit_recurrences.h"
 #include "opt/interprocedural.h"
 #include "opt/passes.h"
+#include "support/checked_u32_limit.h"
 
 namespace opt {
 
@@ -1120,9 +1121,9 @@ bool parse_inline_limit(const std::string& text, InlineLimits& limits)
 		if (c < '0' || c > '9')
 			return false;
 	const unsigned long parsed = std::strtoul(value.c_str(), nullptr, 10);
-	if (parsed == 0 || parsed > 0xffffffffu)
+	const uint32_t n = checked_u32_limit(parsed);
+	if (!n)
 		return false;
-	const uint32_t n = static_cast<uint32_t>(parsed);
 	if (name == "caller-budget")
 		limits.caller_budget = n;
 	else if (name == "once-cap")

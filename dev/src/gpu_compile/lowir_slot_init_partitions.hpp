@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace cxc { namespace gpu_compile {
 
@@ -31,6 +32,13 @@ struct LowirSlotInitPartitions {
     std::size_t closed_alias_reads = 0;
     std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0;
     std::size_t mutable_alias_writes=0;
+    std::unordered_map<uint32_t,std::pair<std::size_t,std::size_t>> tls_uses;
+    std::size_t tls_addresses=0;
+    std::vector<std::pair<uint32_t,lowir::SlotId>> mutable_bool_calls;
+    std::size_t mutable_bool_reads=0,mutable_bool_writes=0;
+    std::vector<std::pair<uint32_t,lowir::SlotId>> array_view_calls;
+    std::vector<uint32_t> array_view_read_offsets;
+    std::size_t array_view_owner_cells=0;
 
     bool supported() const { return unsupported.empty(); }
 };
@@ -58,11 +66,15 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
 // by value. No input artifact supplies these contracts.
 using LowirMutableAliases = std::unordered_map<lowir::SlotId,lowir::SlotId>;
 using LowirBorrowContracts = std::unordered_map<uint32_t,std::vector<lowir::Type>>;
+using LowirMutableBoolSymbols = std::unordered_set<uint32_t>;
+using LowirArrayViewSymbols = std::unordered_set<uint32_t>;
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,
-    uint32_t symbol,const LowirBorrowContracts&,const LowirMutableAliases& mutable_aliases={});
+    uint32_t symbol,const LowirBorrowContracts&,const LowirMutableAliases& mutable_aliases={},
+    const LowirMutableBoolSymbols* mutable_bool=nullptr,const LowirArrayViewSymbols* array_view=nullptr);
+using LowirTlsRegions = std::unordered_map<uint32_t,lowir::Type>;
 LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
-    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,const LowirMutableAliases&);
+    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,const LowirMutableAliases&,const LowirTlsRegions* tls=nullptr);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and

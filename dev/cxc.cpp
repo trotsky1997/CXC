@@ -3,13 +3,20 @@
 #include "cxc_platform.h"
 #include "cxc_interpret.h"
 #include "src/driver/cli_value_options.h"
+#include "src/driver/driver_sysroot_arguments.h"
+#include "src/driver/driver_linked_gnu_policy.h"
+#include "src/support/driver_base64_string.h"
+#include "src/support/driver_quoted_string.h"
+#include "src/support/driver_fact_records.h"
+#include "src/support/driver_compile_stream.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/driver/native_sdk_discovery.h"
 #include "src/driver/native_module_bmi.h"
+#include "src/driver/native_module_bmi_json.h"
 #endif
 #include <algorithm>
 #include <memory>
-#include <limits>
+#include "src/support/device_counter.h"
 #ifndef CXC_CROSS_MINGW
 #include "src/gpu_compile/stages.hpp"
 #include "src/native/target.h"
@@ -24,6 +31,7 @@ int cxc_native_main(int argc, char** argv);
 
 namespace cxc {
 namespace {
+namespace byte_output = ::cxc::support::byte_output;
 const char* const kStandalone[] = { "cxlibc", "cxlibcpp", "cxcabi", "cxcrt", "cxcunwind" };
 const char kVersion[] = "0.1.0";
 const char kUpstream[] = "4ce048f93c9e00461b22ef3942136948da35275e";
@@ -75,18 +83,11 @@ struct Request
 	Strings interpreter_arguments;
 };
 
-bool begins(const std::string& value, const char* prefix)
-{
-	return value.compare(0, std::strlen(prefix), prefix) == 0;
-}
+using ::driver::begins;
 
 bool hosted()
 {
-#ifdef CXC_LINK_GNU
-	return true;
-#else
-	return false;
-#endif
+    return driver::linked_gnu_available();
 }
 
 bool gpu_stage_built()
@@ -315,7 +316,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
 				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
-			request.native |= begins(arg,"--cpp2-facts=") || arg=="--strict-program" || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+			request.native |= begins(arg,"--cpp2-facts=") || arg=="--strict-program" || begins(arg,"--strict-module-program=") || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
@@ -447,8 +448,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 	if (request.engine == "native")
 		request.error = "this Windows cross driver only emits code through the hosted backend";
 #endif
-	if (request.engine == "gcc" && !hosted())
-		request.error = "this CXC build has no linked GNU driver";
+	driver::require_linked_gnu(request.engine,request.error);
 	if (request.native && request.engine != "native")
 		request.error = "this compilation requires --backend=native";
 #ifndef CXC_CROSS_MINGW
@@ -494,23 +494,6 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 	}
 }
 
-// The linked GCC driver locates its libexec, specs and libraries relative
-// to argv[0]. For an SDK nested under CX's prefix, give it the SDK path.
-std::string choose(const std::string& self, const Request& request)
-{
-	if (request.engine == "native")
-		return self;
-	const size_t slash = self.find_last_of("/\\");
-	const std::string dir = slash == std::string::npos ? "." : self.substr(0, slash);
-#ifdef _WIN32
-	const char* name = "g++.exe";
-#else
-	const char* name = "g++";
-#endif
-	const std::string nested = dir + "/../lib/cxc/gcc/bin/" + name;
-	return executable(nested) ? nested : dir + "/" + name;
-}
-
 Strings command(const std::string& engine, Request& request)
 {
 	const bool native = request.engine == "native";
@@ -527,27 +510,7 @@ Strings command(const std::string& engine, Request& request)
 		args.push_back("-std=" + request.standard);
 	args.push_back("-D__CXC__=100");
 	args.push_back(native ? "-D__CXC_NATIVE__=1" : "-D__CXC_HOSTED__=1");
-#if defined(__linux__) && !defined(CXC_CROSS_MINGW)
-	// In the namespace launcher this prefix is mounted on /usr. A directly
-	// executed application distribution has its own relocated /usr instead.
-	// Infer it from the real driver path, never from PATH or the project.
-	const std::string nested = "/sdk/usr/lib/cx/lib/cxc/bin/g++";
-	if (!native && engine.size() >= nested.size() &&
-		engine.compare(engine.size() - nested.size(), nested.size(), nested) == 0)
-	{
-		const std::string root = engine.substr(0, engine.size() - nested.size()) + "/sdk";
-		const bool foreign = std::any_of(request.rest.begin(), request.rest.end(), [](const std::string& arg) {
-			return arg == "--sysroot" || begins(arg, "--sysroot=") || begins(arg, "-isysroot");
-		});
-		if (!foreign)
-		{
-			if (access((root + "/usr/include/stdint.h").c_str(), R_OK) ||
-				access((root + "/usr/lib/Scrt1.o").c_str(), R_OK))
-				request.error = "incomplete CX application sysroot";
-			args.push_back("--sysroot=" + root);
-		}
-	}
-#endif
+	driver::append_linked_gnu_sysroot(native,engine,request.rest,args,request.error);
 	// A relocatable SDK can provide newer ABI symbols than the system loader.
 	// Avoid embedding an absolute build-machine RUNPATH into ordinary programs.
 	if (!native && !request.compile_only && !request.static_runtime && !request.c_input &&
@@ -645,191 +608,10 @@ Strings command(const std::string& engine, Request& request)
 
 // Return the length of one Unicode scalar value, rejecting overlong forms,
 // surrogate code points and incomplete sequences.
-size_t utf8_length(const std::string& value, size_t i)
-{
-	unsigned char c = value[i];
-	if (c < 0x80)
-		return 1;
-	if (c < 0xc2 || c > 0xf4)
-		return 0;
-	size_t n = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-	if (n > value.size() - i)
-		return 0;
-	unsigned char next = value[i + 1];
-	if ((c == 0xe0 && next < 0xa0) || (c == 0xed && next >= 0xa0) || (c == 0xf0 && next < 0x90) ||
-		(c == 0xf4 && next >= 0x90))
-		return 0;
-	for (size_t k = 1; k < n; ++k)
-		if ((value[i + k] & 0xc0) != 0x80)
-			return 0;
-	return n;
-}
+using ::cxc::support::quoted;
 
-bool text_bytes(const std::string& value)
-{
-	for (size_t i = 0; i < value.size();)
-	{
-		size_t n = utf8_length(value, i);
-		if (!n || !value[i])
-			return false;
-		i += n;
-	}
-	return true;
-}
 
-std::string base64(const std::string& value)
-{
-	static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	std::string result;
-	for (size_t i = 0; i < value.size(); i += 3)
-	{
-		const size_t left = value.size() - i;
-		unsigned bits = static_cast<unsigned char>(value[i]) << 16;
-		if (left > 1)
-			bits |= static_cast<unsigned char>(value[i + 1]) << 8;
-		if (left > 2)
-			bits |= static_cast<unsigned char>(value[i + 2]);
-		result += alphabet[bits >> 18];
-		result += alphabet[(bits >> 12) & 63];
-		result += left > 1 ? alphabet[(bits >> 6) & 63] : '=';
-		result += left > 2 ? alphabet[bits & 63] : '=';
-	}
-	return result;
-}
-
-// Validate the compact record grammar emitted by the pinned C++ frontend
-// before embedding anything in the driver's one JSON document. A partial
-// record after an interrupted compiler must not invalidate the envelope.
-class FactRecords
-{
-	const std::string& bytes;
-	size_t pos;
-
-	bool take(char c)
-	{
-		while (pos < bytes.size() && (bytes[pos] == ' ' || bytes[pos] == '\t'))
-			++pos;
-		if (pos == bytes.size() || bytes[pos] != c)
-			return false;
-		++pos;
-		return true;
-	}
-
-	bool token(const char* expected)
-	{
-		const size_t n = std::strlen(expected);
-		if (bytes.compare(pos, n, expected) != 0)
-			return false;
-		pos += n;
-		return true;
-	}
-
-	bool string_body()
-	{
-		while (pos < bytes.size())
-		{
-			unsigned char c = bytes[pos++];
-			if (c == '"')
-				return true;
-			if (c < 32)
-				return false;
-			if (c != '\\')
-				continue;
-			if (pos == bytes.size())
-				return false;
-			char escape = bytes[pos++];
-			if (escape == 'u')
-			{
-				for (int n = 0; n < 4; ++n)
-					if (pos == bytes.size() || !std::strchr("0123456789abcdefABCDEF", bytes[pos++]))
-						return false;
-			}
-			else if (!std::strchr("\"\\/bfnrt", escape))
-				return false;
-		}
-		return false;
-	}
-
-	bool value(unsigned depth)
-	{
-		if (depth > 32)
-			return false;
-		if (take('"'))
-			return string_body();
-		bool object = take('{');
-		if (object || take('['))
-		{
-			char end = object ? '}' : ']';
-			if (take(end))
-				return true;
-			do
-			{
-				if (object && (!take('"') || !string_body() || !take(':')))
-					return false;
-				if (!value(depth + 1))
-					return false;
-			} while (take(','));
-			return take(end);
-		}
-		if (token("true") || token("false") || token("null"))
-			return true;
-		if (pos < bytes.size() && bytes[pos] == '-')
-			++pos;
-		if (pos == bytes.size() || bytes[pos] < '0' || bytes[pos] > '9')
-			return false;
-		if (bytes[pos++] != '0')
-			while (pos < bytes.size() && bytes[pos] >= '0' && bytes[pos] <= '9')
-				++pos;
-		return true;
-	}
-
-public:
-	explicit FactRecords(const std::string& input) : bytes(input), pos(0) {}
-
-	bool valid()
-	{
-		if (!text_bytes(bytes))
-			return false;
-		const char prefix[] = "{\"schema\": \"cxc.diagnostic-facts.v1\", \"kind\": \"diagnostic\",";
-		while (pos < bytes.size())
-			if (bytes.compare(pos, sizeof(prefix) - 1, prefix) || !value(0) || !take('\n'))
-				return false;
-		return true;
-	}
-};
-
-std::string quoted(const std::string& value)
-{
-	static const char hex[] = "0123456789abcdef";
-	std::string result = "\"";
-	for (size_t i = 0; i < value.size(); ++i)
-	{
-		unsigned char c = value[i];
-		if (c >= 0x80)
-		{
-			size_t n = utf8_length(value, i);
-			if (n)
-			{
-				result.append(value, i, n);
-				i += n - 1;
-			}
-			else
-				result += "\\ufffd";
-			continue;
-		}
-		if (c == '"' || c == '\\')
-			result += '\\';
-		if (c < 32)
-		{
-			result += "\\u00";
-			result += hex[c >> 4];
-			result += hex[c & 15];
-		}
-		else
-			result += static_cast<char>(c);
-	}
-	return result + '"';
-}
+using ::cxc::support::FactRecords;
 
 // During bootstrapping the same driver source may be linked to a previous
 // generation of GCC. Advertise optional output only for a matching frontend.
@@ -882,30 +664,10 @@ bool read_bytes(FILE* file, std::string& data)
 
 void print_stream(const char* name, const std::string& data)
 {
-	const bool plain = text_bytes(data);
-	std::cout << ",\"" << name << "Bytes\":" << data.size() << ",\"" << name << "Encoding\":\""
-			  << (plain ? "utf-8" : "base64") << "\",\"" << name << "\":";
-	if (plain)
-		std::cout << quoted(data);
-	else
-		std::cout << '"' << base64(data) << '"';
+    (void)cxc::support::write_compile_stream(byte_output::stdout_sink(),name,data);
 }
 
-bool device_counter(const std::string& line,const char* field,unsigned long long& value)
-{
-    auto at=line.find(field);
-    if(at==std::string::npos)return false;
-    at+=std::strlen(field);
-    const auto start=at;
-    value=0;
-    while(at<line.size()&&line[at]>='0'&&line[at]<='9')
-    {
-        const unsigned digit=unsigned(line[at++]-'0');
-        if(value>(std::numeric_limits<unsigned long long>::max()-digit)/10)return false;
-        value=value*10+digit;
-    }
-    return at!=start&&(at==line.size()||line[at]==' '||line[at]=='\r');
-}
+using cxc::support::device_counter;
 
 std::string device_word(const std::string& line,const char* field)
 {
@@ -975,22 +737,46 @@ void print_device_observations(const Request& request,const std::string& stream)
             at=newline==std::string::npos?stream.size():newline+1;
         }
     }
-    std::cout<<",\"compileDeviceReport\":{\"gpuStageBuilt\":"<<(gpu_stage_built()?"true":"false")
-        <<",\"observationStatus\":"<<quoted(request.engine!="native"?"hosted-cpu":rows.empty()?"unreported":"observed")
-        <<",\"observations\":[";
+    (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"compileDeviceReport\":{\"gpuStageBuilt\":",
+            (gpu_stage_built()?"true":"false"),
+            ",\"observationStatus\":",
+            quoted(request.engine!="native"?"hosted-cpu":rows.empty()?"unreported":"observed"),
+            ",\"observations\":[");
     for(std::size_t i=0;i<rows.size();++i)
     {
-        if(i)std::cout<<',';
+        if(i)(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
         const auto& row=rows[i];
-        std::cout<<"{\"stage\":"<<quoted(row.stage)<<",\"cpu\":"<<row.cpu<<",\"gpu\":"<<row.gpu
-                 <<",\"fallbacks\":"<<row.fallback<<",\"originalCpu\":"<<row.original_cpu;
-        if(row.index_offset_bits) std::cout<<",\"indexOffsetBits\":"<<row.index_offset_bits;
-        if(!row.architecture.empty()) std::cout<<",\"architecture\":"<<quoted(row.architecture);
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            "{\"stage\":",
+            quoted(row.stage),
+            ",\"cpu\":",
+            row.cpu,
+            ",\"gpu\":",
+            row.gpu,
+            ",\"fallbacks\":",
+            row.fallback) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"originalCpu\":",
+            row.original_cpu));
+        if(row.index_offset_bits) (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"indexOffsetBits\":",
+            row.index_offset_bits);
+        if(!row.architecture.empty()) (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"architecture\":",
+            quoted(row.architecture));
         if(std::string(row.stage)=="native-link-relocations")
-            std::cout<<",\"pc64Cpu\":"<<row.pc64_cpu<<",\"pc64Gpu\":"<<row.pc64_gpu;
-        std::cout<<'}';
+            (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"pc64Cpu\":",
+            row.pc64_cpu,
+            ",\"pc64Gpu\":",
+            row.pc64_gpu);
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            '}');
     }
-    std::cout<<"]}";
+    (void)byte_output::write_report(byte_output::stdout_sink(),
+            "]}");
 }
 
 struct Compilation
@@ -1043,12 +829,13 @@ struct Compilation
 			facts_status = "invalid";
 			return;
 		}
-		facts_status = "captured";
-		if (!diagnostics.empty())
+		if (!cxc::support::join_diagnostic_records(diagnostics))
 		{
-			diagnostics.pop_back();
-			std::replace(diagnostics.begin(), diagnostics.end(), '\n', ',');
+			diagnostics.clear();
+			facts_status = "invalid";
+			return;
 		}
+		facts_status = "captured";
 	}
 
 	bool prepare(const Strings& args)
@@ -1140,30 +927,53 @@ struct Compilation
 		// Close and unlink private files before the consumer can close
 		// its pipe while reading a large result.
 		capture.cleanup();
-		std::cout << "{\"schema\":\"cxc.compile.v1\",\"ok\":" << (exit_code || !error.empty() ? "false" : "true")
-				  << ",\"exitCode\":" << exit_code << ",\"backend\":" << quoted(request.engine)
-				  << ",\"compileDeviceRequested\":" << quoted(request.compile_device)
-				  << ",\"compileDevicePath\":" << quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification")
-				  << ",\"standard\":" << quoted(request.standard) << ",\"runtime\":" << quoted(request.runtime)
-				  << ",\"diagnosticFacts\":" << (capability ? "\"cxc.diagnostic-facts.v1\"" : "null")
-				  << ",\"factsStatus\":" << quoted(facts_status) << ",\"diagnostics\":[" << diagnostics << ']';
+		(void)(byte_output::write_report(byte_output::stdout_sink(),
+            "{\"schema\":\"cxc.compile.v1\",\"ok\":",
+            (exit_code || !error.empty() ? "false" : "true"),
+            ",\"exitCode\":",
+            exit_code,
+            ",\"backend\":",
+            quoted(request.engine),
+            ",\"compileDeviceRequested\":",
+            quoted(request.compile_device)) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"compileDevicePath\":",
+            quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification"),
+            ",\"standard\":",
+            quoted(request.standard),
+            ",\"runtime\":",
+            quoted(request.runtime),
+            ",\"diagnosticFacts\":",
+            (capability ? "\"cxc.diagnostic-facts.v1\"" : "null")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"factsStatus\":",
+            quoted(facts_status),
+            ",\"diagnostics\":[",
+            diagnostics,
+            ']'));
 		if (!error.empty())
-			std::cout << ",\"error\":" << quoted(error);
+			(void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"error\":",
+            quoted(error));
 		print_device_observations(request,err);
 		print_stream("stdout", out);
 		print_stream("stderr", err);
-		std::cout << "}\n";
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            "}\n");
 		return static_cast<int>(exit_code);
 	}
 };
 
 void describe_target_selection(const Request& request)
 {
-	std::cout << ",\"targetSelection\":{\"requested\":";
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"targetSelection\":{\"requested\":");
 	if (request.requested_targets.empty())
-		std::cout << "null";
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            "null");
 	else
-		std::cout << quoted(request.requested_targets.back());
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            quoted(request.requested_targets.back()));
 #ifndef CXC_CROSS_MINGW
 	if (request.engine == "native" && !request.no_defaults && !request.target_modifier_opaque)
 	{
@@ -1171,11 +981,19 @@ void describe_target_selection(const Request& request)
 		if (request.requested_targets.empty() || native::parse_target(request.requested_targets.back(), selected))
 		{
 			const auto layout = target_model::data_layout(selected);
-			std::cout << ",\"selected\":" << quoted(native::target_name(selected))
-					  << ",\"origin\":" << quoted(request.requested_targets.empty() ? "sdk-default" : "explicit")
-					  << ",\"reason\":" << quoted(request.requested_targets.empty() ? "native-host-target" : "native-target-parser")
-					  << ",\"status\":\"known\",\"pointerBytes\":" << unsigned(layout.pointer_bytes)
-					  << ",\"longBytes\":" << unsigned(layout.long_bytes) << "}";
+			(void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"selected\":",
+            quoted(native::target_name(selected)),
+            ",\"origin\":",
+            quoted(request.requested_targets.empty() ? "sdk-default" : "explicit"),
+            ",\"reason\":",
+            quoted(request.requested_targets.empty() ? "native-host-target" : "native-target-parser"),
+            ",\"status\":\"known\",\"pointerBytes\":",
+            unsigned(layout.pointer_bytes)) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"longBytes\":",
+            unsigned(layout.long_bytes),
+            "}"));
 			return;
 		}
 	}
@@ -1183,74 +1001,121 @@ void describe_target_selection(const Request& request)
 	const char* reason = request.engine != "native" ? "hosted-target-delegated" :
 		request.no_defaults ? "opaque-response-file" :
 		request.target_modifier_opaque ? "target-modifier-unresolved" : "target-unavailable";
-	std::cout << ",\"selected\":null,\"origin\":null,\"reason\":" << quoted(reason)
-			  << ",\"status\":\"unknown\"}";
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"selected\":null,\"origin\":null,\"reason\":",
+            quoted(reason),
+            ",\"status\":\"unknown\"}");
 }
 
 void describe(const Request& request, const Strings& argv, const std::string& self)
 {
 	const auto reports = request.engine == "gcc" ? frontend_reports(self) : FrontendReports{};
-	std::cout << "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":" << quoted(kVersion)
-			  << ",\"upstream\":" << quoted(kUpstream) << ",\"backend\":" << quoted(request.engine)
-			  << ",\"backendSelection\":{\"requested\":" << quoted(request.engine_requested)
-			  << ",\"selected\":" << quoted(request.engine)
-			  << ",\"origin\":" << quoted(request.engine_origin)
-			  << ",\"reason\":" << quoted(request.engine_reason) << "}"
-			  << ",\"compileDeviceRequested\":" << quoted(request.compile_device)
-			  << ",\"compileDevicePath\":" << quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification")
-			  << ",\"gpuStageBuilt\":" << (gpu_stage_built() ? "true" : "false")
-			  << ",\"compileDeviceStages\":" << (request.engine == "native" && request.compile_device != "cpu" ? "[\"byte-classification\",\"native-leaf-object\",\"native-link-archives\",\"native-link-symbols\",\"native-link-relocations\"]" : "[]")
-			  << ",\"inProcess\":true,\"gnuDriver\":" << (hosted() ? "\"17-20261213\"" : "null")
-			  << ",\"runtime\":" << quoted(request.runtime) << ",\"standard\":" << quoted(request.standard)
-			  << ",\"executable\":" << quoted(self) << ",\"argv0\":" << quoted(argv.front())
-			  << ",\"safety\":" << quoted(request.safety.empty() ? "legacy" : request.safety)
-			  << ",\"safetyFrontend\":" << (request.engine == "native" ? "\"cxc.native.safety.v1\"" : "\"cxc.safety.v1\"")
-            << ",\"frontend\":" << quoted(request.engine == "native" ? "CXCfronted" : "GNU C++ frontend")
-            << ",\"safetyScope\":" << (request.engine == "native" ? "\"native-runtime-scope-v1\"" : "\"hosted-subset\"")
-            << ",\"fullStrict\":false"
-			  << ",\"diagnosticFacts\":" << (reports.diagnostics ? "\"cxc.diagnostic-facts.v1\"" : "null")
-			  << ",\"overloadReport\":" << (reports.overloads ? "\"cxc.overload.v1\"" : "null")
+	(void)(byte_output::write_report(byte_output::stdout_sink(),
+            "{\"schema\":\"cxc.driver.v1\",\"driver\":\"cxc\",\"version\":",
+            quoted(kVersion),
+            ",\"upstream\":",
+            quoted(kUpstream),
+            ",\"backend\":",
+            quoted(request.engine),
+            ",\"backendSelection\":{\"requested\":",
+            quoted(request.engine_requested)) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"selected\":",
+            quoted(request.engine),
+            ",\"origin\":",
+            quoted(request.engine_origin),
+            ",\"reason\":",
+            quoted(request.engine_reason),
+            "}",
+            ",\"compileDeviceRequested\":") &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            quoted(request.compile_device),
+            ",\"compileDevicePath\":",
+            quoted(request.engine != "native" ? "hosted-cpu" : request.compile_device == "cpu" ? "native-cpu" : "native-byte-classification"),
+            ",\"gpuStageBuilt\":",
+            (gpu_stage_built() ? "true" : "false"),
+            ",\"compileDeviceStages\":",
+            (request.engine == "native" && request.compile_device != "cpu" ? "[\"byte-classification\",\"native-leaf-object\",\"native-link-archives\",\"native-link-symbols\",\"native-link-relocations\"]" : "[]"),
+            ",\"inProcess\":true,\"gnuDriver\":") &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (hosted() ? "\"17-20261213\"" : "null"),
+            ",\"runtime\":",
+            quoted(request.runtime),
+            ",\"standard\":",
+            quoted(request.standard),
+            ",\"executable\":",
+            quoted(self),
+            ",\"argv0\":") &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            quoted(argv.front()),
+            ",\"safety\":",
+            quoted(request.safety.empty() ? "legacy" : request.safety),
+            ",\"safetyFrontend\":",
+            (request.engine == "native" ? "\"cxc.native.safety.v1\"" : "\"cxc.safety.v1\""),
+            ",\"frontend\":",
+            quoted(request.engine == "native" ? "CXCfronted" : "GNU C++ frontend"),
+            ",\"safetyScope\":") &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (request.engine == "native" ? "\"native-runtime-scope-v1\"" : "\"hosted-subset\""),
+            ",\"fullStrict\":false",
+            ",\"diagnosticFacts\":",
+            (reports.diagnostics ? "\"cxc.diagnostic-facts.v1\"" : "null"),
+            ",\"overloadReport\":",
+            (reports.overloads ? "\"cxc.overload.v1\"" : "null")));
 #ifdef CXC_CROSS_MINGW
-			  << ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true"
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"target\":\"x86_64-w64-mingw32\",\"cross\":true");
 #endif
-			  << ",\"draft\":\"C++29\",\"conformance\":\"partial\""
-			  << ",\"available\":" << (request.engine == "native" || hosted() ? "true" : "false")
-			  << ",\"dialects\":[\"c++11\",\"c++14\",\"c++17\",\"c++20\",\"c++23\",\"c++26\",\"c++29\"]"
-			  << ",\"experimental\":"
-			  << (request.engine == "native" ? "[]" : "[\"reflection\",\"contracts\",\"modules\",\"pattern-matching\"]")
-			  << ",\"linker\":"
-			  << (request.compile_only                ? "null"
+	(void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"draft\":\"C++29\",\"conformance\":\"partial\"",
+            ",\"available\":",
+            (request.engine == "native" || hosted() ? "true" : "false"),
+            ",\"dialects\":[\"c++11\",\"c++14\",\"c++17\",\"c++20\",\"c++23\",\"c++26\",\"c++29\"]",
+            ",\"experimental\":",
+            (request.engine == "native" ? "[]" : "[\"reflection\",\"contracts\",\"modules\",\"pattern-matching\"]"),
+            ",\"linker\":",
+            (request.compile_only                ? "null"
 						 : request.internal_link      ? "\"cxclinker\""
 						 : request.engine == "native" ? "\"native-auto\""
-													  : "\"gnu\"")
-			  << ",\"runtimeLibraries\":[";
+													  : "\"gnu\"")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"runtimeLibraries\":["));
 	if (request.runtime == "freestanding" && !request.compile_only)
 	{
 		bool first = true;
 		for (const char* name : kStandalone)
 		{
-			std::cout << (first ? "" : ",") << quoted(name);
+			(void)byte_output::write_report(byte_output::stdout_sink(),
+            (first ? "" : ","),
+            quoted(name));
 			first = false;
 		}
 	}
-	std::cout << "]";
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            "]");
 #ifdef __linux__
     native::Target link_target=native::host_target();
     const bool known_target=!request.no_defaults && !request.target_modifier_opaque &&
         (request.requested_targets.empty() || native::parse_target(request.requested_targets.back(),link_target));
     if(request.engine=="native" && request.compile_device=="cpu" && known_target && link_target==native::Target::Linux)
-        std::cout << ",\"linkProofScope\":\"native-link-scope-v1\"";
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"linkProofScope\":\"native-link-scope-v1\"");
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\"";
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"freestandingSystemErrorScope\":\"native-selected-system-error-v1\",\"freestandingFsPathsScope\":\"native-counted-fs-paths-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"nativeRuntimeObligationScope\":\"native-selected-runtime-obligations-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\"");
 #endif
 #endif
 	describe_target_selection(request);
-	std::cout << ",\"argv\":[";
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"argv\":[");
 	for (size_t i = 0; i < argv.size(); ++i)
-		std::cout << (i == 0 ? "" : ",") << quoted(argv[i]);
-	std::cout << "]}\n";
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            (i == 0 ? "" : ","),
+            quoted(argv[i]));
+	(void)byte_output::write_report(byte_output::stdout_sink(),
+            "]}\n");
 }
 
 const char kInterpretUsage[] =
@@ -1268,7 +1133,7 @@ const char kEmitUsage[] = "Usage: cxc emit <ast|types|semantics|editor-facts|low
 	"  All kinds preserve the existing --emit-KIND output format.\n";
 
 const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
-                      "       cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module|system|network]\n"
+                      "       cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module|system|network|freestanding-errno|freestanding-stdio|freestanding-headers|freestanding-runtime]\n"
 					  "       cxc plan [driver options] input... [--json]\n"
 					  "       cxc emit <ast|types|semantics|editor-facts|lowir> input... [-o output]\n"
 					  "       cxc interpret input... [-- program-args...]\n"
@@ -1307,10 +1172,11 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 // load a compiler frontend, probe PATH for toolchains or imply SDK install.
 int sdk_inspect(const Strings& raw)
 {
-    auto fail=[](const std::string& error) {std::cerr << "cxc: " << error << '\n';return 2;};
+    auto fail=[](const std::string& error) {cxc::driver_error(error);return 2;};
     if(raw.size()<3 || raw[2]!="inspect") return fail("sdk requires the inspect command");
     if(raw.size()==4 && (raw[3]=="--help" || raw[3]=="-h")) {
-        std::cout << "Usage: cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module|system|network]\n";
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            "Usage: cxc sdk inspect --root PREFIX --target linux-x64 --json [--component core|modules|core-headers|core-module|system|network|freestanding-errno|freestanding-stdio|freestanding-headers|freestanding-runtime]\n");
         return 0;
     }
     std::string root,requested,selection;bool json=false;
@@ -1330,7 +1196,7 @@ int sdk_inspect(const Strings& raw)
     if(root.empty() || requested.empty() || !json)
         return fail("SDK inspect requires explicit --root, --target and --json");
     if(requested!="linux-x64") return fail("unsupported Native SDK target: "+requested);
-    if(!selection.empty() && selection!="core" && selection!="modules" && selection!="core-headers" && selection!="core-module" && selection!="system" && selection!="network")
+    if(!selection.empty() && selection!="core" && selection!="modules" && selection!="core-headers" && selection!="core-module" && selection!="system" && selection!="network" && selection!="freestanding-errno" && selection!="freestanding-stdio" && selection!="freestanding-headers" && selection!="freestanding-runtime")
         return fail("unsupported Native SDK component: "+selection);
 #if defined(__linux__) && defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     const auto target=native::host_target();
@@ -1344,102 +1210,594 @@ int sdk_inspect(const Strings& raw)
        target_info.layout.pointer_bytes!=8 || target_info.layout.long_bytes!=8 ||
        abi.word_bytes!=8)
         return fail("native SDK target is not supported by this CXC build");
-    const auto discovered=driver::discover_native_sdk(root,kVersion,false,selection=="modules",selection=="core-headers",selection=="core-module",selection=="system",selection=="network");
+    const auto discovered=driver::discover_native_sdk(root,kVersion,false,selection=="modules",selection=="core-headers",selection=="core-module",selection=="system",selection=="network",selection=="freestanding-errno",selection=="freestanding-stdio"||selection=="freestanding-runtime",selection=="freestanding-headers"||selection=="freestanding-runtime");
     if(!discovered.accepted()) return fail(discovered.error);
-    std::cout << "{\"schema\":\"cxc.native-sdk-discovery.v1\",\"scope\":\"native-sdk-layout-v1\","
+    (void)(byte_output::write_report(byte_output::stdout_sink(),
+            "{\"schema\":\"cxc.native-sdk-discovery.v1\",\"scope\":\"native-sdk-layout-v1\","
                  "\"accepted\":true,\"backend\":\"native\",\"frontend\":\"CXCfronted\","
-                 "\"assemblyScope\":\"native-sdk-components-v1\",\"profile\":" << quoted(discovered.profile) << ",\"version\":" << quoted(kVersion)
-              << ",\"host\":\"linux\",\"target\":\"linux-x64\",\"triple\":\"x86_64-pc-linux-gnu\","
-                 "\"abi\":\"x86-64-sysv-itanium\",\"objectFormat\":\"elf64\",\"pointerBytes\":"
-              << unsigned(target_info.layout.pointer_bytes) << ",\"longBytes\":" << unsigned(target_info.layout.long_bytes)
-              << ",\"root\":" << quoted(discovered.root)
-              << ",\"manifest\":" << quoted(discovered.manifest)
-              << ",\"driver\":" << quoted(discovered.driver)
-              << ",\"sysroot\":" << quoted(discovered.sysroot)
-              << ",\"driverIdentity\":\"same-file\",\"installedComponents\":[\"core\""
-              << (discovered.modules_installed?",\"modules\"":"")
-              << (discovered.core_headers_installed?",\"core-headers\"":"")
-              << (discovered.core_module_installed?",\"core-module\"":"")
-              << (discovered.system_installed?",\"system\"":"")
-              << (discovered.network_installed?",\"network\"":"")
-              << "],\"selectedComponents\":[\"core\"" << (discovered.modules_selected?",\"modules\"":"")
-              << (discovered.core_headers_selected?",\"core-headers\"":"")
-              << (discovered.core_module_selected?",\"core-module\"":"")
-              << (discovered.system_selected?",\"system\"":"")
-              << (discovered.network_selected?",\"network\"":"")
-              << "],\"components\":{";
+                 "\"assemblyScope\":\"native-sdk-components-v1\",\"profile\":",
+            quoted(discovered.profile),
+            ",\"version\":",
+            quoted(kVersion),
+            ",\"host\":\"linux\",\"target\":\"linux-x64\",\"triple\":\"x86_64-pc-linux-gnu\","
+                 "\"abi\":\"x86-64-sysv-itanium\",\"objectFormat\":\"elf64\",\"pointerBytes\":",
+            unsigned(target_info.layout.pointer_bytes),
+            ",\"longBytes\":",
+            unsigned(target_info.layout.long_bytes)) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"root\":",
+            quoted(discovered.root),
+            ",\"manifest\":",
+            quoted(discovered.manifest),
+            ",\"driver\":",
+            quoted(discovered.driver),
+            ",\"sysroot\":",
+            quoted(discovered.sysroot)) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"driverIdentity\":\"same-file\",\"installedComponents\":[\"core\"",
+            (discovered.modules_installed?",\"modules\"":""),
+            (discovered.core_headers_installed?",\"core-headers\"":""),
+            (discovered.core_module_installed?",\"core-module\"":""),
+            (discovered.system_installed?",\"system\"":""),
+            (discovered.network_installed?",\"network\"":""),
+            (discovered.errno_installed?",\"freestanding-errno\"":""),
+            (discovered.stdio_installed?",\"freestanding-stdio\"":"")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (discovered.freestanding_headers_installed?",\"freestanding-headers\"":""),
+            (discovered.cstdlib_installed?",\"freestanding-cstdlib\"":""),
+            (discovered.output_installed?",\"freestanding-output\"":""),
+            (discovered.string_installed?",\"freestanding-string\"":""),
+            (discovered.functional_installed?",\"freestanding-functional\"":""),
+            (discovered.vector_installed?",\"freestanding-vector\"":""),
+            (discovered.platform_installed?",\"freestanding-platform\"":""),
+            (discovered.process_installed?",\"freestanding-process\"":"")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (discovered.memory_installed?",\"freestanding-memory\"":""),
+            (discovered.stdexcept_installed?",\"freestanding-stdexcept\"":""),
+            (discovered.worker_installed?",\"freestanding-worker\"":""),
+            (discovered.system_error_installed?",\"freestanding-system-error\"":""),
+            (discovered.fs_paths_installed?",\"freestanding-fs-paths\"":""),
+            "],\"selectedComponents\":[\"core\"",
+            (discovered.modules_selected?",\"modules\"":""),
+            (discovered.core_headers_selected?",\"core-headers\"":""),
+            (discovered.core_module_selected?",\"core-module\"":""),
+            (discovered.system_selected?",\"system\"":""),
+            (discovered.network_selected?",\"network\"":"")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (discovered.errno_selected?",\"freestanding-errno\"":""),
+            (discovered.stdio_selected?",\"freestanding-stdio\"":""),
+            (discovered.freestanding_headers_selected?",\"freestanding-headers\"":""),
+            (discovered.cstdlib_selected?",\"freestanding-cstdlib\"":""),
+            (discovered.output_selected?",\"freestanding-output\"":""),
+            (discovered.string_selected?",\"freestanding-string\"":""),
+            (discovered.functional_selected?",\"freestanding-functional\"":""),
+            (discovered.vector_selected?",\"freestanding-vector\"":"")) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            (discovered.platform_selected?",\"freestanding-platform\"":""),
+            (discovered.process_selected?",\"freestanding-process\"":""),
+            (discovered.memory_selected?",\"freestanding-memory\"":""),
+            (discovered.stdexcept_selected?",\"freestanding-stdexcept\"":""),
+            (discovered.worker_selected?",\"freestanding-worker\"":""),
+            (discovered.system_error_selected?",\"freestanding-system-error\"":""),
+            (discovered.fs_paths_selected?",\"freestanding-fs-paths\"":""),
+            "],\"components\":{"));
     auto component=[](const char* name,const char* kind,const std::string& path) {
-        std::cout << quoted(name) << ":{\"available\":true,\"kind\":" << quoted(kind)
-                  << ",\"path\":" << quoted(path) << '}';
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            quoted(name),
+            ":{\"available\":true,\"kind\":",
+            quoted(kind),
+            ",\"path\":",
+            quoted(path),
+            '}');
     };
-    component("driver","file",discovered.driver);std::cout << ',';
-    component("frontend","in-process",discovered.driver);std::cout << ',';
-    component("linker","in-process",discovered.driver);std::cout << ',';
-    component("runtime","in-process",discovered.driver);std::cout << ',';
-    component("sysroot","directory",discovered.sysroot);std::cout << ',';
-    component("headers","directory",discovered.include_dir);std::cout << ',';
+    component("driver","file",discovered.driver);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
+    component("frontend","in-process",discovered.driver);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
+    component("linker","in-process",discovered.driver);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
+    component("runtime","in-process",discovered.driver);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
+    component("sysroot","directory",discovered.sysroot);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
+    component("headers","directory",discovered.include_dir);(void)byte_output::write_report(byte_output::stdout_sink(),
+            ',');
     component("libraries","archive",discovered.runtime_archive);
     if(discovered.modules_selected) {
-        std::cout << ",\"modules\":{\"kind\":\"native-bmi-object\",\"available\":true,\"module\":\"cx.sdk\",\"cxxEdition\":23,\"bmi\":"
-                  << quoted(discovered.module_bmi) << ",\"obj\":" << quoted(discovered.module_object)
-                  << ",\"bmiBytes\":" << discovered.module_bmi_bytes << ",\"objectBytes\":" << discovered.module_object_bytes
-                  << ",\"exportedFunctions\":" << discovered.module_exports.size() << ",\"exportRecords\":";
-        driver::write_native_module_exports_json(std::cout,discovered.module_exports);
-        std::cout << '}';
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"modules\":{\"kind\":\"native-bmi-object\",\"available\":true,\"module\":\"cx.sdk\",\"cxxEdition\":23,\"bmi\":",
+            quoted(discovered.module_bmi),
+            ",\"obj\":",
+            quoted(discovered.module_object),
+            ",\"bmiBytes\":",
+            discovered.module_bmi_bytes,
+            ",\"objectBytes\":",
+            discovered.module_object_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"exportedFunctions\":",
+            discovered.module_exports.size(),
+            ",\"exportRecords\":"));
+        if (!driver::write_native_module_exports_json(byte_output::stdout_sink(),discovered.module_exports)) return 1;
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            '}');
     }
     if(discovered.core_headers_selected) {
-        std::cout << ",\"core-headers\":{\"kind\":\"directory\",\"available\":true,\"path\":"
-                  << quoted(discovered.core_include_dir) << ",\"headerFiles\":" << discovered.core_header_files
-                  << ",\"headerExtentBytes\":" << discovered.core_header_extent_bytes << '}';
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"core-headers\":{\"kind\":\"directory\",\"available\":true,\"path\":",
+            quoted(discovered.core_include_dir),
+            ",\"headerFiles\":",
+            discovered.core_header_files,
+            ",\"headerExtentBytes\":",
+            discovered.core_header_extent_bytes,
+            '}');
     }
     if(discovered.core_module_selected) {
-        std::cout << ",\"core-module\":{\"kind\":\"native-bmi-object\",\"available\":true,\"module\":\"cx.core\",\"cxxEdition\":23,\"bmi\":"
-                  << quoted(discovered.core_module_bmi) << ",\"obj\":" << quoted(discovered.core_module_object)
-                  << ",\"bmiBytes\":" << discovered.core_module_bmi_bytes << ",\"objectBytes\":" << discovered.core_module_object_bytes
-                  << ",\"exportedFunctions\":" << discovered.core_module_exports.size() << ",\"exportRecords\":";
-        driver::write_native_module_exports_json(std::cout,discovered.core_module_exports);
-        std::cout << '}';
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"core-module\":{\"kind\":\"native-bmi-object\",\"available\":true,\"module\":\"cx.core\",\"cxxEdition\":23,\"bmi\":",
+            quoted(discovered.core_module_bmi),
+            ",\"obj\":",
+            quoted(discovered.core_module_object),
+            ",\"bmiBytes\":",
+            discovered.core_module_bmi_bytes,
+            ",\"objectBytes\":",
+            discovered.core_module_object_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"exportedFunctions\":",
+            discovered.core_module_exports.size(),
+            ",\"exportRecords\":"));
+        if (!driver::write_native_module_exports_json(byte_output::stdout_sink(),discovered.core_module_exports)) return 1;
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            '}');
     }
     if(discovered.system_selected) {
-        std::cout << ",\"system\":{\"kind\":\"native-system-runtime\",\"available\":true,\"header\":"
-                  << quoted(discovered.system_header) << ",\"includePath\":" << quoted(discovered.system_include_dir)
-                  << ",\"archive\":" << quoted(discovered.system_archive)
-                  << ",\"headerExtentBytes\":" << discovered.system_header_extent_bytes
-                  << ",\"archiveBytes\":" << discovered.system_archive_bytes
-                  << ",\"archiveMembers\":" << discovered.system_archive_members << '}';
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"system\":{\"kind\":\"native-system-runtime\",\"available\":true,\"header\":",
+            quoted(discovered.system_header),
+            ",\"includePath\":",
+            quoted(discovered.system_include_dir),
+            ",\"archive\":",
+            quoted(discovered.system_archive),
+            ",\"headerExtentBytes\":",
+            discovered.system_header_extent_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.system_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.system_archive_members,
+            '}'));
+    }
+    if(discovered.errno_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-errno\":{\"kind\":\"native-freestanding-errno-runtime\",\"available\":true,\"includePath\":",
+            quoted(discovered.errno_include_dir),
+            ",\"archive\":",
+            quoted(discovered.errno_archive),
+            ",\"headerExtentBytes\":",
+            discovered.errno_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.errno_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.errno_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.errno_archive_members,
+            '}'));
+    }
+    if(discovered.stdio_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-stdio\":{\"kind\":\"native-freestanding-stdio-runtime\",\"available\":true,\"scope\":\"native-scoped-unbuffered-file-v1\",\"includePath\":",
+            quoted(discovered.stdio_include_dir),
+            ",\"archive\":",
+            quoted(discovered.stdio_archive),
+            ",\"headerExtentBytes\":",
+            discovered.stdio_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.stdio_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.stdio_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.stdio_archive_members,
+            '}'));
+    }
+    if(discovered.freestanding_headers_selected) {
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-headers\":{\"kind\":\"directory\",\"available\":true,\"path\":",
+            quoted(discovered.freestanding_include_dir),
+            ",\"headerFiles\":",
+            discovered.freestanding_header_files,
+            ",\"headerExtentBytes\":",
+            discovered.freestanding_header_extent_bytes,
+            '}');
+    }
+    if(discovered.cstdlib_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-cstdlib\":{\"kind\":\"native-freestanding-cstdlib-runtime\",\"available\":true,\"scope\":\"native-bounded-cstdlib-v1\",\"includePath\":",
+            quoted(discovered.cstdlib_include_dir),
+            ",\"archive\":",
+            quoted(discovered.cstdlib_archive),
+            ",\"headerExtentBytes\":",
+            discovered.cstdlib_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.cstdlib_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.cstdlib_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.cstdlib_archive_members,
+            '}'));
+    }
+    if(discovered.process_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-process\":{\"kind\":\"native-freestanding-pinned-process-runtime\",\"available\":true,\"scope\":\"native-pinned-sibling-process-v1\",\"includePath\":",
+            quoted(discovered.process_include_dir),
+            ",\"archive\":",
+            quoted(discovered.process_archive),
+            ",\"headerExtentBytes\":",
+            discovered.process_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.process_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.process_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.process_archive_members,
+            '}'));
+    }
+    if(discovered.memory_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-memory\":{\"kind\":\"native-freestanding-allocation-runtime\",\"available\":true,\"scope\":\"native-selected-allocation-v1\",\"includePath\":",
+            quoted(discovered.memory_include_dir),
+            ",\"archive\":",
+            quoted(discovered.memory_archive),
+            ",\"headerExtentBytes\":",
+            discovered.memory_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.memory_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.memory_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.memory_archive_members,
+            '}'));
+    }
+    if(discovered.stdexcept_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-stdexcept\":{\"kind\":\"native-freestanding-stdexcept-runtime\",\"available\":true,\"scope\":\"native-finite-stdexcept-v1\",\"includePath\":",
+            quoted(discovered.stdexcept_include_dir),
+            ",\"archive\":",
+            quoted(discovered.stdexcept_archive),
+            ",\"headerExtentBytes\":",
+            discovered.stdexcept_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.stdexcept_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.stdexcept_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.stdexcept_archive_members,
+            '}'));
+    }
+    if(discovered.worker_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-worker\":{\"kind\":\"native-freestanding-worker-runtime\",\"available\":true,\"scope\":\"native-joinable-worker-v1\",\"includePath\":",
+            quoted(discovered.worker_include_dir),
+            ",\"archive\":",
+            quoted(discovered.worker_archive),
+            ",\"headerExtentBytes\":",
+            discovered.worker_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.worker_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.worker_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.worker_archive_members,
+            '}'));
+    }
+    if(discovered.system_error_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-system-error\":{\"kind\":\"native-freestanding-system-error-runtime\",\"available\":true,\"scope\":\"native-selected-system-error-v1\",\"includePath\":",
+            quoted(discovered.system_error_include_dir),
+            ",\"archive\":",
+            quoted(discovered.system_error_archive),
+            ",\"headerExtentBytes\":",
+            discovered.system_error_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.system_error_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.system_error_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.system_error_archive_members,
+            '}'));
+    }
+
+    if(discovered.fs_paths_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-fs-paths\":{\"kind\":\"native-freestanding-fs-paths-runtime\",\"available\":true,\"scope\":\"native-counted-fs-paths-v1\",\"includePath\":",
+            quoted(discovered.fs_paths_include_dir),
+            ",\"archive\":",
+            quoted(discovered.fs_paths_archive),
+            ",\"headerExtentBytes\":",
+            discovered.fs_paths_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.fs_paths_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.fs_paths_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.fs_paths_archive_members,
+            '}'));
+    }
+
+    if(discovered.platform_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-platform\":{\"kind\":\"native-freestanding-linux-platform-runtime\",\"available\":true,\"scope\":\"native-linux-platform-paths-v1\",\"includePath\":",
+            quoted(discovered.platform_include_dir),
+            ",\"archive\":",
+            quoted(discovered.platform_archive),
+            ",\"headerExtentBytes\":",
+            discovered.platform_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.platform_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.platform_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.platform_archive_members,
+            '}'));
+    }
+    if(discovered.functional_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-functional\":{\"kind\":\"native-freestanding-functional-runtime\",\"available\":true,\"scope\":\"native-bounded-functional-v1\",\"includePath\":",
+            quoted(discovered.functional_include_dir),
+            ",\"archive\":",
+            quoted(discovered.functional_archive),
+            ",\"headerExtentBytes\":",
+            discovered.functional_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.functional_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.functional_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.functional_archive_members,
+            '}'));
+    }
+    if(discovered.vector_selected) {
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-vector\":{\"kind\":\"native-freestanding-finite-vector-headers\",\"available\":true,\"scope\":\"native-finite-vector-v1\",\"includePath\":",
+            quoted(discovered.vector_include_dir),
+            ",\"headerExtentBytes\":",
+            discovered.vector_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.vector_header_files,
+            '}');
+    }
+    if(discovered.string_selected) {
+        (void)byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-string\":{\"kind\":\"native-freestanding-char-string-headers\",\"available\":true,\"scope\":\"native-owned-char-string-v1\",\"includePath\":",
+            quoted(discovered.string_include_dir),
+            ",\"headerExtentBytes\":",
+            discovered.string_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.string_header_files,
+            '}');
+    }
+    if(discovered.output_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-output\":{\"kind\":\"native-freestanding-output-runtime\",\"available\":true,\"scope\":\"native-explicit-file-output-v1\",\"includePath\":",
+            quoted(discovered.output_include_dir),
+            ",\"archive\":",
+            quoted(discovered.output_archive),
+            ",\"headerExtentBytes\":",
+            discovered.output_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.output_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.output_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.output_archive_members,
+            '}'));
     }
     if(discovered.network_selected) {
-        std::cout << ",\"network\":{\"kind\":\"native-loopback-runtime\",\"available\":true,\"header\":"
-                  << quoted(discovered.network_header) << ",\"includePath\":" << quoted(discovered.network_include_dir)
-                  << ",\"archive\":" << quoted(discovered.network_archive)
-                  << ",\"headerExtentBytes\":" << discovered.network_header_extent_bytes
-                  << ",\"archiveBytes\":" << discovered.network_archive_bytes
-                  << ",\"archiveMembers\":" << discovered.network_archive_members << '}';
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"network\":{\"kind\":\"native-loopback-runtime\",\"available\":true,\"header\":",
+            quoted(discovered.network_header),
+            ",\"includePath\":",
+            quoted(discovered.network_include_dir),
+            ",\"archive\":",
+            quoted(discovered.network_archive),
+            ",\"headerExtentBytes\":",
+            discovered.network_header_extent_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.network_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.network_archive_members,
+            '}'));
     }
-    std::cout << "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
-                 "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
-              << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
-              << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes
-              << ",\"archiveBytes\":" << discovered.archive_bytes << ",\"archiveMembers\":" << discovered.archive_members
-              << ",\"moduleBmiBytes\":" << discovered.module_bmi_bytes
-              << ",\"moduleObjectBytes\":" << discovered.module_object_bytes
-              << ",\"moduleRecords\":" << discovered.module_records
-              << ",\"coreHeaderFiles\":" << discovered.core_header_files
-              << ",\"coreHeaderBytes\":" << discovered.core_header_bytes
-              << ",\"coreModuleBmiBytes\":" << discovered.core_module_bmi_bytes
-              << ",\"coreModuleObjectBytes\":" << discovered.core_module_object_bytes
-              << ",\"coreModuleRecords\":" << discovered.core_module_records
-              << ",\"systemHeaderFiles\":" << discovered.system_header_files
-              << ",\"systemHeaderBytes\":" << discovered.system_header_bytes
-              << ",\"systemArchiveBytes\":" << discovered.system_archive_bytes
-              << ",\"systemArchiveMembers\":" << discovered.system_archive_members
-              << ",\"networkHeaderFiles\":" << discovered.network_header_files
-              << ",\"networkHeaderBytes\":" << discovered.network_header_bytes
-              << ",\"networkArchiveBytes\":" << discovered.network_archive_bytes
-              << ",\"networkArchiveMembers\":" << discovered.network_archive_members << "}}\n";
-    return std::cout ? 0 : 1;
+    (void)(byte_output::write_report(byte_output::stdout_sink(),
+            "},"
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"freestandingSystemErrorScope\":\"native-selected-system-error-v1\",\"freestandingFsPathsScope\":\"native-counted-fs-paths-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"nativeRuntimeObligationScope\":\"native-selected-runtime-obligations-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"work\":{\"manifestBytes\":",
+            discovered.manifest_bytes,
+            ",\"pathProbes\":",
+            discovered.path_probes,
+            ",\"driverBytes\":",
+            discovered.driver_bytes,
+            ",\"headerFiles\":",
+            discovered.header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"headerBytes\":",
+            discovered.header_bytes,
+            ",\"archiveBytes\":",
+            discovered.archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.archive_members,
+            ",\"moduleBmiBytes\":",
+            discovered.module_bmi_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"moduleObjectBytes\":",
+            discovered.module_object_bytes,
+            ",\"moduleRecords\":",
+            discovered.module_records,
+            ",\"coreHeaderFiles\":",
+            discovered.core_header_files,
+            ",\"coreHeaderBytes\":",
+            discovered.core_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"coreModuleBmiBytes\":",
+            discovered.core_module_bmi_bytes,
+            ",\"coreModuleObjectBytes\":",
+            discovered.core_module_object_bytes,
+            ",\"coreModuleRecords\":",
+            discovered.core_module_records,
+            ",\"systemHeaderFiles\":",
+            discovered.system_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"systemHeaderBytes\":",
+            discovered.system_header_bytes,
+            ",\"systemArchiveBytes\":",
+            discovered.system_archive_bytes,
+            ",\"systemArchiveMembers\":",
+            discovered.system_archive_members,
+            ",\"networkHeaderFiles\":",
+            discovered.network_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"networkHeaderBytes\":",
+            discovered.network_header_bytes,
+            ",\"networkArchiveBytes\":",
+            discovered.network_archive_bytes,
+            ",\"networkArchiveMembers\":",
+            discovered.network_archive_members,
+            ",\"errnoHeaderFiles\":",
+            discovered.errno_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"errnoHeaderBytes\":",
+            discovered.errno_header_bytes,
+            ",\"errnoArchiveBytes\":",
+            discovered.errno_archive_bytes,
+            ",\"errnoArchiveMembers\":",
+            discovered.errno_archive_members,
+            ",\"stdioHeaderFiles\":",
+            discovered.stdio_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"stdioHeaderBytes\":",
+            discovered.stdio_header_bytes,
+            ",\"stdioArchiveBytes\":",
+            discovered.stdio_archive_bytes,
+            ",\"stdioArchiveMembers\":",
+            discovered.stdio_archive_members,
+            ",\"freestandingHeaderFiles\":",
+            discovered.freestanding_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestandingHeaderBytes\":",
+            discovered.freestanding_header_bytes,
+            ",\"cstdlibHeaderFiles\":",
+            discovered.cstdlib_header_files,
+            ",\"cstdlibHeaderBytes\":",
+            discovered.cstdlib_header_bytes,
+            ",\"cstdlibArchiveBytes\":",
+            discovered.cstdlib_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"cstdlibArchiveMembers\":",
+            discovered.cstdlib_archive_members,
+            ",\"processHeaderFiles\":",
+            discovered.process_header_files,
+            ",\"processHeaderBytes\":",
+            discovered.process_header_bytes,
+            ",\"processArchiveBytes\":",
+            discovered.process_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"processArchiveMembers\":",
+            discovered.process_archive_members,
+            ",\"memoryHeaderFiles\":",
+            discovered.memory_header_files,
+            ",\"memoryHeaderBytes\":",
+            discovered.memory_header_bytes,
+            ",\"memoryArchiveBytes\":",
+            discovered.memory_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"memoryArchiveMembers\":",
+            discovered.memory_archive_members,
+            ",\"stdexceptHeaderFiles\":",
+            discovered.stdexcept_header_files,
+            ",\"stdexceptHeaderBytes\":",
+            discovered.stdexcept_header_bytes,
+            ",\"stdexceptArchiveBytes\":",
+            discovered.stdexcept_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"stdexceptArchiveMembers\":",
+            discovered.stdexcept_archive_members,
+            ",\"workerHeaderFiles\":",
+            discovered.worker_header_files,
+            ",\"workerHeaderBytes\":",
+            discovered.worker_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"workerArchiveBytes\":",
+            discovered.worker_archive_bytes,
+            ",\"workerArchiveMembers\":",
+            discovered.worker_archive_members,
+            ",\"systemErrorHeaderFiles\":",
+            discovered.system_error_header_files,
+            ",\"systemErrorHeaderBytes\":",
+            discovered.system_error_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"systemErrorArchiveBytes\":",
+            discovered.system_error_archive_bytes,
+            ",\"systemErrorArchiveMembers\":",
+            discovered.system_error_archive_members,
+            ",\"fsPathsHeaderFiles\":",
+            discovered.fs_paths_header_files,
+            ",\"fsPathsHeaderBytes\":",
+            discovered.fs_paths_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"fsPathsArchiveBytes\":",
+            discovered.fs_paths_archive_bytes,
+            ",\"fsPathsArchiveMembers\":",
+            discovered.fs_paths_archive_members,
+            ",\"platformHeaderFiles\":",
+            discovered.platform_header_files,
+            ",\"platformHeaderBytes\":",
+            discovered.platform_header_bytes,
+            ",\"platformArchiveBytes\":",
+            discovered.platform_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"platformArchiveMembers\":",
+            discovered.platform_archive_members,
+            ",\"functionalHeaderFiles\":",
+            discovered.functional_header_files,
+            ",\"functionalHeaderBytes\":",
+            discovered.functional_header_bytes,
+            ",\"functionalArchiveBytes\":",
+            discovered.functional_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"functionalArchiveMembers\":",
+            discovered.functional_archive_members,
+            ",\"vectorHeaderFiles\":",
+            discovered.vector_header_files,
+            ",\"vectorHeaderBytes\":",
+            discovered.vector_header_bytes,
+            ",\"stringHeaderFiles\":",
+            discovered.string_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"stringHeaderBytes\":",
+            discovered.string_header_bytes,
+            ",\"outputHeaderFiles\":",
+            discovered.output_header_files,
+            ",\"outputHeaderBytes\":",
+            discovered.output_header_bytes,
+            ",\"outputArchiveBytes\":",
+            discovered.output_archive_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"outputArchiveMembers\":",
+            discovered.output_archive_members,
+            "}}\n"));
+    return byte_output::good(byte_output::stdout_sink()) ? 0 : 1;
 #else
     return fail("native SDK discovery requires a Linux x86-64 native CXC build");
 #endif
@@ -1447,21 +1805,21 @@ int sdk_inspect(const Strings& raw)
 
 int module_inspect(const Strings& args)
 {
-    auto fail=[](const std::string& e){std::cerr<<"cxc: "<<e<<'\n';return 2;};
+    auto fail=[](const std::string& e){cxc::driver_error(e);return 2;};
 #if defined(__linux__) && defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(args.size()!=6||args[2]!="inspect"||args[3]!="--bmi"||args[4].empty()||
        args[4]=="-"||args[5]!="--json")
         return fail("usage: cxc module inspect --bmi PATH --json");
     driver::NativeModuleBmi b;driver::NativeModuleBmiWork w;std::string error;
     if(!driver::read_native_module_bmi(args[4],b,w,error))return fail(error);
-    driver::write_native_module_bmi_json(std::cout,b,w);
-    return std::cout?0:1;
+    return driver::write_native_module_bmi_json(byte_output::stdout_sink(),b,w)&&
+           byte_output::good(byte_output::stdout_sink())?0:1;
 #else
     (void)args;return fail("native module BMI inspection requires Linux x86-64 CXC");
 #endif
 }
 
-int run(const Strings& raw)
+int run(const Strings& raw,const char* const* environment=nullptr)
 {
     if(raw.size()>1 && raw[1]=="sdk") return sdk_inspect(raw);
     if(raw.size()>1 && raw[1]=="module") return module_inspect(raw);
@@ -1524,13 +1882,14 @@ int run(const Strings& raw)
 		request.interpret = false;
 	}
 	const std::string self = program_path(args[0]);
-	const std::string selected = choose(self, request);
+	const std::string selected = driver::choose_engine_path(self,request.engine);
 	Strings cmd = command(selected, request);
 	if (request.interpret)
 	{
-		if (request.help && request.error.empty()) { std::cout << (canonical_interpret ? kInterpretUsage : kUsage); return 0; }
+		if (request.help && request.error.empty()) { (void)byte_output::write_report(byte_output::stdout_sink(),
+            (canonical_interpret ? kInterpretUsage : kUsage)); return 0; }
 #ifndef CXC_CROSS_MINGW
-		return interpretation::execute(request, cmd, self, cxc_native_main);
+		return interpretation::execute(request, cmd, self, cxc_native_main,environment);
 #else
 		return interpretation::failure("native interpretation is unavailable in this cross driver", request.json);
 #endif
@@ -1557,9 +1916,15 @@ int run(const Strings& raw)
 	if (!request.error.empty())
 	{
 		if (request.json)
-			std::cout << "{\"schema\":\"cxc.error.v1\",\"error\":" << quoted(request.error) << "}\n";
+			(void)byte_output::write_report(byte_output::stdout_sink(),
+            "{\"schema\":\"cxc.error.v1\",\"error\":",
+            quoted(request.error),
+            "}\n");
 		else
-			std::cerr << "cxc: " << request.error << '\n';
+			(void)byte_output::write_report(byte_output::stderr_sink(),
+            "cxc: ",
+            request.error,
+            '\n');
 		return 2;
 	}
 	if (request.json)
@@ -1567,12 +1932,22 @@ int run(const Strings& raw)
 	else if (request.plan)
 	{
 		for (const std::string& arg : cmd)
-			std::cout << quoted(arg) << '\n';
+			(void)byte_output::write_report(byte_output::stdout_sink(),
+            quoted(arg),
+            '\n');
 	}
 	else if (request.version)
-		std::cout << "CXC " << kVersion << " (" << (request.engine == "native" ? "CXCfronted" : "GNU C++ frontend") << ", " << request.engine << ")\n";
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            "CXC ",
+            kVersion,
+            " (",
+            (request.engine == "native" ? "CXCfronted" : "GNU C++ frontend"),
+            ", ",
+            request.engine,
+            ")\n");
 	else if (request.help || args.size() == 1)
-		std::cout << (canonical_emit ? kEmitUsage : kUsage);
+		(void)byte_output::write_report(byte_output::stdout_sink(),
+            (canonical_emit ? kEmitUsage : kUsage));
 	else
 	{
 		// Both compiler entry points can reorder arguments in place.
@@ -1613,9 +1988,16 @@ int wmain(int argc, wchar_t** argv)
 		args.push_back(cxc::narrow(argv[i]));
 	return cxc::run(args);
 }
-#else
+#elif __STDC_HOSTED__
 int main(int argc, char** argv)
 {
 	return cxc::run(cxc::Strings(argv, argv + argc));
+}
+#else
+// The actual Native internal _start supplies argc, argv and envp; the
+// scoped process provider borrows that precise inherited environment.
+int main(int argc,char** argv,char** envp)
+{
+	return cxc::run(cxc::Strings(argv,argv+argc),envp);
 }
 #endif

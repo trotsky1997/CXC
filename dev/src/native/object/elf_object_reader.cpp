@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 #include "native/object/elf_format.h"
+#include "native/object/native_runtime_obligation_record.h"
 
 namespace native {
 namespace object {
@@ -74,6 +75,7 @@ private:
 	uint32_t names_ = 0;
 	uint32_t symtab_ = 0;
 	uint32_t symtab_shndx_ = 0;
+    uint32_t runtime_obligation_section_=0;
 };
 
 bool Decoder::decode()
@@ -178,6 +180,20 @@ bool Decoder::add_sections()
 	for (size_t i = 1; i < headers_.size(); ++i)
 	{
 		const SectionHeader& header = headers_[i];
+        // A reserved obligation name is physical even if its type is
+        // maliciously changed to an ELF structural table. Validate before
+        // the existing structural-section skip; do not preserve any other
+        // nonloaded metadata or change ordinary loaded section handling.
+        const bool obligation=header.name<table.size &&
+           std::strcmp(reinterpret_cast<const char*>(at(table.offset+header.name)),
+                       native_runtime_obligation_section)==0;
+        if(obligation) {
+            if(runtime_obligation_section_)return fail("duplicate reserved runtime obligation ELF section");
+            if(object_.architecture!=target_model::Architecture::X86_64 ||
+               header.type!=kShtProgbits || header.flags!=0 || header.align!=1 ||
+               !header.size || header.size>256 || header.link || header.info || header.entry_size)
+                return fail("invalid reserved runtime obligation ELF section");
+        }
 		if (header.type == kShtSymtab || header.type == kShtSymtabShndx || header.type == kShtStrtab ||
 			header.type == kShtRela || header.type == kShtGroup)
 			continue;
@@ -186,6 +202,7 @@ bool Decoder::add_sections()
 		const char* name = reinterpret_cast<const char*>(at(table.offset + header.name));
 		section_of_[i] = object_.add_section("", SectionKind::Null, 1);
 		object_.sections[section_of_[i]].name = object_.add_string(name, strnlen(name, table.size - header.name));
+        if(obligation)runtime_obligation_section_=section_of_[i];
 	}
 	return true;
 }
@@ -198,6 +215,13 @@ bool Decoder::read_sections()
 			continue;
 		const SectionHeader& header = headers_[i];
 		Section& section = object_.sections[section_of_[i]];
+        if(section_of_[i]==runtime_obligation_section_) {
+            // Header structure and extent were checked before add_sections
+            // admitted this exact reserved section. It remains nonloaded.
+            section.kind=SectionKind::Metadata;section.align=1;section.size=header.size;
+            section.bytes.assign(at(header.offset),at(header.offset)+header.size);
+            continue;
+        }
 		if ((header.flags & kShfAlloc) == 0 || header.type == kShtNote || header.type == kShtX86_64Unwind ||
 			unwind_section(object_.string(section.name)))
 			continue;
@@ -315,6 +339,13 @@ bool Decoder::read_groups()
 			continue;
 		if (header.size < 4 || header.size % 4 || header.link != symtab_ || header.info == 0 || header.info >= object_.symbols.size())
 			return fail("malformed section group");
+        // The exact reserved section cannot be a member of any group,
+        // including groups the existing linker would otherwise ignore.
+        if(runtime_obligation_section_)for(uint64_t k=4;k+4<=header.size;k+=4) {
+            const uint64_t member=get_le(at(header.offset+k),4);
+            if(member>0&&member<section_of_.size()&&section_of_[member]==runtime_obligation_section_)
+                return fail("reserved runtime obligation section in ELF group");
+        }
 		if ((get_le(at(header.offset), 4) & kGrpComdat) == 0)
 			continue;
 		Group group;
@@ -346,6 +377,8 @@ bool Decoder::read_relocations()
 			header.size % kRelaBytes)
 			return fail("malformed relocation table");
 		const uint32_t target = section_of_[header.info];
+        if(target!=0&&target==runtime_obligation_section_)
+            return fail("reserved runtime obligation section has relocation table");
 		if (target == 0 || object_.sections[target].kind == SectionKind::Null)
 			continue;
 		if (header.link != symtab_)

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Explicit Native freestanding subset. The installed SDK advertises this
+// finite header profile; absent operations are not delegated to a host.
+#include <cx/algorithm_primitives.hpp>
+namespace std {
+using cx::rt::algorithm::find;
+using cx::rt::algorithm::find_if;
+using cx::rt::algorithm::any_of;
+using cx::rt::algorithm::all_of;
+using cx::rt::algorithm::none_of;
+using cx::rt::algorithm::copy;
+using cx::rt::algorithm::fill;
+using cx::rt::algorithm::transform;
+using cx::rt::algorithm::reverse;
+using cx::rt::algorithm::lower_bound;
+using cx::rt::algorithm::binary_search;
+using cx::rt::algorithm::remove;
+}

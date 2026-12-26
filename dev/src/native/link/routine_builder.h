@@ -25,7 +25,9 @@ struct DataWord
 class RuntimeProgram
 {
 public:
-	explicit RuntimeProgram(lowir::Program& program) : program_(program) {}
+	explicit RuntimeProgram(lowir::Program& program, bool thread_state_tls = false, bool mapped_allocation = false)
+        : program_(program), thread_state_tls_(thread_state_tls), mapped_allocation_(mapped_allocation) {}
+    bool mapped_allocation() const { return mapped_allocation_; }
 
 	lowir::Program& program() { return program_; }
 	lowir::NameId name(const char* spelling);
@@ -37,6 +39,7 @@ public:
 	// A global: a definition of `bytes` zero bytes (8-aligned) or a
 	// declaration (bytes == 0).
 	lowir::SymbolId global(const char* name, uint64_t bytes);
+	lowir::SymbolId thread_state(const char* name, uint64_t bytes);
 	// A read-only global of 8-byte items, or of a string's bytes and NUL.
 	lowir::SymbolId words(const char* name, std::initializer_list<DataWord> items);
 	lowir::SymbolId string(const char* name, const char* text);
@@ -45,6 +48,7 @@ public:
 
 private:
 	lowir::Program& program_;
+	bool thread_state_tls_, mapped_allocation_;
 };
 
 class RoutineBuilder
@@ -65,7 +69,9 @@ public:
 	lowir::Value at(lowir::Value base, int64_t offset);
 	lowir::Value at(lowir::Value base, lowir::Value offset);
 	lowir::Value load(Kind kind, lowir::Value address, int64_t offset = 0);
-	void store(Kind kind, lowir::Value value, lowir::Value address, int64_t offset = 0);
+    void store(Kind kind, lowir::Value value, lowir::Value address, int64_t offset = 0);
+    lowir::Value atomic_acquire(Kind kind,lowir::Value address);
+    lowir::Value atomic_compare_exchange(Kind kind,lowir::Value address,lowir::SlotId expected,lowir::Value desired);
 	lowir::Value address(lowir::SymbolId symbol);
 	lowir::Value slot_address(lowir::SlotId slot);
 

@@ -4,7 +4,6 @@
 
 #include "sema/integral_arithmetic.h"
 #include "sema/semantic_types.h"
-#include "sema/subobject_address.h"
 
 namespace syntax {
 struct LiteralExpr;
@@ -18,6 +17,7 @@ struct LiteralExpr;
 namespace sema {
 
 struct DataMember;
+struct UnionSelection;
 struct CArrayConstant;
 struct VariableEntity;
 struct FunctionEntity;

@@ -130,7 +130,18 @@ void Assembler::symbol_immediate(
 
 void Assembler::displacement32(const RM& rm)
 {
-	if (rm.absolute_symbol)
+    if (rm.tls_offset) {
+        CodeFixup fixup{};
+        fixup.offset = size();
+        fixup.target = rm.symbol;
+        fixup.addend = rm.disp;
+        fixup.end = 4;
+        fixup.kind = FixupKind::TpOff;
+        fixups_.push_back(fixup);
+        imm(0, 4);
+        return;
+    }
+    if (rm.absolute_symbol)
 		symbol_immediate(rm.symbol, rm.disp, 4, !rm.address32, rm.subtrahend);
 	else
 		imm(rm.disp, 4);
@@ -167,8 +178,13 @@ void Assembler::memory16(unsigned reg_field, const RM& rm)
 void Assembler::op(uint8_t prefix, bool rex_w, uint32_t opcode, unsigned opcode_bytes, unsigned reg, const RM& rm,
 	bool byte_regs, unsigned imm_bytes)
 {
-	if (word_mode_ != 64)
-		return op_legacy(prefix, opcode, opcode_bytes, reg, rm, byte_regs, imm_bytes);
+    if (rm.tls_offset && (word_mode_ != 64 || rm.is_reg ||
+        rm.base != kNoReg || rm.index != kNoReg || rm.ip_relative ||
+        rm.absolute_symbol || rm.address16 || rm.address32 || rm.label != kNoLabel ||
+        rm.symbol == kNoLabel))
+        throw BackendError("invalid direct TLS memory operand");
+    if (word_mode_ != 64)
+        return op_legacy(prefix, opcode, opcode_bytes, reg, rm, byte_regs, imm_bytes);
 	op_bytes(prefix, rex_w, opcode, opcode_bytes, reg, rm, byte_regs, imm_bytes);
 }
 
@@ -278,9 +294,10 @@ void Assembler::byte_operation(
 __attribute__((always_inline)) inline void Assembler::op_bytes(uint8_t prefix, bool rex_w, uint32_t opcode,
 	unsigned opcode_bytes, unsigned reg, const RM& rm, bool byte_regs, unsigned imm_bytes)
 {
-	if (prefix != 0)
-		byte(prefix);
-	uint8_t rex = static_cast<uint8_t>(0x40 | (rex_w ? 8 : 0) | ((reg & 8) ? 4 : 0));
+    if (rm.tls_offset) byte(0x64); // FS segment, no scratch GPR
+    if (prefix != 0)
+        byte(prefix);
+    uint8_t rex = static_cast<uint8_t>(0x40 | (rex_w ? 8 : 0) | ((reg & 8) ? 4 : 0));
 	bool force = false;
 	if (rm.is_reg)
 	{

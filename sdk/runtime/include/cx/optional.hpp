@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if defined(CX_NATIVE_SELECTED_OPTIONAL)
+#include <cx/native_optional.hpp>
+#else
 #if __STDC_HOSTED__
 #error "cx/optional.hpp is the freestanding owning optional; use <optional> when hosted"
 #endif
@@ -289,3 +292,5 @@ template<class T> struct hash<optional<T>> {
 };
 }
 #include "optional_ref.hpp"
+
+#endif // CX_NATIVE_SELECTED_OPTIONAL

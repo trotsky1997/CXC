@@ -7,12 +7,27 @@
 #define _GLIBCXX_FORWARD_LIST 1
 #include "linked_container.hpp"
 
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+namespace cx::cli { template<class T> class StableAppend; }
+#endif
+
 namespace std {
 template<class T, class Allocator = allocator<T>>
 class forward_list {
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+    static_assert(cx::rt::is_same<Allocator,allocator<T>>::value,
+                  "selected forward_list requires actual std::allocator<T>");
+    static_assert(cx::rt::is_same<T,cx::rt::remove_cv_t<T>>::value &&
+                  !cx::rt::native_unique_detail::array_type<T>::value &&
+                  !cx::rt::is_reference<T>::value && !cx::rt::is_same<T,void>::value,
+                  "selected forward_list requires unqualified nonarray object");
+    static_assert(noexcept(cx::rt::declval<T&>().~T()),"selected element destruction must be nonthrowing");
+    static_assert(alignof(T)<=16,"selected element alignment exceeds actual provider");
+#else
     static_assert(is_same_v<Allocator, allocator<T>>, "self forward_list supports std::allocator");
     static_assert(is_object_v<T> && !is_array_v<T> && is_same_v<T, remove_cv_t<T>>
         && is_nothrow_destructible_v<T>, "forward_list needs an unqualified object with noexcept destruction");
+#endif
     struct node_base { node_base* next; bool value; };
     struct node : node_base {
         T item;
@@ -25,8 +40,10 @@ class forward_list {
     static const T& value(const node_base* position) noexcept { return static_cast<const node*>(position)->item; }
     void room(size_t count) const { if (count > max_size() - size_) cx::detail::linked::failure(); }
     void take(forward_list& other) noexcept {
-        before_.next = std::exchange(other.before_.next, nullptr);
-        size_ = std::exchange(other.size_, 0);
+        before_.next = other.before_.next;
+        size_ = other.size_;
+        other.before_.next = nullptr;
+        other.size_ = 0;
     }
     template<bool ReadOnly> class cursor {
         friend class forward_list;
@@ -69,6 +86,29 @@ public:
 
     forward_list() noexcept = default;
     explicit forward_list(const Allocator&) noexcept {}
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+    // Real staged copy: own all completed nodes until transfer. A
+    // throwing element copy leaves the destination untouched.
+    forward_list(const forward_list& other) requires requires(const T& x) { T(x); } {
+        forward_list staged;
+        auto tail = staged.before_begin();
+        for (auto i=other.begin();i!=other.end();++i)
+            tail=staged.emplace_after(tail,*i);
+        take(staged);
+    }
+    forward_list(const forward_list&) requires (!requires(const T& x) { T(x); }) = delete;
+    forward_list(forward_list&& other) noexcept { take(other); }
+    ~forward_list() noexcept { clear(); }
+    forward_list& operator=(const forward_list& other) requires requires(const T& x) { T(x); } {
+        if(this!=&other) { forward_list staged(other); clear(); take(staged); }
+        return *this;
+    }
+    forward_list& operator=(const forward_list&) requires (!requires(const T& x) { T(x); }) = delete;
+    forward_list& operator=(forward_list&& other) noexcept {
+        if(this!=&other) { clear(); take(other); }
+        return *this;
+    }
+#else
     explicit forward_list(size_type count, const Allocator& = Allocator()) requires is_default_constructible_v<T> {
         room(count); forward_list staged; auto position = staged.before_begin();
         while (count--) position = staged.emplace_after(position);
@@ -98,6 +138,7 @@ public:
         if (this != &other) { clear(); take(other); } return *this;
     }
     forward_list& operator=(initializer_list<T> values) requires is_copy_constructible_v<T> { assign(values); return *this; }
+#endif
     allocator_type get_allocator() const noexcept { return {}; }
 
     iterator before_begin() noexcept { return iterator(&before_); }
@@ -114,6 +155,12 @@ public:
     reference front() { if (empty()) cx::detail::linked::failure(); return value(before_.next); }
     const_reference front() const { if (empty()) cx::detail::linked::failure(); return value(before_.next); }
 
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+private: // No public arbitrary-position mutation in this selected scope.
+    // Integrated CLI declaration owner maintains its own live tail. It never
+    // accepts an arbitrary caller iterator; grant only the matching T role.
+    friend class ::cx::cli::StableAppend<T>;
+#endif
     template<class... Args> iterator emplace_after(const_iterator position, Args&&... args) {
         if (!position.position_) cx::detail::linked::failure();
         room(1);
@@ -122,7 +169,15 @@ public:
         position.position_->next = created;
         ++size_; return iterator(created);
     }
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+public:
+#endif
     template<class... Args> reference emplace_front(Args&&... args) { return *emplace_after(before_begin(), std::forward<Args>(args)...); }
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+    void push_front(const T& item) requires requires(const T& x) { T(x); } { emplace_front(item); }
+    void push_front(T&& item) requires requires(T&& x) { T(std::move(x)); } { emplace_front(std::move(item)); }
+private:
+#else
     void push_front(const T& item) requires is_copy_constructible_v<T> { emplace_front(item); }
     void push_front(T&& item) requires is_move_constructible_v<T> { emplace_front(std::move(item)); }
     iterator insert_after(const_iterator position, const T& item) requires is_copy_constructible_v<T> { return emplace_after(position, item); }
@@ -152,6 +207,7 @@ public:
         return insert_after(position, ranges::begin(range), ranges::end(range));
     }
     template<ranges::input_range R> void prepend_range(R&& range) { insert_range_after(before_begin(), std::forward<R>(range)); }
+#endif
     iterator erase_after(const_iterator position) noexcept {
         if (!position.position_ || !position.position_->next) cx::detail::linked::failure();
         auto* removed = position.position_->next;
@@ -159,13 +215,19 @@ public:
         position.position_->next = next;
         --size_; cx::detail::linked::destroy(static_cast<node*>(removed)); return iterator(next);
     }
+#ifndef CX_NATIVE_SELECTED_FORWARD_LIST
     iterator erase_after(const_iterator first, const_iterator last) noexcept {
         if (!first.position_) cx::detail::linked::failure();
         while (first.position_->next != last.position_) erase_after(first);
         return iterator(last.position_);
     }
+#endif
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+public:
+#endif
     void pop_front() noexcept { if (empty()) cx::detail::linked::failure(); erase_after(before_begin()); }
     void clear() noexcept { while (size_) pop_front(); }
+#ifndef CX_NATIVE_SELECTED_FORWARD_LIST
     void resize(size_type count) requires is_default_constructible_v<T> {
         auto position = before_begin(); size_type retained = 0;
         while (retained < count && position.position_->next) { ++position; ++retained; }
@@ -286,7 +348,9 @@ public:
             [](const T& x, const T& y) { return cx::detail::linked::compare(x, y); });
     }
     friend void swap(forward_list& a, forward_list& b) noexcept { a.swap(b); }
+#endif
 };
+#ifndef CX_NATIVE_SELECTED_FORWARD_LIST
 template<input_iterator It, sentinel_for<It> End, class Alloc = allocator<iter_value_t<It>>>
 forward_list(It, End, Alloc = Alloc()) -> forward_list<iter_value_t<It>, Alloc>;
 template<ranges::input_range R, class Alloc = allocator<ranges::range_value_t<R>>>
@@ -297,5 +361,6 @@ template<class T, class Alloc, class U = T> typename forward_list<T, Alloc>::siz
 template<class T, class Alloc, class Predicate> typename forward_list<T, Alloc>::size_type erase_if(forward_list<T, Alloc>& values, Predicate predicate) {
     return values.remove_if(std::move(predicate));
 }
+#endif
 }
 #endif

@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Explicit finite selected Native scope: accumulate only.
+#include <cx/native_accumulate.hpp>

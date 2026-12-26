@@ -165,6 +165,9 @@ public:
 
 	void allocation();
 	void exit_handlers();
+    void thread_safe_guards();
+    void process_leases();
+    Value guard_owner(RoutineBuilder& r,BlockId invalid);
 	void exceptions();
 	void dynamic_cast_member();
 	void bad_cast();
@@ -181,7 +184,10 @@ private:
 	SymbolId terminate() { return fn("_ZSt9terminatev", Kind::Void, {}, false); }
 	void size_class(RoutineBuilder& r, Value total, SlotId rounded, SlotId offset);
 	void copy_words(RoutineBuilder& r, Value to, Value from, Value bytes);
-	void c_allocation(SymbolId allocate_symbol, SymbolId release_symbol);
+    void c_allocation(SymbolId allocate_symbol, SymbolId release_symbol);
+    void mapped_allocators(SymbolId allocate_symbol,SymbolId release_symbol);
+    Value checked_mapping_size(RoutineBuilder& r,Value header);
+    Value rounded_mapping_size(RoutineBuilder& r,Value amount,BlockId failed);
 	void type_kind();
 	void type_equal();
 	void find_base();
@@ -216,15 +222,89 @@ void Support::size_class(RoutineBuilder& r, Value total, SlotId rounded, SlotId 
 	r.enter(done);
 }
 
+// Linux x64 independent owned mappings. Both header words belong to the
+// same allocation: rounded usable bytes and exact requested map extent.
+// The caller supplies a live pointer from this allocator; no claim is
+// made that arbitrary/freed pointers can be read safely.
+Value Support::checked_mapping_size(RoutineBuilder& r,Value header)
+{
+    const Value size=r.load(Kind::I64,header);
+    const Value extent=r.load(Kind::I64,header,8);
+    const BlockId lower=r.block(),aligned=r.block(),exact=r.block(),good=r.block(),invalid=r.block();
+    r.branch(r.compare(ComparePredicate::Uge,Kind::I64,size,r.integer(16)),lower,invalid);
+    r.enter(lower);
+    r.branch(r.compare(ComparePredicate::Ule,Kind::I64,size,r.integer(kSizeLimit-kHeaderBytes)),aligned,invalid);
+    r.enter(aligned);
+    r.branch(r.equal(Kind::I64,r.binary(BinaryOp::And,Kind::I64,size,r.integer(15)),r.integer(0)),exact,invalid);
+    r.enter(exact);
+    r.branch(r.equal(Kind::I64,extent,r.add(Kind::I64,size,r.integer(kHeaderBytes))),good,invalid);
+    r.enter(invalid);
+    r.call(Kind::Void,terminate(),{});
+    r.unreachable();
+    r.enter(good);
+    return size;
+}
+
+Value Support::rounded_mapping_size(RoutineBuilder& r,Value amount,BlockId failed)
+{
+    const SlotId size=r.local(Kind::I64);
+    const BlockId valid=r.block(),zero=r.block(),nonzero=r.block(),done=r.block();
+    r.branch(r.compare(ComparePredicate::Ule,Kind::I64,amount,r.integer(kSizeLimit-kHeaderBytes)),valid,failed);
+    r.enter(valid);
+    r.branch(r.equal(Kind::I64,amount,r.integer(0)),zero,nonzero);
+    r.enter(zero);
+    r.write(Kind::I64,size,r.integer(16));r.jump(done);
+    r.enter(nonzero);
+    r.write(Kind::I64,size,r.binary(BinaryOp::And,Kind::I64,r.add(Kind::I64,amount,r.integer(15)),r.integer(-16)));
+    r.jump(done);
+    r.enter(done);
+    return r.read(Kind::I64,size);
+}
+
+void Support::mapped_allocators(SymbolId allocate_symbol,SymbolId release_symbol)
+{
+    const SymbolId mmap=fn("__cppgm_mmap",Kind::Ptr,{Kind::I64},false);
+    const SymbolId munmap=fn("__cppgm_munmap",Kind::I64,{Kind::Ptr,Kind::I64},false);
+    {
+        RoutineBuilder r(runtime_.program(),allocate_symbol);
+        const BlockId failed=r.block(),mapped=r.block();
+        const Value size=rounded_mapping_size(r,r.param(0),failed);
+        const Value extent=r.add(Kind::I64,size,r.integer(kHeaderBytes));
+        const Value base=r.call(Kind::Ptr,mmap,{extent});
+        r.branch(r.equal(Kind::Ptr,base,r.integer(0)),failed,mapped);
+        r.enter(failed);r.ret(Kind::Ptr,r.integer(0));
+        r.enter(mapped);
+        r.store(Kind::I64,size,base);
+        r.store(Kind::I64,extent,base,8);
+        r.ret(Kind::Ptr,r.at(base,kHeaderBytes));
+    }
+    {
+        RoutineBuilder r(runtime_.program(),release_symbol);
+        const BlockId some=r.block(),done=r.block(),failed=r.block();
+        r.branch(r.equal(Kind::Ptr,r.param(0),r.integer(0)),done,some);
+        r.enter(some);
+        const Value header=r.at(r.param(0),-kHeaderBytes);
+        const Value size=checked_mapping_size(r,header);
+        const Value status=r.call(Kind::I64,munmap,{header,r.add(Kind::I64,size,r.integer(kHeaderBytes))});
+        r.branch(r.equal(Kind::I64,status,r.integer(0)),done,failed);
+        r.enter(failed);r.call(Kind::Void,terminate(),{});r.unreachable();
+        r.enter(done);r.ret();
+    }
+}
+
 void Support::allocation()
 {
-	const SymbolId next = runtime_.global("__cppgm_heap_next", 8);
+    const SymbolId allocate_symbol = fn("__cppgm_allocate", Kind::Ptr, { Kind::I64 }, true);
+    const SymbolId release_symbol = fn("__cppgm_release", Kind::Void, { Kind::Ptr }, true);
+    if (runtime_.mapped_allocation()) mapped_allocators(allocate_symbol,release_symbol);
+    else {
+    // Existing non-Linux single-thread pool; not used by Linux native links.
+    const SymbolId next = runtime_.global("__cppgm_heap_next", 8);
 	const SymbolId end = runtime_.global("__cppgm_heap_end", 8);
 	const SymbolId small = runtime_.global("__cppgm_free_small", 8 * (kSmallLimit / 16 + 1));
 	const SymbolId medium = runtime_.global("__cppgm_free_medium", 8 * 8);
 	const SymbolId mmap = fn("__cppgm_mmap", Kind::Ptr, { Kind::I64 }, false);
 	const SymbolId munmap = fn("__cppgm_munmap", Kind::Void, { Kind::Ptr, Kind::I64 }, false);
-	const SymbolId allocate_symbol = fn("__cppgm_allocate", Kind::Ptr, { Kind::I64 }, true);
 	{
 		RoutineBuilder r(runtime_.program(), allocate_symbol);
 		const SlotId total = r.local(Kind::I64);
@@ -298,7 +378,6 @@ void Support::allocation()
 		r.enter(exhausted);
 		r.ret(Kind::Ptr, r.integer(0));
 	}
-	const SymbolId release_symbol = fn("__cppgm_release", Kind::Void, { Kind::Ptr }, true);
 	{
 		RoutineBuilder r(runtime_.program(), release_symbol);
 		const SlotId rounded = r.local(Kind::I64);
@@ -332,7 +411,8 @@ void Support::allocation()
 		r.call(Kind::Void, munmap, { header, r.add(Kind::I64, size, r.integer(kHeaderBytes)) });
 		r.ret();
 	}
-	// Operator new: exhaustion terminates (no std::bad_alloc).
+    } // non-Linux pool
+	// Default operator new: exhaustion terminates; selected provider owns typed failure.
 	const SymbolId operator_new = fn("__cppgm_operator_new", Kind::Ptr, { Kind::I64 }, true);
 	{
 		RoutineBuilder r(runtime_.program(), operator_new);
@@ -410,8 +490,13 @@ void Support::c_allocation(SymbolId allocate_symbol, SymbolId release_symbol)
 		r.branch(r.equal(Kind::Ptr, block, r.integer(0)), failed, clear);
 		r.enter(failed);
 		r.ret(Kind::Ptr, r.integer(0));
-		r.enter(clear);
-		const Value block_bytes = r.load(Kind::I64, block, -kHeaderBytes);
+        r.enter(clear);
+        if(runtime_.mapped_allocation()) {
+            // Fresh anonymous mapping is already zero; the allocation
+            // header is outside the returned payload.
+            r.ret(Kind::Ptr,block);
+        } else {
+        const Value block_bytes = r.load(Kind::I64, block, -kHeaderBytes);
 		const BlockId reused = r.block(), zeroed = r.block();
 		r.branch(r.compare(ComparePredicate::Ugt, Kind::I64, block_bytes, r.integer(kMediumLimit)), zeroed, reused);
 		r.enter(reused);
@@ -419,22 +504,39 @@ void Support::c_allocation(SymbolId allocate_symbol, SymbolId release_symbol)
 		r.jump(zeroed);
 		r.enter(zeroed);
 		r.ret(Kind::Ptr, block);
+        }
 	}
 	{
 		RoutineBuilder r(runtime_.program(), fn("realloc", Kind::Ptr, { Kind::Ptr, Kind::I64 }, true));
 		const BlockId fresh = r.block(), existing = r.block(), grow = r.block(), keep = r.block(), failed = r.block();
-		const BlockId copy = r.block();
 		r.branch(r.equal(Kind::Ptr, r.param(0), r.integer(0)), fresh, existing);
 		r.enter(fresh);
 		r.ret(Kind::Ptr, r.call(Kind::Ptr, allocate_symbol, { r.param(1) }));
-		r.enter(existing);
-		const Value old_bytes = r.load(Kind::I64, r.param(0), -kHeaderBytes);
+        r.enter(existing);
+        const Value owned_header=r.at(r.param(0),-kHeaderBytes);
+        const Value old_bytes=runtime_.mapped_allocation()?checked_mapping_size(r,owned_header):
+            r.load(Kind::I64,owned_header);
 		r.branch(r.compare(ComparePredicate::Ule, Kind::I64, r.param(1), old_bytes), keep, grow);
 		r.enter(keep);
 		r.ret(Kind::Ptr, r.param(0));
 		r.enter(grow);
-		const SymbolId mremap = fn("__cppgm_mremap", Kind::Ptr, { Kind::Ptr, Kind::I64, Kind::I64 }, false);
-		const BlockId sized = r.block(), remap = r.block(), move = r.block(), remapped = r.block();
+        const SymbolId mremap = fn("__cppgm_mremap", Kind::Ptr, { Kind::Ptr, Kind::I64, Kind::I64 }, false);
+        if(runtime_.mapped_allocation()) {
+            // One independently owned mapping; mremap failure preserves
+            // both the original mapping and its untouched header.
+            const Value new_bytes=rounded_mapping_size(r,r.param(1),failed);
+            const Value new_extent=r.add(Kind::I64,new_bytes,r.integer(kHeaderBytes));
+            const Value mapping=r.call(Kind::Ptr,mremap,{owned_header,r.add(Kind::I64,old_bytes,r.integer(kHeaderBytes)),new_extent});
+            const BlockId remapped=r.block();
+            r.branch(r.equal(Kind::Ptr,mapping,r.integer(0)),failed,remapped);
+            r.enter(failed);r.ret(Kind::Ptr,r.integer(0));
+            r.enter(remapped);
+            r.store(Kind::I64,new_bytes,mapping);
+            r.store(Kind::I64,new_extent,mapping,8);
+            r.ret(Kind::Ptr,r.at(mapping,kHeaderBytes));
+        } else {
+        const BlockId copy=r.block();
+        const BlockId sized = r.block(), remap = r.block(), move = r.block(), remapped = r.block();
 		r.branch(r.compare(ComparePredicate::Ugt, Kind::I64, old_bytes, r.integer(kMediumLimit)), sized, move);
 		r.enter(sized);
 		r.branch(r.compare(ComparePredicate::Ult, Kind::I64, r.param(1), r.integer(kSizeLimit)), remap, move);
@@ -458,14 +560,155 @@ void Support::c_allocation(SymbolId allocate_symbol, SymbolId release_symbol)
 		copy_words(r, block, r.param(0), old_bytes);
 		r.call(Kind::Void, release_symbol, { r.param(0) });
 		r.ret(Kind::Ptr, block);
+        }
 	}
 }
 
 // --------------------------------------------------------- exit handlers
 
+Value Support::guard_owner(RoutineBuilder& r,BlockId invalid)
+{
+    const Value tid=r.call(Kind::I64,fn("__cppgm_guard_tid",Kind::I64,{},false),{});
+    const BlockId positive=r.block(),valid=r.block();
+    r.branch(r.compare(ComparePredicate::Ugt,Kind::I64,tid,r.integer(0)),positive,invalid);
+    r.enter(positive);
+    r.branch(r.compare(ComparePredicate::Ule,Kind::I64,tid,r.integer(0x7fffffff)),valid,invalid);
+    r.enter(valid);
+    return r.binary(BinaryOp::Or,Kind::I64,r.binary(BinaryOp::Shl,Kind::I64,tid,r.integer(32)),r.integer(0x100));
+}
+
+void Support::thread_safe_guards()
+{
+    // ABI guard: first byte stays zero until complete. Low word 0x100
+    // means initializing; high word is the one current Linux TID owner.
+    // Only exact owner may publish or abort; recursive acquire terminates.
+    const SymbolId wait=fn("__cppgm_guard_wait",Kind::I64,{Kind::Ptr},false);
+    const SymbolId wake=fn("__cppgm_guard_wake",Kind::I64,{Kind::Ptr},false);
+    {
+        RoutineBuilder r(runtime_.program(),fn("__cxa_guard_acquire",Kind::I32,{Kind::Ptr},true));
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId init=r.block(),done=r.block(),retry=r.block(),claim=r.block(),observe=r.block();
+        const BlockId pending=r.block(),other=r.block(),wait_for_owner=r.block(),check_again=r.block(),check_intr=r.block(),invalid=r.block(),acquired=r.block();
+        const Value first=r.atomic_acquire(Kind::I64,r.param(0));
+        r.branch(r.equal(Kind::I64,first,r.integer(1)),done,init);
+        r.enter(init);
+        const Value owner=guard_owner(r,invalid);
+        r.jump(retry);
+        r.enter(retry);
+        const Value state=r.atomic_acquire(Kind::I64,r.param(0));
+        r.branch(r.equal(Kind::I64,state,r.integer(1)),done,observe);
+        r.enter(observe);
+        r.branch(r.equal(Kind::I64,state,r.integer(0)),claim,pending);
+        r.enter(claim);
+        r.write(Kind::I64,expected,r.integer(0));
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,owner),acquired,retry);
+        r.enter(acquired);r.ret(Kind::I32,r.integer(1));
+        r.enter(pending);
+        const Value low=r.binary(BinaryOp::And,Kind::I64,state,r.integer(0xffffffffLL));
+        r.branch(r.equal(Kind::I64,low,r.integer(0x100)),other,invalid);
+        r.enter(other);
+        // Valid owner TID in [1, INT_MAX]; same thread would deadlock.
+        const Value high=r.binary(BinaryOp::UShr,Kind::I64,state,r.integer(32));
+        const BlockId range=r.block(),not_self=r.block();
+        r.branch(r.compare(ComparePredicate::Ugt,Kind::I64,high,r.integer(0)),range,invalid);
+        r.enter(range);
+        r.branch(r.compare(ComparePredicate::Ule,Kind::I64,high,r.integer(0x7fffffff)),not_self,invalid);
+        r.enter(not_self);
+        r.branch(r.equal(Kind::I64,state,owner),invalid,wait_for_owner);
+        r.enter(wait_for_owner);
+        const Value status=r.call(Kind::I64,wait,{r.param(0)});
+        r.branch(r.equal(Kind::I64,status,r.integer(0)),retry,check_again);
+        r.enter(check_again);
+        r.branch(r.equal(Kind::I64,status,r.integer(-11)),retry,check_intr);
+        r.enter(check_intr);
+        r.branch(r.equal(Kind::I64,status,r.integer(-4)),retry,invalid);
+        r.enter(invalid);r.call(Kind::Void,terminate(),{});r.unreachable();
+        r.enter(done);r.ret(Kind::I32,r.integer(0));
+    }
+    for(unsigned publish=0;publish<2;++publish) {
+        RoutineBuilder r(runtime_.program(),fn(publish?"__cxa_guard_release":"__cxa_guard_abort",Kind::Void,{Kind::Ptr},true));
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId invalid=r.block(),changed=r.block(),done=r.block();
+        const Value owner=guard_owner(r,invalid);
+        r.write(Kind::I64,expected,owner);
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,r.integer(publish)),changed,invalid);
+        r.enter(changed);
+        const Value status=r.call(Kind::I64,wake,{r.param(0)});
+        r.branch(r.compare(ComparePredicate::Ge,Kind::I64,status,r.integer(0)),done,invalid);
+        r.enter(invalid);r.call(Kind::Void,terminate(),{});r.unreachable();
+        r.enter(done);r.ret();
+    }
+}
+
+void Support::process_leases()
+{
+    // Per-owner stable eight-byte token: 0 unused,3 reserving,1 live,2 retired.
+    // Process count: 0..INT_MAX, UINT64_MAX permanently sealed. A token
+    // never becomes reusable; a fresh owner record has a new zero lifetime.
+    const SymbolId state=runtime_.global("__cppgm_worker_state",8);
+    {
+        RoutineBuilder r(runtime_.program(),fn("__cppgm_worker_reserve",Kind::I32,{Kind::Ptr},true));
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId claim=r.block(),retry=r.block(),increment=r.block(),retire=r.block(),publish=r.block(),
+                      refused=r.block(),accepted=r.block(),invalid=r.block();
+        const Value count=r.address(state);
+        r.branch(r.equal(Kind::Ptr,r.param(0),r.integer(0)),refused,claim);
+        r.enter(claim);
+        r.write(Kind::I64,expected,r.integer(0));
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,r.integer(3)),retry,refused);
+        r.enter(retry);
+        const Value active=r.atomic_acquire(Kind::I64,count);
+        r.branch(r.compare(ComparePredicate::Ult,Kind::I64,active,r.integer(0x7fffffff)),increment,retire);
+        r.enter(increment);
+        r.write(Kind::I64,expected,active);
+        r.branch(r.atomic_compare_exchange(Kind::I64,count,expected,r.add(Kind::I64,active,r.integer(1))),publish,retry);
+        r.enter(publish);
+        r.write(Kind::I64,expected,r.integer(3));
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,r.integer(1)),accepted,invalid);
+        r.enter(accepted);r.ret(Kind::I32,r.integer(1));
+        r.enter(retire);
+        r.write(Kind::I64,expected,r.integer(3));
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,r.integer(2)),refused,invalid);
+        r.enter(refused);r.ret(Kind::I32,r.integer(0));
+        r.enter(invalid);r.call(Kind::Void,terminate(),{});r.unreachable();
+    }
+    {
+        RoutineBuilder r(runtime_.program(),fn("__cppgm_worker_release",Kind::Void,{Kind::Ptr},true));
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId claim=r.block(),retry=r.block(),bounded=r.block(),decrement=r.block(),done=r.block(),invalid=r.block();
+        const Value count=r.address(state);
+        r.branch(r.equal(Kind::Ptr,r.param(0),r.integer(0)),invalid,claim);
+        r.enter(claim);
+        r.write(Kind::I64,expected,r.integer(1));
+        // Duplicate release cannot consume a different owner's count.
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.param(0),expected,r.integer(2)),retry,invalid);
+        r.enter(retry);
+        const Value active=r.atomic_acquire(Kind::I64,count);
+        r.branch(r.compare(ComparePredicate::Ugt,Kind::I64,active,r.integer(0)),bounded,invalid);
+        r.enter(bounded);
+        r.branch(r.compare(ComparePredicate::Ule,Kind::I64,active,r.integer(0x7fffffff)),decrement,invalid);
+        r.enter(decrement);
+        r.write(Kind::I64,expected,active);
+        r.branch(r.atomic_compare_exchange(Kind::I64,count,expected,r.add(Kind::I64,active,r.integer(-1))),done,retry);
+        r.enter(done);r.ret();
+        r.enter(invalid);r.call(Kind::Void,terminate(),{});r.unreachable();
+    }
+    {
+        RoutineBuilder r(runtime_.program(),fn("__cppgm_begin_process_exit",Kind::Void,{},true));
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId done=r.block(),invalid=r.block();
+        r.write(Kind::I64,expected,r.integer(0));
+        r.branch(r.atomic_compare_exchange(Kind::I64,r.address(state),expected,r.integer(-1)),done,invalid);
+        r.enter(done);r.ret();
+        r.enter(invalid);r.call(Kind::Void,terminate(),{});r.unreachable();
+    }
+}
+
 void Support::exit_handlers()
 {
-	// Itanium 3.3.2 guards (single-threaded): acquire answers whether the
+    if(runtime_.mapped_allocation()) {thread_safe_guards();process_leases();}
+    else {
+    // Itanium 3.3.3 guards (non-Linux single-threaded): acquire answers whether the
 	// object still needs initializing (byte 0 clear), release sets byte 0,
 	// abort leaves it clear.
 	{
@@ -486,10 +729,11 @@ void Support::exit_handlers()
 		RoutineBuilder r(runtime_.program(), fn("__cxa_guard_abort", Kind::Void, { Kind::Ptr }, true));
 		r.ret();
 	}
+    } // existing non-Linux single-thread guard
 	// atexit's and __cxa_atexit's list, and __cxa_thread_atexit's (the one
 	// thread's objects, which __cppgm_exit destroys first, 3.6.3p1).
 	const SymbolId head = runtime_.global("__cppgm_atexit_head", 0);
-	const SymbolId thread_head = runtime_.global("__cppgm_thread_atexit_head", 0);
+	const SymbolId thread_head = runtime_.thread_state("__cppgm_thread_atexit_head", 0);
 	const SymbolId symbols[4] = { fn("atexit", Kind::I32, { Kind::Ptr }, true),
 		fn("__cxa_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
 		fn("__cxa_thread_atexit", Kind::I32, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true),
@@ -500,12 +744,22 @@ void Support::exit_handlers()
 		// ABI entry points share the thread list drained before static exits.
 		const SymbolId list = k >= 2 ? thread_head : head;
 		RoutineBuilder r(runtime_.program(), symbols[k]);
-		const Value node = r.call(Kind::Ptr, allocate(), { r.integer(24) });
-		r.store(Kind::Ptr, r.param(0), node);
-		const Value next = r.load(Kind::Ptr, r.address(list));
-		r.store(Kind::Ptr, next, node, 8);
-		r.store(Kind::Ptr, k == 0 ? r.integer(0) : r.param(1), node, 16);
-		r.store(Kind::Ptr, node, r.address(list));
+        const Value node = r.call(Kind::Ptr, allocate(), { r.integer(24) });
+        const BlockId registered = r.block(), exhausted = r.block();
+        r.branch(r.equal(Kind::Ptr, node, r.integer(0)), exhausted, registered);
+        r.enter(exhausted);
+        r.ret(Kind::I32, r.integer(-1));
+        r.enter(registered);
+        r.store(Kind::Ptr, r.param(0), node);
+        r.store(Kind::Ptr, k == 0 ? r.integer(0) : r.param(1), node, 16);
+        if(runtime_.mapped_allocation() && k<2) {
+            // Actual CAS push of the fully initialized process node.
+            r.call(Kind::Void,fn("__cppgm_process_atexit_push",Kind::Void,{Kind::Ptr},false),{node});
+        } else {
+            const Value next = r.load(Kind::Ptr, r.address(list));
+            r.store(Kind::Ptr, next, node, 8);
+            r.store(Kind::Ptr, node, r.address(list));
+        }
 		r.ret(Kind::I32, r.integer(0));
 	}
 }
@@ -583,11 +837,11 @@ void Support::type_equal()
 // `object`, a virtual base its type information's address shifted.
 void Support::find_base()
 {
-	const SymbolId target = runtime_.global("__cppgm_search_target", 8);
-	const SymbolId count = runtime_.global("__cppgm_search_count", 8);
-	const SymbolId found = runtime_.global("__cppgm_search_address", 8);
-	const SymbolId reached = runtime_.global("__cppgm_search_public", 8);
-	const SymbolId ambiguous = runtime_.global("__cppgm_search_ambiguous", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_search_target", 8);
+	const SymbolId count = runtime_.thread_state("__cppgm_search_count", 8);
+	const SymbolId found = runtime_.thread_state("__cppgm_search_address", 8);
+	const SymbolId reached = runtime_.thread_state("__cppgm_search_public", 8);
+	const SymbolId ambiguous = runtime_.thread_state("__cppgm_search_ambiguous", 8);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId equal = fn("__cppgm_type_equal", Kind::I64, { Kind::Ptr, Kind::Ptr }, false);
 	const SymbolId symbol = fn("__cppgm_find_base", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::I64 }, true);
@@ -669,11 +923,11 @@ void Support::upcast()
 	const SymbolId find = fn("__cppgm_find_base", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::I64 }, false);
 	const SymbolId symbol = fn("__cppgm_upcast", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true);
 	RoutineBuilder r(runtime_.program(), symbol);
-	const SymbolId target = runtime_.global("__cppgm_search_target", 8);
-	const SymbolId count = runtime_.global("__cppgm_search_count", 8);
-	const SymbolId found = runtime_.global("__cppgm_search_address", 8);
-	const SymbolId reached = runtime_.global("__cppgm_search_public", 8);
-	const SymbolId ambiguous = runtime_.global("__cppgm_search_ambiguous", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_search_target", 8);
+	const SymbolId count = runtime_.thread_state("__cppgm_search_count", 8);
+	const SymbolId found = runtime_.thread_state("__cppgm_search_address", 8);
+	const SymbolId reached = runtime_.thread_state("__cppgm_search_public", 8);
+	const SymbolId ambiguous = runtime_.thread_state("__cppgm_search_ambiguous", 8);
 	r.store(Kind::Ptr, r.param(1), r.address(target));
 	r.store(Kind::I64, r.integer(0), r.address(count));
 	r.store(Kind::I64, r.integer(0), r.address(reached));
@@ -830,19 +1084,25 @@ void Support::exceptions()
 	find_base();
 	upcast();
 	do_catch();
-	const SymbolId payload = runtime_.global(kEhPayloadSymbol, 0);
-	const SymbolId selector = runtime_.global(kEhSelectorSymbol, 0);
-	const SymbolId caught = runtime_.global("__cppgm_eh_caught", 8);
-	const SymbolId in_flight = runtime_.global("__cppgm_eh_in_flight", 8);
+	const SymbolId payload = runtime_.thread_state(kEhPayloadSymbol, 0);
+	const SymbolId selector = runtime_.thread_state(kEhSelectorSymbol, 0);
+	const SymbolId caught = runtime_.thread_state("__cppgm_eh_caught", 8);
+	const SymbolId in_flight = runtime_.thread_state("__cppgm_eh_in_flight", 8);
 	const SymbolId dispatch = fn(kEhDispatchSymbol, Kind::Void, {}, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId matches = fn("__cppgm_do_catch", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr, Kind::I64 }, false);
 	{
 		// __cxa_allocate_exception(size): a zeroed header, then the object.
 		RoutineBuilder r(runtime_.program(), fn("__cxa_allocate_exception", Kind::Ptr, { Kind::I64 }, true));
-		const Value block = r.call(
-			Kind::Ptr, allocate(), { r.add(Kind::I64, r.param(0), r.integer(kExceptionHeader)) });
-		for (int64_t field = 0; field < kExceptionHeader; field += 8)
+        const BlockId valid=r.block(),allocated=r.block(),failed=r.block();
+        r.branch(r.compare(ComparePredicate::Ule,Kind::I64,r.param(0),r.integer(kSizeLimit-kHeaderBytes-kExceptionHeader)),valid,failed);
+        r.enter(valid);
+        const Value block = r.call(
+            Kind::Ptr, allocate(), { r.add(Kind::I64, r.param(0), r.integer(kExceptionHeader)) });
+        r.branch(r.equal(Kind::Ptr,block,r.integer(0)),failed,allocated);
+        r.enter(failed);r.call(Kind::Void,terminate(),{});r.unreachable();
+        r.enter(allocated);
+        for (int64_t field = 0; field < kExceptionHeader; field += 8)
 			r.store(Kind::I64, r.integer(0), block, field);
 		r.ret(Kind::Ptr, r.at(block, kExceptionHeader));
 	}
@@ -1040,15 +1300,15 @@ void Support::walk()
 {
 	const SymbolId equal = fn("__cppgm_type_equal", Kind::I64, { Kind::Ptr, Kind::Ptr }, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
-	const SymbolId target = runtime_.global("__cppgm_cast_target", 8);
-	const SymbolId source = runtime_.global("__cppgm_cast_source", 8);
-	const SymbolId source_type = runtime_.global("__cppgm_cast_source_type", 8);
-	const SymbolId source_public = runtime_.global("__cppgm_cast_source_public", 8);
-	const SymbolId down_count = runtime_.global("__cppgm_cast_down_count", 8);
-	const SymbolId down_address = runtime_.global("__cppgm_cast_down_address", 8);
-	const SymbolId cross_count = runtime_.global("__cppgm_cast_cross_count", 8);
-	const SymbolId cross_address = runtime_.global("__cppgm_cast_cross_address", 8);
-	const SymbolId cross_public = runtime_.global("__cppgm_cast_cross_public", 8);
+	const SymbolId target = runtime_.thread_state("__cppgm_cast_target", 8);
+	const SymbolId source = runtime_.thread_state("__cppgm_cast_source", 8);
+	const SymbolId source_type = runtime_.thread_state("__cppgm_cast_source_type", 8);
+	const SymbolId source_public = runtime_.thread_state("__cppgm_cast_source_public", 8);
+	const SymbolId down_count = runtime_.thread_state("__cppgm_cast_down_count", 8);
+	const SymbolId down_address = runtime_.thread_state("__cppgm_cast_down_address", 8);
+	const SymbolId cross_count = runtime_.thread_state("__cppgm_cast_cross_count", 8);
+	const SymbolId cross_address = runtime_.thread_state("__cppgm_cast_cross_address", 8);
+	const SymbolId cross_public = runtime_.thread_state("__cppgm_cast_cross_public", 8);
 	const SymbolId symbol = fn(
 		"__cppgm_cast_walk", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::I64, Kind::Ptr, Kind::I64 }, true);
 	RoutineBuilder r(runtime_.program(), symbol);
@@ -1174,30 +1434,30 @@ void Support::dynamic_cast_member()
 	r.ret(Kind::Ptr, r.integer(0));
 	r.enter(cast);
 	for (const char* name : state)
-		r.store(Kind::I64, r.integer(0), r.address(runtime_.global(name, 8)));
-	r.store(Kind::Ptr, r.param(0), r.address(runtime_.global("__cppgm_cast_source", 8)));
-	r.store(Kind::Ptr, r.param(1), r.address(runtime_.global("__cppgm_cast_source_type", 8)));
-	r.store(Kind::Ptr, r.param(2), r.address(runtime_.global("__cppgm_cast_target", 8)));
+		r.store(Kind::I64, r.integer(0), r.address(runtime_.thread_state(name, 8)));
+	r.store(Kind::Ptr, r.param(0), r.address(runtime_.thread_state("__cppgm_cast_source", 8)));
+	r.store(Kind::Ptr, r.param(1), r.address(runtime_.thread_state("__cppgm_cast_source_type", 8)));
+	r.store(Kind::Ptr, r.param(2), r.address(runtime_.thread_state("__cppgm_cast_target", 8)));
 	const Value vtable = r.load(Kind::Ptr, r.param(0));
 	const Value whole = r.at(r.param(0), r.load(Kind::I64, vtable, -16));
 	r.call(Kind::Void, walk_symbol, { r.load(Kind::Ptr, vtable, -8), whole, r.integer(1), r.integer(0), r.integer(0) });
 	const BlockId down = r.block(), not_down = r.block(), source_open = r.block(), unique = r.block();
 	const BlockId open = r.block(), fail = r.block();
 	r.branch(
-		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_down_count", 8))), r.integer(1)),
+		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_down_count", 8))), r.integer(1)),
 		down, not_down);
 	r.enter(down);
-	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.global("__cppgm_cast_down_address", 8))));
+	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.thread_state("__cppgm_cast_down_address", 8))));
 	r.enter(not_down);
-	r.branch(r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_source_public", 8))), source_open, fail);
+	r.branch(r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_source_public", 8))), source_open, fail);
 	r.enter(source_open);
 	r.branch(
-		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_cross_count", 8))), r.integer(1)),
+		r.equal(Kind::I64, r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_cross_count", 8))), r.integer(1)),
 		unique, fail);
 	r.enter(unique);
-	r.branch(r.load(Kind::I64, r.address(runtime_.global("__cppgm_cast_cross_public", 8))), open, fail);
+	r.branch(r.load(Kind::I64, r.address(runtime_.thread_state("__cppgm_cast_cross_public", 8))), open, fail);
 	r.enter(open);
-	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.global("__cppgm_cast_cross_address", 8))));
+	r.ret(Kind::Ptr, r.load(Kind::Ptr, r.address(runtime_.thread_state("__cppgm_cast_cross_address", 8))));
 	r.enter(fail);
 	r.ret(Kind::Ptr, r.integer(0));
 }

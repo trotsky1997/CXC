@@ -1,4 +1,5 @@
 #include "lower/program_lowering.h"
+#include "support/checked_u32_limit.h"
 
 #include "sema/integral_arithmetic.h"
 
@@ -338,11 +339,11 @@ lowir::DebugLocation ProgramLowering::debug_location(uint32_t location)
 			debug_file_name_ = intern(file.data(), static_cast<uint32_t>(file.size()));
 		debug_file_.swap(file);
 	}
-	const uint64_t line = positions_->line_of(location);
-	const uint64_t column = positions_->column_of(location);
-	if (debug_file_name_ == 0 || line == 0 || column == 0 || line > 0xffffffffu || column > 0xffffffffu)
+	const uint32_t line = checked_u32_limit(positions_->line_of(location));
+	const uint32_t column = checked_u32_limit(positions_->column_of(location));
+	if (debug_file_name_ == 0 || line == 0 || column == 0)
 		return none;
-	return lowir::DebugLocation{ debug_file_name_, static_cast<uint32_t>(line), static_cast<uint32_t>(column) };
+	return lowir::DebugLocation{ debug_file_name_, line, column };
 }
 
 void ProgramLowering::finish()

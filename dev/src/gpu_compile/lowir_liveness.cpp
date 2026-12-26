@@ -205,7 +205,8 @@ Outcome<LowirLiveness> analyze_lowir_liveness(const lowir::FunctionBody& body,
     result.block_ids = cfg.block_ids;
     result.live_in.resize(n);
     result.live_out.resize(n);
-    const std::size_t slices = std::max<std::size_t>(1, (body.temps.size() + 63) / 64);
+    const std::size_t word_slices = (body.temps.size() + 63) / 64;
+    const std::size_t slices = word_slices ? word_slices : 1;
     for (std::size_t slice = 0; slice < slices; ++slice) {
         const std::size_t base = slice * 64;
         std::fill(graph.generate.begin(), graph.generate.end(), 0);
@@ -229,7 +230,7 @@ Outcome<LowirLiveness> analyze_lowir_liveness(const lowir::FunctionBody& body,
             out.value = LowirLiveness{};
             return out;
         }
-        result.rounds = std::max(result.rounds, solved.value.rounds);
+        if (solved.value.rounds > result.rounds) result.rounds = solved.value.rounds;
         for (std::size_t b = 0; b < n; ++b) {
             const auto in = solved.value.values[b];
             std::uint64_t live_out = 0;

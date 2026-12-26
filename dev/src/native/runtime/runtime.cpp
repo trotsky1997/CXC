@@ -333,7 +333,7 @@ void emit_dispatcher(Image& image, const RuntimeSymbols& runtime)
 	const uint32_t next = a.new_label();
 	const uint32_t skip = a.new_label();
 	const uint32_t found = a.new_label();
-	a.mov_load(R11, RM::rip(runtime.eh_top, 0), 8, false);
+	a.mov_load(R11, runtime.eh_address(runtime.eh_top), 8, false);
 	a.bind(next);
 	a.op(0, true, 0x85, 1, R11, RM::r(R11)); // test r11, r11
 	a.jcc_short(CC_NE, skip);
@@ -346,14 +346,14 @@ void emit_dispatcher(Image& image, const RuntimeSymbols& runtime)
 	a.jmp_short(next);
 	a.bind(found);
 	a.alu_ri(1, RM::m(R11, kEhRbp), kEhActive, 1); // or byte [r11+saved rbp], active
-	a.mov_store(RM::rip(runtime.eh_top, 0), R11, 8);
+	a.mov_store(runtime.eh_address(runtime.eh_top), R11, 8);
 	const Reg saved[5] = { RBX, R12, R13, R14, R15 };
 	for (unsigned k = 0; k < 5; ++k)
 		a.mov_load(saved[k], RM::m(R11, kEhSaved + 8 * static_cast<int32_t>(k)), 8, false);
 	a.mov_load(RBP, RM::m(R11, kEhRbp), 8, false);
 	a.alu_ri(4, RM::r(RBP), ~static_cast<int32_t>(kEhStateBits), 8); // and rbp, ~state
 	a.mov_load(RSP, RM::m(R11, kEhRsp), 8, false);
-	a.mov_store_imm(RM::rip(runtime.eh_selector, 0), 0, 8);
+	a.mov_store_imm(runtime.eh_address(runtime.eh_selector), 0, 8);
 	a.op(0, false, 0xff, 1, 4, RM::m(R11, kEhTarget)); // jmp [r11+target]
 	a.resolve_labels();
 	image.add_code_fixups(a.fixups(), 0);

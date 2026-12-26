@@ -2,6 +2,7 @@
 
 #include "driver/host_environment.h"
 #include "driver/native_output_transaction.h"
+#include "driver/editor_facts_output.h"
 #include "gpu_compile/native_compile_facts.hpp"
 #include "driver/cli_value_options.h"
 #include "driver/host_link.h"
@@ -18,6 +19,7 @@
 #include "sema/semantics_dump.h"
 #include "sema/editor_facts_dump.h"
 #include "support/internal_error.h"
+#include "support/byte_output.h"
 #include "support/telemetry.h"
 #include "support/tool_errors.h"
 #include "support/tool_help_text.h"
@@ -25,13 +27,12 @@
 #include "syntax/module_intent_printer.h"
 #include "syntax/syntax_unit.h"
 
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstdlib>
-#include <ctime>
+#include "support/source_timestamp.h"
 #if CPPGM_TELEMETRY_ENABLED
-#include <sys/resource.h>
+#include "support/peak_rss.h"
 #endif
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -41,6 +42,8 @@
 using namespace std;
 
 namespace {
+
+namespace dump_bytes=cxc::support::byte_output;
 
 enum class EmitMode
 {
@@ -652,7 +655,7 @@ bool consume_dependency_option(const vector<string>& args, size_t& i)
 bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
-		args[i]=="--strict-program" || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
+		args[i]=="--strict-program" || starts_with(args[i],"--strict-module-program=") || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
         starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
         starts_with(args[i],"--module-batch=") || starts_with(args[i],"--module-batch-facts=") ||
         starts_with(args[i], "--module-import=") || starts_with(args[i], "--module-import-facts=") ||
@@ -796,6 +799,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 			continue;
 		}
         if(args[i]=="--strict-program") {strict_program=true;continue;}
+        if(starts_with(args[i],"--strict-module-program=")){strict_program=true;module_batch=true;continue;}
         if(starts_with(args[i],"--module-batch=")||starts_with(args[i],"--module-batch-facts=")){module_batch=true;continue;}
 		if (args[i] == "-flto=full" || args[i] == "-flto" || args[i] == "-fno-lto")
 		{
@@ -831,14 +835,13 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 	return invocation;
 }
 
-// __DATE__ and __TIME__ from one asctime call per run: "Www Mmm dd hh:mm:ss yyyy\n".
+// __DATE__ and __TIME__ from one actual UTC realtime capture per run.
 PreprocessorOptions source_preprocessor_options()
 {
 	PreprocessorOptions options;
-	const time_t now = time(nullptr);
-	const string stamp = asctime(localtime(&now));
-	options.date = stamp.substr(4, 7) + stamp.substr(20, 4);
-	options.time = stamp.substr(11, 8);
+	const auto stamp=cxc::support::source_stamp_now();
+	options.date = stamp.date;
+	options.time = stamp.time;
 	options.author = "Vish Abrams";
 	options.literals = NumberDialect::Gnu;
 	return options;
@@ -924,10 +927,9 @@ private:
 	unique_ptr<PreprocessorOptions> alternate_;
 };
 
-double milliseconds_since(chrono::steady_clock::time_point start)
-{
-	return chrono::duration<double, milli>(chrono::steady_clock::now() - start).count();
-}
+using cxc::support::phase_now;
+using cxc::support::milliseconds_since;
+using cxc::support::PhaseMark;
 
 // `--stats` (spec section 9): one line of work counters, phase times and
 // the process's peak RSS so far per translation unit, on standard error.
@@ -936,8 +938,7 @@ void report_ast_stats(const string& path, const syntax::SyntaxUnit& unit, double
 #if CPPGM_TELEMETRY_ENABLED
 	const syntax::ParserCounters parser = unit.counters();
 	const PreprocessorCounters preprocessor = unit.preprocessor_counters();
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm stats " << path << ": source_bytes=" << preprocessor.source_bytes
 		 << " pp_tokens=" << preprocessor.source_tokens << " invocations=" << preprocessor.expansion.invocations
 		 << " tokens=" << parser.tokens << " peak_window=" << parser.peak_window
@@ -948,7 +949,7 @@ void report_ast_stats(const string& path, const syntax::SyntaxUnit& unit, double
 		 << " kept_searches=" << parser.kept_searches << " peak_nesting=" << parser.peak_nesting
 		 << " syntax_arena_bytes=" << parser.arena_bytes << " spelling_bytes=" << unit.spelling_bytes()
 		 << " pp_arena_bytes=" << preprocessor.arena_bytes << " parse_ms=" << parse_ms << " print_ms=" << print_ms
-		 << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 
@@ -985,7 +986,7 @@ int run_emit_ast_mode(vector<string> args)
 		return EXIT_FAILURE;
 	}
 	auto& out = transaction.output();
-	out << invocation.inputs.size() << " translation units\n";
+	if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	// Retain just one syntax owner at a time. The staged view cannot reach
 	// the requested destination until every TU has succeeded.
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
@@ -993,7 +994,7 @@ int run_emit_ast_mode(vector<string> args)
 		const auto& path = invocation.inputs[i];
 		try
 		{
-			const auto start = chrono::steady_clock::now();
+			const auto start = phase_now();
 			unique_ptr<syntax::SyntaxUnit> unit(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
 			syntax::ModuleIntentDocument document;
 			bool module_view = false;
@@ -1021,14 +1022,10 @@ int run_emit_ast_mode(vector<string> args)
 					return EXIT_FAILURE;
 				}
 			const auto parse_ms = milliseconds_since(start);
-			const auto print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			if (module_view)
-				syntax::PrintModuleIntentDocument(document, out);
-			else
-				syntax::PrintTranslationUnit(unit->tree(), out);
-			out << "end translation unit\n";
-			if (!out)
+			const auto print_start = phase_now();
+			if (!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+			    !(module_view?syntax::PrintModuleIntentDocument(document,out):syntax::PrintTranslationUnit(unit->tree(),out))||
+			    !dump_bytes::write_report(out,"end translation unit\n"))
 			{
 				cerr << "ERROR: cannot write staged AST output" << endl;
 				return EXIT_FAILURE;
@@ -1069,8 +1066,7 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 	double parse_ms, double analyze_ms, double print_ms)
 {
 #if CPPGM_TELEMETRY_ENABLED
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm stats " << path << ": tokens=" << unit.counters().tokens << " scopes=" << graph.scopes
 		 << " bindings=" << graph.bindings << " entities=" << graph.entities << " types=" << graph.types.size()
 		 << " names=" << graph.names.names() << " lookups=" << graph.names.lookups()
@@ -1090,7 +1086,7 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 		 << " function_order_reuses=" << graph.function_order_reuses
 		 << " syntax_arena_bytes=" << unit.counters().arena_bytes
 		 << " semantic_arena_bytes=" << graph.arena.bytes_reserved() << " parse_ms=" << parse_ms
-		 << " analyze_ms=" << analyze_ms << " print_ms=" << print_ms << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " analyze_ms=" << analyze_ms << " print_ms=" << print_ms << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 
@@ -1116,12 +1112,12 @@ int run_emit_types_mode(vector<string> args)
         return EXIT_FAILURE;
     }
     auto& out=transaction.output();
-    out << invocation.inputs.size() << " translation units\n";
+    if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
+			const PhaseMark parse_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
@@ -1135,7 +1131,7 @@ int run_emit_types_mode(vector<string> args)
                     return EXIT_FAILURE;
                 }
 			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
+			const PhaseMark analyze_start = phase_now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			// The parser's name bindings estimate the unit's (scope, name) pairs.
 			graph.names.reserve(unit.counters().bindings);
@@ -1162,10 +1158,10 @@ int run_emit_types_mode(vector<string> args)
 				throw unit.locate(e);
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			sema::PrintTypesDump(graph, out);
-			out << "end translation unit\n";
+			const PhaseMark print_start = phase_now();
+			if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+			   !sema::PrintTypesDump(graph,out)||
+			   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
 			if (stats)
 				report_types_stats(
 					invocation.inputs[i], unit, graph, parse_ms, analyze_ms, milliseconds_since(print_start));
@@ -1299,41 +1295,28 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		return EXIT_FAILURE;
 	}
 	SourcePreprocessors preprocessors(invocation);
-	// Standalone editor facts retain their independent output contract.
-	// A semantic dump is a whole-program artifact; never truncate an input
-	// or publish partial analysis, including a later translation-unit error.
+	// Explicit file artifacts (including editor facts) stage once and publish
+	// only complete output. Stdout editor facts borrow the live standard sink.
 	const auto aliases_output = [&](const string& path) {
 		return cxc::gpu_compile::same_compile_facts_path(invocation.outfile, path);
 	};
-	driver::NativeOutputTransaction transaction(invocation.outfile);
-	ofstream output_file;
-	ostream* output = &cout;
-	if (!editor_facts)
-	{
-		for (const auto& path : invocation.inputs)
-			if (aliases_output(path)) {
+	driver::SemanticArtifactOutput artifact(invocation.outfile,editor_facts);
+	if(artifact.file_destination())
+		for(const auto& path:invocation.inputs)
+			if(aliases_output(path)) {
 				cerr << "ERROR: semantic output aliases source input: " << path << endl;
 				return EXIT_FAILURE;
 			}
-		if (!transaction.open()) {
-			cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
-			return EXIT_FAILURE;
-		}
-		output = &transaction.output();
+	if(!artifact.open()) {
+		cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
 	}
-	else if (!invocation.outfile.empty() && invocation.outfile != "-")
-	{
-		output_file.open(invocation.outfile, ios::binary);
-		if (!output_file) { cerr << "ERROR: cannot open semantic output file" << endl; return EXIT_FAILURE; }
-		output = &output_file;
-	}
-	ostream& out = *output;
-	if (!editor_facts) out << invocation.inputs.size() << " translation units\n";
+	if(!editor_facts&&!dump_bytes::write_report(artifact.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point parse_start = chrono::steady_clock::now();
+			const PhaseMark parse_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
@@ -1341,14 +1324,14 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				cerr << "ERROR: " << unit.error() << endl;
 				return EXIT_FAILURE;
 			}
-			if (!editor_facts)
+			if (artifact.file_destination())
 				for (const auto& header : unit.dependency_headers(true))
 					if (aliases_output(header)) {
 						cerr << "ERROR: semantic output aliases included header: " << header << endl;
 						return EXIT_FAILURE;
 					}
 			const double parse_ms = milliseconds_since(parse_start);
-			const chrono::steady_clock::time_point analyze_start = chrono::steady_clock::now();
+			const PhaseMark analyze_start = phase_now();
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			graph.names.reserve(unit.counters().bindings);
 			try
@@ -1379,17 +1362,18 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				throw unit.locate(e);
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
-			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
+			const PhaseMark print_start = phase_now();
 			if (editor_facts)
 			{
 				const auto lexical_usage = unit.lexical_usage();
-				sema::PrintEditorFacts(unit.tree(), unit.positions(), invocation.inputs[i], out, &graph,
-					editor_device, &lexical_usage);
+				if(!sema::PrintEditorFacts(unit.tree(),unit.positions(),invocation.inputs[i],artifact.output(),&graph,
+					editor_device,&lexical_usage))return EXIT_FAILURE;
 			}
 			else {
-				out << "start translation unit " << (i + 1) << "\n";
-				sema::PrintSemanticsDump(unit.tree(), graph, out);
-				out << "end translation unit\n";
+				auto& out=artifact.output();
+				if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+				   !sema::PrintSemanticsDump(unit.tree(),graph,out)||
+				   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
 			}
 			if (stats)
 			{
@@ -1404,15 +1388,11 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			return EXIT_FAILURE;
 		}
 	}
-	if (!editor_facts) {
-		if (!transaction.commit()) {
-			cerr << "ERROR: cannot publish semantic output: " << invocation.outfile << endl;
-			return EXIT_FAILURE;
-		}
-		return EXIT_SUCCESS;
+	if(!artifact.finish()) {
+		cerr << "ERROR: cannot finish semantic output: " << invocation.outfile << endl;
+		return EXIT_FAILURE;
 	}
-	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+	return EXIT_SUCCESS;
 }
 
 bool consume_flag(vector<string>& args, const char* flag)
@@ -1434,8 +1414,7 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 	double lower_ms, double write_ms)
 {
 #if CPPGM_TELEMETRY_ENABLED
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
+	const auto peak_rss=cxc::support::peak_rss_kib();
 	cerr << "cppgm lowir stats: units=" << counters.units << " functions=" << counters.functions
 		 << " declarations=" << counters.declarations << " globals=" << counters.globals
 		 << " instructions=" << counters.instructions << " blocks=" << counters.blocks << " slots=" << counters.slots
@@ -1469,7 +1448,7 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 		 << " function_order_reuses=" << counters.function_order_reuses << " symbols=" << program.symbols.size()
 		 << " names=" << program.names.size() << " lowir_arena_bytes=" << program.arena.bytes_reserved()
 		 << " front_ms=" << front_ms << " lower_ms=" << lower_ms << " write_ms=" << write_ms
-		 << " peak_rss_kb=" << usage.ru_maxrss << endl;
+		 << " peak_rss_kb=" << peak_rss << endl;
 #endif
 }
 
@@ -1547,7 +1526,7 @@ int run_emit_lowir_mode(vector<string> args)
 	{
 		try
 		{
-			const chrono::steady_clock::time_point front_start = chrono::steady_clock::now();
+			const PhaseMark front_start = phase_now();
 			const PreprocessorOptions& options = preprocessors.for_input(invocation.inputs[i]);
 			lowering.set_exceptions(options.modes.exceptions);
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
@@ -1587,7 +1566,7 @@ int run_emit_lowir_mode(vector<string> args)
 				throw unit.locate(e);
 			}
 			front_ms += milliseconds_since(front_start);
-			const chrono::steady_clock::time_point lower_start = chrono::steady_clock::now();
+			const PhaseMark lower_start = phase_now();
 			try
 			{
 				lowering.lower_unit(unit.tree(), graph, analyzer);
@@ -1660,7 +1639,7 @@ int run_emit_lowir_mode(vector<string> args)
 		if (validate && !lowir::validate_constructed_program(program, diagnostic))
 			throw InternalError("optimized LowIR is invalid: " + lowir::describe(program, diagnostic));
 	}
-	const chrono::steady_clock::time_point write_start = chrono::steady_clock::now();
+	const PhaseMark write_start = phase_now();
 	driver::NativeOutputTransaction transaction(invocation.outfile);
 	string staged;
 	const bool written = transaction.stage_external(staged) &&

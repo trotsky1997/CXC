@@ -19,6 +19,7 @@
 #include "preprocess/macro/macro_expander.h"
 #include "preprocess/preprocess_error.h"
 #include "preprocess/preprocessor_names.h"
+#include "preprocess/skipped_section_stack.h"
 #include "preprocess/source/source_files.h"
 #include "preprocess/source/source_stack.h"
 #include "preprocess/tokens/pp_token_cursor.h"
@@ -65,6 +66,8 @@ struct PreprocessorOptions
 	SourceLanguage language = SourceLanguage::Cxx;
 	target_model::Target target = target_model::Target::Linux;
 	bool c_freestanding = false;
+    // Explicit selected Native C++ freestanding header environment; independent of hosted parser extension support.
+    bool cxx_freestanding = false;
 	bool c_contract_by_default = false;
 	bool atomics_enabled = true;
 	// __CPPGM_AUTHOR__'s string contents.
@@ -146,6 +149,8 @@ struct WrittenIdentifierRange
 	std::string file;
 	uint64_t begin_byte = 0;
 	uint64_t end_byte = 0;
+    bool physical_identity=false;
+    uint64_t device=0,inode=0;
 };
 
 // The presumed file name and line of a translation unit's location (16.4,
@@ -472,7 +477,7 @@ private:
 	std::vector<Conditional> conditionals_;
 	// The sections nested in a group being skipped: whether each is in its
 	// #else group.
-	std::vector<bool> skipped_sections_;
+	SkippedSectionStack skipped_sections_;
 	std::unordered_set<FileIdentity, FileIdentityHash> once_files_;
 	std::vector<PPToken> line_tokens_;
 	telemetry::Counter directives_;

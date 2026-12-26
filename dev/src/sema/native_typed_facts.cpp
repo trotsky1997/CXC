@@ -3,7 +3,7 @@
 #include "sema/editor_walk.h"
 #include "sema/editor_location.h"
 #include "sema/editor_type_kind_name.hpp"
-#include "sema/editor_facts_dump.h"
+#include "sema/editor_json_bytes.h"
 #include "sema/expression_facts.h"
 #include "sema/semantic_unit.h"
 #include "syntax/syntax_unit.h"

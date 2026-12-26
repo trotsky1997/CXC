@@ -1,0 +1,540 @@
+# S40: observed distinct required CXC translation-unit frontiers
+
+The prior actual Native Strict original entry receipt has the real
+Make-derived 709-source inventory, one failed entry compile, and no
+accepted generation. As part of the current dependency frontiers, select
+three genuinely independent existing inventory rows only:
+`sema/constant_floating` (actual constant floating semantics producer),
+`native/object/elf_object_writer` (actual native object producer), and
+`opt/cfg_cleanup` (actual CFG optimization). Each is a required own
+source, not a reduced stand-in. Their actual lexical dependency shapes
+differ from the entry driver and from one another, so this separates
+blocked headers or language support without repeating the known finite
+vector rejection in the original entry.
+
+The narrow diagnostic runner reads the actual previous receipt and
+preserves compiler identity, source root, working directory, Strict
+Native target/SDK options and its actual per-source inventory flags.
+Only source, task-owned output, and report paths change. It checks one
+actual compile process and no additional executable or network attempt
+for each row, exact diagnostic acceptance/refusal and output absence
+on actual rejection; successful source-only evidence would not count
+as a link, full product or generation. Save actual raw stdout/stderr,
+trace, exit, structured diagnostics, and available safety/dependency
+facts. Three bounded distinct compile-only actions are the entire
+current probe, no target execution, no host fallback or full selfhost
+claim. The prior original entry and its evidence remain untouched.
+
+Actual observations pending.
+
+The first actual observation run completed in 2.270687752 s (parallel
+observer span 2.140695832 s). All three selected rows were present
+in the exact required inventory and independently refused by the
+actual current Native Strict compiler:
+
+| Required original row | Actual source frontier | Compile wall | Object |
+| --- | --- | ---: | ---: |
+| `sema/constant_floating` (7804 source bytes) | `dev/src/sema/semantic_graph.h:4:2` missing `<stdexcept>` | 0.830346247 s | 0 |
+| `native/object/elf_object_writer` (31857 bytes) | `dev/src/native/object/elf_object_writer.cpp:6:2` missing `<fstream>` | 2.075093336 s | 0 |
+| `opt/cfg_cleanup` (32060 bytes) | `dev/src/opt/cfg_cleanup.cpp:2:2` missing `<queue>` | 0.633808048 s | 0 |
+
+All actual compiler exits 1, each distinct complete preprocess
+diagnostic; no output object, link, target, external compiler or
+network attempt. Observer exit 0 verifies that evidence only, not
+product acceptance. These are three new nonduplicate prerequisite
+families (owned standard exception, actual file stream boundary,
+container work queue), now ordered by genuine required source needs.
+Both selfhost generations remain unaccepted; no repeated entry compile.
+
+After the actual selected stdexcept and native file/heap changes,
+the same three actual required source rows were retried once on the
+new matching installed producer (no prior unchanged blocker repeats).
+Parallel observer span 3.470290626 s, outer 3.561459092 s:
+
+| Required original row | New actual source frontier | Compile wall |
+| --- | --- | ---: |
+| `sema/constant_floating` | `dev/src/sema/constant_floating.cpp:3:2` missing `<cmath>` after stdexcept | 2.902799905 s |
+| `native/object/elf_object_writer` | actual source13:2 missing `<unordered_set>` after fstream migration | 3.393800136 s |
+| `opt/cfg_cleanup` | `dev/src/lowir/program.h:5:2` missing `<unordered_map>` after queue migration | 2.650593531 s |
+
+Actual each returned1 with one complete preprocess diagnostic,
+zero object bytes, no link/target/foreign process/network attempt.
+The observer accepted only the actual evidence; these three distinct
+new concrete dependency families do not count as a successful
+selfhost generation.
+
+After the real selected math and shared associative-owner migrations,
+the same three affected actual required source rows were observed once
+on the new matching Native Strict producer. Parallel span4.117664737 s,
+outer4.209027341 s. All three actual compiles returned1 with no
+objects, no links/target.
+
+* Actual `sema/constant_floating` crossed the former cmath include and
+  reaches the actual Strict analyzer; 4.068522798 s, 64 complete
+  CXN0001 diagnostics (34 type-alias identity,19 template parameter,
+  5 class declaration,3 ordinary declaration and3 template declaration
+  refusals), zero omitted. First precise
+  `dev/src/lex/source_language.h:7:1`, declaration outside native
+  scalar scope; the actual safety summary checked118 source functions,
+  472 statements,729 expressions,3394 type-identity and414 conversion
+  checks, with zero accepted functions. No blanket waiver.
+* Actual `native/object/elf_object_writer` crossed the old unordered_set
+  include; next genuine semantic refusal at
+  `dev/src/support/flat_map.h:19:21..41` on missing
+  `std::is_trivially_copyable`, actual3.346352514 s.
+* Actual `opt/cfg_cleanup` crossed unordered_map after the narrow LowIR
+  offset-cache adaptation; next genuine preprocessing refusal
+  `dev/src/support/memory/arena.h:6:2` (written `<new>`), actual
+  2.500058426 s.
+
+Observer rc0 verifies the exact source results, not the product.
+This is distinct measured progress from the previous include barriers;
+none of the three required rows was accepted as a Native Strict object.
+
+### CP17 actual required-source wave
+
+The actual matching canonical selected installation admitted the
+previously blocked selected prerequisites. Four distinct actual
+required inventory rows, batched max3, measured batch6.712356823 s
+(outer6.792698527), all actual rc1 with zero object/link/target:
+
+* native/object/elf_object_writer actual3.783542352 s crossed the
+  previously missing trivially-copyable declaration, next exact
+  selected native_unique_ptr.hpp:48:5..17 static assertion on its
+  deliberate single-object boundary.
+* opt/cfg_cleanup actual4.054101027 s crossed the previous
+  Arena <new> requirement, next actual std::min(low,bits) at
+  cfg_cleanup.cpp:89:9..11 undeclared name, despite its existing
+  explicit selected algorithm include.
+* Distinct actual entry/cxc_native (exact inventory flags
+  -Dmain=cxc_native_main)2.259311607 s and lex/post_tokenizer
+  4.342471157 s both reached the same physical
+  preprocess/preprocessor.h:8:2 <unordered_set> barrier. Deduplicate
+  as one dependency issue, retain both required actual observations.
+
+Actual enum ABI correction produced an admitted narrow enum test.
+Only the previously deferred original sema/constant_floating row was
+probed with the refreshed actual matching installed producer;
+the explicit observer retains the previous actual inventory, flags
+and command template, verifies the actual installer result and
+replaces only compiler/sysroot and per-unit outputs, with no other
+outer-source rerun. Actual one Strict compile3.592429984 s (observer
+3.628693213 s) rc1/zero object. The former SourceLanguage enum
+declaration first diagnostic was crossed. Actual64 complete
+diagnostics, zero omitted: first native_exception_base.hpp:6:1
+fixed scalar-field class scope, 4 total in that physical header,
+60 in iosfwd_declarations.hpp; 37 alias,19 template parameter,5
+class,3 template declaration. Actual125 source functions,38 enum
+declaration checks/754 enumerators/7 parameters/12 comparisons;
+no accepted ABI/LowIR/Machine/object. No Native own-source generation.
+
+### CP18 actual five distinct original required sources
+
+On the new matching selected candidate, exact current original
+entry receipt reused as genuine per-unit inventory/flag template.
+Actual five independent original compile actions batched max3,
+observer8.641536886 s outer8.713667246 s; all rc1/no object/link/target.
+
+* sema/constant_floating actual3.989735770 s, 64 complete zero
+  omitted. First native_exception_base.hpp:6:1 fixed scalar-field
+  class boundary; actual prior iosfwd catalog60 becomes zero.
+  Remaining physical headers type_traits_core43,
+  native_stdexcept_abi7, native_exception_base4, utility_core4,
+  native_string_fwd3, owned_char_storage2, char_traits_core1.
+  41 template declarations/13 class/7 template params/3 aliases.
+  Actual125 source functions,38 enum declarations/754 enumerators/
+  7 parameters/12 comparisons, no accepted LowIR/ABI/object.
+* native/object/elf_object_writer3.393118471 s crosses actual
+  unique_ptr array barrier next elf_object_writer.cpp727:3..5,
+  written std::stable_sort absent selected algorithm.
+* opt/cfg_cleanup3.669936356 s crosses actual previous min/max
+  absence; next cfg_cleanup.cpp822:22..24, std::make_pair absent.
+* entry/cxc_native5.159814975 s crosses unordered_set, next
+  native_output_transaction.h:4:2 written <filesystem>.
+* lex/post_tokenizer4.601054584 s crosses same prior shared header,
+  now selected native_vector.hpp382:5..17 actual element lifetime
+  static assertion. Exact owning type still to be diagnosed, no
+  blanket widening.
+
+Precise prior and current raw source traces, diagnostics and
+zero-object evidence retained. No full-product acceptance claim.
+
+### CP19 actual required source wave
+
+On the actual matching current candidate, one actual compile per
+five distinct original required rows, max3 parallel batch
+10.974937415 s / outer11.056001014 s, all rc1/no object/link/target:
+
+* sema/constant_floating 4.055515829 s,64 complete zero omitted,
+  first native_exception_base.hpp6:1 class scope. Actual prior
+  type_traits_core findings43 became33; other physical headers
+  native_stdexcept_abi7, native_exception_base4, utility_core4,
+  inline_object_slot4, native_allocator4, native_string_fwd3,
+  owned_char_storage2, native_char_traits2, char_traits_core1.
+  37 template declarations/15 class/8 template params/3 alias/
+  1 explicit specialization;125 source functions,38 enum
+  declarations/754 enumerators/7 parameters/12 comparisons,
+  no accepted LowIR/ABI/object.
+* native/object/elf_object_writer3.430255505 s crossed stable_sort,
+  next actual elf_object_writer.cpp752:3 std::sort(offsets...)
+  unavailable selected algorithm (followed by genuine unique erase).
+* opt/cfg_cleanup3.803315422 s crossed make_pair, next real typed
+  cfg_cleanup.cpp919:21 invalid comparison operands at
+  layout != body.layout; value sequence equality is separate.
+* entry/cxc_native5.808347105 s crossed output transaction
+  filesystem dependency, next backend/options.h4:2 written <set>.
+* lex/post_tokenizer7.075162589 s crossed unsupported vector<bool>
+  element lifetime via actual byte stack, now full Strict source
+ 64 complete findings (first physical char_traits_core12:1 class
+ boundary). 33 type_traits_core/7 native_allocator/5 native_char_string/
+ 4 utility_core/4 exception_base/4 inline slot/2 owned_char_storage/
+ 2 native_char_traits/2 target_model/1 char_traits_core. No object,
+  no complete generic Strict claim.
+
+Precise trace/diagnostic receipts retained. No completion of
+the dual real Native Strict bootstrap.
+
+### CP20 actual changed and matching relevant original rows
+
+Two changed-source probes on the existing actual matching CP19
+producer prior to maintenance, no repeated unchanged probes.
+sema/constant_floating actual ordinary source accepted after
+precise include dependency boundary (separate real ordinary
+receipt); actual changed Strict compile2.064456727 s rc1,64
+complete zero omitted. Former type_traits/exception/stdexcept/
+owner diagnostics now zero; first target_model.h52:1 class
+scope. Actual source functions125→76; remaining native_numeric_limits19,
+constant_values9,target_model7,semantic_types5,subobject_address5,
+native_bounded_sine5,native_floating_classification4,
+math_trig_reduction3,integral_arithmetic2,binary1282,token_kind2,
+fundamental_type1. No accepted LowIR/ABI/object. New CX changed
+source cxrt crossed ranges, actual cxrt.cpp5:2 <atomic>,
+1.488111221 s/outer1.595170362, no object.
+
+New actual matching CP20 producer three affected required rows,
+max3 actual batch8.330427750 s/outer8.459805896 s:
+* native/object/elf_object_writer3.613580262 s crossed actual
+  sort/unique, next elf_object_writer.cpp898:48 undeclared std
+  at std::max(at, strings[s].offset).
+* opt/cfg_cleanup5.813477661 s crossed actual layout inequality
+  and reached Strict64 complete zero omitted, first type_traits_core
+  9:19 template parameter outside basic substitution. Actual
+  33 type_traits/19 algorithm_primitives/4 utility/3 exception/
+  2 owner/2 native_char_traits/1 char_traits_core. 47 template
+  declarations/7 params/7 classes/2 alias/1 explicit spec.
+  No accepted object.
+* entry/cxc_native8.268499398 s crossed actual Wasm set dependency,
+  next support/stack_budget.h11:2 <sys/resource.h>.
+All current matching original attempts rc1/no object/link/target.
+No unrelated unchanged source or successful Native generation claim.
+
+## CP21 actual source frontiers
+The ordinary changed-source probes on the existing CP20 producer crossed the actual
+CFG algorithm include (5.538992501 s Strict; algorithm findings 19→0) and sema
+numeric_limits (1.981099797 s; numeric_limits findings 19→0). Both retained
+complete 64 findings and no object. The preliminary mixed-cache CP21 producer
+then reported actual ELF static assertion native_vector.hpp94:13 in 3.616706658 s
+and inner driver semantic_dump.h3:2 missing include in 8.656928984 s; these are
+observed dependency frontiers, not coherent Strict acceptance. Corrected actual
+producer34747024 B, one refreshed-install original sema observation2.027981498 s,
+first target_model.h82:1, 3/17/17 inert records/fields/bytes and 92 demand edges;
+64 complete findings, no object/link/target. No duplicate other original probes.
+
+## CP22 coherent actual source frontiers
+After selected target vocabulary/output/numeric source changes, actual changed
+sema original on coherent CP21 in1.910657410 s crossed target_model to
+fundamental_type.h77 global; no Strict object. The new coherent CP22 maintenance
+producer then observed actual ELF vector range static assertion native_vector.hpp94:13
+in3.494803537 s and inner driver ast_printer.h3:2 missing include in8.204998480 s
+(after previous semantic_dump dependency crossed). Both exact original required
+compiles rc1, no accepted objects/link/target. No repeated unchanged sema/cxrt.
+
+## CP23 actual coherent dependent source advances
+Changed original constant_floating ordinary 23032 B and exact Strict2.225479303 s
+crossed fundamental_type global to semantic_types.h8 class; no accepted object.
+Actual coherent selected CP23 ELF crossed vector assertion to real Strict
+char_traits_core.hpp12:1 class, 64 complete findings, 5.452370389 s;
+inner crossed AST printer dependency to cppgm.cpp29:2 chrono,10.647972776 s.
+Both compile-only originals rc1, no object/link/target.
+
+## CP24 actual current source frontiers
+After exact descriptor role and clock changes, matching corrected CP24 original
+outer first actual Strict alias cx/stdio.hpp9:1 and native_output.hpp15 class;
+prior descriptor globals and mbstate/position absent in 64 complete findings.
+Original ELF actual5.242580133 s remains char_traits_core.hpp12:1, no object;
+inner actual9.438546114 s crosses chrono to cppgm.cpp31:2 ctime. Both compile-only
+original rc1/no target/link. No repeated sema/CX source probe.
+
+## CP25 actual new source frontiers
+Matching actual opaque declaration proof removed the selected FILE alias first
+refusal from outer original; first actual native_output.hpp15:1 class, then
+char_traits_core.hpp12. 64 complete findings, no accepted object. Inner actual
+UTC migration crosses ctime to cppgm.cpp33:2 sys/resource under telemetry
+define,9.543278734 s, no object/link/target. ELF and sema first actual blockers
+not covered by this opaque rule, not repeated.
+
+## CP26 actual new source frontiers
+Actual coherent selected CP26 original outer crossed the previous
+native_output.hpp class blocker to char_traits_core.hpp12:1, then
+type_traits_core.hpp9/16/17; 64 complete findings, zero omitted, original
+11.349604168 s, outer13.299703707 s, no accepted object. Inner crossed the
+sys/resource include to cppgm.cpp35:2 <fstream>, actual13.599593997 s,
+outer13.893432385 s, no object/link/target. No repeated sema/ELF source
+whose preceding actual blocker was unchanged. Raw actual receipts retain
+cxc-full-selected-g1-cp26-guard-lease-output-rss and
+cxc-distinct-inner-g1-cp26-guard-lease-output-rss.
+
+## CP27 actual narrow static member proof and original frontier
+The corrected matching Native Strict static-scalar scope passed the exact
+same-TU direct body/demand/LowIR/ABI/physical gate and ordinary selected
+integer traits. Original CXC entry remains fail-closed: 709 required source
+identities/14136432 bytes, attempted1 accepted0, actual7.785944019 s
+(outer8.022768918 s), first char_traits_core.hpp13:1 class declaration
+outside checked fixed scalar-field object scope, then type_traits_core.hpp
+9:19 template parameter outside native basic type substitution.
+64 complete findings, zero omitted, no accepted object/link/target.
+This is not proof of a general character-buffer class. Unchanged inner and
+ELF first blockers were not repeated.
+Raw /evidence/S40/receipts/cxc-full-selected-g1-cp27-editor-static-traits-demand.
+
+## CP28 bounded dependency and remaining physical NTTP gate
+Actual counted option/tag paths have 11 physical counted compare4 calls,
+both five-tag quote specializations, target42, raw-pointer misuse refusal.
+Actual selected worker SDK contains one exact header and two validated
+archive members. New selected production worker fixture physically linked
+and ran as separately documented; original cxrt still refuses <sched.h>.
+NTTP's two precise declaration identity corrections crossed original
+source diagnostics. The final actual Strict compile accepted, but the
+physical object still publishes three weak integral_constant::value
+data symbols (bool false/true and int4). This violates the tested
+zero-runtime-storage contract. No NTTP link/target was run, no complete
+rule or product acceptance is claimed, and original CXC frontiers were
+not repeated while this causal physical gate remains unresolved.
+
+## CP29 actual physical constant-demand repair and original frontier
+The prior NTTP physical gate now passes: actual Strict13/13 observations,
+2240 B object with no trait storage symbols, actual target42 and nine
+precise refusals. Separate actual ordinary ODR controls23/23 retain all five
+required weak physical definitions and real relocations, target42.
+Actual original CXC entry inventory709/14153470 B, attempted1 accepted0,
+actual53.245389034 s (outer54.916519415 s, concurrent wave), still first
+char_traits_core.hpp13:1 class outside checked fixed scalar-field object,
+next type_traits_core.hpp11:1 template outside native basic concrete
+function proof. No accepted original object/link/target. This is not
+general owning class or template support. Raw
+/evidence/S40/receipts/cxc-full-selected-g1-cp29-constant-exception-memory.
+
+## CP30 actual forwarding alias and explicit path/error provider gates
+Actual bounded forwarding type aliases14/14 passed, Strict object2176 B
+with only main symbol and internal target42, actual ordinary non-deduced
+unsigned specialization and six precise refusals. Actual original CXC
+entry inventory709/14165639 B, attempted1 accepted0, actual9.387363050 s
+(outer9.664702852 s independent priority wave), first char_traits_core.hpp
+13:1 fixed scalar-field class scope refusal, next type_traits_core.hpp
+11:10 template parameter refusal (prior line11:1 template declaration
+crossed). Actual diagnostic64 complete/zero omitted; no accepted original
+object/link/target. Counted selected filesystem providers do not expose
+a fake <filesystem> wrapper, so unchanged original CX main header
+refusal was not repeated. Actual CX cgroup source-specific original
+recorded separately. Raw cxc-full-selected-g1-cp30-alias-system-error-fs-paths.
+
+## CP31 real void-pack scope and independent backend representative
+Actual bounded void_t inert pack alias14 observations passed (Strict
+2080 B only main, ordinary actual valid/missing substitutions,
+five precise Strict refusals). Original CXC entry required inventory
+709/14165818 B, attempted1 accepted0, actual10.794649512 s
+(outer11.164235405 s priority alone), complete64 diagnostics zero
+omitted. First char_traits_core.hpp13:1 class still outside checked
+fixed scalar-field scope; next type_traits_core.hpp12:10 enable_if
+(actual prior11:10 shifted after void pack declaration proof), no
+accepted original object/link/target. Type-traits diagnostics27→26
+from actual source proof, not blanket template admission.
+Separate actual original backend lowir_postdominators inventory9264 B
+one CPU Native Strict compile-only with prior CP30 matching SDK refused
+line6 missing <deque> in2.707765430 s; no GPU/object/link/target.
+Raw cxc-full-selected-g1-cp31-void-pack-role-filesystem and
+cxc-required-lowir-postdominators-cp30.
+
+## CP32 actual independent postdominator and record frontier
+
+Real original lowir_postdominators.cpp now ordinary Native compile
+125400 B after deque removal; retained actual consumer80136 B, first
+link accepted/target4. Exact nearest-postdom predicate correction
+new production compile/link/target42, 5.819624396 s total, 11 objects,
+2581 relocations/69744 B image, 580 matched maps/releases/44784 B.
+Focused record proof after actual typed enum identity correction
+still refuses the separate machine byte comparison and LP64 operation
+proof, .139305820 s, no object/link/target. No full Strict claim;
+no repeat original backend or CXC entry without changed proof.
+Raw native-postdom-fifo-direct, native-postdom-fifo-corrected,
+native-fixed-wide-records, native-fixed-wide-records-ordinary-observation,
+native-fixed-wide-records-compare.
+
+## CP33 distinct original control-dependence frontier
+
+One actual required original lowir_control_dependence.cpp row7671 B,
+CPU Native Strict current CP32 selected compile-only refused line6:2
+missing <queue> in2.759013790 s. No object/link/target/GPU. Raw
+cxc-required-lowir-control-dependence-cp32. No repeat; exact real FIFO
+scope separately planned for next internal checkpoint.
+CP33 actual focused fixed-record proof now passed (enum2/2, wide10/10,
+integer12/12; real machine/ABI/object true, target42). CP32 earlier
+partial refusal specifically preoptimization integer checker, not emitted
+machine. Real original cxrt new source frontier selected type_traits
+basic substitution after record declarations accepted; full source
+remains refused. No repeated CXC entry absent causal dependency.
+
+## CP34 actual original CFG frontier and scoped control-dependence
+
+Actual control_dependence ordinary production source crossed queue
+after exact FIFO/order/row comparison replacements; prior actual
+undeclared name, then invalid operands refusal retained. Actual
+corrected production145576 B/72 inputs, consumer103432 B/70,
+link11 objects/3087 relocations/82032 B, target42, 555 matched
+map/releases41261 B, 9 graph cases. Separate CP33 actual SDK.
+Distinct unchanged original gpu_compile/lowir_cfg.cpp actual
+inventory5272 B flags empty, matching current CP34 null candidate
+Native Strict CPU compile-only rc1 2.833060561 s: line32:11
+no member of that name at actual edges.emplace_back(to, from).
+No object/link/target/GPU. Raw cxc-required-lowir-cfg-cp34.
+No change to edge algorithm or unrelated probe repeated.
+
+## CP35 actual original CFG and cxrt frontiers
+
+Actual production lowir_cfg.cpp crossed prior missing emplace_back
+member by exact typed pair push; real original fixture and consumer,
+6/6 ordinary Native actions8.925229314 s, target42, 12 objects/
+2631 relocations/69744 B image, 60 matched maps/releases5861 B.
+Five invalid graph cases tested. No O(E²) optimization or broad
+vector facade; original Strict still not claimed.
+Actual selected Strict bool-selector final11/11 and earlier accounting
+failure preserved. One causally changed required CX cxrt actual source
+4.727068000 s rc1, first type_traits_core.hpp13:1 is_same false_type
+class template, 64 complete/0 omitted, 20 type_traits findings, no
+object/link/target. Raw cxrt-selected-bool-selector-frontier.
+
+## CP36 actual original liveness and CX frontiers
+
+Distinct unchanged original gpu_compile/lowir_liveness.cpp inventory
+10529 B flags empty, prior coherent CP35 matching Native Strict CPU
+compile-only failed3.123068503 s at line208:32 undeclared name.
+No object/link/target/GPU; raw cxc-required-lowir-liveness-cp35.
+No speculative optimization or repeated probe. Actual source-only
+same-type selected and stable append matching gates passed;
+causal actual CX main now missing variant arguments.hpp6:2,
+cxrt next remove_cv declaration type_traits_core16:1 with actual
+same-type primary/partial accepted but original source64 findings,
+18 type_traits findings, no objects. No completed generation.
+
+## CP37 actual liveness source and retained provider graph
+
+Original lowir_liveness production ordinary object186416 B/80 inputs
+and actual stages/stages_cpu/lowir_cfg provider closure, preserving
+actual first missing-member refusal. Four actual objects retained;
+first consumer/link accepted, target3 due expected row fixture.
+Exact test-only expected row correction real consumer/link/target42,
+14 objects/4896 relocations/127088 B,603 matched map/releases122523 B,
+PHI and cross-slice/zero/cap/invalid controls. No builder/stub/GPU;
+separate actual CP36 matching ordinary SDK, no full Strict claim.
+Actual selected cv proof now passed, original CX cxrt first is_const
+after remove_cv, actual5.401524365 s64 complete0 omitted, no object.
+Original CX main crossing variant to ranges recorded.
+
+## CP38 distinct original use-def frontier
+
+Actual unchanged gpu_compile/lowir_use_def.cpp3955 B inventory flags
+empty, matching CP38 actual selected compiler Native Strict CPU
+compile-only rc1 4.631553476 s, 64 complete/0 omitted. First selected
+native_exception_base.hpp6:1 class outside checked scalar field
+scope; actual selected native_unique_ptr16, utility11, type_traits8,
+allocator7, char_string5, exception_base4, utility_core4,
+inline_object_slot4 findings among 64. No object/link/target/GPU,
+raw cxc-required-lowir-use-def-cp38. No speculative optimization.
+Selected unary fixture actual Strict12/12, causal original cxrt
+first is_reference OR predicate after unary roles crossed, no object.
+
+## CP39 actual use-def and register intervals
+
+Prior original Strict lowir_use_def refusal retained; unchanged real
+ordinary Native CPU lowir_use_def59048 B/74 IDs287151 B/2.353019339 s,
+use_def104160 B/61 IDs207564 B/1.971987066 s. Unchanged true fixture
+107440 B and new consumer128392 B compiled and linked with the two
+retained providers (internal13 objects3172 relocations82032 B);
+target42 .113890552 s,109 exact maps/releases9847 B and zero
+outstanding, original/reordered/empty, six invalid cases. No GPU,
+no Strict acceptance claimed. Distinct actual inventory required
+lowir_register_intervals.cpp3949 B flags[] Native Strict CPU
+compile-only matching first CP39 selected producer, rc1
+3.179454866 s, first real source32:24 undeclared name, no object,
+link or target. Raw cxc-required-lowir-register-intervals-cp39.
+Original CX cxrt causal reference OR crossed pointer primary, no object.
+
+## CP40 actual register intervals
+
+Actual prior CP39 Native Strict original register refusal retained.
+CP40 exact ordinary causal first source66:21 undeclared name,rc1
+2.484572916 s; stable filter correction next73:5 rc1
+2.154224773 s, both no object. Exact local ordering source then
+ordinary production compile-only accepted81912 B/79 IDs297501 B
+2.463570925 s using final matching CP39 actual producer. Matching
+unchanged lowir_use_def59048 B/75 IDs287374 B, use_def104160 B/62
+IDs207787 B, consumer167000 B/75 IDs287509 B; internal link13
+objects3763 relocations94320 B,1.506657269 s; target42 .751981729 s,
+301 matched map/releases67387 B zero outstanding. Empty and
+cross-block [1,3],130 reverse temps/126 definitions/129 retained
+rows,3 same-first parameters,6 invalid controls. Actual liveness
+input records supplied not recomputed; no Strict/GPU or full product.
+Current CP40 maintenance producer pointer-only, proven register
+source deferred to next coherent producer increment.
+Causal CX original pointer crossed remove_pointer, no object.
+
+## CP41 actual leaf register assignment frontier
+
+Distinct actual original required gpu_compile/leaf_register_assignment
+.cpp7838 B flags[],matching CP41 actual selected compiler Native
+Strict CPU compile-only rc1 3.763723170 s,first actual source73:5
+std::sort undeclared,no object,link,target or GPU. Raw
+cxc-required-leaf-register-assignment-cp41. Actual independently
+previously proved register production integrated in this coherent
+maintenance producer,not repeated. Selected remove_pointer actual
+Strict13/13; causal CX original cxrt advances to is_trivially_copyable
+typed intrinsic,no object. No full Native generation.
+
+## CP42 actual live borrow frontier and leaf closure
+
+Distinct original lowir_live_borrow_uses.cpp11238 B flags[],
+matching CP42 Native Strict CPU compile-only rc1 3.689411017 s,
+source188:37 instructions.rbegin() no member. No object/link/
+target/GPU. Actual analysis is advisory only,not source-language
+lifetime proof. Raw cxc-required-lowir-live-borrow-uses-cp42.
+Prior actual leaf-register original Strict refusal retained;
+corrected production ordinary121616 B/90 IDs349023 B, matching CP41
+2.843051802 s,three genuine same-producer providers59048/104160/
+81912 B and actual existing expanded unit218040 B active asserts,
+internal21 objects4936 reloc139648 B1.548911154 s,target0
+1.015737813 s,374 exact map/releases67198 B zero outstanding.
+Actual liveness input supplied not recomputed,no Strict/GPU claim.
+Verified leaf source integrated into CP42 coherent maintenance
+producer. Causal CX original main reaches selected is_object
+dependency and cxrt remaining trivial-copy variable template,
+no object. No full Native generation.
+
+## CP43 advisory borrow actual retained closure
+
+Prior original Strict lowir_live_borrow_uses refusal retained.
+Ordinary causal reverse-index crossed rbegin to source233:5
+undeclared name,2.855122027 s rc1/no object. Exact local advisory
+heap order corrected production ordinary234640 B/94 IDs351537 B,
+3.059456110 s matching CP42. Genuine provider first rc1 min
+undeclared 1.647717752 s; narrow scalar cap produced140496 B,
+original active unit376456 B,link197016 B,then actual SIGILL in
+original fixture line83 missing intended pointer types. Exact
+fixture-only correction retained both production/provider objects,
+unit379176 B/86 IDs305067 B2.686237038 s,link21objects7468reloc
+201112 B1.450917369 s,target0 1.631954425 s,444 exact mappings
+and releases51044 B zero outstanding,9 original advisory and6
+pair-prefix caps. Advisory analysis not source-language lifetime
+proof, no Strict/GPU. Both actual proven production sources
+integrated final affected maintenance2 CXX+link, no repeat.
+Actual original cxrt crossed remaining type_traits to utility
+move; no object. No full Native generation.

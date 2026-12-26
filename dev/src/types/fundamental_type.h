@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include "target_model.h"
+#include "target_model_target.h"
 
 // The fundamental types of [basic.fundamental] 3.9.1.
 enum class FundamentalType : uint8_t
@@ -73,8 +73,6 @@ enum class FundamentalType : uint8_t
 	// C++20's distinct unsigned UTF-8 code-unit type.
 	Char8T
 };
-
-const unsigned kFundamentalTypeCount = static_cast<unsigned>(FundamentalType::Char8T) + 1;
 
 // The type's spelling as a simple-type-specifier sequence, e.g. "unsigned long int".
 const char* FundamentalTypeName(FundamentalType type);

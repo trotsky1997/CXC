@@ -4,6 +4,7 @@
 #include <bits/char_traits.h>
 #include <cstddef>
 #include <type_traits>
+#include <cx/text_hash_core.hpp>
 namespace std{
 template<class>class allocator;
 template<class C,class Traits,class Allocator>class basic_string;
@@ -11,9 +12,7 @@ template<class C,class Traits>class basic_string_view;
 }
 namespace cx::detail::text_key{
 template<class C>constexpr std::size_t value(const C* text,std::size_t count)noexcept{
-    std::size_t result=0;
-    for(std::size_t i=0;i<count;++i)result=result*131+static_cast<std::make_unsigned_t<C>>(text[i]);
-    return result;
+    return cx::rt::text_key_fold<C,std::make_unsigned_t<C>>(text,count);
 }
 }
 namespace std{

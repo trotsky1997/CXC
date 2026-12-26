@@ -94,6 +94,14 @@ lowir::SymbolId RuntimeProgram::global(const char* spelling, uint64_t bytes)
 	return symbol;
 }
 
+lowir::SymbolId RuntimeProgram::thread_state(const char* spelling, uint64_t bytes)
+{
+    const auto symbol = global(spelling, bytes);
+    if (thread_state_tls_)
+        program_.symbols[symbol].metadata.storage = ir_model::GSM_THREAD_LOCAL;
+    return symbol;
+}
+
 lowir::SymbolId RuntimeProgram::words(const char* spelling, std::initializer_list<DataWord> items)
 {
 	const lowir::SymbolId symbol = program_.symbol_for(name(spelling));
@@ -188,6 +196,21 @@ Value RoutineBuilder::load(Kind kind, Value address, int64_t offset)
 void RoutineBuilder::store(Kind kind, Value value, Value address, int64_t offset)
 {
 	builder_.store(Type::scalar(kind), value, at(address, offset));
+}
+
+Value RoutineBuilder::atomic_acquire(Kind kind,Value address)
+{
+    Instruction inst=lowir::make_instruction(Opcode::AtomicLoad,Type::scalar(kind));
+    inst.ops[0]=address;inst.order=lowir::MemoryOrder::Acquire;
+    return value_of(inst,kind);
+}
+
+Value RoutineBuilder::atomic_compare_exchange(Kind kind,Value address,lowir::SlotId expected,Value desired)
+{
+    Instruction inst=lowir::make_instruction(Opcode::AtomicCompareExchange,Type::scalar(kind));
+    inst.ops[0]=address;inst.ops[1]=slot_address(expected);inst.ops[2]=desired;
+    inst.order=lowir::MemoryOrder::AcqRel;inst.sub=static_cast<uint8_t>(lowir::MemoryOrder::Acquire);
+    return value_of(inst,Kind::I64);
 }
 
 Value RoutineBuilder::address(lowir::SymbolId symbol)

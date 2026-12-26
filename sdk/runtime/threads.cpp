@@ -5,7 +5,11 @@ using usize = __SIZE_TYPE__;
 using Entry = void (*)(void*);
 extern "C" void* cxcrt_allocate(usize, usize) noexcept;
 extern "C" void cxcrt_deallocate(void*) noexcept;
+#ifdef _WIN64
 extern "C" void cxcabi_finish_tls() noexcept;
+#else
+extern "C" void __cppgm_finish_thread() noexcept;
+#endif
 
 #ifdef _WIN64
 extern "C"
@@ -22,6 +26,8 @@ __declspec(dllimport) unsigned long __stdcall GetActiveProcessorCount(unsigned s
 }
 #elif defined(__linux__) && defined(__x86_64__)
 #include "kernel.hpp"
+#include "include/cx/native_worker_lease_abi.hpp"
+#include <new>
 extern "C" void* cxcrt_make_tls() noexcept;
 extern "C" void cxcrt_free_tls(void*) noexcept;
 extern "C" void cxcrt_stack_bounds(void*, usize, usize) noexcept;
@@ -41,6 +47,7 @@ struct Worker
 #ifdef _WIN64
 	void* handle;
 #else
+	cx::native::thread_abi::WorkerLease lease;
 	void* tls;
 	void* stack;
 	usize length;
@@ -50,42 +57,17 @@ struct Worker
 
 enum : unsigned { running, finished, detached };
 
-#ifndef _WIN64
-// The final two syscalls must run without any access to the dying stack.
-// Reset clear_child_tid first, so the kernel never writes through a freed
-// handle if its storage is re-used before the thread actually exits.
-[[noreturn]] void retire(Worker* w) noexcept
-{
-	unsigned long mask = ~0UL;
-	if (kernel(14, 0, reinterpret_cast<long>(&mask), 0, sizeof(mask)) || kernel(218, 0) < 0)
-		__builtin_trap();
-	void* stack = w->stack;
-	usize length = w->length;
-	cxcrt_free_tls(w->tls);
-	cxcrt_deallocate(w);
-	asm volatile("syscall\n"
-	             "mov $60,%%eax\n"
-	             "xor %%edi,%%edi\n"
-	             "syscall\n"
-	             "ud2" :: "a"(11L), "D"(stack), "S"(length) : "rcx", "r11", "cc", "memory");
-	__builtin_unreachable();
-}
-#endif
 
 void run(Worker* worker) noexcept
 {
 	while (!__atomic_load_n(&worker->published, __ATOMIC_ACQUIRE))
 		__builtin_ia32_pause();
 	worker->entry(worker->argument);
+#ifdef _WIN64
 	cxcabi_finish_tls();
 	if (__atomic_exchange_n(&worker->lifetime, finished, __ATOMIC_ACQ_REL) == detached)
-	{
-#ifdef _WIN64
 		cxcrt_deallocate(worker);
-#else
-		retire(worker);
 #endif
-	}
 }
 
 #ifdef _WIN64
@@ -101,6 +83,11 @@ unsigned long __stdcall start(void* ptr) noexcept
 // word, so a fast exit cannot be lost to a later store by the parent.
 extern "C" long cxcrt_clone(void*, Worker*, int*, void*) noexcept;
 extern "C" [[gnu::used]] void cxcrt_thread_entry(Worker* w) noexcept { run(w); }
+// The entry frame has already returned and generated per-thread finish
+// has drained TLS destructors. Publish completion before thread-only exit.
+extern "C" [[gnu::used]] void cxcrt_thread_complete(Worker* w) noexcept {
+    __atomic_store_n(&w->lifetime,finished,__ATOMIC_RELEASE);
+}
 
 asm(".text\n"
     ".globl cxcrt_clone\n"
@@ -120,6 +107,9 @@ asm(".text\n"
     "xor %ebp,%ebp\n"
     "mov (%rsp),%rdi\n"
     "call cxcrt_thread_entry\n"
+    "call __cppgm_finish_thread\n"
+    "mov (%rsp),%rdi\n"
+    "call cxcrt_thread_complete\n"
     "mov $60,%eax\n" // exit the worker, never exit_group
     "xor %edi,%edi\n"
     "syscall\n"
@@ -155,8 +145,8 @@ bool start(Worker* w, usize stack_size) noexcept
 void reclaim(Worker* w) noexcept
 {
 	cxcrt_free_tls(w->tls);
-	if (w->stack)
-		kernel(11, reinterpret_cast<long>(w->stack), long(w->length));
+	if (w->stack && kernel(11, reinterpret_cast<long>(w->stack), long(w->length)))
+		__builtin_trap();
 }
 #endif
 }
@@ -183,13 +173,30 @@ extern "C" void* cxcrt_launch(Entry fn, void* arg, usize stack_size) noexcept
 {
 	if (!fn || (stack_size && stack_size < 64 * 1024) || stack_size > __PTRDIFF_MAX__)
 		return nullptr;
-	auto* w = static_cast<Worker*>(cxcrt_allocate(sizeof(Worker), alignof(Worker)));
-	if (!w)
+	void* storage = cxcrt_allocate(sizeof(Worker), alignof(Worker));
+	if (!storage)
 		return nullptr;
+#ifdef _WIN64
+	auto* w = static_cast<Worker*>(storage);
 	Worker state{};
 	state.entry = fn;
 	state.argument = arg;
 	__builtin_memcpy(w, &state, sizeof(state));
+#else
+	auto* w = ::new(storage) Worker{};
+	w->entry = fn;
+	w->argument = arg;
+	// The lease address belongs to this stable Worker record; reserve
+	// before any child stack, TLS, publication or clone allocation.
+	// A refused reservation is not a live token and must not release.
+	w->lease.state = 0;
+	if (!__cppgm_worker_reserve(&w->lease))
+	{
+		w->~Worker();
+		cxcrt_deallocate(w);
+		return nullptr;
+	}
+#endif
 	__atomic_store_n(&w->published, 1u, __ATOMIC_RELEASE);
 #ifdef _WIN64
 	// STACK_SIZE_PARAM_IS_A_RESERVATION. Windows supplies the guard page.
@@ -200,10 +207,14 @@ extern "C" void* cxcrt_launch(Entry fn, void* arg, usize stack_size) noexcept
 	if (start(w, stack_size))
 		return w;
 	reclaim(w);
+	__cppgm_worker_release(&w->lease);
+	w->~Worker();
 #endif
 	cxcrt_deallocate(w);
 	return nullptr;
 }
+
+#ifdef _WIN64
 
 namespace
 {
@@ -261,6 +272,8 @@ extern "C" int cxcrt_worker_wait_until(void* handle,unsigned long long end) noex
     }
 }
 
+#endif
+
 extern "C" bool cxcrt_join(void* handle) noexcept
 {
 	auto* w = static_cast<Worker*>(handle);
@@ -284,19 +297,28 @@ extern "C" bool cxcrt_join(void* handle) noexcept
 		if (rc < 0 && rc != -4 && rc != -11) // EINTR, EAGAIN
 			return false;
 	}
-	reclaim(w);
 #endif
 	if (__atomic_load_n(&w->lifetime, __ATOMIC_ACQUIRE) != finished)
 		__builtin_trap();
+#ifndef _WIN64
+	// The owning joiner alone consumes the live lease, only after
+	// child-clear-tid, completion, and actual stack/TLS reclamation.
+	reclaim(w);
+	__cppgm_worker_release(&w->lease);
+	w->~Worker();
+#endif
 	cxcrt_deallocate(w);
 	return true;
 }
 
+#ifdef _WIN64
 extern "C" unsigned cxcrt_worker_id(const void* handle) noexcept
 {
 	return handle ? static_cast<unsigned>(static_cast<const Worker*>(handle)->id) : 0;
 }
 
+#endif
+#ifdef _WIN64
 extern "C" bool cxcrt_detach(void* handle) noexcept
 {
 	auto* w = static_cast<Worker*>(handle);
@@ -318,6 +340,7 @@ extern "C" bool cxcrt_detach(void* handle) noexcept
 	return cxcrt_join(w); // wait out clear_child_tid before releasing the stack
 #endif
 }
+#endif
 
 extern "C" unsigned cxcrt_hardware_concurrency() noexcept
 {
@@ -326,6 +349,7 @@ extern "C" unsigned cxcrt_hardware_concurrency() noexcept
 #else
 	unsigned char mask[1024];
 	const long bytes = kernel(204, 0, sizeof(mask), reinterpret_cast<long>(mask)); // sched_getaffinity
+	if (bytes <= 0 || static_cast<usize>(bytes) > sizeof(mask)) return 0;
 	unsigned count = 0;
 	for (long i = 0; i < bytes; ++i)
 		count += __builtin_popcount(mask[i]);

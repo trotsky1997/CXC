@@ -72,6 +72,8 @@ struct SlotFact {
 // every such store has the same referent and the CFG validates each read.
 // Reject unsupported layouts and uses before exposing any alias projection.
 struct ClosedScalarAliases {
+    std::vector<uint32_t> tls_access;
+    std::size_t tls_addresses=0;
     std::vector<SlotId> read_owner;
     std::vector<SlotId> write_owner;
     std::vector<bool> address;
@@ -79,14 +81,29 @@ struct ClosedScalarAliases {
     std::vector<bool> borrowed_load;
     std::vector<std::vector<SlotId>> call_reads;
     std::vector<bool> proved_calls;
+    std::vector<bool> mutable_bool_store;
+    std::vector<std::pair<uint32_t,SlotId>> mutable_bool_calls;
+    std::size_t mutable_bool_reads=0,mutable_bool_writes=0;
+    std::vector<std::pair<uint32_t,SlotId>> array_view_calls;
+    std::vector<uint32_t> array_view_read_offsets;
+    std::vector<std::vector<uint32_t>> array_view_call_fields;
     std::string unsupported;
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr,const LowirMutableBoolSymbols* mutable_bool=nullptr,const LowirArrayViewSymbols* array_view=nullptr)
 {
     ClosedScalarAliases out;
+    if(tls)out.tls_access.assign(body.instructions.size(),kNoId);
+    std::vector<uint32_t> tls_owner(tls?body.temps.size():0,kNoId);
+    std::vector<unsigned char> tls_uses(tls?body.temps.size():0,0);
     out.read_owner.assign(body.instructions.size(),kNoId);
+    const bool mutable_bool_body=mutable_bool&&mutable_bool->count(symbol);
+    const bool array_view_body=array_view&&array_view->count(symbol);
+    const Type view_storage=Type::object(4,0),view_element=Type::scalar(TypeKind::U8);
+    std::vector<uint32_t> remote_view_cell(array_view_body?body.temps.size():0,kNoId);
+    if(array_view)out.array_view_call_fields.resize(body.instructions.size());
+    if(mutable_bool_body)out.mutable_bool_store.assign(body.instructions.size(),false);
     const bool has_mutable=mutable_aliases&&!mutable_aliases->empty();
     if(has_mutable)out.write_owner.assign(body.instructions.size(),kNoId);
     std::vector<SlotId> mutable_origin(has_mutable?body.temps.size():0,kNoId);
@@ -100,6 +117,12 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         auto c=contracts->find(symbol);
         if(c==contracts->end()||c->second.size()!=body.parameter_count||body.parameter_count>body.temps.size()) {
             out.unsupported="missing actual typed borrow signature";return out;
+        }
+        if(mutable_bool_body&&(c->second.size()!=1||c->second[0]!=Type::scalar(TypeKind::U8))) {
+            out.unsupported="mutable bool body lacks exact one-byte referent signature";return out;
+        }
+        if(array_view_body&&(c->second.size()!=2||c->second[0]!=view_storage||!c->second[1].is_void())) {
+            out.unsupported="readonly byte view body lacks exact four-byte referent signature";return out;
         }
         for(uint32_t i=0;i<body.parameter_count;++i) {
             const auto t=c->second[i];
@@ -171,6 +194,14 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             const auto& inst = body.instructions[id];
             if (inst.op == Opcode::Addr) {
                 const auto origin = inst.ops[0];
+                if(tls && origin.is(ValueKind::Symbol) && tls->count(origin.index)) {
+                    if(inst.flags||inst.result>=body.temps.size()||!body.temps[inst.result].type.is_pointer()||
+                       body.temps[inst.result].def!=id||inst.ops[1].kind!=ValueKind::None||
+                       inst.ops[2].kind!=ValueKind::None||inst.extra_count)
+                        return fail(id,"invalid direct TLS address definition");
+                    tls_owner[inst.result]=origin.index;out.address[id]=true;++out.tls_addresses;
+                    if(id==body.blocks[b].last)break;id=inst.next;continue;
+                }
                 if (!origin.is(ValueKind::Slot) || origin.index >= body.slots.size() ||
                     (!body.slots[origin.index].type.is_integer() && !object[origin.index]) ||
                     inst.result >= body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
@@ -189,6 +220,9 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto& inst=body.instructions[id];
         if (inst.op!=Opcode::Index) continue;
         const auto base=inst.ops[0], off=inst.ops[1];
+        // Remote byte-view projection is checked after its unique parameter
+        // spill and reload have been independently reconciled below.
+        if(array_view_body&&pointer_temp(base)&&root[base.index]==kNoId)continue;
         if (!pointer_temp(base) || root[base.index]==kNoId ||
             inst.index_bounds()!=IndexBounds::InBounds || !off.is(ValueKind::Integer) ||
             off.index>=body.literals.size() || body.literals[off.index].high ||
@@ -248,11 +282,25 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             }
         }
     }
+    if(array_view_body)for(auto id:active) {
+        const auto& inst=body.instructions[id];
+        if(inst.op!=Opcode::Index)continue;
+        const auto base=inst.ops[0],off=inst.ops[1];
+        if(pointer_temp(base)&&root[base.index]!=kNoId)continue; // checked local root above
+        if(!pointer_temp(base)||remote[base.index]!=view_storage||
+           inst.index_bounds()!=IndexBounds::InBounds||inst.sub!=ir_model::IPK_ARRAY_ELEMENT||inst.type!=view_element||
+           !off.is(ValueKind::Integer)||off.index>=body.literals.size()||body.literals[off.index].high||body.literals[off.index].low>=4||
+           inst.flags||inst.extra_count||inst.ops[2].kind!=ValueKind::None||inst.result>=body.temps.size()||
+           !body.temps[inst.result].type.is_pointer()||body.temps[inst.result].def!=id)
+            return fail(id,"readonly byte view address is not an exact literal byte cell");
+        remote_view_cell[inst.result]=static_cast<uint32_t>(body.literals[off.index].low);
+        out.address[id]=true;
+    }
     for (auto id : active) {
         const auto& inst = body.instructions[id];
         if (inst.result != kNoId && inst.result < body.temps.size() &&
             body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId &&
-            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void())
+            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void() && (!array_view_body||remote_view_cell[inst.result]==kNoId) && (!tls||tls_owner[inst.result]==kNoId))
             return fail(id,"pointer-producing instruction outside closed scalar aliases");
         if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
             return fail(id,"invalid extended alias operands");
@@ -263,13 +311,43 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 inst.ops[1].kind==ValueKind::None&&inst.ops[2].kind==ValueKind::None&&
                 (inst.type.is_void()||inst.type.is_integer()))call=&c->second;
         }
+        const bool mutable_bool_call=mutable_bool&&call&&mutable_bool->count(inst.ops[0].index);
+        const bool array_view_call=array_view&&call&&array_view->count(inst.ops[0].index);
+        if(array_view_call&&(call->size()!=2||call->front()!=view_storage||!(*call)[1].is_void()))
+            return fail(id,"readonly byte view call lacks exact four-byte signature");
+        if(mutable_bool_call&&(call->size()!=1||call->front()!=Type::scalar(TypeKind::U8)))
+            return fail(id,"mutable bool call lacks exact one-byte signature");
         for (uint32_t i=0;i<inst.extra_count;++i) {
             const auto value=body.operands[inst.extra_first+i];
             if(call&&!(*call)[i].is_void()) {
                 if(!pointer_temp(value))return fail(id,"readonly call lacks an actual pointer argument");
                 const auto expected=(*call)[i];
                 const auto owner=temp_owner[value.index];
-                if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
+                if(array_view_call) {
+                    const auto slot=root[value.index];
+                    if(i!=0||slot==kNoId||body.slots[slot].type!=view_storage||first_array[slot]==kNoId||
+                       !remote[value.index].is_void()||owner!=kNoId)
+                        return fail(id,"readonly byte view call lacks direct checked local four-byte array owner");
+                    const auto r=first_array[slot];
+                    if(r>regions.size()||regions.size()-r<4)return fail(id,"readonly byte view owner lacks all four physical cells");
+                    for(uint32_t cell=0;cell<4;++cell) {
+                        const auto& reg=regions[r+cell];
+                        if(reg.slot!=slot||!reg.array_element||reg.type!=view_element||reg.byte_offset!=cell)
+                            return fail(id,"readonly byte view owner cell identity differs");
+                        out.array_view_call_fields[id].push_back(r+cell);
+                    }
+                    out.array_view_calls.emplace_back(inst.ops[0].index,slot);
+                } else if(mutable_bool_call) {
+                    // No remote or forwarded borrow: exactly one direct
+                    // local scalar owner, separately checked initialized
+                    // by the caller's actual CFG. Actual source/callee/slot
+                    // occurrence identity is reconciled by the driver.
+                    if(owner==kNoId||body.slots[owner].type!=Type::scalar(TypeKind::U8)||
+                       !remote[value.index].is_void())
+                        return fail(id,"mutable bool call argument lacks checked direct local owner");
+                    out.call_reads[id].push_back(owner);
+                    out.mutable_bool_calls.emplace_back(inst.ops[0].index,owner);
+                } else if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
                 else if(remote[value.index]!=expected)return fail(id,"readonly call argument lacks exact closed referent");
             } else if(pointer_temp(value)||pointer_slot(value))
                 return fail(id,"pointer escapes through extended operand");
@@ -280,12 +358,29 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         if(call)out.proved_calls[id]=true;
         for (int i=0;i<3;++i) {
             auto operand=inst.ops[i];
+            if(tls && operand.is(ValueKind::Symbol) && tls->count(operand.index) &&
+               !(inst.op==Opcode::Addr&&i==0&&out.address[id]))return fail(id,"private TLS symbol escapes its direct address");
             if (pointer_slot(operand)) {
                 if (!(inst.op==Opcode::Load && i==0 && inst.type.is_pointer()) &&
                     !(inst.op==Opcode::Store && i==1 && inst.type.is_pointer()))
                     return fail(id,"pointer slot escapes its binding");
             }
             if (!pointer_temp(operand)) continue;
+            if(tls && tls_owner[operand.index]!=kNoId) {
+                const auto sym=tls_owner[operand.index];
+                if(((inst.op==Opcode::Load&&i==0)||(inst.op==Opcode::Store&&i==1)) &&
+                   inst.type==tls->at(sym)&&!(inst.flags&~IF_TYPED)&&!inst.extra_count&&
+                   inst.ops[2].kind==ValueKind::None&&++tls_uses[operand.index]==1) {out.tls_access[id]=sym;continue;}
+                return fail(id,"private TLS address escapes or has non-exact/repeated access");
+            }
+            if(array_view_body&&remote_view_cell[operand.index]!=kNoId) {
+                if(inst.op==Opcode::Load&&i==0&&inst.type==view_element&&!(inst.flags&~IF_TYPED)&&
+                   !inst.extra_count&&inst.ops[1].kind==ValueKind::None&&inst.ops[2].kind==ValueKind::None) {
+                    out.borrowed_load[id]=true;out.array_view_read_offsets.push_back(remote_view_cell[operand.index]);continue;
+                }
+                return fail(id,"readonly byte view cell escapes or is not a full one-byte read");
+            }
+            if(array_view_body&&remote[operand.index]==view_storage&&inst.op==Opcode::Index&&i==0&&out.address[id])continue;
             if (root[operand.index]!=kNoId) {
                 if (inst.op==Opcode::Index && i==0 && out.address[id]) continue;
                 return fail(id,"object root address escapes its field projection");
@@ -306,9 +401,14 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 !(inst.flags&~IF_TYPED) && !inst.extra_count && inst.ops[2].kind==ValueKind::None) {
                 out.write_owner[id]=mutable_origin[operand.index];continue;
             }
+            if(mutable_bool_body&&inst.op==Opcode::Store&&i==1&&
+                remote[operand.index]==Type::scalar(TypeKind::U8)&&inst.type==Type::scalar(TypeKind::U8)&&
+                !(inst.flags&~IF_TYPED)&&!inst.extra_count&&inst.ops[2].kind==ValueKind::None) {
+                out.mutable_bool_store[id]=true;++out.mutable_bool_writes;continue;
+            }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 remote[operand.index]==inst.type && !(inst.flags&~IF_TYPED) && !inst.extra_count) {
-                out.borrowed_load[id]=true;continue;
+                out.borrowed_load[id]=true;if(mutable_bool_body)++out.mutable_bool_reads;continue;
             }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 temp_owner[operand.index]!=kNoId &&
@@ -319,6 +419,8 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             return fail(id,"pointer escapes or is used by an unsupported access");
         }
     }
+    if(tls)for(size_t i=0;i<tls_owner.size();++i)if(tls_owner[i]!=kNoId&&tls_uses[i]!=1)
+        return fail(kNoId,"unused private TLS address");
     return out;
 }
 }
@@ -329,6 +431,13 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
+    if(aliases) {
+        out.tls_addresses=aliases->tls_addresses;
+        out.mutable_bool_calls=aliases->mutable_bool_calls;
+        out.mutable_bool_reads=aliases->mutable_bool_reads;out.mutable_bool_writes=aliases->mutable_bool_writes;
+        out.array_view_calls=aliases->array_view_calls;out.array_view_read_offsets=aliases->array_view_read_offsets;
+        for(const auto& fields:aliases->array_view_call_fields)out.array_view_owner_cells+=fields.size();
+    }
     auto fail = [&](const char* why, std::uint32_t inst = UINT32_MAX) {
         out.partitions.clear();
         out.unsupported = why;
@@ -441,7 +550,13 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
             if (closed_address) address_operand = 0;
+            else if(aliases&&!aliases->tls_access.empty()&&aliases->tls_access[id]!=kNoId) {
+                address_operand=inst.op==Opcode::Load?0:1;
+                auto& uses=out.tls_uses[aliases->tls_access[id]];
+                if(inst.op==Opcode::Load)++uses.first;else ++uses.second;
+            }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
+            else if(aliases&&!aliases->mutable_bool_store.empty()&&aliases->mutable_bool_store[id])address_operand=1;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
                 if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
@@ -516,6 +631,10 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 if(aliases) for(auto owner:aliases->call_reads[id]) {
                     if(owner>=facts.size()||!facts[owner].bit) {fail("readonly call owner lacks initialization fact",id);return out;}
                     if(facts[owner].partition==p)node.use_mask|=facts[owner].bit;
+                }
+                if(aliases&&!aliases->array_view_call_fields.empty())for(auto cell:aliases->array_view_call_fields[id]) {
+                    if(cell>=field_facts.size()||!field_facts[cell].bit) {fail("readonly byte view owner cell lacks initialization fact",id);return out;}
+                    if(field_facts[cell].partition==p)node.use_mask|=field_facts[cell].bit;
                 }
                 g.nodes.push_back(std::move(node));
                 g.node_to_inst.push_back(id);
@@ -605,9 +724,9 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
 
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
-    uint32_t symbol,const LowirBorrowContracts& contracts,const LowirMutableAliases& mutable_aliases)
+    uint32_t symbol,const LowirBorrowContracts& contracts,const LowirMutableAliases& mutable_aliases,const LowirMutableBoolSymbols* mutable_bool,const LowirArrayViewSymbols* array_view)
 {
-    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts,&mutable_aliases);
+    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts,&mutable_aliases,nullptr,mutable_bool,array_view);
     if(!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;
@@ -618,9 +737,9 @@ LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
 
 LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
     const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
-    const LowirMutableAliases& mutable_aliases)
+    const LowirMutableAliases& mutable_aliases,const LowirTlsRegions* tls)
 {
-    auto aliases=prove_closed_scalar_aliases(body,regions,kNoId,nullptr,&mutable_aliases);
+    auto aliases=prove_closed_scalar_aliases(body,regions,kNoId,nullptr,&mutable_aliases,tls);
     if(!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;
