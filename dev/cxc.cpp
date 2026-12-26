@@ -51,6 +51,7 @@ struct Request
 	Strings rest;
 	std::size_t frontend_rest_offset = 0;
 	bool native = false;
+    bool cpp2 = false;
 	bool internal_link = false;
 	bool version = false;
 	bool help = false;
@@ -207,6 +208,8 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				break;
 			}
 			request.end_options = true;
+            for(size_t j=i+1;j<args.size();++j)
+                if(args[j].size()>5&&args[j].compare(args[j].size()-5,5,".cpp2")==0)request.cpp2=request.native=true;
 			request.rest.insert(request.rest.end(), args.begin() + i, args.end());
 			break;
 		}
@@ -312,7 +315,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
 				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
-			request.native |= arg=="--strict-program" || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+			request.native |= begins(arg,"--cpp2-facts=") || arg=="--strict-program" || begins(arg,"--ownership-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-functions" || begins(arg, "--target=wasm");
 			request.external_facts |= begins(arg, "-fcx-diagnostic-facts=");
 			request.no_defaults |= !arg.empty() && arg[0] == '@';
@@ -347,6 +350,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				if (request.inputs == 1) interpreted_source = arg;
 				const bool automatic = language.empty() || language == "none";
 				if(automatic && arg.size()>2 && arg.compare(arg.size()-2,2,".c")==0) inferred_c=true;
+                if(arg.size()>5 && arg.compare(arg.size()-5,5,".cpp2")==0)request.cpp2=request.native=true;
 				if (header_language(language) || (automatic && header_name(arg)))
 					header = true;
 				else
@@ -374,6 +378,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 			}
 		}
 	}
+	if(request.cpp2&&(request.interpret||request.primary_emits))request.error="Native Cpp2 requires the explicit -c object route";
 	if (argv_mode && scalar_argument_count) request.error = "--interpret-argv and typed --interpret-arg values are mutually exclusive";
 	if (!argv_mode && (program_named || program_argument_count)) request.error = "interpreted program name and arguments require --interpret-argv";
 	if (argv_mode && !program_named && request.inputs >= 1) {
@@ -1238,7 +1243,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1412,7 +1417,7 @@ int sdk_inspect(const Strings& raw)
                   << ",\"archiveMembers\":" << discovered.network_archive_members << '}';
     }
     std::cout << "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
                  "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes

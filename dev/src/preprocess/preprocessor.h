@@ -27,6 +27,8 @@
 #include "support/telemetry.h"
 #include "target_model.h"
 
+namespace driver {class NativeCpp2SourceMap;}
+
 enum class ExtensionWarnings : uint8_t
 {
 	Disabled,
@@ -211,7 +213,7 @@ class Preprocessor final : public PPTokenCursor,
 {
 public:
 	Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input=nullptr,
-        NativeTuDependencyFacts* dependency_facts=nullptr);
+        NativeTuDependencyFacts* dependency_facts=nullptr,const driver::NativeCpp2SourceMap* cpp2_map=nullptr);
 	~Preprocessor();
 
 	const PPToken& next() override;
@@ -388,6 +390,8 @@ private:
 	SourceFile* find_include(const std::string& name, bool angle, bool next, std::string& path, int32_t& index);
     SourceFile* open_include_candidate(const std::string& path);
     NativeTuDependencyFacts* dependency_facts_=nullptr;
+    const driver::NativeCpp2SourceMap* cpp2_map_=nullptr;
+    const SourceFile* cpp2_primary_=nullptr;
 	[[noreturn]] void run_error(const PPToken& directive);
 	void run_warning(const PPToken& directive);
 	std::string diagnostic_directive_text(const char* directive);

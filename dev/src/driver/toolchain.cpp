@@ -10,6 +10,7 @@
 #include "driver/native_module_batch_registry.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
+#include "driver/native_cpp2.h"
 #include <filesystem>
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_summary.h"
@@ -355,7 +356,9 @@ struct Invocation
     std::string module_batch,module_batch_facts,module_original_bmi;
     NativeModuleBatchRegistry* batch_registry=nullptr;
     NativeModuleBatchUnit* batch_unit=nullptr;
-    std::string dependency_facts_output;
+    std::string dependency_facts_output,cpp2_facts_output;
+    NativeCpp2Translation* cpp2_result=nullptr;
+    bool cpp2_user_preprocessing=false;
     NativeTuDependencyFacts* dependency_facts_result=nullptr;
     NativeModuleBmi* module_result=nullptr;
     std::vector<NativeModuleImportMapping> module_imports;
@@ -1054,6 +1057,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if(value.empty()||value=="-"||!slot.empty())throw InvocationError("native facts require one explicit output file");
             slot=value;
         }
+        else if(starts_with(arg,"--cpp2-facts=")) {
+            const auto value=arg.substr(sizeof("--cpp2-facts=")-1);
+            if(value.empty()||value=="-"||!invocation.cpp2_facts_output.empty())
+                throw InvocationError("Native Cpp2 facts require one explicit output file");
+            invocation.cpp2_facts_output=value;
+        }
         else if(starts_with(arg,"--dependency-facts=")) {
             const auto value=arg.substr(sizeof("--dependency-facts=")-1);
             if(value.empty()||value=="-"||!invocation.dependency_facts_output.empty())
@@ -1279,13 +1288,18 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 		else if (option_value(args, i, "-D", value))
 		{
 			const size_t equals = value.find('=');
+            // The public driver injects these two exact compiler definitions.
+            // All other user preprocessing is outside the projected grammar.
+            if(value!="__CXC__=100"&&value!="__CXC_NATIVE__=1")invocation.cpp2_user_preprocessing=true;
 			invocation.preprocessor.command_line += "#define " +
 				(equals == std::string::npos ? value + " 1"
 											 : value.substr(0, equals) + " " + value.substr(equals + 1)) +
 				"\n";
 		}
-		else if (option_value(args, i, "-U", value))
+		else if (option_value(args, i, "-U", value)) {
+            invocation.cpp2_user_preprocessing=true;
 			invocation.preprocessor.command_line += "#undef " + value + "\n";
+        }
 		else if (option_value(args, i, "-L", value))
 			invocation.library_paths.push_back(value);
 		else if (option_value(args, i, "-l", value))
@@ -1335,6 +1349,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 	// GCC's -pthread defines _REENTRANT ahead of every -D and -U.
 	if (invocation.pthread)
 		invocation.preprocessor.command_line.insert(base_defines, "#define _REENTRANT 1\n");
+	if(!forced_includes.empty())invocation.cpp2_user_preprocessing=true;
 	invocation.preprocessor.command_line += forced_includes;
 	if (!char_signedness_explicit && invocation.target == native::Target::AArch64Linux)
 		invocation.preprocessor.plain_char_unsigned = true;
@@ -1820,7 +1835,39 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             facts.edition=options.cxx_edition;
             facts.strict=invocation.native_strict;
         }
-		syntax::SyntaxUnit unit(options,path,false,invocation.dependency_facts_result);
+        std::istringstream cpp2_stream;
+        const bool cpp2=ends_with(path,".cpp2");
+        NativeCpp2Translation local_cpp2;
+        NativeCpp2Translation* translated=nullptr;
+        if(cpp2) {
+            translated=invocation.cpp2_result?invocation.cpp2_result:&local_cpp2;
+            std::string raw,error;FileIdentity identity{};
+            const bool read=read_native_cpp2_source(path,raw,identity,error);
+            if(read&&!translate_native_cpp2(raw,*translated))error=translated->error;
+            if(!error.empty()) {
+                uint64_t line=1,column=1;
+                for(size_t offset=0;offset<std::min<size_t>(translated->error_offset,raw.size());++offset) {
+                    if(raw[offset]=='\n'){++line;column=1;}else ++column;
+                }
+                std::cerr<<"ERROR: "<<path<<':'<<line<<':'<<column<<": "<<error<<'\n';
+                if(invocation.diagnostic_result)invocation.diagnostic_result->add_at("parse","error",error,
+                    NativeDiagnosticPoint{path,line,column,{}});
+                return false;
+            }
+            if(invocation.dependency_facts_result){
+                auto& facts=*invocation.dependency_facts_result;
+                facts.content(identity.device,identity.inode,raw);
+                facts.input(path,identity.device,identity.inode);
+            }
+            cpp2_stream.str(translated->generated);
+        }
+        // Projection contains no directives or macro-dependent identifiers.
+        // Drop predefined and command-line macros for this scoped dialect only;
+        // the existing semantic target and builtin declaration contract remains.
+        std::unique_ptr<PreprocessorOptions> projected;
+        if(cpp2){projected=std::make_unique<PreprocessorOptions>(options);projected->command_line.clear();projected->host_predefines.clear();}
+        syntax::SyntaxUnit unit(cpp2?*projected:options,path,false,invocation.dependency_facts_result,
+                                cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr);
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
         const bool provider=invocation.module_result!=nullptr;
@@ -3358,7 +3405,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         side_dependencies_path(invocation,input.name):std::string{};
     // Validate every destination before even reserving sibling staging files.
     const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
-        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output};
+        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -3369,14 +3416,16 @@ int compile_native_reports(Invocation& invocation,bool importer)
             if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
                 throw InvocationError("native facts output aliases an imported BMI");
     }
-    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts;
-    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts};
+    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts,&cpp2_facts};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
     NativeTuDependencyFacts actual_inputs;
+    NativeCpp2Translation actual_cpp2;
+    if(!paths[8].empty())invocation.cpp2_result=&actual_cpp2;
     if(!paths[7].empty())invocation.dependency_facts_result=&actual_inputs;
     NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
@@ -3422,6 +3471,13 @@ int compile_native_reports(Invocation& invocation,bool importer)
         const bool observed=!ec&&actual_inputs.write(f);
         f<<'\n';f.close();ok=observed&&bool(f);
         if(!ok)record_native_diagnostic(invocation,"driver","cannot stage Native TU dependency facts");
+    }
+    if(ok&&!paths[8].empty()) {
+        std::error_code ec;const auto bytes=std::filesystem::file_size(object.stage(),ec);
+        std::ofstream f(cpp2_facts.stage(),std::ios::binary);
+        ok=!ec&&actual_cpp2.write(f,input.name,original,bytes,invocation.source_preprocessor(input).cxx_edition,invocation.native_strict);
+        f<<'\n';f.close();ok=ok&&bool(f);
+        if(!ok)record_native_diagnostic(invocation,"driver","cannot stage complete Native Cpp2 facts");
     }
     if(ok&&!paths[1].empty()){
         std::ofstream f(typed.stage(),std::ios::binary);
@@ -4330,6 +4386,26 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     Invocation invocation = parse(args, base);
     const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
     const bool importer=!invocation.module_imports.empty()||!invocation.module_import_facts.empty();
+    const bool cpp2=std::any_of(invocation.inputs.begin(),invocation.inputs.end(),
+        [](const Input& in){return ends_with(in.name,".cpp2");});
+    if(cpp2||!invocation.cpp2_facts_output.empty()) {
+        if(!cpp2||invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
+           !invocation.source_language.empty()||invocation.cpp2_user_preprocessing||
+           invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
+           invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+           invocation.whole_source_lto||invocation.strict_program||!invocation.ownership_facts.empty()||
+           (!invocation.safety_report_output.empty()&&!invocation.native_strict)||
+           provider||importer||!invocation.module_batch.empty()||!invocation.module_batch_facts.empty()||
+           invocation.zero_automatic_variables||invocation.ignore_narrowing||
+           invocation.dependencies.mode==MakeDependencies::Mode::Only||!invocation.module_file.empty()||
+           !invocation.module_format.empty()||!invocation.module_target.empty()||!invocation.link_facts_output.empty()||
+           invocation.target!=native::Target::Linux||
+           invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+           invocation.preprocessor.language!=SourceLanguage::Cxx||
+           (invocation.standard!="c++23"&&invocation.standard!="c++26"))
+            throw InvocationError("Native Cpp2 requires one .cpp2 source, Linux x86-64 CPU C++23/26 -c, distinct explicit object, no external preprocessing or modules");
+        return compile_native_reports(invocation,false);
+    }
     if(!invocation.module_batch.empty()||!invocation.module_batch_facts.empty()) {
         if(invocation.native_strict)throw InvocationError("native module batch cannot prove imported body safety in Strict mode");
         if(invocation.module_batch.empty()||invocation.module_batch_facts.empty()||provider||importer||

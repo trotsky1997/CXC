@@ -1,5 +1,6 @@
 #include "preprocess/preprocessor.h"
 #include "preprocess/source/tu_dependency_facts.h"
+#include "driver/native_cpp2_source_map.h"
 
 #include <iostream>
 
@@ -311,7 +312,8 @@ static SourceTranslation TranslationOptions(const PreprocessorOptions& options)
 	return translation;
 }
 
-Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input,NativeTuDependencyFacts* dependency_facts)
+Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input,NativeTuDependencyFacts* dependency_facts,
+    const driver::NativeCpp2SourceMap* cpp2_map)
 	: identifiers_(arena_, options.language, options.cxx_edition >= 20, options.c_edition, options.gnu_c()),
 	  names_(identifiers_, options.language == SourceLanguage::C, options.cxx_edition),
 	  files_(TranslationOptions(options)), source_(files_, identifiers_, arena_, names_, *this),
@@ -373,14 +375,23 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string&
 	expander_.set_hosted_recursion(hosted_);
 	expander_.set_assembler(assembler_);
     dependency_facts_=dependency_facts;
+    cpp2_map_=cpp2_map;
+    if(cpp2_map_&&!input)throw PreprocessError(0,"Cpp2 source map requires its generated primary stream");
     files_.set_dependency_facts(dependency_facts_);
     if(dependency_facts_) {
         macro_state_.volatile_time=&dependency_facts_->volatile_time;
-        if(input)dependency_facts_->complete=false;
+        // The Cpp2 driver already recorded the actual opened original source.
+        // Other caller streams still have no observed physical input.
+        if(input&&!cpp2_map_)dependency_facts_->complete=false;
     }
 	SourceFile* primary = input == nullptr
 		? files_.open_primary(path)
-		: files_.add_text(path, std::string(std::istreambuf_iterator<char>(*input), {}), true);
+		: files_.add_text(path, std::string(std::istreambuf_iterator<char>(*input), {}), !cpp2_map_);
+    if(cpp2_map_&&primary){
+        if(primary->buffer().physical_bytes().size()!=cpp2_map_->generated_bytes())
+            throw PreprocessError(0,"Cpp2 generated primary extent disagrees with source map");
+        cpp2_primary_=primary;
+    }
 	if (primary == nullptr)
 		throw PreprocessError(0, "cannot open the source file");
 	source_.enter(primary, path, 0);
@@ -711,6 +722,7 @@ const SourceLineState* EarlierState(const SourceInclusion& inclusion, uint32_t l
 std::string Preprocessor::file_of(uint32_t location) const
 {
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_)return inclusion.file->path();
 	const SourceLineState* state = EarlierState(inclusion, location);
 	return state != nullptr ? state->presumed_name : inclusion.presumed_name;
 }
@@ -807,6 +819,10 @@ bool Preprocessor::allow_extension(uint32_t location, uint8_t group, const char*
 uint64_t Preprocessor::line_of(uint32_t location) const
 {
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_){
+        driver::NativeCpp2MappedPoint mapped;
+        return cpp2_map_->point(location-inclusion.base,mapped)?mapped.line:0;
+    }
 	const SourceLineState* state = EarlierState(inclusion, location);
 	const int64_t line = inclusion.file->physical_line(location - inclusion.base) +
 		(state != nullptr ? state->line_delta : inclusion.line_delta);
@@ -816,6 +832,10 @@ uint64_t Preprocessor::line_of(uint32_t location) const
 uint64_t Preprocessor::column_of(uint32_t location) const
 {
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_){
+        driver::NativeCpp2MappedPoint mapped;
+        return cpp2_map_->point(location-inclusion.base,mapped)?mapped.column:0;
+    }
 	uint32_t offset = location - inclusion.base;
 	if (offset > inclusion.file->buffer().size())
 		offset = static_cast<uint32_t>(inclusion.file->buffer().size());
@@ -827,6 +847,9 @@ bool Preprocessor::has_diagnostic_location(uint32_t location) const
     if(location==kNoLocation || files_.inclusion_count()==0 || location<files_.inclusion(0).base)
         return false;
     const auto& inclusion=files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_){
+        driver::NativeCpp2MappedPoint mapped;return cpp2_map_->point(location-inclusion.base,mapped);
+    }
     return uint64_t(location)-inclusion.base<=inclusion.file->buffer().size();
 }
 
@@ -836,6 +859,12 @@ bool Preprocessor::diagnostic_token_end(uint32_t location,uint32_t& inclusive_en
     if(token==written_identifier_ends_.end() || token->second<=location || !has_diagnostic_location(location))
         return false;
     const auto& inclusion=files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_){
+        uint32_t begin=0,end=0;
+        if(token->second<inclusion.base||!cpp2_map_->copied_range(location-inclusion.base,token->second-inclusion.base,begin,end))
+            return false;
+        inclusive_end=token->second-1;return true;
+    }
     // Existing retained direct-token index rules exclude macro-produced or
     // ambiguous source tokens. Only physical written source is a range;
     // a #line remap remains a point, not a range in an unrelated file.
@@ -856,6 +885,14 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 		return false;
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
 	const SourceFile& file = *inclusion.file;
+    if(cpp2_map_&&inclusion.file==cpp2_primary_){
+        uint32_t begin=0,end=0;
+        if(token->second<inclusion.base||!cpp2_map_->copied_range(location-inclusion.base,token->second-inclusion.base,begin,end)||
+           end-begin!=spelling.size()||cpp2_map_->original().compare(begin,spelling.size(),spelling)!=0)return false;
+        const auto generated_begin=location-inclusion.base;
+        if(file.buffer().physical_bytes().compare(generated_begin,spelling.size(),spelling)!=0)return false;
+        range.file=file.path();range.begin_byte=begin;range.end_byte=end;return true;
+    }
 	// A #line mapping is a presumed point, not evidence of a byte range in
 	// the named file. Even a later reset does not establish source provenance.
 	if (!file.written_input() ||
@@ -875,6 +912,7 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 uint64_t Preprocessor::presumed_line(uint32_t location)
 {
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
+    if(cpp2_map_&&inclusion.file==cpp2_primary_)return line_of(location);
 	const int64_t line = inclusion.file->physical_line(location - inclusion.base) + inclusion.line_delta;
 	return line < 1 ? 1 : static_cast<uint64_t>(line);
 }
@@ -884,7 +922,7 @@ TokenSpelling Preprocessor::presumed_file_literal(uint32_t location)
 	SourceInclusion& inclusion = files_.inclusion_at(location);
 	if (inclusion.file_literal == nullptr)
 	{
-		const std::string literal = FileLiteral(inclusion.presumed_name);
+		const std::string literal = FileLiteral(cpp2_map_&&inclusion.file==cpp2_primary_?inclusion.file->path():inclusion.presumed_name);
 		inclusion.file_literal = arena_.copy_string(literal.data(), literal.size());
 		inclusion.file_literal_length = static_cast<uint32_t>(literal.size());
 	}
@@ -992,7 +1030,7 @@ std::string Preprocessor::describe(const PreprocessError& error) const
 
 std::string Preprocessor::describe(uint32_t location, const char* message) const
 {
-	if (files_.inclusion_count() == 0)
+	if (files_.inclusion_count() == 0 || (cpp2_map_&&location==kNoLocation))
 		return message;
 	// The presumed name and line in force there (16.4: what __FILE__ and
 	// __LINE__ would give), and the byte column.
@@ -1002,8 +1040,11 @@ std::string Preprocessor::describe(uint32_t location, const char* message) const
 		offset = inclusion->file->buffer().size();
 	location = inclusion->base + offset;
 	std::ostringstream text;
-	text << file_of(location) << ":" << line_of(location) << ":" << inclusion->file->physical_column(offset) << ": "
-		 << message;
+    // For mapped generated bytes report original physical positions only.
+    // A deliberately unmapped synthetic byte has no invented source point.
+    if(cpp2_map_&&inclusion->file==cpp2_primary_&&!has_diagnostic_location(location))
+        text << inclusion->file->path() << ": " << message;
+    else text << file_of(location) << ":" << line_of(location) << ":" << column_of(location) << ": " << message;
 	// The #include directives that brought the location in, innermost
 	// first.
 	while (inclusion->parent != kNoInclusion)
