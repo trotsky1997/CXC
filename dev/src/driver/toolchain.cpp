@@ -353,6 +353,8 @@ struct Invocation
     std::string module_batch,module_batch_facts,module_original_bmi;
     NativeModuleBatchRegistry* batch_registry=nullptr;
     NativeModuleBatchUnit* batch_unit=nullptr;
+    std::string dependency_facts_output;
+    NativeTuDependencyFacts* dependency_facts_result=nullptr;
     NativeModuleBmi* module_result=nullptr;
     std::vector<NativeModuleImportMapping> module_imports;
     std::string module_import_facts;
@@ -1034,6 +1036,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             const auto value=arg.substr(arg.find('=')+1);
             if(value.empty()||value=="-"||!slot.empty())throw InvocationError("native facts require one explicit output file");
             slot=value;
+        }
+        else if(starts_with(arg,"--dependency-facts=")) {
+            const auto value=arg.substr(sizeof("--dependency-facts=")-1);
+            if(value.empty()||value=="-"||!invocation.dependency_facts_output.empty())
+                throw InvocationError("Native TU dependency facts require one explicit output file");
+            invocation.dependency_facts_output=value;
         }
         else if(starts_with(arg,"--module-batch=")||starts_with(arg,"--module-batch-facts=")) {
             auto& slot=starts_with(arg,"--module-batch=")?invocation.module_batch:invocation.module_batch_facts;
@@ -1779,7 +1787,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 	lowering.set_exceptions(options.modes.exceptions);
 	lowering.set_zero_automatic_variables(invocation.zero_automatic_variables);
 	{
-		syntax::SyntaxUnit unit(options, path);
+        if(invocation.dependency_facts_result) {
+            auto& facts=*invocation.dependency_facts_result;
+            facts.source=path;
+            facts.edition=options.cxx_edition;
+            facts.strict=invocation.native_strict;
+        }
+		syntax::SyntaxUnit unit(options,path,false,invocation.dependency_facts_result);
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
         const bool provider=invocation.module_result!=nullptr;
@@ -2988,7 +3002,8 @@ int compile_module_provider(Invocation& invocation)
     const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
     const auto& input=invocation.inputs.front();
     const auto safety_path=invocation.safety_report_output;
-    const std::vector<std::string> paths={invocation.output,invocation.module_bmi,invocation.module_facts,safety_path};
+    const auto dep_path=invocation.dependency_facts_output;
+    const std::vector<std::string> paths={invocation.output,invocation.module_bmi,invocation.module_facts,safety_path,dep_path};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         check_output(invocation,paths[i]);
@@ -2996,12 +3011,18 @@ int compile_module_provider(Invocation& invocation)
             if(!paths[j].empty()&&cxc::gpu_compile::same_compile_facts_path(paths[i],paths[j]))
                 return fail("native module provider outputs must be distinct");
     }
-    NativeLinkTransactionFile object_stage,bmi_stage,facts_stage,safety_stage;
+    NativeLinkTransactionFile object_stage,bmi_stage,facts_stage,safety_stage,dep_stage;
     std::string error;
     if(!object_stage.prepare(paths[0],error)||!bmi_stage.prepare(paths[1],error)||
-       !facts_stage.prepare(paths[2],error)||(!safety_path.empty()&&!safety_stage.prepare(safety_path,error)))
+       !facts_stage.prepare(paths[2],error)||(!safety_path.empty()&&!safety_stage.prepare(safety_path,error))||
+       (!dep_path.empty()&&!dep_stage.prepare(dep_path,error)))
         return fail(error);
     NativeModuleBmi typed;
+    NativeTuDependencyFacts dependency_facts;
+    if(!dep_path.empty()) {
+        invocation.dependency_facts_result=&dependency_facts;
+        invocation.report_original_outputs=paths;
+    }
     invocation.module_result=&typed;
     if(!safety_path.empty())invocation.safety_report_output=safety_stage.stage();
     native::object::ObjectFile object;
@@ -3044,6 +3065,16 @@ int compile_module_provider(Invocation& invocation)
         write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
         f.close();if(!f)return fail("cannot stage native module provider facts");
     }
+    if(invocation.dependency_facts_result) {
+        invocation.dependency_facts_result->object=original_object;
+        invocation.dependency_facts_result->object_bytes=elf.size();
+    }
+    if(!dep_path.empty()) {
+        std::ofstream f(dep_stage.stage(),std::ios::binary);
+        const bool ok=dependency_facts.write(f);
+        f<<'\n';f.close();
+        if(!ok||!f)return fail("cannot stage Native TU dependency facts");
+    }
     if(invocation.batch_registry) {
         if(!invocation.batch_unit)return fail("missing native module batch provider unit");
         invocation.batch_unit->object_bytes=elf.size();
@@ -3053,10 +3084,12 @@ int compile_module_provider(Invocation& invocation)
             return fail(error);
     }
     if(!object_stage.publish(error)||!bmi_stage.publish(error)||
-        (!safety_path.empty()&&!safety_stage.publish(error))||!facts_stage.publish(error))
+        (!safety_path.empty()&&!safety_stage.publish(error))||!facts_stage.publish(error)||
+        (!dep_path.empty()&&!dep_stage.publish(error)))
         return fail(error);
     object_stage.commit();bmi_stage.commit();facts_stage.commit();
     if(!safety_path.empty())safety_stage.commit();
+    if(!dep_path.empty())dep_stage.commit();
     return EXIT_SUCCESS;
 }
 
@@ -3132,6 +3165,10 @@ int compile_module_importer(Invocation& invocation)
         write_native_module_import_facts(f,plan,input.name,original,elf.size());f.close();
         if(!f)return fail("cannot stage native module importer facts");
     }
+    if(invocation.dependency_facts_result) {
+        invocation.dependency_facts_result->object=original;
+        invocation.dependency_facts_result->object_bytes=elf.size();
+    }
     if(invocation.batch_unit) {
         invocation.batch_unit->object_bytes=elf.size();
         invocation.batch_unit->import_requests=plan.requests;
@@ -3187,6 +3224,7 @@ int compile_module_batch(Invocation& invocation)
         invocation.output=private_path(u.object);
         invocation.report_original_object=u.object;
         invocation.batch_unit=&u;
+        invocation.dependency_facts_result=&u.dependency_facts;
         invocation.module_result=nullptr;invocation.module_import_result=nullptr;
         invocation.module_provider.clear();invocation.module_bmi.clear();invocation.module_facts.clear();
         invocation.module_imports.clear();invocation.module_import_facts.clear();
@@ -3231,7 +3269,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         side_dependencies_path(invocation,input.name):std::string{};
     // Validate every destination before even reserving sibling staging files.
     const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
-        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts};
+        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -3242,13 +3280,15 @@ int compile_native_reports(Invocation& invocation,bool importer)
             if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
                 throw InvocationError("native facts output aliases an imported BMI");
     }
-    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts;
-    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts};
+    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
+    NativeTuDependencyFacts actual_inputs;
+    if(!paths[7].empty())invocation.dependency_facts_result=&actual_inputs;
     NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
     invocation.report_strict_rejected=&strict_rejected;
@@ -3282,6 +3322,17 @@ int compile_native_reports(Invocation& invocation,bool importer)
         }
     } catch(const std::exception& e) {
         std::cerr<<"ERROR: "<<e.what()<<'\n';record_native_diagnostic(invocation,"driver",e.what());ok=false;
+    }
+    if(ok&&!paths[7].empty()) {
+        // The outer object is a private staged actual file, even for the
+        // nested ordinary importer transaction.
+        std::error_code ec;
+        actual_inputs.object=original;
+        actual_inputs.object_bytes=std::filesystem::file_size(object.stage(),ec);
+        std::ofstream f(tu_facts.stage(),std::ios::binary);
+        const bool observed=!ec&&actual_inputs.write(f);
+        f<<'\n';f.close();ok=observed&&bool(f);
+        if(!ok)record_native_diagnostic(invocation,"driver","cannot stage Native TU dependency facts");
     }
     if(ok&&!paths[1].empty()){
         std::ofstream f(typed.stage(),std::ios::binary);
@@ -4179,7 +4230,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
            invocation.zero_automatic_variables||invocation.ignore_narrowing||
            invocation.dependencies.mode!=MakeDependencies::Mode::None||!invocation.safety_report_output.empty()||
            !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
-           !invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty()||
+           !invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty()||!invocation.dependency_facts_output.empty()||
            !invocation.module_file.empty()||!invocation.module_format.empty()||!invocation.module_target.empty()||
            invocation.target!=native::Target::Linux||
            invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
@@ -4217,8 +4268,9 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
            invocation.source_preprocessor(invocation.inputs.front()).cxx_edition<20)
             throw InvocationError("native module provider requires one C++20+ Linux x86-64 CPU source, Strict -c and explicit module, object, BMI and facts outputs");
     }
-    const bool reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
-    if(reporting&&(provider||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
+    const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
+    const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty();
+    if(reporting&&((provider&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
        invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
        invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
        invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
@@ -4378,9 +4430,9 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
-    if(reporting) return compile_native_reports(invocation,importer);
-    if(importer) return compile_module_importer(invocation);
-    if(provider) return compile_module_provider(invocation);
+    if(provider)return compile_module_provider(invocation);
+    if(reporting)return compile_native_reports(invocation,importer);
+    if(importer)return compile_module_importer(invocation);
 	if (link_for_host(invocation))
 		return host_link_mode(invocation);
 	return invocation.compile_only ? compile_mode(invocation) : link_mode(invocation);

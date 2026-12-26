@@ -132,6 +132,7 @@ class SourceFiles
 {
 public:
 	explicit SourceFiles(SourceTranslation translation);
+    void set_dependency_facts(NativeTuDependencyFacts* facts){dependency_facts_=facts;}
 	~SourceFiles();
 
 	// The file at `path` if it names a readable regular file, else null.
@@ -173,4 +174,6 @@ private:
 	uint32_t next_base_;
 	SourceTranslation translation_;
 	telemetry::Counter bytes_read_;
+    NativeTuDependencyFacts* dependency_facts_=nullptr;
+    void observe_input(const std::string& path,SourceFile* file);
 };

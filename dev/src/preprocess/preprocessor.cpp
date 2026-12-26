@@ -1,4 +1,5 @@
 #include "preprocess/preprocessor.h"
+#include "preprocess/source/tu_dependency_facts.h"
 
 #include <iostream>
 
@@ -310,7 +311,7 @@ static SourceTranslation TranslationOptions(const PreprocessorOptions& options)
 	return translation;
 }
 
-Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string& path, std::istream* input)
+Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input,NativeTuDependencyFacts* dependency_facts)
 	: identifiers_(arena_, options.language, options.cxx_edition >= 20, options.c_edition, options.gnu_c()),
 	  names_(identifiers_, options.language == SourceLanguage::C, options.cxx_edition),
 	  files_(TranslationOptions(options)), source_(files_, identifiers_, arena_, names_, *this),
@@ -371,6 +372,12 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options, const std::string
 	expander_.set_digit_separators(separators);
 	expander_.set_hosted_recursion(hosted_);
 	expander_.set_assembler(assembler_);
+    dependency_facts_=dependency_facts;
+    files_.set_dependency_facts(dependency_facts_);
+    if(dependency_facts_) {
+        macro_state_.volatile_time=&dependency_facts_->volatile_time;
+        if(input)dependency_facts_->complete=false;
+    }
 	SourceFile* primary = input == nullptr
 		? files_.open_primary(path)
 		: files_.add_text(path, std::string(std::istreambuf_iterator<char>(*input), {}), true);

@@ -1,4 +1,5 @@
 #include "preprocess/source/source_buffer.h"
+#include "preprocess/source/tu_dependency_facts.h"
 
 #include <cstring>
 #include <istream>
@@ -59,7 +60,7 @@ SourceBuffer SourceBuffer::ForTokenText(std::string text)
 	return SourceBuffer(std::move(text), TokenTextTag());
 }
 
-SourceBuffer SourceBuffer::ReadFrom(std::istream& in, SourceTranslation translation)
+SourceBuffer SourceBuffer::ReadFrom(std::istream& in,SourceTranslation translation,NativeTuDependencyFacts* observation,uint64_t device,uint64_t inode)
 {
 	std::string bytes;
 	std::streambuf* buffer = in.rdbuf();
@@ -84,6 +85,7 @@ SourceBuffer SourceBuffer::ReadFrom(std::istream& in, SourceTranslation translat
 			break;
 		bytes.append(chunk, static_cast<std::size_t>(count));
 	}
+    if(observation)observation->content(device,inode,bytes);
 	return SourceBuffer(std::move(bytes), translation);
 }
 

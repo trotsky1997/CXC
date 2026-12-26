@@ -1,4 +1,5 @@
 #include "preprocess/preprocessor.h"
+#include "preprocess/source/tu_dependency_facts.h"
 #include "preprocess/source/embedded_resource.h"
 
 #include <fcntl.h>
@@ -273,6 +274,7 @@ bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, ui
 
 unsigned Preprocessor::has_embed(const std::vector<PPToken>& tokens, uint32_t location)
 {
+    if(dependency_facts_){dependency_facts_->resource_embed=true;dependency_facts_->complete=false;}
 	const EmbedOperand operand = parse_embed(tokens, location);
 	std::string path;
 	uint64_t size;
@@ -284,6 +286,7 @@ unsigned Preprocessor::has_embed(const std::vector<PPToken>& tokens, uint32_t lo
 
 void Preprocessor::run_embed(const PPToken& directive)
 {
+    if(dependency_facts_){dependency_facts_->resource_embed=true;dependency_facts_->complete=false;}
 	if (modes_.language == 0 && !allow_c_extension(directive.begin, CEdition::C23, "#embed is a C23 extension"))
 		throw PreprocessError(directive.begin, "#embed requires C23");
 

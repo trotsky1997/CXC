@@ -151,7 +151,12 @@ bool MacroExpander::start_expansion()
 	// expansion or the input.
 	const bool from_argument = read_serial_ == 0 && !contexts_.empty();
 	if (!macro->function_like)
-	{
+    {
+        if(state_.volatile_time &&
+           ((identifier->length==8&&(!std::memcmp(identifier->spelling,"__DATE__",8)||
+                                     !std::memcmp(identifier->spelling,"__TIME__",8)))||
+            (identifier->length==13&&!std::memcmp(identifier->spelling,"__TIMESTAMP__",13))))
+            *state_.volatile_time=true;
 		const Nesting nesting = nesting_of(head, from_argument, false);
 		const bool passes = passes_disabled(head, nesting.parent);
 		push_expansion(*macro, head, nesting, passes ? context_disabled : 0,

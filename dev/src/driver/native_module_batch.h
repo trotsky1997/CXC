@@ -4,6 +4,7 @@
 #include <iosfwd>
 #include <string>
 #include <vector>
+#include "preprocess/source/tu_dependency_facts.h"
 namespace driver {
 inline constexpr size_t kNativeModuleBatchUnitLimit=32;
 inline constexpr size_t kNativeModuleBatchManifestLimit=256*1024;
@@ -11,6 +12,7 @@ struct NativeModuleBatchUnit {
     bool provider=false;
     std::string module,source,object,bmi,facts,safety;
     std::vector<std::string> imports;
+    NativeTuDependencyFacts dependency_facts;
     uint64_t object_bytes=0,bmi_bytes=0,exports=0,import_requests=0,module_reuses=0,
         bmi_reuses=0,typed_bindings=0,imported_calls=0,elapsed_ns=0;
 };

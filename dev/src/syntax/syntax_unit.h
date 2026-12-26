@@ -22,7 +22,8 @@ class SyntaxUnit
 public:
 	// Throws PreprocessError if the source cannot be opened. Only syntax-only
 	// exercises use lexical hints for undeclared names.
-	SyntaxUnit(const PreprocessorOptions& options, const std::string& path, bool syntax_only = false);
+	SyntaxUnit(const PreprocessorOptions& options,const std::string& path,bool syntax_only=false,
+        NativeTuDependencyFacts* dependency_facts=nullptr);
 
 	// Parses the unit; false after a preprocessing, lexical or syntax error,
 	// described by error().

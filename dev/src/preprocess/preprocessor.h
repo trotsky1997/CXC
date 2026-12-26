@@ -210,7 +210,8 @@ class Preprocessor final : public PPTokenCursor,
 						   private SourceFrameObserver
 {
 public:
-	Preprocessor(const PreprocessorOptions& options, const std::string& path, std::istream* input = nullptr);
+	Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input=nullptr,
+        NativeTuDependencyFacts* dependency_facts=nullptr);
 	~Preprocessor();
 
 	const PPToken& next() override;
@@ -386,6 +387,7 @@ private:
 	// with its path and search directory index (-1 for none), or null.
 	SourceFile* find_include(const std::string& name, bool angle, bool next, std::string& path, int32_t& index);
     SourceFile* open_include_candidate(const std::string& path);
+    NativeTuDependencyFacts* dependency_facts_=nullptr;
 	[[noreturn]] void run_error(const PPToken& directive);
 	void run_warning(const PPToken& directive);
 	std::string diagnostic_directive_text(const char* directive);

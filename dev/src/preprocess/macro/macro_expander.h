@@ -88,6 +88,7 @@ struct MacroExpansionState
 	uint64_t counter = 0;
 	uint64_t binding_revision = 0;
 	uint32_t serial = 0;
+    bool* volatile_time=nullptr;
 };
 
 // Macro replacement ([cpp.replace] 16.3) as a pull cursor over an input.
