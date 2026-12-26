@@ -20,6 +20,7 @@ struct NativeModuleImportPlan {
     std::vector<NativeModuleImportLoaded> modules;
     std::vector<sema::NativeModuleImportSpec> specs;
     sema::NativeModuleImportResult semantic;
+    std::vector<std::string> lowered_symbols;
     uint64_t requests=0,reuses=0,bytes=0,records=0;
     uint32_t edition=0;
 };

@@ -110,7 +110,7 @@ int main(int argc,char** argv) {
         const auto bmi=provider(argv[1]);
         test(argv[2],bmi,"valid",true);test(argv[2],bmi,"local-shadow",true);
         for(const auto* name:{"private-name","private-helper","wrong-arity","wrong-argument",
-                              "redeclare","redefine","overload","address","late-import"})
+                              "redeclare","redefine","overload","address","late-import","late-import-prefix"})
             test(argv[2],bmi,name,false);
         std::cout<<"NATIVE_MODULE_IMPORT_UNIT_PASS cases="<<passed<<'\n';
     } catch(const std::exception& e) {std::cerr<<e.what()<<" FAILED\n";return 1;}

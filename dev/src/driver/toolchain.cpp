@@ -2229,6 +2229,44 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
             return true;
         lowering.finish();
+        if(invocation.module_import_result) {
+            auto& plan=*invocation.module_import_result;
+            std::unordered_map<std::string,const NativeModuleBmiRecord*> records;
+            std::unordered_set<std::string> selected(plan.semantic.imported_symbols.begin(),plan.semantic.imported_symbols.end());
+            for(const auto& spec:plan.specs)records.emplace(spec.record->symbol,spec.record);
+            auto scalar=[](uint8_t tag) {
+                const lowir::TypeKind kinds[]={lowir::TypeKind::Void,lowir::TypeKind::I32,lowir::TypeKind::U32,lowir::TypeKind::U8};
+                return lowir::Type::scalar(kinds[tag]);
+            };
+            const auto fail=[&](){
+                std::cerr<<"ERROR: native module import actual LowIR declaration disagrees with typed C ABI signature\n";
+                return false;
+            };
+            std::unordered_set<std::string> lowered;
+            for(const auto& sym:program.symbols) {
+                const auto name_id=sym.metadata.object?sym.metadata.object:sym.name;
+                if(name_id>=program.names.size())continue;
+                std::string name=program.spelling(name_id);
+                const auto it=records.find(name);
+                if(it==records.end())continue;
+                if(!selected.count(name)||sym.kind!=lowir::SymbolKind::FunctionDeclaration||
+                   sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding==ir_model::SBM_INTERNAL||
+                   sym.metadata.binding==ir_model::SBM_WEAK||sym.detail>=program.functions.size()||
+                   program.functions[sym.detail].body||!lowered.insert(name).second)
+                    return fail();
+                const auto& fn=program.functions[sym.detail];
+                if(fn.signature>=program.signatures.size())return fail();
+                const auto& sig=program.signatures[fn.signature];
+                const auto& record=*it->second;
+                if(sig.result!=scalar(record.result)||sig.parameter_count!=record.parameters.size()||
+                   sig.boundary.arity!=ir_model::CAM_FIXED||sig.boundary.result_classes)return fail();
+                const auto* params=program.parameters_of(sig);
+                for(uint32_t i=0;i<sig.parameter_count;++i)
+                    if(params[i].type!=scalar(record.parameters[i])||params[i].pass!=ir_model::PPM_DIRECT||
+                       params[i].classes||params[i].object_bytes)return fail();
+                plan.lowered_symbols.push_back(std::move(name));
+            }
+        }
         std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
         if (invocation.native_strict) {
@@ -2732,23 +2770,36 @@ int compile_module_importer(Invocation& invocation)
     // elimination is not a proof of execution; actual selected calls are
     // semantic observations, not a physical call census.
     using namespace native::object;
-    std::unordered_set<std::string> known,selected;
+    std::unordered_set<std::string> known;
+    std::unordered_set<std::string> lowered(plan.lowered_symbols.begin(),plan.lowered_symbols.end());
     for(const auto& spec:plan.specs)known.insert(spec.record->symbol);
-    for(const auto& name:plan.semantic.imported_symbols)selected.insert(name);
     std::unordered_set<uint32_t> imported_object_symbols;
     for(uint32_t i=0;i<object.symbols.size();++i) {
         const auto& sym=object.symbols[i];
         const std::string name(object.symbol_name(i));
         if(!known.count(name))continue;
-        if(!selected.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
-           sym.type!=SymbolType::Function)
+        // Ordinary Host .o intentionally serializes an undefined function
+        // as STT_NOTYPE. This does not establish a function type: require its
+        // independently checked actual typed LowIR declaration and exact ABI
+        // representation. Course .obj keeps STT_FUNC.
+        const auto expected=object_eh_model(output)==native::EhModel::Host?
+            SymbolType::None:SymbolType::Function;
+        if(!lowered.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
+           sym.visibility!=Visibility::Default||sym.type!=expected||sym.value!=0||sym.size!=0)
             return fail("native module imported symbol disagrees with its selected typed C ABI declaration");
         imported_object_symbols.insert(i);
     }
+    std::unordered_set<uint32_t> witnessed;
     for(const auto& section:object.sections)for(const auto& reloc:section.relocations)
-        if(imported_object_symbols.count(reloc.symbol) &&
-           (section.kind!=SectionKind::Text || (reloc.type!=R_X86_64_PC32&&reloc.type!=R_X86_64_PLT32)))
-            return fail("native module importer retained an unsupported imported function relocation");
+        if(imported_object_symbols.count(reloc.symbol)) {
+            if(section.kind!=SectionKind::Text||(reloc.type!=R_X86_64_PC32&&reloc.type!=R_X86_64_PLT32)||
+               reloc.addend!=-4||reloc.offset==0||section.bytes.size()<4||reloc.offset>section.bytes.size()-4||
+               (section.bytes[reloc.offset-1]!=0xe8&&section.bytes[reloc.offset-1]!=0xe9))
+                return fail("native module importer retained an unsupported imported direct call relocation");
+            witnessed.insert(reloc.symbol);
+        }
+    if(witnessed.size()!=imported_object_symbols.size())
+        return fail("native module importer retained an imported symbol without a direct call relocation");
     // Same actual ELF encoder/decoder round-trip as prior native object
     // verification. No Strict CFG/ABI/machine/body certificate is claimed.
     std::vector<uint8_t> elf;

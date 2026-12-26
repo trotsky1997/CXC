@@ -52,6 +52,10 @@ def main():
                 else:
                     assert any(f"{source.name}:{line}:" in msg for line in lines),(name,msg)
                     assert "ERROR" in msg or "error" in msg,(name,msg)
+                    if name=="late-import":
+                        assert "unsupported or invalid module inspection syntax" in msg,msg
+                    if name=="late-import-prefix":
+                        assert "supports only ordinary named import prefix declarations" in msg,msg
                 return None
             assert out.read_bytes()[:6]==b"\x7fELF\x02\x01" and report.is_file()
             proof=json.loads(report.read_text())
@@ -80,7 +84,7 @@ def main():
         compile_importer("valid",negative=True,strict=True)
         for name,lines in (("private-name",(2,)),("private-helper",(2,)),("wrong-arity",(2,)),
                            ("wrong-argument",(2,)),("redeclare",(1,2)),("redefine",(1,2)),
-                           ("overload",(1,2)),("address",(3,)),("late-import",(2,))):
+                           ("overload",(1,2)),("address",(3,)),("late-import",(1,)),("late-import-prefix",(3,))):
             compile_importer(name,negative=True,lines=lines)
     (evidence/"observations.json").write_text(json.dumps(observed,indent=2)+"\n")
     print("NATIVE_MODULE_IMPORT_CLI_PASS cases="+str(len(observed)))

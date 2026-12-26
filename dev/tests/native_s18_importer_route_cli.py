@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="cxc-s18-route-") as root:
     invoke([x if x!="--module-import-facts="+str(facts) else "--module-import-facts="+str(d/"missing/facts") for x in cmd],None,"staging directory")
     for changed,fragment in [(original.replace("import route.provider;","import unknown.provider;",1),"no explicit native module BMI mapping"),
                              (original.replace("answer(42)","hidden(42)"),"undeclared"),
-                             ("int other(){return 0;}\n"+original,"only ordinary named import prefix")]:
+                             ("import route.provider;\nint other(){return 0;}\n"+original,"only ordinary named import prefix")]:
         source.write_text(changed);invoke(cmd,None,fragment)
     assert [x.read_bytes() for x in (obj,facts,bmi)]==prior
     print("S18_NATIVE_IMPORTER_ROUTE_PASS",proof)

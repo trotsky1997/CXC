@@ -57,17 +57,29 @@ def physical_imported_symbols(image,expected):
     actual={n for n,b,_,sec in syms if b==1 and sec==0 and n in expected}
     assert actual==expected,(len(actual),len(expected),expected-actual)
     assert not any(n in ("alpha_hidden","beta_hidden") for n,_,_,_ in syms),"no private imported symbol"
-    refs=Counter();all_relocs=0
+    refs=Counter();symbol_types=Counter(k for n,b,k,sec in syms if n in expected and b==1 and sec==0)
+    # Native Host ABI .o deliberately uses STT_NOTYPE for undefined
+    # externals. Typed declarations are independently proven before that
+    # representation; the physical record must match the exact known kind.
+    assert symbol_types=={0:len(expected)},symbol_types
+    all_relocs=0
     for sec in sh:
         if sec[1]!=4:continue
         assert sec[6]==si and 0<sec[7]<count and sec[9]==24 and sec[5]%24==0
-        for off,info,_ in struct.iter_unpack("<QQq",content(sec)):
+        text_bytes=content(sh[sec[7]]) if sh[sec[7]][2]&4 else b""
+        for off,info,addend in struct.iter_unpack("<QQq",content(sec)):
             i=info>>32;assert i<len(syms) and off<=sh[sec[7]][5]
             all_relocs+=1
-            if syms[i][0] in expected:refs[syms[i][0]]+=1
+            if syms[i][0] in expected:
+                # Real x86-64 call rel32 displacement, not an actual
+                # imported address/data relocation mislabeled as a call.
+                kind=info&0xffffffff
+                assert sh[sec[7]][2]&4 and 0<off and off+4<=len(text_bytes)
+                assert text_bytes[off-1]==0xe8 and kind in (2,4) and addend==-4,(syms[i],off,kind,addend)
+                refs[syms[i][0]]+=1
     assert set(refs)==expected and all(v>0 for v in refs.values())
     out={"objectBytes":len(image),"sections":count,"symbols":len(syms),"relocations":all_relocs,
-        "importedUndefinedSymbols":len(actual),"importedRelocations":sum(refs.values())}
+        "importedUndefinedSymbols":len(actual),"importedSymbolTypes":dict(symbol_types),"importedRelocations":sum(refs.values())}
     print("actual importer ELF records "+json.dumps(out,sort_keys=True),flush=True)
     return out
 
@@ -158,6 +170,7 @@ def main():
         assert (facts["bmiRecordsRead"],facts["importedFunctions"],facts["typedBindings"],facts["importedCalls"])==(2*PER_MODULE,2*PER_MODULE,2*PER_MODULE,2*PER_MODULE),facts
         assert facts["bmiBytes"]==sum(b.stat().st_size for b in provider_bmis.values())
         assert facts["typedSignatureChecks"]==4*PER_MODULE and facts["visibleBindingChecks"]==2*PER_MODULE,facts
+        assert facts["loweredImportSymbols"]==2*PER_MODULE,facts
         assert set(facts["importedSymbols"])==expected and len(facts["importedSymbols"])==len(expected)
         assert len(facts["modules"])==2
         for m in facts["modules"]:
@@ -186,7 +199,7 @@ def main():
         reject("wrong-mapped-module","single.cpp",["--module-import=alpha.trace="+str(provider_bmis["beta.trace"])],
             r"native module BMI identity does not match import alpha\.trace")
         reject("missing-bmi","single.cpp",["--module-import=alpha.trace="+str(work/"absent.bmi")],
-            r"native module BMI.*(regular file|missing|unavailable|cannot read)")
+            r"single\.cpp:1:1: native module BMI is not a regular file")
         reject("duplicate-map","single.cpp",[alpha,"--module-import=alpha.trace="+str(provider_bmis["beta.trace"])],
             r"duplicate native module BMI mapping")
         # Actual explicit mapping resource cap is evaluated before opening a
@@ -207,7 +220,7 @@ def main():
         reject("wrong-edition-bmi","edition-client.cpp",["--module-import=edition.trace="+str(edition_bmi)],
             r"native module BMI edition does not match importer")
         (work/"private-client.cpp").write_text("import alpha.trace;\nint main(){return alpha_hidden(42);}\n")
-        reject("private-name","private-client.cpp",[alpha],r"(alpha_hidden.*(not|unknown|undeclared)|(?:unknown|undeclared|not declared).*alpha_hidden|name lookup)")
+        reject("private-name","private-client.cpp",[alpha],r"private-client\.cpp:2:19: undeclared function name")
         print(f"S18_NATIVE_MODULE_IMPORT_TRACE_PASS requests={IMPORTS} loaded=2 reuses={IMPORTS-2} "
               f"bindings={2*PER_MODULE} calls={2*PER_MODULE} runtime42=42 rejected=9 "
               f"exec_audit={'passed' if tracer else 'not-observed'} observed={json.dumps(observed,sort_keys=True)}",flush=True)

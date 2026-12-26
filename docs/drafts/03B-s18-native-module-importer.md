@@ -47,7 +47,51 @@ shadowing has zero actual imported call checks; private names, invalid
 arguments, conflicting declarations, unsupported indirect address use, late
 imports and Strict requests are controlled negative cases and publish no usable
 object or facts. Implementation, tests and this draft precede the shared S18
-build. Measured observations will follow.
+build.
+
+## Actual observations (exact final S18 native compiler)
+
+* Direct semantic unit: **16/16**, wall 7.092 s. Real provider-derived
+  decoded records, four canonical imported bindings and four selected call
+  identities; controlled result/parameter/duplicate binding and mismatched
+  selected call facts rejected without returning a partial accepted plan.
+* Independent public route: **18/18**, wall 0.120 s. Actual S17 provider
+  generated 728-byte BMI and 3776-byte ELF with four public function
+  records and two private source definitions. The actual importer generated
+  a 1208-byte independently verified ELF object; one explicit request, one
+  loaded BMI, zero reuses, four records, four typed bindings, seven typed
+  signature checks, four visible binding checks, four selected imported
+  calls, four actual lowered imported symbols. The actual CXC internal
+  linker linked this imported object with its actual provider object and
+  the program returned 42. No textual declaration substitute was used.
+* Lexically shadowed case: actual 824-byte verified object; four declared
+  bindings and seven signature checks, zero imported calls and zero
+  lowered/imported symbols; separately linked without the provider
+  object and returned 42. Both report ordinary Native with explicitly
+  unproved body safety, not Strict acceptance.
+* Eleven public negatives exit 1 and publish no object/facts/safety
+  artifact: explicit Strict imported body request; both private names
+  (2:21 undeclared function); wrong arity and wrong argument (2:21 no
+  viable function); redeclaration (2:16), redefinition (2:12) and
+  conflicting overload (2:1); imported address use (3:15); nonprefix
+  import after an ordinary declaration (actual generic module-syntax
+  refusal at first source token 1:1, not falsely claimed to be a
+  precise import location); and a distinct true prefix followed by
+  declaration then late import (3:1 actual precise prefix-order
+  diagnostic). No negative artifact was executed.
+* Actual first compile failure was a missing complete expression-facts
+  include, corrected only by the required header. First actual public
+  importer failed closed at the physical typed-symbol gate after a
+  successful provider. The shared producer owner corrected the physical
+  declaration join and relinked; that initial failure and the first
+  no-prefix line assertion failure are preserved. The final test records
+  both no-prefix and precise prefix-late diagnostic contracts rather
+  than weakening any production check.
+* Affected actual S17 public provider **17/17**, module AST and Native
+  P1689 six requests/five output alias protections, actual P1689
+  attributes and malformed rejections, inherited public Native Strict
+  **171/171** all pass (combined wall 4.167 s). No new cross-procedure
+  safety claim, Hosted compiler or unrelated performance baseline.
 
 References: [module import declarations](https://eel.is/c++draft/module.import),
 [reachability](https://eel.is/c++draft/module.reach),

@@ -65,7 +65,8 @@ void write_native_module_import_facts(std::ostream& o,const NativeModuleImportPl
       <<",\"bmiRecordsRead\":"<<p.records<<",\"importedFunctions\":"<<p.specs.size()
       <<",\"typedBindings\":"<<p.semantic.typed_bindings<<",\"importedCalls\":"<<p.semantic.imported_calls
       <<",\"typedSignatureChecks\":"<<p.semantic.typed_signature_checks
-      <<",\"visibleBindingChecks\":"<<p.semantic.visible_binding_checks<<",\"modules\":[";
+      <<",\"visibleBindingChecks\":"<<p.semantic.visible_binding_checks
+      <<",\"loweredImportSymbols\":"<<p.lowered_symbols.size()<<",\"modules\":[";
     bool first=true;for(const auto& m:p.modules){if(!first)o<<',';first=false;o<<"{\"name\":";quote(o,m.name);
         o<<",\"bmi\":";quote(o,m.path);o<<",\"cxxEdition\":"<<m.bmi.edition<<",\"exportedFunctions\":"<<m.bmi.exports.size()
           <<",\"bmiBytes\":"<<m.work.bytes<<'}';}
