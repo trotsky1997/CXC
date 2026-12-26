@@ -155,6 +155,8 @@ void write_native_module_batch_facts(std::ostream& o,const NativeModuleBatch& b,
             o<<"],\"importRequests\":"<<u.import_requests<<",\"bmiReuses\":"<<u.bmi_reuses
                 <<",\"typedBindings\":"<<u.typed_bindings<<",\"importedCalls\":"<<u.imported_calls;
         }
+        o<<",\"dependencyFacts\":";
+        if(!u.dependency_facts.write(o)){o.setstate(std::ios::failbit);return;}
         o<<'}';
     }
     o<<"]}\n";

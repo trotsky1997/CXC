@@ -14,7 +14,7 @@ FRONTEND_BUILTIN_CONFIG_SOURCE_ID := driver/host_environment
 # interning and the arena it uses), controlling-expression
 # evaluation and phase 4 (the preprocessor). Tool output adapters are listed
 # only by their tools.
-FRONTEND_PHASE_BASENAMES_pplex := support/unicode/utf8 support/unicode/identifier preprocess/source/source_buffer preprocess/source/translation_reader preprocess/lexer/char_classes preprocess/lexer/pp_lexer preprocess/lexer/pp_lexer_literals preprocess/lexer/pp_lexer_punctuators
+FRONTEND_PHASE_BASENAMES_pplex := support/unicode/utf8 support/unicode/identifier preprocess/source/source_buffer preprocess/source/tu_dependency_facts preprocess/source/translation_reader preprocess/lexer/char_classes preprocess/lexer/pp_lexer preprocess/lexer/pp_lexer_literals preprocess/lexer/pp_lexer_punctuators
 CXC_NATIVE_LEX_HINT_IDS := gpu_compile/native_lexical_hints gpu_compile/horizontal_whitespace_runs gpu_compile/physical_decimal_runs gpu_compile/simple_quoted_runs gpu_compile/line_splice_columns gpu_compile/native_identifier_run_lookup gpu_compile/native_identifier_runs_cpu gpu_compile/native_comment_boundaries_cpu gpu_compile/lexical_state_columns
 FRONTEND_PHASE_BASENAMES_pplex += gpu_compile/stages gpu_compile/stages_cpu $(CXC_NATIVE_LEX_HINT_IDS)
 FRONTEND_PHASE_BASENAMES_literals := types/fundamental_type lex/gnu_builtins lex/token_kind lex/ud_suffix lex/number_literal lex/interchange_float lex/text_literal

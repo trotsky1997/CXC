@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 
+class NativeTuDependencyFacts;
+
 struct SourceTranslation
 {
 	bool c_line_endings = false;
@@ -24,7 +26,8 @@ class SourceBuffer
 public:
 	explicit SourceBuffer(std::string bytes, SourceTranslation translation = {});
 
-	static SourceBuffer ReadFrom(std::istream& in, SourceTranslation translation = {});
+	static SourceBuffer ReadFrom(std::istream& in,SourceTranslation translation = {},
+        NativeTuDependencyFacts* observation=nullptr,uint64_t device=0,uint64_t inode=0);
 
 	// Token spellings to be lexed again, as pasted tokens are: no byte order
 	// mark is recognized, and a new-line always ends the text.

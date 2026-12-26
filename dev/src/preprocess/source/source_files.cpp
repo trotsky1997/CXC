@@ -1,4 +1,5 @@
 #include "preprocess/source/source_files.h"
+#include "preprocess/source/tu_dependency_facts.h"
 
 #include <sys/stat.h>
 #include "support/path_identity.h"
@@ -54,30 +55,44 @@ SourceFiles::SourceFiles(SourceTranslation translation) : next_base_(0), transla
 
 SourceFiles::~SourceFiles() = default;
 
+void SourceFiles::observe_input(const std::string& path,SourceFile* file)
+{
+    if(!dependency_facts_||!file)return;
+    if(!file->has_identity()){dependency_facts_->complete=false;return;}
+    const auto& id=file->identity();
+    dependency_facts_->input(path,id.device,id.inode);
+}
+
 SourceFile* SourceFiles::open(const std::string& path)
 {
 	auto cached = by_path_.find(path);
-	if (cached != by_path_.end())
-		return cached->second;
+	if (cached != by_path_.end()) {
+        observe_input(path,cached->second);
+        return cached->second;
+    }
 	SourceFile* file = find_or_read(path);
 	by_path_.emplace(path, file);
+    observe_input(path,file);
 	return file;
 }
 
 SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::string& text,FileIdentity identity)
 {
     auto cached=by_path_.find(path);
-    if(cached!=by_path_.end()) return cached->second;
+    if(cached!=by_path_.end()){observe_input(path,cached->second);return cached->second;}
     auto existing=by_identity_.find(identity);
     if(existing!=by_identity_.end()) {
         by_path_.emplace(path,existing->second);
+        observe_input(path,existing->second);
         return existing->second;
     }
+    if(dependency_facts_)dependency_facts_->content(identity.device,identity.inode,text);
     files_.emplace_back(new SourceFile(path,identity,true,SourceBuffer(text,translation_)));
     auto* file=files_.back().get();
     bytes_read_+=file->buffer().size();
     by_identity_.emplace(identity,file);
     by_path_.emplace(path,file);
+    observe_input(path,file);
     return file;
 }
 
@@ -91,6 +106,7 @@ SourceFile* SourceFiles::open_primary(const std::string& path)
 	if (stat(path.c_str(), &info) != 0 || !S_ISCHR(info.st_mode))
 		return nullptr;
 	std::ifstream stream(path, std::ios::binary);
+    if(dependency_facts_)dependency_facts_->complete=false;
 	return stream ? add_text(path, std::string(std::istreambuf_iterator<char>(stream), {}), true) : nullptr;
 }
 
@@ -105,7 +121,7 @@ SourceFile* SourceFiles::find_or_read(const std::string& path)
 	std::ifstream in(path, std::ios::binary);
 	if (!in)
 		return nullptr;
-	files_.emplace_back(new SourceFile(path, identity, true, SourceBuffer::ReadFrom(in, translation_)));
+	files_.emplace_back(new SourceFile(path, identity, true, SourceBuffer::ReadFrom(in,translation_,dependency_facts_,identity.device,identity.inode)));
 	bytes_read_ += files_.back()->buffer().size();
 	by_identity_.emplace(identity, files_.back().get());
 	return files_.back().get();

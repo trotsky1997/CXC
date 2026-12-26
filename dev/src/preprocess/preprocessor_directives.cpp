@@ -3,6 +3,7 @@
 // source file inclusion, line control, pragmas and errors.
 
 #include "preprocess/preprocessor.h"
+#include "preprocess/source/tu_dependency_facts.h"
 
 #include <algorithm>
 #include <cstring>
@@ -589,6 +590,7 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 
 SourceFile* Preprocessor::open_include_candidate(const std::string& path)
 {
+    auto open=[&]()->SourceFile* {
     if(native_sdk_root_.empty()) return files_.open(path);
     // SDK files are supplied only from the pinned exact declared physical
     // header images. Never resolve an unlisted descendant or escape from a
@@ -606,6 +608,10 @@ SourceFile* Preprocessor::open_include_candidate(const std::string& path)
         return nullptr;
     }
     return files_.open(path);
+    };
+    auto* result=open();
+    if(dependency_facts_)dependency_facts_->probe(path,result!=nullptr);
+    return result;
 }
 
 SourceFile* Preprocessor::find_include(
