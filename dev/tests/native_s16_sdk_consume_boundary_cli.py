@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 p=argparse.ArgumentParser()
 p.add_argument("--sdk",required=True,type=Path)
 a=p.parse_args();root=a.sdk.resolve();driver=root/"bin/cxc"
@@ -25,4 +26,12 @@ with tempfile.TemporaryDirectory(prefix="cxc-s16-consume-") as temp:
     assert header.read_bytes()==prior
     fail([driver,"--backend=native","--compile-device=cpu","--sysroot="+str(d/"missing/sysroot"),"-c",good,"-o",artifact],"Native SDK discovery")
     assert not artifact.exists()
+    installer=Path(__file__).resolve().parents[2]/"sdk/install_native_minimal.py"
+    manifest=root/"share/cxc/sdk.json";previous=manifest.read_bytes()
+    install=[sys.executable,installer,"--compiler",driver]
+    for destination,target,message in [(root,"linux-x64","SDK root already exists"),
+        (d/"unsupported-sdk","windows-x64-gnu","unsupported Native SDK target")]:
+        r=subprocess.run([str(x) for x in install+["--root",destination,"--target",target,"--json"]],capture_output=True,text=True,timeout=30)
+        assert r.returncode==2 and not r.stdout and message in r.stderr,(r.returncode,r.stdout,r.stderr)
+    assert manifest.read_bytes()==previous and not (d/"unsupported-sdk").exists()
     print("S16_NATIVE_SDK_CONSUME_BOUNDARY_PASS")

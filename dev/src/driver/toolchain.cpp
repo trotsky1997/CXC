@@ -1211,7 +1211,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
     if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
         const std::string suffix="/sysroot";
-        if(!ends_with(invocation.sysroot,suffix) || invocation.sysroot.size()<=suffix.size())
+        if(!ends_with(invocation.sysroot,suffix.c_str()) || invocation.sysroot.size()<=suffix.size())
             throw InvocationError("Native --sysroot must be the installed SDK sysroot directory");
         if(invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu ||
            !invocation.resource_directory.empty() || !gcc_install_dir.empty() ||

@@ -75,8 +75,9 @@ def main():
         # Unlisted standard headers cannot fall through to a host installation.
         src=d/"unknown-header.cpp";src.write_bytes((fixture/"native_sdk_s16"/src.name).read_bytes())
         obj=d/"unknown-header.o"
-        run("undeclared-sdk-header",[*profile,"-std=c++23","-c",src,"-o",obj],needle="vector")
-        assert not obj.exists()
+        rejected=run("undeclared-sdk-header",[*profile,"-std=c++23","-c",src,"-o",obj],
+            needle="unknown-header.cpp:1:2: include file not found")
+        assert not obj.exists() and rejected.returncode==1
     (evidence/"observations.json").write_text(json.dumps(report,indent=2)+"\n")
     print("NATIVE_SDK_S16_HEADER_CLI_PASS cases="+str(len(report)))
 if __name__=="__main__":

@@ -102,7 +102,49 @@ negatives, as is an unlisted standard header. None may publish or
 execute an object. Archive runtime validation, ordinary memory/string
 functionality and actual no-host-process trace are also independently
 covered by the runtime owner. Source and test draft precede actual
-shared S16 build; observed counts/timings follow.
+shared S16 build. Exact shared compiler owner initial integration
+build failed in its toolchain TU (25,374.054673 ms, exit 2); corrected
+necessary resume actually linked CXC, 11,420.375584 ms exit 0. The
+actual installer then produced the eight real headers and two-member
+archive. No lane4 product repair or second independent compiler build.
+
+- Actual direct discovery/pinned-consumption validator **56/56** passed,
+  wall 1.884 s, against the actual shared objects and installed materials.
+  Query observed 714 manifest bytes, 64 driver bytes, 32 pathname probes
+  at that fixture depth, eight bounded real headers, 3,374 actual archive
+  bytes and two validated real members. Consumed header snapshots
+  exactly matched installed source, archive image length matched the
+  validated read, and retained header bytes did not change when the
+  fixture-owned path was modified.
+- Actual public SDK path/manifest **15/15** passed, wall 0.085 s:
+  three legitimate Unicode/same-file/unrequested-link/recovery
+  observations and 12 precise rejects, each rejected with no accepted
+  JSON. Each positive observed the same 714 manifest bytes, 64 driver
+  bytes, eight headers, zero header-content bytes in discovery-only
+  mode, 3,374 archive bytes, two members and 33 path probes.
+- Actual Native header public CLI **14/14** passed, wall 0.126 s: C++23
+  and C23 target type/size/maximum alignment/offsetof/macros and exact
+  LP64 role, plus actual Strict header consumer, all compiled to native
+  ELF, linked internally and executed with return 42. The actual
+  accepted Strict report observed 24 inert alias checks, six actual SDK
+  headers, two emitted functions, one checked runtime call and one
+  noexcept function, zero errors/unsafe, validated ABI and object.
+  Actual target declarations did not broaden runtime operations.
+- Actual compile-only Strict negatives for 64-bit integer and size_t
+  local storage 3:5 ("local declaration outside scalar coverage"),
+  unproved external pointer call 3:12, and pointer alias 3:5 all
+  rejected with CXN0001; no object/execution. An unlisted vector header
+  rejected at actual source 1:2 with "include file not found", exit 1,
+  no object. First run already rejected correctly, but its test
+  expected literal vector in stderr; changed only the test assertion
+  to actual exact location/message and retained the initial mismatch.
+  No product behavior was relaxed.
+- Cumulative direct typed **168/168** actual passed, wall 6.806 s,
+  against exact shared CXC objects and the actual installed include
+  root (five current header source cases). Inherited public Native
+  Strict **171/171** passed, wall 3.809 s: 60 genuine accepted native
+  ELF/internal links/executions, 87 Strict rejects, 24 frontend/route
+  rejects. No unrelated checks or extra shared compile.
 
 References:
 [WG14 C23 draft N3096](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf),
