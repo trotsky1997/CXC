@@ -108,6 +108,8 @@ class Check {
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
+    std::unordered_set<const ClassEntity*> wide_record_classes_;
+    std::unordered_set<const Expr*> wide_record_read_operands_;
     // Exact actual namespace declarations, indexed once on first written enum.
     bool enum_indexed_=false;
     std::unordered_map<const EnumSpecifier*,const EnumEntity*> enum_definitions_;
@@ -727,6 +729,7 @@ class Check {
         // typed field bindings, owner scope and DataMember identity recover
         // the one complete class without a second name lookup.
         const bool is_union=written->key==TokenKind::KW_UNION;
+        bool wide_record=false;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
         for(const auto* d:written->members) {
@@ -743,7 +746,7 @@ class Check {
                 if(fields.size()>=1024 || !field || field->kind!=EntityKind::Variable ||
                    !scope || scope->kind!=ScopeKind::Class || !scope->entity ||
                    scope->entity->kind!=EntityKind::Class || binding->declared_in!=scope ||
-                   !binding_identity(binding) || !scalar(field->type) || field->type->cv ||
+                   !binding_identity(binding) || (!scalar(field->type)&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
                    entry.initializer) {reject();return;}
                 const auto* owner=static_cast<const ClassEntity*>(scope->entity);
                 const auto* variable=static_cast<const VariableEntity*>(field);
@@ -754,6 +757,7 @@ class Check {
                    member->access!=Access::Public || member->bit_field || member->packed || member->overlapping) {
                     reject();return;
                 }
+                if(!scalar(field->type))wide_record=true;
                 cls=owner;fields.push_back(member);
             }
         }
@@ -775,6 +779,14 @@ class Check {
         }
         if(member || cls->last_member!=fields.back()) {reject();return;}
         if(class_shapes_.count(cls))return;
+        // Exact useful structural shapes, not named classes or arbitrary
+        // aggregates: scoped fixed U8 enum + U64, or four U64 fields.
+        if(wide_record) {
+            const bool pair=fields.size()==2&&enum_type(fields[0]->variable->type)&&wide_unsigned(fields[1]->variable->type);
+            bool four=fields.size()==4;
+            if(four)for(auto* field:fields)four=four&&wide_unsigned(field->variable->type);
+            if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four)) {reject();return;}
+        }
         // Ask the existing analyzer once for the actual lazy layout, only
         // after the complete shape is eligible. The same data survives into
         // lowering; prove byte bounds and nonoverlap, not guessed ABI.
@@ -785,7 +797,7 @@ class Check {
         }
         for(auto* field:fields) {
             const auto* type=field->variable->type;
-            const uint64_t width=FundamentalTypeSize(type->fundamental,type->target);
+            const uint64_t width=wide_record&&enum_type(type)?1:FundamentalTypeSize(type->fundamental,type->target);
             const uint64_t offset=field->offset/8;
             // One exact equal-typed, full-width physical scalar memory
             // region, not overlapping independent initialized field facts.
@@ -795,6 +807,13 @@ class Check {
                 reject();return;
             }
             end=offset+width;
+        }
+        if(wide_record) {
+            if(alignment!=8||size!=8*fields.size()) {reject();return;}
+            for(std::size_t i=0;i<fields.size();++i)if(fields[i]->offset!=64*i) {reject();return;}
+            wide_record_classes_.insert(cls);++out_.wide_record_layout_checks;
+            out_.wide_record_enum_fields+=fields.size()==2?1:0;
+            out_.wide_record_u64_fields+=fields.size()==2?1:4;
         }
         class_shapes_.emplace(cls,std::move(fields));
         ++out_.object_layout_checks;
@@ -1378,16 +1397,35 @@ class Check {
         }
         return actual;
     }
+    bool wide_record_member(const Expr* e) const {
+        const auto* owner=member_owner(e);
+        return owner&&wide_record_classes_.contains(ClassOf(owner->type));
+    }
+    bool wide_record_input(const Expr* e,const Type* type) {
+        const auto* v=bare(e);
+        if(!v||!v->facts||!value_identity(v->facts->type,type)||v->facts->category!=ValueCategory::PRValue)return false;
+        if(enum_type(type))return enumerator_value(v);
+        if(!wide_unsigned(type)||v->kind!=ExprKind::Literal||v->facts->entity)return false;
+        const auto& literal=static_cast<const LiteralExpr&>(*v);
+        return !literal.floating&&!literal.imaginary&&!literal.bit_int&&!literal.has_string_value;
+    }
     const Type* checked_member(const Expr* e,bool write) {
         const auto* root=bare(e);
         const auto* owner=member_owner(root);
         if(!owner)return nullptr;
         const auto* field=root->facts->entity;
         const auto* actual=root->facts->type;
-        if(!scalar(actual) || !value_identity(actual,field->type) ||
+        const bool wide_record=wide_record_classes_.contains(ClassOf(owner->type));
+        if((!scalar(actual)&&!(wide_record&&(enum_type(actual)||wide_unsigned(actual)))) || !value_identity(actual,field->type) ||
            root->facts->category!=ValueCategory::LValue ||
            actual->cv!=static_cast<uint8_t>(field->type->cv|owner->type->cv) ||
            (write && (actual->cv&kConst)) || (write && root->facts->conversion))return nullptr;
+        if(wide_record) {
+            if(!loops_.empty()||(!write&&!wide_record_read_operands_.contains(root))) {
+                unknown(root->location,"wide record member access outside checked direct comparison or write");return nullptr;
+            }
+            if(write)++out_.wide_record_writes;else ++out_.wide_record_reads;
+        }
         if(ClassOf(owner->type)->key==TokenKind::KW_UNION) {
             auto state=active_unions_.find(owner);
             if(!loops_.empty() || state==active_unions_.end()) {
@@ -1745,10 +1783,12 @@ class Check {
                  (base->kind==ExprKind::Assign && assignment_statement &&
                   bare(static_cast<const BinaryExpr*>(base)->left) &&
                   bare(static_cast<const BinaryExpr*>(base)->left)->kind==ExprKind::Subscript));
-            const bool enum_operand=e->facts&&base&&base->kind==ExprKind::Id&&
+            const bool enum_operand=e->facts&&base&&
                 !constant_initializer&&function_&&!function_->is_constexpr&&!function_->is_consteval&&
                 !function_->instantiated&&enum_type(e->facts->type)&&
-                (named(base)==enum_parameter_||enumerator_value(base));
+                ((base->kind==ExprKind::Id&&(named(base)==enum_parameter_||enumerator_value(base)))||
+                 (base->kind==ExprKind::Member&&wide_record_member(base))||
+                 (base->kind==ExprKind::Assign&&assignment_statement&&wide_record_member(bare(static_cast<const BinaryExpr*>(base)->left))));
             if(!e->facts || (!runtime_scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand&&!enum_operand) ||
                !checked_type(e->facts->type)) {
                 unknown(e->location,"native scalar scope requires a proved direct scalar operand");continue;
@@ -1899,6 +1939,8 @@ class Check {
                     } else {
                         if(!converted_to(a.right,type))
                             unknown(a.right?a.right->location:e->location,"assignment result does not match actual field type");
+                        if(wide_record_member(lhs)&&!wide_record_input(a.right,type))
+                            unknown(a.right?a.right->location:e->location,"wide record write requires same enum enumerator or U64 literal");
                         ++out_.expressions;
                         const auto* owner=member_owner(lhs);
                         if(owner && ClassOf(owner->type)->key==TokenKind::KW_UNION) {
@@ -1936,13 +1978,17 @@ class Check {
                 const auto* left=arithmetic_operand_type(x.left);
                 const auto* right=arithmetic_operand_type(x.right);
                 if(enum_type(left)||enum_type(right)) {
-                    if(constant_initializer||!enum_parameter_||named(x.left)!=enum_parameter_||
+                    const bool record_read=wide_record_member(bare(x.left));
+                    if(constant_initializer||(!record_read&&(!enum_parameter_||named(x.left)!=enum_parameter_))||
                        !enumerator_value(x.right)||!enum_type(left)||!enum_type(right)||!same_type(left,right)||
                        (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||
                        x.facts->type->fundamental!=FundamentalType::Bool) {
                         unknown(x.location,"enum comparison requires actual by-value parameter and same-enum enumerator equality");break;
                     }
-                    if(arithmetic_candidate(&x)){++out_.enum_comparison_checks;pending.push_back(x.right);pending.push_back(x.left);}
+                    if(arithmetic_candidate(&x)) {
+                        if(record_read)wide_record_read_operands_.insert(bare(x.left));
+                        ++out_.enum_comparison_checks;pending.push_back(x.right);pending.push_back(x.left);
+                    }
                     break;
                 }
                 if(wide_signed(left)||wide_signed(right)||wide_signed(x.facts->type)) {
@@ -1957,6 +2003,11 @@ class Check {
                     break;
                 }
                 if(wide_unsigned(left)||wide_unsigned(right)||wide_unsigned(x.facts->type)) {
+                    const bool record_left=wide_record_member(bare(x.left)),record_right=wide_record_member(bare(x.right));
+                    if((record_left||record_right)&&(!record_left||record_right||
+                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||!wide_record_input(x.right,left))) {
+                        unknown(x.location,"wide record field read requires direct U64 literal equality");break;
+                    }
                     const bool cmp=x.op==TokenKind::OP_EQ||x.op==TokenKind::OP_NE||x.op==TokenKind::OP_LT||
                         x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
                     const bool sub=x.op==TokenKind::OP_MINUS;
@@ -1977,6 +2028,7 @@ class Check {
                         unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction/guarded-addition scope");break;
                     }
                     if(arithmetic_candidate(&x)) {
+                        if(record_left)wide_record_read_operands_.insert(bare(x.left));
                         if(cmp)++out_.wide_comparisons;else if(sub)++out_.wide_subtractions;else if(range_signature)++out_.wide_range_additions;else ++out_.wide_additions;
                         pending.push_back(x.right);pending.push_back(x.left);
                     }
@@ -2121,6 +2173,10 @@ class Check {
            !cls || (cls->destructor && (!cls->destructor->trivial || cls->destructor->deleted))) {
             unknown(loc,"object lifetime outside checked fixed scalar-field scope");return;
         }
+        const bool wide_record=wide_record_classes_.contains(cls);
+        if(wide_record&&(!init||object->type->cv||!loops_.empty())) {
+            unknown(loc,"wide record requires a fully initialized mutable lexical owner");return;
+        }
         if(cls->key==TokenKind::KW_UNION) {
             // Only a local direct designated scalar initializer with the
             // analyzer's actual selected alternative is covered. No
@@ -2175,11 +2231,14 @@ class Check {
                 const auto* item=list.elements[i];
                 if(!converted_to(item,field->type))
                     unknown(item ? item->location : loc,"aggregate element has no actual field type conversion");
+                if(wide_record&&!wide_record_input(item,field->type))
+                    unknown(item?item->location:loc,"wide record initializer requires same enum enumerator or U64 literal");
                 expr(item);
             }
         }
         if(cls->key!=TokenKind::KW_UNION)remember(object,{Origin::automatic,true,nullptr},loc);
-        out_.checked_objects.push_back({function_,object});
+        out_.checked_objects.push_back({function_,object,wide_record});
+        if(wide_record)++out_.wide_record_lifetime_checks;
         ++out_.object_lifetime_checks;
     }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
@@ -2736,7 +2795,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();wide_record_read_operands_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;

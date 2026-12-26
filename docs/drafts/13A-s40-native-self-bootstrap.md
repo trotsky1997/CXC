@@ -465,3 +465,26 @@ link/target. Actual original CX main crossed <filesystem> to cx.hpp4:2
 Independent actual backend postdominator original distinct missing
 <deque> recorded separately, source work deferred. No full Native
 generation. CP32 CX-only dependency evidence separate.
+
+## CP32 actual checkpoint (fixed-record proof remains blocked)
+
+Configured retained-cache first attempt 7 actual CXX starts/0 links
+9.563645328 s rc2 (nonexistent U64 LowIR spelling); exact I64 storage
+correction 1 CXX+link16.890062870 s, 35236472 B producer. Both
+record Strict gates refused typed enum member operation identity; ordinary
+focused observation2432 B/134345 B compiler facts. One attempted
+source freeze was premature (0 differing, 0 CXX, same-artifact link
+6.306649766 s), not a new candidate. Actual marker-confirmed changed
+driver correction 1 CXX+link14.399268395 s, 35335536 B producer, all
+config stamps unchanged. New selected install .639872657 s/35973860 B.
+Actual focused Strict now refused distinct machine enum single-spill
+unsigned-byte parameter comparison and LP64 integer-operation proof
+in .139305820 s, no object/link/target. CX ordinary layout accepted
+initially; initial CX Strict local refused, not retried due common
+prerequisite. No broadened proof or complete Native generation.
+Actual postdominator ordinary production TU crossed deque, initial
+target4 retained; exact direction correction new production only,
+retained consumer, link/target42 in5.819624396 s, 580 exact matched
+map/releases. This is ordinary Native, not full Strict.
+Actual CX original main crossed iostream to set (cx.hpp6:2)
+2.573499436 s, no object/link/target. No repeated unchanged CXC entry.

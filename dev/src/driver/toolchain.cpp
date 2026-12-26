@@ -2329,6 +2329,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->edition_feature_checks += result.edition_feature_checks;
                 strict->loop_proof_checks += result.loop_proof_checks;
                 strict->control_transfer_checks += result.control_transfer_checks;
+                strict->wide_record_layout_checks+=result.wide_record_layout_checks;
+                strict->wide_record_lifetime_checks+=result.wide_record_lifetime_checks;
+                strict->wide_record_enum_fields+=result.wide_record_enum_fields;
+                strict->wide_record_u64_fields+=result.wide_record_u64_fields;
+                strict->wide_record_reads+=result.wide_record_reads;
+                strict->wide_record_writes+=result.wide_record_writes;
                 strict->object_layout_checks += result.object_layout_checks;
                 strict->object_lifetime_checks += result.object_lifetime_checks;
                 strict->member_access_checks += result.member_access_checks;
@@ -2714,6 +2720,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_map<const syntax::Expr*,const sema::FunctionEntity*> pending_integer;
                 for(const auto& c:integer_candidates)if(!pending_integer.emplace(c.expression,c.function).second)
                     strict->findings.push_back({"CXN0001","duplicate typed integer operation candidate",path,0,0,true});
+                // Exact source wide-record owner to actual lowered slot, only
+                // for the independent enum member comparison identity below.
+                struct EnumRecordOwner {
+                    const sema::FunctionEntity* function;
+                    const lower::ProgramLowering::ObjectSlotIdentity* slot=nullptr;
+                };
+                std::unordered_map<const sema::VariableEntity*,EnumRecordOwner> enum_record_owners;
+                for(const auto& o:checked_objects)if(o.wide_record)
+                    if(!enum_record_owners.emplace(o.variable,EnumRecordOwner{o.function}).second)
+                        strict->findings.push_back({"CXN0001","duplicate checked record enum owner identity",path,0,0,true});
+                if(!enum_record_owners.empty())for(const auto& o:object_slots) {
+                    auto it=enum_record_owners.find(o.variable);
+                    if(it==enum_record_owners.end())continue;
+                    if(it->second.slot)
+                        strict->findings.push_back({"CXN0001","duplicate lowered record enum owner slot",path,0,0,true});
+                    else it->second.slot=&o;
+                }
                 std::unordered_map<uint32_t,std::unordered_set<lowir::InstId>> unique_integer;
                 for(const auto& actual:integer_operations) {
                     const auto e=pending_integer.find(actual.expression);
@@ -2765,9 +2788,75 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto* enumerator=b.right&&b.right->facts?b.right->facts->entity:nullptr;
                             const auto* param=b.left&&b.left->facts?b.left->facts->entity:nullptr;
                             const auto literal=ins.ops[1];
+                            // Retain the existing direct by-value enum parameter
+                            // path; add only an exactly matched lexical wide-record
+                            // enum member and its observed slot/field/load chain.
+                            const bool param_lhs=param&&param->kind==sema::EntityKind::Parameter&&param->owner==e->second->scope;
+                            const auto record_lhs=[&]() -> bool {
+                                if(!lhs||lhs->kind!=sema::TypeKind::Enum||!param||param->kind!=sema::EntityKind::Variable)return false;
+                                const auto bare=[](const syntax::Expr* x) {
+                                    while(x&&x->kind==syntax::ExprKind::Paren)x=static_cast<const syntax::ParenExpr*>(x)->inner;
+                                    return x;
+                                };
+                                const auto* m=bare(b.left);
+                                if(!m||m->kind!=syntax::ExprKind::Member||!m->facts||m->facts->entity!=param)return false;
+                                const auto& member=static_cast<const syntax::MemberExpr&>(*m);
+                                const auto* base=bare(member.base);
+                                const auto* v=base&&base->kind==syntax::ExprKind::Id&&base->facts?base->facts->entity:nullptr;
+                                if(member.op!=TokenKind::OP_DOT||!v||v->kind!=sema::EntityKind::Variable||!v->type||
+                                   !base->facts->type||base->facts->category!=sema::ValueCategory::LValue||base->facts->conversion||
+                                   base->facts->type->canonical!=v->type->canonical||v->type->cv)return false;
+                                const auto* owner=static_cast<const sema::VariableEntity*>(v);
+                                const auto found=enum_record_owners.find(owner);
+                                if(found==enum_record_owners.end()||found->second.function!=e->second||!found->second.slot)return false;
+                                const auto* slot=found->second.slot;
+                                const auto* cls=sema::ClassOf(owner->type);
+                                const auto* field=static_cast<const sema::VariableEntity*>(param);
+                                const auto* record=field->data_member;
+                                const auto* en=lhs->entity&&lhs->entity->kind==sema::EntityKind::Enum?
+                                    static_cast<const sema::EnumEntity*>(lhs->entity):nullptr;
+                                if(!cls||cls->key!=TokenKind::KW_STRUCT||!cls->scope||cls->member_count!=2||
+                                   cls->layout!=sema::FactState::Done||cls->size!=16||cls->alignment!=8||
+                                   !record||record!=cls->members||record->variable!=field||record->ordinal||record->offset||
+                                   field->owner!=cls->scope||!field->type||field->type->canonical!=lhs->canonical||
+                                   !en||!en->scoped||!en->fixed||!en->type||en->type->canonical!=lhs->canonical||
+                                   !en->underlying||en->underlying->kind!=sema::TypeKind::Fundamental||
+                                   en->underlying->fundamental!=FundamentalType::UnsignedChar||
+                                   en->underlying->target!=target_model::Target::Linux||
+                                   FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)!=1||
+                                   slot->body!=actual.body||slot->slot>=actual.body->slots.size()||
+                                   actual.body->slots[slot->slot].type!=lowir::Type::object(16,3))return false;
+                                // Actual observed sequence is Addr slot → byte
+                                // Index FIELD (offset zero) → full Load U8 →
+                                // Compare U8. No arbitrary pointer/read matching.
+                                const auto& body=*actual.body;
+                                const auto definition=[&](lowir::Value value,lowir::TypeKind kind,lowir::Opcode opcode) {
+                                    if(!value.is(lowir::ValueKind::Temp)||value.index>=body.temps.size())return lowir::kNoId;
+                                    const auto& temp=body.temps[value.index];
+                                    if(temp.type!=lowir::Type::scalar(kind)||temp.def>=body.instructions.size())return lowir::kNoId;
+                                    const auto& op=body.instructions[temp.def];
+                                    return op.op==opcode&&op.result==value.index?temp.def:lowir::kNoId;
+                                };
+                                const auto load_id=definition(ins.ops[0],lowir::TypeKind::U8,lowir::Opcode::Load);
+                                if(load_id==lowir::kNoId)return false;
+                                const auto& load=body.instructions[load_id];
+                                if(load.type!=lowir::Type::scalar(lowir::TypeKind::U8)||(load.flags&~lowir::IF_TYPED)||load.extra_count||
+                                   load.ops[1].kind!=lowir::ValueKind::None||load.ops[2].kind!=lowir::ValueKind::None)return false;
+                                const auto index_id=definition(load.ops[0],lowir::TypeKind::Ptr,lowir::Opcode::Index);
+                                if(index_id==lowir::kNoId)return false;
+                                const auto& index=body.instructions[index_id];const auto offset=index.ops[1];
+                                if(index.type!=lowir::Type::scalar(lowir::TypeKind::I8)||index.sub!=ir_model::IPK_FIELD||
+                                   index.index_bounds()!=lowir::IndexBounds::InBounds||index.flags||index.extra_count||
+                                   index.ops[2].kind!=lowir::ValueKind::None||!offset.is(lowir::ValueKind::Integer)||
+                                   offset.index>=body.literals.size()||body.literals[offset.index].high||body.literals[offset.index].low)return false;
+                                const auto addr_id=definition(index.ops[0],lowir::TypeKind::Ptr,lowir::Opcode::Addr);
+                                if(addr_id==lowir::kNoId)return false;
+                                const auto& addr=body.instructions[addr_id];
+                                return addr.ops[0].is(lowir::ValueKind::Slot)&&addr.ops[0].index==slot->slot&&!addr.flags&&!addr.extra_count&&
+                                    addr.ops[1].kind==lowir::ValueKind::None&&addr.ops[2].kind==lowir::ValueKind::None;
+                            };
                             valid=lhs&&rhs&&lhs->kind==sema::TypeKind::Enum&&rhs->kind==sema::TypeKind::Enum&&
-                                lhs->canonical==rhs->canonical&&param&&param->kind==sema::EntityKind::Parameter&&
-                                param->owner==e->second->scope&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
+                                lhs->canonical==rhs->canonical&&(param_lhs||record_lhs())&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
                                 enumerator->type->canonical==lhs->canonical&&
                                 (b.op==TokenKind::OP_EQ||b.op==TokenKind::OP_NE)&&
                                 src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&!ins.flags&&
@@ -2836,6 +2925,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // lowered slot and owning runtime body, while the graph lives.
                 const auto& program=lowering.program();
                 std::unordered_map<const sema::VariableEntity*,const sema::FunctionEntity*> objects;
+                std::unordered_set<const sema::VariableEntity*> wide_record_objects;
                 auto object_error=[&](const char* reason) {
                     strict->findings.push_back({"CXN0001",reason,path,0,0,true});
                 };
@@ -2858,8 +2948,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->tls_identities.push_back({sym,tls.initial_bits,tls.unsigned_value,program.spelling(n),tls.reads,tls.writes});
                     ++strict->tls_declaration_checks;strict->tls_read_checks+=tls.reads;strict->tls_write_checks+=tls.writes;
                 }
-                for(const auto& o:checked_objects)
+                for(const auto& o:checked_objects) {
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
+                    if(o.wide_record)wide_record_objects.insert(o.variable);
+                }
                 std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots,view_slots;
                 std::unordered_set<const sema::VariableEntity*> view_owners;
                 for(const auto& call:array_view_calls)view_owners.insert(call.owner);
@@ -2917,6 +3009,45 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
                     auto& dest=(*strict_objects)[e->second];
+                    if(wide_record_objects.contains(o.variable)) {
+                        // Independent physical check of only the exact source
+                        // marked shape. No generic enum/64-bit region bypass.
+                        const bool pair=cls->member_count==2&&physical.bytes==16;
+                        const bool four=cls->member_count==4&&physical.bytes==32;
+                        bool valid=cls->key==TokenKind::KW_STRUCT&&physical.align_log2==3&&(pair||four);
+                        std::vector<cxc::gpu_compile::LowirObjectFieldRegion> fields;
+                        std::size_t enum_regions=0,u64_regions=0;
+                        uint64_t i=0;
+                        for(const auto* field=cls->members;valid&&field;field=field->next,++i) {
+                            const auto* m=field->variable;const auto* t=m?m->type:nullptr;
+                            if(i>=cls->member_count||field->ordinal!=i||field->offset!=64*i||!m||!m->name||!t||t->cv) {valid=false;break;}
+                            const bool expect_enum=pair&&i==0;
+                            const auto storage=lowering.storage_type(t);
+                            if(expect_enum) {
+                                const auto* en=t->kind==sema::TypeKind::Enum&&t->entity&&t->entity->kind==sema::EntityKind::Enum?
+                                    static_cast<const sema::EnumEntity*>(t->entity):nullptr;
+                                if(!en||!en->defined||!en->scoped||!en->fixed||!en->underlying||
+                                   t->canonical!=en->type->canonical||en->underlying->kind!=sema::TypeKind::Fundamental||
+                                   en->underlying->fundamental!=FundamentalType::UnsignedChar||
+                                   en->underlying->target!=target_model::Target::Linux||
+                                   FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)!=1||
+                                   storage!=lowir::Type::scalar(lowir::TypeKind::U8)) {valid=false;break;}
+                                ++enum_regions;
+                            } else {
+                                if(t->kind!=sema::TypeKind::Fundamental||t->fundamental!=FundamentalType::UnsignedLongInt||
+                                   t->target!=target_model::Target::Linux||FundamentalTypeSize(t->fundamental,t->target)!=8||
+                                   storage!=lowir::Type::scalar(lowir::TypeKind::I64)) {valid=false;break;}
+                                ++u64_regions;
+                            }
+                            fields.push_back({o.slot,field->offset/8,storage,m->name->spelling});
+                        }
+                        if(!valid||i!=cls->member_count||enum_regions!=(pair?1:0)||u64_regions!=(pair?1:4)) {
+                            object_error("checked wide record disagrees with exact enum/U64 physical regions");continue;
+                        }
+                        dest.insert(dest.end(),fields.begin(),fields.end());
+                        strict->wide_record_enum_regions+=enum_regions;strict->wide_record_u64_regions+=u64_regions;
+                        objects.erase(it);continue;
+                    }
                     const bool union_storage=cls->key==TokenKind::KW_UNION;
                     const auto* first=cls->members;
                     bool valid_union=union_storage && first && first->variable && first->variable->type;

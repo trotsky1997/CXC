@@ -21,6 +21,7 @@ struct NativeStrictReport {
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
+    std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0,wide_record_enum_regions=0,wide_record_u64_regions=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
@@ -100,6 +101,9 @@ struct NativeStrictReport {
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
+        wide_record_enum_regions+wide_record_u64_regions<=object_memory_regions &&
+        wide_record_layout_checks<=object_layout_checks && wide_record_lifetime_checks<=object_lifetime_checks &&
+        wide_record_reads+wide_record_writes<=member_access_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
         array_bounds_checks==array_read_checks+array_write_checks &&
         tls_read_checks==tls_lowir_reads && tls_write_checks==tls_lowir_writes &&
@@ -256,6 +260,14 @@ struct NativeStrictReport {
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"wideRecordLayoutChecks\":" << wide_record_layout_checks
+            << ",\"wideRecordLifetimeChecks\":" << wide_record_lifetime_checks
+            << ",\"wideRecordEnumFields\":" << wide_record_enum_fields
+            << ",\"wideRecordU64Fields\":" << wide_record_u64_fields
+            << ",\"wideRecordReads\":" << wide_record_reads
+            << ",\"wideRecordWrites\":" << wide_record_writes
+            << ",\"wideRecordEnumRegions\":" << wide_record_enum_regions
+            << ",\"wideRecordU64Regions\":" << wide_record_u64_regions
             << ",\"objectLayoutChecks\":" << object_layout_checks
             << ",\"objectLifetimeChecks\":" << object_lifetime_checks
             << ",\"memberAccessChecks\":" << member_access_checks

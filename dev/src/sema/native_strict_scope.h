@@ -21,7 +21,7 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
-struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
+struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; };
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
@@ -69,6 +69,7 @@ struct NativeStrictScopeResult
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks = 0, object_lifetime_checks = 0, member_access_checks = 0, object_call_checks = 0;
+    std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0;
     std::size_t byte_read_checks=0,byte_write_checks=0;
     std::size_t wide_comparisons=0,wide_subtractions=0,wide_narrowings=0,wide_additions=0,wide_range_additions=0;

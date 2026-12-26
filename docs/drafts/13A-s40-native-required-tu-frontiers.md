@@ -354,3 +354,18 @@ one CPU Native Strict compile-only with prior CP30 matching SDK refused
 line6 missing <deque> in2.707765430 s; no GPU/object/link/target.
 Raw cxc-full-selected-g1-cp31-void-pack-role-filesystem and
 cxc-required-lowir-postdominators-cp30.
+
+## CP32 actual independent postdominator and record frontier
+
+Real original lowir_postdominators.cpp now ordinary Native compile
+125400 B after deque removal; retained actual consumer80136 B, first
+link accepted/target4. Exact nearest-postdom predicate correction
+new production compile/link/target42, 5.819624396 s total, 11 objects,
+2581 relocations/69744 B image, 580 matched maps/releases/44784 B.
+Focused record proof after actual typed enum identity correction
+still refuses the separate machine byte comparison and LP64 operation
+proof, .139305820 s, no object/link/target. No full Strict claim;
+no repeat original backend or CXC entry without changed proof.
+Raw native-postdom-fifo-direct, native-postdom-fifo-corrected,
+native-fixed-wide-records, native-fixed-wide-records-ordinary-observation,
+native-fixed-wide-records-compare.
