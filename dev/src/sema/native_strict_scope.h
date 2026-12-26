@@ -55,6 +55,7 @@ struct NativeStrictScopeResult
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_forward_alias_checks=0;
+    std::size_t type_only_void_pack_alias_checks=0;
     std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;

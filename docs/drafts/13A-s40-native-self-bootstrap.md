@@ -439,3 +439,29 @@ object/link/target/generation. Original CX main unchanged missing
 to unresolved std::max. Incomplete allocation lifetime proof intentionally
 deferred: standalone actual observation refusal and ordinary object
 diagnostic retained separately, no untested proof kernel admitted.
+
+## CP31 actual inert void pack, allocation role and selected Linux path owner
+The sole coherent maintenance build actual5 CXX+1 link74.411953169 s
+(slow host), candidate35214200 B, exact31 paths/29 actual differing
+inputs; both existing private shared ownership header source bytes
+unchanged, all three config stamps unchanged. First actual selected
+install refused new angle role include in private memory provider
+.830891112 s. Exact genuine quoted sibling correction had zero
+mentions in actual709 configured dependency files, same binary;
+matching selected install1.049763962 s/35852524 B, cstdlib4 headers
+3144 B with existing4 archive members, fs-paths6 headers31092 B with
+existing2 members7250 B archive. Three actual matching gates pass:
+void_t14 observations8.510702298 s, allocation-role ordinary3/3
+15.772279063 s (3 physical maps/releases, no Strict lifetime claim),
+finite Linux path installed13.518733920 s (actual fs paths2/2,
+system-error1/1, stdexcept1/1, target42,120 maps/releases). No provider
+rebuild or previous direct/host action repeated. Isolated allocation
+host units retained separately and not counted as Native proof.
+Actual original CXC entry709/14165818 B, actual10.794649512 s
+outer11.164235405 s, first char_traits_core.hpp13:1 and next
+type_traits_core12:10, 64 complete/zero omitted, no original object/
+link/target. Actual original CX main crossed <filesystem> to cx.hpp4:2
+<iostream> in2.854530225 s outer3.021165658 s, no object/link/target.
+Independent actual backend postdominator original distinct missing
+<deque> recorded separately, source work deferred. No full Native
+generation. CP32 CX-only dependency evidence separate.

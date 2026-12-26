@@ -1,0 +1,25 @@
+# S40 G1: exact inert unnamed void pack alias (CP31 draft)
+
+Actual CP30 original CXC `dev/cxc.cpp` Native Strict attempt 9.387363050 s, 709 source actions contemplated, attempted1/accepted0, 64 complete/0 omitted diagnostics. Prior forwarding alias passed (actual counter2); next actual `type_traits_core.hpp11:10` is `template<class...> using void_t = void;`. Actual type_traits_core findings 27 and 130 checked source functions; no object or link. Original first scalar class at char_traits_core is distinct. Raw `cxc-full-selected-g1-cp30-alias-system-error-fs-paths`.
+
+Move only this exact unchanged declaration into existing selected `type_identity_patterns.hpp`, no new SDK file. Do not erase alias arguments at a use site: CXC REPL actual kind detection uses `std::void_t<decltype(T::name)>`; string_view category uses `std::void_t<typename Traits::comparison_category>`; both rely on discarded dependent arguments still being substituted. Primary reference [CWG issue 1558](https://cplusplus.github.io/CWG/issues/1558.html) and C++ working draft [temp.alias](https://eel.is/c++draft/temp.alias) require that failure in a discarded dependent argument remains substitution failure. Actual compiler `template_names.cpp::alias_specialization` retains dependent discarded arguments via alias stand-in and re-substitutes them. That engine remains entirely unchanged.
+
+The one exact declaration-only rule verifies namespace AliasTemplate binding, fundamental void defining result, single unnamed type pack (not value/template/pack expansion, no constraint/default), actual head count1/trailing0 and canonical positional type identity, actual discarded bit1. If semantic alias stand-in exists it must be exactly the inert undeclared class-template stand-in with no body/member/layout demand (it is not a runtime class). All existing downstream substitution, scalar/body, ABI and physical proof remain required. Do not generalize to named pack, nonvoid result, value pack, mixed fixed/pack, pointer alias, arbitrary variadic body or any runtime class.
+
+Actual planned Strict concrete empty, one and multi type argument packs resolve to void aliases; scalar runtime main only, full native Strict, physical no trait symbols/internal link/target42. Five exact negative declaration controls remain fail-closed. Separate ordinary real C++ SFINAE test recreates the actual two detection shapes (member type and enum member expression), positive and missing specializations, actual symbols and internal link/run42; invalid no-overload discarded-dependent substitution must reject with real source diagnostic and no object. No generic Strict SFINAE/class-body proof is claimed.
+
+Status source/tests/instrumentation/draft only until real matching candidate.
+
+## Measured CP31 matching actual scope
+
+Actual coherent configured maintenance 5 CXX + link74.411953169 s, compiler35,214,200 B, all 3 configuration stamps unchanged; matching selected SDK after exact sibling header correction installed1.049763962 s. Actual14/14 gate first passed on this matching candidate, outer8.510702298 s; raw `native-void-pack-aliases`.
+
+The actual selected Strict concrete empty/single/multiple alias fixture compiled in 0.368368953 s, 2080 B real object; existing type-only declarations 10, forwarding aliases 2, exact void-pack alias 1, source/ABI/machine functions1, all four LowIR/ABI/machine/object validation flags true. Actual dependency accepted/complete and nm 0.314664760 s reports only main; no trait data/class/stand-in symbols. Internal link 0.806729747 s, 2 objects/6 relocations/4096 B image, text121, actual target42 0.034762901 s.
+
+Distinct actual ordinary SFINAE fixture compiled 0.339510803 s, 1680 B. Real symbol observation 0.091583621 s confirms Category<Present/Missing> and Kind<KindPresent/KindMissing> actual selected bodies; internal link 0.614743908 s, 2 objects/10 relocations/4096 B image, actual target42 0.058418155 s. Real no-overload invalid discarded dependent substitution returned1 0.415715461 s, diagnostic 1 item(s), no object. Valid/missing cases therefore do not collapse into unconditional substitution. This is ordinary actual runtime, not expanded Strict class/body proof.
+
+Five actual Strict malformed declaration negatives returned1 with CXN0001/no object and zero new alias counters: nonvoid 0.518089456 s; named-pack 0.221041080 s; mixed-pack 0.804885136 s; value-pack 0.532222174 s; pointer-result 0.663074987 s. No general variadic declaration, pack expansion, runtime class or product-selfboot claim.
+
+## Actual original CXC after void pack
+
+Single matching original `dev/cxc.cpp` Native Strict attempt inventory 709/14,165,818 source B, attempted1/accepted0, actual10.794649512 s, outer11.164235405 s. First char_traits_core.hpp13:1 class still unchanged; second current type_traits_core.hpp12:10 after previous void pack 11:10 crossed. Actual diagnostics 64 complete/0 omitted; type_traits_core 26, sourceFunctionsChecked 130, actual void-pack 1, forwarding aliases 2. No object/link/target. Raw `cxc-full-selected-g1-cp31-void-pack-role-filesystem`. This is only one true source declaration frontier advance, not complete S40.

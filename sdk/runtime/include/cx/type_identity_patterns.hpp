@@ -10,6 +10,7 @@ template<class T> struct remove_reference<T&&> { using type = T; };
 
 template<class T> using type_identity_t = typename type_identity<T>::type;
 template<class T> using remove_reference_t = typename remove_reference<T>::type;
+template<class...> using void_t = void;
 
 template<class T> struct remove_const { using type = T; };
 template<class T> struct remove_const<const T> { using type = T; };

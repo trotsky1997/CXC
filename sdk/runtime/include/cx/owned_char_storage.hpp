@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <cstdlib>
+#include <cx/native_allocation_api.hpp>
 #include <cstddef>
 #include <cx/char_traits_core.hpp>
 #include <cx/base64_bytes_core.hpp>

@@ -82,7 +82,8 @@ CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
 CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib"),
                  ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"),
-                 ("runtime/include/cx/float_parse.hpp","cx/float_parse.hpp"))
+                 ("runtime/include/cx/float_parse.hpp","cx/float_parse.hpp"),
+                 ("runtime/include/cx/native_allocation_api.hpp","cx/native_allocation_api.hpp"))
 CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"),("float_parse.cpp","float_parse.obj"))
 OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
 OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
@@ -245,7 +246,12 @@ SYSTEM_ERROR_MEMBERS=(("native_system_error.cpp","syserror.obj"),)
 FS_PATHS_BASE="sysroot/usr/lib/cxc/freestanding-fs-paths"
 FS_PATHS_INCLUDE=FS_PATHS_BASE+"/include"
 FS_PATHS_ARCHIVE=FS_PATHS_BASE+"/libcxrt-fs-paths.a"
-FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesystem_path_native.hpp"),)
+FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesystem_path_native.hpp"),
+                  ("native-minimal/freestanding-fs-paths/include/filesystem","filesystem"),
+                  ("runtime/include/cx/native_filesystem.hpp","cx/native_filesystem.hpp"),
+                  ("runtime/include/cx/native_filesystem_path.hpp","cx/native_filesystem_path.hpp"),
+                  ("runtime/include/cx/native_shared_ptr.hpp","cx/native_shared_ptr.hpp"),
+                  ("runtime/include/cx/native_shared_count.hpp","cx/native_shared_count.hpp"))
 FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"))
 
 def component_selection(values):

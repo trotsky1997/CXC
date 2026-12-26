@@ -2356,6 +2356,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->inert_value_alias_template_checks+=result.inert_value_alias_template_checks;
                 strict->inert_boolean_value_alias_checks+=result.inert_boolean_value_alias_checks;
                 strict->inert_value_demand_checks+=result.inert_value_demand_checks;
+                strict->type_only_void_pack_alias_checks+=result.type_only_void_pack_alias_checks;
                 strict->type_only_forward_alias_checks+=result.type_only_forward_alias_checks;
                 strict->type_only_template_checks+=result.type_only_template_checks;
                 strict->type_only_template_alias_checks+=result.type_only_template_alias_checks;

@@ -337,3 +337,20 @@ object/link/target. Counted selected filesystem providers do not expose
 a fake <filesystem> wrapper, so unchanged original CX main header
 refusal was not repeated. Actual CX cgroup source-specific original
 recorded separately. Raw cxc-full-selected-g1-cp30-alias-system-error-fs-paths.
+
+## CP31 real void-pack scope and independent backend representative
+Actual bounded void_t inert pack alias14 observations passed (Strict
+2080 B only main, ordinary actual valid/missing substitutions,
+five precise Strict refusals). Original CXC entry required inventory
+709/14165818 B, attempted1 accepted0, actual10.794649512 s
+(outer11.164235405 s priority alone), complete64 diagnostics zero
+omitted. First char_traits_core.hpp13:1 class still outside checked
+fixed scalar-field scope; next type_traits_core.hpp12:10 enable_if
+(actual prior11:10 shifted after void pack declaration proof), no
+accepted original object/link/target. Type-traits diagnostics27→26
+from actual source proof, not blanket template admission.
+Separate actual original backend lowir_postdominators inventory9264 B
+one CPU Native Strict compile-only with prior CP30 matching SDK refused
+line6 missing <deque> in2.707765430 s; no GPU/object/link/target.
+Raw cxc-full-selected-g1-cp31-void-pack-role-filesystem and
+cxc-required-lowir-postdominators-cp30.

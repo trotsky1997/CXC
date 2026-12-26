@@ -18,12 +18,11 @@ extern "C" int atoi(const char*) noexcept;
 extern "C" long atol(const char*) noexcept;
 extern "C" long long atoll(const char*) noexcept;
 namespace std {using ::strtol,::strtoul,::strtoll,::strtoull,::atoi,::atol,::atoll;}
-extern "C" void* malloc(__SIZE_TYPE__) noexcept;
+#include "native_allocation_api.hpp"
 extern "C" void* calloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
 extern "C" void* aligned_alloc(__SIZE_TYPE__, __SIZE_TYPE__) noexcept;
 extern "C" void* realloc(void*, __SIZE_TYPE__) noexcept;
-extern "C" void free(void*) noexcept;
-namespace std {using ::malloc,::calloc,::aligned_alloc,::realloc,::free;}
+namespace std {using ::calloc,::aligned_alloc,::realloc;}
 #if defined(__linux__) && defined(__x86_64__)
 // Explicit writable NUL-terminated caller template ending in six X.
 // Actual exclusive directory creation; returned pointer is that template.
