@@ -48,6 +48,24 @@ private:
         const size_type available = size()-position;
         return count < available ? count : available;
     }
+    // Exact byte-set reverse search shared by the two actual reverse
+    // membership operations. Clamp position only after the empty check;
+    // no size()-1 or descending index wrap. Counted sets may include NUL
+    // and every high byte; no temporary allocation or string_view shim.
+    size_type find_last_matching_set(const char* set,size_type position,
+                                     size_type count,bool complement) const noexcept {
+        require(set || !count);
+        if(empty() || (!count && !complement))return npos;
+        size_type i=position<size()?position:size()-1;
+        if(!count)return i; // complement of empty set
+        for(;;) {
+            const bool member=traits_type::find(set,count,data()[i])!=nullptr;
+            if(member!=complement)return i;
+            if(!i)break;
+            --i;
+        }
+        return npos;
+    }
     static int compare_ranges(const char* left,size_type a,const char* right,size_type b) {
         const size_type count = a < b ? a : b;
         const int sign = traits_type::compare(left,right,count);
@@ -242,6 +260,31 @@ public:
     size_type find_first_not_of(const basic_string& set,size_type position=0) const {
         return find_first_not_of(set.data(),position,set.size());
     }
+
+    size_type find_last_of(const char* set,size_type position,size_type count) const {
+        return find_last_matching_set(set,position,count,false);
+    }
+    size_type find_last_of(const char* set,size_type position=npos) const {
+        return find_last_of(set,position,checked_length(set));
+    }
+    size_type find_last_of(const basic_string& set,size_type position=npos) const noexcept {
+        return find_last_matching_set(set.data(),position,set.size(),false);
+    }
+    size_type find_last_of(char value,size_type position=npos) const noexcept {
+        return find_last_matching_set(&value,position,1,false);
+    }
+    size_type find_last_not_of(const char* set,size_type position,size_type count) const {
+        return find_last_matching_set(set,position,count,true);
+    }
+    size_type find_last_not_of(const char* set,size_type position=npos) const {
+        return find_last_not_of(set,position,checked_length(set));
+    }
+    size_type find_last_not_of(const basic_string& set,size_type position=npos) const noexcept {
+        return find_last_matching_set(set.data(),position,set.size(),true);
+    }
+    size_type find_last_not_of(char value,size_type position=npos) const noexcept {
+        return find_last_matching_set(&value,position,1,true);
+    }
 };
 
 using string = basic_string<char>;
@@ -253,6 +296,8 @@ inline bool operator!=(const string& a,const string& b) { return !(a==b); }
 inline bool operator!=(const string& a,const char* b) { return !(a==b); }
 inline bool operator!=(const char* a,const string& b) { return !(a==b); }
 inline bool operator<(const string& a,const string& b) { return a.compare(b)<0; }
+inline bool operator<(const string& a,const char* b) { return a.compare(b)<0; }
+inline bool operator<(const char* a,const string& b) { return b.compare(a)>0; }
 inline bool operator>(const string& a,const string& b) { return b<a; }
 inline bool operator<=(const string& a,const string& b) { return !(b<a); }
 inline bool operator>=(const string& a,const string& b) { return !(a<b); }

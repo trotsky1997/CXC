@@ -3,7 +3,7 @@
 #if __STDC_HOSTED__
 #error "cx linked containers are freestanding. Use the standard headers in hosted programs."
 #endif
-#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+#if defined(CX_NATIVE_SELECTED_FORWARD_LIST) || defined(CX_NATIVE_SELECTED_MAP)
 #include <memory>
 #include <iterator>
 #include <utility>
@@ -24,7 +24,7 @@
 
 namespace cx::detail::linked {
 [[noreturn]] inline void failure() noexcept {
-#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+#if defined(CX_NATIVE_SELECTED_FORWARD_LIST) || defined(CX_NATIVE_SELECTED_MAP)
     __builtin_trap(); // Explicit selected invalid-iterator precondition.
 #else
     std::terminate();
@@ -36,7 +36,7 @@ template<class Node, class... Args> Node* create(Args&&... args) {
         Node* memory;
         ~allocation_guard() noexcept { if (memory) std::allocator<Node>{}.deallocate(memory, 1); }
     } guard{memory};
-#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+#if defined(CX_NATIVE_SELECTED_FORWARD_LIST) || defined(CX_NATIVE_SELECTED_MAP)
     std::allocator<Node> allocator;
     std::allocator_traits<std::allocator<Node>>::construct(allocator,memory,std::forward<Args>(args)...);
 #else
@@ -46,7 +46,7 @@ template<class Node, class... Args> Node* create(Args&&... args) {
     return memory;
 }
 template<class Node> void destroy(Node* object) noexcept {
-#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+#if defined(CX_NATIVE_SELECTED_FORWARD_LIST) || defined(CX_NATIVE_SELECTED_MAP)
     std::allocator<Node> allocator;
     std::allocator_traits<std::allocator<Node>>::destroy(allocator,object);
 #else
@@ -55,14 +55,14 @@ template<class Node> void destroy(Node* object) noexcept {
     std::allocator<Node>{}.deallocate(object, 1);
 }
 template<class Node> constexpr std::size_t max_nodes() noexcept {
-#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+#if defined(CX_NATIVE_SELECTED_FORWARD_LIST) || defined(CX_NATIVE_SELECTED_MAP)
     constexpr auto bytes = std::size_t(__PTRDIFF_MAX__);
 #else
     constexpr auto bytes = std::size_t(std::numeric_limits<std::ptrdiff_t>::max());
 #endif
     return bytes / sizeof(Node);
 }
-#ifndef CX_NATIVE_SELECTED_FORWARD_LIST
+#if !defined(CX_NATIVE_SELECTED_FORWARD_LIST) && !defined(CX_NATIVE_SELECTED_MAP)
 template<class T> auto compare(const T& a, const T& b) {
     if constexpr (requires { a <=> b; }) return a <=> b;
     else return a < b ? std::weak_ordering::less

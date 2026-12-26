@@ -74,9 +74,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp"))
+    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -202,7 +202,9 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"),
                 ("native-minimal/freestanding-headers/include/forward_list","forward_list"),
                 ("runtime/include/cx/forward_list.hpp","cx/forward_list.hpp"),
-                ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"))
+                ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"),
+                ("native-minimal/freestanding-memory/include/map","map"),
+                ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"))
 
 STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
 STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"

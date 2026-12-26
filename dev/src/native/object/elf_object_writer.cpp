@@ -10,7 +10,7 @@
 #include "support/file_bytes.h"
 #include "support/quoted_byte_runs.h"
 #include <limits>
-#include <unordered_set>
+#include "../../support/bounded_hash_owner.h"
 
 #include "aarch64/link.h"
 #include "native/object/elf_format.h"
@@ -703,11 +703,11 @@ AssemblyWriter::AssemblyWriter(const ObjectFile& object, AssemblySink& out)
 	  definitions_(object.sections.size()), strings_(object.sections.size()), fragments_(object.sections.size()),
 	  anchors_(object.sections.size())
 {
-	std::unordered_set<std::string> used;
+	cxc::support::BoundedHashOwner<std::string,cxc::support::HashUnit> used;
 	for (uint32_t i = 1; i < object.symbols.size(); ++i)
 	{
 		symbols_[i] = object.symbol_name(i);
-		used.insert(symbols_[i]);
+		used.get_or_insert(symbols_[i]);
 		const uint32_t section = object.symbols[i].section;
 		if (section < definitions_.size())
 			definitions_[section].push_back(i);
@@ -717,7 +717,7 @@ AssemblyWriter::AssemblyWriter(const ObjectFile& object, AssemblySink& out)
 		std::string name;
 		do
 			name = ".Lcppgm." + std::to_string(names++);
-		while (!used.insert(name).second);
+		while (!used.get_or_insert(name).inserted);
 		return name;
 	};
 	for (size_t i = 1; i < sections_.size(); ++i)

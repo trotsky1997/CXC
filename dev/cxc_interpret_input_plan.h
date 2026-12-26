@@ -6,6 +6,7 @@
 #include <cstddef>
 #include "cxc_interpret_output.h"
 #include "cxc_interpret_input_plan_types.h"
+#include "cxc_interpret_input_language.h"
 #include <string>
 #include <vector>
 
@@ -33,16 +34,6 @@ inline bool input_plan_forbidden(const std::string& s) {
         input_plan_starts(s, "--library-directory=") || s == "--for-linker" || s == "--force-link";
 }
 
-inline std::string input_plan_language(const std::string& source) {
-    const std::size_t slash = source.find_last_of("/\\");
-    const std::size_t dot = source.find_last_of('.');
-    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
-    const std::string ext = source.substr(dot);
-    if (ext == ".c") return "c";
-    if (ext == ".C" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".CPP" ||
-        ext == ".cppm" || ext == ".ixx" || ext == ".mpp" || ext == ".cxxm") return "c++";
-    return {};
-}
 
 // frontend is the complete native argv, including argv[0]. rest_offset is the
 // position at which the driver appended Request.rest. No filesystem access is

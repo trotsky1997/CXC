@@ -1,6 +1,9 @@
 #include "sema/constant_floating.h"
 
 #include <cmath>
+#if !__STDC_HOSTED__
+#include <cx/native_bounded_sine.hpp>
+#endif
 #include <cstring>
 #include <limits>
 
@@ -82,6 +85,7 @@ bool CStaticFloatingZeroDivision(const ConstValue& left, const ConstValue& right
 
 ConstValue ConstantSine(const ConstValue& value)
 {
+#if __STDC_HOSTED__
 	const Type* type = value.type;
 	if (value.kind == ValueKind::Binary128)
 	{
@@ -112,6 +116,37 @@ ConstValue ConstantSine(const ConstValue& value)
 	default:
 		return ConstValue();
 	}
+#else
+    const Type* type=value.type;
+    if(value.kind==ValueKind::Binary128)
+        return Binary128Zero(value)?value:ConstValue();
+    if(value.kind!=ValueKind::Floating||!std::isfinite(value.floating))
+        return ConstValue();
+    // Only certified target-rounded constants are published. The bounded
+    // runtime approximation has a distinct API and cannot be returned
+    // as an exact constant on an unproved rounding interval.
+    switch(FloatingRepresentation(type->fundamental,type->target)) {
+    case FundamentalType::Float: {
+        float result=0;
+        if(cx::rt::try_constant_sine(static_cast<float>(value.floating),result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    case FundamentalType::Double: {
+        double result=0;
+        if(cx::rt::try_constant_sine(static_cast<double>(value.floating),result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    case FundamentalType::LongDouble: {
+        long double result=0;
+        if(cx::rt::try_constant_sine(value.floating,result))
+            return FloatingValue(type,result);
+        return ConstValue();
+    }
+    default:return ConstValue();
+    }
+#endif
 }
 
 bool ConvertBinary128(ConstValue& value, const Type* target)

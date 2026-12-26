@@ -51,7 +51,7 @@ inline constexpr std::size_t kNativeSdkErrnoHeaderCount=sizeof(kNativeSdkErrnoHe
 inline constexpr const char* kNativeSdkStdioHeaderNames[]={"cstdio","cx/stdio.hpp","cx/stdio_text.hpp","cx/stdio_position.hpp","cx/mbstate.hpp","cx/error_text.hpp","cx/error_string_buffer.hpp"};
 inline constexpr std::size_t kNativeSdkStdioHeaderCount=sizeof(kNativeSdkStdioHeaderNames)/sizeof(kNativeSdkStdioHeaderNames[0]);
 inline constexpr std::size_t kNativeSdkStdioMemberCount=10;
-inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp","cx/native_expected.hpp"};
+inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp","cx/native_expected.hpp","cx/native_span.hpp","cx/native_floating_classification.hpp","cx/native_bounded_sine.hpp","cx/math_trig_reduction.hpp"};
 inline constexpr std::size_t kNativeSdkFreestandingHeaderCount=sizeof(kNativeSdkFreestandingHeaderNames)/sizeof(kNativeSdkFreestandingHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/freestanding_cstdlib.hpp"};
@@ -75,7 +75,7 @@ inline constexpr std::size_t kNativeSdkPlatformHeaderCount=sizeof(kNativeSdkPlat
 
 inline constexpr const char* kNativeSdkProcessHeaderNames[]={"cx/native_process_linux.hpp"};
 inline constexpr std::size_t kNativeSdkProcessHeaderCount=sizeof(kNativeSdkProcessHeaderNames)/sizeof(kNativeSdkProcessHeaderNames[0]);
-inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp"};
+inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp","map","cx/native_map.hpp"};
 inline constexpr std::size_t kNativeSdkMemoryHeaderCount=sizeof(kNativeSdkMemoryHeaderNames)/sizeof(kNativeSdkMemoryHeaderNames[0]);
 inline constexpr const char* kNativeSdkStdexceptHeaderNames[]={"stdexcept","cx/native_stdexcept.hpp","cx/native_stdexcept_abi.hpp"};
 inline constexpr std::size_t kNativeSdkStdexceptHeaderCount=sizeof(kNativeSdkStdexceptHeaderNames)/sizeof(kNativeSdkStdexceptHeaderNames[0]);

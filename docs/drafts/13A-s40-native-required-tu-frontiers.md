@@ -62,3 +62,31 @@ zero object bytes, no link/target/foreign process/network attempt.
 The observer accepted only the actual evidence; these three distinct
 new concrete dependency families do not count as a successful
 selfhost generation.
+
+After the real selected math and shared associative-owner migrations,
+the same three affected actual required source rows were observed once
+on the new matching Native Strict producer. Parallel span4.117664737 s,
+outer4.209027341 s. All three actual compiles returned1 with no
+objects, no links/target.
+
+* Actual `sema/constant_floating` crossed the former cmath include and
+  reaches the actual Strict analyzer; 4.068522798 s, 64 complete
+  CXN0001 diagnostics (34 type-alias identity,19 template parameter,
+  5 class declaration,3 ordinary declaration and3 template declaration
+  refusals), zero omitted. First precise
+  `dev/src/lex/source_language.h:7:1`, declaration outside native
+  scalar scope; the actual safety summary checked118 source functions,
+  472 statements,729 expressions,3394 type-identity and414 conversion
+  checks, with zero accepted functions. No blanket waiver.
+* Actual `native/object/elf_object_writer` crossed the old unordered_set
+  include; next genuine semantic refusal at
+  `dev/src/support/flat_map.h:19:21..41` on missing
+  `std::is_trivially_copyable`, actual3.346352514 s.
+* Actual `opt/cfg_cleanup` crossed unordered_map after the narrow LowIR
+  offset-cache adaptation; next genuine preprocessing refusal
+  `dev/src/support/memory/arena.h:6:2` (written `<new>`), actual
+  2.500058426 s.
+
+Observer rc0 verifies the exact source results, not the product.
+This is distinct measured progress from the previous include barriers;
+none of the three required rows was accepted as a Native Strict object.

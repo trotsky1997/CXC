@@ -11,11 +11,14 @@ def main():
     p.add_argument("--directory",type=Path,required=True)
     p.add_argument("--strace",default="strace")
     p.add_argument("--production",action="store_true",help="Only affected real compiler assembly output; no duplicate direct user target")
+    p.add_argument("--production-compare-prior",type=Path,help="One affected AssemblyWriter file action against genuine previous production receipt; no repeat stdout/missing-dir controls")
     a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
-    evidence=a.directory.resolve();evidence.mkdir(parents=True,exist_ok=True)
+    evidence=a.directory.resolve();evidence.mkdir(parents=True,exist_ok=False)
     repo=Path(__file__).resolve().parents[2];fixture=Path(__file__).resolve().parent/"fixtures/native_object_file_io"
     env={**os.environ,"LC_ALL":"C","NO_COLOR":"1"};start=time.monotonic();actions=[]
-    result={"scope":"affected-actual-production-assembly" if a.production else "direct-scoped-ordinary-native-file-io",
+    assert not (a.production and a.production_compare_prior)
+    result={"scope":"affected-actual-production-assembly-hash-owner" if a.production_compare_prior else
+            ("affected-actual-production-assembly" if a.production else "direct-scoped-ordinary-native-file-io"),
             "fullNativeStrictSelfBootstrapAccepted":False,"actions":actions}
     with tempfile.TemporaryDirectory(prefix="native-object-io-",dir=evidence) as tmp:
         root=Path(tmp).resolve()
@@ -37,6 +40,32 @@ def main():
             return 0 if status=="accepted" else 2
         flags=[driver,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23","--sysroot="+str(sdk/"sysroot"),
             "--sdk-component=freestanding-runtime","-ffreestanding","-fno-exceptions","-nostdinc","-nostdinc++","-O0"]
+        if a.production_compare_prior:
+            prior=a.production_compare_prior.resolve(strict=True)
+            previous=json.loads((prior/"observation.json").read_text())
+            assert previous["scope"]=="affected-actual-production-assembly" and previous["status"]=="accepted"
+            assert previous["fileStdoutEqual"] and previous["priorUnchanged"]
+            assert [(x["step"],x["rc"]) for x in previous["actions"]]==[
+                ("assembly-file",0),("assembly-stdout",0),("assembly-missing-dir",1)]
+            prior_file=prior/"actual.s";before=prior_file.read_bytes()
+            assert before==(prior/"assembly-stdout.stdout").read_bytes()
+            assert len(before)==previous["physicalAssemblyBytes"] and before
+            source=fixture/"production.cpp";listing=root/"actual.s"
+            assert str(source) in (prior/"assembly-file.trace").read_text()
+            q,trace=run("assembly-affected-file",[*flags,"-S",source,"-o",listing],"compile","execve,connect")
+            assert "connect(" not in trace
+            if q.returncode:
+                return finish("blocked",{"phase":"assembly-affected-file","rc":q.returncode,
+                    "stderr":q.stderr.decode(errors="replace")})
+            physical=listing.read_bytes();(evidence/"actual.s").write_bytes(physical)
+            result["physicalAssemblyBytes"]=len(physical)
+            result["priorAssemblyBytes"]=len(before)
+            result["priorListing"]=str(prior_file)
+            result["priorUnchanged"]=prior_file.read_bytes()==before
+            result["fileMatchesPriorActual"]=physical==before
+            if physical!=before or not result["priorUnchanged"]:
+                return finish("blocked",{"phase":"physical-prior-listing-comparison"})
+            return finish("accepted")
         if a.production:
             source=fixture/"production.cpp";listing=root/"actual.s"
             q,_=run("assembly-file",[*flags,"-S",source,"-o",listing],"compile")

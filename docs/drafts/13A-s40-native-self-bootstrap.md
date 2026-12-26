@@ -153,3 +153,22 @@ existing `std::string::find_last_of("/\\")` call. Actual compile
 object, 1 attempted / 0 accepted / 708 not attempted G1, no link
 and no G2. This is a measured new semantic dependency frontier,
 not a product or generation acceptance.
+
+### Selected span, map and bounded math/string frontier
+
+The actual next 39,401,136-byte maintenance producer and matching
+combined runtime admitted the selected installed span, ordered map,
+bounded math and actual string reverse-search prerequisites; the
+affected real AssemblyWriter file action also preserved the exact
+previous physical 1032-byte listing. Original required
+`dev/cxc.cpp` was attempted once using this actual Native Strict
+producer and matching selected sysroot, preserving the actual 709-source
+Make inventory (14,039,017 bytes). It crossed the previous actual
+`find_last_of` member absence and next refused the actual written
+`std::to_string(n)` path expression in
+`dev/cxc_interpret_input_plan.h:98:26..28` (undeclared name at std
+token). Actual compile8.127624996 s rc1, whole traced attempt
+10.055424313 s. One complete semantic diagnostic, zero omitted,
+zero object bytes; 1 attempted /0 accepted /708 deferred G1,
+no link or G2. A concrete new owned decimal formatting prerequisite,
+not a completed source or generation.
