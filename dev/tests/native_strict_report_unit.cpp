@@ -95,6 +95,14 @@ int main(int argc, char** argv) {
     assert(!report.accepted()); // more partials than primary identities
     report.same_type_partial_checks=1;
     assert(report.accepted());
+    report.cv_composition_forward_checks=2;
+    assert(!report.accepted());
+    report.cv_composition_pattern_checks=2;
+    report.cv_composition_concrete_checks=10;
+    report.cv_composition_result_checks=11;
+    assert(!report.accepted());
+    report.cv_composition_result_checks=10;
+    assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

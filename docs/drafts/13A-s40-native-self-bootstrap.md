@@ -596,3 +596,28 @@ original cxrt crosses is_same to remove_cv, type_traits_core16:1,
 Separate actual original lowir_liveness.cpp prior CP35 matching CPU
 Strict inventory10529 B failed line208:32 undeclared name in
 3.123068503 s; no GPU/object/link/target. No full Native generation.
+
+## CP37 actual cv composition, destination role and retained liveness
+
+Actual cv composition ordinary4/4 and coherent19 differing paths,
+7 CXX+link22.954300372 s/35740728 B maintenance producer, three
+stamps unchanged; selected shared41→42, install1.265851761 s/
+36389992 B, actual selected Strict11/11 and affected host report
+unit rc0. Previous ordinary not repeated.
+Real liveness production Native ordinary compile186416 B/80 inputs
+crossed prior undeclared name. Actual stages provider46848 B,
+stages_cpu first refused missing member, exact scalar correction
+actual114776 B, matching lowir_cfg79992 B; four retained real
+objects. Consumer/link actual accepted, first target3 retained.
+Exact test-only expected row correction (no changed production)
+consumer160096 B/71 inputs, internal14obj4896 relocation/
+127088 B image, target42. 603 matched maps/releases122523 B,
+six-block PHI/70 live IDs3 rounds/zero round1/3 cap refusals/
+invalid indirect. Real ordinary Native result, no GPU or full Strict.
+Original broad Program/Builder fixture unrun; no fake provider.
+Actual current CLI destination role Native6/6 target42/4 exact
+maps/releases, targeted host2 changed TUs plus retained verified
+unchanged path_conversion object, target0 assertions. Original main
+crosses variant to ranges3.779497979 s rc1, cxrt crosses remove_cv
+to is_const5.401524365 s rc1, 64 complete diagnostics,14 type_traits
+findings; no original object/link/target/full generation.

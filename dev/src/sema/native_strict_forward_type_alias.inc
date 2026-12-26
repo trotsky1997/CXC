@@ -68,5 +68,6 @@
         if(!mb||mb->kind!=BindingKind::TypeAlias||mb->aligned_alias||mb->declared_in!=primary->scope||!mb->entity||
            mb->entity->kind!=EntityKind::Typedef||mb->entity->owner!=primary->scope||
            !same_type(mb->type,mb->entity->type)||!same_type(mb->type,ph->parameters[0]->type))return false;
+        remember_transform_forward(b,primary);
         ++out_.type_only_forward_alias_checks;return true;
     }

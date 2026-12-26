@@ -425,3 +425,17 @@ causal actual CX main now missing variant arguments.hpp6:2,
 cxrt next remove_cv declaration type_traits_core16:1 with actual
 same-type primary/partial accepted but original source64 findings,
 18 type_traits findings, no objects. No completed generation.
+
+## CP37 actual liveness source and retained provider graph
+
+Original lowir_liveness production ordinary object186416 B/80 inputs
+and actual stages/stages_cpu/lowir_cfg provider closure, preserving
+actual first missing-member refusal. Four actual objects retained;
+first consumer/link accepted, target3 due expected row fixture.
+Exact test-only expected row correction real consumer/link/target42,
+14 objects/4896 relocations/127088 B,603 matched map/releases122523 B,
+PHI and cross-slice/zero/cap/invalid controls. No builder/stub/GPU;
+separate actual CP36 matching ordinary SDK, no full Strict claim.
+Actual selected cv proof now passed, original CX cxrt first is_const
+after remove_cv, actual5.401524365 s64 complete0 omitted, no object.
+Original CX main crossing variant to ranges recorded.
