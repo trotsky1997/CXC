@@ -45,6 +45,7 @@ struct NativeStrictScopeResult
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks = 0, object_lifetime_checks = 0, member_access_checks = 0, object_call_checks = 0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0;
+    std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0;
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;
     std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;

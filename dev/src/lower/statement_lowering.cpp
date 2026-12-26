@@ -732,6 +732,12 @@ void FunctionLowering::local_object_variable(
     if(lowering_.loan_slot_entities_ && lowering_.object_slot_identities_ && local.slot!=lowir::kNoId &&
        lowering_.loan_slot_entities_->count(variable))
         lowering_.object_slot_identities_->push_back({variable,&builder_.body(),local.slot});
+    // The optional object-slot audit is supplied only after the complete
+    // Native Strict source gate. Arrays are real objects too: publish
+    // their exact source identity and actual local slot.
+    const bool checked_array=lowering_.object_slot_identities_ && type->kind==sema::TypeKind::Array;
+    if(checked_array && local.slot!=lowir::kNoId && !local.reference)
+        lowering_.object_slot_identities_->push_back({variable,&builder_.body(),local.slot});
 	qualify(place, type);
 	if (lowering_.zero_automatic_variables_)
 		initialize_automatic(*variable, place.storage, init.initializer != nullptr || bypassed_initializer, location);
@@ -765,7 +771,7 @@ void FunctionLowering::local_object_variable(
 	const sema::Type* element = type;
 	while (element->kind == sema::TypeKind::Array)
 		element = element->element;
-	if ((variable->is_constexpr || ScalarImageArray(type)) && type->kind == sema::TypeKind::Array &&
+	if (!checked_array && (variable->is_constexpr || ScalarImageArray(type)) && type->kind == sema::TypeKind::Array &&
 		(element->cv & (sema::kVolatile | sema::kAtomic)) == 0 && inner != nullptr &&
 		(inner->kind == syntax::ExprKind::BracedInit ||
 			(inner->kind == syntax::ExprKind::Literal && inner->facts->type->kind == sema::TypeKind::Array)) &&
@@ -838,6 +844,29 @@ void FunctionLowering::local_initializer(const sema::Type* type, const Local& lo
 		store(slot_type, address, place);
 		return;
 	}
+    if(lowering_.object_slot_identities_ && type->kind==sema::TypeKind::Array) {
+        // The bounded direct Native Strict slice requires explicit full
+        // scalar initialization and proves every physical element store.
+        // Keep ordinary constant-image/bulk initializer paths unchanged.
+        const auto* expression=written.expression;
+        if(!expression || expression->kind!=syntax::ExprKind::BracedInit ||
+           type->bound==0 || type->bound>64 || !type->element ||
+           type->element->kind!=sema::TypeKind::Fundamental)
+            throw LoweringError(location,"strict array initializer lacks exact bounded scalar shape");
+        const auto& list=static_cast<const syntax::BracedInitList&>(*expression);
+        if(list.elements.size!=type->bound)
+            throw LoweringError(location,"strict array initializer lacks full element extent");
+        const auto base=address_of(place);
+        const auto storage=lowering_.storage_type(type->element);
+        for(uint64_t i=0;i<type->bound;++i) {
+            Place element{};
+            element.storage=index(storage,ir_model::IPK_ARRAY_ELEMENT,base,
+                integer(lowir::Type::scalar(lowir::TypeKind::I64),i),lowir::IndexBounds::InBounds).value;
+            qualify(element,type->element);
+            store_initializer(storage,fit(operand(*list.elements[i],ConversionContext::Initialization),type->element),element);
+        }
+        return;
+    }
 	initialize_storage(type, place, &written, location);
 }
 

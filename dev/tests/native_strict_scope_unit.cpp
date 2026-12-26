@@ -31,6 +31,10 @@ int main(int argc,char** argv) {
                          {"union-mixed-width","CXN0001",1},{"union-active-switch",nullptr,0},
                          {"union-active-join",nullptr,0},{"union-inactive-read","CXN1004",2},
                          {"union-unknown-join","CXN0001",2},{"union-rhs-before-lifetime","CXN1004",2},
+                         {"array-fixed-read-write",nullptr,0},{"array-negative","CX3001",2},
+                         {"array-upper-bound","CX3001",2},{"array-dynamic-index","CX3003",2},
+                         {"array-partial-init","CXN0001",2},{"array-local-escape","CX2004",2},
+                         {"array-capacity","CXN0001",2},
                          {"object-bitfield","CXN0001",1},{"object-unknown-ctor","CXN0001",1},
                          {"object-unknown-dtor","CXN0001",1},{"object-virtual-dispatch","CXN0001",1},
                          {"object-slicing","CXN0001",2},{"object-loop-uninit","CXN0001",4},
@@ -152,6 +156,10 @@ int main(int argc,char** argv) {
             assert(result.union_layout_checks==1 && result.union_lifetime_checks==1 && result.union_write_checks==2 && result.union_merge_checks==1 && result.union_read_checks==1);
         if(std::string(c.name)=="union-mixed-width")
             assert(result.union_layout_checks==0 && result.checked_objects.empty());
+        if(std::string(c.name)=="array-fixed-read-write")
+            assert(result.array_alias_checks==1 && result.array_layout_checks==1 &&
+                   result.array_lifetime_checks==1 && result.array_bounds_checks==3 &&
+                   result.array_read_checks==2 && result.array_write_checks==1 && result.checked_objects.size()==1);
         assert(result.object_call_checks==0);
         if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
            std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
