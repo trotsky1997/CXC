@@ -1238,7 +1238,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
 #if defined(__x86_64__) && !defined(CXC_CROSS_MINGW)
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
-        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\"";
+        std::cout << ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\"";
 #endif
 #endif
 	describe_target_selection(request);
@@ -1376,7 +1376,7 @@ int sdk_inspect(const Strings& raw)
     }
     std::cout << "},"
                  "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"strictScope\":\"native-runtime-scope-v1\","
-                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
+                 "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":" << discovered.manifest_bytes
               << ",\"pathProbes\":" << discovered.path_probes << ",\"driverBytes\":" << discovered.driver_bytes
               << ",\"headerFiles\":" << discovered.header_files << ",\"headerBytes\":" << discovered.header_bytes

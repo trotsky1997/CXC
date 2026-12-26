@@ -1949,6 +1949,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->object_lifetime_checks += result.object_lifetime_checks;
                 strict->member_access_checks += result.member_access_checks;
                 strict->object_call_checks += result.object_call_checks;
+                strict->union_layout_checks += result.union_layout_checks;
+                strict->union_lifetime_checks += result.union_lifetime_checks;
+                strict->union_read_checks += result.union_read_checks;
+                strict->union_write_checks += result.union_write_checks;
+                strict->union_merge_checks += result.union_merge_checks;
                 checked_objects = std::move(result.checked_objects);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
@@ -2228,13 +2233,31 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
                     auto& dest=(*strict_objects)[e->second];
+                    const bool union_storage=cls->key==TokenKind::KW_UNION;
+                    const auto* first=cls->members;
+                    bool valid_union=union_storage && first && first->variable && first->variable->type;
                     for(const auto* field=cls->members;field;field=field->next) {
                         const auto* member=field->variable;
                         if(!member || !member->type || member->type->kind!=sema::TypeKind::Fundamental ||
                            field->offset%8 || !member->name) {
-                            object_error("checked member lacks exact physical scalar region");break;
+                            valid_union=false;object_error("checked member lacks exact physical scalar region");break;
                         }
-                        dest.push_back({o.slot,field->offset/8,lowering.storage_type(member->type),member->name->spelling});
+                        const auto storage=lowering.storage_type(member->type);
+                        if(union_storage) {
+                            // The source active-member proof is independent
+                            // of physical initialization. Exactly one region
+                            // covers all equal-typed alternatives at offset 0.
+                            if(!valid_union || member->type->canonical!=first->variable->type->canonical ||
+                               field->offset || !storage.is_integer() ||
+                               storage!=lowering.storage_type(first->variable->type) ||
+                               FundamentalTypeSize(member->type->fundamental,member->type->target)!=physical.bytes) {
+                                valid_union=false;object_error("union alternative disagrees with exact closed physical scalar region");break;
+                            }
+                        } else dest.push_back({o.slot,field->offset/8,storage,member->name->spelling});
+                    }
+                    if(union_storage&&valid_union) {
+                        dest.push_back({o.slot,0,lowering.storage_type(first->variable->type),"<active-union-storage>"});
+                        ++strict->union_physical_regions;
                     }
                     objects.erase(it);
                 }

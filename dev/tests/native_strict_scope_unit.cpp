@@ -27,7 +27,10 @@ int main(int argc,char** argv) {
                          {"object-const-read",nullptr,0},{"object-loop-init",nullptr,0},
                          {"object-uninitialized-field",nullptr,0},{"object-branch-field",nullptr,0},
                          {"object-copy","CXN0001",4},{"object-member-escape","CX2004",4},
-                         {"object-member-borrow","CXN0001",4},{"object-first-byte-union","CXN0001",1},
+                         {"object-member-borrow","CXN0001",4},{"object-first-byte-union","CXN0001",2},
+                         {"union-mixed-width","CXN0001",1},{"union-active-switch",nullptr,0},
+                         {"union-active-join",nullptr,0},{"union-inactive-read","CXN1004",2},
+                         {"union-unknown-join","CXN0001",2},{"union-rhs-before-lifetime","CXN1004",2},
                          {"object-bitfield","CXN0001",1},{"object-unknown-ctor","CXN0001",1},
                          {"object-unknown-dtor","CXN0001",1},{"object-virtual-dispatch","CXN0001",1},
                          {"object-slicing","CXN0001",2},{"object-loop-uninit","CXN0001",4},
@@ -87,6 +90,10 @@ int main(int argc,char** argv) {
     for(const auto& c:cases) {
         const auto path=std::string(argv[1])+"/"+c.name+".cpp";
         PreprocessorOptions options;options.cxx_edition=std::string(c.name)=="edition-delete-reason" ? 26 : (std::string(c.name)=="cfg-named-jumps" || std::string(c.name)=="cfg-named-uninit" ? 29 : 23);options.strict=true;
+        // The native driver enables the parser's legacy extended grammar
+        // bit for C++20 designated initializers. No host frontend,
+        // predefines or system paths are supplied to this direct unit.
+        if(std::string(c.name).starts_with("union-"))options.hosted=true;
         options.literals=ReadLanguageMode(options.cxx_edition==29 ? "c++29" : (options.cxx_edition==26 ? "c++26" : "c++23")).literals;
         if(std::string(c.name).starts_with("sdk-s16-"))options.include_paths.push_back(argv[2]);
         syntax::SyntaxUnit unit(options,path);
@@ -94,7 +101,7 @@ int main(int argc,char** argv) {
         sema::SemanticGraph graph(options.plain_char_unsigned,options.target);
         graph.names.reserve(unit.counters().bindings);
         sema::Analyzer analyzer(graph,unit.identifiers(),sema::AnalysisMode::Semantics);
-        analyzer.set_source_language(options);analyzer.set_number_dialect(options.literals);
+        analyzer.set_hosted(options.hosted);analyzer.set_source_language(options);analyzer.set_number_dialect(options.literals);
         analyzer.set_cxx_edition(options.cxx_edition,options.diagnose_cxx_extensions());
         analyzer.set_source_positions(&unit.positions());
         try { analyzer.analyze(unit.tree()); }
@@ -105,9 +112,6 @@ int main(int argc,char** argv) {
             const auto line=finding.location==UINT32_MAX ? 0 : unit.positions().line_of(finding.location);
             std::cout<<c.name<<" "<<finding.code<<" "<<line<<" "<<finding.message<<"\n";
             if(c.code && finding.code==c.code && line==c.line) observed=true;
-            if(std::string(c.name)=="object-first-byte-union" && line==1) {
-                assert(finding.location==0 && unit.positions().column_of(finding.location)==1);
-            }
             if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(finding.location==UINT32_MAX);
         }
         if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(result.functions==0);
@@ -138,8 +142,16 @@ int main(int argc,char** argv) {
             assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==2 && result.checked_objects.size()==1);
         if(std::string(c.name)=="object-loop-init" || std::string(c.name)=="first-byte-class")
             assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==1 && result.checked_objects.size()==1);
-        if(std::string(c.name)=="object-first-byte-union" || std::string(c.name)=="object-virtual-dispatch")
+        if(std::string(c.name)=="object-first-byte-union")
+            assert(result.object_layout_checks==1 && result.union_layout_checks==1 && result.checked_objects.empty());
+        if(std::string(c.name)=="object-virtual-dispatch")
             assert(result.object_layout_checks==0 && result.checked_objects.empty());
+        if(std::string(c.name)=="union-active-switch")
+            assert(result.union_layout_checks==1 && result.union_lifetime_checks==1 && result.union_write_checks==1 && result.union_read_checks==2);
+        if(std::string(c.name)=="union-active-join")
+            assert(result.union_layout_checks==1 && result.union_lifetime_checks==1 && result.union_write_checks==2 && result.union_merge_checks==1 && result.union_read_checks==1);
+        if(std::string(c.name)=="union-mixed-width")
+            assert(result.union_layout_checks==0 && result.checked_objects.empty());
         assert(result.object_call_checks==0);
         if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
            std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
@@ -229,7 +241,7 @@ int main(int argc,char** argv) {
         sema::SemanticGraph graph(options.plain_char_unsigned,options.target);
         graph.names.reserve(unit.counters().bindings);
         sema::Analyzer analyzer(graph,unit.identifiers(),sema::AnalysisMode::Semantics);
-        analyzer.set_source_language(options);analyzer.set_number_dialect(options.literals);
+        analyzer.set_hosted(options.hosted);analyzer.set_source_language(options);analyzer.set_number_dialect(options.literals);
         analyzer.set_cxx_edition(options.cxx_edition,options.diagnose_cxx_extensions());
         analyzer.set_source_positions(&unit.positions());
         bool rejected=false;

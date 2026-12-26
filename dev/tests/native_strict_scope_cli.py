@@ -91,7 +91,7 @@ def main():
         for name,code,line,column in (
                 ("object-uninitialized-field","CXN1003",5,12),("object-branch-field","CXN1003",5,12),
                 ("object-copy","CXN0001",4,5),("object-member-escape","CX2004",4,12),
-                ("object-member-borrow","CXN0001",4,5),("object-first-byte-union","CXN0001",1,1),
+                ("object-member-borrow","CXN0001",4,5),("object-first-byte-union","CXN0001",2,13),
                 ("object-bitfield","CXN0001",1,1),("object-unknown-ctor","CXN0001",1,1),
                 ("object-unknown-dtor","CXN0001",1,1),("object-virtual-dispatch","CXN0001",1,1),
                 ("object-slicing","CXN0001",2,1),("object-loop-uninit","CXN0001",4,9),
