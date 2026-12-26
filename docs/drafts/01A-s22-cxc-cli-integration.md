@@ -1,0 +1,3 @@
+# S22 actual Native driver and SDK integration
+
+This stage changes CX canonical CLI/project model, not the CXC production compiler. Reused exact previously accepted S21 Native CXCfronted 0.1.0, strict scope native-runtime-scope-v1 and rulesScope native-language-rules-v1; actual linux-x64 Native minimal SDK and internal linker remained active. Actual joint S22 compiler invocations, typed safety reports, object/BMI, physical internal Native link, and target executions passed; no separate unchanged producer rebuild and no external compiler fallback. [Actual joint receipt](../milestones/stage-22-canonical-native-cli-joint-receipt.md). No new compiler-feature or S23 claims.
