@@ -161,7 +161,7 @@ class Decoder {
                 ((op==0xc0||op==0xc1)?skip(1):true);
         case 0xc6:case 0xc7:
             return group(m,op==0xc6)&&m.reg==0 && skip(op==0xc6?1:immediate_width());
-        case 0x99:return division_&&!operand16_&&(!rex_present_||rex_==8); // actual cdq/cqo
+        case 0x99:return division_&&!operand16_&&(!rex_present_||rex_==0x48); // actual cdq/cqo
         case 0xc3:
             if(!no_prefix())return false;
             d.transfer=Transfer::Return;return true;

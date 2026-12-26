@@ -39,7 +39,7 @@ int main(int argc,char** argv) {
                          {"cfg-loop-guard-alias","CXN0001",3},{"cfg-unproved-while","CXN0001",3},{"cfg-goto","CXN0001",2},
                          {"edition-delete-reason",nullptr,0},{"edition-auto-copy",nullptr,0},{"edition-alias-init",nullptr,0},
                          {"edition-if-consteval",nullptr,0},{"edition-if-not-consteval",nullptr,0},
-                         {"edition-auto-uninit",nullptr,0},{"edition-auto-unsafe","CXN0001",3},
+                         {"edition-auto-uninit",nullptr,0},{"edition-auto-unsafe",nullptr,0},
                          {"edition-alias-unsupported","CXN0001",2},{"edition-if-runtime-uninit",nullptr,0},
                          {"edition-if-runtime-unsafe","CXN0001",3},{"edition-if-fallthrough","CXN0001",1},
                          {"constexpr-value",nullptr,0},{"constexpr-call",nullptr,0},{"constexpr-reuse",nullptr,0},
@@ -130,7 +130,7 @@ int main(int argc,char** argv) {
             // preempting it in native_language_rules_cli.
             assert(result.arithmetic_functions.size()==6);
         }
-        if(std::string(c.name)=="arithmetic" || std::string(c.name)=="template-unsafe-arithmetic")
+        if(std::string(c.name)=="arithmetic" || std::string(c.name)=="template-unsafe-arithmetic" || std::string(c.name)=="edition-auto-unsafe")
             assert(result.arithmetic_functions.size()==1);
         if(std::string(c.name)=="object-field-value")assert(result.object_layout_checks==1 && result.object_lifetime_checks==2 && result.member_access_checks==6 && result.checked_objects.size()==2);
         if(std::string(c.name)=="object-partial-init" || std::string(c.name)=="object-uninitialized-field" ||

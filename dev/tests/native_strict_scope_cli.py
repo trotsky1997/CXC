@@ -121,8 +121,11 @@ def main():
             assert observations[name]["summary"]["editionFeatureChecks"]==checks,observations[name]
             if name.startswith("edition-if-"):
                 assert observations[name]["summary"]["constantCallChecks"]==1,observations[name]
+        # S21 physical integer range proof genuinely admits this exact prior
+        # locally initialized value: its unchanged source must execute 3.
+        run("edition-auto-unsafe",runtime_exit=3)
+        assert observations["edition-auto-unsafe"]["summary"]["integerRuleChecks"]==observations["edition-auto-unsafe"]["summary"]["integerRuleProved"]==1
         for name,code,line,column in (("edition-auto-uninit","CXN1003",3,17),
-                                     ("edition-auto-unsafe","CXN0001",3,17),
                                      ("edition-alias-unsupported","CXN0001",2,9),
                                      ("edition-if-runtime-uninit","CXN1003",3,26),
                                      ("edition-if-runtime-unsafe","CXN0001",3,19),

@@ -85,7 +85,7 @@ def main():
             ("inline-export","concrete noninline typed function body",2),
             ("default-argument","parameter exceeds fixed scalar ABI coverage",2),
             ("redeclaration","explicit C-linkage scalar function definition",2),
-            ("unknown-arithmetic","unproven arithmetic",3),
+            ("unknown-arithmetic","[CX3008] signed integer range safety is unproved",3),
             ("uninitialized","CXN1003",4),
             ("unsupported-import","does not support imports",2),
             ("private-export","export requires module interface purview",4),

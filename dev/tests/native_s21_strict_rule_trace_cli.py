@@ -106,11 +106,12 @@ def main():
         assert not any(r.get('kind') == 'diagnostic' for r in proof), proof
         assert all(result[k] is True for k in ('validatedLowIR', 'validatedMachine', 'validatedObject', 'validatedABI')), result
         assert result['functions'] == repeats * len(specs) + 2, result
-        assert result['integerRuleFunctions'] >= repeats * len(specs), result
-        assert result['integerRuleChecks'] >= repeats * len(specs) and result['integerRuleChecks'] == result['integerRuleProved'], result
+        assert result['integerRuleFunctions'] == repeats * len(specs), result
+        assert result['integerRuleChecks'] == result['integerRuleProved'] == repeats * (len(specs) + 3), result
         assert 0 < result['integerRuleStateCells'] <= result['integerRuleWorkSteps'] <= (1 << 20), result
-        assert result['sharedLoanChecks'] >= loans * 2 and result['exclusiveLoanChecks'] >= loans, result
-        assert result['lexicalLoanEnds'] >= loans * 3 and result['mutableAliasWrites'] >= loans * 2, result
+        assert result['sharedLoanChecks'] == loans * 2 and result['exclusiveLoanChecks'] == loans, result
+        assert result['lexicalLoanEnds'] == loans * 3 and result['mutableAliasWrites'] == loans * 2, result
+        assert result['closedAliasReads'] == loans * 3, result
         assert obj.read_bytes()[:4] == b'\x7fELF' and result['objectBytes'] == obj.stat().st_size
         print('strict_rule_proof=' + json.dumps(result, sort_keys=True), flush=True)
         print(f'arithmetic_functions={repeats * len(specs)} loan_rounds={loans} proof_bytes={safety.stat().st_size} object_bytes={obj.stat().st_size}', flush=True)
@@ -121,30 +122,33 @@ def main():
 
         # Controlled source-only rejects. None is ever linked or executed;
         # each new diagnostic must agree with the actual Strict report.
-        def reject(name, text, code):
+        def reject(name, text, code, column, message, unsupported=False):
             bad = write(name + '.cpp', text + '\n')
             failure = run(name, ['--strict', '-c', bad, '-o', obj, f'--safety-report={safety}'], expected='reject')
-            assert f'[{code}]' in failure.stderr.decode(errors='replace'), (name, failure.stderr)
+            assert f'{bad}:1:{column} [{code}] {message}' in failure.stderr.decode(errors='replace'), (name, failure.stderr)
             assert obj.read_bytes() == prior, name
             report = rows(safety)
             summary, = [r for r in report if r.get('kind') == 'summary']
             assert summary['accepted'] is False and summary['errors'] > 0
             diagnostics = [r for r in report if r.get('kind') == 'diagnostic' and r.get('code') == code]
-            assert diagnostics and all(Path(r['file']) == bad and r['line'] > 0 and r['column'] > 0 for r in diagnostics), report
+            assert len(diagnostics) == summary['errors'] == 1, report
+            finding, = diagnostics
+            assert Path(finding['file']) == bad and finding['line'] == 1 and finding['column'] == column, finding
+            assert finding['message'] == message and finding['unsupported'] is unsupported, finding
             print('actual_rejection=' + json.dumps(diagnostics, sort_keys=True), flush=True)
 
-        reject('overlap-shared-exclusive', 'int f() { int x = 42; const int& a = x; int& b = x; return a; }', 'CX2001')
-        reject('mutation-while-shared', 'int f() { int x = 42; const int& a = x; x = 43; return a; }', 'CX2008')
-        reject('direct-owner-while-exclusive', 'int f() { int x = 42; int& a = x; return x; }', 'CX2001')
-        reject('division-zero', 'int f(int x) { return x / 0; }', 'CX3004')
-        reject('division-unproved', 'int f(int x, int y) { return x / y; }', 'CX3005')
-        reject('division-stale-assignment', 'int f(int x, int y) { if (y < 1) return 0; y = 0; return x / y; }', 'CX3004')
-        reject('division-unsafe-join', 'int f(int x, int y, bool gate) { if (gate) { if (y < 1) return 0; } return x / y; }', 'CX3005')
-        reject('shift-count32', 'unsigned int f(unsigned int x) { return x << 32u; }', 'CX3006')
-        reject('shift-unproved', 'unsigned int f(unsigned int x, unsigned int y) { return x << y; }', 'CX3007')
-        reject('signed-overflow', 'int f() { int x = 2147483647; return x + 1; }', 'CX3009')
-        reject('signed-overflow-unproved', 'int f(int x) { return x + 1; }', 'CX3008')
-        reject('signed-division-overflow', 'int f() { int x = -2147483647 - 1; int y = -1; return x / y; }', 'CX3004')
+        reject('overlap-shared-exclusive', 'int f() { int x = 42; const int& a = x; int& b = x; return a; }', 'CX2001', 50, 'conflicting live borrow', False)
+        reject('mutation-while-shared', 'int f() { int x = 42; const int& a = x; x = 43; return a; }', 'CX2008', 41, 'mutation while a borrow is live', False)
+        reject('direct-owner-while-exclusive', 'int f() { int x = 42; int& a = x; return x; }', 'CX2001', 42, 'owner access conflicts with a live exclusive borrow', False)
+        reject('division-zero', 'int f(int x) { return x / 0; }', 'CX3004', 23, 'constant integer divisor is zero', False)
+        reject('division-unproved', 'int f(int x, int y) { return x / y; }', 'CX3005', 30, 'integer division or remainder safety is unproved', True)
+        reject('division-stale-assignment', 'int f(int x, int y) { if (y < 1) return 0; y = 0; return x / y; }', 'CX3004', 58, 'invalid integer division or remainder', False)
+        reject('division-unsafe-join', 'int f(int x, int y, bool gate) { if (gate) { if (y < 1) return 0; } return x / y; }', 'CX3005', 76, 'integer division or remainder safety is unproved', True)
+        reject('shift-count32', 'unsigned int f(unsigned int x) { return x << 32u; }', 'CX3006', 41, 'invalid shift count', False)
+        reject('shift-unproved', 'unsigned int f(unsigned int x, unsigned int y) { return x << y; }', 'CX3007', 57, 'shift range or signed left shift safety is unproved', True)
+        reject('signed-overflow', 'int f() { int x = 2147483647; return x + 1; }', 'CX3009', 38, 'signed integer arithmetic overflows', False)
+        reject('signed-overflow-unproved', 'int f(int x) { return x + 1; }', 'CX3008', 23, 'signed integer range safety is unproved', True)
+        reject('signed-division-overflow', 'int f() { int x = -2147483647 - 1; int y = -1; return x / y; }', 'CX3004', 55, 'invalid integer division or remainder', False)
         print(f'S21_NATIVE_STRICT_RULE_TRACE_PASS invocations={count} arithmetic_functions={repeats * len(specs)} lexical_rounds={loans} audit={"passed" if opts.strace else "not_requested"}', flush=True)
 
 

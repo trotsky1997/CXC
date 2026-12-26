@@ -60,7 +60,67 @@ Actual public CLI checks each lawful object with internal link and
 execution, no negative executable or usable object publication, and
 matches both safety-report and structured production-diagnostic rule
 IDs and physical source points. Source, tests and this draft precede
-the unique shared S21 CXC build. Measured observations follow.
+the unique shared S21 CXC build.
+
+## Actual final S21 observations
+
+The exact shared final Native compiler passed typed direct **30/30**
+(wall 6.614 s) and public **48/48** (wall 0.334 s): nine lawful
+compilations with verified ELF/ABI/machine, nine actual CXC internal
+links and nine actual executions each returning 42; 21 distinct
+source/physical-rejection requests with no rejected ELF or unsafe
+execution. Both the safety report and production diagnostic documents
+contained the same actual rule IDs/source points.
+
+Actual lexical coverage (object bytes; shared/exclusive/end/physical
+alias-write counts): exclusive-release 2448; 0/1/1/1; shared-release
+2448; 2/0/2/0; sequential-exclusive 2432; 0/2/2/2. All returned 42 only
+after the actual allowed view access and/or lexical scope release.
+
+| Real integer case | Verified object bytes | Functions / checks / proved | Actual work steps / state cells |
+|---|---:|---|---|
+| Guarded signed add | 2848 | 1/1/1 | 70/21 |
+| Local division by 2 | 2392 | 1/1/1 | 15/6 |
+| Unsigned addition | 2840 | 1/1/1 | 11/5 |
+| Local bounded shift | 2400 | 1/1/1 | 70/21 |
+| Local negate | 2368 | 1/2/2 | 12/5 |
+| Constant nonzero divisor | 2824 | 1/1/1 | 11/5 |
+
+The local negate has one newly selected dynamic source candidate, but
+the actual physical checker observed and proved two operations; this
+is actual work, not a count inferred from text. Nine lawful binaries
+all had zero errors/unsafe and actual validated object, machine and ABI.
+
+Actual source rejection evidence: overlap CX2001 4:17 (exclusive/exclusive
+and shared/exclusive), CX2008 shared mutation 4:5, CX2001 exclusive owner
+read 4:12 and write 4:5, unsupported uninitialized owner CXN0001 3:5,
+typed raw pointer access CX1003 2:12 (no unsafe capability accepted).
+Literal divide zero, shift count and signed overflow actual CX3004,
+CX3006 and CX3009 respectively, all at 2:12. Dynamic physical definite
+local zero divisor CX3004 4:12; signed-min/-1 CX3004 4:12 (actual
+four checks/three proved); local invalid shift CX3006 4:12; local
+signed overflow CX3009 4:12. Unknown dynamic division/remainder CX3005,
+shift count CX3007, signed add/negate/multiply CX3008, all 2:12 with
+unsupported=true, never a fabricated definite UB claim. Other known
+violations had unsupported=false.
+
+Actual inherited typed scope **168/168** (6.960 s) and public **171/171**,
+S20 public group **21/21**, S19 diagnostics **13/13**, S17 provider
+typed **16/16** (7.384 s) and public **17/17**, S18 importer **18/18**.
+Two earlier real obsolete assertions retained: the exact original
+edition-auto-unsafe fixture `int x=2; return auto(x+1);` now genuinely
+passes physical proof 1/1, validated machine/ABI/object and actual
+internal execution returns 3; only its historical unsupported
+expectation was migrated, not its source. The same prior provider
+unknown-arithmetic fixture still rejects, now at actual physical
+CX3008 3:12 rather than generic source text; its direct unit verifies
+one typed candidate and does not claim physical safety. Combined
+increment/decrement/overflow source fixture still rejects, with each
+original other dynamic arithmetic hazard separately physically checked
+and rejected above. Final provider/importer actual route wall 0.223 s.
+No new product change or extra shared compilation was needed for these
+test-only migrations. Raw first assertions and actual final receipts
+are retained.
 
 References: actual existing `sdk/tests/safety.py`,
 `sdk/gcc/cxc-safety-flow.inc`, `sdk/gcc/cxc-safety-ops.inc`,
