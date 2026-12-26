@@ -81,6 +81,11 @@ class Check {
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    // A known member is the actual semantic DataMember identity; nullptr
+    // means no must-active alternative survives the checked paths.
+    using UnionState=std::unordered_map<const Entity*,const DataMember*>;
+    UnionState active_unions_;
+    struct UnionBranch {UnionState entry,then_state;uint32_t location;};
     std::unordered_map<const Entity*,ActiveLoans> owner_loans_;
     bool arithmetic_in_function_=false;
     std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
@@ -309,13 +314,14 @@ class Check {
         auto reject=[&] {unknown(decl.location,"class declaration outside checked fixed scalar-field object scope");};
         if(!written || !written->name || !plain_name(written->name) ||
            written->name->components.size!=1 || written->name->global ||
-           written->key==TokenKind::KW_UNION || written->has_base_clause ||
+           written->has_base_clause ||
            written->attributes || written->pack || written->members.empty()) {
             reject();return;
         }
         // ClassSpecifier itself has no direct declared binding. The actual
         // typed field bindings, owner scope and DataMember identity recover
         // the one complete class without a second name lookup.
+        const bool is_union=written->key==TokenKind::KW_UNION;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
         for(const auto* d:written->members) {
@@ -349,7 +355,7 @@ class Check {
         if(!cls || fields.empty() || cls->member_count!=fields.size() ||
            !cls->type || !checked_type(cls->type) || ClassOf(cls->type)!=cls ||
            cls->name!=written->name->last().identifier ||
-           cls->key==TokenKind::KW_UNION || cls->anonymous || !cls->complete || cls->templ ||
+           (cls->key==TokenKind::KW_UNION)!=is_union || cls->anonymous || !cls->complete || cls->templ ||
            cls->not_aggregate || cls->user_declared_constructor || cls->members_initialized ||
            cls->dynamic || cls->polymorphic || cls->bases || cls->base_count ||
            cls->has_conversion_functions || cls->dependent_bases || cls->inherits_constructors ||
@@ -369,20 +375,25 @@ class Check {
         // lowering; prove byte bounds and nonoverlap, not guessed ABI.
         uint64_t size=0,alignment=0,end=0;
         if(!analyzer_.object_layout(cls->type,size,alignment) || cls->layout!=FactState::Done ||
-           !size || !alignment || cls->contains_volatile || cls->contains_volatile_or_union) {
+           !size || !alignment || cls->contains_volatile || (!is_union && cls->contains_volatile_or_union)) {
             reject();return;
         }
         for(auto* field:fields) {
             const auto* type=field->variable->type;
             const uint64_t width=FundamentalTypeSize(type->fundamental,type->target);
             const uint64_t offset=field->offset/8;
-            if(!width || field->offset%8 || offset<end || offset>size || width>size-offset) {
+            // One exact equal-typed, full-width physical scalar memory
+            // region, not overlapping independent initialized field facts.
+            if(!width || field->offset%8 || offset>size || width>size-offset ||
+               (is_union ? (offset!=0 || width!=size || width!=alignment ||
+                    !same_type(type,fields.front()->variable->type)) : offset<end)) {
                 reject();return;
             }
             end=offset+width;
         }
         class_shapes_.emplace(cls,std::move(fields));
         ++out_.object_layout_checks;
+        if(is_union)++out_.union_layout_checks;
     }
     bool alias_type(const Type* t) {
         if(scalar(t,true))return true;
@@ -494,6 +505,7 @@ class Check {
                     if(!loan->second.shared && !loan->second.exclusive)owner_loans_.erase(loan);
                 } else unknown(UINT32_MAX,"lexical loan ended without an active owner");
             }
+            active_unions_.erase(e);
             locals_.erase(e);
         }
         scopes_.pop_back();
@@ -639,6 +651,22 @@ class Check {
            root->facts->category!=ValueCategory::LValue ||
            actual->cv!=static_cast<uint8_t>(field->type->cv|owner->type->cv) ||
            (write && (actual->cv&kConst)) || (write && root->facts->conversion))return nullptr;
+        if(ClassOf(owner->type)->key==TokenKind::KW_UNION) {
+            auto state=active_unions_.find(owner);
+            if(!loops_.empty() || state==active_unions_.end()) {
+                unknown(root->location,"union member access outside checked local alternative lifetime");return nullptr;
+            }
+            if(!write) {
+                const auto* selected=static_cast<const VariableEntity*>(field)->data_member;
+                if(!state->second) {
+                    unknown(root->location,"union member active lifetime is not proved on all checked paths");return nullptr;
+                }
+                if(state->second!=selected) {
+                    finding(root->location,"CXN1004","read of an inactive union alternative",false);return nullptr;
+                }
+                ++out_.union_read_checks;
+            }
+        }
         ++out_.member_access_checks;
         return actual;
     }
@@ -969,9 +997,12 @@ class Check {
                 }
                 break;
             }
-            case ExprKind::Member:
-                if(!checked_member(e,false))unknown(e->location,"member access lacks a checked live scalar-field owner");
+            case ExprKind::Member:{
+                const auto before=out_.findings.size();
+                if(!checked_member(e,false) && out_.findings.size()==before)
+                    unknown(e->location,"member access lacks a checked live scalar-field owner");
                 break;
+            }
             case ExprKind::Paren:{
                 const auto* inner=static_cast<const ParenExpr*>(e)->inner;
                 if(!inner || inner->facts!=e->facts)unknown(e->location,"parenthesized operand has no shared typed sequence");
@@ -1016,13 +1047,26 @@ class Check {
                 }
                 const auto* lhs=bare(a.left);
                 if(lhs && lhs->kind==ExprKind::Member) {
+                    const auto before=out_.findings.size();
                     const auto* type=checked_member(lhs,true);
-                    if(!type || lhs!=a.left)unknown(e->location,"unproven scalar-field assignment target");
-                    else {
+                    if(!type || lhs!=a.left) {
+                        if(out_.findings.size()==before)unknown(e->location,"unproven scalar-field assignment target");
+                    } else {
                         if(!converted_to(a.right,type))
                             unknown(a.right?a.right->location:e->location,"assignment result does not match actual field type");
                         ++out_.expressions;
-                        pending.push_back(a.right);
+                        const auto* owner=member_owner(lhs);
+                        if(owner && ClassOf(owner->type)->key==TokenKind::KW_UNION) {
+                            // [class.union]: the RHS is evaluated in the
+                            // previous lifetime, before the assigned scalar
+                            // alternative begins lifetime and the old ends.
+                            // Nested assignments are not admitted by expr.
+                            expr(a.right);
+                            if(out_.findings.size()==before && !exhausted_) {
+                                active_unions_.at(owner)=static_cast<const VariableEntity*>(lhs->facts->entity)->data_member;
+                                ++out_.union_write_checks;
+                            }
+                        } else pending.push_back(a.right);
                     }
                 } else if(owner_conflict(named(a.left),e->location,true)) {
                     break;
@@ -1124,7 +1168,35 @@ class Check {
            !cls || (cls->destructor && (!cls->destructor->trivial || cls->destructor->deleted))) {
             unknown(loc,"object lifetime outside checked fixed scalar-field scope");return;
         }
-        if(!init) {
+        if(cls->key==TokenKind::KW_UNION) {
+            // Only a local direct designated scalar initializer with the
+            // analyzer's actual selected alternative is covered. No
+            // default/positional initialization, union copy or loop state.
+            const auto* value=init ? init->expression : nullptr;
+            if(edition_<20 || !loops_.empty() || !init ||
+               (init->kind!=InitializerKind::Braced && init->kind!=InitializerKind::Assign) ||
+               !value || value->kind!=ExprKind::BracedInit || object->constructor) {
+                unknown(loc,"union requires a checked designated scalar initializer");return;
+            }
+            const auto& list=static_cast<const BracedInitList&>(*value);
+            const auto* selected=list.union_member;
+            if(list.has_c_designators || list.result_source || !list.facts || !list.facts->type ||
+               ClassOf(list.facts->type)!=cls || list.facts->single_class_element ||
+               list.elements.size!=1 || !selected || selected->ordinal>=shape->size() ||
+               (*shape)[selected->ordinal]!=selected || !selected->variable) {
+                unknown(loc,"union initializer lacks actual designated alternative identity");return;
+            }
+            const auto* item=list.elements[0];
+            if(!converted_to(item,selected->variable->type)) {
+                unknown(loc,"union initializer lacks actual selected scalar conversion");return;
+            }
+            const auto before=out_.findings.size();
+            expr(item);
+            if(out_.findings.size()!=before||exhausted_)return;
+            remember(object,{Origin::automatic,true,nullptr},loc);
+            active_unions_.emplace(object,selected);
+            ++out_.union_lifetime_checks;
+        } else if(!init) {
             // A fresh trivial object can be default-initialized without
             // field values. Actual CFG must independently prove each read.
             // No repeated uninitialized lifetime without a LowIR reset.
@@ -1153,7 +1225,7 @@ class Check {
                 expr(item);
             }
         }
-        remember(object,{Origin::automatic,true,nullptr},loc);
+        if(cls->key!=TokenKind::KW_UNION)remember(object,{Origin::automatic,true,nullptr},loc);
         out_.checked_objects.push_back({function_,object});
         ++out_.object_lifetime_checks;
     }
@@ -1383,9 +1455,14 @@ class Check {
     }
     void body(const CompoundStmt* root) {
         if(!root)return;
-        enum class Action : uint8_t { Visit,Enter,Leave,LeaveLoop };
+        enum class Action : uint8_t { Visit,Enter,Leave,LeaveLoop,UnionElse,UnionJoin };
         struct Work {const Stmt* stmt;Action action;bool selection_alias=false;};
         std::vector<Work> pending{{root,Action::Visit}};
+        std::vector<UnionBranch> union_branches;
+        auto charge_union_states=[&](std::size_t n,uint32_t loc) {
+            if(n>budget_) {unknown(loc,"union alternative state budget exhausted");exhausted_=true;return false;}
+            budget_-=n;return true;
+        };
         // Every explicit compound and implicit if-substatement block is
         // independently active. Queue exit markers so the traversal stays
         // iterative and declarations cannot survive sibling or inner scope.
@@ -1400,6 +1477,29 @@ class Check {
             if(work.action==Action::Enter){scopes_.emplace_back();continue;}
             if(work.action==Action::Leave){leave();continue;}
             if(work.action==Action::LeaveLoop){leave_loop();continue;}
+            if(work.action==Action::UnionElse) {
+                auto& frame=union_branches.back();
+                if(!charge_union_states(active_unions_.size(),frame.location))return;
+                frame.then_state=std::move(active_unions_);
+                active_unions_=frame.entry;
+                continue;
+            }
+            if(work.action==Action::UnionJoin) {
+                auto& frame=union_branches.back();
+                if(!charge_union_states(active_unions_.size(),frame.location))return;
+                if(active_unions_.size()!=frame.then_state.size()) {
+                    unknown(frame.location,"union branch scopes differ at join");return;
+                }
+                for(auto& [entity,state]:active_unions_) {
+                    const auto prior=frame.then_state.find(entity);
+                    if(prior==frame.then_state.end()) {
+                        unknown(frame.location,"union branch owner identity differs at join");return;
+                    }
+                    if(state!=prior->second)state=nullptr;
+                    ++out_.union_merge_checks;
+                }
+                union_branches.pop_back();continue;
+            }
             const auto* s=work.stmt;
             if(!s)continue;
             if(!step(s->location))return;
@@ -1494,7 +1594,20 @@ class Check {
                     unknown(s->location,"constant selection is outside the native lexical proof");break;
                 }
                 condition(q.condition,s->location);
-                branch(q.else_branch);branch(q.then_branch);break;
+                if(active_unions_.empty()) {
+                    branch(q.else_branch);branch(q.then_branch);
+                } else {
+                    // Lexical branches cannot lend each other their
+                    // alternative states. Conservative intersection even
+                    // for early returns (no unproved reachability pruning).
+                    if(!charge_union_states(active_unions_.size(),s->location))return;
+                    union_branches.push_back({active_unions_,{},s->location});
+                    pending.push_back({nullptr,Action::UnionJoin});
+                    branch(q.else_branch);
+                    pending.push_back({nullptr,Action::UnionElse});
+                    branch(q.then_branch);
+                }
+                break;
             }
             default:unknown(s->location,"statement outside native lexical scope coverage");break;
             }
@@ -1643,7 +1756,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;

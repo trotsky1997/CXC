@@ -27,7 +27,10 @@ int main(int argc,char** argv) {
                          {"object-const-read",nullptr,0},{"object-loop-init",nullptr,0},
                          {"object-uninitialized-field",nullptr,0},{"object-branch-field",nullptr,0},
                          {"object-copy","CXN0001",4},{"object-member-escape","CX2004",4},
-                         {"object-member-borrow","CXN0001",4},{"object-first-byte-union","CXN0001",1},
+                         {"object-member-borrow","CXN0001",4},{"object-first-byte-union","CXN0001",2},
+                         {"union-mixed-width","CXN0001",1},{"union-active-switch",nullptr,0},
+                         {"union-active-join",nullptr,0},{"union-inactive-read","CXN1004",2},
+                         {"union-unknown-join","CXN0001",2},{"union-rhs-before-lifetime","CXN1004",2},
                          {"object-bitfield","CXN0001",1},{"object-unknown-ctor","CXN0001",1},
                          {"object-unknown-dtor","CXN0001",1},{"object-virtual-dispatch","CXN0001",1},
                          {"object-slicing","CXN0001",2},{"object-loop-uninit","CXN0001",4},
@@ -105,9 +108,6 @@ int main(int argc,char** argv) {
             const auto line=finding.location==UINT32_MAX ? 0 : unit.positions().line_of(finding.location);
             std::cout<<c.name<<" "<<finding.code<<" "<<line<<" "<<finding.message<<"\n";
             if(c.code && finding.code==c.code && line==c.line) observed=true;
-            if(std::string(c.name)=="object-first-byte-union" && line==1) {
-                assert(finding.location==0 && unit.positions().column_of(finding.location)==1);
-            }
             if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(finding.location==UINT32_MAX);
         }
         if(std::string(c.name)=="no-definition" || std::string(c.name)=="template-generic-only")assert(result.functions==0);
@@ -138,8 +138,16 @@ int main(int argc,char** argv) {
             assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==2 && result.checked_objects.size()==1);
         if(std::string(c.name)=="object-loop-init" || std::string(c.name)=="first-byte-class")
             assert(result.object_layout_checks==1 && result.object_lifetime_checks==1 && result.member_access_checks==1 && result.checked_objects.size()==1);
-        if(std::string(c.name)=="object-first-byte-union" || std::string(c.name)=="object-virtual-dispatch")
+        if(std::string(c.name)=="object-first-byte-union")
+            assert(result.object_layout_checks==1 && result.union_layout_checks==1 && result.checked_objects.empty());
+        if(std::string(c.name)=="object-virtual-dispatch")
             assert(result.object_layout_checks==0 && result.checked_objects.empty());
+        if(std::string(c.name)=="union-active-switch")
+            assert(result.union_layout_checks==1 && result.union_lifetime_checks==1 && result.union_write_checks==1 && result.union_read_checks==2);
+        if(std::string(c.name)=="union-active-join")
+            assert(result.union_layout_checks==1 && result.union_lifetime_checks==1 && result.union_write_checks==2 && result.union_merge_checks==1 && result.union_read_checks==1);
+        if(std::string(c.name)=="union-mixed-width")
+            assert(result.union_layout_checks==0 && result.checked_objects.empty());
         assert(result.object_call_checks==0);
         if(std::string(c.name)=="cfg-counted" || std::string(c.name)=="cfg-do-init" ||
            std::string(c.name)=="cfg-break-uninit")assert(result.loop_proof_checks==1 && result.control_transfer_checks==1);
