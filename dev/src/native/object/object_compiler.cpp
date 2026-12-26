@@ -1660,6 +1660,16 @@ void ObjectCompiler::finish(ObjectFile& out)
 	if (program_.assembly && !program_.assembly->functions.empty())
 		add_aliases();
 	place_inline_modules();
+    for(const auto& range:ranges_) {
+        if(range.dropped) {
+            if(stats_.strict_machine) stats_.pruned_machine_symbols.push_back(range.symbol);
+            continue;
+        }
+        ++stats_.retained_functions;
+        if(stats_.strict_machine)
+            stats_.retained_machine_ranges.push_back({range.symbol,object_symbol(range.symbol),
+                range.section,range.base,range.end-range.start});
+    }
 	stats_.sections = out.sections.size() - 1;
 	stats_.symbols = out.symbols.size() - 1;
 	for (const object::Section& section : out.sections)

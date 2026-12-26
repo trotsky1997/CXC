@@ -30,15 +30,25 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-object-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-machine-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
             for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks","objectLayoutChecks","objectLifetimeChecks","memberAccessChecks","objectCallChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
+            for counter in ("machineFunctions","machineInstructions","machineCodeBytes","machineBranchChecks",
+                            "machineRelocationChecks","machineSectionChecks","machineSymbolChecks",
+                            "machineMirInstructions","machinePrunedFunctions","objectBytes"):
+                assert isinstance(summary[counter],int) and summary[counter]>=0,summary
+            assert isinstance(summary["validatedMachine"],bool) and isinstance(summary["validatedObject"],bool),summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
             if expected is None:
                 assert r.returncode==0 and summary["errors"]==0 and summary["unsafe"]==0 and summary["accepted"],(r.stderr,summary)
                 assert summary["functions"]>0 and summary["initializedFunctions"]>0 and summary["typeIdentityChecks"]>0,summary
+                assert summary["validatedMachine"] and summary["validatedObject"],summary
+                assert 0<summary["machineFunctions"]<=summary["functions"],summary
+                assert summary["machineInstructions"]>=summary["machineFunctions"] and summary["machineCodeBytes"]>=summary["machineInstructions"],summary
+                assert summary["machineMirInstructions"]>0 and summary["machineSectionChecks"]>0 and summary["machineSymbolChecks"]>=summary["machineFunctions"],summary
+                assert summary["objectBytes"]==obj.stat().st_size and summary["objectBytes"]>=summary["machineCodeBytes"],summary
                 assert obj.read_bytes()[:4]==b"\x7fELF"
                 linked=subprocess.run([*map(str,mode),str(obj),"-o",str(exe)],cwd=d,capture_output=True,timeout=60)
                 (d/(name+".link.stdout")).write_bytes(linked.stdout);(d/(name+".link.stderr")).write_bytes(linked.stderr)
@@ -48,6 +58,7 @@ def main():
                 assert actual.returncode==runtime_exit,(name,actual.returncode)
             else:
                 assert r.returncode!=0 and not summary["accepted"] and not exe.exists() and not obj.exists(),(name,r.returncode,summary)
+                assert not summary["validatedMachine"] and not summary["validatedObject"],summary
                 found=[e for e in diagnostics if e.get("code")==expected and
                        Path(e.get("file","")).name==(presumed_file or src.name) and e.get("line")==line and e.get("column")==column and
                        e.get("unsupported")==(expected=="CXN0001")]
@@ -261,6 +272,25 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
             assert not any(e.get("accepted") is True for e in events)
             observations[name+"-negative"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
+        # Same already-real source/CFG controls now prove actual emitted
+        # instruction and direct-control coverage; no duplicate program run.
+        assert observations["direct-call"]["summary"]["machineBranchChecks"]>0
+        assert observations["direct-call"]["summary"]["machineRelocationChecks"]>0
+        assert observations["cfg-named-jumps"]["summary"]["machineBranchChecks"]>0
+        # No machine proof fallback for an unsupported architecture. The
+        # source itself is known legal in the actual Linux x86-64 scope.
+        src=d/"machine-unsupported-target.cpp"
+        src.write_bytes((samples/"first-byte-safe.cpp").read_bytes())
+        obj=d/"machine-unsupported-target.o";obj.unlink(missing_ok=True)
+        report=d/"machine-unsupported-target.jsonl";report.unlink(missing_ok=True)
+        rejected=subprocess.run([*map(str,profile),"--target=aarch64-linux-gnu","--strict",
+                                 "--safety-report="+str(report),str(src),"-c","-o",str(obj)],
+                                cwd=d,capture_output=True,timeout=60)
+        diagnostic=rejected.stderr.decode(errors="replace")
+        assert rejected.returncode!=0 and not obj.exists() and "Linux x86-64 CPU C++ source" in diagnostic,diagnostic
+        events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
+        assert not any(e.get("accepted") is True or e.get("validatedMachine") is True for e in events)
+        observations["machine-unsupported-target"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S10 fixed scalar-field object layout/lifetime and actual CFG initialization, inherited proof PASS")
+        print("actual Native Strict S11 validated emitted machine bytes and object publication, inherited proof PASS")
 if __name__=="__main__":main()

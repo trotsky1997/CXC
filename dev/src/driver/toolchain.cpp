@@ -17,6 +17,8 @@
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
+#include <tuple>
+#include <cstring>
 #include "sema/conversions.h"
 #include <vector>
 
@@ -1300,6 +1302,12 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 	std::cerr << "cppgm compile stats " << path << ": functions=" << stats.select.functions
 			  << " lowir_instructions=" << stats.select.lowir_instructions
 			  << " mir_instructions=" << stats.select.mir_instructions << " code_bytes=" << stats.emit.code_bytes
+              << " retained_functions=" << stats.retained_functions
+              << " encode_passes=" << stats.emit.encode_passes << " encode_mir_visits=" << stats.emit.encode_mir_visits
+              << " relax_sweeps=" << stats.emit.relax_sweeps << " relax_checks=" << stats.emit.relax_checks
+              << " relax_offset_queries=" << stats.emit.relax_offset_queries << " relax_prefix_steps=" << stats.emit.relax_prefix_steps
+              << " short_branches=" << stats.emit.short_branches << " long_branches=" << stats.emit.long_branches
+              << " code_fixups=" << stats.emit.fixups
 			  << " sections=" << stats.sections << " symbols=" << stats.symbols << " relocations=" << stats.relocations
 			  << " landings=" << stats.landings << " lsdas=" << stats.lsdas << " unwind_bytes=" << stats.unwind_bytes
 			  << " eh_walks=" << stats.select.eh_walks << " eh_states=" << stats.select.eh_states
@@ -1835,10 +1843,91 @@ bool write_compile_facts(const Invocation& invocation, const lowir::Program& pro
     return bool(output);
 }
 
+// The actual serializer and the existing native ELF reader are independent
+// of the object placement records. Compare all loadable sections, contents,
+// relocated fields and text symbol identities after the reader's documented
+// filtering of debugging/unwind metadata, not a second synthetic encoding.
+bool strict_elf_roundtrip(const native::object::ObjectFile& object,
+    std::vector<uint8_t>& image, std::string& error)
+{
+    using namespace native::object;
+    constexpr uint64_t byte_limit=64u<<20;
+    uint64_t bytes=0;
+    for(const auto& sec:object.sections) {
+        if(sec.bytes.size()>byte_limit-bytes) {error="Native Strict object byte budget exceeded";return false;}
+        bytes+=sec.bytes.size();
+    }
+    encode_elf_object(object,image);
+    if(image.empty() || image.size()>byte_limit) {error="Native Strict serialized ELF byte budget exceeded";return false;}
+    ObjectFile decoded;
+    decoded.path=object.path;
+    if(!decode_elf_object(image,decoded,error)) return false;
+    if(decoded.architecture!=target_model::Architecture::X86_64) {
+        error="serialized object target differs from Native Strict target";return false;
+    }
+    auto content=[](const ObjectFile& file,const Section& sec) {
+        const char* name=file.string(sec.name);
+        return sec.kind!=SectionKind::Null && sec.kind!=SectionKind::Metadata &&
+            sec.kind!=SectionKind::MetadataStrings && !sec.elf_note &&
+            std::strcmp(name,".eh_frame")!=0 && std::strncmp(name,".gcc_except_table",17)!=0;
+    };
+    std::vector<uint32_t> mapped(object.sections.size(),UINT32_MAX), reverse(decoded.sections.size(),UINT32_MAX);
+    mapped[0]=reverse[0]=0;
+    size_t next=1;
+    for(uint32_t i=1;i<object.sections.size();++i) {
+        const auto& a=object.sections[i];
+        if(!content(object,a))continue;
+        while(next<decoded.sections.size() && decoded.sections[next].kind==SectionKind::Null)++next;
+        if(next==decoded.sections.size()) {error="serialized ELF lost a loadable section";return false;}
+        const auto& b=decoded.sections[next];
+        if(a.kind!=b.kind || a.size!=b.size || a.align!=b.align || a.bytes!=b.bytes ||
+           std::strcmp(object.string(a.name),decoded.string(b.name)) ||
+           a.relocations.size()!=b.relocations.size() || a.merge_size!=b.merge_size || a.merge_strings!=b.merge_strings) {
+            error="serialized ELF section contents or layout disagree with placed object";return false;
+        }
+        mapped[i]=static_cast<uint32_t>(next);reverse[next]=i;++next;
+    }
+    while(next<decoded.sections.size() && decoded.sections[next].kind==SectionKind::Null)++next;
+    if(next!=decoded.sections.size()) {error="serialized ELF introduced an unexpected loadable section";return false;}
+    auto normalized_section=[&](uint32_t sec,bool from_reader) {
+        if(sec==kAbsoluteSection || sec==kCommonSection || sec==kUndefinedSection)return sec;
+        if(from_reader) return sec<reverse.size()?reverse[sec]:UINT32_MAX;
+        return sec<mapped.size() && mapped[sec]!=UINT32_MAX ? sec:UINT32_MAX;
+    };
+    using SymbolKey=std::tuple<std::string,uint32_t,uint64_t,uint64_t,Binding,SymbolType,Visibility>;
+    auto key=[&](const ObjectFile& file,const Symbol& s,bool reader) {
+        return SymbolKey{file.string(s.name),normalized_section(s.section,reader),s.value,s.size,s.binding,s.type,s.visibility};
+    };
+    for(uint32_t i=1;i<object.sections.size();++i) {
+        if(mapped[i]==UINT32_MAX)continue;
+        const auto& a=object.sections[i]; const auto& b=decoded.sections[mapped[i]];
+        for(size_t j=0;j<a.relocations.size();++j) {
+            const auto& x=a.relocations[j]; const auto& y=b.relocations[j];
+            if(x.offset!=y.offset || x.type!=y.type || x.addend!=y.addend ||
+                x.symbol>=object.symbols.size() || y.symbol>=decoded.symbols.size() ||
+                key(object,object.symbols[x.symbol],false)!=key(decoded,decoded.symbols[y.symbol],true) ||
+                normalized_section(object.symbols[x.symbol].section,false)==UINT32_MAX) {
+                error="serialized ELF relocation disagrees with placed object";return false;
+            }
+        }
+    }
+    std::vector<SymbolKey> source,actual;
+    for(const auto& s:object.symbols)
+        if(s.section<object.sections.size() && object.sections[s.section].kind==SectionKind::Text)
+            source.push_back(key(object,s,false));
+    for(const auto& s:decoded.symbols)
+        if(s.section<decoded.sections.size() && decoded.sections[s.section].kind==SectionKind::Text)
+            actual.push_back(key(decoded,s,true));
+    std::sort(source.begin(),source.end());std::sort(actual.begin(),actual.end());
+    if(source!=actual) {error="serialized ELF text symbols disagree with placed object";return false;}
+    return true;
+}
+
 // With `lowir_output`, -S -emit-lowir: the program is written there as text
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
-	native::object::ObjectFile& object, const std::string* lowir_output = nullptr)
+	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
+    std::vector<uint8_t>* strict_elf = nullptr)
 {
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	lowir::Program program;
@@ -1846,6 +1935,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	native::ObjectStats stats;
 	stats.clocks = invocation.stats;
 	stats.census = invocation.function_census;
+    stats.strict_machine = invocation.native_strict;
 	const bool arm = target_model::is_aarch64(invocation.target);
 	const PreprocessorOptions& options = source_group_preprocessor(sources, invocation);
 	std::unique_ptr<native::ObjectBuilder> builder;
@@ -1881,10 +1971,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	double front_ms = 0;
 	UnitWork work;
 	const Input* input = sources.begin;
+    NativeStrictReport strict;
 	try
 	{
 		auto unit_start = start;
-        NativeStrictReport strict;
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
@@ -1899,17 +1989,45 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
             return true;
         lowering.finish();
+        std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols;
+        std::unique_ptr<NativeOutputTransaction> facts_transaction;
         if (invocation.native_strict) {
             check_strict_initialization(program,sources.begin->name,strict,strict_objects);
-            if (!strict_result(invocation,strict)) return false;
-            if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile)
-                write_side_dependencies(invocation,sources.begin->name,strict_dependencies);
+            if (!strict.source_accepted()) return strict_result(invocation,strict);
+            const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
+                                                        strict.runtime_function_indices.end());
+            for(uint32_t s=0;s<program.symbols.size();++s)
+                if(program.symbols[s].kind==lowir::SymbolKind::FunctionDefinition &&
+                   checked.count(program.symbols[s].detail))checked_symbols.insert(s);
+            if(!invocation.compile_facts_output.empty()) {
+                facts_transaction=std::make_unique<NativeOutputTransaction>(invocation.compile_facts_output);
+                if(!facts_transaction->open() || !cxc::gpu_compile::emit_native_compile_facts(
+                    facts_transaction->output(),program,options.source_lex.compile_device,sources.begin->name)) {
+                    std::cerr<<"ERROR: cannot stage native compile facts\n";return false;
+                }
+            }
+        } else {
+            if (!write_compile_facts(invocation,program,sources.begin->name,options.source_lex.compile_device))
+                return false;
+            if (invocation.syntax_only) return true;
         }
-        if (!write_compile_facts(invocation,program,sources.begin->name,options.source_lex.compile_device))
-            return false;
-        if (invocation.syntax_only)
-            return true;
         optimize_unit(program, invocation, eh_model, options.language);
+        if(invocation.native_strict) {
+            lowir::Diagnostic invalid;
+            if(!lowir::validate_constructed_program(program,invalid)) {
+                strict.findings.push_back({"CXN0001","invalid LowIR before machine selection: "+lowir::describe(program,invalid),input->name,0,0,true});
+                return strict_result(invocation,strict);
+            }
+            for(uint32_t s=0;s<program.symbols.size();++s) {
+                const auto& sym=program.symbols[s];
+                if(sym.kind!=lowir::SymbolKind::FunctionDefinition)continue;
+                if(!checked_symbols.count(s) || sym.detail>=program.functions.size() || !program.functions[sym.detail].body) {
+                    strict.findings.push_back({"CXN0001","machine selection has no checked source definition",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                expected_machine_symbols.insert(s);
+            }
+        }
 		if (lowir_output != nullptr)
 			return write_unit_lowir(program, streaming ? &definitions : nullptr, *lowir_output);
 		object.path = sources.begin->name;
@@ -1928,6 +2046,55 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		}
 		else
 			builder->finish(object);
+        if(invocation.native_strict) {
+            // Actual retained or pruned range accounting must exhaust the
+            // checked selection inputs exactly. No source names or counts
+            // substitute for actual function identity.
+            auto fail=[&](const std::string& why) {
+                strict.findings.push_back({"CXN0001",why,input->name,0,0,true});
+                return strict_result(invocation,strict);
+            };
+            strict.machine_mir_instructions=stats.select.mir_instructions;
+            strict.machine_pruned_functions=stats.pruned_machine_symbols.size();
+            for(const auto& r:stats.retained_machine_ranges)
+                if(!expected_machine_symbols.erase(r.lowir_symbol))
+                    return fail("retained machine code has no unique checked definition");
+            for(auto s:stats.pruned_machine_symbols)
+                if(!expected_machine_symbols.erase(s))
+                    return fail("pruned machine code has no unique checked definition");
+            if(!expected_machine_symbols.empty())
+                return fail("machine selection did not account for every checked definition");
+            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
+            strict.machine_functions=machine.functions;
+            strict.machine_instructions=machine.instructions;
+            strict.machine_code_bytes=machine.code_bytes;
+            strict.machine_branch_checks=machine.branch_checks;
+            strict.machine_relocation_checks=machine.relocation_checks;
+            strict.machine_section_checks=machine.section_checks;
+            strict.machine_symbol_checks=machine.symbol_checks;
+            if(!machine.supported()) {
+                std::string message="unsupported native machine proof: "+machine.unsupported;
+                if(machine.object_symbol<object.symbols.size())
+                    message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
+                return fail(message);
+            }
+            strict.validated_machine=true;
+            std::vector<uint8_t> image;
+            std::string error;
+            if(!strict_elf_roundtrip(object,image,error))
+                return fail("native ELF verification failed: "+error);
+            strict.object_bytes=image.size();
+            strict.validated_object=true;
+            if(!strict_result(invocation,strict))return false;
+            if(facts_transaction && !facts_transaction->commit()) {
+                std::cerr<<"ERROR: cannot publish native compile facts\n";return false;
+            }
+            if(invocation.dependencies.mode==MakeDependencies::Mode::SideFile)
+                write_side_dependencies(invocation,sources.begin->name,strict_dependencies);
+            // The exact bytes just verified are the bytes written; syntax-only
+            // performs the real in-memory proof without publishing an object.
+            if(strict_elf) *strict_elf=std::move(image);
+        }
 	}
 	// The unit's errors without a source position. An InternalError (a
 	// compiler bug, not an error of the program) leaves for the tool to
@@ -1944,6 +2111,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	}
 	catch (const native::BackendError& e)
 	{
+        if(invocation.native_strict && strict.source_accepted()) {
+            strict.findings.push_back({"CXN0001","native machine lowering failed: "+std::string(e.what()),input->name,0,0,true});
+            return strict_result(invocation,strict);
+        }
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
 		return false;
 	}
@@ -2023,7 +2194,8 @@ bool compile_lowir_unit(const std::string& path, const Invocation& invocation, n
 }
 
 bool compile_input(const Input& input, const Invocation& invocation, native::EhModel eh_model,
-	native::object::ObjectFile& object, const std::string* lowir_output = nullptr)
+	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
+    std::vector<uint8_t>* strict_elf = nullptr)
 {
 	if (input.kind == Input::Kind::Assembly)
 	{
@@ -2041,7 +2213,7 @@ bool compile_input(const Input& input, const Invocation& invocation, native::EhM
 	}
 	return input.kind == Input::Kind::LowIR
 		? compile_lowir_unit(input.name, invocation, eh_model, object, lowir_output)
-		: compile_native_sources({ &input, &input + 1 }, invocation, eh_model, object, lowir_output);
+		: compile_native_sources({ &input, &input + 1 }, invocation, eh_model, object, lowir_output,strict_elf);
 }
 
 bool regular_file(const std::string& path)
@@ -2195,12 +2367,23 @@ int compile_mode(const Invocation& invocation)
 				return EXIT_FAILURE;
 			continue;
 		}
+        std::vector<uint8_t> strict_elf;
         if (!compile_input(input, invocation,
-                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
+                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object,
+                nullptr, invocation.native_strict ? &strict_elf : nullptr))
             return EXIT_FAILURE;
 
 		check_output(invocation, output);
-		if (!write_native_output(object, output, invocation))
+        if(invocation.native_strict) {
+            NativeOutputTransaction transaction(output);
+            if(strict_elf.empty() || !transaction.open()) {
+                std::cerr<<"ERROR: cannot stage verified ELF "<<output<<'\n';return EXIT_FAILURE;
+            }
+            transaction.output().write(reinterpret_cast<const char*>(strict_elf.data()),strict_elf.size());
+            if(!transaction.commit()) {
+                std::cerr<<"ERROR: cannot publish verified ELF "<<output<<'\n';return EXIT_FAILURE;
+            }
+        } else if (!write_native_output(object, output, invocation))
 			return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;

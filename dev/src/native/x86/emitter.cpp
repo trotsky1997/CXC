@@ -275,8 +275,11 @@ bool FunctionEmitter::measure_short_loops(const Function& function)
 {
 	code_window_ = 1;
 	for (size_t i = 0; i < short_.size(); ++i)
+    {
+        ++stats_.relax_prefix_steps;
 		relax_saved_[i + 1] = relax_saved_[i] +
 			(short_[i] ? (3 + branch_conditional_[i] + (asm_.word_mode() == 16)) : 0);
+    }
 	loop_bytes_.assign(loop_heads_.size(), 0);
 	bool any = false;
 	for (size_t k = 0; k < loop_heads_.size(); ++k)
@@ -350,15 +353,18 @@ void FunctionEmitter::relax_branches(const Function& function)
 	std::vector<int64_t>& pads = relax_pads_;
 	// (Branches at or past a position do not move it; padding at or before it does.)
 	const auto saved_before = [&](int32_t position) {
+        ++stats_.relax_offset_queries;
 		return relax_saved_[static_cast<size_t>(
 			std::lower_bound(branch_offset_.begin(), branch_offset_.end(), position) - branch_offset_.begin())];
 	};
 	const auto pads_before = [&](int32_t position) {
+        ++stats_.relax_offset_queries;
 		return pads[static_cast<size_t>(
 			std::upper_bound(loop_heads_.begin(), loop_heads_.end(), position) - loop_heads_.begin())];
 	};
 	for (bool changed = true; changed;)
 	{
+        ++stats_.relax_sweeps;
 		changed = false;
 		uint64_t base = base_;
 		// (The loop measure also sums what the short branches save.)
@@ -377,6 +383,7 @@ void FunctionEmitter::relax_branches(const Function& function)
 		}
 		for (size_t i = 0; i < branches; ++i)
 		{
+            ++stats_.relax_checks;
 			if (!short_[i])
 				continue;
 			const int32_t target = relax_target_[i];
@@ -503,9 +510,15 @@ void FunctionEmitter::emit(const Function& function)
 		shortened = std::find(short_.begin(), short_.end(), 1) != short_.end();
 	}
 	else if (assembly_alignment <= 1)
+    {
+        if(branches) ++stats_.relax_sweeps;
 		for (size_t i = 0; i < branches; ++i)
+        {
+            ++stats_.relax_checks;
 			if (relax_target_[i] >= 0 && fits_i8(static_cast<int64_t>(relax_target_[i]) - (branch_offset_[i] + 2)))
 				short_[i] = shortened = true;
+        }
+    }
 	if (shortened || !loop_heads_.empty())
 	{
 		text.resize(base_);
@@ -815,6 +828,7 @@ void FunctionEmitter::code_location(const Function& function, const Inst& inst)
 
 void FunctionEmitter::encode(const Function& function)
 {
+    ++stats_.encode_passes;
 	locations_.clear();
 	inline_modules_.clear();
 	asm_.reset_labels();
@@ -953,6 +967,7 @@ void FunctionEmitter::encode(const Function& function)
 		const uint32_t next_label = next < blocks ? labels_[next] : epilogue_;
 		for (uint32_t i = 0; i < block.count; ++i)
 		{
+            ++stats_.encode_mir_visits;
 			const uint32_t index = block.first + i;
 			const Inst& inst = function.insts[index];
 			if (inst.location != 0)

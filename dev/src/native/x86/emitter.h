@@ -113,6 +113,9 @@ struct EmitStats
 	telemetry::Counter long_branches = 0;
 	telemetry::Counter fixups = 0;
 	telemetry::Counter scratch_carried_reloads = 0;
+    // Real encoder work, including discarded branch-relaxation passes.
+    telemetry::Counter encode_passes=0, encode_mir_visits=0;
+    telemetry::Counter relax_sweeps=0, relax_checks=0, relax_offset_queries=0, relax_prefix_steps=0;
 };
 
 // Policies for compiler-generated x86 instructions. Explicit user assembly
