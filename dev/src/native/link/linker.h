@@ -93,11 +93,13 @@ struct LinkStats
     uint64_t sdk_stdio_members_decoded=0,sdk_stdio_members_selected=0;
     std::string sdk_cstdlib_archive;
     uint64_t sdk_cstdlib_members_decoded=0,sdk_cstdlib_members_selected=0;
-    std::string sdk_process_archive,sdk_memory_archive,sdk_stdexcept_archive,sdk_worker_archive;
+    std::string sdk_process_archive,sdk_memory_archive,sdk_stdexcept_archive,sdk_worker_archive,sdk_system_error_archive,sdk_fs_paths_archive;
     uint64_t sdk_process_members_decoded=0,sdk_process_members_selected=0;
     uint64_t sdk_memory_members_decoded=0,sdk_memory_members_selected=0;
     uint64_t sdk_stdexcept_members_decoded=0,sdk_stdexcept_members_selected=0;
     uint64_t sdk_worker_members_decoded=0,sdk_worker_members_selected=0;
+    uint64_t sdk_system_error_members_decoded=0,sdk_system_error_members_selected=0;
+    uint64_t sdk_fs_paths_members_decoded=0,sdk_fs_paths_members_selected=0;
     std::string sdk_platform_archive;
     uint64_t sdk_platform_members_decoded=0,sdk_platform_members_selected=0;
     std::string sdk_functional_archive;

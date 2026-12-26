@@ -323,3 +323,17 @@ next type_traits_core.hpp11:1 template outside native basic concrete
 function proof. No accepted original object/link/target. This is not
 general owning class or template support. Raw
 /evidence/S40/receipts/cxc-full-selected-g1-cp29-constant-exception-memory.
+
+## CP30 actual forwarding alias and explicit path/error provider gates
+Actual bounded forwarding type aliases14/14 passed, Strict object2176 B
+with only main symbol and internal target42, actual ordinary non-deduced
+unsigned specialization and six precise refusals. Actual original CXC
+entry inventory709/14165639 B, attempted1 accepted0, actual9.387363050 s
+(outer9.664702852 s independent priority wave), first char_traits_core.hpp
+13:1 fixed scalar-field class scope refusal, next type_traits_core.hpp
+11:10 template parameter refusal (prior line11:1 template declaration
+crossed). Actual diagnostic64 complete/zero omitted; no accepted original
+object/link/target. Counted selected filesystem providers do not expose
+a fake <filesystem> wrapper, so unchanged original CX main header
+refusal was not repeated. Actual CX cgroup source-specific original
+recorded separately. Raw cxc-full-selected-g1-cp30-alias-system-error-fs-paths.

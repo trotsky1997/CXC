@@ -1070,3 +1070,4 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>& bytes,
 
 #include "driver/native_sdk_stdexcept_archive_validation.inc"
 #include "driver/native_sdk_worker_archive_validation.inc"
+#include "driver/native_sdk_cp30_archive_validation.inc"

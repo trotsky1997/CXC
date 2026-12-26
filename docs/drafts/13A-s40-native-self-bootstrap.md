@@ -416,3 +416,26 @@ or worker run. Actual original CXC entry remains refused, inventory
 class, next type_traits_core.hpp11:1. No accepted original object,
 link, target or successful Native generation. Timings reflect actual
 shared-resource wave, not isolated benchmark ratios.
+
+## CP30 actual forwarding alias, finite system-error and counted fs paths
+Actual initial coherent configured maintenance7 CXX+1 link30.504137398 s
+(exact41 changed byte inputs); archive short-name correction was received
+after snapshot and required only1 affected validator CXX+1 link5.273823573 s,
+4 differing corrections, candidate35209992 B, all three config stamps
+unchanged. No known bad name installation attempted.
+Actual matching selected install0.691010986 s/35817446 B, shared39
+headers78170 B, separate system-error2 headers5922 B/one54440 B
+object/58682 B archive; fs-paths1 header1297 B/two objects6936 B/7250 B
+archive. Actual bounded alias14 observations, installed counted paths4/4
+and finite system-error positive all pass. Both exact new selected
+archive controls6/6 and5/5 pass, retaining actual first controls and
+resuming only missing actions after observer diagnostic-prefix spelling
+correction. Actual original archives unchanged, no full Strict claim.
+Original CXC entry actual9.387363050 s (outer9.664702852 s), inventory
+709/14165639 B, first char_traits_core.hpp13:1 class still refused;
+64 complete diagnostics, zero omitted. No accepted original
+object/link/target/generation. Original CX main unchanged missing
+<filesystem> not repeated; cgroup source-specific original progressed
+to unresolved std::max. Incomplete allocation lifetime proof intentionally
+deferred: standalone actual observation refusal and ordinary object
+diagnostic retained separately, no untested proof kernel admitted.

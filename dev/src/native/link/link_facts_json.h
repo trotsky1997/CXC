@@ -157,6 +157,18 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
                 out << ",\"sdkWorkerMembersDecoded\":";write_count(out,stats.sdk_worker_members_decoded);
                 out << ",\"sdkWorkerMembersSelected\":";write_count(out,stats.sdk_worker_members_selected);
             }
+            if(!stats.sdk_system_error_archive.empty()) {
+                out << ",\"sdkSystemErrorArchive\":";write_string(out,stats.sdk_system_error_archive);
+                out << ",\"sdkSystemErrorMembersDecoded\":";write_count(out,stats.sdk_system_error_members_decoded);
+                out << ",\"sdkSystemErrorMembersSelected\":";write_count(out,stats.sdk_system_error_members_selected);
+            }
+
+            if(!stats.sdk_fs_paths_archive.empty()) {
+                out << ",\"sdkFsPathsArchive\":";write_string(out,stats.sdk_fs_paths_archive);
+                out << ",\"sdkFsPathsMembersDecoded\":";write_count(out,stats.sdk_fs_paths_members_decoded);
+                out << ",\"sdkFsPathsMembersSelected\":";write_count(out,stats.sdk_fs_paths_members_selected);
+            }
+
             if(!stats.sdk_platform_archive.empty()) {
                 out << ",\"sdkPlatformArchive\":";write_string(out,stats.sdk_platform_archive);
                 out << ",\"sdkPlatformMembersDecoded\":";write_count(out,stats.sdk_platform_members_decoded);

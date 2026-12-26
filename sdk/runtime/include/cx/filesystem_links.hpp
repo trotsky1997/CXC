@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "filesystem_native.hpp"
-extern "C" int cx_fs_canonical(const cx_fs_char*,__SIZE_TYPE__,cx_fs_char**,__SIZE_TYPE__*) noexcept;
 extern "C" int cx_fs_read_symlink(const cx_fs_char*,__SIZE_TYPE__,cx_fs_char**,__SIZE_TYPE__*) noexcept;
 extern "C" int cx_fs_create_link(const cx_fs_char*,__SIZE_TYPE__,const cx_fs_char*,__SIZE_TYPE__,unsigned) noexcept;
 #ifndef CX_FS_LINKS_NATIVE_ONLY

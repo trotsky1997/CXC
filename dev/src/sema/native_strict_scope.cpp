@@ -235,6 +235,7 @@ class Check {
     // Prove actual semantic declarations, not template spelling or name.
     // No pattern is added to the runtime class/object whitelist.
 #include "sema/native_strict_value_identity.inc"
+#include "sema/native_strict_forward_type_alias.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -396,7 +397,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;

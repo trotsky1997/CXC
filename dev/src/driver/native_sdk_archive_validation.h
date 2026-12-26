@@ -39,4 +39,9 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>&,
 // Exact two joinable-worker/native TLS provider members.
 bool validate_native_sdk_worker_archive(const std::vector<uint8_t>&,
                                             uint64_t& member_count,std::string& error);
+// Two explicit selected, exact observed filesystem/exception providers.
+bool validate_native_sdk_system_error_archive(const std::vector<uint8_t>&,
+                                            uint64_t& member_count,std::string& error);
+bool validate_native_sdk_fs_paths_archive(const std::vector<uint8_t>&,
+                                            uint64_t& member_count,std::string& error);
 }

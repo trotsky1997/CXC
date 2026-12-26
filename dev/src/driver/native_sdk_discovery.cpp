@@ -57,6 +57,10 @@ constexpr std::string_view kStdexceptIncludePrefix="sysroot/usr/lib/cxc/freestan
 constexpr std::string_view kStdexceptArchivePath="sysroot/usr/lib/cxc/freestanding-stdexcept/libcxrt-stdexcept.a";
 constexpr std::string_view kWorkerIncludePrefix="sysroot/usr/lib/cxc/freestanding-worker/include/";
 constexpr std::string_view kWorkerArchivePath="sysroot/usr/lib/cxc/freestanding-worker/libcxrt-worker.a";
+constexpr std::string_view kSystemErrorIncludePrefix="sysroot/usr/lib/cxc/freestanding-system-error/include/";
+constexpr std::string_view kSystemErrorArchivePath="sysroot/usr/lib/cxc/freestanding-system-error/libcxrt-system-error.a";
+constexpr std::string_view kFsPathsIncludePrefix="sysroot/usr/lib/cxc/freestanding-fs-paths/include/";
+constexpr std::string_view kFsPathsArchivePath="sysroot/usr/lib/cxc/freestanding-fs-paths/libcxrt-fs-paths.a";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -82,7 +86,9 @@ public:
         constexpr size_t memory_start=process_start+kNativeSdkProcessHeaderCount+1;
         constexpr size_t stdexcept_start=memory_start+kNativeSdkMemoryHeaderCount+1;
         constexpr size_t worker_start=stdexcept_start+kNativeSdkStdexceptHeaderCount+1;
-        std::array<bool,worker_start+kNativeSdkWorkerHeaderCount+1> seen{};
+        constexpr size_t system_error_start=worker_start+kNativeSdkWorkerHeaderCount+1;
+        constexpr size_t fs_paths_start=system_error_start+kNativeSdkSystemErrorHeaderCount+1;
+        std::array<bool,fs_paths_start+kNativeSdkFsPathsHeaderCount+1> seen{};
         std::string selected_profile;
         if (!object([&](const std::string& key) {
             unsigned bit = 0;
@@ -132,6 +138,18 @@ public:
                         auto name=std::string_view(path).substr(kWorkerIncludePrefix.size());
                         for(size_t i=0;i<kNativeSdkWorkerHeaderCount;++i)if(name==kNativeSdkWorkerHeaderNames[i]){component=worker_start+i;wanted_kind="native-worker-header";break;}
                     }
+                    else if(path==kSystemErrorArchivePath) {component=system_error_start+kNativeSdkSystemErrorHeaderCount;wanted_kind="native-system-error-archive";}
+                    else if(std::string_view(path).starts_with(kSystemErrorIncludePrefix)) {
+                        auto name=std::string_view(path).substr(kSystemErrorIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkSystemErrorHeaderCount;++i)if(name==kNativeSdkSystemErrorHeaderNames[i]){component=system_error_start+i;wanted_kind="native-system-error-header";break;}
+                    }
+
+                    else if(path==kFsPathsArchivePath) {component=fs_paths_start+kNativeSdkFsPathsHeaderCount;wanted_kind="native-fs-paths-archive";}
+                    else if(std::string_view(path).starts_with(kFsPathsIncludePrefix)) {
+                        auto name=std::string_view(path).substr(kFsPathsIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkFsPathsHeaderCount;++i)if(name==kNativeSdkFsPathsHeaderNames[i]){component=fs_paths_start+i;wanted_kind="native-fs-paths-header";break;}
+                    }
+
                     else if(path==kPlatformArchivePath) {component=platform_start+kNativeSdkPlatformHeaderCount;wanted_kind="native-platform-archive";}
                     else if(std::string_view(path).starts_with(kPlatformIncludePrefix)) {
                         auto name=std::string_view(path).substr(kPlatformIncludePrefix.size());
@@ -254,6 +272,8 @@ public:
         for(size_t i=0;i<=kNativeSdkMemoryHeaderCount;++i)if(seen[memory_start+i]!=has_cstdlib){error="native freestanding memory manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkStdexceptHeaderCount;++i)if(seen[stdexcept_start+i]!=has_cstdlib){error="native freestanding stdexcept manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkWorkerHeaderCount;++i)if(seen[worker_start+i]!=has_cstdlib){error="native freestanding worker manifest closure mismatch";return false;}
+        for(size_t i=0;i<=kNativeSdkSystemErrorHeaderCount;++i)if(seen[system_error_start+i]!=has_cstdlib){error="native freestanding system_error manifest closure mismatch";return false;}
+        for(size_t i=0;i<=kNativeSdkFsPathsHeaderCount;++i)if(seen[fs_paths_start+i]!=has_cstdlib){error="native freestanding fs_paths manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkPlatformHeaderCount;++i)if(seen[platform_start+i]!=has_cstdlib){error="native freestanding platform manifest closure mismatch";return false;}
         for(size_t i=0;i<=kNativeSdkFunctionalHeaderCount;++i)if(seen[functional_start+i]!=has_cstdlib){error="native freestanding functional manifest closure mismatch";return false;}
         for(size_t i=0;i<kNativeSdkVectorHeaderCount;++i)if(seen[vector_start+i]!=has_cstdlib){error="native freestanding vector manifest closure mismatch";return false;}
@@ -492,6 +512,8 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.memory_installed=false;result.memory_selected=false;result.memory_include_dir.clear();result.memory_archive.clear();result.memory_archive_image.clear();
         result.stdexcept_installed=false;result.stdexcept_selected=false;result.stdexcept_include_dir.clear();result.stdexcept_archive.clear();result.stdexcept_archive_image.clear();
         result.worker_installed=false;result.worker_selected=false;result.worker_include_dir.clear();result.worker_archive.clear();result.worker_archive_image.clear();
+        result.system_error_installed=false;result.system_error_selected=false;result.system_error_include_dir.clear();result.system_error_archive.clear();result.system_error_archive_image.clear();
+        result.fs_paths_installed=false;result.fs_paths_selected=false;result.fs_paths_include_dir.clear();result.fs_paths_archive.clear();result.fs_paths_archive_image.clear();
         result.platform_installed=false;result.platform_selected=false;result.platform_include_dir.clear();result.platform_archive.clear();result.platform_archive_image.clear();
         result.vector_installed=false;result.vector_selected=false;result.vector_include_dir.clear();
         result.string_installed=false;result.string_selected=false;result.string_include_dir.clear();
@@ -557,6 +579,8 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.memory_installed=result.cstdlib_installed;
     result.stdexcept_installed=result.cstdlib_installed;
     result.worker_installed=result.cstdlib_installed;
+    result.system_error_installed=result.cstdlib_installed;
+    result.fs_paths_installed=result.cstdlib_installed;
     const bool select_cstdlib=select_stdio&&select_freestanding_headers;
     if(select_cstdlib&&!result.cstdlib_installed)
         return reject("native freestanding cstdlib is not installed in the combined runtime profile");
@@ -1015,6 +1039,34 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.worker_include_dir=root+"/"+std::string(kWorkerIncludePrefix.substr(0,kWorkerIncludePrefix.size()-1));
         result.worker_archive=root+"/"+std::string(kWorkerArchivePath);
         result.worker_selected=true;
+        auto system_error=directory(cxc.get(),"freestanding-system-error",result);
+        if(!system_error||!read_selected_headers(system_error.get(),kNativeSdkSystemErrorHeaderNames,kNativeSdkSystemErrorHeaderCount,
+             kSystemErrorIncludePrefix,result.system_error_header_files,result.system_error_header_bytes,result.system_error_header_extent_bytes))
+            return reject("native freestanding system_error header missing, linked or not bounded");
+        auto system_error_archive=ordinary(system_error.get(),"libcxrt-system-error.a",ar,result);
+        if(!system_error_archive||ar.st_size<=0||uint64_t(ar.st_size)>kArchiveLimit)return reject("native freestanding system_error archive is not bounded");
+        std::vector<uint8_t> system_error_image(static_cast<size_t>(ar.st_size));
+        if(!read_exact(system_error_archive.get(),reinterpret_cast<char*>(system_error_image.data()),system_error_image.size(),result.system_error_archive_bytes)||!at_eof(system_error_archive.get(),result.system_error_archive_bytes))
+            return reject("cannot read complete freestanding system_error archive");
+        if(!validate_native_sdk_system_error_archive(system_error_image,result.system_error_archive_members,error))return reject(error);
+        if(consume)result.system_error_archive_image=std::move(system_error_image);
+        result.system_error_include_dir=root+"/"+std::string(kSystemErrorIncludePrefix.substr(0,kSystemErrorIncludePrefix.size()-1));
+        result.system_error_archive=root+"/"+std::string(kSystemErrorArchivePath);
+        result.system_error_selected=true;
+        auto fs_paths=directory(cxc.get(),"freestanding-fs-paths",result);
+        if(!fs_paths||!read_selected_headers(fs_paths.get(),kNativeSdkFsPathsHeaderNames,kNativeSdkFsPathsHeaderCount,
+             kFsPathsIncludePrefix,result.fs_paths_header_files,result.fs_paths_header_bytes,result.fs_paths_header_extent_bytes))
+            return reject("native freestanding fs_paths header missing, linked or not bounded");
+        auto fs_paths_archive=ordinary(fs_paths.get(),"libcxrt-fs-paths.a",ar,result);
+        if(!fs_paths_archive||ar.st_size<=0||uint64_t(ar.st_size)>kArchiveLimit)return reject("native freestanding fs_paths archive is not bounded");
+        std::vector<uint8_t> fs_paths_image(static_cast<size_t>(ar.st_size));
+        if(!read_exact(fs_paths_archive.get(),reinterpret_cast<char*>(fs_paths_image.data()),fs_paths_image.size(),result.fs_paths_archive_bytes)||!at_eof(fs_paths_archive.get(),result.fs_paths_archive_bytes))
+            return reject("cannot read complete freestanding fs_paths archive");
+        if(!validate_native_sdk_fs_paths_archive(fs_paths_image,result.fs_paths_archive_members,error))return reject(error);
+        if(consume)result.fs_paths_archive_image=std::move(fs_paths_image);
+        result.fs_paths_include_dir=root+"/"+std::string(kFsPathsIncludePrefix.substr(0,kFsPathsIncludePrefix.size()-1));
+        result.fs_paths_archive=root+"/"+std::string(kFsPathsArchivePath);
+        result.fs_paths_selected=true;
     }
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";

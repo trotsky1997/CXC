@@ -8,7 +8,6 @@
 namespace cx::rt {
 
 
-template<class T> using type_identity_t = typename type_identity<T>::type;
 template<class...> using void_t = void;
 
 template<bool, class T = void> struct enable_if {};
@@ -22,7 +21,6 @@ template<bool B, class T, class F> using conditional_t = typename conditional<B,
 template<class T, class U> struct is_same : false_type {};
 template<class T> struct is_same<T,T> : true_type {};
 
-template<class T> using remove_reference_t = typename remove_reference<T>::type;
 
 template<class T> struct remove_cv {
     using type = typename remove_const<typename remove_volatile<T>::type>::type;

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+#if defined(CX_NATIVE_SELECTED_FS_PATHS)
+#if !defined(__linux__) || !defined(__x86_64__) || __STDC_HOSTED__
+#error "selected counted filesystem paths require Linux x64 freestanding"
+#endif
+#include "include/cx/filesystem_path_native.hpp"
+#else
 #define CX_FS_LINKS_NATIVE_ONLY 1
 #include "include/cx/filesystem_links.hpp"
+#endif
+#include "filesystem_path_validation.hpp"
 #include "include/cx/errno.hpp"
 using usize=__SIZE_TYPE__;
 extern "C" void* cxcrt_allocate(usize,usize) noexcept;
@@ -19,11 +27,7 @@ __declspec(dllimport) int __stdcall CreateHardLinkW(const wchar_t*,const wchar_t
 #include "kernel.hpp"
 #endif
 namespace {
-int valid(const cx_fs_char* p,usize n) noexcept {
-    if(!p)return CX_EINVAL;
-    for(usize i=0;i<n;++i)if(!p[i])return CX_EINVAL;
-    return p[n]?CX_EINVAL:0;
-}
+using cx::native::filesystem_detail::validate_counted_path;
 #ifdef _WIN64
 int win_error(unsigned long n) noexcept {
     switch(n) {
@@ -56,7 +60,7 @@ int link_text(const char* p,char** out,usize* length) noexcept {
 }
 extern "C" int cx_fs_canonical(const cx_fs_char* p,usize size,cx_fs_char** out,usize* length) noexcept {
     if(!out||!length)return CX_EINVAL;*out=nullptr;*length=0;
-    if(auto error=valid(p,size))return error;
+    if(auto error=validate_counted_path(p,size))return error;
     if(!size)return CX_ENOENT;
 #ifdef _WIN64
     owner handle{reinterpret_cast<void*>(~usize(0))};
@@ -85,15 +89,17 @@ extern "C" int cx_fs_canonical(const cx_fs_char* p,usize size,cx_fs_char** out,u
     while(count)name[pos++]=digits[--count];name[pos]=0;
     auto result=link_text(name,out,length);(void)kernel(3,fd);
     if(!result) {
+        if(!*length||(*out)[0]!='/'){cxcrt_deallocate(*out);*out=nullptr;*length=0;return CX_EIO;}
         cx_fs_info info{};auto error=cx_fs_status(*out,*length,true,&info);
         if(error) {cxcrt_deallocate(*out);*out=nullptr;*length=0;return error;}
     }
     return result;
 #endif
 }
+#if !defined(CX_NATIVE_SELECTED_FS_PATHS)
 extern "C" int cx_fs_read_symlink(const cx_fs_char* p,usize size,cx_fs_char** out,usize* length) noexcept {
     if(!out||!length)return CX_EINVAL;*out=nullptr;*length=0;
-    if(auto error=valid(p,size))return error;
+    if(auto error=validate_counted_path(p,size))return error;
 #ifdef _WIN64
     owner handle{reinterpret_cast<void*>(~usize(0))};
     if(auto error=open_path(p,false,handle))return error;
@@ -121,8 +127,8 @@ extern "C" int cx_fs_read_symlink(const cx_fs_char* p,usize size,cx_fs_char** ou
 }
 extern "C" int cx_fs_create_link(const cx_fs_char* target,usize target_size,const cx_fs_char* link,usize link_size,unsigned kind) noexcept {
     if(kind>2)return CX_EINVAL;
-    if(auto error=valid(target,target_size))return error;
-    if(auto error=valid(link,link_size))return error;
+    if(auto error=validate_counted_path(target,target_size))return error;
+    if(auto error=validate_counted_path(link,link_size))return error;
 #ifdef _WIN64
     if(kind==2)return CreateHardLinkW(link,target,nullptr)?0:win_error(GetLastError());
     if(CreateSymbolicLinkW(link,target,kind|2))return 0;
@@ -138,3 +144,4 @@ extern "C" int cx_fs_create_link(const cx_fs_char* target,usize target_size,cons
     return result<0?cx_errno_from_os(-result):0;
 #endif
 }
+#endif

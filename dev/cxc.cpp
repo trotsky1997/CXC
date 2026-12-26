@@ -1104,7 +1104,7 @@ void describe(const Request& request, const Strings& argv, const std::string& se
     if(request.engine=="native" && request.compile_device=="cpu" && known_target &&
        link_target==native::Target::Linux && native::host_target()==native::Target::Linux)
         (void)byte_output::write_report(byte_output::stdout_sink(),
-            ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\"");
+            ",\"sdkDiscoverySchema\":\"cxc.native-sdk-discovery.v1\",\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"freestandingSystemErrorScope\":\"native-selected-system-error-v1\",\"freestandingFsPathsScope\":\"native-counted-fs-paths-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\"");
 #endif
 #endif
 	describe_target_selection(request);
@@ -1255,6 +1255,8 @@ int sdk_inspect(const Strings& raw)
             (discovered.memory_installed?",\"freestanding-memory\"":""),
             (discovered.stdexcept_installed?",\"freestanding-stdexcept\"":""),
             (discovered.worker_installed?",\"freestanding-worker\"":""),
+            (discovered.system_error_installed?",\"freestanding-system-error\"":""),
+            (discovered.fs_paths_installed?",\"freestanding-fs-paths\"":""),
             "],\"selectedComponents\":[\"core\"",
             (discovered.modules_selected?",\"modules\"":""),
             (discovered.core_headers_selected?",\"core-headers\"":""),
@@ -1276,6 +1278,8 @@ int sdk_inspect(const Strings& raw)
             (discovered.memory_selected?",\"freestanding-memory\"":""),
             (discovered.stdexcept_selected?",\"freestanding-stdexcept\"":""),
             (discovered.worker_selected?",\"freestanding-worker\"":""),
+            (discovered.system_error_selected?",\"freestanding-system-error\"":""),
+            (discovered.fs_paths_selected?",\"freestanding-fs-paths\"":""),
             "],\"components\":{"));
     auto component=[](const char* name,const char* kind,const std::string& path) {
         (void)byte_output::write_report(byte_output::stdout_sink(),
@@ -1491,6 +1495,42 @@ int sdk_inspect(const Strings& raw)
             discovered.worker_archive_members,
             '}'));
     }
+    if(discovered.system_error_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-system-error\":{\"kind\":\"native-freestanding-system-error-runtime\",\"available\":true,\"scope\":\"native-selected-system-error-v1\",\"includePath\":",
+            quoted(discovered.system_error_include_dir),
+            ",\"archive\":",
+            quoted(discovered.system_error_archive),
+            ",\"headerExtentBytes\":",
+            discovered.system_error_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.system_error_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.system_error_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.system_error_archive_members,
+            '}'));
+    }
+
+    if(discovered.fs_paths_selected) {
+        (void)(byte_output::write_report(byte_output::stdout_sink(),
+            ",\"freestanding-fs-paths\":{\"kind\":\"native-freestanding-fs-paths-runtime\",\"available\":true,\"scope\":\"native-counted-fs-paths-v1\",\"includePath\":",
+            quoted(discovered.fs_paths_include_dir),
+            ",\"archive\":",
+            quoted(discovered.fs_paths_archive),
+            ",\"headerExtentBytes\":",
+            discovered.fs_paths_header_extent_bytes,
+            ",\"headerFiles\":",
+            discovered.fs_paths_header_files) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"archiveBytes\":",
+            discovered.fs_paths_archive_bytes,
+            ",\"archiveMembers\":",
+            discovered.fs_paths_archive_members,
+            '}'));
+    }
+
     if(discovered.platform_selected) {
         (void)(byte_output::write_report(byte_output::stdout_sink(),
             ",\"freestanding-platform\":{\"kind\":\"native-freestanding-linux-platform-runtime\",\"available\":true,\"scope\":\"native-linux-platform-paths-v1\",\"includePath\":",
@@ -1581,7 +1621,7 @@ int sdk_inspect(const Strings& raw)
     }
     (void)(byte_output::write_report(byte_output::stdout_sink(),
             "},"
-                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
+                 "\"capabilities\":{\"nativeCompile\":true,\"sdkAssemblyScope\":\"native-sdk-components-v1\",\"corePackagingScope\":\"native-core-package-v1\",\"systemFoundationScope\":\"native-system-foundation-v1\",\"networkFoundationScope\":\"native-loopback-foundation-v1\",\"freestandingErrnoScope\":\"native-freestanding-errno-v1\",\"freestandingRuntimeScope\":\"native-freestanding-runtime-v1\",\"freestandingCstdlibScope\":\"native-freestanding-cstdlib-v1\",\"freestandingOutputScope\":\"native-freestanding-output-v1\",\"freestandingStringScope\":\"native-owned-char-string-v1\",\"freestandingFunctionalScope\":\"native-bounded-functional-v1\",\"freestandingVectorScope\":\"native-finite-vector-v1\",\"freestandingPlatformScope\":\"native-linux-platform-paths-v1\",\"freestandingProcessScope\":\"native-pinned-sibling-process-v1\",\"freestandingMemoryScope\":\"native-selected-allocation-v1\",\"freestandingStdexceptScope\":\"native-finite-stdexcept-v1\",\"freestandingWorkerScope\":\"native-joinable-worker-v1\",\"freestandingSystemErrorScope\":\"native-selected-system-error-v1\",\"freestandingFsPathsScope\":\"native-counted-fs-paths-v1\",\"cpp2FrontendScope\":\"native-cpp2-scalar-v1\",\"strictScope\":\"native-runtime-scope-v1\","
                  "\"linkProofScope\":\"native-link-scope-v1\",\"moduleProviderScope\":\"native-module-provider-v1\",\"moduleImporterScope\":\"native-module-importer-v1\",\"moduleBatchScope\":\"native-module-batch-v1\",\"strictModuleProgramScope\":\"native-strict-module-program-v1\",\"strictModuleChainScope\":\"native-strict-module-chain-v1\",\"strictModuleGroupsScope\":\"native-strict-module-source-groups-v1\",\"tuDependencyScope\":\"native-tu-dependencies-v1\",\"typedFactsScope\":\"native-typed-facts-v1\",\"diagnosticFactsScope\":\"native-production-diagnostics-v1\",\"ownershipSummaryScope\":\"native-interprocedural-ownership-v1\",\"strictRuleScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"runtimeModel\":\"course-initial-thread\",\"staticTls\":true},"
                  "\"work\":{\"manifestBytes\":",
             discovered.manifest_bytes,
@@ -1702,6 +1742,24 @@ int sdk_inspect(const Strings& raw)
             discovered.worker_archive_bytes,
             ",\"workerArchiveMembers\":",
             discovered.worker_archive_members,
+            ",\"systemErrorHeaderFiles\":",
+            discovered.system_error_header_files,
+            ",\"systemErrorHeaderBytes\":",
+            discovered.system_error_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"systemErrorArchiveBytes\":",
+            discovered.system_error_archive_bytes,
+            ",\"systemErrorArchiveMembers\":",
+            discovered.system_error_archive_members,
+            ",\"fsPathsHeaderFiles\":",
+            discovered.fs_paths_header_files,
+            ",\"fsPathsHeaderBytes\":",
+            discovered.fs_paths_header_bytes) &&
+        byte_output::write_report(byte_output::stdout_sink(),
+            ",\"fsPathsArchiveBytes\":",
+            discovered.fs_paths_archive_bytes,
+            ",\"fsPathsArchiveMembers\":",
+            discovered.fs_paths_archive_members,
             ",\"platformHeaderFiles\":",
             discovered.platform_header_files,
             ",\"platformHeaderBytes\":",

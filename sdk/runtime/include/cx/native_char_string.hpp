@@ -331,6 +331,11 @@ struct native_char_string_access {
     static bool try_copy_c_string(std::string& destination,const char* source) noexcept {
         return source && destination.storage_.try_assign(source,char_traits_core::length(source));
     }
+    // The selected system-error provider needs real fallible counted
+    // assembly, not the public string append fail-stop path.
+    static bool try_append_bytes(std::string& destination,const char* source,std::size_t count) noexcept {
+        return destination.storage_.try_append(source,count);
+    }
 };
 }
 

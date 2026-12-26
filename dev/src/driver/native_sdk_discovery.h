@@ -81,6 +81,10 @@ inline constexpr const char* kNativeSdkStdexceptHeaderNames[]={"stdexcept","cx/n
 inline constexpr std::size_t kNativeSdkStdexceptHeaderCount=sizeof(kNativeSdkStdexceptHeaderNames)/sizeof(kNativeSdkStdexceptHeaderNames[0]);
 inline constexpr const char* kNativeSdkWorkerHeaderNames[]={"cx/native_worker.hpp"};
 inline constexpr std::size_t kNativeSdkWorkerHeaderCount=sizeof(kNativeSdkWorkerHeaderNames)/sizeof(kNativeSdkWorkerHeaderNames[0]);
+inline constexpr const char* kNativeSdkSystemErrorHeaderNames[]={"system_error","cx/native_system_error.hpp"};
+inline constexpr std::size_t kNativeSdkSystemErrorHeaderCount=sizeof(kNativeSdkSystemErrorHeaderNames)/sizeof(kNativeSdkSystemErrorHeaderNames[0]);
+inline constexpr const char* kNativeSdkFsPathsHeaderNames[]={"cx/filesystem_path_native.hpp"};
+inline constexpr std::size_t kNativeSdkFsPathsHeaderCount=sizeof(kNativeSdkFsPathsHeaderNames)/sizeof(kNativeSdkFsPathsHeaderNames[0]);
 
 struct NativeSdkHeaderInput
 {
@@ -94,7 +98,7 @@ struct NativeSdkDiscovery
     std::string profile, module_bmi, module_object,core_include_dir,core_module_bmi,core_module_object;
     std::string system_include_dir,system_header,system_archive;
     std::string network_include_dir,network_header,network_archive;
-    std::string errno_include_dir,errno_archive,stdio_include_dir,stdio_archive,freestanding_include_dir,cstdlib_include_dir,cstdlib_archive,output_include_dir,output_archive,string_include_dir,functional_include_dir,functional_archive,vector_include_dir,platform_include_dir,platform_archive,process_include_dir,process_archive,memory_include_dir,memory_archive,stdexcept_include_dir,stdexcept_archive,worker_include_dir,worker_archive;
+    std::string errno_include_dir,errno_archive,stdio_include_dir,stdio_archive,freestanding_include_dir,cstdlib_include_dir,cstdlib_archive,output_include_dir,output_archive,string_include_dir,functional_include_dir,functional_archive,vector_include_dir,platform_include_dir,platform_archive,process_include_dir,process_archive,memory_include_dir,memory_archive,stdexcept_include_dir,stdexcept_archive,worker_include_dir,worker_archive,system_error_include_dir,system_error_archive,fs_paths_include_dir,fs_paths_archive;
     // Real OS observations; no hashing, full executable read or fallback.
     uint64_t manifest_bytes = 0, path_probes = 0, driver_bytes = 0;
     uint64_t header_files = 0, header_bytes = 0, archive_bytes = 0, archive_members = 0;
@@ -102,7 +106,7 @@ struct NativeSdkDiscovery
     uint64_t core_header_files=0,core_header_bytes=0,core_header_extent_bytes=0;
     uint64_t core_module_bmi_bytes=0,core_module_object_bytes=0,core_module_records=0;
     std::vector<NativeSdkHeaderInput> header_inputs;
-    std::vector<uint8_t> archive_image,system_archive_image,network_archive_image,errno_archive_image,stdio_archive_image,cstdlib_archive_image,output_archive_image,functional_archive_image,platform_archive_image,process_archive_image,memory_archive_image,stdexcept_archive_image,worker_archive_image;
+    std::vector<uint8_t> archive_image,system_archive_image,network_archive_image,errno_archive_image,stdio_archive_image,cstdlib_archive_image,output_archive_image,functional_archive_image,platform_archive_image,process_archive_image,memory_archive_image,stdexcept_archive_image,worker_archive_image,system_error_archive_image,fs_paths_archive_image;
     uint64_t system_header_files=0,system_header_bytes=0,system_header_extent_bytes=0,system_archive_bytes=0,system_archive_members=0;
     uint64_t network_header_files=0,network_header_bytes=0,network_header_extent_bytes=0,network_archive_bytes=0,network_archive_members=0;
     uint64_t errno_header_files=0,errno_header_bytes=0,errno_header_extent_bytes=0,errno_archive_bytes=0,errno_archive_members=0;
@@ -118,13 +122,15 @@ struct NativeSdkDiscovery
     uint64_t memory_header_files=0,memory_header_bytes=0,memory_header_extent_bytes=0,memory_archive_bytes=0,memory_archive_members=0;
     uint64_t stdexcept_header_files=0,stdexcept_header_bytes=0,stdexcept_header_extent_bytes=0,stdexcept_archive_bytes=0,stdexcept_archive_members=0;
     uint64_t worker_header_files=0,worker_header_bytes=0,worker_header_extent_bytes=0,worker_archive_bytes=0,worker_archive_members=0;
+    uint64_t system_error_header_files=0,system_error_header_bytes=0,system_error_header_extent_bytes=0,system_error_archive_bytes=0,system_error_archive_members=0;
+    uint64_t fs_paths_header_files=0,fs_paths_header_bytes=0,fs_paths_header_extent_bytes=0,fs_paths_archive_bytes=0,fs_paths_archive_members=0;
     std::vector<NativeModuleBmiRecord> module_exports,core_module_exports;
     bool headers_dir = false, libraries_dir = false;
     bool modules_installed=false,modules_selected=false;
     bool system_installed=false,system_selected=false;
     bool network_installed=false,network_selected=false;
     bool errno_installed=false,errno_selected=false;
-    bool stdio_installed=false,stdio_selected=false,freestanding_headers_installed=false,freestanding_headers_selected=false,cstdlib_installed=false,cstdlib_selected=false,output_installed=false,output_selected=false,string_installed=false,string_selected=false,functional_installed=false,functional_selected=false,vector_installed=false,vector_selected=false,platform_installed=false,platform_selected=false,process_installed=false,process_selected=false,memory_installed=false,memory_selected=false,stdexcept_installed=false,stdexcept_selected=false,worker_installed=false,worker_selected=false;
+    bool stdio_installed=false,stdio_selected=false,freestanding_headers_installed=false,freestanding_headers_selected=false,cstdlib_installed=false,cstdlib_selected=false,output_installed=false,output_selected=false,string_installed=false,string_selected=false,functional_installed=false,functional_selected=false,vector_installed=false,vector_selected=false,platform_installed=false,platform_selected=false,process_installed=false,process_selected=false,memory_installed=false,memory_selected=false,stdexcept_installed=false,stdexcept_selected=false,worker_installed=false,worker_selected=false,system_error_installed=false,system_error_selected=false,fs_paths_installed=false,fs_paths_selected=false;
     bool core_headers_installed=false,core_headers_selected=false,core_module_installed=false,core_module_selected=false;
     bool accepted() const { return error.empty() && !root.empty() && !manifest.empty() && !driver.empty() &&
         !sysroot.empty() && !include_dir.empty() && !runtime_archive.empty() && headers_dir && libraries_dir &&
@@ -143,6 +149,8 @@ struct NativeSdkDiscovery
         memory_installed==(profile=="native-freestanding-runtime") &&
         stdexcept_installed==(profile=="native-freestanding-runtime") &&
         worker_installed==(profile=="native-freestanding-runtime") &&
+        system_error_installed==(profile=="native-freestanding-runtime") &&
+        fs_paths_installed==(profile=="native-freestanding-runtime") &&
         (process_selected ? (process_installed && platform_selected &&
           process_header_files==kNativeSdkProcessHeaderCount && process_header_extent_bytes && !process_include_dir.empty() &&
           !process_archive.empty() && process_archive_bytes && process_archive_members==1) :
@@ -163,6 +171,16 @@ struct NativeSdkDiscovery
           !worker_archive.empty() && worker_archive_bytes && worker_archive_members==2) :
          (worker_include_dir.empty() && worker_archive.empty() && !worker_header_files && !worker_header_bytes &&
           !worker_header_extent_bytes && !worker_archive_bytes && !worker_archive_members)) &&
+        (system_error_selected ? (system_error_installed && stdexcept_selected && memory_selected && functional_selected && stdio_selected &&
+          system_error_header_files==kNativeSdkSystemErrorHeaderCount && system_error_header_extent_bytes && !system_error_include_dir.empty() &&
+          !system_error_archive.empty() && system_error_archive_bytes && system_error_archive_members==1) :
+         (system_error_include_dir.empty() && system_error_archive.empty() && !system_error_header_files && !system_error_header_bytes &&
+          !system_error_header_extent_bytes && !system_error_archive_bytes && !system_error_archive_members)) &&
+        (fs_paths_selected ? (fs_paths_installed && stdio_selected && errno_selected &&
+          fs_paths_header_files==kNativeSdkFsPathsHeaderCount && fs_paths_header_extent_bytes && !fs_paths_include_dir.empty() &&
+          !fs_paths_archive.empty() && fs_paths_archive_bytes && fs_paths_archive_members==2) :
+         (fs_paths_include_dir.empty() && fs_paths_archive.empty() && !fs_paths_header_files && !fs_paths_header_bytes &&
+          !fs_paths_header_extent_bytes && !fs_paths_archive_bytes && !fs_paths_archive_members)) &&
         (platform_selected ? (platform_installed && vector_selected && functional_selected && string_selected &&
           platform_header_files==kNativeSdkPlatformHeaderCount && platform_header_extent_bytes && !platform_include_dir.empty() &&
           !platform_archive.empty() && platform_archive_bytes && platform_archive_members==2) :

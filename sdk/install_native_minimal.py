@@ -236,11 +236,22 @@ WORKER_INCLUDE=WORKER_BASE+"/include"
 WORKER_ARCHIVE=WORKER_BASE+"/libcxrt-worker.a"
 WORKER_HEADERS=(("runtime/include/cx/native_worker.hpp","cx/native_worker.hpp"),)
 WORKER_MEMBERS=(("threads.cpp","worker.obj"),("tls_storage.cpp","tls.obj"))
+SYSTEM_ERROR_BASE="sysroot/usr/lib/cxc/freestanding-system-error"
+SYSTEM_ERROR_INCLUDE=SYSTEM_ERROR_BASE+"/include"
+SYSTEM_ERROR_ARCHIVE=SYSTEM_ERROR_BASE+"/libcxrt-system-error.a"
+SYSTEM_ERROR_HEADERS=(("native-minimal/freestanding-stdexcept/include/system_error","system_error"),
+                      ("runtime/include/cx/native_system_error.hpp","cx/native_system_error.hpp"))
+SYSTEM_ERROR_MEMBERS=(("native_system_error.cpp","syserror.obj"),)
+FS_PATHS_BASE="sysroot/usr/lib/cxc/freestanding-fs-paths"
+FS_PATHS_INCLUDE=FS_PATHS_BASE+"/include"
+FS_PATHS_ARCHIVE=FS_PATHS_BASE+"/libcxrt-fs-paths.a"
+FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesystem_path_native.hpp"),)
+FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"))
 
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory","freestanding-stdexcept","freestanding-worker"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform","freestanding-process","freestanding-memory","freestanding-stdexcept","freestanding-worker","freestanding-system-error","freestanding-fs-paths"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -279,6 +290,8 @@ def main():
     freestanding_memory="freestanding-memory" in selected
     freestanding_stdexcept="freestanding-stdexcept" in selected
     freestanding_worker="freestanding-worker" in selected
+    freestanding_system_error="freestanding-system-error" in selected
+    freestanding_fs_paths="freestanding-fs-paths" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -304,6 +317,10 @@ def main():
         raise ValueError("compiler lacks exact Native freestanding stdexcept scope")
     if freestanding_worker and version.get("freestandingWorkerScope")!="native-joinable-worker-v1":
         raise ValueError("compiler lacks exact Native freestanding worker scope")
+    if freestanding_system_error and version.get("freestandingSystemErrorScope")!="native-selected-system-error-v1":
+        raise ValueError("compiler lacks exact Native freestanding system_error scope")
+    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v1":
+        raise ValueError("compiler lacks exact Native freestanding fs_paths scope")
     if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
         raise ValueError("compiler lacks exact Native freestanding platform scope")
     if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
@@ -696,6 +713,59 @@ def main():
             image=archive_bytes(actual_members)
             (stage/WORKER_ARCHIVE).write_bytes(image);files[WORKER_ARCHIVE]={"kind":"native-worker-archive"}
             worker_archive_bytes=len(image);worker_members=len(actual_members)
+        system_error_header_bytes=system_error_archive_bytes=system_error_object_bytes=system_error_elapsed=system_error_members=0
+        if freestanding_system_error:
+            for original,name in SYSTEM_ERROR_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native system_error header")
+                rel=SYSTEM_ERROR_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-system-error-header"};system_error_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-system-error-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in SYSTEM_ERROR_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                        "-I",SDK/"native-minimal/freestanding-stdexcept/include",
+                        "-I",SDK/"native-minimal/freestanding-string/include",
+                        "-I",SDK/"native-minimal/freestanding-cstdlib/include",
+                        "-I",SDK/"native-minimal/freestanding-headers/include","-I",SDK/"runtime/include",
+                        "-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native system_error object")
+                    system_error_elapsed+=elapsed;system_error_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/SYSTEM_ERROR_ARCHIVE).write_bytes(image);files[SYSTEM_ERROR_ARCHIVE]={"kind":"native-system-error-archive"}
+            system_error_archive_bytes=len(image);system_error_members=len(actual_members)
+        fs_paths_header_bytes=fs_paths_archive_bytes=fs_paths_object_bytes=fs_paths_elapsed=fs_paths_members=0
+        if freestanding_fs_paths:
+            for original,name in FS_PATHS_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native fs_paths header")
+                rel=FS_PATHS_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-fs-paths-header"};fs_paths_header_bytes+=size
+            actual_members=[]
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-fs-paths-",dir=root.parent) as private_build:
+                output=Path(private_build)
+                for filename,member in FS_PATHS_MEMBERS:
+                    src=SDK/"runtime"/filename;ordinary(src);obj=output/member
+                    _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                        "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                        "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                        "-DCX_NATIVE_SELECTED_FS_PATHS=1","-fno-exceptions",
+                        "-c",src,"-o",obj])
+                    size=ordinary(obj).st_size
+                    if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual Native fs_paths object")
+                    fs_paths_elapsed+=elapsed;fs_paths_object_bytes+=size
+                    actual_members.append((member,obj.read_bytes()));obj.unlink()
+            image=archive_bytes(actual_members)
+            (stage/FS_PATHS_ARCHIVE).write_bytes(image);files[FS_PATHS_ARCHIVE]={"kind":"native-fs-paths-archive"}
+            fs_paths_archive_bytes=len(image);fs_paths_members=len(actual_members)
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -758,7 +828,15 @@ def main():
                 d["work"]["workerHeaderFiles"]!=(len(WORKER_HEADERS) if freestanding_worker else 0) or
                 d["work"]["workerHeaderBytes"]!=0 or
                 d["work"]["workerArchiveBytes"]!=worker_archive_bytes or d["work"]["workerArchiveMembers"]!=worker_members or
-                (freestanding_worker and d["components"]["freestanding-worker"]["headerExtentBytes"]!=worker_header_bytes)):
+                (freestanding_worker and d["components"]["freestanding-worker"]["headerExtentBytes"]!=worker_header_bytes) or
+                d["work"]["systemErrorHeaderFiles"]!=(len(SYSTEM_ERROR_HEADERS) if freestanding_system_error else 0) or
+                d["work"]["systemErrorHeaderBytes"]!=0 or
+                d["work"]["systemErrorArchiveBytes"]!=system_error_archive_bytes or d["work"]["systemErrorArchiveMembers"]!=system_error_members or
+                (freestanding_system_error and d["components"]["freestanding-system-error"]["headerExtentBytes"]!=system_error_header_bytes) or
+                d["work"]["fsPathsHeaderFiles"]!=(len(FS_PATHS_HEADERS) if freestanding_fs_paths else 0) or
+                d["work"]["fsPathsHeaderBytes"]!=0 or
+                d["work"]["fsPathsArchiveBytes"]!=fs_paths_archive_bytes or d["work"]["fsPathsArchiveMembers"]!=fs_paths_members or
+                (freestanding_fs_paths and d["components"]["freestanding-fs-paths"]["headerExtentBytes"]!=fs_paths_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -808,6 +886,14 @@ def main():
             "workerHeaderFiles":len(WORKER_HEADERS) if freestanding_worker else 0,"workerHeaderBytes":worker_header_bytes,
             "workerArchiveBytes":worker_archive_bytes,"workerObjectBytes":worker_object_bytes,
             "workerArchiveMembers":worker_members,"workerCompileElapsedNs":worker_elapsed,
+            "systemErrorHeaderFiles":len(SYSTEM_ERROR_HEADERS) if freestanding_system_error else 0,"systemErrorHeaderBytes":system_error_header_bytes,
+            "systemErrorArchiveBytes":system_error_archive_bytes,"systemErrorObjectBytes":system_error_object_bytes,
+            "systemErrorArchiveMembers":system_error_members,"systemErrorCompileElapsedNs":system_error_elapsed,
+
+            "fsPathsHeaderFiles":len(FS_PATHS_HEADERS) if freestanding_fs_paths else 0,"fsPathsHeaderBytes":fs_paths_header_bytes,
+            "fsPathsArchiveBytes":fs_paths_archive_bytes,"fsPathsObjectBytes":fs_paths_object_bytes,
+            "fsPathsArchiveMembers":fs_paths_members,"fsPathsCompileElapsedNs":fs_paths_elapsed,
+
             "platformHeaderFiles":len(PLATFORM_HEADERS) if freestanding_platform else 0,"platformHeaderBytes":platform_header_bytes,
             "platformArchiveBytes":platform_archive_bytes,"platformObjectBytes":platform_object_bytes,
             "platformArchiveMembers":platform_members,"platformCompileElapsedNs":platform_elapsed,
