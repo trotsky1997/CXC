@@ -357,4 +357,152 @@ bool validate_native_sdk_output_archive(const std::vector<uint8_t>& bytes,
         if(entry.member!=0||!definitions.count(entry.name))return reject("index/member definition mismatch: "+entry.name);
     member_count=1;return true;
 }
+bool validate_native_sdk_functional_archive(const std::vector<uint8_t>& bytes,
+                                            uint64_t& member_count,std::string& error)
+{
+    member_count=0;error.clear();
+    const auto reject=[&](std::string why){error="native freestanding functional archive: "+std::move(why);return false;};
+    if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    // Actual selected exception.obj: two out-of-line exception leaves,
+    // their vtables and only the four typed RTTI COMDAT identities observed
+    // in the actual Native object. No general weak/COMDAT/EH admission.
+    const std::set<std::string_view> functions={
+        "_ZNSt9exceptionD0Ev","_ZNSt9exceptionD1Ev","_ZNSt9exceptionD2Ev","_ZNKSt9exception4whatEv",
+        "_ZNSt17bad_function_callD0Ev","_ZNSt17bad_function_callD1Ev","_ZNSt17bad_function_callD2Ev","_ZNKSt17bad_function_call4whatEv"};
+    const std::set<std::string_view> tables={"_ZTVSt9exception","_ZTVSt17bad_function_call"};
+    const std::map<std::string_view,uint64_t> weak={
+        {"_ZTSSt9exception",13},{"_ZTISt9exception",16},{"_ZTSSt17bad_function_call",22},{"_ZTISt17bad_function_call",24}};
+    const std::set<std::string_view> imports_expected={
+        "__cppgm_eh_top","cppgm_builtin_operator_delete","__cppgm_eh_dispatch",
+        "_ZTVN10__cxxabiv117__class_type_infoE","_ZTVN10__cxxabiv120__si_class_type_infoE"};
+    std::vector<archive::Member> members;std::string why;
+    if(!archive::members(bytes,members,why))return reject(why);
+    if(members.size()!=1||members[0].name!="exception.obj")return reject("requires exactly actual exception.obj");
+    const auto& member=members[0];
+    if(!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)return reject("invalid member extent");
+    ObjectFile object;object.path=member.name;
+    const auto first=bytes.begin()+member.offset;
+    if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),object,why))return reject(why);
+    if(object.architecture!=target_model::Architecture::X86_64)return reject("expected x86-64 ELF object");
+    native::link::LinkInputValidationStats checked;
+    if(!native::link::validate_x86_link_input(object,checked,why))return reject(why);
+    if(object.groups.size()!=weak.size())return reject("unexpected RTTI COMDAT count");
+    std::map<std::string_view,uint32_t> group_indices;
+    for(uint32_t i=0;i<object.groups.size();++i) {
+        const auto& group=object.groups[i];
+        if(!group.signature||group.signature>=object.symbols.size()||group.sections.size()!=1)
+            return reject("unexpected RTTI COMDAT signature or member extent");
+        const auto& sym=object.symbols[group.signature];
+        const std::string_view name=object.symbol_name(group.signature);
+        const auto expected=weak.find(name);
+        if(expected==weak.end()||sym.section==0||sym.section>=object.sections.size()||
+           sym.section!=group.sections[0]||sym.binding!=Binding::Weak||sym.type!=SymbolType::Object||
+           sym.visibility!=Visibility::Default||sym.value||sym.size!=expected->second||
+           !group_indices.emplace(name,i).second)return reject("unexpected RTTI COMDAT identity "+std::string(name));
+        const auto& section=object.sections[sym.section];
+        if(section.kind!=SectionKind::Rodata||section.group!=i||section.size!=sym.size)
+            return reject("unexpected RTTI COMDAT rodata extent "+std::string(name));
+        if(name=="_ZTSSt9exception"||name=="_ZTSSt17bad_function_call") {
+            const std::string_view spelling=name=="_ZTSSt9exception"?"St9exception":"St17bad_function_call";
+            if(section.bytes.size()!=spelling.size()+1||section.bytes.back()!=0||
+               !std::equal(spelling.begin(),spelling.end(),section.bytes.begin()))
+                return reject("unexpected RTTI type-name payload");
+        }
+    }
+    std::set<std::string_view> imports,definitions,local_literals,used_imports;
+    std::map<std::string_view,uint32_t> object_symbols;
+    size_t text_sections=0,rodata_sections=0;
+    for(uint32_t i=1;i<object.sections.size();++i) {
+        const auto& section=object.sections[i];
+        if(section.kind==SectionKind::Text)++text_sections;
+        else if(section.kind==SectionKind::Rodata)++rodata_sections;
+        else if(section.size&&(section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings))
+            return reject("unexpected writable, TLS, lifecycle or other loaded material");
+        for(const auto& rel:section.relocations) {
+            if(rel.symbol>=object.symbols.size())return reject("invalid relocation symbol");
+            const auto name=object.symbol_name(rel.symbol);
+            if(imports_expected.count(name))used_imports.insert(name);
+            if(section.kind==SectionKind::Text) {
+                if(rel.type!=native::object::R_X86_64_PC32&&rel.type!=native::object::R_X86_64_PLT32)
+                    return reject("unexpected exception text relocation");
+            } else if(section.kind==SectionKind::Rodata) {
+                if(rel.type!=native::object::R_X86_64_64)return reject("unexpected exception rodata relocation");
+            } else return reject("unexpected relocation section");
+        }
+    }
+    if(text_sections!=1||rodata_sections!=5)return reject("unexpected exception text/rodata section closure");
+    for(uint32_t n=1;n<object.symbols.size();++n) {
+        const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
+        if(sym.binding==Binding::Local) {
+            if(sym.type!=SymbolType::Object||sym.section>=object.sections.size()||
+               object.sections[sym.section].kind!=SectionKind::Rodata||
+               object.sections[sym.section].group!=native::object::kNoGroup||
+               !local_literals.insert(name).second)return reject("unexpected local exception symbol "+std::string(name));
+            const auto& section=object.sections[sym.section];
+            const std::string_view expected=name=="@__strlit__1"?std::string_view("std::exception"):
+                  name=="@__strlit__2"?std::string_view("std::bad_function_call"):std::string_view();
+            if(expected.empty()||sym.size!=expected.size()+1||sym.value>section.bytes.size()||
+               sym.size>section.bytes.size()-sym.value||
+               !std::equal(expected.begin(),expected.end(),section.bytes.begin()+sym.value)||
+               section.bytes[sym.value+expected.size()]!=0)return reject("unexpected exception literal extent");
+            continue;
+        }
+        if(sym.section==native::object::kUndefinedSection) {
+            if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||
+               !imports_expected.count(name)||!imports.insert(name).second)
+                return reject("unproved external import "+std::string(name));
+            continue;
+        }
+        if(sym.visibility!=Visibility::Default||sym.section>=object.sections.size()||!sym.size||
+           sym.value>object.sections[sym.section].size||sym.size>object.sections[sym.section].size-sym.value||
+           !definitions.insert(name).second)return reject("unexpected or malformed exception definition "+std::string(name));
+        const auto& section=object.sections[sym.section];
+        if(functions.count(name)) {
+            if(sym.binding!=Binding::Global||sym.type!=SymbolType::Function||section.kind!=SectionKind::Text||
+               section.group!=native::object::kNoGroup)return reject("unexpected exception function definition");
+        } else if(tables.count(name)) {
+            if(sym.binding!=Binding::Global||sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata||
+               section.group!=native::object::kNoGroup||sym.size!=40)return reject("unexpected exception vtable definition");
+            object_symbols.emplace(name,n);
+        } else if(weak.count(name)) {
+            if(sym.binding!=Binding::Weak||sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata||
+               sym.value||sym.size!=weak.at(name)||section.group!=group_indices.at(name)||
+               object.groups[section.group].signature!=n)return reject("unexpected RTTI definition");
+            object_symbols.emplace(name,n);
+        } else return reject("unexpected exception export "+std::string(name));
+    }
+    if(imports!=imports_expected||used_imports!=imports_expected||definitions.size()!=functions.size()+tables.size()+weak.size()||
+       local_literals.size()!=2||object_symbols.size()!=tables.size()+weak.size())return reject("missing exact exception ABI identity closure");
+    // Validate the named vtable/RTTI pointer slots, not just their sizes.
+    using Slot=std::pair<std::string_view,int64_t>;
+    const auto slots=[&](std::string_view name,const std::vector<Slot>& wanted,uint64_t first_offset) {
+        const auto& sym=object.symbols[object_symbols.at(name)];
+        const auto& section=object.sections[sym.section];
+        unsigned seen=0;
+        if(first_offset && (sym.value>section.bytes.size()||first_offset>section.bytes.size()-sym.value||
+            std::any_of(section.bytes.begin()+sym.value,section.bytes.begin()+sym.value+first_offset,[](uint8_t b){return b!=0;})))
+            return false;
+        for(const auto& rel:section.relocations)if(rel.offset>=sym.value&&rel.offset-sym.value<sym.size) {
+            const auto off=rel.offset-sym.value;
+            if(off<first_offset||(off-first_offset)%8)return false;
+            const size_t n=(off-first_offset)/8;
+            if(n>=wanted.size()||(seen&(1u<<n))||object.symbol_name(rel.symbol)!=wanted[n].first||rel.addend!=wanted[n].second)return false;
+            seen|=1u<<n;
+        }
+        return seen==(1u<<wanted.size())-1;
+    };
+    if(!slots("_ZTVSt9exception",{{"_ZTISt9exception",0},{"_ZNSt9exceptionD1Ev",0},{"_ZNSt9exceptionD0Ev",0},{"_ZNKSt9exception4whatEv",0}},8)||
+       !slots("_ZTVSt17bad_function_call",{{"_ZTISt17bad_function_call",0},{"_ZNSt17bad_function_callD1Ev",0},{"_ZNSt17bad_function_callD0Ev",0},{"_ZNKSt17bad_function_call4whatEv",0}},8)||
+       !slots("_ZTISt9exception",{{"_ZTVN10__cxxabiv117__class_type_infoE",16},{"_ZTSSt9exception",0}},0)||
+       !slots("_ZTISt17bad_function_call",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt17bad_function_call",0},{"_ZTISt9exception",0}},0)||
+       !slots("_ZTSSt9exception",{},0)||!slots("_ZTSSt17bad_function_call",{},0))
+        return reject("exception vtable/RTTI pointer slot identity mismatch");
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+        return reject("required GNU32 index does not cover exact exception definitions");
+    std::set<std::string_view> indexed;
+    for(const auto& entry:index.entries)
+        if(entry.member!=0||!definitions.count(entry.name)||!indexed.insert(entry.name).second)return reject("index/member definition mismatch: "+entry.name);
+    member_count=1;return true;
+}
 }

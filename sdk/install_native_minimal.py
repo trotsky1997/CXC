@@ -174,10 +174,21 @@ def publish_new(source,destination):
     if fn(-100,os.fsencode(source),-100,os.fsencode(destination),1)!=0:
         raise OSError(ctypes.get_errno(),"cannot publish a new SDK root",str(destination))
 
+FUNCTIONAL_BASE="sysroot/usr/lib/cxc/freestanding-functional"
+FUNCTIONAL_INCLUDE=FUNCTIONAL_BASE+"/include"
+FUNCTIONAL_ARCHIVE=FUNCTIONAL_BASE+"/libcxrt-functional.a"
+FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional","functional"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in ("native_functional.hpp","native_exception_base.hpp",
+        "copyable_enum_callback.hpp","inline_object_slot.hpp","functional_core.hpp","floating_hash_core.hpp",
+        "scalar_hash_core.hpp","text_hash_core.hpp"))
+VECTOR_INCLUDE="sysroot/usr/lib/cxc/freestanding-vector/include"
+VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),)+tuple(
+    ("runtime/include/cx/"+name,"cx/"+name) for name in ("vector.hpp","native_vector.hpp"))
+
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
-    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string"]
+    if values==["freestanding-runtime"]:return ["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector"]
     if values==["freestanding-stdio"]:return ["core","freestanding-errno","freestanding-stdio"]
     if values==["freestanding-headers"]:return ["core","freestanding-headers"]
     if values==["freestanding-errno"]:return ["core","freestanding-errno"]
@@ -209,6 +220,8 @@ def main():
     freestanding_cstdlib="freestanding-cstdlib" in selected
     freestanding_output="freestanding-output" in selected
     freestanding_string="freestanding-string" in selected
+    freestanding_functional="freestanding-functional" in selected
+    freestanding_vector="freestanding-vector" in selected
     profile="native-freestanding-runtime" if freestanding_stdio and freestanding_headers else "native-freestanding-stdio" if freestanding_stdio else "native-freestanding-headers" if freestanding_headers else "native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
@@ -226,6 +239,10 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
+        raise ValueError("compiler lacks exact Native freestanding functional scope")
+    if freestanding_vector and version.get("freestandingVectorScope")!="native-finite-vector-v1":
+        raise ValueError("compiler lacks exact Native freestanding vector scope")
     if freestanding_string and version.get("freestandingStringScope")!="native-owned-char-string-v1":
         raise ValueError("compiler lacks exact Native freestanding string scope")
     if freestanding_output and version.get("freestandingOutputScope")!="native-freestanding-output-v1":
@@ -467,6 +484,37 @@ def main():
                 rel=STRING_INCLUDE+"/"+name
                 (stage/rel).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(src,stage/rel);files[rel]={"kind":"native-string-header"};string_header_bytes+=size
+        functional_header_bytes=functional_archive_bytes=functional_object_bytes=functional_elapsed=functional_members=0
+        if freestanding_functional:
+            # The true private core+errno+stdio SDK is complete already.
+            # This provider is the existing exception_base source and its
+            # direct local declaration only; keep actual EH enabled and do
+            # not consume the not-yet-published combined component.
+            for original,name in FUNCTIONAL_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native functional header")
+                rel=FUNCTIONAL_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-functional-header"};functional_header_bytes+=size
+            with tempfile.TemporaryDirectory(prefix=".cxc-native-functional-",dir=root.parent) as private_build:
+                obj=Path(private_build)/"exception.obj";src=SDK/"runtime/exception_base.cpp";ordinary(src)
+                _,functional_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                    "-std=c++23","-ffreestanding","--sysroot="+str(stage/"sysroot"),
+                    "--sdk-component=freestanding-stdio","-O0","-nostdinc","-nostdinc++",
+                    "-DCX_NATIVE_SELECTED_FUNCTIONAL=1","-c",src,"-o",obj])
+                functional_object_bytes=ordinary(obj).st_size
+                if not 0<functional_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual Native functional object")
+                image=archive_bytes([("exception.obj",obj.read_bytes())])
+            (stage/FUNCTIONAL_ARCHIVE).write_bytes(image);files[FUNCTIONAL_ARCHIVE]={"kind":"native-functional-archive"}
+            functional_archive_bytes=len(image);functional_members=1
+        vector_header_bytes=0
+        if freestanding_vector:
+            for original,name in VECTOR_HEADERS:
+                src=SDK/original;size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine Native vector header")
+                rel=VECTOR_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel);files[rel]={"kind":"native-vector-header"};vector_header_bytes+=size
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -502,7 +550,14 @@ def main():
                 (freestanding_output and d["components"]["freestanding-output"]["headerExtentBytes"]!=output_header_bytes) or
                 d["work"]["stringHeaderFiles"]!=(len(STRING_HEADERS) if freestanding_string else 0) or
                 d["work"]["stringHeaderBytes"]!=0 or
-                (freestanding_string and d["components"]["freestanding-string"]["headerExtentBytes"]!=string_header_bytes)):
+                (freestanding_string and d["components"]["freestanding-string"]["headerExtentBytes"]!=string_header_bytes) or
+                d["work"]["functionalHeaderFiles"]!=(len(FUNCTIONAL_HEADERS) if freestanding_functional else 0) or
+                d["work"]["functionalHeaderBytes"]!=0 or
+                d["work"]["functionalArchiveBytes"]!=functional_archive_bytes or d["work"]["functionalArchiveMembers"]!=functional_members or
+                (freestanding_functional and d["components"]["freestanding-functional"]["headerExtentBytes"]!=functional_header_bytes) or
+                d["work"]["vectorHeaderFiles"]!=(len(VECTOR_HEADERS) if freestanding_vector else 0) or
+                d["work"]["vectorHeaderBytes"]!=0 or
+                (freestanding_vector and d["components"]["freestanding-vector"]["headerExtentBytes"]!=vector_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -540,6 +595,10 @@ def main():
             "freestandingHeaderFiles":len(FREESTANDING_HEADERS) if freestanding_headers else 0,"freestandingHeaderBytes":freestanding_header_bytes,
             "cstdlibHeaderFiles":len(CSTDLIB_HEADERS) if freestanding_cstdlib else 0,"cstdlibHeaderBytes":cstdlib_header_bytes,
             "cstdlibArchiveBytes":cstdlib_archive_bytes,"cstdlibObjectBytes":cstdlib_object_bytes,"cstdlibArchiveMembers":cstdlib_members,"cstdlibCompileElapsedNs":cstdlib_elapsed,
+            "functionalHeaderFiles":len(FUNCTIONAL_HEADERS) if freestanding_functional else 0,"functionalHeaderBytes":functional_header_bytes,
+            "functionalArchiveBytes":functional_archive_bytes,"functionalObjectBytes":functional_object_bytes,
+            "functionalArchiveMembers":functional_members,"functionalCompileElapsedNs":functional_elapsed,
+            "vectorHeaderFiles":len(VECTOR_HEADERS) if freestanding_vector else 0,"vectorHeaderBytes":vector_header_bytes,
             "stringHeaderFiles":len(STRING_HEADERS) if freestanding_string else 0,"stringHeaderBytes":string_header_bytes,
             "outputHeaderFiles":len(OUTPUT_HEADERS) if freestanding_output else 0,"outputHeaderBytes":output_header_bytes,
             "outputArchiveBytes":output_archive_bytes,"outputObjectBytes":output_object_bytes,"outputArchiveMembers":output_members,"outputCompileElapsedNs":output_elapsed,

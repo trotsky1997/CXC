@@ -15,7 +15,7 @@ struct NativeIntegerRuleFinding {
     bool unsupported=true;
 };
 struct NativeIntegerRuleResult {
-    uint64_t checks=0,proved=0,work_steps=0,state_cells=0,wide_comparisons=0,wide_subtractions=0,wide_narrowings=0,wide_narrow_guard_edges=0;
+    uint64_t checks=0,proved=0,work_steps=0,state_cells=0,wide_comparisons=0,wide_subtractions=0,wide_narrowings=0,wide_narrow_guard_edges=0,wide_additions=0,wide_addition_guard_edges=0;
     std::vector<NativeIntegerRuleFinding> findings;
     std::vector<lowir::InstId> proved_instructions;
     bool accepted()const{return findings.empty()&&checks==proved;}

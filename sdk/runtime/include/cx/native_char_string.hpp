@@ -6,6 +6,8 @@
 // Native freestanding SDK, not a complete or throwing/constexpr ISO
 // standard string implementation. Generic character/allocator forms
 // remain undefined. The existing generic cx/string.hpp path is separate.
+namespace cx::rt { struct native_char_string_access; }
+
 namespace std {
 
 template<class Char> struct char_traits;
@@ -46,6 +48,7 @@ public:
     static constexpr size_type npos = static_cast<size_type>(-1);
 
 private:
+    friend struct cx::rt::native_char_string_access;
     // The actual Native allocator has a PTRDIFF_MAX guard and needs
     // allocation metadata and a NUL. This is a finite conservative cap.
     static constexpr size_type native_limit = static_cast<size_type>(__PTRDIFF_MAX__) - 64;
@@ -275,3 +278,17 @@ inline string operator+(string a,char b) { a+=b; return a; }
 inline string operator+(char a,const string& b) { string result(1,a); result+=b; return result; }
 
 } // namespace std
+
+namespace cx::rt {
+// Internal fallible clone for the actual finite owning vector. No public
+// standard string behavior changes; the old destination stays live on
+// allocation/capacity refusal.
+struct native_char_string_access {
+    static bool try_copy(std::string& destination,const std::string& source) noexcept {
+        return destination.storage_.try_assign_from(source.storage_);
+    }
+    static bool try_copy_c_string(std::string& destination,const char* source) noexcept {
+        return source && destination.storage_.try_assign(source,char_traits_core::length(source));
+    }
+};
+}

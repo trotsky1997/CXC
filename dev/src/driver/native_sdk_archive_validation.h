@@ -21,4 +21,7 @@ bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>&,
 // Combined-only explicit Native output provider, actual FILE ABI imports.
 bool validate_native_sdk_output_archive(const std::vector<uint8_t>&,
                                         uint64_t& member_count,std::string& error);
+// Exact two selected exception ABI leaves; only their observed RTTI COMDAT identities.
+bool validate_native_sdk_functional_archive(const std::vector<uint8_t>&,
+                                            uint64_t& member_count,std::string& error);
 }

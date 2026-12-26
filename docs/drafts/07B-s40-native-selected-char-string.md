@@ -111,3 +111,25 @@ execve, no alternate tool or connection. No action repeated.
 This is real ordinary selected finite char ownership, not
 arbitrary character/allocator/constexpr, full ISO string,
 vendor parse, or dual Native Strict self-bootstrap.
+
+### Affected vector friend regression
+
+The actual private friend copy access required by the selected
+finite vector changed this header. The same char-string fixture
+was run once under the new actual combined runtime: first 8/8
+passed, outer 4.829253224 s, inner 4.738852216 s. Selected string
+closure remains exactly six physical headers (48,367 bytes).
+Default/selected inspections used 28/108 probes, read zero
+optional header payload bytes. Ordinary compile 1.066629667 s,
+67,600-byte object, 26 input identities, 71,513 actual bytes,
+101 probes, 3,182 walked nodes, 350 direct calls. Internal link
+0.512675864 s produced a real 49,312-byte image; target returned
+42 in 0.079520961 s after unchanged three static and 23 runtime
+groups with 22 matched allocation/release mappings. Output
+hex 616200ff7a0a7072656669783a70617468 unchanged. Real
+wide and constexpr refusals were 0.533592469 and 0.480357653 s
+(rc1, same exact respectively incomplete/nonliteral diagnostics);
+same source Strict refused in 1.697326336 s, no objects on
+negative controls. No unchanged binary-report or previous owner
+gate repeated. This is the affected finite string regression,
+not complete standard library or self-bootstrap.

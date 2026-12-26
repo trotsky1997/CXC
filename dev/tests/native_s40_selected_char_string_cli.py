@@ -59,7 +59,8 @@ def main():
     assert default["selectedComponents"] == ["core"] and "freestanding-string" not in default["components"]
     assert default["work"]["stringHeaderFiles"] == default["work"]["stringHeaderBytes"] == 0
     assert set(selected["selectedComponents"]) == {"core", "freestanding-errno", "freestanding-stdio",
-            "freestanding-headers", "freestanding-cstdlib", "freestanding-output", "freestanding-string"}, selected
+            "freestanding-headers", "freestanding-cstdlib", "freestanding-output", "freestanding-string",
+            "freestanding-functional", "freestanding-vector"}, selected
     report = selected["components"]["freestanding-string"]
     root = sdk / "sysroot/usr/lib/cxc/freestanding-string/include"
     expected = {str(root / h) for h in (

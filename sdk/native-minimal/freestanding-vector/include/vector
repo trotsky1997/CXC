@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native finite vector requires -ffreestanding"
+#endif
+#define CX_NATIVE_SELECTED_FINITE_VECTOR 1
+#include <cx/vector.hpp>
+#undef CX_NATIVE_SELECTED_FINITE_VECTOR

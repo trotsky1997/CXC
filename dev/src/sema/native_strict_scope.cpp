@@ -1423,13 +1423,21 @@ class Check {
                     const bool cmp=x.op==TokenKind::OP_EQ||x.op==TokenKind::OP_NE||x.op==TokenKind::OP_LT||
                         x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
                     const bool sub=x.op==TokenKind::OP_MINUS;
+                    // Exact distinct LP64 unsigned parameter pair, not
+                    // arbitrary computed operands or an allocation pointer.
+                    const auto* a=named(x.left);const auto* b=named(x.right);
+                    const bool add=x.op==TokenKind::OP_PLUS&&function_&&function_->type&&
+                        function_->type->canonical->param_count==2&&wide_unsigned(function_->type->canonical->element)&&
+                        a&&b&&a!=b&&a->kind==EntityKind::Parameter&&b->kind==EntityKind::Parameter&&
+                        a->owner==function_->scope&&b->owner==function_->scope&&readable(a)&&readable(b)&&
+                        wide_unsigned(a->type)&&wide_unsigned(b->type);
                     if(summaries_||constant_initializer||!wide_unsigned(left)||!wide_unsigned(right)||
                        !value_identity(left,right)||!((cmp&&x.facts->type->fundamental==FundamentalType::Bool)||
-                         (sub&&wide_unsigned(x.facts->type)))) {
-                        unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction scope");break;
+                         ((sub||add)&&wide_unsigned(x.facts->type)))) {
+                        unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction/guarded-addition scope");break;
                     }
                     if(arithmetic_candidate(&x)) {
-                        if(cmp)++out_.wide_comparisons;else ++out_.wide_subtractions;
+                        if(cmp)++out_.wide_comparisons;else if(sub)++out_.wide_subtractions;else ++out_.wide_additions;
                         pending.push_back(x.right);pending.push_back(x.left);
                     }
                     break;

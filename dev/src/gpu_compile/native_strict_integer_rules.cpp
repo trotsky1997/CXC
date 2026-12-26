@@ -31,7 +31,12 @@ Range literal(const lowir::FunctionBody& body,Value v,Type t) {
     if(t.kind()==K::U8){const auto n=int64_t(raw&255);return {n,n};}
     return all(t);
 }
-struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false;};
+constexpr uint64_t allocation_extent_limit=9223372036854775807ull;
+struct State {std::vector<Range> slots;std::vector<uint64_t> wide_upper;bool live=false,allocation_sum_bound=false;};
+// Only two immutable actual parameter origins are admitted to the
+// allocation extent relation. No generic affine or pointer arithmetic.
+struct RemainingExtent {uint32_t parameter=UINT32_MAX,block=UINT32_MAX;};
+struct ExtentGuard {uint32_t block=UINT32_MAX;bool bound_on_true=false;};
 struct WideTest {uint32_t parameter=UINT32_MAX,block=UINT32_MAX;bool bound_on_true=false;uint64_t bound=UINT64_MAX;};
 struct Origin {uint32_t slot=UINT32_MAX,version=UINT32_MAX,block=UINT32_MAX;};
 struct Test {uint32_t slot=UINT32_MAX,version=UINT32_MAX,block=UINT32_MAX;C predicate=C::Eq;int64_t value=0;};
@@ -67,26 +72,34 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
        body.blocks.size()*(body.slots.size()+1)>budget) {
         fail(lowir::kNoId,"CXN0001","Native integer rule state budget exceeded");return out;
     }
-    // Allocate the extra state only for actual typed-source-selected
-    // truncations. The ordinary 32-bit range proof doesn't pay for it.
-    bool narrow=false;
+    // Extra state only for actual typed-source-selected truncations or
+    // guarded LP64 allocation additions. Other proofs pay nothing.
+    bool narrow=false,allocation_add=false;
     if(source_operations)for(auto i:*source_operations) {
         if(!spend())return out;
         if(i<body.instructions.size()) {
             const auto& in=body.instructions[i];
             if(in.op==Opcode::Convert&&in.type.kind()==K::U32&&
                convert_source_type(in).kind()==K::I64)narrow=true;
+            if(in.op==Opcode::Binary&&in.type.kind()==K::I64&&in.sub==static_cast<uint8_t>(B::Add))allocation_add=true;
         }
     }
-    if(narrow&&(body.parameter_count>1024||body.parameter_count>body.temps.size()||
+    const bool track_wide=narrow||allocation_add;
+    if(allocation_add&&(body.parameter_count!=2||body.temps.size()<2||
+       body.temps[0].type!=Type::scalar(K::I64)||body.temps[1].type!=Type::scalar(K::I64))) {
+        fail(lowir::kNoId,"CXN0001","allocation extent addition requires exactly two actual LP64 scalar parameters");return out;
+    }
+    if(track_wide&&(body.parameter_count>1024||body.parameter_count>body.temps.size()||
        body.blocks.size()*uint64_t(body.parameter_count)>budget)) {
         fail(lowir::kNoId,"CXN0001","unsigned LP64 narrowing state budget exceeded");return out;
     }
-    std::vector<uint32_t> wide_origin(narrow?body.temps.size():0,UINT32_MAX);
-    std::vector<uint32_t> wide_slot(narrow?body.slots.size():0,UINT32_MAX);
-    std::vector<uint8_t> wide_slot_writes(narrow?body.slots.size():0,0),wide_slot_bad(narrow?body.slots.size():0,0);
-    std::vector<WideTest> wide_tests(narrow?body.temps.size():0);
-    if(narrow) {
+    std::vector<uint32_t> wide_origin(track_wide?body.temps.size():0,UINT32_MAX);
+    std::vector<uint32_t> wide_slot(track_wide?body.slots.size():0,UINT32_MAX);
+    std::vector<uint8_t> wide_slot_writes(track_wide?body.slots.size():0,0),wide_slot_bad(track_wide?body.slots.size():0,0);
+    std::vector<WideTest> wide_tests(track_wide?body.temps.size():0);
+    std::vector<RemainingExtent> remaining(allocation_add?body.temps.size():0);
+    std::vector<ExtentGuard> extent_tests(allocation_add?body.temps.size():0);
+    if(track_wide) {
         for(uint32_t i=0;i<body.parameter_count;++i)
             if(body.temps[i].type==Type::scalar(K::I64))wide_origin[i]=i;
         // Match the actual one-write scalar parameter spill used by
@@ -133,12 +146,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
     std::vector<Origin> origins(body.temps.size());
     std::vector<Test> tests(body.temps.size());
     out.state_cells=body.blocks.size()*(body.slots.size()+1)+temps.size();
-    if(narrow)out.state_cells+=body.blocks.size()*uint64_t(body.parameter_count)+
+    if(track_wide)out.state_cells+=body.blocks.size()*uint64_t(body.parameter_count)+
         2*uint64_t(body.temps.size())+3*uint64_t(body.slots.size());
+    if(allocation_add)out.state_cells+=body.blocks.size()+2*uint64_t(body.temps.size());
     if(!spend(out.state_cells))return out;
     for(auto& s:states) {
         s.slots.reserve(body.slots.size());for(const auto& sl:body.slots)s.slots.push_back(all(sl.type));
-        if(narrow)s.wide_upper.assign(body.parameter_count,UINT64_MAX);
+        if(track_wide)s.wide_upper.assign(body.parameter_count,UINT64_MAX);
     }
     for(auto b:body.layout){
         if(b>=body.blocks.size()||placed[b]||body.blocks[b].last>=body.instructions.size()){
@@ -183,7 +197,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             const auto r=in.result;const bool result=r<temps.size();
             const auto op=in.op;const auto type=in.type;
             const auto a=in.ops[0],c=in.ops[1];
-            if(narrow&&op==Opcode::Load&&type==Type::scalar(K::I64)&&result&&
+            if(track_wide&&op==Opcode::Load&&type==Type::scalar(K::I64)&&result&&
                a.is(ValueKind::Slot)&&a.index<wide_slot.size()&&in.flags==IF_TYPED&&
                !in.extra_count&&in.ops[1].kind==ValueKind::None&&in.ops[2].kind==ValueKind::None)
                 wide_origin[r]=wide_slot[a.index];
@@ -210,19 +224,42 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                 const bool cmp=op==Opcode::Compare&&(predicate==C::Eq||predicate==C::Ne||
                     predicate==C::Ult||predicate==C::Ule||predicate==C::Ugt||predicate==C::Uge);
                 const bool sub=op==Opcode::Binary&&in.sub==static_cast<uint8_t>(B::Sub);
-                if(!result||in.flags||in.extra_count||in.ops[2].kind!=ValueKind::None||(!cmp&&!sub))
-                    fail(id,"CXN0001","actual unsigned LP64 operation outside checked comparison/subtraction");
-                else {
+                const bool add=op==Opcode::Binary&&in.sub==static_cast<uint8_t>(B::Add);
+                const auto parameter=[&](Value v){return v.is(ValueKind::Temp)&&v.index<wide_origin.size()?wide_origin[v.index]:UINT32_MAX;};
+                const auto literal_extent=[&](Value v){return v.is(ValueKind::Integer)&&v.index<body.literals.size()&&
+                    !body.literals[v.index].high&&body.literals[v.index].low==allocation_extent_limit;};
+                if(!result||in.flags||in.extra_count||in.ops[2].kind!=ValueKind::None||(!cmp&&!sub&&!add))
+                    fail(id,"CXN0001","actual unsigned LP64 operation outside checked comparison/subtraction/guarded-addition");
+                else if(add) {
+                    const auto x=parameter(a),y=parameter(c);
+                    if(!allocation_add||x>=2||y>=2||x==y||!state.allocation_sum_bound)
+                        fail(id,"CXN0001","unsigned LP64 allocation extent addition lacks proved distinct parameter bound on every actual CFG path");
+                    else {++out.wide_additions;++out.proved;out.proved_instructions.push_back(id);}
+                } else {
                     // Unsigned subtraction is defined modulo 2^64;
                     // no nowrap assertion or signed interval inference.
                     if(cmp) {
                         ++out.wide_comparisons;
-                        if(narrow&&(predicate==C::Ugt||predicate==C::Ule)&&a.is(ValueKind::Temp)&&
+                        if(track_wide&&(predicate==C::Ugt||predicate==C::Ule)&&a.is(ValueKind::Temp)&&
                            a.index<wide_origin.size()&&wide_origin[a.index]<body.parameter_count&&
                            c.is(ValueKind::Integer)&&c.index<body.literals.size()&&!body.literals[c.index].high) {
                             wide_tests[r]={wide_origin[a.index],b,predicate==C::Ule,body.literals[c.index].low};
                         }
-                    }else ++out.wide_subtractions;
+                        if(allocation_add&&(predicate==C::Ugt||predicate==C::Ule)&&parameter(a)<2&&
+                           c.is(ValueKind::Temp)&&c.index<remaining.size()) {
+                            const auto rem=remaining[c.index];
+                            // The complementary subtraction originated in
+                            // this actual block, after the first unsigned
+                            // upper-bound guard prevented wrap. The two
+                            // parameters must be distinct actual origins.
+                            if(rem.parameter<2&&rem.parameter!=parameter(a)&&rem.block==b)
+                                extent_tests[r]={b,predicate==C::Ule};
+                        }
+                    }else {
+                        ++out.wide_subtractions;
+                        if(allocation_add&&literal_extent(a)&&parameter(c)<2&&state.wide_upper[parameter(c)]<=allocation_extent_limit)
+                            remaining[r]={parameter(c),b};
+                    }
                     ++out.proved;out.proved_instructions.push_back(id);
                 }
             }else if(op==Opcode::Store) {
@@ -298,11 +335,20 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
             const auto d=successors[b][j];auto& dst=states[d];
             auto source=state.slots;
             auto wide=state.wide_upper;
-            if(narrow&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&
+            bool allocation_sum=state.allocation_sum_bound;
+            if(track_wide&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&
                term.ops[0].index<wide_tests.size()) {
                 const auto t=wide_tests[term.ops[0].index];
                 if(t.parameter<wide.size()&&t.block==b&&((j==0)==t.bound_on_true)&&t.bound<wide[t.parameter]) {
-                    wide[t.parameter]=t.bound;++out.wide_narrow_guard_edges;
+                    wide[t.parameter]=t.bound;
+                    if(narrow)++out.wide_narrow_guard_edges;
+                    if(allocation_add&&t.bound<=allocation_extent_limit)++out.wide_addition_guard_edges;
+                }
+            }
+            if(allocation_add&&term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<extent_tests.size()) {
+                const auto t=extent_tests[term.ops[0].index];
+                if(t.block==b&&((j==0)==t.bound_on_true)&&!allocation_sum) {
+                    allocation_sum=true;++out.wide_addition_guard_edges;
                 }
             }
             if(term.op==Opcode::Branch&&term.ops[0].is(ValueKind::Temp)&&term.ops[0].index<tests.size()){
@@ -313,12 +359,13 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     source[t.slot]=narrowed;
                 }
             }
-            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);}
+            if(!dst.live){dst.live=true;dst.slots=std::move(source);dst.wide_upper=std::move(wide);dst.allocation_sum_bound=allocation_sum;}
             else {
                 for(uint32_t i=0;i<source.size();++i)dst.slots[i]=join(dst.slots[i],source[i]);
                 // A proof at a merge is a must fact, never the strongest
                 // independently observed branch.
                 for(uint32_t i=0;i<wide.size();++i)dst.wide_upper[i]=std::max(dst.wide_upper[i],wide[i]);
+                dst.allocation_sum_bound=dst.allocation_sum_bound&&allocation_sum;
             }
         }
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <cx/scalar_hash_core.hpp>
+#include "scalar_hash_core.hpp"
 
 // This specialization is deliberately limited to Native binary64
 // representation. It does not guess a host layout or support other
