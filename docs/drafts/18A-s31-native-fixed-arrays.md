@@ -37,3 +37,33 @@ actual alias/layout/lifetime/bounds/read/write/physical-region counters.
 Tests require actual accepted typed and physical proof, internal Native
 ELF link and runtime result 42; negatives never publish objects.
 Real build/measurements follow.
+
+## Actual first-candidate observations
+
+The retained genuine S30 configured cache was moved to its S31 task root
+(724 actual dependency paths relocated, fourteen published changed dev
+paths already byte-identical). The normal compatible CXC build performed
+nine actual C++ compiles plus link in 14.643304098 s, rc0. No product
+correction/rebuild. Fresh actual core SDK installed 38322952 bytes, runtime
+compile 18848367 ns.
+
+The real standalone Native fixed-array CLI passed 9/9 first time.
+The accepted direct array source reported alias/layout/lifetime 1 each,
+bounds 3, reads 2, writes 1, 4 exact physical scalar regions. Actual
+object memory regions 4, field reads 2, field writes 5 (four distinct
+initializations and one mutation), CFG nodes 24 and work steps 33,
+actual object 2176 bytes. Real compile 7519812 ns, Native internal link
+3535717 ns, executable return42 in 247770 ns; validated actual LowIR,
+ABI/machine/object/image requirements. Six negative actual cases refused
+without object publication: -1 and upper bound4 both CX3001 definite at
+2:45; unknown index CX3003 unsupported 2:49; partial initialization
+CXN0001 unsupported 2:13; local element reference escape CX2004 definite
+2:49; out-of-scope capacity65 CXN0001 unsupported 2:13.
+
+Actual direct typed regression unit linked the already configured engine
+objects in 6856775259 ns and passed 181/181 in 154429647 ns. Inherited
+Native Strict CLI 171/171 actual passed in 3522468841 ns, and the prior
+S30 active-union 11/11 actual passed in 75216176 ns. These use the same
+final S31 compiler and no extra product build. These counts describe
+actual bounded work, not a claimed general container proof or timing
+speedup.
