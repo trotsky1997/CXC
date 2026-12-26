@@ -263,6 +263,7 @@ ObjectCompiler::ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhMo
 {
 	image_.target = target;
 	selector_.set_target(target);
+    selector_.set_static_elf_tls(target==Target::Linux);
 	if (target_model::is_i386(target))
 		selector_.set_i386_abi(code_options.regparm, code_options.stack_alignment, code_options.code16gcc);
 	selector_.set_eh_model(eh_model);
@@ -729,7 +730,7 @@ void ObjectCompiler::emit_remaining()
 			continue;
 		UnwindFacts facts;
 		const bool darwin = image_.target == Target::MacOS && eh_model_ == EhModel::Host;
-		emit_tls_wrapper(image_, s, symbol.metadata.tls_for, darwin ? &facts : nullptr);
+		emit_tls_wrapper(image_, s, symbol.metadata.tls_for, darwin ? &facts : nullptr,image_.target==Target::Linux);
 		ranges_.push_back(CodeRange{ s, image_.symbol(s).offset, image_.text().size(), 0, 0, false });
 		if (eh_model_ == EhModel::Host)
 			record_unwind(static_cast<uint32_t>(ranges_.size() - 1), false, darwin ? &facts : nullptr);
@@ -985,7 +986,7 @@ void ObjectCompiler::place_globals()
 			: (!relro && global_is_zero(program_, global) ? SectionKind::Bss : SectionKind::Data);
 		// A host object's thread-local object is the thread's: its initial
 		// bytes in .tdata (.tbss when zero), offsets in the TLS block.
-		if (eh_model_ == EhModel::Host && symbol.metadata.storage == ir_model::GSM_THREAD_LOCAL)
+		if ((eh_model_ == EhModel::Host || image_.target==Target::Linux) && symbol.metadata.storage == ir_model::GSM_THREAD_LOCAL)
 			kind = kind == SectionKind::Bss ? SectionKind::TlsBss : SectionKind::TlsData;
 		if (metadata)
 		{
@@ -1001,6 +1002,8 @@ void ObjectCompiler::place_globals()
 		uint32_t index;
 		if (symbol.metadata.section != 0)
 		{
+			if(kind==SectionKind::TlsData || kind==SectionKind::TlsBss)
+                throw BackendError("named thread-local sections are outside the static TLS contract");
 			// A named section holds its globals' bytes (no COMDAT group: a
 			// weak one is a plain weak symbol there).
 			index = named_section(symbol.metadata.section,
@@ -1273,7 +1276,7 @@ uint32_t ObjectCompiler::object_symbol(uint32_t image_symbol)
 	// through an untyped reference); a thread-local one stays STT_TLS.
 	if (eh_model_ == EhModel::Host && !defined)
 		symbol.type = SymbolType::None;
-	if (eh_model_ == EhModel::Host && s.metadata.storage == ir_model::GSM_THREAD_LOCAL)
+	if ((eh_model_ == EhModel::Host || image_.target==Target::Linux) && s.metadata.storage == ir_model::GSM_THREAD_LOCAL)
 		symbol.type = SymbolType::Tls;
 	// A weak declaration is a weak reference, which links as address 0
 	// where no object defines it (the object-mode lowering declares

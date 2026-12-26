@@ -12,6 +12,14 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     struct Case { const char* name; const char* code; uint64_t line; };
     const Case cases[]={{"positive",nullptr,0},
+                         {"runtime-noexcept-call",nullptr,0},{"runtime-noexcept-query",nullptr,0},
+                         {"runtime-noexcept-throw","CXN0001",2},{"runtime-unproved-catch","CXN0001",2},
+                         {"runtime-thread-local","CXN0001",2},{"runtime-thread-global","CXN0001",1},
+                         {"runtime-noexcept-extern","CXN0001",3},{"runtime-rtti","CXN0001",3},
+                         {"abi-stack-args",nullptr,0},{"abi-return-width",nullptr,0},{"abi-sysv-explicit",nullptr,0},
+                         {"abi-unknown-extern","CXN0001",2},{"abi-variadic","CXN0001",1},
+                         {"abi-pointer","CXN0001",1},{"abi-weak","CXN0001",1},
+                         {"abi-asm-label","CXN0001",1},{"abi-noreturn","CXN0001",1},
                          {"object-field-value",nullptr,0},{"object-partial-init",nullptr,0},
                          {"object-const-read",nullptr,0},{"object-loop-init",nullptr,0},
                          {"object-uninitialized-field",nullptr,0},{"object-branch-field",nullptr,0},
@@ -141,6 +149,12 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="constexpr-call" || std::string(c.name)=="consteval-call")
             assert(result.constant_value_checks==1 && result.constant_call_checks==1);
         if(std::string(c.name)=="constexpr-reuse")assert(result.constant_value_checks==2 && result.constant_call_checks==2);
+        if(std::string(c.name)=="runtime-noexcept-call")
+            assert(result.runtime_function_checks==2 && result.runtime_call_checks==1 &&
+                result.noexcept_function_checks==1 && result.noexcept_expression_checks==1);
+        if(std::string(c.name)=="runtime-noexcept-query")
+            assert(result.runtime_function_checks==1 && result.runtime_call_checks==0 &&
+                result.noexcept_function_checks==0 && result.noexcept_expression_checks==2);
         if(std::string(c.name)=="consteval-nested")assert(result.constant_value_checks==2 && result.constant_call_checks==1);
         if(std::string(c.name)=="constexpr-runtime")assert(result.constant_value_checks==0 && result.constant_call_checks==0);
         if(std::string(c.name)=="constrained-type")assert(result.constraint_selection_checks==2 && result.template_instance_checks==1 && result.template_instance_reuses==1);
@@ -170,6 +184,15 @@ int main(int argc,char** argv) {
         if(std::string(c.name)=="direct-call" || std::string(c.name)=="branch-initialized")assert(result.functions==2);
         std::cout<<c.name<<" functions="<<result.functions<<" statements="<<result.statements
                  <<" expressions="<<result.expressions<<" refs="<<result.reference_bindings<<" sequences="<<result.conversion_checks<<" selectedCalls="<<result.selected_call_checks<<" instances="<<result.template_instance_checks<<" templateCalls="<<result.template_call_checks<<" reuses="<<result.template_instance_reuses<<" constraintSelections="<<result.constraint_selection_checks<<" normalized="<<result.normalized_constraint_selection_checks<<" specializations="<<result.specialization_checks<<" constantValues="<<result.constant_value_checks<<" constantCalls="<<result.constant_call_checks<<" editionFeatures="<<result.edition_feature_checks<<" loopProofs="<<result.loop_proof_checks<<" transfers="<<result.control_transfer_checks<<" objectLayouts="<<result.object_layout_checks<<" objectLifetimes="<<result.object_lifetime_checks<<" memberAccess="<<result.member_access_checks<<" objectCalls="<<result.object_call_checks<<" PASS\n";
+    }
+    for(const auto* name:{"abi-ms-abi","abi-gnu-convention","abi-clang-convention"}) {
+        const auto path=std::string(argv[1])+"/"+name+".cpp";
+        PreprocessorOptions options;options.cxx_edition=23;options.strict=true;
+        options.literals=ReadLanguageMode("c++23").literals;
+        syntax::SyntaxUnit unit(options,path);
+        assert(!unit.parse());
+        assert(unit.error().find("unsupported Native calling convention")!=std::string::npos);
+        std::cout<<name<<" "<<unit.error()<<" PASS\n";
     }
     // Independent rejection by the real Native typed lookup producer, before
     // Strict admission. Conflicting aliases and unresolved qualified names

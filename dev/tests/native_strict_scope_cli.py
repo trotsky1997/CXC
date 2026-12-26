@@ -30,7 +30,7 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()]
             policy=next(e for e in events if e["kind"]=="policy")
             summary=next(e for e in reversed(events) if e["kind"]=="summary")
-            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-abi-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
+            assert policy["schema"]=="cxc.native.safety.v1" and policy["frontend"]=="CXCfronted" and policy["mode"]==1 and policy["backend"]=="native" and policy["scope"]=="native-runtime-scope-v1" and policy["fullStrict"] is False and policy["cxxEdition"]==edition,policy
             assert isinstance(summary["conversionChecks"],int) and summary["conversionChecks"]>=0
             assert isinstance(summary["selectedCallChecks"],int) and summary["selectedCallChecks"]>=0
             for counter in ("templateInstanceChecks","templateCallChecks","templateInstanceReuses","constraintSelectionChecks","specializationChecks","normalizedConstraintSelectionChecks","constantValueChecks","constantCallChecks","editionFeatureChecks","loopProofChecks","controlTransferChecks","objectLayoutChecks","objectLifetimeChecks","memberAccessChecks","objectCallChecks"):
@@ -39,7 +39,8 @@ def main():
                             "machineRelocationChecks","machineSectionChecks","machineSymbolChecks",
                             "machineMirInstructions","machinePrunedFunctions","objectBytes",
                             "abiFunctions","abiCalls","abiParameterChecks","abiReturnChecks","abiRegisterArguments",
-                            "abiStackArguments","abiStackArgumentBytes","abiSymbolChecks","abiMangledSymbols","abiCLinkageSymbols"):
+                            "abiStackArguments","abiStackArgumentBytes","abiSymbolChecks","abiMangledSymbols","abiCLinkageSymbols",
+                            "runtimeFunctionChecks","runtimeCallChecks","noexceptFunctionChecks","noexceptExpressionChecks"):
                 assert isinstance(summary[counter],int) and summary[counter]>=0,summary
             assert isinstance(summary["validatedMachine"],bool) and isinstance(summary["validatedObject"],bool) and isinstance(summary["validatedABI"],bool),summary
             diagnostics=[e for e in events if e["kind"]=="diagnostic"]
@@ -303,6 +304,16 @@ def main():
             events=[json.loads(row) for row in report.read_bytes().splitlines()] if report.exists() else []
             assert not any(e.get("accepted") is True for e in events)
             observations[name]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
+        for name in ("runtime-noexcept-call","runtime-noexcept-query"):
+            run(name,runtime_exit=42)
+        call=observations["runtime-noexcept-call"]["summary"]
+        query=observations["runtime-noexcept-query"]["summary"]
+        assert (call["runtimeFunctionChecks"],call["runtimeCallChecks"],call["noexceptFunctionChecks"],call["noexceptExpressionChecks"])==(2,1,1,1),call
+        assert (query["runtimeFunctionChecks"],query["runtimeCallChecks"],query["noexceptFunctionChecks"],query["noexceptExpressionChecks"])==(1,0,0,2),query
+        for name,line,column in (("runtime-noexcept-throw",2,5),("runtime-unproved-catch",2,5),
+                                  ("runtime-thread-local",2,5),("runtime-thread-global",1,1),
+                                  ("runtime-noexcept-extern",3,12),("runtime-rtti",3,5)):
+            run(name,"CXN0001",line,column)
         # Same already-real source/CFG controls now prove actual emitted
         # instruction and direct-control coverage; no duplicate program run.
         assert observations["direct-call"]["summary"]["machineBranchChecks"]>0
@@ -323,5 +334,5 @@ def main():
         assert not any(e.get("accepted") is True or e.get("validatedMachine") is True for e in events)
         observations["machine-unsupported-target"]={"frontendRejected":True,"diagnostic":diagnostic,"events":events}
         (d/"observations.json").write_text(json.dumps(observations,indent=2))
-        print("actual Native Strict S12 fixed scalar ABI actual call/entry/symbol proof, inherited machine and object proof PASS")
+        print("actual Native Strict S14 closed runtime contract and unevaluated noexcept proof, inherited ABI/machine/object PASS")
 if __name__=="__main__":main()

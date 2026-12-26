@@ -40,6 +40,7 @@ public:
 	void set_eh_model(EhModel model) { eh_model_ = model; }
 	void set_position_independent(bool enabled) { position_independent_ = enabled; }
 	void set_target(Target target) { assembly_target_ = target; }
+	void set_static_elf_tls(bool on) { static_elf_tls_=on; }
 	void set_i386_abi(uint8_t regparm, uint8_t stack_alignment, bool code16gcc)
 	{
 		i386_ = true;
@@ -373,6 +374,7 @@ public:
 	const lowir::Program& program_;
 	SelectStats& stats_;
 	Target assembly_target_ = Target::Linux;
+	bool static_elf_tls_=false;
 };
 
 } // namespace native

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='cxc-s11-proof-') as tmp:
         return proc
     def report(path):
         rows=[json.loads(r) for r in path.read_text().splitlines()]
-        assert rows[0]['scope']=='native-abi-scope-v1' and rows[0]['frontend']=='CXCfronted',rows
+        assert rows[0]['scope']=='native-runtime-scope-v1' and rows[0]['frontend']=='CXCfronted',rows
         return rows
     def accepted(rows):
         s=rows[-1]

@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
     assert(out.str().find("\"abiStackArgumentBytes\":16") != std::string::npos);
     assert(out.str().find("\"accepted\":true") != std::string::npos);
     assert(out.str().find("\"frontend\":\"CXCfronted\"") != std::string::npos);
-    assert(out.str().find("\"scope\":\"native-abi-scope-v1\"") != std::string::npos);
+    assert(out.str().find("\"scope\":\"native-runtime-scope-v1\"") != std::string::npos);
     assert(out.str().find("\"fullStrict\":false") != std::string::npos);
     assert(out.str().find("\"conversionChecks\":7") != std::string::npos);
     assert(out.str().find("\"selectedCallChecks\":3") != std::string::npos);

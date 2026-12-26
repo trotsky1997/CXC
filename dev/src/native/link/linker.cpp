@@ -31,6 +31,7 @@ const uint64_t kMaxAlign = 1ull << 24;
 const uint64_t kMaxSegment = 1ull << 46;
 // Bound actual file-backed buffers before reserve or alignment padding.
 const uint64_t kMaxFileBytes=512ull<<20;
+const uint64_t kMaxStaticTls=16ull<<20;
 
 double milliseconds_since(std::chrono::steady_clock::time_point start)
 {
@@ -91,7 +92,7 @@ enum LinkerSymbol : uint8_t
 	kInitEnd,
 	kFiniStart,
 	kFiniEnd,
-	kGotBase
+	kGotBase, kTlsTemplate, kTlsTemplateLimit, kTlsBlock, kTlsPointer
 };
 
 struct GlobalSymbol
@@ -123,7 +124,7 @@ enum Segment : uint8_t
 	kText,
 	kRodata,
 	kData,
-	kBss
+	kBss, kTls
 };
 
 struct Location
@@ -159,6 +160,8 @@ private:
 	bool layout();
 	bool place(uint32_t object, uint32_t section, std::vector<uint8_t>* buffer, uint8_t segment, uint8_t fill);
 	bool assign_got();
+    bool place_static_tls();
+    bool tls_offset(uint32_t object,uint32_t symbol,int64_t& result);
 	void assign_addresses();
 	bool relocate();
 	bool relocate_device_section(uint32_t object, uint32_t section, std::vector<uint8_t>& segment,
@@ -173,7 +176,7 @@ private:
 		if (target_model::is_aarch64(target_))
 			return type == aarch64::GotPage || type == aarch64::GotLo12;
 		return type == object::R_X86_64_GOTPCREL || type == object::R_X86_64_GOTPCRELX ||
-			type == object::R_X86_64_REX_GOTPCRELX;
+			type == object::R_X86_64_REX_GOTPCRELX || (target_==Target::Linux && type==object::R_X86_64_GOTTPOFF);
 	}
 	const char* group_signature(const ObjectFile& file, const object::Group& group) const;
 
@@ -197,6 +200,10 @@ private:
 	std::vector<uint8_t> rodata_;
 	std::vector<uint8_t> data_;
 	uint64_t bss_ = 0;
+    bool has_tls_=false;
+    uint64_t tls_template_offset_=0,tls_file_bytes_=0,tls_memory_bytes_=0,tls_align_=8;
+    uint64_t tls_block_offset_=0,tls_pointer_offset_=0;
+
 	uint64_t array_bounds_[4] = { 0, 0, 0, 0 };     // init start/end, fini start/end in constants
 	uint64_t got_base_ = 0;                         // the GOT's offset in the data
 	uint64_t segment_align_[5] = { 1, 1, 1, 1, 1 }; // per Segment: its sections' largest alignment
@@ -258,6 +265,13 @@ bool Linker::add_object(uint32_t index)
 			std::vector<Relocation>().swap(file.sections[member].relocations);
 		}
 	}
+    for(uint32_t s=1;s<file.sections.size();++s) {
+        const auto kind=file.sections[s].kind;
+        if(!kept[s] || (kind!=SectionKind::TlsData && kind!=SectionKind::TlsBss)) continue;
+        if(target_!=Target::Linux || relocation_device_!=::native::link::RelocationDevice::cpu)
+            return fail(file.path+": static TLS requires Linux x86-64 CPU native linker");
+        has_tls_=true;
+    }
 	std::vector<uint32_t>& global_of = global_of_[index];
 	global_of.assign(file.symbols.size(), kNone);
 	for (uint32_t s = 1; s < file.symbols.size(); ++s)
@@ -563,6 +577,11 @@ bool Linker::add_runtime()
 			if (runtime_provides(name.c_str()))
 				wanted.push_back(name);
 		}
+    if(has_tls_) {
+        const auto entry=names_.find(key_of(kEntrySymbol));
+        if(!startup_ || (entry && globals_[*entry].state!=State::Undefined))
+            return fail("static TLS requires generated native process startup");
+    }
 	const uint32_t first = static_cast<uint32_t>(objects_.size());
 	if (target_model::is_aarch64(target_))
 	{
@@ -570,7 +589,7 @@ bool Linker::add_runtime()
 		if (startup_ && (entry == nullptr || globals_[*entry].state == State::Undefined))
 			aarch64::add_startup(objects_, target_ == Target::AArch64MacOS);
 	}
-	else if ((startup_ || !wanted.empty()) && !build_runtime(wanted, objects_, error_, target_, startup_))
+	else if ((startup_ || !wanted.empty()) && !build_runtime(wanted, objects_, error_, target_, startup_,has_tls_,&stats_.runtime))
 		return false;
 	stats_.runtime_members = wanted.size() + (startup_ ? 1 : 0);
 	global_of_.resize(objects_.size());
@@ -593,6 +612,16 @@ bool Linker::add_runtime()
 			globals_[*found].offset = k;
 		}
 	}
+    if(has_tls_) {
+        const char* const tls_bounds[]={kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer};
+        for(uint32_t i=0;i<4;++i) {
+            const auto found=names_.find(key_of(tls_bounds[i]));
+            if(!found || globals_[*found].state!=State::Undefined)
+                return fail("static TLS startup boundary is not exclusively linker-defined");
+            globals_[*found].state=State::Linker;
+            globals_[*found].offset=kTlsTemplate+i;
+        }
+    }
 	stats_.runtime_ms = milliseconds_since(start);
 	return true;
 }
@@ -778,7 +807,57 @@ bool Linker::layout()
 		global.offset = bss_;
 		bss_ += global.common_size;
 	}
+    if(has_tls_ && !place_static_tls()) return false;
 	return assign_got();
+}
+
+bool Linker::place_static_tls() {
+    // Variant II: initialized sections, then zero-filled sections, and
+    // alignment padding to the thread pointer. The ELF template is distinct
+    // from the actual thread's storage initialized by native startup.
+    std::vector<uint8_t> initial;
+    uint64_t used=0;
+    for(SectionKind kind:{SectionKind::TlsData,SectionKind::TlsBss}) {
+        for(uint32_t o=0;o<objects_.size();++o)
+            for(uint32_t s=1;s<objects_[o].sections.size();++s) {
+                auto& sec=objects_[o].sections[s];
+                if(!kept_[o][s] || sec.kind!=kind) continue;
+                tls_align_=std::max(tls_align_,sec.align);
+                const uint64_t offset=align_up(used,sec.align);
+                if(offset>kMaxStaticTls || sec.size>kMaxStaticTls-offset)
+                    return fail("static TLS block exceeds implementation size limit");
+                used=offset+sec.size;
+                location_[o][s]={kTls,offset};
+                if(kind==SectionKind::TlsData) {
+                    initial.resize(offset,0);
+                    initial.insert(initial.end(),sec.bytes.begin(),sec.bytes.end());
+                    std::vector<uint8_t>().swap(sec.bytes);
+                }
+                ++stats_.sections;
+            }
+        if(kind==SectionKind::TlsData) tls_file_bytes_=used;
+    }
+    tls_memory_bytes_=align_up(used,tls_align_);
+    if(!tls_memory_bytes_ || tls_memory_bytes_>kMaxStaticTls)
+        return fail("static TLS block exceeds implementation size limit");
+    // Reserve the full template memory extent in the data load segment.
+    tls_template_offset_=align_up(data_.size(),tls_align_);
+    if(tls_template_offset_>kMaxFileBytes || tls_memory_bytes_>kMaxFileBytes-tls_template_offset_)
+        return fail("static TLS template exceeds native link size limit");
+    data_.resize(tls_template_offset_,0);
+    data_.insert(data_.end(),initial.begin(),initial.end());
+    data_.resize(tls_template_offset_+tls_memory_bytes_,0);
+    segment_align_[kData]=std::max(segment_align_[kData],tls_align_);
+    segment_align_[kBss]=std::max(segment_align_[kBss],tls_align_);
+    tls_block_offset_=align_up(bss_,tls_align_);
+    if(tls_block_offset_>kMaxSegment || tls_memory_bytes_+16>kMaxSegment-tls_block_offset_)
+        return fail("static TLS initial thread storage exceeds address limit");
+    tls_pointer_offset_=tls_block_offset_+tls_memory_bytes_;
+    bss_=tls_pointer_offset_+16;
+    stats_.runtime_tls_file_bytes=tls_file_bytes_;
+    stats_.runtime_tls_memory_bytes=tls_memory_bytes_;
+    stats_.runtime_tls_block_bytes=tls_memory_bytes_+16;
+    return true;
 }
 
 bool Linker::assign_got()
@@ -836,6 +915,7 @@ uint64_t Linker::segment_address(uint8_t segment) const
 		return layout_.data_address;
 	case kBss:
 		return layout_.bss_address;
+    case kTls:return layout_.data_address+tls_template_offset_;
 	default:
 		return 0;
 	}
@@ -843,7 +923,25 @@ uint64_t Linker::segment_address(uint8_t segment) const
 
 std::vector<uint8_t>* Linker::segment_buffer(uint8_t segment)
 {
-	return segment == kText ? &text_ : segment == kRodata ? &rodata_ : segment == kData ? &data_ : nullptr;
+	return segment == kText ? &text_ : segment == kRodata ? &rodata_ : (segment == kData || segment==kTls) ? &data_ : nullptr;
+}
+
+bool Linker::tls_offset(uint32_t object,uint32_t symbol,int64_t& result) {
+    const uint32_t g=global_of_[object][symbol];
+    if(g!=kNone) {
+        const auto& global=globals_[g];
+        if(global.state!=State::Strong && global.state!=State::Weak)
+            return fail("static TLS relocation has no defined thread-local target");
+        object=global.object;symbol=global.symbol;
+    }
+    const auto& sym=objects_[object].symbols[symbol];
+    if(sym.section>=objects_[object].sections.size() || location_[object][sym.section].segment!=kTls ||
+       (sym.type!=object::SymbolType::Tls && sym.type!=object::SymbolType::Section))
+        return fail("static TLS relocation does not name thread-local storage");
+    const auto off=location_[object][sym.section].offset+sym.value;
+    if(off>tls_memory_bytes_) return fail("static TLS relocation target exceeds thread block");
+    result=static_cast<int64_t>(off)-static_cast<int64_t>(tls_memory_bytes_);
+    return true;
 }
 
 bool Linker::target_address(uint32_t object, uint32_t symbol, uint64_t& address)
@@ -857,7 +955,14 @@ bool Linker::target_address(uint32_t object, uint32_t symbol, uint64_t& address)
 	const uint32_t g = global_of_[object][symbol];
 	if (g != kNone)
 	{
-		address = globals_[g].address;
+        const auto& selected=globals_[g];
+        if((selected.state==State::Strong || selected.state==State::Weak) &&
+            selected.object<objects_.size()) {
+            const auto& def=objects_[selected.object].symbols[selected.symbol];
+            if(def.section<objects_[selected.object].sections.size() && location_[selected.object][def.section].segment==kTls)
+                return fail("ordinary relocation cannot address thread-local storage");
+        }
+		address = selected.address;
 		return true;
 	}
 	const Symbol& local = objects_[object].symbols[symbol];
@@ -871,6 +976,7 @@ bool Linker::target_address(uint32_t object, uint32_t symbol, uint64_t& address)
 	const Location& location = location_[object][local.section];
 	if (location.segment == kNoSegment)
 		return fail(objects_[object].path + ": relocation against a symbol in a discarded section");
+    if(location.segment==kTls) return fail("ordinary relocation cannot address thread-local storage");
 	address = segment_address(location.segment) + location.offset + local.value;
 	return true;
 }
@@ -878,7 +984,12 @@ bool Linker::target_address(uint32_t object, uint32_t symbol, uint64_t& address)
 void Linker::assign_addresses()
 {
 	layout_ = layout_executable(text_.size(), rodata_.size(), data_.size(), bss_, segment_align_[kText],
-		segment_align_[kRodata], segment_align_[kData], segment_align_[kBss], target_);
+		segment_align_[kRodata], segment_align_[kData], segment_align_[kBss], target_,has_tls_);
+    if(has_tls_) {
+        layout_.tls_offset=layout_.data_offset+tls_template_offset_;
+        layout_.tls_address=layout_.data_address+tls_template_offset_;
+        layout_.tls_file_bytes=tls_file_bytes_;layout_.tls_memory_bytes=tls_memory_bytes_;layout_.tls_align=tls_align_;
+    }
 	for (GlobalSymbol& global : globals_)
 	{
 		switch (global.state)
@@ -887,8 +998,12 @@ void Linker::assign_addresses()
 			global.address = layout_.bss_address + global.offset;
 			break;
 		case State::Linker:
-			global.address = global.offset == kGotBase ? layout_.data_address + got_base_
-													   : layout_.rodata_address + array_bounds_[global.offset];
+			if(global.offset==kGotBase) global.address=layout_.data_address+got_base_;
+            else if(global.offset==kTlsTemplate) global.address=layout_.tls_address;
+            else if(global.offset==kTlsTemplateLimit) global.address=layout_.tls_address+tls_file_bytes_;
+            else if(global.offset==kTlsBlock) global.address=layout_.bss_address+tls_block_offset_;
+            else if(global.offset==kTlsPointer) global.address=layout_.bss_address+tls_pointer_offset_;
+            else global.address=layout_.rodata_address+array_bounds_[global.offset];
 			break;
 		case State::Weak:
 		case State::Strong:
@@ -899,7 +1014,9 @@ void Linker::assign_addresses()
 			else
 			{
 				const Location& location = location_[global.object][symbol.section];
-				global.address = segment_address(location.segment) + location.offset + symbol.value;
+				if(location.segment==kTls)
+                    global.address=static_cast<uint64_t>(static_cast<int64_t>(location.offset+symbol.value)-static_cast<int64_t>(tls_memory_bytes_));
+                else global.address = segment_address(location.segment) + location.offset + symbol.value;
 			}
 			break;
 		}
@@ -934,6 +1051,33 @@ bool Linker::slides(uint32_t object, uint32_t symbol) const
 
 bool Linker::apply(uint32_t object, const Relocation& relocation, uint8_t* field, uint64_t place, uint64_t room)
 {
+    if(target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu &&
+       (relocation.type==object::R_X86_64_TPOFF32 || relocation.type==object::R_X86_64_GOTTPOFF)) {
+        if(!has_tls_ || room<4) return fail("static TLS relocation outside valid storage");
+        int64_t offset=0;
+        if(!tls_offset(object,relocation.symbol,offset)) return false;
+        uint64_t value=0;
+        if(relocation.type==object::R_X86_64_TPOFF32) {
+            const __int128 adjusted=static_cast<__int128>(offset)+relocation.addend;
+            if(adjusted<INT32_MIN || adjusted>INT32_MAX) return fail("static TLS thread-pointer displacement out of range");
+            value=static_cast<uint64_t>(adjusted);
+        } else {
+            const auto g=global_of_[object][relocation.symbol];
+            uint64_t slot=kNoSlot;
+            if(g!=kNone) slot=globals_[g].got;
+            else if(const auto* found=local_got_.find((uint64_t(object)<<32)|relocation.symbol)) slot=*found;
+            if(slot==kNoSlot || slot>data_.size() || data_.size()-slot<8)
+                return fail("static TLS GOT slot is absent");
+            const auto bits=static_cast<uint64_t>(offset);
+            for(unsigned k=0;k<8;++k) data_[slot+k]=static_cast<uint8_t>(bits>>(8*k));
+            unsigned width=0;
+            if(!::native::link::compute_x86_relocation(relocation.type,layout_.data_address+slot,relocation.addend,place,0,width,value) || width!=4)
+                return fail("static TLS GOT displacement out of range");
+        }
+        for(unsigned k=0;k<4;++k) field[k]=static_cast<uint8_t>(value>>(8*k));
+        ++stats_.runtime_tls_relocations;
+        return true;
+    }
 	uint64_t symbol = 0;
 	if (relocation.type != object::R_X86_64_NONE && !target_address(object, relocation.symbol, symbol))
 		return false;
@@ -1225,7 +1369,7 @@ bool Linker::relocate()
                 if(target_==Target::Linux && relocation_device_==::native::link::RelocationDevice::cpu && relocation.type==object::R_X86_64_NONE) {++stats_.relocations;continue;}
 				if (relocation.offset >= size)
 					return fail(file.path + ": relocation outside its section");
-				if (!apply(o, relocation, buffer->data() + location.offset + relocation.offset,
+				if (!apply(o, relocation, buffer->data() + (location.segment==kTls?tls_template_offset_:0) + location.offset + relocation.offset,
 						base + relocation.offset, size - relocation.offset))
 					return false;
 				++stats_.relocations;
@@ -1304,6 +1448,8 @@ bool Linker::link(const std::string& output)
         stats_.validated_inputs=stats_.input_objects_checked==objects_.size();
         if(!stats_.validated_inputs) return fail("native linker input proof incomplete");
         stats_.entry_address=g.address;
+        if(has_tls_ && (!stats_.runtime.tls_startup || objects_[g.object].path!="<runtime library>"))
+            return fail("static TLS native startup was not selected");
     }
 	stats_.objects = objects_.size();
 	stats_.symbols = globals_.size();

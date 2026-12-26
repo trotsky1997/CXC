@@ -6,6 +6,7 @@
 
 #include "native/object/object_file.h"
 #include "native/link/gpu_relocations.h"
+#include "native/link/runtime_library.h"
 #include "native/link/gpu_archives.h"
 #include "native/target.h"
 #include "support/telemetry.h"
@@ -77,6 +78,9 @@ struct LinkStats
     uint64_t input_sections_checked=0,input_symbols_checked=0,input_relocations_checked=0,input_objects_checked=0;
     uint64_t entry_address=0,executable_bytes=0;
     bool validated_inputs=false,validated_image=false;
+    RuntimeBuildStats runtime;
+    uint64_t runtime_tls_file_bytes=0,runtime_tls_memory_bytes=0,runtime_tls_block_bytes=0,runtime_tls_relocations=0;
+
 
 	telemetry::Counter text_bytes = 0;
 	telemetry::Counter rodata_bytes = 0;

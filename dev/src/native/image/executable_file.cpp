@@ -36,7 +36,7 @@ void program_header(std::vector<uint8_t>& out, uint32_t type, uint32_t flags, ui
 } // namespace
 
 ExecutableLayout layout_executable(uint64_t text_bytes, uint64_t rodata_bytes, uint64_t data_bytes, uint64_t bss_bytes,
-	uint64_t text_align, uint64_t rodata_align, uint64_t data_align, uint64_t bss_align, Target target)
+	uint64_t text_align, uint64_t rodata_align, uint64_t data_align, uint64_t bss_align, Target target,bool static_tls)
 {
 	if (target_model::is_darwin(target))
 		return layout_macho_executable(
@@ -49,7 +49,8 @@ ExecutableLayout layout_executable(uint64_t text_bytes, uint64_t rodata_bytes, u
 	const uint64_t kPage = page_size(target);
 	layout.has_rodata = rodata_bytes != 0;
 	layout.has_data = data_bytes != 0 || bss_bytes != 0;
-	layout.headers = 2 + (layout.has_rodata ? 1 : 0) + (layout.has_data ? 1 : 0);
+	layout.has_tls=static_tls;
+	layout.headers = 2 + (layout.has_rodata ? 1 : 0) + (layout.has_data ? 1 : 0) + (static_tls?1:0);
 	layout.text_offset = align_up(
 		object::kElfHeaderBytes + object::kProgramHeaderBytes * layout.headers, text_align > 16 ? text_align : 16);
 	const uint64_t text_end = layout.text_offset + text_bytes;
@@ -95,9 +96,20 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 	uint64_t data_file_bytes = data.size();
 	while (data_file_bytes > 0 && data[data_file_bytes - 1] == 0)
 		--data_file_bytes;
+    if(layout.has_tls) {
+        if(!layout.has_data || layout.tls_offset<layout.data_offset ||
+           layout.tls_offset-layout.data_offset>data.size() ||
+           layout.tls_file_bytes>data.size()-(layout.tls_offset-layout.data_offset)) {
+            error="TLS template outside data image";return false;
+        }
+        const uint64_t tls_end=layout.tls_offset-layout.data_offset+layout.tls_file_bytes;
+        if(data_file_bytes<tls_end) data_file_bytes=tls_end;
+    }
 	if (layout.has_data)
 		program_header(out, 1, 6, layout.data_offset, layout.data_address, data_file_bytes,
 			layout.bss_address + bss_bytes - layout.data_address, kPage);
+    if(layout.has_tls) program_header(out,7,4,layout.tls_offset,layout.tls_address,
+        layout.tls_file_bytes,layout.tls_memory_bytes,layout.tls_align);
 	program_header(out, 0x6474e551, 6, 0, 0, 0, 0, 16); // PT_GNU_STACK
 	out.resize(layout.text_offset, 0);
 	std::FILE* file = std::fopen(path.c_str(), "wb");
