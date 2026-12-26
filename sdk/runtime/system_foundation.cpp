@@ -2,6 +2,13 @@
 // Bounded synchronous local Linux-x64 resource ABI. No libc/PATH/shell,
 // external process discovery, networking or arbitrary raw syscall export.
 #include "kernel.hpp"
+// Keep helper definitions TU-local in the selected archive. The public
+// C ABI below is the only exported descriptor surface; no weak/COMDAT
+// helper definitions needed by another object. The same source header is
+// used by the actual driver Redirect.
+namespace {
+#include "native_descriptor_linux.hpp"
+}
 #include "../native-minimal/system/include/cxc/system.h"
 namespace {
 constexpr int invalid=-22,overflow=-75,missing=-2,linked=-40,timeout=-110;
@@ -133,6 +140,12 @@ extern "C" int cx_sys_fs_sync(int fd) noexcept {
     return -4;
 }
 extern "C" int cx_sys_fs_close(int fd) noexcept {return fd<0?invalid:int(release(fd));}
+extern "C" int cx_sys_fd_duplicate(int fd) noexcept {return cxc_native_descriptor::duplicate_cloexec(fd);}
+extern "C" int cx_sys_fd_replace(int from,int to) noexcept {return cxc_native_descriptor::replace(from,to);}
+extern "C" int cx_sys_fd_flags(int fd) noexcept {return cxc_native_descriptor::flags(fd);}
+extern "C" int cx_sys_fd_close_owned(int* fd) noexcept {
+    return fd?cxc_native_descriptor::close_owned(*fd):invalid;
+}
 extern "C" int cx_sys_fs_rename(int fd,const char* from,const char* to) noexcept {
     if(!leaf(from)||!leaf(to)||same(from,to))return invalid;
     long r=dir_check(fd);if(r<0)return int(r);

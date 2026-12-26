@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Owning SDK's independent iterator primitives. These require only a valid
+// input range [first,last) and, where used, a readable equality/predicate.
+// Output operations require a valid writable destination of sufficient extent.
+// No allocation, standard header, hosted fallback, or iterator-category
+// machinery is needed. This is not a complete <algorithm> implementation.
+namespace cx::rt::algorithm {
+
+template<class Input, class Value>
+constexpr Input find(Input first, Input last, const Value& value) {
+    for (; first != last; ++first)
+        if (*first == value) return first;
+    return last;
+}
+
+template<class Input, class Predicate>
+constexpr Input find_if(Input first, Input last, Predicate pred) {
+    for (; first != last; ++first)
+        if (pred(*first)) return first;
+    return last;
+}
+
+template<class Input, class Predicate>
+constexpr bool all_of(Input first, Input last, Predicate pred) {
+    for (; first != last; ++first)
+        if (!pred(*first)) return false;
+    return true;
+}
+
+template<class Input, class Predicate>
+constexpr bool none_of(Input first, Input last, Predicate pred) {
+    for (; first != last; ++first)
+        if (pred(*first)) return false;
+    return true;
+}
+
+// As for the ordinary copy algorithm, the destination must not begin
+// within the source range. The result is the end of the written output.
+template<class Input, class Output>
+constexpr Output copy(Input first, Input last, Output out) {
+    for (; first != last; ++first) {
+        *out = *first;
+        ++out;
+    }
+    return out;
+}
+
+template<class Forward, class Value>
+constexpr void fill(Forward first, Forward last, const Value& value) {
+    for (; first != last; ++first)
+        *first = value;
+}
+
+// A caller may use the same range as input and output. The operation must
+// not invalidate the ranges or modify elements of the participating ranges.
+template<class Input, class Output, class UnaryOperation>
+constexpr Output transform(Input first, Input last, Output out, UnaryOperation op) {
+    for (; first != last; ++first) {
+        *out = op(*first);
+        ++out;
+    }
+    return out;
+}
+
+// An extent is nonnegative and representable for a valid forward range.
+// Unlike full std::distance, this primitive does not accept negative
+// displacement, and makes no promises about arbitrary iterator categories.
+using extent_type = decltype(sizeof(0));
+
+template<class Forward>
+constexpr extent_type forward_distance(Forward first, Forward last) {
+    extent_type count = 0;
+    for (; first != last; ++first) ++count;
+    return count;
+}
+
+template<class T>
+constexpr extent_type forward_distance(T* first, T* last) {
+    // Both pointers designate the same array (or one past it) with
+    // representable difference and last reachable forward from first.
+    return first == last ? 0 : static_cast<extent_type>(last - first);
+}
+
+template<class Forward>
+constexpr void advance_forward(Forward& first, extent_type count) {
+    // The caller owns a valid reachable range containing count steps.
+    for (; count != 0; --count) ++first;
+}
+
+template<class T>
+constexpr void advance_forward(T*& first, extent_type count) {
+    if (count != 0) first += count;
+}
+
+// The ordinary kernel supports actual writable lvalue elements with
+// move construction and move assignment. Proxy/ADL-specific swap
+// customization is not provided by this internal primitive.
+template<class T>
+constexpr void swap_elements(T& a, T& b) {
+    T temporary(static_cast<T&&>(a));
+    a = static_cast<T&&>(b);
+    b = static_cast<T&&>(temporary);
+}
+
+template<class Bidirectional>
+constexpr void reverse(Bidirectional first, Bidirectional last) {
+    while (first != last) {
+        --last;
+        if (!(first != last)) break;
+        cx::rt::algorithm::swap_elements(*first, *last);
+        ++first;
+    }
+}
+
+// Precondition: a reachable range partitioned by comp(element,value),
+// with extent representable in extent_type. No default comparator or
+// iterator taxonomy is invented; the current actual vendor call has
+// an explicit heterogeneous comparator. The result is the first false.
+template<class Forward, class Value, class Compare>
+constexpr Forward lower_bound(Forward first, Forward last, const Value& value, Compare comp) {
+    extent_type count = cx::rt::algorithm::forward_distance(first, last);
+    while (count != 0) {
+        const extent_type step = count / 2;
+        Forward middle = first;
+        cx::rt::algorithm::advance_forward(middle, step);
+        if (comp(*middle, value)) {
+            ++middle;
+            first = middle;
+            count -= step + 1;
+        } else {
+            count = step;
+        }
+    }
+    return first;
+}
+
+} // namespace cx::rt::algorithm

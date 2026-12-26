@@ -45,3 +45,19 @@ source retains failure evidence and leaves later actions and generations
 not attempted. A blocked receipt is not a completed S40.
 
 Actual first-candidate observations pending the shared authorized run.
+
+## Actual first-candidate result (blocked)
+
+Actual inventory/admission unit rc0 in 0.148564751 s. Complete
+selected Native source inventory: 709 physical required TUs
+(13,837,831 source bytes); Make expansion 184.359039 ms. Actual
+Native CXCfronted version query rc0 50.989411 ms. Real first
+compile dev/cxc.cpp rc1 in 537.503240 ms; precise structured
+preprocess diagnostic at actual dev/cxc_platform.h:3:2,
+"include file not found", original include <cerrno>, complete
+one diagnostic, no omitted diagnostics, no safety summary, no
+object. G1 attempted1/accepted0/notAttempted708, G2 attempted0/
+accepted0/notAttempted709. No actual link, generation binary or
+product test. Actual full-gate wall time 2.246976837 s (rc1);
+the canonical project gate also refused before Native compilation.
+This is an actual blocker, not S40 success.

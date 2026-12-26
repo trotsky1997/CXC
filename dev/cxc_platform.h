@@ -1,6 +1,10 @@
 #pragma once
 
+#if defined(__linux__) && defined(__x86_64__)
+#include "../sdk/runtime/native_descriptor_linux.hpp"
+#else
 #include <cerrno>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -308,10 +312,19 @@ struct Redirect
 
 	static bool replace(int from, int to)
 	{
+#if defined(__linux__) && defined(__x86_64__)
+		// Preserve the actual redirect retry contract; each raw primitive
+		// invocation has bounded work and exposes interruptions precisely.
+		int result;
+		do { result = cxc_native_descriptor::replace(from, to); }
+		while (result == cxc_native_descriptor::interrupted);
+		return result >= 0;
+#else
 		while (dup2(from, to) < 0)
 			if (errno != EINTR)
 				return false;
 		return true;
+#endif
 	}
 
 	static void flush()
@@ -330,8 +343,12 @@ struct Redirect
 			{
 				if (!replace(original[i], i + 1))
 					ok = false;
+#if defined(__linux__) && defined(__x86_64__)
+				(void)cxc_native_descriptor::close_owned(original[i]);
+#else
 				close(original[i]);
 				original[i] = -1;
+#endif
 			}
 		return ok;
 	}
@@ -339,8 +356,17 @@ struct Redirect
 	bool start(const Capture& files)
 	{
 		flush();
+#if defined(__linux__) && defined(__x86_64__)
+		// The stored sentinel stays -1 for all failures; raw errors remain
+		// available at the common primitive boundary.
+		const int out_backup = cxc_native_descriptor::duplicate_cloexec(STDOUT_FILENO);
+		const int err_backup = cxc_native_descriptor::duplicate_cloexec(STDERR_FILENO);
+		original[0] = out_backup < 0 ? -1 : out_backup;
+		original[1] = err_backup < 0 ? -1 : err_backup;
+#else
 		original[0] = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
 		original[1] = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+#endif
 		return original[0] >= 0 && original[1] >= 0 && replace(fileno(files.out), STDOUT_FILENO) &&
 			replace(fileno(files.err), STDERR_FILENO);
 	}

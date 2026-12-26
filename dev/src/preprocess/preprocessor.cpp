@@ -121,7 +121,7 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 	if (options.strict)
 		text += "#define __STRICT_ANSI__ 1\n";
 	const bool freestanding = options.language == SourceLanguage::C ? options.c_freestanding
-																	: target_model::is_bare_wasm(options.target);
+																	: (options.cxx_freestanding || target_model::is_bare_wasm(options.target));
 	text += freestanding ? "#define __STDC_HOSTED__ 0\n" : "#define __STDC_HOSTED__ 1\n";
 	// The native Linux LP64 route does not load the hosted compiler's
 	// target integer predefines. Supply its pointer-width ABI roles from its

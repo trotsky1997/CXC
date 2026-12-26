@@ -65,6 +65,8 @@ struct PreprocessorOptions
 	SourceLanguage language = SourceLanguage::Cxx;
 	target_model::Target target = target_model::Target::Linux;
 	bool c_freestanding = false;
+    // Explicit selected Native C++ freestanding header environment; independent of hosted parser extension support.
+    bool cxx_freestanding = false;
 	bool c_contract_by_default = false;
 	bool atomics_enabled = true;
 	// __CPPGM_AUTHOR__'s string contents.

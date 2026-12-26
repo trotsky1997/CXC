@@ -3,6 +3,7 @@
 #include "native/link/link_input_validation.h"
 #include "native/object/elf_object.h"
 #include "support/archive.h"
+#include <algorithm>
 #include <array>
 #include <map>
 #include <set>
@@ -22,16 +23,18 @@ const std::set<std::string_view> kMemoryExports={"memcpy","memmove","memset","me
 const std::set<std::string_view> kNetworkExports={
     "cx_net_listen","cx_net_connect","cx_net_accept","cx_net_wait","cx_net_send","cx_net_recv",
     "cx_net_shutdown_write","cx_net_close"};
+const std::set<std::string_view> kErrnoExports={"cx_errno_location","cx_errno_from_os","cxcrt_errno_location"};
 const std::set<std::string_view> kSystemExports={
     "cx_sys_fs_open_dir","cx_sys_fs_open_read","cx_sys_fs_open_exclusive","cx_sys_fs_read","cx_sys_fs_write",
-    "cx_sys_fs_sync","cx_sys_fs_close","cx_sys_fs_rename","cx_sys_fs_unlink","cx_sys_env_get","cx_sys_run_task"};
+    "cx_sys_fs_sync","cx_sys_fs_close","cx_sys_fs_rename","cx_sys_fs_unlink","cx_sys_env_get","cx_sys_run_task",
+    "cx_sys_fd_duplicate","cx_sys_fd_replace","cx_sys_fd_flags","cx_sys_fd_close_owned"};
 const std::set<std::string_view> kStringExports={
     "strlen","strnlen","strncmp","strcmp","strchr","strrchr","memchr",
     "wcslen","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr"};
 }
 
 bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
-                                 uint64_t& member_count,std::string& error,bool system,bool network)
+                                 uint64_t& member_count,std::string& error,bool system,bool network,bool freestanding_errno)
 {
     member_count=0;
     error.clear();
@@ -44,12 +47,12 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
     std::string material_error;
     if(!archive::members(bytes,members,material_error))
         return reject(material_error);
-    if((system&&network)||members.size()!=((system||network)?1:kMembers.size()))
-        return reject(network?"must contain exactly loopback.obj":system?"must contain exactly system.obj":"must contain exactly memory.obj and string.obj");
+    if(unsigned(system)+unsigned(network)+unsigned(freestanding_errno)>1||members.size()!=((system||network||freestanding_errno)?1:kMembers.size()))
+        return reject(freestanding_errno?"must contain exactly errno.obj":network?"must contain exactly loopback.obj":system?"must contain exactly system.obj":"must contain exactly memory.obj and string.obj");
     std::map<std::string,size_t> definitions;
     for(size_t i=0;i<members.size();++i) {
         const auto& member=members[i];
-        if(member.name!=(network?std::string_view("loopback.obj"):system?std::string_view("system.obj"):kMembers[i])||member.size==0)
+        if(member.name!=(freestanding_errno?std::string_view("errno.obj"):network?std::string_view("loopback.obj"):system?std::string_view("system.obj"):kMembers[i])||member.size==0)
             return reject("member identity/order must be memory.obj then string.obj");
         // members() already checked representable contained spans. Repeat
         // the cheap span predicate at this independent consumer boundary.
@@ -66,17 +69,35 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
         native::link::LinkInputValidationStats checked;
         if(!native::link::validate_x86_link_input(object,checked,material_error))
             return reject(member.name+": "+material_error);
-        for(const auto& section:object.sections)
-            if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss||
-               section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
-                return reject(member.name+": unexpected TLS or process lifecycle material");
+        uint32_t tls_index=0;size_t tls_sections=0;
+        for(uint32_t j=0;j<object.sections.size();++j) {
+            const auto& section=object.sections[j];
+            if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
+                return reject(member.name+": unexpected process lifecycle material");
+            if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss) {
+                if(!freestanding_errno||section.size!=4||section.align!=4||!section.relocations.empty()||
+                   std::any_of(section.bytes.begin(),section.bytes.end(),[](uint8_t b){return b!=0;}))
+                    return reject(member.name+": unexpected TLS material");
+                tls_index=j;++tls_sections;
+            }
+            if(freestanding_errno&&(section.kind==SectionKind::Data||section.kind==SectionKind::Bss)&&section.size)
+                return reject(member.name+": unexpected non-TLS writable state");
+        }
+        if(freestanding_errno&&tls_sections!=1)return reject(member.name+": requires exactly one four-byte initial-thread TLS slot");
         if(!object.groups.empty())
             return reject(member.name+": unexpected COMDAT material");
-        const auto& expected=network?kNetworkExports:system?kSystemExports:i==0?kMemoryExports:kStringExports;
-        size_t exported=0;
+        const auto& expected=freestanding_errno?kErrnoExports:network?kNetworkExports:system?kSystemExports:i==0?kMemoryExports:kStringExports;
+        size_t exported=0,tls_symbols=0;
         for(size_t n=1;n<object.symbols.size();++n) {
             const auto& symbol=object.symbols[n];
-            if(symbol.binding==Binding::Local)continue;
+            if(symbol.binding==Binding::Local) {
+                if(symbol.type==SymbolType::Tls) {
+                    if(!freestanding_errno||symbol.section!=tls_index||symbol.value||symbol.size!=4)
+                        return reject(member.name+": unexpected local TLS symbol");
+                    ++tls_symbols;
+                }
+                continue;
+            }
             const std::string_view name=object.symbol_name(static_cast<uint32_t>(n));
             if(symbol.section==native::object::kUndefinedSection)
                 return reject(member.name+": unresolved nonlocal symbol "+std::string(name));
@@ -90,6 +111,7 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
                 return reject(member.name+": duplicate export "+std::string(name));
             ++exported;
         }
+        if(freestanding_errno&&tls_symbols!=1)return reject(member.name+": missing unique local TLS identity");
         if(exported!=expected.size())
             return reject(member.name+": required exports are missing");
     }

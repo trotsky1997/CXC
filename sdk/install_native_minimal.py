@@ -55,6 +55,12 @@ SYSTEM_ARCHIVE=SYSTEM_BASE+"/libcxrt-system.a"
 NETWORK_BASE="sysroot/usr/lib/cxc/network"
 NETWORK_HEADER=NETWORK_BASE+"/include/cxc/network.h"
 NETWORK_ARCHIVE=NETWORK_BASE+"/libcxrt-loopback.a"
+ERRNO_BASE="sysroot/usr/lib/cxc/freestanding-errno"
+ERRNO_INCLUDE=ERRNO_BASE+"/include"
+ERRNO_ARCHIVE=ERRNO_BASE+"/libcxrt-errno.a"
+ERRNO_HEADERS=(("native-minimal/freestanding-errno/include/cerrno","cerrno"),
+               ("runtime/include/cx/cerrno.hpp","cx/cerrno.hpp"),
+               ("runtime/include/cx/errno.hpp","cx/errno.hpp"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -139,8 +145,9 @@ def publish_new(source,destination):
         raise OSError(ctypes.get_errno(),"cannot publish a new SDK root",str(destination))
 
 def component_selection(values):
-    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network") for x in values):
+    if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno") for x in values):
         raise ValueError("unsupported or duplicate Native SDK component selection")
+    if values==["freestanding-errno"]:return ["core","freestanding-errno"]
     if values==["network"]:return ["core","network"]
     if values==["system"]:return ["core","system"]
     if values==["core-module"]:return ["core","core-headers","core-module"]
@@ -153,7 +160,7 @@ def main():
     p.add_argument("--root",required=True,type=Path)
     p.add_argument("--target",required=True)
     p.add_argument("--json",action="store_true",required=True)
-    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module, system or network")
+    p.add_argument("--component",action="append",default=[],help="core (default), modules, core-headers, core-module, system, network or freestanding-errno")
     p.add_argument("--cx-include",type=Path,help="explicit CX support include directory for public Core selection")
     a=p.parse_args()
     if a.target!="linux-x64":raise ValueError("unsupported Native SDK target: "+a.target)
@@ -163,7 +170,8 @@ def main():
     core_module="core-module" in selected
     system="system" in selected
     network="network" in selected
-    profile="native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
+    freestanding_errno="freestanding-errno" in selected
+    profile="native-freestanding-errno" if freestanding_errno else "native-network" if network else "native-system" if system else "native-core-module" if core_module else "native-core-headers" if public_headers else "native-modular" if modular else "native-minimal"
     if public_headers != (a.cx_include is not None):
         raise ValueError("explicit --cx-include is required only for a public Core component")
     if public_headers:
@@ -180,6 +188,8 @@ def main():
     version=json.loads(actual([compiler,"--backend=native","--compile-device=cpu","--version","--json"])[0])
     if version.get("frontend")!="CXCfronted" or version.get("sdkDiscoverySchema")!="cxc.native-sdk-discovery.v1" or version.get("sdkAssemblyScope")!="native-sdk-components-v1" or version.get("corePackagingScope")!="native-core-package-v1" or version.get("systemFoundationScope")!="native-system-foundation-v1" or version.get("networkFoundationScope")!="native-loopback-foundation-v1":
         raise ValueError("current Native CXC SDK producer is required")
+    if freestanding_errno and version.get("freestandingErrnoScope")!="native-freestanding-errno-v1":
+        raise ValueError("current Native freestanding errno producer is required")
     stage=Path(tempfile.mkdtemp(prefix=".cxc-native-sdk-",dir=root.parent))
     committed=False
     try:
@@ -286,6 +296,26 @@ def main():
                 network_header_bytes,network_archive_bytes,network_object_bytes,network_elapsed,network_members=header_bytes_selected,len(image),object_bytes,elapsed,1
             else:
                 system_header_bytes,system_archive_bytes,system_object_bytes,system_elapsed,system_members=header_bytes_selected,len(image),object_bytes,elapsed,1
+        errno_header_bytes=errno_archive_bytes=errno_object_bytes=errno_elapsed=errno_members=0
+        if freestanding_errno:
+            for original,name in ERRNO_HEADERS:
+                src=SDK/original
+                size=ordinary(src).st_size
+                if not 0<size<=65536:raise ValueError("invalid genuine freestanding errno header")
+                rel=ERRNO_INCLUDE+"/"+name
+                (stage/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,stage/rel)
+                files[rel]={"kind":"native-errno-header"}
+                errno_header_bytes+=size
+            src=SDK/"runtime/errno.cpp";ordinary(src)
+            obj=build/"errno.obj"
+            _,errno_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
+                "-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+            errno_object_bytes=ordinary(obj).st_size
+            if not 0<errno_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual errno runtime object")
+            image=archive_bytes([("errno.obj",obj.read_bytes())])
+            (stage/ERRNO_ARCHIVE).write_bytes(image);files[ERRNO_ARCHIVE]={"kind":"native-errno-archive"}
+            errno_archive_bytes=len(image);errno_members=1;obj.unlink()
         (stage/"share/cxc/sdk.json").write_text(json.dumps({"schema":"cxc.sdk.v1","profile":profile,
             "version":version["version"],"host":"linux","triple":"x86_64-pc-linux-gnu","frontend":"bin/cxc","sysroot":"sysroot","files":files},separators=(",",":")))
         for name,_ in members:(build/name).unlink()
@@ -303,7 +333,11 @@ def main():
                 (system and d["components"]["system"]["headerExtentBytes"]!=system_header_bytes) or
                 d["work"]["networkHeaderFiles"]!=int(network) or d["work"]["networkArchiveBytes"]!=network_archive_bytes or
                 d["work"]["networkArchiveMembers"]!=network_members or
-                (network and d["components"]["network"]["headerExtentBytes"]!=network_header_bytes)):
+                (network and d["components"]["network"]["headerExtentBytes"]!=network_header_bytes) or
+                d["work"]["errnoHeaderFiles"]!=(len(ERRNO_HEADERS) if freestanding_errno else 0) or
+                d["work"]["errnoArchiveBytes"]!=errno_archive_bytes or
+                d["work"]["errnoArchiveMembers"]!=errno_members or
+                (freestanding_errno and d["components"]["freestanding-errno"]["headerExtentBytes"]!=errno_header_bytes)):
                 raise ValueError("actual Native SDK discovery did not accept complete installation")
             return d
         discovery(stage)
@@ -334,6 +368,8 @@ def main():
             "systemObjectBytes":system_object_bytes,"systemArchiveMembers":system_members,"systemCompileElapsedNs":system_elapsed,
             "networkHeaderFiles":int(network),"networkHeaderBytes":network_header_bytes,"networkArchiveBytes":network_archive_bytes,
             "networkObjectBytes":network_object_bytes,"networkArchiveMembers":network_members,"networkCompileElapsedNs":network_elapsed,
+            "errnoHeaderFiles":len(ERRNO_HEADERS) if freestanding_errno else 0,"errnoHeaderBytes":errno_header_bytes,
+            "errnoArchiveBytes":errno_archive_bytes,"errnoObjectBytes":errno_object_bytes,"errnoArchiveMembers":errno_members,"errnoCompileElapsedNs":errno_elapsed,
             "discovery":discovered},separators=(",",":")))
     finally:
         if not committed and stage.exists():shutil.rmtree(stage)
