@@ -100,6 +100,46 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
         out.put('}');
     }
     out << "]";
+    if(stats.obligation.requested) {
+        const auto& c=stats.obligation;
+        if(!c.closed)return false;
+        out << ",\"runtimeObligationClosure\":{\"schema\":\"cxc.native-runtime-obligations-link.v1\",\"closed\":true,\"caller\":";
+        write_string(out,c.caller_path);
+        out << ",\"providerArchive\":";write_string(out,c.input.selected_archive);
+        out << ",\"providerMember\":\"alloc.obj\",\"runtimeArchive\":";
+        write_string(out,c.input.runtime_archive);
+        out << ",\"runtimeMember\":\"host.obj\",\"runtimeRelocationChecks\":";
+        write_count(out,c.provider.runtime_relocation_checks);
+        out << ",\"function\":";write_string(out,c.record.function);
+        out << ",\"section\":";write_string(out,c.record.section);
+        out << ",\"offset\":";write_count(out,c.record.offset);
+        out << ",\"size\":";write_count(out,c.record.size);
+        out << ",\"extent\":";write_count(out,c.record.extent);
+        out << ",\"binding\":";write_count(out,c.record.binding);
+        out << ",\"visibility\":";write_count(out,c.record.visibility);
+        out << ",\"lowirCorrelation\":";write_count(out,c.record.lowir_correlation);
+        out << ",\"providerSymbolChecks\":";write_count(out,c.provider.symbol_checks);
+        out << ",\"sites\":[";
+        const char* names[]={"malloc","free","cxcrt_allocate","cxcrt_deallocate"};
+        for(unsigned i=0;i<4;++i) {
+            if(i)out.put(',');
+            const auto& r=c.sites[i];
+            if(!r.observed)return false;
+            out << "{\"targetName\":";write_string(out,names[i]);
+            out << ",\"object\":";write_count(out,r.object);
+            out << ",\"section\":";write_count(out,r.section);
+            out << ",\"offset\":";write_count(out,r.offset);
+            out << ",\"targetObject\":";write_count(out,r.target_object);
+            out << ",\"targetSymbol\":";write_count(out,r.target_symbol);
+            out << ",\"place\":";write_count(out,r.place);
+            out << ",\"target\":";write_count(out,r.target);
+            out << ",\"imageOffset\":";write_count(out,r.image_offset);
+            out << ",\"field\":[";
+            for(unsigned j=0;j<4;++j){if(j)out.put(',');write_count(out,r.field[j]);}
+            out << "]}";
+        }
+        out << "]}";
+    }
     if(stats.validated_inputs && stats.validated_image && requested==RelocationDevice::cpu) {
         out << ",\"proof\":{\"scope\":\"native-link-scope-v1\",\"target\":\"linux-x86_64\",\"linker\":\"cxclinker\","
                "\"accepted\":true,\"validatedInputs\":true,\"validatedImage\":true,"

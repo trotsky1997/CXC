@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
 
 #include <algorithm>
@@ -212,6 +213,8 @@ class Validator {
     const std::unordered_set<uint32_t>* division_symbols_;
     NativeStrictMachineResult out_;
     const std::vector<NativeStrictTlsMachineAccess>* tls_;
+    const NativeAllocationMachineIdentity* allocation_;
+    bool allocation_seen_=false;
     std::unordered_map<uint64_t,NativeStrictTlsMachineAccess> tls_remaining_;
     std::vector<std::vector<const MachineFunctionRange*>> by_section_;
     std::vector<std::vector<const Relocation*>> relocs_;
@@ -377,6 +380,21 @@ class Validator {
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
         const uint64_t end=range.offset+range.size;
+        if(allocation_&&range.lowir_symbol==allocation_->range.lowir_symbol) {
+            const auto& expected=allocation_->range;
+            if(allocation_seen_||range.object_symbol!=expected.object_symbol||range.section!=expected.section||
+               range.offset!=expected.offset||range.size!=expected.size)
+                return reject("provisional allocation machine range identity differs",range.object_symbol,range.offset);
+            const auto checked=check_native_allocation_machine(object_,*allocation_);
+            if(!checked.covered())return reject(checked.unsupported.c_str(),range.object_symbol,range.offset);
+            std::size_t count=0;
+            while(ri<relocs.size()&&relocs[ri]->offset<end){++ri;++count;}
+            if(count!=checked.relocations)
+                return reject("provisional allocation relocations differ from owned range",range.object_symbol,range.offset);
+            allocation_seen_=true;
+            out_.instructions+=checked.instructions;out_.code_bytes+=checked.bytes;
+            out_.branch_checks+=checked.branches;++out_.functions;return true;
+        }
         std::vector<uint8_t> starts(static_cast<std::size_t>(range.size),0);
         std::vector<uint64_t> local_targets;
         Transfer final=Transfer::None;
@@ -421,7 +439,8 @@ class Validator {
         ++out_.functions;return true;
     }
 public:
-    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls):object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls){}
+    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation)
+        :object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls),allocation_(allocation){}
     NativeStrictMachineResult run() {
         if(!check_object()||!check_ranges())return std::move(out_);
         if(tls_)for(const auto& e:*tls_) {
@@ -449,6 +468,9 @@ public:
                 reject("native machine relocation lacks owned instruction",kNone,relocs[ri]->offset);return std::move(out_);
             }
         }
+        if(allocation_&&!allocation_seen_) {
+            reject("provisional allocation has no matched actual retained machine function");return std::move(out_);
+        }
         for(const auto& [key,use]:tls_remaining_)if(use.reads||use.writes) {
             reject("checked TLS memory access has no emitted relocation witness");break;
         }
@@ -457,7 +479,7 @@ public:
 };
 }
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
-                                                       const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols,const std::vector<NativeStrictTlsMachineAccess>* tls) {
-    return Validator(object,ranges,division_symbols,tls).run();
+                                                       const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation) {
+    return Validator(object,ranges,division_symbols,tls,allocation).run();
 }
 }

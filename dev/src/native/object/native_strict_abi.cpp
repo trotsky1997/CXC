@@ -45,6 +45,12 @@ class Check {
     const Function& machine_;
     const uint32_t symbol_;
     NativeStrictAbiResult out_;
+    const NativeStrictAllocationAbiIdentity* allocation_;
+    std::size_t allocation_calls_=0,release_calls_=0;
+    bool allocation_boundary(uint32_t symbol) const {
+        return allocation_&&symbol_==allocation_->function&&
+            (symbol==allocation_->allocate||symbol==allocation_->release);
+    }
     std::unordered_map<uint32_t,Boundary> boundaries_;
     std::unordered_set<uint32_t> planned_;
     std::size_t work_remaining_=kWorkLimit;
@@ -66,7 +72,9 @@ class Check {
             reject("ABI call symbol outside actual unit");return nullptr;
         }
         const auto& s=program_.symbols[symbol];
-        if(s.kind!=lowir::SymbolKind::FunctionDefinition||
+        const bool external=allocation_boundary(symbol);
+        const bool alloc=external&&symbol==allocation_->allocate;
+        if(s.kind!=(external?lowir::SymbolKind::FunctionDeclaration:lowir::SymbolKind::FunctionDefinition)||
            s.detail>=program_.functions.size()||!s.name||s.name>=program_.names.size()||
            (s.metadata.object&&s.metadata.object>=program_.names.size())||
            (s.metadata.linkage!=ir_model::LLM_DEFAULT&&s.metadata.linkage!=ir_model::LLM_C)) {
@@ -80,18 +88,28 @@ class Check {
         if(sig.parameter_count>kMaxParameters||
            sig.first_parameter>program_.parameters.size()||
            sig.parameter_count>program_.parameters.size()-sig.first_parameter||
-           !closed_scalar(sig.result,true)||sig.boundary.arity!=ir_model::CAM_FIXED||
-           sig.boundary.returns!=ir_model::CRM_DEFAULT||sig.boundary.noalias_result||
+           (!(external&&alloc&&sig.result==Type::pointer(8))&&!closed_scalar(sig.result,true))||
+           sig.boundary.arity!=ir_model::CAM_FIXED||
+           sig.boundary.returns!=ir_model::CRM_DEFAULT||(sig.boundary.noalias_result&&!alloc)||
            sig.boundary.this_return||sig.boundary.result_classes||
            sig.boundary.result_shape!=ir_model::AggregateShape{}||sig.boundary.result_shape.reserved) {
             reject("ABI signature outside fixed direct scalar boundary");return nullptr;
+        }
+        if(external&&(s.metadata.linkage!=ir_model::LLM_C||s.metadata.binding==ir_model::SBM_INTERNAL||
+           s.metadata.binding==ir_model::SBM_WEAK||program_.functions[s.detail].body||
+           sig.boundary.unwind!=ir_model::CUM_NO||sig.parameter_count!=1||
+           sig.result!=(alloc?Type::pointer(8):Type::scalar(TypeKind::Void))||
+           program_.parameters[sig.first_parameter].type!=(alloc?Type::scalar(TypeKind::I64):Type::pointer(8)))) {
+            reject("provisional allocation ABI lacks exact selected fixed C declaration");return nullptr;
         }
         if(!work(sig.parameter_count+1))return nullptr;
         for(uint32_t i=0;i<sig.parameter_count;++i) {
             const auto& p=program_.parameters[sig.first_parameter+i];
             const bool borrow=p.type==Type::pointer(8)&&p.pass==ir_model::PPM_BY_ADDRESS&&
                 (p.object_bytes==1||p.object_bytes==4);
-            if((!borrow&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+            const bool release_pointer=external&&!alloc&&i==0&&p.type==Type::pointer(8)&&
+                p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
+            if((!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
                p.alias!=ir_model::PALM_DEFAULT||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
@@ -150,6 +168,9 @@ class Check {
     }
     bool check_plans() {
         if(machine_.abi_calls.size()>kWorkLimit)return reject("ABI outgoing plan resource limit");
+        if(allocation_&&symbol_==allocation_->function&&
+           (allocation_->allocate==allocation_->release||machine_.abi_calls.size()!=2))
+            return reject("provisional allocation needs exactly two selected outgoing ABI plans");
         for(const auto& call:machine_.abi_calls) {
             if(!work())return false;
             const auto* b=boundary(call.symbol);
@@ -160,6 +181,9 @@ class Check {
                call.return_register!=(returns?RAX:kNoReg)||
                call.argument_mask!=b->mask||call.stack_bytes!=b->stack_bytes)
                 return reject("actual selected outgoing ABI call plan mismatches target signature");
+            if(allocation_&&symbol_==allocation_->function&&
+                (!allocation_boundary(call.symbol)||planned_.count(call.symbol)))
+                return reject("provisional allocation ABI has extra or duplicate planned call");
             planned_.insert(call.symbol);
         }
         return true;
@@ -181,6 +205,9 @@ class Check {
            (inst.flags&~(MF_UNWIND_NO|MF_COLD))|| (inst.sub&0xc0))
             return reject("unsupported indirect or nondefault MIR call boundary");
         const auto target=inst.ops[0].symbol;
+        if(allocation_&&symbol_==allocation_->function&&
+           (!allocation_boundary(target)||inst.op!=Op::Call||!(inst.flags&MF_UNWIND_NO)))
+            return reject("provisional allocation has nonselected or potentially unwinding actual call");
         const auto* b=boundary(target);
         if(!b)return false;
         if(!planned_.count(target)||inst.aux!=b->mask||inst.aux2!=b->stack_bytes||
@@ -206,6 +233,10 @@ class Check {
             ++out_.return_checks;
         }
         if(!work(b->signature->parameter_count+1))return false;
+        if(allocation_boundary(target)) {
+            if(target==allocation_->allocate)++allocation_calls_;else ++release_calls_;
+            if(allocation_calls_>1||release_calls_>1)return reject("duplicate provisional allocation ABI call");
+        }
         count_arguments(*b);++out_.calls;++out_.return_checks;
         return true;
     }
@@ -278,16 +309,21 @@ class Check {
         return true;
     }
 public:
-    Check(const lowir::Program& p,uint32_t symbol,const Function& f):program_(p),machine_(f),symbol_(symbol){}
+    Check(const lowir::Program& p,uint32_t symbol,const Function& f,const NativeStrictAllocationAbiIdentity* allocation)
+        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation){}
     NativeStrictAbiResult run() {
         const auto* own=boundary(symbol_);
-        if(own&&check_entry(*own)&&check_plans()&&check_mir(*own))++out_.functions;
+        if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)) {
+            if(allocation_&&symbol_==allocation_->function&&
+               (allocation_calls_!=1||release_calls_!=1))reject("provisional allocation ABI plan and actual calls differ");
+            else ++out_.functions;
+        }
         return std::move(out_);
     }
 };
 }
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
-                                                const Function& function) {
-    return Check(program,symbol,function).run();
+                                                const Function& function,const NativeStrictAllocationAbiIdentity* allocation) {
+    return Check(program,symbol,function,allocation).run();
 }
 }

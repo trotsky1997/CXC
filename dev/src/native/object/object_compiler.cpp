@@ -605,7 +605,9 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
     mir_.record_abi_calls=stats_.strict_machine;
     auto check_abi=[&] {
         if(!stats_.strict_machine)return;
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_);
+        const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
+            &stats_.provisional_allocation_abi:nullptr;
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation);
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
         stats_.abi_parameter_checks+=proof.parameter_checks;

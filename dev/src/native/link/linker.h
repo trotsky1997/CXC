@@ -7,6 +7,9 @@
 #include "native/object/object_file.h"
 #include "native/link/gpu_relocations.h"
 #include "native/link/runtime_library.h"
+#include "native/link/native_strict_runtime_obligation.h"
+#include "native/object/native_runtime_obligation_record.h"
+#include <array>
 #include "native/link/gpu_archives.h"
 #include "native/target.h"
 #include "support/telemetry.h"
@@ -64,8 +67,25 @@ struct DeviceSymbolBatch
 	std::string reason;
 };
 
+// Final link correlation is not a standalone Strict source proof.
+struct RuntimeObligationSite {
+    uint32_t object=UINT32_MAX,section=UINT32_MAX,target_object=UINT32_MAX,target_symbol=UINT32_MAX;
+    uint64_t offset=0,place=0,target=0,image_offset=0;
+    std::array<uint8_t,4> field{};
+    bool observed=false;
+};
+struct RuntimeObligationClosure {
+    bool requested=false,closed=false;
+    link::NativeAllocationInputObligation input;
+    link::NativeAllocationProviderBinding provider;
+    NativeRuntimeAllocationRecord record;
+    std::string caller_path;
+    std::array<RuntimeObligationSite,4> sites{};
+};
+
 struct LinkStats
 {
+    RuntimeObligationClosure obligation;
 	telemetry::Counter objects = 0;
 	telemetry::Counter sections = 0;
 	telemetry::Counter discarded_groups = 0;

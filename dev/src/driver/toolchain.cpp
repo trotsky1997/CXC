@@ -6,6 +6,7 @@
 #include "driver/native_module_import.h"
 #include "driver/native_diagnostic_facts.h"
 #include "sema/native_typed_facts.h"
+#include "native/object/native_runtime_obligation_record.h"
 #include "sema/native_module_provider.h"
 #include "driver/native_module_batch.h"
 #include "driver/native_module_batch_registry.h"
@@ -365,6 +366,8 @@ struct Invocation
 	std::string compile_facts_output;
 	bool native_strict = false;
     bool strict_program=false;
+    bool provisional_runtime=false;
+    sema::NativeAllocationRoleSource provisional_role;
     std::string strict_module_manifest;
     NativeStrictModuleProgram* module_program=nullptr;
     std::string ownership_facts;
@@ -1867,6 +1870,18 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             continue;
         }
         const auto& body = *function.body;
+        if(report.provisional_runtime&&index==report.provisional_function_index) {
+            report.provisional_lowir=check_native_allocation_lifetime_lowir(program,report.provisional_allocation);
+            if(!report.provisional_lowir.covered()||report.provisional_lowir.extent!=report.provisional_extent) {
+                report.findings.push_back(location(function.location,"CXN0001",
+                    "unsupported provisional allocation Lowered lifetime: "+report.provisional_lowir.unsupported,true));
+                continue;
+            }
+            ++report.initialized_functions;
+            // Distinct actual allocation proof counters, not fabricated
+            // scalar partition cells/nodes; other bodies use existing CFG.
+            continue;
+        }
         // Bound the materialized partition graph *before* constructing it.
         // One seed per graph, and at most one node per physical instruction.
         const auto found=objects.find(index);
@@ -2266,6 +2281,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return false;
                 }
             }
+            sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
             std::vector<sema::NativeStrictCallEdge> static_member_calls;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
@@ -2300,7 +2316,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership);
+                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
+                    invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                if(invocation.provisional_runtime) {
+                    provisional_source=result.provisional_allocation;
+                    strict->provisional_role_declarations=result.provisional_allocation_role_declarations;
+                    if(provisional_source.private_cell)selected_loan_slots.insert(provisional_source.private_cell);
+                }
                 if(program_unit&&program_unit->support) {
                     if(result.checked_functions.empty()) {
                         std::cerr<<"ERROR: Strict module support requires actual checked scalar definitions\n";return false;
@@ -2979,7 +3001,24 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots,view_slots;
                 std::unordered_set<const sema::VariableEntity*> view_owners;
                 for(const auto& call:array_view_calls)view_owners.insert(call.owner);
+                std::size_t provisional_cells=0;
                 for(const auto& o:object_slots) {
+                    if(invocation.provisional_runtime&&o.variable==provisional_source.private_cell) {
+                        const auto f=emitted_entities.find(provisional_source.function);
+                        const auto sym=emitted_symbols.find(provisional_source.function);
+                        const auto alloc=lowering.existing_function_symbol(provisional_source.allocate);
+                        const auto free=lowering.existing_function_symbol(provisional_source.release);
+                        if(++provisional_cells!=1||f==emitted_entities.end()||sym==emitted_symbols.end()||
+                           alloc>=program.symbols.size()||free>=program.symbols.size()||!o.body||
+                           f->second>=program.functions.size()||program.functions[f->second].body.get()!=o.body||
+                           o.slot>=o.body->slots.size()||o.body->slots[o.slot].type!=lowir::Type::pointer(8)) {
+                            object_error("provisional allocation lacks exact actual source cell and lowered call identities");continue;
+                        }
+                        strict->provisional_allocation={sym->second,alloc,free,o.slot};
+                        strict->provisional_function_index=f->second;
+                        strict->provisional_extent=provisional_source.extent;
+                        continue;
+                    }
                     if(selected_loan_slots.count(o.variable)) {
                         if(!loan_slots.emplace(o.variable,&o).second)object_error("duplicate physical lexical loan slot identity");
                         continue;
@@ -3100,6 +3139,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     objects.erase(it);
                 }
+                if(invocation.provisional_runtime&&provisional_cells!=1)
+                    object_error("provisional allocation did not lower one checked private lexical cell");
                 for(const auto& call:array_view_calls) {
                     const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);
                     const auto o=view_slots.find(call.owner);
@@ -3319,6 +3360,11 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
     }
     auto content=[](const ObjectFile& file,const Section& sec) {
         const char* name=file.string(sec.name);
+        // This one nonloaded payload must survive exact serialization.
+        // The independent record reader still revalidates all actual
+        // function/call identities and machine bytes after roundtrip.
+        if(sec.kind==SectionKind::Metadata&&
+           std::strcmp(name,native::native_runtime_obligation_section)==0)return true;
         return sec.kind!=SectionKind::Null && sec.kind!=SectionKind::Metadata &&
             sec.kind!=SectionKind::MetadataStrings && !sec.elf_note &&
             std::strcmp(name,".eh_frame")!=0 && std::strncmp(name,".gcc_except_table",17)!=0;
@@ -3387,7 +3433,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	native::ObjectStats stats;
 	stats.clocks = invocation.stats;
 	stats.census = invocation.function_census;
-    stats.strict_machine = invocation.native_strict;
+    const bool proof_audit=invocation.native_strict||invocation.provisional_runtime;
+    stats.strict_machine = proof_audit;
 	const bool arm = target_model::is_aarch64(invocation.target);
 	const PreprocessorOptions& options = source_group_preprocessor(sources, invocation);
 	std::unique_ptr<native::ObjectBuilder> builder;
@@ -3404,13 +3451,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = !invocation.native_strict && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !proof_audit && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
-	lowering.set_debug_locations(invocation.native_strict || invocation.debug_info || !invocation.compile_facts_output.empty());
+	lowering.set_debug_locations(proof_audit || invocation.debug_info || !invocation.compile_facts_output.empty());
 	lowering.set_debug_types(invocation.debug_types);
 	lowering.set_host_objects(eh_model == native::EhModel::Host);
 	lowering.set_macho_objects(target_model::is_darwin(invocation.target));
@@ -3424,6 +3471,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	UnitWork work;
 	const Input* input = sources.begin;
     NativeStrictReport strict;
+    strict.provisional_runtime=invocation.provisional_runtime;
 	try
 	{
 		auto unit_start = start;
@@ -3433,14 +3481,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
-			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, invocation.native_strict ? &strict : nullptr,
-                invocation.native_strict ? &strict_dependencies : nullptr, invocation.native_strict ? &strict_objects : nullptr,
-                invocation.native_strict ? &mutable_regions : nullptr,invocation.native_strict ? &integer_functions : nullptr))
+			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
+                proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
+                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
 		}
-        if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
+        if (invocation.syntax_only && invocation.compile_facts_output.empty() && !proof_audit)
             return true;
         lowering.finish();
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
@@ -3484,7 +3532,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         }
         std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols,checked_division_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
-        if (invocation.native_strict) {
+        if (proof_audit) {
             // A checked narrow source body is not permission to introduce an
             // unproved exception/runtime initializer or thread-local effect.
             std::unordered_set<uint32_t> checked_tls_symbols;
@@ -3508,6 +3556,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
+            if(invocation.provisional_runtime) {
+                const auto& ids=strict.provisional_allocation;
+                if(!strict.provisional_lowir.covered()) {
+                    strict.findings.push_back({"CXN0001","missing provisional allocation LowIR coverage",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                stats.provisional_allocation_abi={ids.function,ids.allocate,ids.release};
+            }
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
                                                         strict.runtime_function_indices.end());
             for(uint32_t s=0;s<program.symbols.size();++s)
@@ -3540,7 +3596,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if (invocation.syntax_only) return true;
         }
         optimize_unit(program, invocation, eh_model, options.language);
-        if(invocation.native_strict) {
+        if(proof_audit) {
             lowir::Diagnostic invalid;
             if(!lowir::validate_constructed_program(program,invalid)) {
                 strict.findings.push_back({"CXN0001","invalid LowIR before machine selection: "+lowir::describe(program,invalid),input->name,0,0,true});
@@ -3574,7 +3630,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		}
 		else
 			builder->finish(object);
-        if(invocation.native_strict) {
+        if(proof_audit) {
             // Actual retained or pruned range accounting must exhaust the
             // checked selection inputs exactly. No source names or counts
             // substitute for actual function identity.
@@ -3655,8 +3711,36 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(i==tls_object_symbols.end())return fail("private TLS machine access lacks actual object symbol");
                 tls_machine_accesses.push_back({use.function,i->second,tls_unsigned.at(use.symbol),use.reads,use.writes});
             }
+            native::NativeAllocationMachineIdentity allocation_machine;
+            if(invocation.provisional_runtime) {
+                const auto& ids=strict.provisional_allocation;
+                allocation_machine.extent=strict.provisional_extent;
+                for(const auto& range:stats.retained_machine_ranges)if(range.lowir_symbol==ids.function) {
+                    if(allocation_machine.range.lowir_symbol!=UINT32_MAX)return fail("duplicate provisional allocation machine range");
+                    allocation_machine.range=range;
+                }
+                auto actual_external=[&](uint32_t symbol) {
+                    if(symbol>=program.symbols.size())return UINT32_MAX;
+                    const auto& s=program.symbols[symbol];
+                    if(s.kind!=lowir::SymbolKind::FunctionDeclaration||s.metadata.linkage!=ir_model::LLM_C)return UINT32_MAX;
+                    const auto name=program.spelling(s.metadata.object?s.metadata.object:s.name);
+                    uint32_t found=UINT32_MAX;
+                    for(uint32_t i=1;i<object.symbols.size();++i)
+                        if(std::string_view(object.symbol_name(i))==name) {
+                            if(found!=UINT32_MAX)return UINT32_MAX;
+                            found=i;
+                        }
+                    return found;
+                };
+                allocation_machine.allocation_symbol=actual_external(ids.allocate);
+                allocation_machine.release_symbol=actual_external(ids.release);
+                if(allocation_machine.range.lowir_symbol==UINT32_MAX||
+                   allocation_machine.allocation_symbol==UINT32_MAX||allocation_machine.release_symbol==UINT32_MAX)
+                    return fail("provisional allocation actual object/LowIR external symbol identity missing");
+            }
             const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
-                tls_machine_accesses.empty()?nullptr:&tls_machine_accesses);
+                tls_machine_accesses.empty()?nullptr:&tls_machine_accesses,
+                invocation.provisional_runtime?&allocation_machine:nullptr);
             strict.tls_relocation_checks=machine.tls_relocation_checks;
             strict.machine_functions=machine.functions;
             strict.machine_instructions=machine.instructions;
@@ -3674,11 +3758,29 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.validated_machine=true;
             std::vector<uint8_t> image;
             std::string error;
+            if(invocation.provisional_runtime) {
+                if(!native::append_native_runtime_allocation_record(object,allocation_machine,error))
+                    return fail("provisional allocation metadata: "+error);
+                strict.provisional_machine=true;
+            }
             if(!strict_elf_roundtrip(object,image,error))
                 return fail("native ELF verification failed: "+error);
             strict.object_bytes=image.size();
             strict.validated_object=true;
-            if(!strict_result(invocation,strict))return false;
+            if(invocation.provisional_runtime) {
+                native::object::ObjectFile decoded;
+                if(!native::object::decode_elf_object(image,decoded,error))return fail(error);
+                const auto record=native::read_native_runtime_allocation_record(decoded);
+                if(record.status!=native::NativeRuntimeRecordStatus::physical_candidate||
+                   record.record.lowir_correlation!=strict.provisional_allocation.function)
+                    return fail("actual serialized provisional object obligation mismatch");
+                strict.provisional_record=record.record;
+                std::ofstream out(invocation.ownership_facts,std::ios::binary);
+                const bool written=out&&strict.write_provisional(out,sources.begin->name,
+                    invocation.report_original_object,invocation.native_sdk.cstdlib_archive,invocation.provisional_role);
+                out.close();
+                if(!written||!out)return fail("cannot stage complete nonfinal runtime obligation receipt");
+            } else if(!strict_result(invocation,strict))return false;
             if(facts_transaction && !facts_transaction->commit()) {
                 std::cerr<<"ERROR: cannot publish native compile facts\n";return false;
             }
@@ -4230,7 +4332,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
         side_dependencies_path(invocation,input.name):std::string{};
     // Validate every destination before even reserving sibling staging files.
     const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
-        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output};
+        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output,
+        invocation.provisional_runtime?invocation.ownership_facts:std::string{}};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -4241,8 +4344,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
             if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
                 throw InvocationError("native facts output aliases an imported BMI");
     }
-    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts;
-    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts,&cpp2_facts};
+    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts,provisional;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts,&cpp2_facts,&provisional};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
@@ -4265,6 +4368,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         if(invocation.dependencies.targets.empty())invocation.dependencies.targets.push_back(original);
     }
     if(!paths[5].empty())invocation.compile_facts_output=compile_facts.stage();
+    if(invocation.provisional_runtime)invocation.ownership_facts=provisional.stage();
     bool ok=false;
     try {
         if(importer) {
@@ -4273,9 +4377,9 @@ int compile_native_reports(Invocation& invocation,bool importer)
         } else {
             native::object::ObjectFile obj;std::vector<uint8_t> verified;
             ok=compile_input(input,invocation,object_eh_model(original),obj,nullptr,
-                             invocation.native_strict?&verified:nullptr);
+                             (invocation.native_strict||invocation.provisional_runtime)?&verified:nullptr);
             if(ok) {
-                if(invocation.native_strict) {
+                if(invocation.native_strict||invocation.provisional_runtime) {
                     std::ofstream f(object.stage(),std::ios::binary);
                     f.write(reinterpret_cast<const char*>(verified.data()),verified.size());f.close();
                     ok=bool(f)&&!verified.empty();
@@ -4579,6 +4683,10 @@ int link_mode(const Invocation& invocation)
 	objects.reserve(invocation.inputs.size() + 2);
 	native::LinkStats stats;
     native::link::ArchiveSelectionState archive_selection;
+    uint32_t obligation_cstdlib_begin=UINT32_MAX,obligation_cstdlib_end=UINT32_MAX;
+    uint32_t obligation_stdio_begin=UINT32_MAX,obligation_stdio_end=UINT32_MAX;
+    std::size_t obligation_user_inputs=0;
+    bool obligation_only_objects=true;
 	auto relocation_device = native::link::RelocationDevice::cpu;
 	if (invocation.preprocessor.source_lex.compile_device == cxc::gpu_compile::Device::gpu)
 		relocation_device = native::link::RelocationDevice::gpu;
@@ -4608,6 +4716,7 @@ int link_mode(const Invocation& invocation)
 	{
 		if (next == sources.begin)
 		{
+            obligation_only_objects=false;
 			objects.emplace_back();
 			if (!compile_native_sources(sources, invocation, eh_model, objects.back())) {
 #if CPPGM_TELEMETRY_ENABLED
@@ -4619,6 +4728,11 @@ int link_mode(const Invocation& invocation)
 			continue;
 		}
 		const Input& input = *next++;
+        const bool selected=input.sdk_runtime||input.sdk_system||input.sdk_network||input.sdk_errno||
+            input.sdk_stdio||input.sdk_cstdlib||input.sdk_output||input.sdk_functional||
+            input.sdk_platform||input.sdk_process||input.sdk_memory||input.sdk_stdexcept||
+            input.sdk_worker||input.sdk_system_error||input.sdk_fs_paths;
+        if(!selected){++obligation_user_inputs;obligation_only_objects &= input.kind==Input::Kind::Object;}
 		if (input.kind == Input::Kind::Source || input.kind == Input::Kind::LowIR ||
 			input.kind == Input::Kind::Assembly)
 		{
@@ -4675,6 +4789,7 @@ int link_mode(const Invocation& invocation)
 		if (invocation.target == native::Target::Linux || target_model::is_aarch64(invocation.target))
 		{
 			native::link::ArchiveDeviceBatch archive;
+            const auto append_begin=objects.size();
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
@@ -4749,6 +4864,11 @@ int link_mode(const Invocation& invocation)
                 if(input.sdk_cstdlib) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.cstdlib_archive_members)
                         throw InvocationError("actual Native freestanding cstdlib archive member closure differs");
+                    if(append_begin>UINT32_MAX || objects.size()>UINT32_MAX ||
+                       obligation_cstdlib_begin!=UINT32_MAX)
+                        throw InvocationError("duplicate or oversized selected cstdlib object interval");
+                    obligation_cstdlib_begin=static_cast<uint32_t>(append_begin);
+                    obligation_cstdlib_end=static_cast<uint32_t>(objects.size());
                     stats.sdk_cstdlib_archive=invocation.native_sdk.cstdlib_archive;
                     stats.sdk_cstdlib_members_decoded=archive.member_decodes;
                     stats.sdk_cstdlib_members_selected=archive.selected_members;
@@ -4756,6 +4876,11 @@ int link_mode(const Invocation& invocation)
                 if(input.sdk_stdio) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.stdio_archive_members)
                         throw InvocationError("actual Native freestanding stdio archive member closure differs");
+                    if(append_begin>UINT32_MAX || objects.size()>UINT32_MAX ||
+                       obligation_stdio_begin!=UINT32_MAX)
+                        throw InvocationError("duplicate or oversized selected stdio object interval");
+                    obligation_stdio_begin=static_cast<uint32_t>(append_begin);
+                    obligation_stdio_end=static_cast<uint32_t>(objects.size());
                     stats.sdk_stdio_archive=invocation.native_sdk.stdio_archive;
                     stats.sdk_stdio_members_decoded=archive.member_decodes;
                     stats.sdk_stdio_members_selected=archive.selected_members;
@@ -4826,6 +4951,32 @@ int link_mode(const Invocation& invocation)
 	}
 	std::string error;
     const bool native_proof=invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu;
+    // A metadata row is correlation only. Re-decode and independently
+    // bind the actual selected archive append interval before linking.
+    for(uint32_t i=0;i<objects.size();++i) {
+        auto row=native::read_native_runtime_allocation_record(objects[i]);
+        if(row.status==native::NativeRuntimeRecordStatus::absent)continue;
+        if(row.status!=native::NativeRuntimeRecordStatus::physical_candidate ||
+           stats.obligation.requested||i!=0||!native_proof||
+           invocation.link_facts_output.empty()||!invocation.sdk_cstdlib||
+           invocation.no_startfiles||invocation.no_standard_libraries||
+           obligation_cstdlib_begin==UINT32_MAX||obligation_cstdlib_end==UINT32_MAX)
+            throw InvocationError("native provisional runtime obligation input closure refused");
+        auto& closure=stats.obligation;
+        closure.requested=true;closure.record=std::move(row.record);
+        closure.caller_path=objects[i].path;
+        closure.input.caller=i;closure.input.machine=row.machine;
+        closure.input.selected_begin=obligation_cstdlib_begin;
+        closure.input.selected_end=obligation_cstdlib_end;
+        closure.input.selected_archive=stats.sdk_cstdlib_archive;
+        closure.input.runtime_begin=obligation_stdio_begin;
+        closure.input.runtime_end=obligation_stdio_end;
+        closure.input.runtime_archive=stats.sdk_stdio_archive;
+        closure.provider=native::link::bind_native_allocation_provider(objects,closure.input);
+        if(!closure.provider.covered())throw InvocationError(closure.provider.unsupported);
+    }
+    if(stats.obligation.requested&&(!obligation_only_objects||obligation_user_inputs!=1))
+        throw InvocationError("runtime obligation requires exactly one original explicit input object");
     NativeLinkTransactionFile image,facts_stage;
     if(native_proof && (!image.prepare(output,error) ||
         (!invocation.link_facts_output.empty() && !facts_stage.prepare(invocation.link_facts_output,error)))) {
@@ -5449,7 +5600,26 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         throw InvocationError("native facts require one Linux x86-64 CPU C++ -c source and explicit object output");
     if (!invocation.safety_report_output.empty() && !invocation.native_strict)
         throw InvocationError("Native safety report requires strict mode");
-    if(invocation.strict_program||!invocation.ownership_facts.empty()) {
+    if(!invocation.native_strict&&!invocation.strict_program&&!invocation.ownership_facts.empty()) {
+        if(!ends_with(invocation.output,".obj"))
+            throw InvocationError("provisional runtime obligation requires explicit .obj Course object output");
+        if(!invocation.sdk_cstdlib||!invocation.compile_only||invocation.typed_facts_output.empty()||
+           invocation.dependency_facts_output.empty()||invocation.inputs.size()!=1||
+           invocation.inputs.front().kind!=Input::Kind::Source||invocation.optimizer.level!=0||
+           provider||importer||invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||
+           invocation.x86_code.assembly_text||invocation.whole_source_lto||invocation.zero_automatic_variables||
+           invocation.ignore_narrowing||!invocation.link_facts_output.empty()||invocation.native_sdk.cstdlib_archive_image.empty())
+            throw InvocationError("provisional runtime obligation audit requires selected runtime, ordinary one-source -O0 -c, typed/dependency/ownership facts");
+        const auto header=invocation.native_sdk.cstdlib_include_dir+"/cx/native_allocation_api.hpp";
+        for(const auto& h:invocation.native_sdk.header_inputs)if(h.path==header) {
+            if(!invocation.provisional_role.path.empty())throw InvocationError("duplicate selected runtime allocation role");
+            invocation.provisional_role={h.path,h.text,h.device,h.inode};
+        }
+        if(invocation.provisional_role.path.empty())
+            throw InvocationError("selected SDK lacks exact pinned runtime allocation role");
+        invocation.provisional_runtime=true;
+    }
+    if(!invocation.provisional_runtime&&(invocation.strict_program||!invocation.ownership_facts.empty())) {
         if(!invocation.strict_program||!invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
            invocation.ownership_facts.empty()||invocation.safety_report_output.empty()||invocation.output.empty()||
            invocation.inputs.size()<2||invocation.inputs.size()>32||invocation.target!=native::Target::Linux||

@@ -510,3 +510,39 @@ refusals (last only resumed). Installed3 action positive accepted.
 Original CX main crossed set to sstream, 2.804576414 s. Original
 cxrt now first type_traits_core.hpp12:10 template basic substitution,
 3.457406399 s, no object/link/target. No full product acceptance.
+
+## CP34 actual selected allocation transaction and independent CFG
+
+Provisional bounded lexical allocation resource proof now passes real
+selected CXC compile/link/target42 and controls (21 actual actions).
+Earlier real refusals preserved: private spill typed access, null
+constant, physical .o Host vs .obj Course and serialized reserved
+metadata. Exact supported LowIR typed store/load and Copy ptr zero,
+actual selected roles, precise four final physical call sites and
+reserved metadata roundtrip, object2888 B/image4096 B, 5 objects/
+27 relocations, actual 72 B map/release. No blanket allocator proof.
+Initial coherent 37 path maintenance attempt114 CXX starts/no link
+98.588731552 s failed incomplete SemanticGraph; exact include
+resume5 CXX+link6.319391969 s. Three subsequent causal exact
+corrections1 CXX+link7.734000990 s,1+link7.954010688 s,
+1+link18.541412403 s, then reserved reader2+link16.704695519 s,
+actual final35482528 B compiler and matching SDK36130502 B/.643325965 s.
+Config stamps remained unchanged. Two affected host units actual
+20/23 cases passed, not Native product proofs.
+Actual independent control dependence ordinary production source
+crossed queue, two failed direct source attempts retained, corrected
+4 actions6.796456163 s target42, 555 exact matched mappings/releases,
+9 real graph cases. Not part of this allocation maintenance producer:
+separate actual ordinary source evidence on CP33 selected SDK.
+Actual original lowir_cfg.cpp distinct CPU Strict compile-only row
+5272 B refused missing vector member emplace_back line32:11 in
+2.833060561 s, no object/link/target/GPU.
+Actual coherent current CX maintenance 101 differing inputs of3521
+compared, first63 CXX progress/PCH1/2 links and actual regen1
+88.403778742 s failed catalog private name ambiguity, exact rename
+resume458 CXX+3links455.228741450 s/PCH0, actual schema embed
+1 CXX+link23.233648922 s/PCH0/regen1. Final56820504 B CX.
+Fresh actual selected CX transaction first refused unknown schema
+field; corrected canonical schema actual target42 and six refusals
+PASS, 7 actual actions, 4.194331236 s child total, exact prior bytes
+preserved, actual 72 B measured map/release. No full Native generation.

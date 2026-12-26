@@ -4,6 +4,7 @@
 #include <map>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 
 #include "native/image/executable_file.h"
 #include "native/link/runtime_library.h"
@@ -165,6 +166,9 @@ private:
     bool tls_offset(uint32_t object,uint32_t symbol,int64_t& result);
 	void assign_addresses();
 	bool relocate();
+    bool observe_obligation_site(uint32_t o,uint32_t s,const Relocation& r,
+        const uint8_t* field,uint64_t place);
+    bool validate_obligation_image(const std::string& output);
 	bool relocate_device_section(uint32_t object, uint32_t section, std::vector<uint8_t>& segment,
 		uint64_t base, uint64_t size, DeviceRelocationBatch& report, bool& applied);
 	bool apply(uint32_t object, const Relocation& relocation, uint8_t* field, uint64_t place, uint64_t room);
@@ -600,6 +604,13 @@ bool Linker::add_runtime()
 	}
 	else if ((startup_ || !wanted.empty()) && !build_runtime(wanted, objects_, error_, target_, startup_,has_tls_,&stats_.runtime))
 		return false;
+    if(stats_.obligation.requested) {
+        if(target_!=Target::Linux||!startup_||!default_libraries_||
+           relocation_device_!=::native::link::RelocationDevice::cpu||
+           stats_.runtime.mapped_allocation||
+           stats_.obligation.provider.runtime==UINT32_MAX)
+            return fail("runtime obligation must bind the selected stdio allocation provider");
+    }
 	stats_.runtime_members = wanted.size() + (startup_ ? 1 : 0);
 	global_of_.resize(objects_.size());
 	kept_.resize(objects_.size());
@@ -1340,6 +1351,95 @@ bool Linker::relocate_device_section(uint32_t object_index, uint32_t section_ind
 	return true;
 }
 
+bool Linker::observe_obligation_site(uint32_t o,uint32_t s,const Relocation& r,
+    const uint8_t* field,uint64_t place)
+{
+    auto& proof=stats_.obligation;
+    const auto& m=proof.input.machine;
+    const auto& binding=proof.provider;
+    const auto& provider=objects_[binding.provider];
+    const auto& alloc=provider.symbols[binding.allocate];
+    const auto& release=provider.symbols[binding.release];
+    const uint32_t callers[]={proof.input.caller,proof.input.caller,binding.provider,binding.provider};
+    const uint32_t sections[]={m.range.section,m.range.section,alloc.section,release.section};
+    const uint64_t offsets[]={m.range.offset+15,m.range.offset+35,alloc.value+10,release.value+5};
+    const uint32_t imports[]={m.allocation_symbol,m.release_symbol,binding.runtime_allocate_import,binding.runtime_release_import};
+    const char* const callee[]={"malloc","free","cxcrt_allocate","cxcrt_deallocate"};
+    for(unsigned i=0;i<4;++i) {
+        if(o!=callers[i]||s!=sections[i]||r.offset!=offsets[i])continue;
+        auto& row=proof.sites[i];
+        if(row.observed||r.symbol!=imports[i]||r.type!=object::R_X86_64_PLT32||r.addend!=-4||
+            location_[o][s].segment!=kText||place<=layout_.text_address||
+            place-layout_.text_address>text_.size()||text_.size()-(place-layout_.text_address)<4||
+            text_[place-layout_.text_address-1]!=0xe8)
+            return fail("runtime obligation relocation site differs");
+        const uint32_t g=global_of_[o][r.symbol];
+        if(g==kNone||g>=globals_.size())return fail("runtime obligation unresolved global");
+        const auto& selected=globals_[g];
+        if(selected.object>=objects_.size()||selected.symbol>=objects_[selected.object].symbols.size())
+            return fail("runtime obligation selected definition absent");
+        const auto& actual=objects_[selected.object];
+        const auto& def=actual.symbols[selected.symbol];
+        if(std::strcmp(actual.string(def.name),callee[i])!=0||
+           def.type!=object::SymbolType::Function||def.visibility!=object::Visibility::Default||
+           def.alternate_entry||!def.section||def.section>=actual.sections.size()||
+           !def.size||location_[selected.object][def.section].segment!=kText||
+           actual.sections[def.section].group!=object::kNoGroup||
+           def.value>actual.sections[def.section].size||
+           def.size>actual.sections[def.section].size-def.value)
+            return fail("runtime obligation selected definition shape differs");
+        if(i<2) {
+            if(selected.state!=State::Strong||selected.object!=binding.provider||
+               selected.symbol!=(i==0?binding.allocate:binding.release)||def.binding!=Binding::Global)
+                return fail("runtime obligation selected provider interposition");
+        } else {
+            if(selected.state!=State::Strong||def.binding!=Binding::Global||
+               selected.object!=binding.runtime||
+               selected.symbol!=(i==2?binding.runtime_allocate:binding.runtime_release))
+                return fail("runtime obligation selected stdio allocator interposition");
+        }
+        if(!::native::link::native_allocation_relative_call_target(field,4,place,selected.address))
+            return fail("runtime obligation resolved call field differs");
+        row.object=o;row.section=s;row.offset=r.offset;row.target_object=selected.object;
+        row.target_symbol=selected.symbol;row.place=place;row.target=selected.address;
+        for(unsigned j=0;j<4;++j)row.field[j]=field[j];
+        row.observed=true;
+        return true;
+    }
+    return true;
+}
+bool Linker::validate_obligation_image(const std::string& output)
+{
+    auto& proof=stats_.obligation;
+    if(!stats_.validated_inputs||!stats_.validated_image||stats_.runtime.mapped_allocation)
+        return fail("runtime obligation image lacks native link proof");
+    std::ifstream image(output,std::ios::binary);
+    if(!image)return fail("runtime obligation image unavailable");
+    for(auto& row:proof.sites) {
+        if(!row.observed||row.place<=layout_.text_address||
+           row.place-layout_.text_address>text_.size()||
+           text_.size()-(row.place-layout_.text_address)<4||
+           row.place-layout_.text_address>UINT64_MAX-layout_.text_offset)
+            return fail("runtime obligation site was not physically resolved");
+        const uint64_t offset=row.place-layout_.text_address;
+        row.image_offset=layout_.text_offset+offset;
+        if(!row.image_offset||row.image_offset>stats_.executable_bytes||
+           stats_.executable_bytes-row.image_offset<4||
+           text_[offset-1]!=0xe8)
+            return fail("runtime obligation image field outside text");
+        uint8_t bytes[5]{};
+        image.seekg(static_cast<std::streamoff>(row.image_offset-1));
+        if(!image.read(reinterpret_cast<char*>(bytes),5)||bytes[0]!=0xe8)
+            return fail("runtime obligation image call not present");
+        for(unsigned j=0;j<4;++j)
+            if(bytes[j+1]!=row.field[j]||bytes[j+1]!=text_[offset+j])
+                return fail("runtime obligation image field differs");
+        if(!::native::link::native_allocation_relative_call_target(bytes+1,4,row.place,row.target))
+            return fail("runtime obligation image target differs");
+    }
+    proof.closed=true;
+    return true;
+}
 bool Linker::relocate()
 {
 	for (uint32_t o = 0; o < objects_.size(); ++o)
@@ -1386,6 +1486,9 @@ bool Linker::relocate()
 				if (!apply(o, relocation, buffer->data() + (location.segment==kTls?tls_template_offset_:0) + location.offset + relocation.offset,
 						base + relocation.offset, size - relocation.offset))
 					return false;
+                if(stats_.obligation.requested &&
+                   !observe_obligation_site(o,s,relocation,buffer->data()+(location.segment==kTls?tls_template_offset_:0)+location.offset+relocation.offset,
+                        base+relocation.offset))return false;
 				++stats_.relocations;
 			}
 			if (report)
@@ -1478,6 +1581,7 @@ bool Linker::link(const std::string& output)
         valid=::native::link::validate_x86_link_image(output,layout_,stats_.entry_address,
             text_.size(),rodata_.size(),data_.size(),bss_,stats_.executable_bytes,error_);
         stats_.validated_image=valid;
+        if(valid && stats_.obligation.requested)valid=validate_obligation_image(output);
     }
 	stats_.link_ms = milliseconds_since(start);
 	return valid;

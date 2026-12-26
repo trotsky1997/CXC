@@ -116,6 +116,7 @@ CXC_NATIVE_ANALYSIS_IDS += gpu_compile/lowir_phi_edge_range_join gpu_compile/low
 # Keep that set intact for GPU replacement, but link their CPU objects once.
 FRONTEND_OBJ_BASENAMES_cppgm += $(filter-out $(CXC_NATIVE_LEX_HINT_IDS),$(CXC_NATIVE_ANALYSIS_IDS))
 FRONTEND_OBJ_BASENAMES_cppgm += driver/native_sdk_discovery driver/native_sdk_archive_validation driver/native_sdk_module_validation driver/native_module_bmi driver/native_module_import driver/native_module_batch driver/native_module_batch_registry driver/native_diagnostic_facts driver/native_cpp2 driver/native_cpp2_source_map
+FRONTEND_OBJ_BASENAMES_cppgm += sema/native_strict_allocation_source gpu_compile/native_strict_allocation_lifetime native/object/native_strict_allocation_machine native/object/native_runtime_obligation_record native/link/native_strict_runtime_obligation
 CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm)
 
 # Execution components reuse the actual typed LowIR model and reader. They do

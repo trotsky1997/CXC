@@ -383,3 +383,18 @@ partial refusal specifically preoptimization integer checker, not emitted
 machine. Real original cxrt new source frontier selected type_traits
 basic substitution after record declarations accepted; full source
 remains refused. No repeated CXC entry absent causal dependency.
+
+## CP34 actual original CFG frontier and scoped control-dependence
+
+Actual control_dependence ordinary production source crossed queue
+after exact FIFO/order/row comparison replacements; prior actual
+undeclared name, then invalid operands refusal retained. Actual
+corrected production145576 B/72 inputs, consumer103432 B/70,
+link11 objects/3087 relocations/82032 B, target42, 555 matched
+map/releases41261 B, 9 graph cases. Separate CP33 actual SDK.
+Distinct unchanged original gpu_compile/lowir_cfg.cpp actual
+inventory5272 B flags empty, matching current CP34 null candidate
+Native Strict CPU compile-only rc1 2.833060561 s: line32:11
+no member of that name at actual edges.emplace_back(to, from).
+No object/link/target/GPU. Raw cxc-required-lowir-cfg-cp34.
+No change to edge algorithm or unrelated probe repeated.

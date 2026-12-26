@@ -885,6 +885,7 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 		return false;
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
 	const SourceFile& file = *inclusion.file;
+    range.physical_identity=false;range.device=range.inode=0;
     if(cpp2_map_&&inclusion.file==cpp2_primary_){
         uint32_t begin=0,end=0;
         if(token->second<inclusion.base||!cpp2_map_->copied_range(location-inclusion.base,token->second-inclusion.base,begin,end)||
@@ -906,6 +907,9 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 	range.file = inclusion.entry_name();
 	range.begin_byte = begin;
 	range.end_byte = end;
+    if(file.has_identity()) {
+        range.physical_identity=true;range.device=file.identity().device;range.inode=file.identity().inode;
+    }
 	return true;
 }
 

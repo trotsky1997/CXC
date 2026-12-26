@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "sema/native_strict_allocation_source.h"
 namespace syntax { struct TranslationUnit; struct Expr; }
 namespace sema {
 struct SemanticGraph;
@@ -34,6 +35,8 @@ struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity*
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
+    NativeAllocationSourceIdentity provisional_allocation;
+    std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
     std::vector<const FunctionEntity*> checked_static_members;
@@ -93,5 +96,6 @@ struct NativeStrictScopeResult
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
-                                               const NativeStrictSummarySet* summaries=nullptr);
+                                               const NativeStrictSummarySet* summaries=nullptr,
+                                               const NativeAllocationRoleSource* allocation_role=nullptr);
 }

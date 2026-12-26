@@ -15,6 +15,9 @@ struct NativeStrictAbiResult {
 };
 // Read actual final selected MIR, not a second call-classification pass.
 // Only the closed Linux x86-64 fixed direct scalar profile is admitted.
+struct NativeStrictAllocationAbiIdentity {
+    uint32_t function=UINT32_MAX,allocate=UINT32_MAX,release=UINT32_MAX;
+};
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program&,uint32_t symbol,
-                                                const Function&);
+                                                const Function&,const NativeStrictAllocationAbiIdentity* allocation=nullptr);
 }

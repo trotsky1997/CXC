@@ -7,6 +7,7 @@
 #include <vector>
 namespace native {
 namespace object { struct ObjectFile; }
+struct NativeAllocationMachineIdentity;
 struct MachineFunctionRange {
     uint32_t lowir_symbol=UINT32_MAX, object_symbol=UINT32_MAX, section=0;
     uint64_t offset=0,size=0;
@@ -25,5 +26,6 @@ struct NativeStrictMachineResult {
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile&,
                                                        const std::vector<MachineFunctionRange>&,
                                                        const std::unordered_set<uint32_t>* division_symbols=nullptr,
-                                                       const std::vector<NativeStrictTlsMachineAccess>* tls=nullptr);
+                                                       const std::vector<NativeStrictTlsMachineAccess>* tls=nullptr,
+                                                       const NativeAllocationMachineIdentity* allocation=nullptr);
 }

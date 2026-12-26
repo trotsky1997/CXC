@@ -107,6 +107,25 @@ class Check {
     const unsigned edition_;
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
+    const NativeAllocationRoleSource* allocation_role_;
+    const FunctionEntity* allocation_provider_=nullptr;
+    const FunctionEntity* release_provider_=nullptr;
+    std::size_t allocation_declarations_=0,release_declarations_=0;
+    void observe_allocation_role(const Binding* binding,const Declarator* declarator) {
+        if(!allocation_role_||!binding||!binding->entity||
+           binding->entity->kind!=EntityKind::Function||!binding->name)return;
+        const std::string_view name(binding->name->spelling,binding->name->length);
+        if(name!="malloc"&&name!="free")return;
+        const bool allocating=name=="malloc";
+        auto& seen=allocating?allocation_declarations_:release_declarations_;
+        auto& provider=allocating?allocation_provider_:release_provider_;
+        ++seen;
+        if(seen!=1||!analyzer_.source_positions()){provider=nullptr;return;}
+        const auto role=classify_native_allocation_role(graph_,binding,declarator,*analyzer_.source_positions(),
+            allocation_role_->path,allocation_role_->text,allocation_role_->device,allocation_role_->inode);
+        if(role==(allocating?NativeAllocationRole::allocate:NativeAllocationRole::release))
+            provider=static_cast<const FunctionEntity*>(binding->entity);
+    }
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
     std::unordered_set<const ClassEntity*> wide_record_classes_;
     std::unordered_set<const Expr*> wide_record_read_operands_;
@@ -2686,6 +2705,7 @@ class Check {
             }
             case DeclKind::Function:{
                 const auto& f=static_cast<const FunctionDecl&>(*d);
+                observe_allocation_role(f.declared,f.declarator);
                 const auto* entity=function(f.declared);
                 if(entity && !explicit_abi_supported(entity)) {
                     unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");break;
@@ -2703,6 +2723,7 @@ class Check {
             case DeclKind::Simple:{
                 const auto& s=static_cast<const SimpleDecl&>(*d);
                 for(const auto& i:s.declarators) {
+                    observe_allocation_role(i.declared,i.declarator);
                     if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
                         type_alias(i.declared,d->location);
                     else if(i.initializer && i.initializer->kind==InitializerKind::Delete &&
@@ -2788,10 +2809,18 @@ class Check {
         }
     }
 public:
-    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries):graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries){}
+    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
+        const NativeAllocationRoleSource* allocation_role)
+        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         collect(tree);
+        if(allocation_role_) {
+            if(summaries_||allocation_declarations_!=1||release_declarations_!=1||
+               !allocation_provider_||!release_provider_)
+                unknown(UINT32_MAX,"provisional allocation requires exact unique pinned selected role declarations");
+            else out_.provisional_allocation_role_declarations=2;
+        }
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
@@ -2838,6 +2867,18 @@ public:
                 else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");
             }
+            if(allocation_role_&&allocation_provider_&&release_provider_&&out_.findings.size()==before) {
+                const auto proof=check_native_allocation_source(graph_,f,*definition.body,allocation_provider_,release_provider_);
+                if(proof.function) {
+                    if(out_.provisional_allocation.function)
+                        unknown(definition.loc,"provisional allocation permits one exact lexical lifecycle");
+                    else out_.provisional_allocation=proof;
+                    // The actual exact specialized checker covers every
+                    // statement and expression of this body. All other
+                    // bodies retain ordinary Strict checks below.
+                    continue;
+                }
+            }
             if(has_borrow)check_borrow_parameters(f,type,definition.loc);
             if(mutable_bool)check_mutable_bool_parameter(f,type,definition.loc);
             if(array_view)check_array_view_parameter(f,type,definition.loc);
@@ -2853,10 +2894,12 @@ public:
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
         deny_cycles();
+        if(allocation_role_&&!out_.provisional_allocation.function)
+            unknown(UINT32_MAX,"no complete provisional allocation source transaction");
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries) {return Check(graph,edition,analyzer,summaries).run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);}
 }

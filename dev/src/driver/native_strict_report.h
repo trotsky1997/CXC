@@ -2,6 +2,9 @@
 #pragma once
 #include "driver/native_output_transaction.h"
 #include "support/json_string.h"
+#include "gpu_compile/native_strict_allocation_lifetime.hpp"
+#include "native/object/native_runtime_obligation_record.h"
+#include "sema/native_strict_allocation_source.h"
 #include <cstdint>
 #include <ostream>
 #include <string>
@@ -16,6 +19,14 @@ struct NativeStrictDiagnostic {
 };
 
 struct NativeStrictReport {
+    bool provisional_runtime=false;
+    cxc::gpu_compile::NativeAllocationLifetimeIdentity provisional_allocation;
+    cxc::gpu_compile::NativeAllocationLifetimeLowir provisional_lowir;
+    native::NativeRuntimeAllocationRecord provisional_record;
+    uint32_t provisional_function_index=UINT32_MAX;
+    uint64_t provisional_extent=0;
+    std::size_t provisional_role_declarations=0;
+    bool provisional_machine=false;
     std::size_t functions = 0;
     unsigned cxx_edition = 0;
     std::size_t edition_feature_checks = 0;
@@ -110,7 +121,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool accepted() const { return source_accepted() &&
+    bool checked_body_and_object() const { return source_accepted() &&
         array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
         array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
         array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
@@ -142,6 +153,40 @@ struct NativeStrictReport {
         abi_parameter_checks>=abi_register_arguments && abi_parameter_checks-abi_register_arguments==abi_stack_arguments &&
         abi_stack_argument_bytes%8==0 && abi_stack_argument_bytes/8==abi_stack_arguments &&
         abi_symbol_checks>=abi_mangled_symbols && abi_symbol_checks-abi_mangled_symbols>=abi_c_linkage_symbols; }
+
+    bool accepted() const {return !provisional_runtime&&checked_body_and_object();}
+    bool provisional_complete() const {
+        return provisional_runtime&&checked_body_and_object()&&provisional_role_declarations==2&&
+            provisional_function_index!=UINT32_MAX&&provisional_lowir.covered()&&
+            provisional_extent==provisional_lowir.extent&&provisional_machine&&
+            provisional_record.lowir_correlation==provisional_allocation.function&&
+            provisional_record.extent==provisional_extent;
+    }
+    bool write_provisional(std::ostream& out,const std::string& source,const std::string& object,
+                           const std::string& archive,const sema::NativeAllocationRoleSource& role) const {
+        if(!provisional_complete())return false;
+        out<<"{\"schema\":\"cxc.native-runtime-obligations.v1\",\"scope\":\"native-selected-runtime-obligations-v1\","
+              "\"provisional\":true,\"accepted\":false,\"compileProofComplete\":true,\"source\":";
+        support::write_json_string(out,source);out<<",\"object\":";
+        support::write_json_string(out,object);out<<",\"objectBytes\":"<<object_bytes<<",\"cxxEdition\":"<<cxx_edition
+            <<",\"roleHeader\":";
+        support::write_json_string(out,role.path);out<<",\"roleDevice\":"<<role.device<<",\"roleInode\":"<<role.inode
+            <<",\"selectedArchive\":";support::write_json_string(out,archive);
+        out<<",\"providerMember\":\"alloc.obj\",\"sourceFunctions\":"<<source_functions_checked
+            <<",\"initializedFunctions\":"<<initialized_functions<<",\"machineFunctions\":"<<machine_functions
+            <<",\"validatedLowIR\":true,\"validatedABI\":true,\"validatedMachine\":true,\"validatedObject\":true,"
+              "\"obligations\":[{\"kind\":\"allocation-lifecycle\",\"function\":";
+        support::write_json_string(out,provisional_record.function);out<<",\"section\":";
+        support::write_json_string(out,provisional_record.section);
+        out<<",\"offset\":"<<provisional_record.offset<<",\"size\":"<<provisional_record.size
+            <<",\"extent\":"<<provisional_extent<<",\"lowirCorrelation\":"<<provisional_record.lowir_correlation
+            <<",\"binding\":"<<unsigned(provisional_record.binding)<<",\"visibility\":"<<unsigned(provisional_record.visibility)
+            <<",\"allocationField\":15,\"releaseField\":35,\"privateCells\":"<<provisional_lowir.cells
+            <<",\"loads\":"<<provisional_lowir.loads<<",\"stores\":"<<provisional_lowir.stores
+            <<",\"uses\":"<<provisional_lowir.uses<<",\"exitPaths\":"<<provisional_lowir.exit_paths
+            <<",\"work\":"<<provisional_lowir.work<<"}]}\n";
+        return bool(out);
+    }
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"

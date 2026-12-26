@@ -149,6 +149,8 @@ struct WrittenIdentifierRange
 	std::string file;
 	uint64_t begin_byte = 0;
 	uint64_t end_byte = 0;
+    bool physical_identity=false;
+    uint64_t device=0,inode=0;
 };
 
 // The presumed file name and line of a translation unit's location (16.4,
