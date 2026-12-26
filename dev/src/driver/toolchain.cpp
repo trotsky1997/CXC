@@ -6,6 +6,8 @@
 #include "driver/native_diagnostic_facts.h"
 #include "sema/native_typed_facts.h"
 #include "sema/native_module_provider.h"
+#include "driver/native_module_batch.h"
+#include "driver/native_module_batch_registry.h"
 #include "driver/native_link_transaction.h"
 #include "driver/native_sdk_discovery.h"
 #include <filesystem>
@@ -348,6 +350,9 @@ struct Invocation
     sema::NativeStrictSummarySet* ownership=nullptr;
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
+    std::string module_batch,module_batch_facts,module_original_bmi;
+    NativeModuleBatchRegistry* batch_registry=nullptr;
+    NativeModuleBatchUnit* batch_unit=nullptr;
     NativeModuleBmi* module_result=nullptr;
     std::vector<NativeModuleImportMapping> module_imports;
     std::string module_import_facts;
@@ -876,7 +881,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
     const bool sdk=!invocation.native_sdk.root.empty();
-	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
+	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty()||!invocation.module_batch.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
     if(sdk) {
@@ -890,7 +895,7 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
         options.system_include_paths.push_back(invocation.native_sdk.include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty())
+	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -1028,6 +1033,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             auto& slot=starts_with(arg,"--typed-facts=")?invocation.typed_facts_output:invocation.diagnostic_facts_output;
             const auto value=arg.substr(arg.find('=')+1);
             if(value.empty()||value=="-"||!slot.empty())throw InvocationError("native facts require one explicit output file");
+            slot=value;
+        }
+        else if(starts_with(arg,"--module-batch=")||starts_with(arg,"--module-batch-facts=")) {
+            auto& slot=starts_with(arg,"--module-batch=")?invocation.module_batch:invocation.module_batch_facts;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module batch requires one explicit manifest and facts path");
             slot=value;
         }
         else if(starts_with(arg,"--module-import=")) {
@@ -1289,7 +1300,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 throw InvocationError("installed Native SDK cannot use an external system include directory");
         invocation.host_link.internal=true;
     }
-	if (invocation.inputs.empty())
+	if (invocation.inputs.empty() && invocation.module_batch.empty() && invocation.module_batch_facts.empty())
 		throw InvocationError("no input files");
 	configure_compile_output(invocation, assembly_output);
 	// GCC's -pthread defines _REENTRANT ahead of every -D and -U.
@@ -1803,7 +1814,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         if(importer) {
             uint32_t location;std::string error;
             if(!load_native_module_imports(provider_document,invocation.module_imports,options.cxx_edition,
-                 *invocation.module_import_result,location,error)) {
+                 *invocation.module_import_result,location,error,invocation.batch_registry)) {
                 std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';
                 record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
@@ -1848,7 +1859,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     std::unordered_map<const NativeModuleBmiRecord*,std::string> modules;
                     for(const auto& m:plan.modules) {
                         imports.push_back({m.name,m.path});
-                        for(const auto& r:m.bmi.exports)modules.emplace(&r,m.name);
+                        for(const auto& r:m.metadata().exports)modules.emplace(&r,m.name);
                     }
                     for(const auto& b:module_bindings) {
                         const auto it=modules.find(b.record);
@@ -2995,7 +3006,9 @@ int compile_module_provider(Invocation& invocation)
     if(!safety_path.empty())invocation.safety_report_output=safety_stage.stage();
     native::object::ObjectFile object;
     std::vector<uint8_t> elf;
-    if(!compile_input(input,invocation,object_eh_model(paths[0]),object,nullptr,&elf))return EXIT_FAILURE;
+    const auto& original_object=invocation.report_original_object.empty()?paths[0]:invocation.report_original_object;
+    const auto& original_bmi=invocation.module_original_bmi.empty()?paths[1]:invocation.module_original_bmi;
+    if(!compile_input(input,invocation,object_eh_model(original_object),object,nullptr,&elf))return EXIT_FAILURE;
     if(elf.empty())return fail("missing verified native module provider object");
     std::unordered_set<std::string> exports;
     for(const auto& record:typed.exports)exports.insert(record.symbol);
@@ -3028,8 +3041,16 @@ int compile_module_provider(Invocation& invocation)
         return fail("native module BMI read-back failed: "+error);
     {
         std::ofstream f(facts_stage.stage(),std::ios::binary);
-        write_native_module_bmi_json(f,decoded,read,input.name,paths[0],paths[1],elf.size(),written.records);
+        write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
         f.close();if(!f)return fail("cannot stage native module provider facts");
+    }
+    if(invocation.batch_registry) {
+        if(!invocation.batch_unit)return fail("missing native module batch provider unit");
+        invocation.batch_unit->object_bytes=elf.size();
+        invocation.batch_unit->bmi_bytes=read.bytes;
+        invocation.batch_unit->exports=read.records;
+        if(!invocation.batch_registry->add(invocation.module_provider,original_bmi,std::move(decoded),read,error))
+            return fail(error);
     }
     if(!object_stage.publish(error)||!bmi_stage.publish(error)||
         (!safety_path.empty()&&!safety_stage.publish(error))||!facts_stage.publish(error))
@@ -3111,8 +3132,95 @@ int compile_module_importer(Invocation& invocation)
         write_native_module_import_facts(f,plan,input.name,original,elf.size());f.close();
         if(!f)return fail("cannot stage native module importer facts");
     }
+    if(invocation.batch_unit) {
+        invocation.batch_unit->object_bytes=elf.size();
+        invocation.batch_unit->import_requests=plan.requests;
+        invocation.batch_unit->module_reuses=plan.reuses;
+        invocation.batch_unit->bmi_reuses=plan.batch_reuses;
+        invocation.batch_unit->typed_bindings=plan.semantic.typed_bindings;
+        invocation.batch_unit->imported_calls=plan.semantic.imported_calls;
+    }
     if(!object_stage.publish(error)||!facts_stage.publish(error))return fail(error);
     object_stage.commit();facts_stage.commit();return EXIT_SUCCESS;
+}
+
+// One actual compiler process, independent semantic graphs and physical
+// object/BMI outputs. Publish the entire selected batch only after every
+// provider and ordinary importer succeeds. The retained registry owns
+// actual validated provider readbacks, not text or supplied assertions.
+int compile_module_batch(Invocation& invocation)
+{
+    const auto start=std::chrono::steady_clock::now();
+    const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
+    NativeModuleBatch batch;
+    std::string error;
+    if(!read_native_module_batch(invocation.module_batch,invocation.module_batch_facts,batch,error))
+        return fail(error);
+    std::vector<std::string> outputs;
+    std::map<std::string,std::string> bmis;
+    for(const auto& u:batch.units) {
+        outputs.push_back(u.object);outputs.push_back(u.facts);
+        if(u.provider){outputs.push_back(u.bmi);outputs.push_back(u.safety);bmis.emplace(u.module,u.bmi);}
+    }
+    outputs.push_back(invocation.module_batch_facts);
+    // Manifest preflight already checked every source/output path and
+    // actual file identity. This additionally protects the selected SDK.
+    for(const auto& output:outputs)check_output(invocation,output);
+    std::vector<std::unique_ptr<NativeLinkTransactionFile>> stages;
+    std::map<std::string,size_t> positions;
+    for(const auto& output:outputs) {
+        auto stage=std::make_unique<NativeLinkTransactionFile>();
+        if(!stage->prepare(output,error))return fail(error);
+        positions.emplace(output,stages.size());
+        stages.push_back(std::move(stage));
+    }
+    auto private_path=[&](const std::string& output)->const std::string& {
+        return stages.at(positions.at(output))->stage();
+    };
+    NativeModuleBatchRegistry registry;
+    invocation.batch_registry=&registry;
+    invocation.report_original_outputs=outputs;
+    const uint32_t edition=invocation.preprocessor.cxx_edition;
+    for(auto& u:batch.units) {
+        const auto unit_start=std::chrono::steady_clock::now();
+        invocation.inputs={Input{Input::Kind::Source,u.source,false,false}};
+        invocation.output=private_path(u.object);
+        invocation.report_original_object=u.object;
+        invocation.batch_unit=&u;
+        invocation.module_result=nullptr;invocation.module_import_result=nullptr;
+        invocation.module_provider.clear();invocation.module_bmi.clear();invocation.module_facts.clear();
+        invocation.module_imports.clear();invocation.module_import_facts.clear();
+        invocation.safety_report_output.clear();invocation.module_original_bmi.clear();
+        invocation.native_strict=u.provider;
+        int status;
+        if(u.provider) {
+            invocation.module_provider=u.module;
+            invocation.module_bmi=private_path(u.bmi);
+            invocation.module_original_bmi=u.bmi;
+            invocation.module_facts=private_path(u.facts);
+            invocation.safety_report_output=private_path(u.safety);
+            status=compile_module_provider(invocation);
+        } else {
+            invocation.module_import_facts=private_path(u.facts);
+            for(const auto& name:u.imports)invocation.module_imports.push_back({name,bmis.at(name)});
+            status=compile_module_importer(invocation);
+        }
+        if(status!=EXIT_SUCCESS)return status;
+        u.elapsed_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-unit_start).count();
+        if(!u.object_bytes)return fail("native module batch missing actual verified object");
+    }
+    if(registry.reads()!=batch.providers)return fail("native module batch missing actual provider read-back");
+    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now()-start).count();
+    {
+        std::ofstream file(private_path(invocation.module_batch_facts),std::ios::binary);
+        write_native_module_batch_facts(file,batch,edition,registry.reads(),registry.records(),registry.bytes(),elapsed);
+        file.close();if(!file)return fail("cannot stage native module batch facts");
+    }
+    for(auto& stage:stages)if(!stage->publish(error))return fail(error);
+    for(auto& stage:stages)stage->commit();
+    return EXIT_SUCCESS;
 }
 
 int compile_native_reports(Invocation& invocation,bool importer)
@@ -4062,6 +4170,23 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     Invocation invocation = parse(args, base);
     const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
     const bool importer=!invocation.module_imports.empty()||!invocation.module_import_facts.empty();
+    if(!invocation.module_batch.empty()||!invocation.module_batch_facts.empty()) {
+        if(invocation.native_strict)throw InvocationError("native module batch cannot prove imported body safety in Strict mode");
+        if(invocation.module_batch.empty()||invocation.module_batch_facts.empty()||provider||importer||
+           !invocation.inputs.empty()||!invocation.output.empty()||!invocation.compile_only||invocation.syntax_only||
+           invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+           invocation.whole_source_lto||invocation.strict_program||!invocation.ownership_facts.empty()||
+           invocation.zero_automatic_variables||invocation.ignore_narrowing||
+           invocation.dependencies.mode!=MakeDependencies::Mode::None||!invocation.safety_report_output.empty()||
+           !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+           !invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty()||
+           !invocation.module_file.empty()||!invocation.module_format.empty()||!invocation.module_target.empty()||
+           invocation.target!=native::Target::Linux||
+           invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+           invocation.preprocessor.language!=SourceLanguage::Cxx||invocation.preprocessor.cxx_edition<20)
+            throw InvocationError("native module batch requires ordinary C++20+ Linux x86-64 CPU -c, explicit manifest and facts only");
+        return compile_module_batch(invocation);
+    }
     if(importer) {
         if(invocation.native_strict)
             throw InvocationError("native module importer cannot prove imported body safety in Strict mode");
