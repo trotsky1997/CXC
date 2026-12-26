@@ -18,11 +18,17 @@ bool quoted_bytes(Sink& sink,const char* value,std::size_t size) {
 }
 template<class Sink>
 bool quoted(Sink& sink,const std::string& value) {return quoted_bytes(sink,value.data(),value.size());}
+// Exactly the existing five type-token spellings. Each literal's byte
+// extent is explicit, not a C-string length scan per exported parameter.
 template<class Sink>
-bool quoted(Sink& sink,const char* value) {return quoted_bytes(sink,value,std::char_traits<char>::length(value));}
-inline const char* type(uint8_t t) {
-    const char* names[]={"void","i32","u32","bool"};
-    return t<=3?names[t]:"invalid";
+bool quoted_type(Sink& sink,uint8_t t) {
+    switch(t) {
+    case 0:return quoted_bytes(sink,"void",4);
+    case 1:return quoted_bytes(sink,"i32",3);
+    case 2:return quoted_bytes(sink,"u32",3);
+    case 3:return quoted_bytes(sink,"bool",4);
+    default:return quoted_bytes(sink,"invalid",7);
+    }
 }
 }
 template<class Sink>
@@ -35,10 +41,10 @@ bool write_native_module_exports_json(Sink& sink,const std::vector<NativeModuleB
         first=false;
         if(!write_report(sink,"{\"name\":")||!quoted(sink,r.name)||
            !write_report(sink,",\"symbol\":")||!quoted(sink,r.symbol)||
-           !write_report(sink,",\"returnType\":")||!quoted(sink,type(r.result))||
+           !write_report(sink,",\"returnType\":")||!quoted_type(sink,r.result)||
            !write_report(sink,",\"parameterTypes\":["))return false;
         for(size_t i=0;i<r.parameters.size();++i) {
-            if((i&&!write_report(sink,','))||!quoted(sink,type(r.parameters[i])))return false;
+            if((i&&!write_report(sink,','))||!quoted_type(sink,r.parameters[i]))return false;
         }
         if(!write_report(sink,"],\"file\":")||!quoted(sink,r.file)||
            !write_report(sink,",\"line\":",r.line,",\"column\":",r.column,

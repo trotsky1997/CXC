@@ -296,3 +296,17 @@ outside checked fixed scalar-field object scope, then type_traits_core.hpp
 This is not proof of a general character-buffer class. Unchanged inner and
 ELF first blockers were not repeated.
 Raw /evidence/S40/receipts/cxc-full-selected-g1-cp27-editor-static-traits-demand.
+
+## CP28 bounded dependency and remaining physical NTTP gate
+Actual counted option/tag paths have 11 physical counted compare4 calls,
+both five-tag quote specializations, target42, raw-pointer misuse refusal.
+Actual selected worker SDK contains one exact header and two validated
+archive members. New selected production worker fixture physically linked
+and ran as separately documented; original cxrt still refuses <sched.h>.
+NTTP's two precise declaration identity corrections crossed original
+source diagnostics. The final actual Strict compile accepted, but the
+physical object still publishes three weak integral_constant::value
+data symbols (bool false/true and int4). This violates the tested
+zero-runtime-storage contract. No NTTP link/target was run, no complete
+rule or product acceptance is claimed, and original CXC frontiers were
+not repeated while this causal physical gate remains unresolved.

@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/type_identity_patterns.hpp>
+#include <cx/value_identity_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
 namespace cx::rt {
 
-template<class T, T V> struct integral_constant {
-    static constexpr T value = V;
-    using value_type = T;
-    using type = integral_constant<T,V>;
-    constexpr operator value_type() const noexcept { return value; }
-    constexpr value_type operator()() const noexcept { return value; }
-};
-template<bool V> using bool_constant = integral_constant<bool,V>;
-using true_type = bool_constant<true>;
-using false_type = bool_constant<false>;
 
 template<class T> using type_identity_t = typename type_identity<T>::type;
 template<class...> using void_t = void;

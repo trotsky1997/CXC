@@ -14,8 +14,14 @@
 namespace cxc { namespace interpretation {
 
 
-inline bool input_plan_starts(const std::string& s, const char* prefix) {
-    return s.compare(0, std::char_traits<char>::length(prefix), prefix) == 0;
+// All actual callers pass literal option prefixes. Their array extent
+// carries the byte count, not a raw C-string scan (twice in the old compare).
+// A counted prefix may contain NUL; the required final terminator is not
+// part of the prefix. A missing final terminator fails closed.
+template<std::size_t N>
+inline bool input_plan_starts(const std::string& s,const char (&prefix)[N]) {
+    static_assert(N>0);
+    return prefix[N-1]=='\0' && s.compare(0,N-1,prefix,N-1)==0;
 }
 
 inline bool input_plan_value_option(const std::string& s) {

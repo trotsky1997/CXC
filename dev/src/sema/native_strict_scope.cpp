@@ -114,6 +114,7 @@ class Check {
     std::unordered_set<const EnumEntity*> enum_shapes_;
     std::unordered_set<const EnumeratorEntity*> enum_values_;
     std::unordered_set<const ClassEntity*> type_only_patterns_;
+    std::unordered_set<const ClassEntity*> inert_value_patterns_;
     std::unordered_set<const ClassEntity*> inert_byte_records_;
     std::unordered_set<const ClassEntity*> inert_opaque_classes_;
     std::unordered_set<const ClassEntity*> static_scalar_classes_;
@@ -233,6 +234,7 @@ class Check {
     // Type-only, single-parameter identity/one-wrapper-removal patterns.
     // Prove actual semantic declarations, not template spelling or name.
     // No pattern is added to the runtime class/object whitelist.
+#include "sema/native_strict_value_identity.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -353,11 +355,12 @@ class Check {
         return true;
     }
     void check_inert_demands() {
-        if(type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty()&&static_scalar_classes_.empty())return;
+        if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty()&&static_scalar_classes_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
                 if(!type_only_patterns_.empty())++out_.type_only_template_demand_checks;
+                if(!inert_value_patterns_.empty())++out_.inert_value_demand_checks;
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
@@ -371,6 +374,9 @@ class Check {
                         if(!node->call||!static_scalar_members_.contains(f)||!definitions_.contains(f)) {
                             unknown(UINT32_MAX,"static scalar class demand lacks a checked same-TU direct member body");return;
                         }
+                    }
+                    if(inert_value_patterns_.contains(cls)||(facts&&inert_value_patterns_.contains(facts->pattern))) {
+                        unknown(UINT32_MAX,"runtime member demand from checked inert value template is outside Native scope");return;
                     }
                     if(inert_byte_records_.contains(cls)) {
                         unknown(UINT32_MAX,"runtime member demand from checked inert byte record is outside Native scope");return;
@@ -390,7 +396,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&type_only_template(t))return;
+        if(!summaries_&&(type_only_template(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -948,7 +954,8 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
+            if(!summaries_&&inert_boolean_value_alias(binding)){}
+            else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
             }

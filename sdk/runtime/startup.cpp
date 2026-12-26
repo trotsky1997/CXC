@@ -128,52 +128,8 @@ extern "C" [[noreturn]] void mainCRTStartup()
 }
 
 #elif defined(__linux__) && defined(__x86_64__)
-extern "C"
-{
-void cxcrt_init_tls(usize*) noexcept;
-void cx_environment_init(char**) noexcept;
-extern action __preinit_array_start[];
-extern action __preinit_array_end[];
-extern action __init_array_start[];
-extern action __init_array_end[];
-extern action __fini_array_start[];
-extern action __fini_array_end[];
-}
+#error "Legacy standalone Linux startup retired; use the canonical Native internal linker startup"
 
-// Enter C++ with a normal SysV call frame and an aligned stack. The kernel
-// places argc at the initial stack pointer, followed by the argv array.
-asm(".text\n"
-    ".globl _start\n"
-    ".type _start,@function\n"
-    "_start:\n"
-    "xor %ebp,%ebp\n"
-    "mov %rsp,%rdi\n"
-    "andq $-16,%rsp\n"
-    "call cxcrt_start\n"
-    "ud2\n"
-    ".size _start,.-_start\n");
-
-extern "C" void cxcrt_finish() noexcept
-{
-	cxcabi_finish_tls();
-	__cxa_finalize(nullptr);
-	for (auto p = __fini_array_end; p != __fini_array_start;)
-		(*--p)();
-}
-
-extern "C" [[noreturn]] void cxcrt_start(usize* stack)
-{
-	cxcrt_init_tls(stack);
-	cx_environment_init(reinterpret_cast<char**>(stack + 2 + stack[0]));
-	(void)cx_stdio_init();
-	for (auto p = __preinit_array_start; p != __preinit_array_end; ++p)
-		(*p)();
-	for (auto p = __init_array_start; p != __init_array_end; ++p)
-		(*p)();
-	int status = application(int(stack[0]), reinterpret_cast<char**>(stack + 1));
-	cxcrt_finish();
-	cxcrt_exit(status);
-}
 #else
 #error Unsupported startup ABI
 #endif

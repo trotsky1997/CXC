@@ -373,3 +373,27 @@ omitted) in7.785944019 s, outer8.022768918 s. No object/link/target or
 accepted Native generation. Isolated worker link/run evidence remains
 separate from the canonical product; this checkpoint does not integrate
 worker providers.
+
+## CP28 bounded selected worker/catalog and unresolved NTTP physical proof
+Coherent maintenance actual7 CXX+1 link19.507429175 s, candidate35073424 B;
+first matching selected installed0.597383198 s/35599619 B, shared39 headers
+78169 B and actual worker1 header822 B, two actual members7312 B, archive
+7920 B. Actual worker archive controls6/6 (four exact refusals, original
+unchanged) and fresh production worker selected link3/3 independently
+passed. Separately authorized actual target42 executed four workers/two
+batches,96 success and12 nested caller-only,3 simultaneous failures,17
+matched maps/unmaps8406420 B each total, no residue. This is bounded
+actual adapter evidence, not complete original cxrt/Strict selfhost.
+Counted tag actual retained compile/physical/link/target/refusal all5
+passed; observer-only replay no new compiler action.
+NTTP first actual source compile refused four declarations. First exact
+declarator identity correction1 CXX+1 link8.258966723 s, still one alias
+refusal. Second exact alias correction1 CXX+1 link9.485657869 s,
+candidate35077616 B, all config stamps unchanged across each build;
+final matching install0.554600462 s/35603811 B. Actual Strict compile
+now accepted, but physical nm gate refused three actual weak static
+data symbols integral_constant<bool,false>::value,
+integral_constant<bool,true>::value and integral_constant<int,4>::value,
+plus main. No NTTP link or target; exact zero-runtime-storage proof
+unresolved and not checked off. Next dependency work may proceed, but
+no original CXC re-probe or Native generation is claimed for this gate.

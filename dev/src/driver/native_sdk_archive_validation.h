@@ -36,4 +36,7 @@ bool validate_native_sdk_memory_archive(const std::vector<uint8_t>&,
 // Exact scoped stdexcept provider, observed ABI identities only.
 bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>&,
                                             uint64_t& member_count,std::string& error);
+// Exact two joinable-worker/native TLS provider members.
+bool validate_native_sdk_worker_archive(const std::vector<uint8_t>&,
+                                            uint64_t& member_count,std::string& error);
 }
