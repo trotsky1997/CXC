@@ -58,7 +58,9 @@ struct Local {
     // A proved readonly view is tied to its actual immutable local owner.
     const Entity* owner = nullptr;
     bool borrow_owner_ready=false; // only after actual initializer was checked
+    bool exclusive_loan=false;
 };
+struct ActiveLoans {std::size_t shared=0;const Entity* exclusive=nullptr;};
 struct Edge { const FunctionEntity* from; const FunctionEntity* to; uint32_t loc; };
 struct Definition { const FunctionBody* body; uint32_t loc; };
 struct LoopFrame {
@@ -79,6 +81,8 @@ class Check {
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    std::unordered_map<const Entity*,ActiveLoans> owner_loans_;
+    bool arithmetic_in_function_=false;
     std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
     std::unordered_map<const FunctionEntity*,bool> external_matches_;
     std::vector<std::vector<const Entity*>> scopes_;
@@ -473,8 +477,39 @@ class Check {
         scopes_.back().push_back(e);
     }
     void leave() {
-        for(auto* e:scopes_.back())locals_.erase(e);
+        // The written scope ends in reverse declaration order. Only actual
+        // admitted loans release their specific owner state; never release
+        // an unrelated or merely similarly named reference.
+        auto& entities=scopes_.back();
+        for(auto it=entities.rbegin();it!=entities.rend();++it) {
+            const auto* e=*it;
+            auto local=locals_.find(e);
+            if(local!=locals_.end() && local->second.admitted && local->second.owner) {
+                auto loan=owner_loans_.find(local->second.owner);
+                if(loan!=owner_loans_.end()) {
+                    if(local->second.exclusive_loan && loan->second.exclusive==e)loan->second.exclusive=nullptr;
+                    else if(!local->second.exclusive_loan && loan->second.shared) --loan->second.shared;
+                    else {unknown(UINT32_MAX,"lexical loan state has no matching active owner");}
+                    ++out_.lexical_loan_ends;
+                    if(!loan->second.shared && !loan->second.exclusive)owner_loans_.erase(loan);
+                } else unknown(UINT32_MAX,"lexical loan ended without an active owner");
+            }
+            locals_.erase(e);
+        }
         scopes_.pop_back();
+    }
+    bool owner_conflict(const Entity* e,uint32_t location,bool write) {
+        const auto it=owner_loans_.find(e);
+        if(it==owner_loans_.end())return false;
+        if(it->second.exclusive) {
+            finding(location,"CX2001","owner access conflicts with a live exclusive borrow",false);
+            return true;
+        }
+        if(write && it->second.shared) {
+            finding(location,"CX2008","mutation while a borrow is live",false);
+            return true;
+        }
+        return false;
     }
     bool readonly_reference(const Type* t) {
         return summaries_ && t && t->kind==TypeKind::LValueReference && !t->cv &&
@@ -557,12 +592,22 @@ class Check {
         if(!reference(e->type))return true;
         const auto* owner=it->second.owner;
         auto own=locals_.find(owner);
+        const auto loans=owner_loans_.find(owner);
         return owner && own!=locals_.end() && own->second.admitted &&
-               scalar(owner->type) && (owner->type->cv&kConst);
+            scalar(owner->type) && loans!=owner_loans_.end() &&
+            (it->second.exclusive_loan ? loans->second.exclusive==e :
+             loans->second.shared!=0 && !loans->second.exclusive);
     }
-    bool writeable(const Entity* e) {
-        return readable(e) && scalar(e->type) && !(e->type->cv & kConst);
+    const Type* writable_type(const Entity* e) {
+        if(!readable(e))return nullptr;
+        if(scalar(e->type) && !e->type->cv)return e->type;
+        const auto it=locals_.find(e);
+        if(it!=locals_.end() && it->second.exclusive_loan && reference(e->type) &&
+           scalar(e->type->element) && !e->type->element->cv)return e->type->element;
+        return nullptr;
     }
+    bool writeable(const Entity* e) {return writable_type(e)!=nullptr;}
+
     const VariableEntity* member_owner(const Expr* e) const {
         const auto* root=bare(e);
         if(!root || root->kind!=ExprKind::Member || !root->facts || !root->facts->entity ||
@@ -642,6 +687,111 @@ class Check {
     static bool uint32(const Type* t) {
         return scalar(t) && t->fundamental==FundamentalType::UnsignedInt &&
                FundamentalTypeSize(t->fundamental,t->target)==4;
+    }
+    static const Type* arithmetic_operand_type(const Expr* e) {
+        if(!e || !e->facts)return nullptr;
+        const auto* c=e->facts->conversion;
+        return c && c->form==ConversionForm::Standard ? c->result:e->facts->type;
+    }
+    static bool literal_number(const Expr* operand,int64_t& value) {
+        const auto* e=bare(operand);
+        if(!e || !e->facts || e->facts->entity || e->facts->category!=ValueCategory::PRValue)return false;
+        const auto* effective=arithmetic_operand_type(e);
+        if(int32(e->facts->type) && int32(effective)) {
+            uint64_t v=0;
+            if(literal_int32(e,v)){value=static_cast<int64_t>(v);return true;}
+            if(e->kind==ExprKind::Unary) {
+                const auto& u=static_cast<const UnaryExpr&>(*e);
+                if((u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_PLUS) &&
+                   literal_int32(u.operand,v)) {
+                    value=u.op==TokenKind::OP_MINUS?-static_cast<int64_t>(v):static_cast<int64_t>(v);
+                    return true;
+                }
+            }
+        }
+        if(uint32(e->facts->type) && uint32(effective) && e->kind==ExprKind::Literal) {
+            const auto& l=static_cast<const LiteralExpr&>(*e);
+            const auto* c=e->facts->conversion;
+            if(l.floating || l.imaginary || l.bit_int || l.has_string_value ||
+               (c && (c->form!=ConversionForm::Standard || c->constructor ||
+                      c->first!=LvalueTransform::None || c->second!=ValueConversion::None)) ||
+               e->facts->value>UINT32_MAX)return false;
+            value=static_cast<int64_t>(e->facts->value);return true;
+        }
+        return false;
+    }
+    bool arithmetic_candidate(const Expr* expression) {
+        const auto loc=expression->location;
+        if(!loops_.empty()) {
+            unknown(loc,"new arithmetic range proof outside Native loop scope");return false;
+        }
+        if(function_ && function_->is_constexpr) {
+            // A constexpr-only witness can omit its runtime body. Until
+            // emitted-vs-omitted arithmetic proof is explicit, do not
+            // infer a safe arbitrary runtime body from the known result.
+            unknown(loc,"unproved arithmetic in a runtime-capable constexpr body");return false;
+        }
+        if(!arithmetic_in_function_) {
+            out_.arithmetic_functions.push_back(function_);arithmetic_in_function_=true;
+        }
+        out_.integer_candidates.push_back({function_,expression});
+        return true;
+    }
+    bool builtin_integer_unary(const UnaryExpr& u) {
+        if(u.op!=TokenKind::OP_MINUS && u.op!=TokenKind::OP_COMPL)return false;
+        const auto* result=u.facts?u.facts->type:nullptr;
+        const auto* operand=arithmetic_operand_type(u.operand);
+        if(!((int32(result)&&int32(operand)) || (uint32(result)&&uint32(operand))))return false;
+        int64_t number=0;
+        if(literal_number(u.operand,number)) {
+            if(u.op==TokenKind::OP_MINUS && int32(result) && number==INT32_MIN) {
+                finding(u.location,"CX3009","constant signed arithmetic overflows the promoted type",false);
+                return false;
+            }
+            // Native lowering may already fold a genuinely proved literal.
+            return true;
+        }
+        return arithmetic_candidate(&u);
+    }
+    bool builtin_integer_binary(const BinaryExpr& x) {
+        if(!constant_binary(x.op) || !x.facts)return false;
+        const auto* result=x.facts->type;
+        const auto* left=arithmetic_operand_type(x.left);
+        const auto* right=arithmetic_operand_type(x.right);
+        const bool sign=int32(result);
+        const bool shift=x.op==TokenKind::OP_LSHIFT || x.op==TokenKind::OP_RSHIFT;
+        if(!((sign&&int32(left)) || (uint32(result)&&uint32(left))) ||
+           !(shift ? (int32(right)||uint32(right)) : (sign?int32(right):uint32(right))))return false;
+        int64_t a=0,b=0;
+        const bool known_left=literal_number(x.left,a),known_right=literal_number(x.right,b);
+        if((x.op==TokenKind::OP_DIV || x.op==TokenKind::OP_MOD) && known_right) {
+            if(b==0 || (sign && known_left && a==INT32_MIN && b==-1)) {
+                finding(x.location,"CX3004",b==0?"constant integer divisor is zero":
+                    "signed minimum divided by minus one is not representable",false);return false;
+            }
+        }
+        if(shift && known_right && (b<0 || b>=32)) {
+            finding(x.location,"CX3006","invalid shift count",false);return false;
+        }
+        if(sign && known_left && known_right &&
+           (x.op==TokenKind::OP_PLUS || x.op==TokenKind::OP_MINUS || x.op==TokenKind::OP_STAR)) {
+            // Products of two actual signed 32-bit values fit within int64_t;
+            // evaluate the proof without performing the unsafe target operation.
+            const int64_t n=x.op==TokenKind::OP_PLUS?a+b:x.op==TokenKind::OP_MINUS?a-b:a*b;
+            if(n<INT32_MIN || n>INT32_MAX) {
+                finding(x.location,"CX3009","constant signed arithmetic overflows the promoted type",false);return false;
+            }
+        }
+        if(known_left && known_right) {
+            // Known fixed-width literal operations that cannot produce UB
+            // may be folded by the actual Native producer. Preserve the
+            // source proof rather than requiring a vanished runtime op.
+            if(!shift || x.op==TokenKind::OP_RSHIFT || !sign ||
+               (a>=0 && a*(int64_t{1}<<b)<=INT32_MAX))return true;
+        }
+        // Source typing is necessary, not sufficient. The selected actual
+        // function must independently pass the physical CFG integer proof.
+        return arithmetic_candidate(&x);
     }
     static bool representable_literal(const Expr* operand,const Type* source,const Type* target) {
         const auto* e=bare(operand);
@@ -804,6 +954,7 @@ class Check {
             }
             case ExprKind::Id:{
                 const auto* entity=named(e);
+                if(owner_conflict(entity,e->location,false))break;
                 if(!readable(entity))unknown(e->location,"untracked or nonlocal scalar read");
                 else {
                     const auto* type=reference(entity->type)?entity->type->element:entity->type;
@@ -848,10 +999,14 @@ class Check {
             }
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
-                if(u.op!=TokenKind::OP_LNOT && u.op!=TokenKind::OP_PLUS &&
-                   !(constant_initializer && (u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_COMPL)))
-                    unknown(e->location,"unproven unary arithmetic or borrow operation");
-                else pending.push_back(u.operand);
+                const auto before=out_.findings.size();
+                if(u.op==TokenKind::OP_LNOT || u.op==TokenKind::OP_PLUS ||
+                   (constant_initializer && (u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_COMPL)) ||
+                   builtin_integer_unary(u))pending.push_back(u.operand);
+                else if(u.op==TokenKind::OP_STAR && u.operand && u.operand->facts &&
+                        u.operand->facts->type && u.operand->facts->type->kind==TypeKind::Pointer)
+                    finding(e->location,"CX1003","raw pointer access requires unsafe(pointer_deref)",false);
+                else if(out_.findings.size()==before)unknown(e->location,"unproven unary arithmetic or borrow operation");
                 break;
             }
             case ExprKind::Assign:{
@@ -869,10 +1024,12 @@ class Check {
                         ++out_.expressions;
                         pending.push_back(a.right);
                     }
+                } else if(owner_conflict(named(a.left),e->location,true)) {
+                    break;
                 } else if(!writeable(named(a.left)) || active_indices_.count(named(a.left)))
                     unknown(e->location,"unproven assignment target or operation");
                 else {
-                    if(!converted_to(a.right,named(a.left)->type))
+                    if(!converted_to(a.right,writable_type(named(a.left))))
                         unknown(a.right?a.right->location:e->location,"assignment result does not match actual target type");
                     pending.push_back(a.right);pending.push_back(a.left);
                 }
@@ -880,8 +1037,10 @@ class Check {
             }
             case ExprKind::Binary:{
                 const auto& x=static_cast<const BinaryExpr&>(*e);
-                if(!comparison(x.op) && !proven_addition(x) && !(constant_initializer && constant_binary(x.op)))unknown(e->location,"unproven arithmetic or other binary operation");
-                else {pending.push_back(x.right);pending.push_back(x.left);}
+                const auto before=out_.findings.size();
+                if(comparison(x.op) || proven_addition(x) || (constant_initializer && constant_binary(x.op)) ||
+                   builtin_integer_binary(x)) {pending.push_back(x.right);pending.push_back(x.left);}
+                else if(out_.findings.size()==before)unknown(e->location,"unproven arithmetic or other binary operation");
                 break;
             }
             case ExprKind::Conditional:{
@@ -1018,21 +1177,52 @@ class Check {
             const auto* owner=named(value);
             const auto* owner_type=owner ? owner->type : nullptr;
             const auto* conversion=value && value->facts ? value->facts->conversion : nullptr;
-            // Direct immutable scalar automatic owner only. The concrete
-            // owner must already be active and its semantic lexical scope
-            // must enclose the view. No mutable loan, temporary extension,
-            // reference chain or interprocedural alias is inferred.
-            const bool admitted=type->kind==TypeKind::LValueReference &&
-                scalar(type->element) && (type->element->cv&kConst) &&
-                scalar(owner_type) && (owner_type->cv&kConst) &&
-                same_type(owner_type,type->element) &&
-                owner && owner->kind==EntityKind::Variable && readable(owner) &&
+            // Direct lexical borrow of a specific already initialized
+            // scalar automatic owner. No reference chains, temporaries,
+            // dynamic/field aliases or mutable borrow of an induction index.
+            const bool exclusive=type->element && type->element->cv==0;
+            const auto owner_state=locals_.find(owner);
+            const auto* operand=bare(value);
+            const bool shape=type->kind==TypeKind::LValueReference && !type->cv &&
+                scalar(type->element) && scalar(owner_type) &&
+                value_identity(owner_type,type->element) && (!exclusive || !owner_type->cv) &&
+                owner && owner->kind==EntityKind::Variable && owner_state!=locals_.end() &&
+                owner_state->second.admitted && owner_state->second.borrow_owner_ready &&
                 o==Origin::automatic && enclosing_scope(owner->owner,entity->owner) &&
+                operand && operand->facts && operand->kind==ExprKind::Id &&
+                operand->facts->category==ValueCategory::LValue &&
+                !(operand->facts->flags&(kBitField|kOperatorCall)) &&
+                same_type(operand->facts->type,owner_type) &&
                 conversion && conversion->form==ConversionForm::Reference &&
-                !conversion->temporary && !conversion->constructor;
-            remember(entity,{o,admitted,admitted?owner:nullptr},loc);
-            if(!admitted)unknown(loc,"reference binding outside immutable active lexical scalar coverage");
-            else ++out_.expressions;
+                conversion->rank==ConversionRank::Exact && !conversion->temporary &&
+                !conversion->constructor && !conversion->argument && !conversion->after &&
+                !conversion->ambiguous && !conversion->rvalue_reference && !conversion->qualification &&
+                conversion->first==LvalueTransform::None && conversion->second==ValueConversion::None &&
+                same_type(conversion->target,type) && same_type(conversion->result,type->element) &&
+                (!exclusive || !active_indices_.count(owner)) &&
+                (loops_.empty() || (!exclusive && owner_type->cv==kConst));
+            bool admitted=shape,conflict=false;
+            if(shape) {
+                const auto existing=owner_loans_.find(owner);
+                if(existing!=owner_loans_.end() &&
+                   (existing->second.exclusive || (exclusive && existing->second.shared))) {
+                    finding(value?value->location:loc,"CX2001","conflicting live borrow",false);
+                    admitted=false;conflict=true;
+                }
+            }
+            remember(entity,{o,admitted,admitted?owner:nullptr,false,exclusive&&admitted},loc);
+            if(!admitted) {
+                if(!conflict)unknown(loc,"reference binding outside active initialized lexical scalar coverage");
+            } else {
+                auto& loans=owner_loans_[owner];
+                if(exclusive) {
+                    loans.exclusive=entity;
+                    out_.mutable_references.push_back({function_,static_cast<const VariableEntity*>(entity),
+                                                      static_cast<const VariableEntity*>(owner)});
+                    ++out_.exclusive_loan_checks;
+                } else {++loans.shared;++out_.shared_loan_checks;}
+                ++out_.expressions;
+            }
             return;
         }
         if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
@@ -1066,7 +1256,7 @@ class Check {
             // The lexical variable is visible in its own initializer but
             // cannot be borrowed until that initializer has completed.
             auto it=locals_.find(entity);
-            if(summaries_ && it!=locals_.end() && type->cv==kConst)it->second.borrow_owner_ready=true;
+            if(it!=locals_.end())it->second.borrow_owner_ready=true;
         }
     }
     void decl(const Decl* d,bool selection_alias=false) {
@@ -1453,7 +1643,7 @@ public:
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();borrow_parameters_.clear();scopes_.clear();
+            function_=f;locals_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;

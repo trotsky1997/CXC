@@ -73,6 +73,7 @@ struct SlotFact {
 // Reject unsupported layouts and uses before exposing any alias projection.
 struct ClosedScalarAliases {
     std::vector<SlotId> read_owner;
+    std::vector<SlotId> write_owner;
     std::vector<bool> address;
     std::vector<uint32_t> field_access;
     std::vector<bool> borrowed_load;
@@ -82,10 +83,13 @@ struct ClosedScalarAliases {
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr)
 {
     ClosedScalarAliases out;
     out.read_owner.assign(body.instructions.size(),kNoId);
+    const bool has_mutable=mutable_aliases&&!mutable_aliases->empty();
+    if(has_mutable)out.write_owner.assign(body.instructions.size(),kNoId);
+    std::vector<SlotId> mutable_origin(has_mutable?body.temps.size():0,kNoId);
     out.address.assign(body.instructions.size(),false);
     out.borrowed_load.assign(body.instructions.size(),false);
     out.call_reads.resize(body.instructions.size());
@@ -196,6 +200,11 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         binding[slot.index] = temp_owner[value.index];
         remote_slot[slot.index]=remote[value.index];
     }
+    if(has_mutable)for(const auto& [ref,owner]:*mutable_aliases) {
+        if(ref>=binding.size()||owner>=body.slots.size()||!body.slots[ref].type.is_pointer()||
+           !body.slots[owner].type.is_integer()||binding[ref]!=owner||!remote_slot[ref].is_void())
+            return fail(kNoId,"mutable lexical reference binding differs from its checked actual owner slot");
+    }
     for (auto id : active) {
         const auto& inst = body.instructions[id];
         if (inst.op == Opcode::Load && inst.type.is_pointer()) {
@@ -206,6 +215,10 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 return fail(id,"pointer load is not a closed immutable local binding");
             temp_owner[inst.result] = binding[slot.index];
             remote[inst.result]=remote_slot[slot.index];
+            if(has_mutable) {
+                const auto it=mutable_aliases->find(slot.index);
+                if(it!=mutable_aliases->end())mutable_origin[inst.result]=it->second;
+            }
         }
     }
     for (auto id : active) {
@@ -261,6 +274,11 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             }
             if (inst.op==Opcode::Store && i==0 && inst.type.is_pointer() && pointer_slot(inst.ops[1]))
                 continue;
+            if (has_mutable && inst.op==Opcode::Store && i==1 && inst.type.is_integer() &&
+                mutable_origin[operand.index]!=kNoId && inst.type==body.slots[mutable_origin[operand.index]].type &&
+                !(inst.flags&~IF_TYPED) && !inst.extra_count && inst.ops[2].kind==ValueKind::None) {
+                out.write_owner[id]=mutable_origin[operand.index];continue;
+            }
             if (inst.op==Opcode::Load && i==0 && inst.type.is_integer() &&
                 remote[operand.index]==inst.type && !(inst.flags&~IF_TYPED) && !inst.extra_count) {
                 out.borrowed_load[id]=true;continue;
@@ -388,6 +406,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             }
             const bool closed_address = aliases && aliases->address[id];
             const auto closed_owner = aliases ? aliases->read_owner[id] : kNoId;
+            const auto written_owner = aliases&&!aliases->write_owner.empty() ? aliases->write_owner[id] : kNoId;
             if (!closed_address && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
                 fail("unsupported opcode or possible alias escape", id);
                 return out;
@@ -404,6 +423,12 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 }
                 access = facts[closed_owner];
                 ++out.closed_alias_reads;
+            } else if(written_owner!=kNoId) {
+                address_operand=1;
+                if(written_owner>=facts.size()||!facts[written_owner].bit) {
+                    fail("mutable lexical reference has no checked owner initialization fact",id);return out;
+                }
+                access=facts[written_owner];++out.mutable_alias_writes;
             } else if (aliases && aliases->field_access[id]!=kNoId) {
                 const auto r=aliases->field_access[id];
                 if (r>=field_facts.size()) {fail("field has no initialization fact",id);return out;}
@@ -553,9 +578,22 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
 
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
-    uint32_t symbol,const LowirBorrowContracts& contracts)
+    uint32_t symbol,const LowirBorrowContracts& contracts,const LowirMutableAliases& mutable_aliases)
 {
-    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts);
+    auto aliases=prove_closed_scalar_aliases(body,regions,symbol,&contracts,&mutable_aliases);
+    if(!aliases.unsupported.empty()) {
+        LowirSlotInitPartitions result;
+        result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;
+        return result;
+    }
+    return lower_slot_init_partitions_impl(body,&aliases,regions);
+}
+
+LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
+    const lowir::FunctionBody& body,const std::vector<LowirObjectFieldRegion>& regions,
+    const LowirMutableAliases& mutable_aliases)
+{
+    auto aliases=prove_closed_scalar_aliases(body,regions,kNoId,nullptr,&mutable_aliases);
     if(!aliases.unsupported.empty()) {
         LowirSlotInitPartitions result;
         result.unsupported=std::move(aliases.unsupported);result.unsupported_inst=aliases.unsupported_inst;

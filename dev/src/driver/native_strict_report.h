@@ -53,6 +53,8 @@ struct NativeStrictReport {
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
+    uint64_t integer_rule_functions=0,integer_rule_checks=0,integer_rule_proved=0,integer_rule_work_steps=0,integer_rule_state_cells=0;
+    uint64_t shared_loan_checks=0,exclusive_loan_checks=0,lexical_loan_ends=0,mutable_alias_writes=0;
     std::vector<NativeStrictDiagnostic> findings;
 
     bool source_accepted() const { return findings.empty() && functions != 0 &&
@@ -60,7 +62,10 @@ struct NativeStrictReport {
         functions + constant_only_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || (object_layout_checks && object_lifetime_checks)); }
-    bool accepted() const { return source_accepted() && validated_machine && validated_object && validated_abi &&
+    bool accepted() const { return source_accepted() &&
+        integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
+        (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
+        (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
         machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
         machine_section_checks && machine_symbol_checks>=machine_functions &&
@@ -72,7 +77,7 @@ struct NativeStrictReport {
 
     bool write(std::ostream& out) const {
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -107,6 +112,15 @@ struct NativeStrictReport {
             << ",\"runtimeCallChecks\":" << runtime_call_checks
             << ",\"noexceptFunctionChecks\":" << noexcept_function_checks
             << ",\"noexceptExpressionChecks\":" << noexcept_expression_checks
+            << ",\"integerRuleFunctions\":" << integer_rule_functions
+            << ",\"integerRuleChecks\":" << integer_rule_checks
+            << ",\"integerRuleProved\":" << integer_rule_proved
+            << ",\"integerRuleWorkSteps\":" << integer_rule_work_steps
+            << ",\"integerRuleStateCells\":" << integer_rule_state_cells
+            << ",\"sharedLoanChecks\":" << shared_loan_checks
+            << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
+            << ",\"lexicalLoanEnds\":" << lexical_loan_ends
+            << ",\"mutableAliasWrites\":" << mutable_alias_writes
             << ",\"sdkInertTypeAliasChecks\":" << sdk_inert_type_alias_checks
             << ",\"sdkHeaderInputs\":" << sdk_header_inputs
             << ",\"editionFeatureChecks\":" << edition_feature_checks

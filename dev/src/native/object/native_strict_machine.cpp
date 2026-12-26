@@ -77,6 +77,7 @@ class Decoder {
     const uint64_t start_,end_;
     uint64_t at_;
     bool operand16_=false,rex_present_=false;
+    const bool division_;
     uint8_t rex_=0;
     bool take(uint8_t& value) {
         if(at_>=end_ || at_-start_>=15)return false;
@@ -160,6 +161,7 @@ class Decoder {
                 ((op==0xc0||op==0xc1)?skip(1):true);
         case 0xc6:case 0xc7:
             return group(m,op==0xc6)&&m.reg==0 && skip(op==0xc6?1:immediate_width());
+        case 0x99:return division_&&!operand16_&&(!rex_present_||rex_==0x48); // actual cdq/cqo
         case 0xc3:
             if(!no_prefix())return false;
             d.transfer=Transfer::Return;return true;
@@ -171,7 +173,8 @@ class Decoder {
             if(!group(m,op==0xf6))return false;
             // test, not, neg are the closed scalar forms. The other
             // multiply/divide groups are not current supported machine shape.
-            return m.reg==0 ? skip(op==0xf6?1:immediate_width()) : m.reg==2||m.reg==3;
+            return m.reg==0 ? skip(op==0xf6?1:immediate_width()) :
+                m.reg==2||m.reg==3||(division_&&op==0xf7&&!operand16_&&(m.reg==6||m.reg==7));
         case 0xfe:return group(m,true)&&m.reg<=1;
         case 0xff:
             // Inc/dec and ordinary register/memory push only; explicitly
@@ -190,7 +193,7 @@ class Decoder {
         }
     }
 public:
-    Decoder(const std::vector<uint8_t>& bytes,uint64_t start,uint64_t end):bytes_(bytes),start_(start),end_(end),at_(start){}
+    Decoder(const std::vector<uint8_t>& bytes,uint64_t start,uint64_t end,bool div):bytes_(bytes),start_(start),end_(end),at_(start),division_(div){}
     bool run(Decoded& d) {
         if(const auto n=nop_size(bytes_,start_,end_)) {
             d.next=start_+n;return true;
@@ -206,6 +209,7 @@ public:
 class Validator {
     const ObjectFile& object_;
     const std::vector<MachineFunctionRange>& ranges_;
+    const std::unordered_set<uint32_t>* division_symbols_;
     NativeStrictMachineResult out_;
     std::vector<std::vector<const MachineFunctionRange*>> by_section_;
     std::vector<std::vector<const Relocation*>> relocs_;
@@ -341,7 +345,7 @@ class Validator {
         for(uint64_t at=range.offset;at<end;) {
             starts[at-range.offset]=1;
             Decoded decoded;
-            if(!Decoder(sec.bytes,at,end).run(decoded))
+            if(!Decoder(sec.bytes,at,end,division_symbols_&&division_symbols_->count(range.lowir_symbol)).run(decoded))
                 return reject("unsupported or truncated native scalar machine instruction",range.object_symbol,at);
             if(ri<relocs.size()&&relocs[ri]->offset<decoded.next) {
                 const auto& reloc=*relocs[ri];
@@ -378,7 +382,7 @@ class Validator {
         ++out_.functions;return true;
     }
 public:
-    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges):object_(obj),ranges_(ranges){}
+    Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div):object_(obj),ranges_(ranges),division_symbols_(div){}
     NativeStrictMachineResult run() {
         if(!check_object()||!check_ranges())return std::move(out_);
         for(uint32_t section=1;section<object_.sections.size();++section) {
@@ -405,7 +409,7 @@ public:
 };
 }
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
-                                                       const std::vector<MachineFunctionRange>& ranges) {
-    return Validator(object,ranges).run();
+                                                       const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols) {
+    return Validator(object,ranges,division_symbols).run();
 }
 }

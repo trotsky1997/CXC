@@ -1774,6 +1774,20 @@ RValue FunctionLowering::contracted_sum(
 	return { emit_value(inst, type), type };
 }
 
+RValue FunctionLowering::integer_rule_operation(const syntax::Expr& expr,RValue result)
+{
+    // Observe exact selected typed source operation only in the requested
+    // Strict proof. No debug-spelling/AST text/copy-based identity.
+    if(lowering_.integer_candidate_entities_&&lowering_.integer_operation_identities_&&
+       lowering_.integer_candidate_entities_->count(&expr)&&result.value.is(lowir::ValueKind::Temp)&&
+       result.value.index<builder_.body().temps.size()) {
+        const auto id=builder_.body().temps[result.value.index].def;
+        if(id<builder_.body().instructions.size())
+            lowering_.integer_operation_identities_->push_back({&expr,&builder_.body(),id});
+    }
+    return result;
+}
+
 RValue FunctionLowering::arithmetic(const syntax::BinaryExpr& expr, const RValue* left_value)
 {
 	if (float_contract())
@@ -1834,7 +1848,7 @@ RValue FunctionLowering::arithmetic(const syntax::BinaryExpr& expr, const RValue
 		right = convert_integer(right, count, lowering_.storage_type(type), ConversionContext::Operand, IsSigned(type),
 			IsLiteralExpression(*expr.right));
 	}
-	return arithmetic_op(static_cast<uint32_t>(expr.op), type, left, right);
+	return integer_rule_operation(expr,arithmetic_op(static_cast<uint32_t>(expr.op), type, left, right));
 }
 
 // `nowrap` (lowir.md "Instruction Facts") on a signed add, sub or mul of
@@ -2269,15 +2283,15 @@ RValue FunctionLowering::unary_expression(const syntax::UnaryExpr& expr)
 			return vector_unary(expr.op, expr.facts->type, value);
 		if (value.type.is_object() && SoftFloatOf(expr.facts->type) != SoftFloat::None)
 			return soft_negate(SoftFloatOf(expr.facts->type), value);
-		return normalize_bit_int(unary(lowir::UnaryOp::Neg, value), expr.facts->type);
+		return integer_rule_operation(expr,normalize_bit_int(unary(lowir::UnaryOp::Neg, value), expr.facts->type));
 	}
 	case TokenKind::OP_COMPL:
 		if (expr.facts->type->unqualified->kind == sema::TypeKind::Complex)
 			return complex_unary(expr.op, expr.facts->type, operand(*expr.operand, ConversionContext::Unary));
 		if (expr.facts->type->unqualified->kind == sema::TypeKind::Vector)
 			return vector_unary(expr.op, expr.facts->type, operand(*expr.operand, ConversionContext::Unary));
-		return normalize_bit_int(
-			unary(lowir::UnaryOp::BitNot, operand(*expr.operand, ConversionContext::Unary)), expr.facts->type);
+		return integer_rule_operation(expr,normalize_bit_int(
+			unary(lowir::UnaryOp::BitNot, operand(*expr.operand, ConversionContext::Unary)), expr.facts->type));
 	default:
 		throw LoweringError(expr.location, "a unary operator outside the procedural lowering slice");
 	}

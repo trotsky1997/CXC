@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-namespace syntax { struct TranslationUnit; }
+namespace syntax { struct TranslationUnit; struct Expr; }
 namespace sema {
 struct SemanticGraph;
 struct FunctionEntity;
@@ -20,6 +20,8 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; };
+struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
+struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
 struct NativeStrictScopeResult
 {
@@ -28,6 +30,9 @@ struct NativeStrictScopeResult
     std::vector<const FunctionEntity*> checked_functions;
     std::vector<NativeStrictObjectIdentity> checked_objects;
     std::vector<NativeStrictCallEdge> runtime_edges;
+    std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
+    std::vector<const FunctionEntity*> arithmetic_functions;
+    std::vector<NativeStrictIntegerCandidate> integer_candidates;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;
     std::size_t type_identity_checks = 0, lookup_identity_checks = 0;
@@ -44,6 +49,7 @@ struct NativeStrictScopeResult
     std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;
     std::size_t borrow_forward_checks=0, borrow_read_checks=0;
     std::size_t external_summary_checks=0, external_summary_reuses=0;
+    std::size_t shared_loan_checks=0, exclusive_loan_checks=0, lexical_loan_ends=0;
 };
 // Closed typed local lexical and scalar scope admission, after native semantics. This is one
 // explicitly bounded policy, not all Strict semantics. Unknown constructs

@@ -29,6 +29,7 @@ struct LowirSlotInitPartitions {
     std::uint32_t unsupported_inst = UINT32_MAX;
     std::size_t closed_alias_reads = 0;
     std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0;
+    std::size_t mutable_alias_writes=0;
 
     bool supported() const { return unsupported.empty(); }
 };
@@ -54,10 +55,13 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
 // A closed source-program proof supplies the exact typed readonly
 // referent of each actual symbol's parameter position. Void means scalar
 // by value. No input artifact supplies these contracts.
+using LowirMutableAliases = std::unordered_map<lowir::SlotId,lowir::SlotId>;
 using LowirBorrowContracts = std::unordered_map<uint32_t,std::vector<lowir::Type>>;
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(
     const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,
-    uint32_t symbol,const LowirBorrowContracts&);
+    uint32_t symbol,const LowirBorrowContracts&,const LowirMutableAliases& mutable_aliases={});
+LowirSlotInitPartitions lower_closed_lexical_slot_init_partitions(
+    const lowir::FunctionBody&,const std::vector<LowirObjectFieldRegion>&,const LowirMutableAliases&);
 
 // The caller retains each successful result in partition order. This also
 // permits dispatch through analyze_init_facts with the caller's device and

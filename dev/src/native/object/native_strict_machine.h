@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <unordered_set>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -19,5 +20,6 @@ struct NativeStrictMachineResult {
     bool supported() const {return unsupported.empty();}
 };
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile&,
-                                                       const std::vector<MachineFunctionRange>&);
+                                                       const std::vector<MachineFunctionRange>&,
+                                                       const std::unordered_set<uint32_t>* division_symbols=nullptr);
 }

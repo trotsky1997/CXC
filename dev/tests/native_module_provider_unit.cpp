@@ -105,6 +105,9 @@ void test(const char* root,const Case& c) {
     }
     if(std::string_view(c.file)=="uninitialized")
         require(result.exports.size()==1,"source identity alone is not CFG proof");
+    if(std::string_view(c.file)=="unknown-arithmetic")
+        require(result.exports.size()==1 && strict.arithmetic_functions.size()==1 && strict.integer_candidates.size()==1,
+                "source identity admits only candidate, not physical arithmetic proof");
     pass(c.file);
 }
 }
@@ -122,7 +125,7 @@ int main(int argc,char** argv)
             Case{"inline-export","concrete noninline typed function body",2},
             Case{"default-argument","parameter exceeds fixed scalar ABI coverage",2},
             Case{"redeclaration","explicit C-linkage scalar function definition",2},
-            Case{"unknown-arithmetic","unproven",3},
+            Case{"unknown-arithmetic",nullptr,0},
             Case{"uninitialized",nullptr,0},
             Case{"unsupported-import","does not support imports",2,true},
             Case{"private-export","export requires module interface purview",4,true}
