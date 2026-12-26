@@ -50,6 +50,7 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictArrayViewCall> array_view_calls;
     std::vector<NativeStrictArrayViewRead> array_view_reads;
     std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0;
     std::size_t functions = 0, statements = 0, expressions = 0, returns = 0, reference_bindings = 0;
     std::size_t builtin_declarations_skipped = 0;

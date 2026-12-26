@@ -24,6 +24,13 @@ constexpr Input find_if(Input first, Input last, Predicate pred) {
 }
 
 template<class Input, class Predicate>
+constexpr bool any_of(Input first, Input last, Predicate pred) {
+    for (; first != last; ++first)
+        if (pred(*first)) return true;
+    return false;
+}
+
+template<class Input, class Predicate>
 constexpr bool all_of(Input first, Input last, Predicate pred) {
     for (; first != last; ++first)
         if (!pred(*first)) return false;

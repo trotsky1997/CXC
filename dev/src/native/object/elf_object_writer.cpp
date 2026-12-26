@@ -1,4 +1,5 @@
 #include "native/object/elf_object.h"
+#include "native/object/elf_symbol_order.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -720,12 +721,13 @@ AssemblyWriter::AssemblyWriter(const ObjectFile& object, AssemblySink& out)
 		while (!used.get_or_insert(name).inserted);
 		return name;
 	};
+	std::vector<uint32_t> order_scratch;
 	for (size_t i = 1; i < sections_.size(); ++i)
 	{
 		sections_[i] = local_name();
 		auto& symbols = definitions_[i];
-		std::stable_sort(symbols.begin(), symbols.end(),
-			[&](uint32_t a, uint32_t b) { return object.symbols[a].value < object.symbols[b].value; });
+		if (!stable_elf_symbol_order(object.symbols, symbols, order_scratch))
+			throw BackendError("invalid ELF symbol order input");
 	}
 	for (size_t i = 1; i < symbols_.size(); ++i)
 		if (symbols_[i].empty())

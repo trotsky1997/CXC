@@ -28,4 +28,13 @@ int close_capture(int& descriptor) noexcept;
 // deletion. Return 0 on success, negative errno on failure.
 int remove_capture_file(const char* path,std::size_t extent) noexcept;
 int remove_capture_directory(const char* path,std::size_t extent) noexcept;
+// Compiler output transaction only: inspect the named leaf without
+// following a symlink (1 regular/missing, 0 other, negative errno).
+int output_destination_allowed(const char* path,std::size_t extent) noexcept;
+// Publish the exact caller-owned .cxc-output-XXXXXX/payload in a
+// sibling directory of target. Real single renameat after nofollow
+// leaf validation; 0 success, negative errno. Caller guarantees a
+// non-racing owned context; no durability/hostile-parent guarantee.
+int publish_staged_output(const char* staged,std::size_t staged_extent,
+                          const char* target,std::size_t target_extent) noexcept;
 }

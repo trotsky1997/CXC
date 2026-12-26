@@ -229,3 +229,25 @@ undeclared std in actual std::any_of predicate expression on the
 driver's request.rest sysroot flags. No object/link/G2,
 1 attempted/0 accepted/708 deferred. No current G1/G2 acceptance
 or whole-product Native generation.
+
+### CP19 measured bounded prerequisites and real original entry
+
+Exact CP19 joined 58 differing source/test/draft paths on the
+same configured GCC16 maintenance cache, 45 actual affected CXX
+and one link, 35.279264446 s, new 34739656-byte producer. All
+three actual configuration stamp identities remained unchanged,
+664 of 709 configured TUs were not recompiled. Exact selected
+35/20/6 closure installed first0.594046384 s, 35234325 bytes,
+real platform6160B provider/archive6642B. Seven matching gates
+passed first (Strict alias12, any_of3, valarray3, compare3,
+suffix positive, actual output transaction and isolated validator
+controls). Max3 wave6.013396408 s. Archive negatives are real
+exact refusal/default isolation/restore; original selected archive
+unchanged. Earlier direct results preserved, not repeated.
+
+Actual original CXC entry crossed any_of, next real written
+R_OK in dev/cxc.cpp542:57..60, undeclared name at the access
+predicate for the hosted/sysroot route. Actual compile7.914044772
+s, outer traced9.869107109 s, 709 actual required inventory rows /
+14064484 source bytes, 1 attempted/0 accepted/708 deferred no
+object/link/G2. No Native own-source generation.

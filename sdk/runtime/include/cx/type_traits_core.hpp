@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <cx/type_identity_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
@@ -16,7 +17,6 @@ template<bool V> using bool_constant = integral_constant<bool,V>;
 using true_type = bool_constant<true>;
 using false_type = bool_constant<false>;
 
-template<class T> struct type_identity { using type = T; };
 template<class T> using type_identity_t = typename type_identity<T>::type;
 template<class...> using void_t = void;
 
@@ -31,15 +31,8 @@ template<bool B, class T, class F> using conditional_t = typename conditional<B,
 template<class T, class U> struct is_same : false_type {};
 template<class T> struct is_same<T,T> : true_type {};
 
-template<class T> struct remove_reference { using type = T; };
-template<class T> struct remove_reference<T&> { using type = T; };
-template<class T> struct remove_reference<T&&> { using type = T; };
 template<class T> using remove_reference_t = typename remove_reference<T>::type;
 
-template<class T> struct remove_const { using type = T; };
-template<class T> struct remove_const<const T> { using type = T; };
-template<class T> struct remove_volatile { using type = T; };
-template<class T> struct remove_volatile<volatile T> { using type = T; };
 template<class T> struct remove_cv {
     using type = typename remove_const<typename remove_volatile<T>::type>::type;
 };
@@ -59,8 +52,6 @@ template<class T> struct is_reference
 namespace trait_detail {
 template<class T> struct is_pointer_impl : false_type {};
 template<class T> struct is_pointer_impl<T*> : true_type {};
-template<class T> struct remove_pointer_impl { using type = T; };
-template<class T> struct remove_pointer_impl<T*> { using type = T; };
 }
 template<class T> struct is_pointer : trait_detail::is_pointer_impl<remove_cv_t<T>> {};
 // Preserve any cv-qualification of a non-pointer; remove only a top-level

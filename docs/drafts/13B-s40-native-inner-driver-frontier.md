@@ -49,3 +49,12 @@ exit1, no object/link/target; raw
 /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp18-unordered-optional-concepts/entry-cxc_native.
 The next exact source blocker is distinct; no repeated prior
 unordered_set attempt.
+
+
+Actual CP19 inner original crossed filesystem, next actual
+backend/options.h4:2 missing <set>, one Strict compile5.808347105 s
+exit1/no object/link/target. Distinct lex original crossed byte-stack
+prerequisite, now actual64 complete Strict findings first selected
+char_traits_core.hpp12:1 class scope, compile7.075162589 s/no object.
+Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp19-alias-compare-transaction.
+No whole-source acceptance.

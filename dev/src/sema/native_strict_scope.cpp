@@ -113,6 +113,7 @@ class Check {
     std::unordered_map<const EnumSpecifier*,const EnumEntity*> enum_definitions_;
     std::unordered_set<const EnumEntity*> enum_shapes_;
     std::unordered_set<const EnumeratorEntity*> enum_values_;
+    std::unordered_set<const ClassEntity*> type_only_patterns_;
     const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
@@ -224,10 +225,117 @@ class Check {
         }
         if(definitions_.emplace(f,Definition{f->body,d->location}).second)order_.push_back(f);
     }
+    // Type-only, single-parameter identity/one-wrapper-removal patterns.
+    // Prove actual semantic declarations, not template spelling or name.
+    // No pattern is added to the runtime class/object whitelist.
+    bool type_only_template(const TemplateDecl& t) {
+        const auto* list=t.parameters;
+        const auto* d=t.declaration;
+        if(!list||list->parameters.size!=1||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return false;
+        const auto* written_param=list->parameters[0];
+        if(!written_param||written_param->kind!=TemplateParameterKind::Type||!written_param->name||
+           written_param->pack||written_param->default_type||written_param->default_value)return false;
+        const auto& declaration=static_cast<const ClassDecl&>(*d);
+        const auto* written=declaration.specifier.kind==DeclSpecKind::Class?declaration.specifier.class_specifier:nullptr;
+        if(!written||written->key!=TokenKind::KW_STRUCT||written->final||written->has_base_clause||
+           !written->bases.empty()||written->attributes||written->pack||!written->name||
+           written->name->global||written->name->dependent_qualifier||written->name->components.size!=1||
+           written->name->last().kind!=NameComponentKind::Identifier||written->name->last().template_keyword||
+           written->members.size!=1||!written->members[0]||written->members[0]->kind!=DeclKind::Alias)return false;
+        if(!step(t.location)||!step(written->members[0]->location))return false;
+        const auto& alias=static_cast<const AliasDecl&>(*written->members[0]);
+        if(alias.attributes||!alias.name||!alias.type||alias.type->specifiers.size!=1||
+           alias.type->specifiers[0].kind!=DeclSpecKind::Name)return false;
+        const auto* target_name=alias.type->specifiers[0].name;
+        const auto* declarator=alias.type->declarator;
+        if(!plain_name(target_name)||target_name->components.size!=1||target_name->global||
+           target_name->last().identifier!=written_param->name||
+           (declarator&&(!declarator->abstract||declarator->name||declarator->nested||
+              !declarator->pointers.empty()||!declarator->suffixes.empty()||declarator->attributes||
+              declarator->pack!=PackPosition::None||declarator->c_prototype_star||declarator->c_nested_type_attributes)))return false;
+        const auto* binding=alias.declared;
+        const auto* owner=binding&&binding->entity?binding->entity->owner:nullptr;
+        const auto* cls=owner&&owner->kind==ScopeKind::Class&&owner->entity&&owner->entity->kind==EntityKind::Class?
+            static_cast<const ClassEntity*>(owner->entity):nullptr;
+        const auto* facts=cls?cls->templ:nullptr;
+        const auto* head=facts?facts->head:nullptr;
+        if(!cls||!facts||!head||facts->definition!=written||
+           (facts->role!=TemplateRole::Template&&facts->role!=TemplateRole::Partial)||
+           facts->explicit_specialization||facts->explicit_instantiation||facts->extern_instantiation||facts->alias_stand_in||
+           !cls->name||cls->name!=written->name->last().identifier||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||
+           cls->scope!=owner||owner->entity!=cls||!facts->definition_parameters||
+           owner->parent!=facts->definition_parameters||facts->definition_parameters->kind!=ScopeKind::TemplateParameters||
+           !cls->type||cls->type->kind!=TypeKind::Class||cls->type->entity!=cls||!checked_type(cls->type)||
+           !cls->complete||cls->anonymous||!cls->empty||cls->dynamic||cls->polymorphic||cls->members||
+           cls->member_count||cls->bases||cls->base_count||cls->user_declared_constructor||
+           cls->has_conversion_functions||cls->dependent_bases||cls->inherits_constructors||
+           cls->members_initialized||cls->pack||cls->packed||cls->may_alias||cls->alignment_request||
+           head->count!=1||head->trailing_pack!=1||!head->parameters||
+           (head->defaults&&head->defaults[0])||(head->default_values&&head->default_values[0]))return false;
+        const auto* param=head->parameters[0];
+        if(!param||param->kind!=EntityKind::TemplateParameter||param->non_type||param->template_template||param->pack||
+           param->name!=written_param->name||param->index!=0||!param->type||
+           param->type->kind!=TypeKind::TemplateParameter||param->type->cv||!checked_type(param->type))return false;
+        const auto* param_entry=graph_.names.find(facts->definition_parameters,written_param->name);
+        const auto* param_binding=param_entry?param_entry->type:nullptr;
+        if(!param_binding||!param_binding->entity||param_binding->entity->kind!=EntityKind::TemplateParameter||
+           !same_type(param_binding->type,param->type))return false;
+        const auto* alias_entry=graph_.names.find(owner,alias.name);
+        if(!alias_entry||alias_entry->type!=binding||binding->kind!=BindingKind::TypeAlias||
+           !binding->entity||binding->entity->kind!=EntityKind::Typedef||binding->name!=alias.name||
+           binding->declared_in!=owner||binding->aligned_alias||!same_type(binding->type,binding->entity->type)||
+           !same_type(binding->type,param->type))return false;
+        const auto* name_entry=graph_.names.find(cls->owner,cls->name);
+        const auto* declared=name_entry?name_entry->tag:nullptr;
+        const bool partial=facts->role==TemplateRole::Partial;
+        if(!declared||!IsClassTemplate(declared)||declared->name!=cls->name||
+           declared->declared_in!=cls->owner)return false;
+        if(partial) {
+            const auto* primary=facts->pattern;
+            if(!primary||declared->entity!=primary||!type_only_patterns_.contains(primary)||
+               !written->name->last().has_arguments||written->name->last().arguments.size!=1||
+               facts->argument_count!=1||!facts->arguments||!facts->arguments[0])return false;
+            const auto* arg=facts->arguments[0];
+            if(!checked_type(arg))return false;
+            const bool cv=arg->kind==TypeKind::TemplateParameter&&(arg->cv==kConst||arg->cv==kVolatile)&&
+                same_type(arg->unqualified,param->type);
+            const bool wrapper=!arg->cv&&(arg->kind==TypeKind::Pointer||arg->kind==TypeKind::LValueReference||
+                arg->kind==TypeKind::RValueReference)&&same_type(arg->element,param->type);
+            if(!cv&&!wrapper)return false;
+        } else if(declared->entity!=cls||written->name->last().has_arguments)return false;
+        if(!type_only_patterns_.insert(cls).second)return false;
+        ++out_.type_only_template_checks;++out_.type_only_template_alias_checks;
+        if(partial)++out_.type_only_template_partial_checks;
+        return true;
+    }
+    void check_type_only_demands() {
+        if(type_only_patterns_.empty())return;
+        const auto audit=[&](const DemandList* node) {
+            while(node) {
+                if(!step(UINT32_MAX))return;
+                ++out_.type_only_template_demand_checks;
+                const auto* f=node->function;
+                if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                const auto* scope=f->owner;
+                if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
+                    const auto* cls=static_cast<const ClassEntity*>(scope->entity);
+                    const auto* facts=cls->templ;
+                    if(type_only_patterns_.contains(cls)||(facts&&
+                       (type_only_patterns_.contains(facts->pattern)||type_only_patterns_.contains(facts->partial)))) {
+                        unknown(UINT32_MAX,"runtime member demand from checked type-only template is outside Native scope");return;
+                    }
+                }
+                node=node->next;
+            }
+        };
+        audit(graph_.root_demands);
+        for(const auto* f:out_.checked_functions)if(!exhausted_)audit(f->demands);
+    }
     void template_pattern(const TemplateDecl& t) {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
+        if(!summaries_&&type_only_template(t))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -2387,6 +2495,7 @@ public:
         }
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
+        check_type_only_demands();
         deny_cycles();
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);

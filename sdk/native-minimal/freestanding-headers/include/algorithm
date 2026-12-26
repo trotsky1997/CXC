@@ -6,6 +6,7 @@
 namespace std {
 using cx::rt::algorithm::find;
 using cx::rt::algorithm::find_if;
+using cx::rt::algorithm::any_of;
 using cx::rt::algorithm::all_of;
 using cx::rt::algorithm::none_of;
 using cx::rt::algorithm::copy;

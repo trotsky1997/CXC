@@ -99,6 +99,22 @@ public:
         }
         return count_<other.count_?-1:count_>other.count_?1:0;
     }
+    constexpr bool ends_with(basic_string_view suffix) const noexcept {
+        if(suffix.count_>count_)return false;
+        // The empty suffix succeeds even for the null/default view.
+        // Never subtract before the bound check or form pointer+0 on
+        // null. Nonempty suffix implies both readable extents are live.
+        if(suffix.count_==0)return true;
+        const size_t start=count_-suffix.count_;
+        for(size_t i=0;i<suffix.count_;++i)
+            if(!traits_type::eq(pointer_[start+i],suffix.pointer_[i]))return false;
+        return true;
+    }
+    constexpr bool ends_with(const char* suffix) const noexcept {
+        // Existing constructor enforces a valid NUL-terminated sequence
+        // and rejects null with the same actual fail-closed guard.
+        return ends_with(basic_string_view(suffix));
+    }
     // Throwing at()/substr() deliberately absent until typed
     // out_of_range is supported by the selected runtime.
 };

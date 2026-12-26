@@ -514,7 +514,8 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
     const std::set<std::string_view> expected={
       "_ZN2cx6native20read_executable_pathEPcm","_ZN2cx6native13is_executableEPKcm",
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
-      "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm"};
+      "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
+      "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="platform.obj")return reject("requires exactly actual platform.obj");
@@ -537,7 +538,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
                 return reject("unexpected platform relocation");
     }
     std::set<std::string_view> definitions;
-    bool executable_literal=false;
+    unsigned literal_mask=0;
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
         if(sym.section==native::object::kUndefinedSection||sym.section>=object.sections.size())
@@ -548,14 +549,30 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
             if((sym.type!=SymbolType::Function||section.kind!=SectionKind::Text)&&
                (sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata))
                 return reject("unexpected local platform material");
-            if(name=="@__strlit__1") {
-                constexpr std::string_view literal="/proc/self/exe";
-                if(executable_literal||sym.type!=SymbolType::Object||sym.size!=literal.size()+1||
+            // Actual provider ELF has exactly these four emitted
+            // path/stage literals. Preserve the old self-executable
+            // identity check at its new physical symbol, and validate
+            // every newly observed readonly path fragment by identity,
+            // length and bytes. No arbitrary compiler-literal allowance.
+            std::string_view literal;
+            unsigned bit=0;
+            if(name=="@__strlit__1"){literal="./";bit=1;}
+            else if(name=="@__constexpr_template__1"){literal=".cxc-output-";bit=2;}
+            else if(name=="@__constexpr_template__2"){literal="/payload";bit=4;}
+            else if(name=="@__strlit__2"){literal="/proc/self/exe";bit=8;}
+            if(bit) {
+                if((literal_mask&bit)||sym.type!=SymbolType::Object||sym.size!=literal.size()+1||
                    sym.value>section.bytes.size()||sym.size>section.bytes.size()-sym.value||
                    !std::equal(literal.begin(),literal.end(),section.bytes.begin()+sym.value)||
                    section.bytes[sym.value+literal.size()]!=0)
-                    return reject("unexpected self executable path literal extent");
-                executable_literal=true;
+                    return reject("unexpected platform literal extent or bytes "+std::string(name));
+                literal_mask|=bit;
+            } else {
+                const auto prefix=[&](std::string_view p){
+                    return name.size()>=p.size()&&std::equal(p.begin(),p.end(),name.begin());
+                };
+                if(prefix("@__strlit__")||prefix("@__constexpr_template__"))
+                    return reject("unexpected platform literal identity "+std::string(name));
             }
             continue;
         }
@@ -563,7 +580,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
            section.kind!=SectionKind::Text||!expected.count(name)||!definitions.insert(name).second)
             return reject("unexpected or non-callable export "+std::string(name));
     }
-    if(definitions!=expected||!executable_literal)return reject("exact platform callable closure is missing");
+    if(definitions!=expected||literal_mask!=15)return reject("exact platform callable/literal closure is missing");
     const auto index=archive::symbol_index(bytes,members);
     if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
         return reject("required GNU32 index does not cover actual definitions");

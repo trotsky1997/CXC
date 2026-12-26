@@ -158,3 +158,38 @@ observer8.641536886 s outer8.713667246 s; all rc1/no object/link/target.
 
 Precise prior and current raw source traces, diagnostics and
 zero-object evidence retained. No full-product acceptance claim.
+
+### CP19 actual required source wave
+
+On the actual matching current candidate, one actual compile per
+five distinct original required rows, max3 parallel batch
+10.974937415 s / outer11.056001014 s, all rc1/no object/link/target:
+
+* sema/constant_floating 4.055515829 s,64 complete zero omitted,
+  first native_exception_base.hpp6:1 class scope. Actual prior
+  type_traits_core findings43 became33; other physical headers
+  native_stdexcept_abi7, native_exception_base4, utility_core4,
+  inline_object_slot4, native_allocator4, native_string_fwd3,
+  owned_char_storage2, native_char_traits2, char_traits_core1.
+  37 template declarations/15 class/8 template params/3 alias/
+  1 explicit specialization;125 source functions,38 enum
+  declarations/754 enumerators/7 parameters/12 comparisons,
+  no accepted LowIR/ABI/object.
+* native/object/elf_object_writer3.430255505 s crossed stable_sort,
+  next actual elf_object_writer.cpp752:3 std::sort(offsets...)
+  unavailable selected algorithm (followed by genuine unique erase).
+* opt/cfg_cleanup3.803315422 s crossed make_pair, next real typed
+  cfg_cleanup.cpp919:21 invalid comparison operands at
+  layout != body.layout; value sequence equality is separate.
+* entry/cxc_native5.808347105 s crossed output transaction
+  filesystem dependency, next backend/options.h4:2 written <set>.
+* lex/post_tokenizer7.075162589 s crossed unsupported vector<bool>
+  element lifetime via actual byte stack, now full Strict source
+ 64 complete findings (first physical char_traits_core12:1 class
+ boundary). 33 type_traits_core/7 native_allocator/5 native_char_string/
+ 4 utility_core/4 exception_base/4 inline slot/2 owned_char_storage/
+ 2 native_char_traits/2 target_model/1 char_traits_core. No object,
+  no complete generic Strict claim.
+
+Precise trace/diagnostic receipts retained. No completion of
+the dual real Native Strict bootstrap.

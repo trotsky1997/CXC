@@ -19,6 +19,7 @@
 #include "preprocess/macro/macro_expander.h"
 #include "preprocess/preprocess_error.h"
 #include "preprocess/preprocessor_names.h"
+#include "preprocess/skipped_section_stack.h"
 #include "preprocess/source/source_files.h"
 #include "preprocess/source/source_stack.h"
 #include "preprocess/tokens/pp_token_cursor.h"
@@ -474,7 +475,7 @@ private:
 	std::vector<Conditional> conditionals_;
 	// The sections nested in a group being skipped: whether each is in its
 	// #else group.
-	std::vector<bool> skipped_sections_;
+	SkippedSectionStack skipped_sections_;
 	std::unordered_set<FileIdentity, FileIdentityHash> once_files_;
 	std::vector<PPToken> line_tokens_;
 	telemetry::Counter directives_;

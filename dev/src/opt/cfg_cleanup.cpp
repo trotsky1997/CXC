@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "support/cfg_ready_queue.h"
 #include "support/cfg_switch_range.h"
+#include "support/cfg_block_edge.h"
 
 #include "lowir/builder.h"
 #include "opt/passes.h"
@@ -819,7 +820,7 @@ std::vector<BlockId> topological_layout(const FunctionBody& body, const std::vec
 				const InstId def = body.temps[v.index].def;
 				const BlockId d = def != kNoId ? block_of[def] : kNoId;
 				if (d != kNoId && d != b)
-					edges.push_back(std::make_pair(d, b));
+					edges.push_back(detail::cfg_block_edge(d, b));
 			});
 		}
 	std::vector<uint32_t> first(n + 1, 0), indegree(n, 0);

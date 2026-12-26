@@ -8,9 +8,20 @@
 #include <initializer_list>
 #include <type_traits>
 #include <utility>
+#ifdef CX_NATIVE_SELECTED_VALARRAY
+#include <cstdint>
+#include <memory>
+#endif
 
 namespace std {
 
+template<class T> class valarray;
+template<class T> constexpr T* begin(valarray<T>&) noexcept;
+template<class T> constexpr const T* begin(const valarray<T>&) noexcept;
+template<class T> constexpr T* end(valarray<T>&) noexcept;
+template<class T> constexpr const T* end(const valarray<T>&) noexcept;
+
+#ifndef CX_NATIVE_SELECTED_VALARRAY
 // A slice describes indices start + i * stride, for 0 <= i < size.
 class slice
 {
@@ -26,26 +37,40 @@ public:
 	constexpr size_t size() const noexcept { return size_; }
 	constexpr size_t stride() const noexcept { return stride_; }
 };
+#endif
 
-// Arithmetic-only freestanding profile. Storage is owned, contiguous, and
-// includes real bool objects for comparison results. Allocation failure and
-// invalid indices trap in this profile, which has no exception unwinder.
-// Slice indexing returns an independent valarray even on a mutable object.
-// Slice assignment proxies and multidimensional/indirect selectors are absent.
+// Arithmetic-only owned contiguous storage with real bool objects.
+// The selected owner uses real typed allocation failure; the broader
+// original no-exception profile traps invalid extent. Both check indexing.
+// Only the broader branch has owning slice extraction and numerical
+// operations. No slice assignment proxies or indirect selectors here.
 template<class T>
 class valarray
 {
+#ifdef CX_NATIVE_SELECTED_VALARRAY
+    static_assert(cx::rt::is_same<T,bool>::value||cx::rt::is_same<T,int>::value||
+                  cx::rt::is_same<T,unsigned int>::value||cx::rt::is_same<T,int64_t>::value||
+                  cx::rt::is_same<T,uint64_t>::value||cx::rt::is_same<T,double>::value,
+                  "selected valarray requires one of its actual unqualified scalar element types");
+#else
 	static_assert(is_arithmetic_v<T> && is_same_v<T, remove_cv_t<T>>,
 	              "freestanding valarray requires an unqualified arithmetic type");
+#endif
 	T* data_ = nullptr;
 	size_t size_ = 0;
 
 	static constexpr T* allocate(size_t n)
 	{
+#ifdef CX_NATIVE_SELECTED_VALARRAY
+        if(n>1048576||n>size_t(__PTRDIFF_MAX__)/sizeof(T))
+            throw bad_array_new_length{};
+#else
 		if (n > size_t(__PTRDIFF_MAX__) / sizeof(T))
 			__builtin_trap();
+#endif
 		return n ? new T[n]{} : nullptr;
 	}
+#ifndef CX_NATIVE_SELECTED_VALARRAY
 	constexpr void require_size(const valarray& rhs) const noexcept
 	{
 		if (size_ != rhs.size_)
@@ -95,6 +120,11 @@ class valarray
 	{
 		return n < 0 ? size_t(-(n + 1)) + 1 : size_t(n);
 	}
+#endif
+    template<class U> friend constexpr U* begin(valarray<U>&) noexcept;
+    template<class U> friend constexpr const U* begin(const valarray<U>&) noexcept;
+    template<class U> friend constexpr U* end(valarray<U>&) noexcept;
+    template<class U> friend constexpr const U* end(const valarray<U>&) noexcept;
 
 public:
 	using value_type = T;
@@ -116,7 +146,7 @@ public:
 	constexpr valarray(initializer_list<T> values) : valarray(values.begin(), values.size()) {}
 	constexpr valarray(const valarray& other) : valarray(other.data_, other.size_) {}
 	constexpr valarray(valarray&& other) noexcept
-		: data_(exchange(other.data_, nullptr)), size_(exchange(other.size_, 0)) {}
+		: data_(other.data_), size_(other.size_) {other.data_=nullptr;other.size_=0;}
 	constexpr ~valarray() { delete[] data_; }
 
 	constexpr valarray& operator=(const valarray& rhs)
@@ -157,8 +187,9 @@ public:
 	}
 	constexpr void swap(valarray& other) noexcept
 	{
-		std::swap(data_, other.data_);
-		std::swap(size_, other.size_);
+        T* previous=data_;size_t count=size_;
+        data_=other.data_;size_=other.size_;
+        other.data_=previous;other.size_=count;
 	}
 	friend constexpr void swap(valarray& a, valarray& b) noexcept { a.swap(b); }
 
@@ -169,12 +200,17 @@ public:
 			__builtin_trap();
 		return data_[i];
 	}
+#ifdef CX_NATIVE_SELECTED_VALARRAY
+    constexpr const T& operator[](size_t i) const noexcept
+#else
 	constexpr T operator[](size_t i) const noexcept
+#endif
 	{
 		if (i >= size_)
 			__builtin_trap();
 		return data_[i];
 	}
+#ifndef CX_NATIVE_SELECTED_VALARRAY
 	// Owning extraction. An empty slice reads no indices. A nonempty slice
 	// must have every selected index within the source. Zero stride repeats
 	// the element at start. Modifying the result never modifies the source.
@@ -217,12 +253,19 @@ public:
 				result = data_[i];
 		return result;
 	}
+#endif
 	// Standard valarray resize replaces all elements with the supplied value.
 	constexpr void resize(size_t n, T value = T())
 	{
+#ifdef CX_NATIVE_SELECTED_VALARRAY
+        // Scalar assignment is nonthrowing. Same extent still resets
+        // every value, but needs no replacement allocation.
+        if(n==size_){for(size_t i=0;i<size_;++i)data_[i]=value;return;}
+#endif
 		valarray replacement(value, n);
 		swap(replacement);
 	}
+#ifndef CX_NATIVE_SELECTED_VALARRAY
 	constexpr valarray shift(int n) const
 	{
 		valarray result(size_);
@@ -337,6 +380,14 @@ public:
 	CX_VALARRAY_COMPARE(&&)
 	CX_VALARRAY_COMPARE(||)
 #undef CX_VALARRAY_COMPARE
+#endif
 };
+
+// Standard free contiguous range access. Empty storage is null;
+// do not perform even zero pointer arithmetic on null.
+template<class T> constexpr T* begin(valarray<T>& a) noexcept{return a.data_;}
+template<class T> constexpr const T* begin(const valarray<T>& a) noexcept{return a.data_;}
+template<class T> constexpr T* end(valarray<T>& a) noexcept{return a.size_?a.data_+a.size_:a.data_;}
+template<class T> constexpr const T* end(const valarray<T>& a) noexcept{return a.size_?a.data_+a.size_:a.data_;}
 
 } // namespace std
