@@ -82,6 +82,8 @@ struct LinkStats
     uint64_t runtime_tls_file_bytes=0,runtime_tls_memory_bytes=0,runtime_tls_block_bytes=0,runtime_tls_relocations=0;
     std::string sdk_root,sdk_sysroot,sdk_runtime_archive;
     uint64_t sdk_runtime_members_decoded=0,sdk_runtime_members_selected=0;
+    std::string sdk_system_archive;
+    uint64_t sdk_system_members_decoded=0,sdk_system_members_selected=0;
 
 
 	telemetry::Counter text_bytes = 0;
