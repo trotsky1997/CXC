@@ -214,6 +214,9 @@ void Analyzer::odr_use(FunctionEntity* function, bool call, const syntax::Expr* 
 	// once (the function's mark holds the list's epoch and its node).
 	if (function == nullptr)
 		return;
+    if(!call && native_import_entities_.find(function)!=PointerMap::kMissing)
+        error(designation?designation->location:native_import_entities_.find(function),
+              "native module importer supports direct calls only, not non-direct imported function use");
 	if (unevaluated_ != 0)
 	{
 		if (deferring())

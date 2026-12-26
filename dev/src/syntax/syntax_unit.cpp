@@ -105,6 +105,36 @@ bool SyntaxUnit::parse_module_provider(ModuleIntentDocument& document,const std:
     return true;
 }
 
+bool SyntaxUnit::parse_module_importer(ModuleIntentDocument& document)
+{
+    if(!inspect_module_source(document,false))return false;
+    const auto fail=[&](uint32_t at,const char* message){
+        error_=preprocessor_.describe(at,message);return false;
+    };
+    if(!document.introducer.name.empty()||document.has_global_fragment||document.has_private_fragment)
+        return fail(document.introducer.location,"native module importer requires an ordinary translation unit");
+    if(document.imports.empty())return fail(0,"native module importer requires explicit source import declarations");
+    if(!dependency_headers(true).empty())
+        return fail(document.imports.front().location,"native module importer does not support included declarations");
+    bool declarations=false;
+    for(const auto& entry:document.order) {
+        if(!entry.import){declarations=true;continue;}
+        const auto& i=document.imports[entry.index];
+        if(declarations||i.kind!="module-import"||i.exported||!i.complete_introducer||
+           i.fragment!=WrittenModuleFragment::Purview||!i.attributes.empty())
+            return fail(i.location,"native module importer supports only ordinary named import prefix declarations");
+    }
+    std::vector<Decl*> parsed;
+    for(const auto& entry:document.declarations) {
+        if(!entry.declaration||entry.form!=WrittenExportForm::None)
+            return fail(document.imports.front().location,"invalid native module importer declaration origin");
+        parsed.push_back(const_cast<Decl*>(entry.declaration));
+    }
+    tree_=arena_.allocate_array<TranslationUnit>(1);
+    tree_->declarations={arena_.copy_array(parsed.data(),parsed.size()),static_cast<uint32_t>(parsed.size())};
+    return true;
+}
+
 InternalError SyntaxUnit::locate(const InternalError& error) const
 {
 	if (!error.has_location())

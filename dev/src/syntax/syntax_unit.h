@@ -33,6 +33,7 @@ public:
     // A validated primary provider projects the real parsed declaration AST
     // into the same semantic pipeline; never reparses source text.
     bool parse_module_provider(ModuleIntentDocument&, const std::string&);
+    bool parse_module_importer(ModuleIntentDocument&);
 
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }

@@ -2807,6 +2807,10 @@ Binding* Analyzer::declare_function(const Specifiers& specifiers, const Declarat
 	if (qualified && specifiers.is_static && where->kind == ScopeKind::Class)
 		error(location, "static on a member function's declaration outside its class");
 	const DeclaredName name = declared_name(*info.name, where);
+    if((where==graph_.global||c_language_||where->kind==ScopeKind::Block)&&
+       native_import_names_.find(name.key)!=PointerMap::kMissing)
+        error(location,"native module imported function may not be redeclared or defined in this translation unit");
+
 	// 14.6.1p6 (a friend's name belongs to its namespace, outside the
 	// template parameters' scope).
 	if (!qualified && !specifiers.is_friend)

@@ -653,7 +653,8 @@ bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
 		starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--module-provider=") ||
-        starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts="))
+        starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
+        starts_with(args[i], "--module-import=") || starts_with(args[i], "--module-import-facts="))
 		return true;
 	if (args[i] == "-trigraphs" || args[i] == "--trigraphs")
 		return true;

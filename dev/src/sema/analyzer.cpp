@@ -1,3 +1,6 @@
+#include "sema/native_module_import.h"
+#include "driver/native_module_bmi.h"
+#include "native/link/runtime_library.h"
 #include "sema/analyzer.h"
 
 #include <algorithm>
@@ -107,7 +110,10 @@ void Analyzer::set_source_language(const PreprocessorOptions& options)
 	names_.set_c_source(c_source_);
 }
 
-void Analyzer::analyze(const syntax::TranslationUnit& unit)
+void Analyzer::analyze(const syntax::TranslationUnit& unit,
+    const std::vector<NativeModuleImportSpec>* imports,
+    std::vector<NativeModuleImportBinding>* imported_bindings,
+    std::vector<NativeModuleImportCall>* imported_calls)
 {
 	char marker;
 	stack_base_ = reinterpret_cast<uintptr_t>(&marker);
@@ -164,6 +170,13 @@ void Analyzer::analyze(const syntax::TranslationUnit& unit)
 	predeclare_allocation(TokenKind::KW_DELETE, true, free_type, AllocationRole::DeleteArray, scope);
 	root_epoch_ = ++demand_epoch_;
 	current_epoch_ = root_epoch_;
+    if(imports) {
+        if(!imported_bindings||!imported_calls||c_source_)
+            error(0,"invalid native module importer analysis input");
+        native_import_calls_=imported_calls;
+        imported_calls->clear();imported_bindings->clear();
+        predeclare_native_imports(*imports,*imported_bindings,scope);
+    }
 	declarations(unit.declarations, scope);
 	if (c_source_)
 	{
@@ -205,6 +218,47 @@ void Analyzer::analyze(const syntax::TranslationUnit& unit)
 		}
 		check_immediate_names();
 	}
+}
+
+// Seed the very same canonical TypeTable and namespace NameLookup that
+// source declarations use. These are imported undefined C-linkage entities,
+// not source text or fabricated bodies; their provenance is retained.
+void Analyzer::predeclare_native_imports(const std::vector<NativeModuleImportSpec>& imports,
+    std::vector<NativeModuleImportBinding>& bindings,Scope* scope)
+{
+    if(imports.empty()||imports.size()>4096)error(0,"invalid native module importer binding budget");
+    for(const auto& spec:imports) {
+        const auto* r=spec.record;
+        if(!r||r->name.empty()||r->name!=r->symbol||r->parameters.size()>64||
+           r->name=="main"||native::runtime_provides(r->name.c_str()))
+            error(spec.location,"invalid native module imported symbol identity");
+        auto scalar=[&](uint8_t tag,bool result)->const Type* {
+            switch(tag) {
+                case 0: if(result)return types_.fundamental(FundamentalType::Void);break;
+                case 1:return types_.fundamental(FundamentalType::Int);
+                case 2:return types_.fundamental(FundamentalType::UnsignedInt);
+                case 3:return types_.fundamental(FundamentalType::Bool);
+            }
+            error(spec.location,"invalid native module imported scalar type");return nullptr;
+        };
+        const Identifier* name=special_key(r->name.c_str());
+        if(names_.find(scope,name)||native_import_names_.find(name)!=PointerMap::kMissing)
+            error(spec.location,"duplicate or conflicting native module imported function name");
+        const Type* result=scalar(r->result,true);
+        std::vector<const Type*> params;
+        params.reserve(r->parameters.size());for(auto tag:r->parameters)params.push_back(scalar(tag,false));
+        const Type* exception=r->is_noexcept?types_.value(types_.fundamental(FundamentalType::Bool),1):nullptr;
+        const Type* type=types_.function(result,params.data(),static_cast<uint32_t>(params.size()),false,0,
+                                        RefQualifier::None,exception);
+        FunctionEntity* fn=new_entity<FunctionEntity>(EntityKind::Function,name,scope,type);
+        fn->signature=signature_of(type);fn->label=name->spelling;fn->c_linkage=true;
+        fn->nothrow=r->is_noexcept;fn->exception_spec=r->is_noexcept;
+        Binding* bound=new_binding(BindingKind::Function,name,fn,type);
+        declare_in(scope,bound);print_in(scope,bound);
+        c_function_index_.set(name,static_cast<uint32_t>(c_functions_.size()));c_functions_.push_back(fn);
+        native_import_names_.set(name,spec.location);native_import_entities_.set(fn,spec.location);
+        bindings.push_back({r,bound,spec.location});
+    }
 }
 
 void Analyzer::predeclare_allocation(TokenKind op, bool array, const Type* type, AllocationRole role, Scope* scope)
