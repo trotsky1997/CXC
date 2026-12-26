@@ -9,5 +9,5 @@ inline constexpr uint64_t kNativeSdkModuleFileLimit=1024*1024;
 // not arbitrary machine-code semantics, authentication, or importer body safety.
 bool validate_native_sdk_module(const std::vector<uint8_t>& bmi_image,
     const std::vector<uint8_t>& object_image,std::vector<NativeModuleBmiRecord>& exports,
-    uint64_t& records,std::string& error);
+    uint64_t& records,std::string& error,bool core=false);
 }

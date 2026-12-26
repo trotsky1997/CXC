@@ -25,6 +25,9 @@ constexpr std::string_view kIncludePrefix = "sysroot/usr/include/";
 constexpr std::string_view kArchivePath = "sysroot/usr/lib/libcxrt-minimal.a";
 constexpr std::string_view kModuleBmiPath="sysroot/usr/lib/cxc/modules/cx.sdk.bmi";
 constexpr std::string_view kModuleObjectPath="sysroot/usr/lib/cxc/modules/cx.sdk.obj";
+constexpr std::string_view kCoreIncludePrefix="sysroot/usr/lib/cxc/core-headers/include/";
+constexpr std::string_view kCoreModuleBmiPath="sysroot/usr/lib/cxc/modules/cx.core.bmi";
+constexpr std::string_view kCoreModuleObjectPath="sysroot/usr/lib/cxc/modules/cx.core.obj";
 constexpr size_t kPathLimit = 4096;
 constexpr size_t kComponentLimit = 256;
 
@@ -38,7 +41,7 @@ public:
     {
         unsigned fields = 0;
         constexpr size_t core_files=kNativeSdkHeaderCount+2;
-        std::array<bool,core_files+2> seen{};
+        std::array<bool,core_files+2+kNativeSdkCoreHeaderCount+2> seen{};
         std::string selected_profile;
         if (!object([&](const std::string& key) {
             unsigned bit = 0;
@@ -56,7 +59,7 @@ public:
             fields |= bit;
             if (bit==2) {
                 return string(selected_profile) &&
-                    ((selected_profile=="native-minimal"||selected_profile=="native-modular")||
+                    ((selected_profile=="native-minimal"||selected_profile=="native-modular"||selected_profile=="native-core-headers"||selected_profile=="native-core-module")||
                      problem("native SDK manifest profile mismatch"));
             }
             if (bit == 128) {
@@ -67,6 +70,13 @@ public:
                     else if(path==kArchivePath) {component=core_files-1; wanted_kind="native-runtime-archive";}
                     else if(path==kModuleBmiPath) {component=core_files;wanted_kind="native-module-bmi";}
                     else if(path==kModuleObjectPath) {component=core_files+1;wanted_kind="native-module-object";}
+                    else if(path==kCoreModuleBmiPath) {component=core_files+2+kNativeSdkCoreHeaderCount;wanted_kind="native-module-bmi";}
+                    else if(path==kCoreModuleObjectPath) {component=core_files+3+kNativeSdkCoreHeaderCount;wanted_kind="native-module-object";}
+                    else if(std::string_view(path).starts_with(kCoreIncludePrefix)) {
+                        const auto name=std::string_view(path).substr(kCoreIncludePrefix.size());
+                        for(size_t i=0;i<kNativeSdkCoreHeaderCount;++i)
+                            if(name==kNativeSdkCoreHeaderNames[i]) {component=core_files+2+i;wanted_kind="native-core-header";break;}
+                    }
                     else if(std::string_view(path).starts_with(kIncludePrefix)) {
                         const auto name=std::string_view(path).substr(kIncludePrefix.size());
                         for(size_t i=0;i<kNativeSdkHeaderCount;++i)
@@ -110,6 +120,14 @@ public:
             error=modular?"native modular SDK files are missing required module components":
                 "native minimal SDK manifest contains unexpected module components";
             return false;
+        }
+        const bool core_headers=selected_profile=="native-core-headers"||selected_profile=="native-core-module";
+        const bool core_module=selected_profile=="native-core-module";
+        for(size_t i=0;i<kNativeSdkCoreHeaderCount;++i)
+            if(seen[core_files+2+i]!=core_headers) {error="native Core header manifest closure mismatch";return false;}
+        if(seen[core_files+2+kNativeSdkCoreHeaderCount]!=core_module ||
+           seen[core_files+3+kNativeSdkCoreHeaderCount]!=core_module) {
+            error="native Core module manifest closure mismatch";return false;
         }
         profile=std::move(selected_profile);
         return true;
@@ -317,7 +335,7 @@ bool elf64_driver(const std::array<unsigned char,64>& header)
 } // namespace
 
 NativeSdkDiscovery discover_native_sdk(const std::string& root,
-    const std::string& expected_version,bool consume,bool select_modules)
+    const std::string& expected_version,bool consume,bool select_modules,bool select_core_headers,bool select_core_module)
 {
     NativeSdkDiscovery result;
     const auto reject=[&](std::string message) {
@@ -329,6 +347,8 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         result.header_inputs.clear();result.archive_image.clear();
         result.profile.clear();result.module_bmi.clear();result.module_object.clear();result.module_exports.clear();
         result.modules_installed=false;result.modules_selected=false;
+        result.core_headers_installed=false;result.core_headers_selected=false;result.core_module_installed=false;result.core_module_selected=false;
+        result.core_include_dir.clear();result.core_module_bmi.clear();result.core_module_object.clear();result.core_module_exports.clear();
         return std::move(result);
     };
 #if defined(__linux__) && defined(__x86_64__)
@@ -362,6 +382,12 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.modules_installed=result.profile=="native-modular";
     if(select_modules && !result.modules_installed)
         return reject("native SDK module components are not installed in the selected profile");
+    result.core_headers_installed=result.profile=="native-core-headers"||result.profile=="native-core-module";
+    result.core_module_installed=result.profile=="native-core-module";
+    if(select_core_module)select_core_headers=true;
+    if((select_modules && select_core_headers) || (select_core_headers && !result.core_headers_installed) ||
+       (select_core_module && !result.core_module_installed))
+        return reject("native Core package components are not installed in the selected profile");
     auto bin=directory(prefix.get(),"bin",result);
     if(!bin)return reject("native SDK bin directory is unavailable or linked");
     struct stat driver_entry{};
@@ -422,10 +448,51 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     if(!validate_native_sdk_archive(archive_contents,result.archive_members,archive_error))
         return reject("native SDK runtime archive: "+archive_error);
     if(consume)result.archive_image=std::move(archive_contents);
+    // The optional public header closure is in a distinct include root,
+    // never in the implicit minimal SDK include search.
+    if(select_core_headers) {
+        auto cxc=directory(lib.get(),"cxc",result);
+        if(!cxc)return reject("native Core header directory is unavailable or linked");
+        auto component=directory(cxc.get(),"core-headers",result);
+        if(!component)return reject("native Core header component is unavailable or linked");
+        auto public_include=directory(component.get(),"include",result);
+        if(!public_include)return reject("native Core include directory is unavailable or linked");
+        auto cx=directory(public_include.get(),"cx",result);
+        if(!cx)return reject("native Core public namespace directory is unavailable or linked");
+        auto core=directory(cx.get(),"core",result);
+        if(!core)return reject("native Core header namespace is unavailable or linked");
+        for(const char* path:kNativeSdkCoreHeaderNames) {
+            std::string_view relative(path);
+            const bool umbrella=relative=="cx/core.hpp";
+            const auto leaf=std::string(relative.substr(umbrella?3:8));
+            const int parent=umbrella?cx.get():core.get();
+            ++result.path_probes;
+            Fd header(::openat(parent,leaf.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC));
+            struct stat status{};
+            if(!header || ::fstat(header.get(),&status)!=0 || !S_ISREG(status.st_mode) ||
+               status.st_size<=0 || static_cast<uint64_t>(status.st_size)>kHeaderLimit)
+                return reject("native Core header is missing, linked or not bounded: "+std::string(path));
+            if(consume) {
+                auto file=open_verified(header,status,result);
+                if(!file || status.st_size<=0 || static_cast<uint64_t>(status.st_size)>kHeaderLimit)
+                    return reject("cannot read pinned bounded native Core header: "+std::string(path));
+                std::string text(static_cast<size_t>(status.st_size),'\0');
+                if(!read_exact(file.get(),text.data(),text.size(),result.core_header_bytes) ||
+                   !at_eof(file.get(),result.core_header_bytes))
+                    return reject("cannot read complete native Core header: "+std::string(path));
+                result.header_inputs.push_back({root+"/"+std::string(kCoreIncludePrefix)+path,
+                    std::move(text),static_cast<uint64_t>(status.st_dev),static_cast<uint64_t>(status.st_ino)});
+            }
+            ++result.core_header_files;
+            result.core_header_extent_bytes+=static_cast<uint64_t>(status.st_size);
+        }
+        result.core_headers_selected=true;
+        result.core_include_dir=root+"/"+std::string(kCoreIncludePrefix.substr(0,kCoreIncludePrefix.size()-1));
+    }
     // Core-only inspection/consumption deliberately does not even probe
     // optional module directories or files. A declared installed profile
     // is not evidence of actual selected optional material.
-    if(select_modules) {
+    if(select_modules || select_core_module) {
         auto cxc=directory(lib.get(),"cxc",result);
         if(!cxc)return reject("native SDK module directory lib/cxc is unavailable or linked");
         auto modules=directory(cxc.get(),"modules",result);
@@ -440,16 +507,23 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
             return read_exact(file.get(),reinterpret_cast<char*>(image.data()),image.size(),count)&&
                 at_eof(file.get(),count);
         };
-        if(!read_module("cx.sdk.bmi",bmi_image,result.module_bmi_bytes))
+        const bool core=select_core_module;
+        auto& bmi_bytes=core?result.core_module_bmi_bytes:result.module_bmi_bytes;
+        auto& object_bytes=core?result.core_module_object_bytes:result.module_object_bytes;
+        auto& exports=core?result.core_module_exports:result.module_exports;
+        auto& records=core?result.core_module_records:result.module_records;
+        if(!read_module(core?"cx.core.bmi":"cx.sdk.bmi",bmi_image,bmi_bytes))
             return reject("native SDK module BMI is missing, linked or not a bounded complete regular file");
-        if(!read_module("cx.sdk.obj",object_image,result.module_object_bytes))
+        if(!read_module(core?"cx.core.obj":"cx.sdk.obj",object_image,object_bytes))
             return reject("native SDK module object is missing, linked or not a bounded complete regular file");
         std::string module_error;
-        if(!validate_native_sdk_module(bmi_image,object_image,result.module_exports,result.module_records,module_error))
+        if(!validate_native_sdk_module(bmi_image,object_image,exports,records,module_error,core))
             return reject("native SDK module: "+module_error);
-        result.module_bmi=root+"/"+std::string(kModuleBmiPath);
-        result.module_object=root+"/"+std::string(kModuleObjectPath);
-        result.modules_selected=true;
+        auto& bmi_path=core?result.core_module_bmi:result.module_bmi;
+        auto& object_path=core?result.core_module_object:result.module_object;
+        bmi_path=root+"/"+std::string(core?kCoreModuleBmiPath:kModuleBmiPath);
+        object_path=root+"/"+std::string(core?kCoreModuleObjectPath:kModuleObjectPath);
+        if(core)result.core_module_selected=true;else result.modules_selected=true;
     }
     result.root=root;result.manifest=root+"/share/cxc/sdk.json";
     result.driver=root+"/bin/cxc";result.sysroot=root+"/sysroot";
@@ -458,7 +532,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     result.headers_dir=true;result.libraries_dir=true;
     return result;
 #else
-    (void)root;(void)expected_version;(void)consume;(void)select_modules;
+    (void)root;(void)expected_version;(void)consume;(void)select_modules;(void)select_core_headers;(void)select_core_module;
     return reject("native minimal SDK discovery currently requires Linux x86-64");
 #endif
 }

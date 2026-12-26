@@ -412,6 +412,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
+    bool sdk_core_headers=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -895,6 +896,8 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
         // all implicit host paths, never the invocation's selected SDK.
         options.system_include_paths.clear();
         options.system_include_paths.push_back(invocation.native_sdk.include_dir);
+        if(invocation.native_sdk.core_headers_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.core_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty())
@@ -1027,6 +1030,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
         else if(arg=="--strict-program") invocation.strict_program=true;
+        else if(starts_with(arg,"--sdk-component=")) {
+            if(invocation.sdk_core_headers || arg!="--sdk-component=core-headers")
+                throw InvocationError("unsupported or duplicate Native SDK compile component");
+            invocation.sdk_core_headers=true;
+        }
         else if(starts_with(arg,"--ownership-facts=")) {
             if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
             invocation.ownership_facts=arg.substr(18);
@@ -1287,6 +1295,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.inputs.push_back(source_input(arg));
 	}
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
+    if(invocation.sdk_core_headers && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
+        throw InvocationError("Native Core header selection requires explicit installed Linux --sysroot");
     if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
         const std::string suffix="/sysroot";
         if(!ends_with(invocation.sysroot,suffix.c_str()) || invocation.sysroot.size()<=suffix.size())
@@ -1297,10 +1307,10 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
            invocation.no_standard_libraries || invocation.no_startfiles || invocation.wasm_link.requested())
             throw InvocationError("unsupported options for installed Native SDK CPU static link");
         const std::string prefix=invocation.sysroot.substr(0,invocation.sysroot.size()-suffix.size());
-        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true);
+        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0) ||
            invocation.native_sdk.archive_image.empty())
             throw InvocationError("installed Native SDK input closure was not loaded");
         for(const auto& path:invocation.preprocessor.system_include_paths)

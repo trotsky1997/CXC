@@ -14,6 +14,35 @@ inline constexpr const char* kNativeSdkHeaderNames[] = {
 inline constexpr std::size_t kNativeSdkHeaderCount = sizeof(kNativeSdkHeaderNames)/sizeof(kNativeSdkHeaderNames[0]);
 
 
+inline constexpr const char* kNativeSdkCoreHeaderNames[] = {
+    "cx/core.hpp",
+    "cx/core/strict.hpp",
+    "cx/core/bounded_buffer.hpp",
+    "cx/core/bounded_regex.hpp",
+    "cx/core/bounded_utf8.hpp",
+    "cx/core/byte_buffer.hpp",
+    "cx/core/byte_storage.hpp",
+    "cx/core/byte_text.hpp",
+    "cx/core/core_scalar_api.hpp",
+    "cx/core/regex_match.hpp",
+    "cx/core/regex_storage.hpp",
+    "cx/core/resource.hpp",
+    "cx/core/resource_slot.hpp",
+    "cx/core/scalar_buffer_storage.hpp",
+    "cx/core/scalar_collection_storage.hpp",
+    "cx/core/scalar_csv.hpp",
+    "cx/core/scalar_matrix.hpp",
+    "cx/core/scalar_matrix_storage.hpp",
+    "cx/core/scalar_numeric.hpp",
+    "cx/core/scalar_numeric_bounds.hpp",
+    "cx/core/scalar_regex.hpp",
+    "cx/core/scalar_result.hpp",
+    "cx/core/scalar_result_storage.hpp",
+    "cx/core/scalar_ring.hpp",
+    "cx/core/scalar_static_vec.hpp",
+};
+inline constexpr std::size_t kNativeSdkCoreHeaderCount = sizeof(kNativeSdkCoreHeaderNames)/sizeof(kNativeSdkCoreHeaderNames[0]);
+
 // Native minimal SDK discovery is deliberately not installation, package
 // integrity, header/runtime validation, or a general toolchain locator.
 struct NativeSdkHeaderInput
@@ -25,20 +54,29 @@ struct NativeSdkHeaderInput
 struct NativeSdkDiscovery
 {
     std::string root, manifest, driver, sysroot, include_dir, runtime_archive, error;
-    std::string profile, module_bmi, module_object;
+    std::string profile, module_bmi, module_object,core_include_dir,core_module_bmi,core_module_object;
     // Real OS observations; no hashing, full executable read or fallback.
     uint64_t manifest_bytes = 0, path_probes = 0, driver_bytes = 0;
     uint64_t header_files = 0, header_bytes = 0, archive_bytes = 0, archive_members = 0;
     uint64_t module_bmi_bytes=0,module_object_bytes=0,module_records=0;
+    uint64_t core_header_files=0,core_header_bytes=0,core_header_extent_bytes=0;
+    uint64_t core_module_bmi_bytes=0,core_module_object_bytes=0,core_module_records=0;
     std::vector<NativeSdkHeaderInput> header_inputs;
     std::vector<uint8_t> archive_image;
-    std::vector<NativeModuleBmiRecord> module_exports;
+    std::vector<NativeModuleBmiRecord> module_exports,core_module_exports;
     bool headers_dir = false, libraries_dir = false;
     bool modules_installed=false,modules_selected=false;
+    bool core_headers_installed=false,core_headers_selected=false,core_module_installed=false,core_module_selected=false;
     bool accepted() const { return error.empty() && !root.empty() && !manifest.empty() && !driver.empty() &&
         !sysroot.empty() && !include_dir.empty() && !runtime_archive.empty() && headers_dir && libraries_dir &&
         header_files==kNativeSdkHeaderCount && archive_members>0 &&
-        (profile=="native-minimal" || profile=="native-modular") &&
+        (profile=="native-minimal" || profile=="native-modular" || profile=="native-core-headers" || profile=="native-core-module") &&
+        core_headers_installed==(profile=="native-core-headers"||profile=="native-core-module") &&
+        core_module_installed==(profile=="native-core-module") &&
+        (core_headers_selected ? (core_headers_installed && !core_include_dir.empty() && core_header_files==kNativeSdkCoreHeaderCount && core_header_extent_bytes) :
+          (core_include_dir.empty() && !core_header_files && !core_header_bytes && !core_header_extent_bytes)) &&
+        (core_module_selected ? (core_module_installed && core_headers_selected && !core_module_bmi.empty() && !core_module_object.empty() && core_module_bmi_bytes && core_module_object_bytes && core_module_records==2 && core_module_exports.size()==2) :
+          (core_module_bmi.empty() && core_module_object.empty() && !core_module_bmi_bytes && !core_module_object_bytes && !core_module_records && core_module_exports.empty())) &&
         modules_installed==(profile=="native-modular") &&
         (modules_selected ? (modules_installed && !module_bmi.empty() && !module_object.empty() &&
             module_bmi_bytes && module_object_bytes && module_records==2 && module_exports.size()==2) :
@@ -47,6 +85,6 @@ struct NativeSdkDiscovery
 };
 
 NativeSdkDiscovery discover_native_sdk(const std::string& root,
-    const std::string& expected_version, bool consume = false,bool select_modules=false);
+    const std::string& expected_version, bool consume = false,bool select_modules=false,bool select_core_headers=false,bool select_core_module=false);
 
 } // namespace driver
