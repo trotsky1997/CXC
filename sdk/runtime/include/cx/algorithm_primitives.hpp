@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <cx/utility_core.hpp>
 
 // Owning SDK's independent iterator primitives. These require only a valid
 // input range [first,last) and, where used, a readable equality/predicate.
 // Output operations require a valid writable destination of sufficient extent.
-// No allocation, standard header, hosted fallback, or iterator-category
+// No allocation, host standard header, hosted fallback, or iterator-category
 // machinery is needed. This is not a complete <algorithm> implementation.
 namespace cx::rt::algorithm {
 
@@ -131,6 +132,45 @@ constexpr Forward lower_bound(Forward first, Forward last, const Value& value, C
             count -= step + 1;
         } else {
             count = step;
+        }
+    }
+    return first;
+}
+
+struct less_values {
+    template<class Left, class Right>
+    constexpr bool operator()(const Left& left, const Right& right) const {
+        return left < right;
+    }
+};
+
+// Comparator must establish the actual sorted/partitioned ordering in
+// both element/value directions. Once lower_bound is found, only one
+// reverse-direction comparison (unless at end) is necessary.
+template<class Forward, class Value, class Compare>
+constexpr bool binary_search(Forward first, Forward last, const Value& value, Compare comp) {
+    const Forward candidate = cx::rt::algorithm::lower_bound(first, last, value, comp);
+    return candidate != last && !comp(value, *candidate);
+}
+
+template<class Forward, class Value>
+constexpr bool binary_search(Forward first, Forward last, const Value& value) {
+    return cx::rt::algorithm::binary_search(first, last, value, less_values{});
+}
+
+// Stable retained prefix, returns its new end; does not destroy elements
+// or publish a container size. The tail remains valid, unspecified state.
+// The caller must keep the compared value stable during compaction.
+template<class Forward, class Value>
+constexpr Forward remove(Forward first, Forward last, const Value& value) {
+    first = cx::rt::algorithm::find(first, last, value);
+    if (first == last) return first;
+    Forward candidate = first;
+    ++candidate;
+    for (; candidate != last; ++candidate) {
+        if (!(*candidate == value)) {
+            *first = cx::rt::move(*candidate);
+            ++first;
         }
     }
     return first;

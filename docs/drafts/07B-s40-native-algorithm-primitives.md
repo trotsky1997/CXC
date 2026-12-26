@@ -177,3 +177,78 @@ complete CXN0001 diagnostics, zero omitted and no object. Each of
 the four actual actions had one observed execve, with no alternate
 tool or connect. The ordinary prerequisite is real; no full vendor
 header or Native Strict self-bootstrap acceptance is inferred.
+
+## Affected binary search and stable remove prerequisite extension
+
+The actual vendor uses binary_search at line 12028 with default
+ordering and remove at 19567 to compact a number buffer. The same
+owned kernel now implements default and explicit-comparator binary
+search using the already tested lower_bound, then at most one
+reverse-direction comparison (no dereference when at end).
+Stable remove finds the first rejected element, traverses the
+remaining range once, and moves only retained elements after that
+gap via the separately proven owned utility_core.hpp move cast.
+The caller must keep the compared value stable during compaction.
+Return is the retained prefix's end, without destruction or
+container-size publication; the tail is valid but unspecified.
+The actual owned header dependency closure now includes utility_core
+and type_traits_core, not any host library.
+
+The single affected fixture retains the prior 33 checked cases and
+adds nine, including default present/absent/empty/past-end, explicit
+heterogeneous forward cursor present/absent/empty and exact eight
+comparisons/22 increments, actual stable scalar compaction with
+sentinels, unchanged/all/empty ranges, and actual move-only element
+compaction with deleted copying and exact six equality comparisons/
+two moves through retained values. The final target checks 42 cases
+(the last failure uses distinct status 43, not success 42). Typed and
+physical dependency receipts must show all three actual kernel and
+utility/trait headers; same exact source Strict refusal remains
+required. Existing partial results remain separate.
+
+The direct vendor lexical inventory of actual algorithm calls now has
+owned corresponding elementary kernels for find, find_if, all_of,
+none_of, copy, fill, transform, reverse, lower_bound, binary_search,
+and remove. This is precisely not a complete ISO <algorithm>:
+overload/category/customization/constrained/ranges/parallel families
+and the independent standard utility/iterator/type-trait/array and
+other vendor closure remain unimplemented or unproven. The actual
+future explicitly selected Native-owned std-facing bridge must
+advertise a finite recognized API, use these same implementations,
+never include_next a hosted header, and fail unresolved operations
+as absent; no vendor acceptance or Strict generic body proof follows.
+
+### Actual affected search/remove result
+
+The first invocation (0.394613389 s outer) completed the genuine
+ordinary Native compile successfully and persisted the real object,
+typed and dependency receipts. The observer then rejected its
+incorrect guessed >=23 template-instance threshold. The actual
+producer emitted 22 identified instantiated function records. The
+corrected observer tests the exact name multiset, defined function
+and primary entity identity, including binary_search twice and remove
+twice, rather than guessing a count from source syntax. The persisted
+actual compile/object were audited and reused; only the remaining
+internal link, target and Strict refusal were actually invoked.
+The resumed gate passed (0.819597552 s outer / 0.745197700 s inner);
+the original execution's compile duration was not retained, and is
+reported unavailable, not inferred from outer timing.
+
+The real typed facts recorded 22 actual templates, 2,288 walk nodes,
+4,289 type requests/156 type rows, 694 entity requests/197 entity
+rows, 157 declarations, 1,412 expressions, 1,138 conversions, 52
+direct calls and all three selected header dependencies. Physical
+dependency facts observed 23,273 bytes, four identities and three
+include probes. Native emitted a 28,080-byte object. The actual
+resumed internal link (0.195025549 s) validated two objects, one SDK
+archive (two decoded/zero selected members), 63 sections, 70 symbols
+and 145 relocations, yielding a 16,384-byte executable. Actual target
+returned 42 (0.017824379 s), validating all 42 checks, prior work,
+22 binary-search forward increments/eight comparisons and two
+move-only compaction moves/six equality comparisons. The same exact
+source Strict action exited 1 (0.447834577 s) with 64 complete
+CXN0001 diagnostics, zero omitted, no object. All four raw original/
+resumed actions each executed exactly one observed executable with
+no execveat or connect; no repeated compile was performed. This
+extends the genuine ordinary kernel, not full standard compatibility
+or a completed Strict bootstrap.

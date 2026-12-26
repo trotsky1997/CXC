@@ -105,6 +105,40 @@ struct MoveTracked {
     }
 };
 
+struct RecordOrder {
+    int* calls;
+    bool operator()(const Record& record, int value) const noexcept {
+        ++*calls;
+        return record.key < value;
+    }
+    bool operator()(int value, const Record& record) const noexcept {
+        ++*calls;
+        return value < record.key;
+    }
+};
+
+struct RemoveTracked {
+    int value;
+    int* moves;
+    int* comparisons;
+    RemoveTracked(int n, int* m, int* c) noexcept
+        : value(n), moves(m), comparisons(c) {}
+    RemoveTracked(const RemoveTracked&) = delete;
+    RemoveTracked& operator=(const RemoveTracked&) = delete;
+    RemoveTracked(RemoveTracked&& other) noexcept
+        : value(other.value), moves(other.moves), comparisons(other.comparisons) {
+        ++*moves; other.value = -1;
+    }
+    RemoveTracked& operator=(RemoveTracked&& other) noexcept {
+        value = other.value; moves = other.moves; comparisons = other.comparisons;
+        ++*moves; other.value = -1; return *this;
+    }
+    bool operator==(int key) const noexcept {
+        ++*comparisons;
+        return value == key;
+    }
+};
+
 // Independent caller checks both generic instantiation and exact
 // short-circuit work. The only output is an observed success exit.
 int main() {
@@ -234,5 +268,43 @@ int main() {
     unsigned even[4] = {1u,2u,3u,4u};
     cx::rt::algorithm::reverse(even,even + 4);
     if (even[0] != 4u || even[1] != 3u || even[2] != 2u || even[3] != 1u) return 33;
+    int sorted[6] = {1,3,3,7,10,19};
+    if (!cx::rt::algorithm::binary_search(sorted,sorted + 6,3) ||
+        cx::rt::algorithm::binary_search(sorted,sorted + 6,8) ||
+        cx::rt::algorithm::binary_search(sorted,sorted,3) ||
+        cx::rt::algorithm::binary_search(sorted,sorted + 6,99)) return 34;
+
+    traversal = 0; comparisons = 0;
+    RecordOrder order{&comparisons};
+    if (!cx::rt::algorithm::binary_search(front,rear,3,order) ||
+        comparisons != 4 || traversal != 11) return 35;
+    traversal = 0; comparisons = 0;
+    if (cx::rt::algorithm::binary_search(front,rear,8,order) ||
+        comparisons != 4 || traversal != 11) return 36;
+    traversal = 0; comparisons = 0;
+    if (cx::rt::algorithm::binary_search(front,front,8,order) ||
+        comparisons != 0 || traversal != 0) return 37;
+
+    int remove_values[8] = {99,1,7,2,7,3,7,99};
+    if (cx::rt::algorithm::remove(remove_values + 1,remove_values + 7,7) != remove_values + 4 ||
+        remove_values[0] != 99 || remove_values[1] != 1 || remove_values[2] != 2 ||
+        remove_values[3] != 3 || remove_values[7] != 99) return 38;
+    int no_remove[3] = {1,2,3};
+    if (cx::rt::algorithm::remove(no_remove,no_remove + 3,8) != no_remove + 3 ||
+        no_remove[0] != 1 || no_remove[1] != 2 || no_remove[2] != 3) return 39;
+    int all_remove[3] = {7,7,7};
+    if (cx::rt::algorithm::remove(all_remove,all_remove + 3,7) != all_remove) return 40;
+    if (cx::rt::algorithm::remove(no_remove,no_remove,1) != no_remove ||
+        no_remove[0] != 1) return 41;
+
+    int remove_moves = 0;
+    int remove_comparisons = 0;
+    RemoveTracked retained[6] = {{1,&remove_moves,&remove_comparisons},
+        {7,&remove_moves,&remove_comparisons},{2,&remove_moves,&remove_comparisons},
+        {7,&remove_moves,&remove_comparisons},{3,&remove_moves,&remove_comparisons},
+        {7,&remove_moves,&remove_comparisons}};
+    if (cx::rt::algorithm::remove(retained,retained + 6,7) != retained + 3 ||
+        retained[0].value != 1 || retained[1].value != 2 || retained[2].value != 3 ||
+        remove_moves != 2 || remove_comparisons != 6) return 43;
     return 42;
 }

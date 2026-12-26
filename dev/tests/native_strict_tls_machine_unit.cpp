@@ -37,5 +37,26 @@ int main() {
     code.bytes.insert(code.bytes.begin(),{0xeb,9});code.size+=2;
     o.symbols[fn].size=code.size;ranges[0].size=code.size;code.relocations[0].offset+=2;
     assert(!check().supported());
-    std::cout<<"private TLS machine proof: one exact witness, nine independent rejections PASS\n";
+    // Actual independent workload emitted a folded 32-bit CMP /7
+    // immediate after the exact same local-exec address pair.
+    code.bytes={0x64,0x4c,0x8b,0x14,0x25,0,0,0,0,0x49,0x81,0xc2,0,0,0,0,
+                0x41,0x83,0x3a,17,0xc3};code.size=code.bytes.size();
+    o.symbols[fn].size=code.size;ranges[0].size=code.size;code.relocations[0].offset=12;
+    auto cmp=check();assert(cmp.supported()&&cmp.tls_relocation_checks==1&&cmp.instructions==4);
+    owned[0].unsigned_value=true;assert(check().supported());owned[0].unsigned_value=false;
+    owned[0].reads=0;owned[0].writes=1;assert(!check().supported());owned[0].reads=1;owned[0].writes=0;
+    code.bytes[18]=0x02;assert(!check().supported());code.bytes[18]=0x3a; // ADD, not CMP
+    code.bytes[16]=0x49;assert(!check().supported());code.bytes[16]=0x41; // wrong width
+    code.bytes[18]=0x7a;assert(!check().supported());code.bytes[18]=0x3a; // displaced base
+    code.bytes.resize(19);code.size=code.bytes.size();o.symbols[fn].size=code.size;ranges[0].size=code.size;
+    assert(!check().supported()); // truncated immediate
+    code.bytes={0x64,0x4c,0x8b,0x14,0x25,0,0,0,0,0x49,0x81,0xc2,0,0,0,0,
+                0x41,0x81,0x3a,200,0,0,0,0xc3};code.size=code.bytes.size();
+    o.symbols[fn].size=code.size;ranges[0].size=code.size;
+    cmp=check();assert(cmp.supported()&&cmp.tls_relocation_checks==1&&cmp.instructions==4);
+    owned[0].unsigned_value=true;assert(check().supported());owned[0].unsigned_value=false;
+    code.bytes[18]=0x02;assert(!check().supported());code.bytes[18]=0x3a;
+    code.bytes.resize(22);code.size=code.bytes.size();o.symbols[fn].size=code.size;ranges[0].size=code.size;
+    assert(!check().supported());
+    std::cout<<"private TLS machine proof: five exact witnesses, sixteen controlled rejections PASS\n";
 }

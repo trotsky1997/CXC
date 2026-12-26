@@ -46,44 +46,7 @@ production CXC under Strict or install broad standard headers.
 Primary Linux references: [dup(2)](https://man7.org/linux/man-pages/man2/dup.2.html),
 [F_DUPFD_CLOEXEC](https://man7.org/linux/man-pages/man2/F_DUPFD.2const.html),
 [close(2)](https://man7.org/linux/man-pages/man2/close.2.html).
-Initial actual selected system SDK installation refused its
-compiled system.obj with precise archive validator error
-"native SDK runtime archive: system.obj: unexpected COMDAT material".
-The external inline helper definitions were in the selected runtime
-translation unit; corrected only that TU to include the shared
-implementation in an unnamed namespace (after the existing kernel
-header), keeping helpers internal and preserving the explicit C
-exports. The actual shared header and dev Redirect code already
-built into the maintenance candidate remain unchanged. No archive
-validation relaxation or inferred successful installation; the
-affected real install and consumers must pass again.
-
-Corrected affected selected system installation accepted on the
-same actual maintenance compiler: 38488341 installed bytes,
-system header1569 bytes, actual compiled system.obj14184 bytes,
-archive14644 bytes with one selected member, actual system compile
-21.709408 ms. No relaxation of archive checks.
-
-Actual independent selected descriptor audit rc0, outer
-0.857669243 s, inner0.671298745 s. One selected discovery
-0.069386 s, one Native ordinary compile0.100394 s, one internal
-link0.309035 s, one target0.134091 s returning42. Physical
-witness object3528 bytes, image16384 bytes entry4203600,
-3 linked objects/160 relocations, selected system archive
-decoded1/selected1, runtime requests/hits/built1/0/1. Actual
-task-owned file content source AD and target BC, ambient output0.
-Trace records F_DUPFD_CLOEXEC twice (fd4→6 success, closed fd5
-EBADF), dup2 exactly three (bad -1→5 EBADF, 6→5 success,
-6→6 same success), F_GETFD seven (backup CLOEXEC set, target
-CLOEXEC preserved on invalid replacement and cleared by valid
-different-source replacement, same-source retained, closed fd5
-EBADF). Exactly six successful closes for the actual owned slots,
-including fd-number reuse after reopen; empty-slot repeat and
-invalid/null ownership refusals caused no additional close.
-No actual EINTR occurred and no fabricated interruption/time
-claim. This is one concrete trusted ordinary getter/descriptor
-runtime dependency closure and actual shared maintenance source,
-not full production Native Strict self-bootstrap.
+Actual selected descriptor evidence pending.
 
 Reproduce:
     python3 dev/tests/native_s40_descriptor_ownership_cli.py --compiler ACTUAL_SYSTEM_INSTALLED_CXC --directory ACTUAL_RECEIPTS

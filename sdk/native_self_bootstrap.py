@@ -121,7 +121,7 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
     if not query["accepted"]:
         return {"phase":"version","message":"actual Native CXC producer identity query rejected"}
     base=[producer,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23",f"--sysroot={sysroot}"]
-    if component=="freestanding-errno":base.extend(["--sdk-component=freestanding-errno","-ffreestanding"])
+    if component in ("freestanding-errno","freestanding-runtime"):base.extend([f"--sdk-component={component}","-ffreestanding"])
     objects=[]
     for item in source_inventory:
         ident=item["id"]
@@ -175,7 +175,7 @@ def main():
     p.add_argument("--compiler",type=Path,required=True)
     p.add_argument("--sysroot",type=Path,required=True)
     p.add_argument("--directory",type=Path,required=True)
-    p.add_argument("--sdk-component",choices=["freestanding-errno"])
+    p.add_argument("--sdk-component",choices=["freestanding-errno","freestanding-runtime"])
     a=p.parse_args();root=a.source_root.resolve(strict=True);producer=a.compiler.resolve(strict=True)
     sysroot=a.sysroot.resolve(strict=True);out=a.directory.resolve()
     if out.is_relative_to(root) or out.is_relative_to(sysroot.parent) or out.exists():

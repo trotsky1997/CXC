@@ -61,3 +61,7 @@ accepted0/notAttempted709. No actual link, generation binary or
 product test. Actual full-gate wall time 2.246976837 s (rc1);
 the canonical project gate also refused before Native compilation.
 This is an actual blocker, not S40 success.
+
+### Selected runtime retry: measured frontier, not bootstrap
+
+The actual explicit combined `freestanding-runtime` installed profile crossed the previous `<cstdio>` failure; the bootstrap runner now permits that explicit component with the corresponding `-ffreestanding` option, retaining the original complete Make-derived 709-source inventory and fail-fast behavior. The same actual full source entry `dev/cxc.cpp`, compiled Native Strict by the installed candidate using its real sysroot, stopped at `dev/cxc_platform.h:9:2`, the written `<cstdlib>` include. The actual complete preprocessing diagnostic has one error, none omitted, and no object. Compile elapsed 1.372850352 s; whole traced attempt elapsed 3.170800265 s, exit 1. Generation 1 attempted 1, accepted 0, deferred 708; no link and no Generation 2. The earlier `<cerrno>` and `<cstdio>` failures remain actual baseline receipts, and this selected retry is a measured dependency-frontier advance only, not a Native Strict self-bootstrap acceptance.

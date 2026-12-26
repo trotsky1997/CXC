@@ -37,13 +37,12 @@ def enlarge_actual_tls(data):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True);p.add_argument("--directory",type=Path,required=True)
-    p.add_argument("--remaining-only",action="store_true",help="complete only the two archive inspections after a saved real selected-inspect receipt")
     a=p.parse_args();root=a.root.resolve(strict=True);e=a.directory.resolve();e.mkdir(parents=True,exist_ok=True)
     compiler=root/"bin/cxc";sysroot=root/"sysroot"
     base=[str(compiler),"--backend=native","--target=linux","--compile-device=cpu","-std=c++23","--sysroot="+str(sysroot)]
     selected=[*base,"--sdk-component=freestanding-errno","-ffreestanding"]
     seen={}
-    with tempfile.TemporaryDirectory(dir=root.parent,prefix="errno-") as work:
+    with tempfile.TemporaryDirectory(dir=e,prefix="errno-") as work:
         d=Path(work)
         def run(label,cmd,rc=0,reject=False):
             start=time.monotonic_ns();r=subprocess.run(list(map(str,cmd)),cwd=d,capture_output=True,timeout=60)
@@ -58,27 +57,6 @@ def main():
             if reject:return
             v=json.loads(rr.stdout);seen[label]["report"]=v
             return v
-        if a.remaining_only:
-            # Resume only after saved genuine selected discovery and existing raw
-            # earlier actions. The corrupt copy is created on the SDK filesystem
-            # so hardlinks never cross a durable Windows receipt mount.
-            for label in ("default-inspect","selected-inspect","ordinary-compile","link","execute","unselected","hosted-selection","strict-unproved"):
-                assert (e/(label+".stdout")).is_file() and (e/(label+".stderr")).is_file()
-            explicit=json.loads((e/"selected-inspect.stdout").read_text())
-            assert explicit["accepted"] and explicit["root"]==str(root) and explicit["selectedComponents"]==["core","freestanding-errno"]
-            c=explicit["components"]["freestanding-errno"]
-            archive=Path(c["archive"]);assert archive.is_relative_to(root) and archive.is_file()
-            before=archive.read_bytes()
-            bad=d/"changed-sdk";shutil.copytree(root,bad,copy_function=os.link)
-            corrupted=bad/archive.relative_to(root)
-            replacement=enlarge_actual_tls(before)
-            corrupted.unlink();corrupted.write_bytes(replacement)
-            inspect("changed-unselected",bad)
-            inspect("changed-selected",bad,True,reject=True)
-            assert archive.read_bytes()==before
-            (e/"remaining-observations.json").write_text(json.dumps(seen,indent=2)+"\n")
-            print("S40_FREESTANDING_ERRNO_REMAINING_PASS",len(seen))
-            return
         default=inspect("default-inspect",root)
         assert default["installedComponents"]==["core","freestanding-errno"] and default["selectedComponents"]==["core"]
         assert default["work"]["errnoHeaderFiles"]==default["work"]["errnoHeaderBytes"]==default["work"]["errnoArchiveBytes"]==0

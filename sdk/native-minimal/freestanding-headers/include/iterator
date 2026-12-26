@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/iterator_core.hpp>
+namespace std {
+using cx::rt::input_iterator_tag;
+using cx::rt::forward_iterator_tag;
+using cx::rt::bidirectional_iterator_tag;
+using cx::rt::random_access_iterator_tag;
+using cx::rt::iterator_traits;
+}

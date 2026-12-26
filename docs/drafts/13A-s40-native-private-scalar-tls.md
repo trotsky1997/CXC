@@ -47,3 +47,37 @@ Actual direct production machine unit build1.328243641 s, run2.345025 ms;
 one exact observed-encoding witness and nine controlled refusals pass.
 No CXC producer correction/rebuild needed. This does not prove the pointer
 API or the full original compiler entry.
+
+### Independent workload correction (actual first refusal retained)
+
+The independent four-private-region test was not accepted on the first
+candidate: actual Strict compile rc1 in 146.443756 ms, machine proof at
+main byte0. The sole necessary ordinary emission of that **unchanged**
+source (not execution, not Strict proof) identifies the existing selector's
+folded full-width comparison:
+`64 4c 8b 14 25 00 00 00 00; 49 81 c2 00 00 00 00; 41 83 3a 11`
+(local-exec address, exact TPOFF32 at +12 for the actual local TLS symbol,
+then `cmpl $17,(%r10)`). The former validator only accepted materialized
+load/store; it omitted this actual read. The correction admits exact /7
+CMP r/m32 imm8 or imm32 with direct r10 base, no displacement, same actual checked
+per-function and per-symbol read identity, full immediate and no extra
+relocation. Other ALU write groups, displaced/wider access, wrong read/write
+contract and truncation remain refused; the complete sequence remains
+one guarded branch entry. No general segment access or source scope expansion.
+Focused machine unit adds positive signed/unsigned comparisons and negative
+controls (in-memory only). Actual corrected build and same unchanged
+independent fixture receipts to follow.
+
+Exact retained actual disassembly of the ordinary 8064 B object: all 132 TPOFF32 sites have direct r10 followers: 52 CMP /7 imm8 (4 B), 16 CMP /7 imm32 (7 B), 64 MOV /0 imm32 (7 B); no other shapes. Both compare forms consume precisely the corresponding read allowance. No ordinary execution was performed and no timing was fabricated.
+
+Actual corrected shared normal maintenance increment 6 C++ units + link
+13.957607202 s, including the real SDK selection changes, new compiler
+38,772,040 B. Actual focused machine unit five exact witnesses/16
+controlled refusals PASS, run 2.024630 ms. Same previously rejected
+independent four-region fixture on the exact corrected installed Native
+compiler passed all four real actions in 1.808881769 s under dedicated WSLc.
+Actual 68 reads/64 writes, 132 exact physical TPOFF32 relocation witnesses,
+4 distinct local TLS regions, object 10,704 B and executable 8200 B.
+Actual runtime TLS file8/memory16/block32 B, native target42; external TLS
+negative refused and prior output retained. No workload weakening or
+new TLS source privilege. Full compiler self-bootstrap remains blocked.

@@ -334,6 +334,7 @@ struct Input
     bool sdk_system=false;
     bool sdk_network=false;
     bool sdk_errno=false;
+    bool sdk_stdio=false;
 };
 
 struct Invocation
@@ -421,7 +422,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -889,9 +890,11 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 {
 	configure_source_language(
 		invocation.source_language, invocation.standard, invocation.exceptions, options, inferred_c);
-    if(invocation.sdk_errno) {
+    if(invocation.sdk_errno||invocation.sdk_freestanding_headers) {
         if(options.language!=SourceLanguage::Cxx||invocation.c_environment!=CEnvironment::Freestanding)
-            throw InvocationError("Native freestanding errno component requires explicit C++ -ffreestanding");
+            throw InvocationError(invocation.sdk_stdio?"Native freestanding stdio component requires explicit C++ -ffreestanding":
+                invocation.sdk_freestanding_headers?"Native freestanding headers component requires explicit C++ -ffreestanding":
+                "Native freestanding errno component requires explicit C++ -ffreestanding");
         options.cxx_freestanding=true;
     } else configure_c_environment(options, invocation.target, invocation.c_environment);
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
@@ -917,6 +920,10 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.network_include_dir);
         if(invocation.native_sdk.errno_selected)
             options.system_include_paths.push_back(invocation.native_sdk.errno_include_dir);
+        if(invocation.native_sdk.stdio_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.stdio_include_dir);
+        if(invocation.native_sdk.freestanding_headers_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.freestanding_include_dir);
     }
 	prune_include_paths(options);
 	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
@@ -1056,13 +1063,16 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             invocation.strict_module_manifest=path;invocation.strict_program=true;
         }
         else if(starts_with(arg,"--sdk-component=")) {
-            if(invocation.sdk_core_headers || invocation.sdk_system || invocation.sdk_network || invocation.sdk_errno ||
-               (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system" && arg!="--sdk-component=network" && arg!="--sdk-component=freestanding-errno"))
+            if(invocation.sdk_core_headers || invocation.sdk_system || invocation.sdk_network || invocation.sdk_errno || invocation.sdk_freestanding_headers ||
+               (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system" && arg!="--sdk-component=network" && arg!="--sdk-component=freestanding-errno" &&
+                arg!="--sdk-component=freestanding-stdio" && arg!="--sdk-component=freestanding-headers" && arg!="--sdk-component=freestanding-runtime"))
                 throw InvocationError("unsupported or duplicate Native SDK compile component");
             invocation.sdk_core_headers=arg=="--sdk-component=core-headers";
             invocation.sdk_system=arg=="--sdk-component=system";
             invocation.sdk_network=arg=="--sdk-component=network";
-            invocation.sdk_errno=arg=="--sdk-component=freestanding-errno";
+            invocation.sdk_stdio=arg=="--sdk-component=freestanding-stdio"||arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_freestanding_headers=arg=="--sdk-component=freestanding-headers"||arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
             if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
@@ -1335,7 +1345,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.inputs.push_back(source_input(arg));
 	}
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
-    if((invocation.sdk_core_headers||invocation.sdk_system||invocation.sdk_network||invocation.sdk_errno) && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
+    if((invocation.sdk_core_headers||invocation.sdk_system||invocation.sdk_network||invocation.sdk_errno||invocation.sdk_freestanding_headers) && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
         throw InvocationError("Native SDK component selection requires explicit installed Linux --sysroot");
     if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
         const std::string suffix="/sysroot";
@@ -1347,10 +1357,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
            invocation.no_standard_libraries || invocation.no_startfiles || invocation.wasm_link.requested())
             throw InvocationError("unsupported options for installed Native SDK CPU static link");
         const std::string prefix=invocation.sysroot.substr(0,invocation.sysroot.size()-suffix.size());
-        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno);
+        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0) ||
+           (invocation.sdk_stdio && invocation.native_sdk.stdio_archive_image.empty()) ||
            (invocation.sdk_errno && invocation.native_sdk.errno_archive_image.empty()) ||
            (invocation.sdk_network && invocation.native_sdk.network_archive_image.empty()) ||
            (invocation.sdk_system && invocation.native_sdk.system_archive_image.empty()) ||
@@ -1402,6 +1413,10 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.system_archive,false,false,false,true});
             if(invocation.sdk_network)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.network_archive,false,false,false,false,true});
+            // Scoped FILE archive first; its actual unresolved errno/base
+            // dependencies are consumed by the following selected archives.
+            if(invocation.sdk_stdio)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.stdio_archive,false,false,false,false,false,false,true});
             if(invocation.sdk_errno)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.errno_archive,false,false,false,false,false,true});
             invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.runtime_archive,false,false,true});
@@ -3961,6 +3976,8 @@ int link_mode(const Invocation& invocation)
             throw InvocationError("Native network archive is already selected by SDK component");
         if(invocation.sdk_errno && !input.sdk_errno && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.errno_archive))
             throw InvocationError("Native freestanding errno archive is already selected by SDK component");
+        if(invocation.sdk_stdio && !input.sdk_stdio && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.stdio_archive))
+            throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -3974,9 +3991,16 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:nullptr);
 			if (archive.archive)
 			{
+                if(input.sdk_stdio) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.stdio_archive_members)
+                        throw InvocationError("actual Native freestanding stdio archive member closure differs");
+                    stats.sdk_stdio_archive=invocation.native_sdk.stdio_archive;
+                    stats.sdk_stdio_members_decoded=archive.member_decodes;
+                    stats.sdk_stdio_members_selected=archive.selected_members;
+                }
                 if(input.sdk_errno) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.errno_archive_members)
                         throw InvocationError("actual Native freestanding errno archive member closure differs");

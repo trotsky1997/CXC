@@ -10,4 +10,8 @@ namespace driver {
 // On failure count is zero and error names the failed structural contract.
 bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
                                  uint64_t& member_count,std::string& error,bool system=false,bool network=false,bool freestanding_errno=false);
+// Explicit scoped multi-member FILE runtime. All named definitions/imports,
+// member order, TLS identities and archive index are checked independently.
+bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>&,
+                                      uint64_t& member_count,std::string& error);
 }

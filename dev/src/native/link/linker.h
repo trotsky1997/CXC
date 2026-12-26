@@ -88,6 +88,8 @@ struct LinkStats
     uint64_t sdk_network_members_decoded=0,sdk_network_members_selected=0;
     std::string sdk_errno_archive;
     uint64_t sdk_errno_members_decoded=0,sdk_errno_members_selected=0;
+    std::string sdk_stdio_archive;
+    uint64_t sdk_stdio_members_decoded=0,sdk_stdio_members_selected=0;
 
 
 	telemetry::Counter text_bytes = 0;

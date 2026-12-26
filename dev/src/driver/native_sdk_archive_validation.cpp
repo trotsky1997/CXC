@@ -128,4 +128,97 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
     member_count=members.size();
     return true;
 }
+
+bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
+                                      uint64_t& member_count,std::string& error)
+{
+    member_count=0;error.clear();
+    const auto reject=[&](std::string why) {error="native freestanding stdio archive: "+std::move(why);return false;};
+    if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    const std::array<std::string_view,10> names={"stdio.obj","host.obj","sync.obj","wide.obj","utf8.obj","utf32.obj",
+        "stdio_text.obj","stdio_pos.obj","strerror.obj","error_buf.obj"};
+    const std::array<std::set<std::string_view>,10> expected={{
+        {"cx_stdio_init","cx_stdio_stdin","cx_stdio_stdout","cx_stdio_stderr","cx_stdio_adopt_native",
+         "fdopen","fileno","fopen","fclose","ungetc","fread","fwrite","fflush","cx_fseek64","fseek",
+         "cx_ftell64","ftell","rewind","feof","ferror","clearerr","cx_stdio_set_error",
+         "cx_stdio_write_text","cx_stdio_read_line","cx_stdio_capture_position","cx_stdio_restore_position",
+         "fwide","fgetwc","fputwc","ungetwc","getwc","getwchar","putwc","putwchar","fgetws","fputws"},
+        {"cxcrt_allocate","cxcrt_allocation_size","cxcrt_deallocate","cxcrt_write","cxcrt_exit"},
+        {"cxcrt_wait32","cxcrt_wake32"},
+        {"mbsinit","mbrtowc","mbrlen","wcrtomb","mbsrtowcs","wcsrtombs","btowc","wctob","mbrtoc32","c32rtomb"},
+        {"cx_utf8_decode_one","cx_utf8_to_utf16","cx_utf16_to_utf8"},
+        {"cx_utf8_to_utf32","cx_utf32_to_utf8","_ZN2cx4text13utf8_to_utf32EPKcmPDim","_ZN2cx4text13utf32_to_utf8EPKDimPcm"},
+        {"fgetc","getc","getchar","fputc","putc","putchar","fgets","fputs","puts"},
+        {"fgetpos","fsetpos"},
+        {"cx_strerror","strerror"},
+        {"cx_strerror_r","cx_perror","perror"}
+    }};
+    std::vector<archive::Member> members;std::string why;
+    if(!archive::members(bytes,members,why))return reject(why);
+    if(members.size()!=names.size())return reject("requires exactly ten actual stdio closure members");
+    std::map<std::string,size_t> definitions;
+    std::set<std::string> imports;
+    for(size_t i=0;i<members.size();++i) {
+        const auto& member=members[i];
+        if(member.name!=names[i]||!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)
+            return reject("member identity/order/extent mismatch: "+member.name);
+        ObjectFile object;object.path=member.name;
+        const auto first=bytes.begin()+member.offset;
+        if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),object,why))
+            return reject(member.name+": "+why);
+        if(object.architecture!=target_model::Architecture::X86_64)return reject(member.name+": expected x86-64 ELF object");
+        native::link::LinkInputValidationStats checked;
+        if(!native::link::validate_x86_link_input(object,checked,why))return reject(member.name+": "+why);
+        if(!object.groups.empty())return reject(member.name+": unexpected COMDAT material");
+        uint64_t tls_extent=0;size_t tls_symbols=0,exports=0;
+        for(const auto& section:object.sections) {
+            if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
+                return reject(member.name+": unexpected lifecycle material");
+            if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss) {
+                if(i!=3||section.align>16||section.size>128-tls_extent||!section.relocations.empty()||
+                   std::any_of(section.bytes.begin(),section.bytes.end(),[](uint8_t v){return v!=0;}))
+                    return reject(member.name+": unexpected TLS material");
+                tls_extent+=section.size;
+            }
+        }
+        for(size_t n=1;n<object.symbols.size();++n) {
+            const auto& sym=object.symbols[n];
+            const std::string name=object.symbol_name(static_cast<uint32_t>(n));
+            if(sym.binding==Binding::Local) {
+                if(sym.type==SymbolType::Tls) {
+                    if(i!=3||sym.size!=8||sym.section>=object.sections.size()||
+                       (object.sections[sym.section].kind!=SectionKind::TlsData&&object.sections[sym.section].kind!=SectionKind::TlsBss)||
+                       sym.value>object.sections[sym.section].size||sym.size>object.sections[sym.section].size-sym.value)
+                        return reject(member.name+": unexpected local TLS symbol");
+                    ++tls_symbols;
+                }
+                continue;
+            }
+            if(sym.section==native::object::kUndefinedSection) {
+                if(sym.binding!=Binding::Global||name.empty())return reject(member.name+": unexpected unresolved symbol");
+                imports.insert(name);continue;
+            }
+            if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
+               !expected[i].count(name)||sym.section>=object.sections.size()||object.sections[sym.section].kind!=SectionKind::Text||
+               !sym.size||sym.value>=object.sections[sym.section].size)
+                return reject(member.name+": unexpected or non-callable export "+name);
+            if(!definitions.emplace(name,i).second)return reject(member.name+": duplicate export "+name);
+            ++exports;
+        }
+        if(exports!=expected[i].size())return reject(member.name+": required exports are missing");
+        if(i==3?(tls_symbols!=7||tls_extent<56):tls_symbols||tls_extent)
+            return reject(member.name+": local initial-thread TLS closure mismatch");
+    }
+    for(const auto& name:imports)
+        if(!definitions.count(name)&&!kMemoryExports.count(name)&&!kStringExports.count(name)&&!kErrnoExports.count(name))
+            return reject("unproved external import "+name);
+    const auto index=archive::symbol_index(bytes,members);
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size())
+        return reject("required GNU32 index does not cover actual definitions");
+    for(const auto& entry:index.entries) {
+        const auto found=definitions.find(entry.name);
+        if(found==definitions.end()||found->second!=entry.member)return reject("index/member definition mismatch: "+entry.name);
+    }
+    member_count=members.size();return true;
+}
 }

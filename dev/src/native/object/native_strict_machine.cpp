@@ -355,13 +355,18 @@ class Validator {
         auto& use=it->second;
         const auto p=sec.bytes[at+16],op=sec.bytes[at+17],modrm=sec.bytes[at+18];
         const bool direct=(modrm&0xc7)==2;
-        const bool read=direct&& (use.unsigned_value?((p==0x41||p==0x45)&&op==0x8b):((p==0x49||p==0x4d)&&op==0x63));
+        // The actual selector also folds a typed 32-bit load feeding a
+        // comparison into CMP r/m32, imm8 or imm32. Only the exact /7 group with
+        // r10 as base and no displacement is a read, never the other
+        // ALU group members that modify memory. Count it against the
+        // checked source/LowIR read identity, not the write allowance.
+        const bool cmp8=p==0x41&&op==0x83&&modrm==0x3a&&end-at>=20;
+        const bool cmp32=p==0x41&&op==0x81&&modrm==0x3a&&end-at>=23;
+        const bool read=cmp8||cmp32||(direct&&(use.unsigned_value?((p==0x41||p==0x45)&&op==0x8b):((p==0x49||p==0x4d)&&op==0x63)));
         const bool write=direct&&(p==0x41||p==0x45)&&op==0x89;
         const bool immediate=p==0x41&&op==0xc7&&modrm==2&&end-at>=23;
-        // Do not let an access overwrite the address scratch register on its
-        // way to a separate use; the address never escapes this sequence.
         if(!read&&!write&&!immediate)return 0;
-        const auto next=at+(immediate?23:19);
+        const auto next=at+(immediate||cmp32?23:cmp8?20:19);
         if(ri+1<relocs.size()&&relocs[ri+1]->offset<next)return 0;
         auto& remaining=read?use.reads:use.writes;
         if(!remaining)return 0;
