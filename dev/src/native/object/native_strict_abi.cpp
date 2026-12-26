@@ -20,13 +20,13 @@ constexpr uint32_t kNoInstruction=UINT32_MAX;
 
 unsigned scalar_payload(TypeKind kind) {
     switch(kind) {
-    case TypeKind::I1:return 1;
+    case TypeKind::U8:return 1; // actual C++ bool ABI payload, not SSA-only i1
     case TypeKind::I32: case TypeKind::U32:return 4;
     default:return 0;
     }
 }
 unsigned store_width(TypeKind kind) {
-    return kind==TypeKind::I8||kind==TypeKind::U8 ? 1 :
+    return kind==TypeKind::I8||kind==TypeKind::I1 ? 1 :
         kind==TypeKind::I64 ? 8 : scalar_payload(kind);
 }
 bool closed_scalar(Type type,bool result=false) {

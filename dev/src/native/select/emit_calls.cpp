@@ -40,7 +40,8 @@ uint8_t result_classes(const lowir::Signature* sig)
 	return sig != nullptr ? sig->boundary.result_classes : 0;
 }
 
-void account_abi_layout(SelectStats& stats,const CallLayout& layout)
+void account_abi_layout(SelectStats& stats,const CallLayout& layout,
+    const lowir::Signature* sig,const lowir::Parameter* params)
 {
     ++stats.abi_layout_builds;
     stats.abi_object_eightbyte_visits+=layout.object_eightbyte_visits;
@@ -50,6 +51,17 @@ void account_abi_layout(SelectStats& stats,const CallLayout& layout)
     stats.abi_stack_parts+=layout.memory_arguments;
     stats.abi_stack_bytes+=layout.stack_bytes;
     stats.abi_sret_results+=layout.sret;
+    // A source-level indirect result may already have been lowered into
+    // a typed, exclusive destination pointer and void return. Count the
+    // physical SysV RDI assignment independently of classifier-created sret.
+    if (sig && params && sig->parameter_count && sig->result.is_void() &&
+        params[0].pass == ir_model::PPM_INDIRECT_RESULT &&
+        params[0].type.is_pointer() && !layout.args.empty() &&
+        layout.args[0].part_count == 1 &&
+        layout.args[0].first_part < layout.parts.size() &&
+        layout.parts[layout.args[0].first_part].reg == RDI)
+        ++stats.abi_lowered_sret_results;
+
     // Count the actual result parts explicitly stated in the layout.
     stats.abi_result_parts+=layout.result_parts;
 }
@@ -71,7 +83,7 @@ void FunctionSelector::classify_signature(const lowir::Signature& sig, CallLayou
 	else
 		classify_call(arg_types_.data(), arg_classes_.data(), sig.parameter_count, sig.parameter_count, sig.result,
 			result_classes(&sig), layout);
-    account_abi_layout(stats_,layout);
+    account_abi_layout(stats_,layout,&sig,params);
 }
 
 // Every boundary follows the classes (psABI 3.2.3, lowir.md "Object ABI
@@ -108,7 +120,7 @@ void FunctionSelector::classify_arguments(uint32_t inst, const lowir::Signature*
 	else
 		classify_call(arg_types_.data(), arg_classes_.data(), count, sig != nullptr ? sig->parameter_count : 0, result,
 			result_classes(sig), layout);
-    account_abi_layout(stats_,layout);
+    account_abi_layout(stats_,layout,sig,sig?program_.parameters_of(*sig):nullptr);
 }
 
 // The layout of call `inst` (boundary `sig`) for its emission-time

@@ -69,3 +69,37 @@ and dependencies (PA9, PA25 chosen complete basename groups, PA27/28),
 not a modified or partial compiler graph; additional needed original
 inputs are only obtained from the same ref. Retain all prior sources
 and receipts. Actual current scoped source and tests await shared build.
+
+### First actual integration and measured correction
+
+The first real 144-action build completed in 133857.006 ms. The selected PA9/25/27/28 native and explicit isolated interoperability tests passed 21/21. The typed symbol/real internal link test and the affected verified-ELF regression passed. The independent workload measured 2126 object eightbyte inspections, including repeated classification of 128-byte memory-class arguments. Once size or the already-known MEMORY/X87 classification requires a stack value, scanning those eightbytes cannot influence register availability or the resulting stack plan. Move only that guard before the scan; preserve the same bounds, alignment and whole-object stack placement. The unchanged source matrix and real ABI partner tests must pass after the change. The new counter for an already-lowered indirect result records only an actual typed first parameter designated indirect_result and a physical RDI assignment in the layout. Classifier-created hidden return counts are separate.
+
+The first Strict integration also exposed a pre-existing valid bool boundary represented physically as u8 rather than internal i1 in real LowIR. The validator now checks that actual scalar ABI representation, retaining the original source proof and rejecting unproved boundaries. The original failure and actual corrected regression receipts are retained.
+
+### Actual final producer and ordinary ABI receipts
+
+The necessary second source build used available four-way job capacity:
+26 CXX actions, 18411.506 ms, exit zero; not a controlled parallelism
+benchmark. On its exact compiler, selected original tests 21/21 passed
+again (0.660710 s), real typed C/Itanium name/Native link/run42 passed
+(0.055579 s, four checked functions, three actual direct calls, six
+register argument positions, twelve return checks, four verified symbol
+names, 3384 serialized bytes), and affected prior verified-ELF regression
+including O0/O1, compile-only positive/rejections and object transaction
+passed (0.075176 s). The unchanged independent primary ABI fixture
+visited 40 eightbytes instead of 2126 (2086 fewer, 98.12% reduction).
+Actual layout requests306/hits153/builds172, GPR219/XMM53/stack146,
+stack bytes16816 unchanged, lowered SRET boundary records2 while
+classifier-created SRET remains0. Independent native and isolated
+reference pair each linked using the actual internal linker and returned
+42. This is not a claim of a general elapsed-time speedup.
+
+Final scoped tests passed **155/155** direct typed, **26/26** MIR ABI,
+and **163/163** public CLI (58 legal actual ELF/internal link/run,
+81 Strict rejections, 24 frontend/route rejections). Actual 8-argument
+source proved two boundary functions, one direct call, 16 checked
+incoming/outgoing parameter positions, twelve register positions, four
+stack slots/32 bytes, six return checks and two actual verified symbols.
+All previously admitted typed/CFG/object/machine paths retained their
+actual proof; all rejected paths remain closed. Private unit times
+6.633 s typed and 5.440 s MIR; public CLI 3.907 s.

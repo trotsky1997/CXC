@@ -1314,6 +1314,7 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " abi_memory_arguments=" << stats.select.abi_memory_arguments << " abi_gpr_parts=" << stats.select.abi_gpr_parts
               << " abi_xmm_parts=" << stats.select.abi_xmm_parts << " abi_stack_parts=" << stats.select.abi_stack_parts
               << " abi_stack_bytes=" << stats.select.abi_stack_bytes << " abi_sret_results=" << stats.select.abi_sret_results
+              << " abi_lowered_sret_results=" << stats.select.abi_lowered_sret_results
               << " abi_result_parts=" << stats.select.abi_result_parts
               << " function_symbol_requests=" << lowered.function_symbol_requests
               << " function_symbol_hits=" << lowered.function_symbol_hits << " function_symbol_misses=" << lowered.function_symbol_misses

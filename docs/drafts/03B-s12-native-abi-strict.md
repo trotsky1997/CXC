@@ -11,7 +11,7 @@ this narrow Strict closure are separate.
 ## Actual semantic boundary and physical plan
 
 The admitted SysV Linux x86-64 boundary uses only actual canonical
-fixed int32/uint32/bool scalar payload (or void result), directly passed.
+fixed int32/uint32/bool scalar payload (or void result), actual LowIR i32/u32/u8 respectively (SSA-only i1 is not the ABI bool representation), directly passed.
 No pointer/reference, aggregate parameter or hidden object, variadic,
 special return or unknown symbol convention. Preserve actual typed
 callee identity and conversion checks; driver matches actual emitted
@@ -82,3 +82,60 @@ unknown extern/variadic/pointer, weak/asm-label/noreturn source,
 unsupported GNU/Clang convention diagnostics, and inherited genuine
 machine/ELF output proof. No invalid input executes or publishes an
 accepted object. Actual counts and elapsed pending unique shared build.
+
+## Actual exact S12 receipt
+
+Initial actual shared compiler 144 affected TUs, 133857.006ms,
+exit 0. Initial 155/155 typed source unit and 26/26 ABI MIR unit
+passed; initial actual CLI found the real lawful earlier
+`branch-initialized` function rejected by the first ABI gate.
+Actual current CXC LowIR output identifies `choose(condition:u8)->i32`
+and `yes(x:u8)->u8`, distinct from an SSA-only i1 predicate. The
+initial unit had wrongly modeled the ABI bool as i1; correct the
+closed ABI value representation to actual u8 and the unit to the same
+representation, not relax other widths or unknown types. Preserve both
+actual LowIR outputs and the first failure. Final shared incremental
+compiler relink alongside the other actual S12 fixes: 18411.506ms,
+exit 0.
+
+Final **155/155 source typed/parser unit**, **26/26 in-memory
+production ABI validator unit**, and **163/163 actual public CLI**
+passed. Actual private typed unit link+run 6.633s, direct ABI unit
+5.440s, actual public CLI 3.907s. 58 lawful actual Native objects,
+verified ELF publication, CXC internal linking and expected executable
+outcomes; 81 actual Strict rejected and 24 frontend/route rejected.
+No rejected example was executed or published a usable object or
+accepted report.
+
+| Actual accepted source | ABI functions | Final calls | Parameter positions | Register positions | Stack positions | Stack bytes | Return checks | Symbols |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| eight mixed typed arguments | 2 | 1 | 16 | 12 | 4 | 32 | 6 | 2 |
+| bool/unsigned/int result / C+C++ names | 4 | 3 | 6 | 6 | 0 | 0 | 12 | 4 |
+| explicit default SysV | 2 | 1 | 2 | 2 | 0 | 0 | 5 | 2 |
+| previous branch-initialized | 2 | 2 | 3 | 3 | 0 | 0 | 8 | 2 |
+
+The three new positive programs actually returned 42. The eight-arg
+fixture's actual seventh bool/eighth int payloads have one incoming and
+one outgoing pair (four counted physical stack positions, 32 bytes
+total). All source positives have actual validated ABI, machine and ELF
+flags and real serialized byte length. In the result/linkage example,
+two mangled and two C/nonmangled entry symbols were checked, not inferred
+from source spelling. Actual source rejections: unknown extern 2:19;
+variadic and pointer parameter 1:1; explicit weak declaration 1:23,
+asm label 1:1, noreturn declaration 1:14, all CXN0001. Parser actual
+alternate GNU ms_abi 1:16, scoped GNU stdcall 1:3 and scoped Clang
+vectorcall 1:3 rejected with the explicit unsupported Native calling
+convention diagnostic. Positions from real diagnostic observations;
+the function declaration's start follows its retained attributes for
+weak/noreturn. No compatibility fallback.
+
+Across all 58 lawful actual observations, summed producer evidence:
+90 ABI functions, 39 final calls, 75 checked parameter positions
+(71 registers, 4 stack positions/32 bytes), 258 return checks,
+90 actual symbol checks, 31 mangled and 59 C/nonmangled entry symbols.
+These are actual typed/selected checks and resource counts, not
+complete ABI conformance, arbitrary external effect safety or
+wall-clock speedup claims. The separate ordinary C/C++ cross-TU
+interop and classifier/mangling work belongs to the other S12 lanes.
+Initial and final raw unit/CLI receipts and genuine first error
+retained; no future linker/runtime phase claimed.

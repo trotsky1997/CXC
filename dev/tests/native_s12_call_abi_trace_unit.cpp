@@ -98,6 +98,7 @@ int main() {
     require(!plan.sret && plan.gprs==1 && plan.xmms==0 && plan.stack_bytes==128 &&
             plan.result==ArgClass::Gpr && plan.result_part[0].reg==RAX,"large memory argument");
     check_stack(plan,0,0,128);check_reg(plan,1,RDI);
+    require(plan.object_eightbyte_visits==0 && plan.memory_arguments==1,"whole-memory argument needs no per-eightbyte visits");
     std::cout<<"large-byval stack=128 following_integer=rdi\n";
 
     // Controlled typed resource refusal; no object storage is allocated and

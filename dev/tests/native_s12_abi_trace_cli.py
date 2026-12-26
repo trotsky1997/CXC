@@ -239,10 +239,21 @@ def main():
         assert native["function_symbol_requests"]==native["function_symbol_hits"]+native["function_symbol_misses"],native
         assert native["mangled_names"]>0 and native["abi_mangle_output_bytes"]>0,native
         assert native["abi_mangle_substitution_hits"]<=native["abi_mangle_substitution_lookups"],native
-        assert native["abi_memory_arguments"]>=REPEATS and native["abi_stack_parts"]>=REPEATS,native
-        assert all(native[k]>0 for k in ("abi_gpr_parts","abi_xmm_parts","abi_stack_bytes","abi_sret_results","abi_result_parts")),native
+        assert native["abi_memory_arguments"]==146 and native["abi_stack_parts"]==146 and native["abi_stack_bytes"]==16816,native
+        assert native["abi_layout_requests"]==306 and native["abi_layout_hits"]==153 and native["abi_layout_builds"]==172,native
+        # Initial actual source measured 2,126 per-object eightbyte visits:
+        # every 128B MEMORY argument walked all 16 despite fixed fallback.
+        # Actual small register-class objects still need their real visits.
+        assert 0<native["abi_object_eightbyte_visits"]<=REPEATS,native
+        assert all(native[k]>0 for k in ("abi_gpr_parts","abi_xmm_parts","abi_stack_bytes","abi_lowered_sret_results","abi_result_parts")),native
         nrels=read_symbols("primary-native",(work/"native.o").read_bytes(),"native","ref")
-        assert nrels["ref_large"]>=REPEATS+1,nrels
+        assert nrels["ref_large"]==REPEATS+1,nrels
+        run("typed-sret-view",profile+["-S","-emit-lowir","native.cpp","-o","native-object-view.lowir"])
+        typed=(work/"native-object-view.lowir").read_text()
+        for symbol in ("native_wide","ref_wide"):
+            assert re.search(r"^(?:declare )?function @"+symbol+r"\([^\n]*ptr \[pass=indirect_result, alias=exclusive_result, object_bytes=24\][^\n]*obj<24x8> \[classes=memory\][^\n]*-> void",typed,re.M),symbol
+        assert re.search(r"^\s+call void @ref_wide\(",typed,re.M), "actual hidden-pointer call"
+        print("typed-sret-view: actual exclusive indirect result ptr24, memory arg24, void boundary, call ref_wide",flush=True)
 
         # Same genuine typed interface in two separately compiled Native CXC
         # translation units first; then replace only the independently
@@ -264,11 +275,11 @@ def main():
         (work/"bad-layout.cpp").write_text('#include "abi.hpp"\nstatic_assert(sizeof(Mixed)==8);\n')
         marker=b"existing ABI artifact\n";(work/"keep.o").write_bytes(marker)
         run("bad-layout",profile+["-c","bad-layout.cpp","-o","keep.o"],
-            error=r"bad-layout\.cpp:2:\d+:.*static assertion")
+            error=r"bad-layout\.cpp:2:1:.*static assertion failed")
         assert (work/"keep.o").read_bytes()==marker
         (work/"bad-linkage.cpp").write_text('extern "C" int same(int);\nextern "C" double same(double);\n')
         run("bad-linkage",profile+["-c","bad-linkage.cpp","-o","bad-linkage.o"],
-            error=r"bad-linkage\.cpp:2:\d+:.*(?:conflicting|overload|linkage)")
+            error=r"bad-linkage\.cpp:2:19:.*conflicting declaration of a C-linkage function")
         assert not (work/"bad-linkage.o").exists()
         print(f"S12_NATIVE_ABI_TRACE_PASS repeated_memory_calls={REPEATS} native_pair=42 reference_pair=42 "
               f"native_exec_audit={'passed' if tracer else 'not-observed'} observed_native_execs={native_execs} "
@@ -276,7 +287,7 @@ def main():
 
 ABI_KEYS=("functions","code_bytes","relocations","abi_layout_builds","abi_layout_requests","abi_layout_hits",
           "abi_layout_misses","abi_object_eightbyte_visits","abi_memory_arguments","abi_gpr_parts","abi_xmm_parts",
-          "abi_stack_parts","abi_stack_bytes","abi_sret_results","abi_result_parts",
+          "abi_stack_parts","abi_stack_bytes","abi_sret_results","abi_lowered_sret_results","abi_result_parts",
           "function_symbol_requests","function_symbol_hits","function_symbol_misses","mangled_names",
           "abi_mangle_substitution_lookups","abi_mangle_substitution_hits","abi_mangle_substitution_entries",
           "abi_mangle_output_bytes","abi_mangle_entity_references")

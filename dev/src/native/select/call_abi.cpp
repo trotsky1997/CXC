@@ -101,6 +101,12 @@ void add_stack_value(CallLayout& layout, ArgLayout& arg, uint32_t bytes, uint32_
 void classify_object(Type type, uint8_t classes, ArgLayout& arg, CallLayout& layout)
 {
 	const uint32_t bytes = value_bytes(type);
+	// Memory-class objects have no register classification to inspect.
+	if (bytes > 16 || (classes & (lowir::OC_MEMORY | lowir::OC_X87 | lowir::OC_COMPLEX_X87)))
+	{
+		add_stack_value(layout, arg, bytes, value_align(type));
+		return;
+	}
 	const uint32_t eightbytes = (bytes + 7) / 8;
 	uint32_t gprs = 0, xmms = 0;
 	for (uint32_t k = 0; k < eightbytes; ++k)
@@ -110,8 +116,7 @@ void classify_object(Type type, uint8_t classes, ArgLayout& arg, CallLayout& lay
 		gprs += cls == lowir::EB_INTEGER ? 1 : 0;
 		xmms += cls == lowir::EB_SSE ? 1 : 0;
 	}
-	if (bytes > 16 || (classes & (lowir::OC_MEMORY | lowir::OC_X87 | lowir::OC_COMPLEX_X87)) ||
-		layout.gprs + gprs > 6 || layout.xmms + xmms > 8)
+	if (layout.gprs + gprs > 6 || layout.xmms + xmms > 8)
 	{
 		add_stack_value(layout, arg, bytes, value_align(type));
 		return;

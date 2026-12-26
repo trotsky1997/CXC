@@ -290,8 +290,8 @@ def main():
         returns=observations["abi-return-width"]["summary"]
         assert returns["abiCLinkageSymbols"]>=1 and returns["abiMangledSymbols"]>=2,returns
         for name,line,column in (("abi-unknown-extern",2,19),("abi-variadic",1,1),
-                                  ("abi-pointer",1,1),("abi-weak",1,1),
-                                  ("abi-asm-label",1,1),("abi-noreturn",1,1)):
+                                  ("abi-pointer",1,1),("abi-weak",1,23),
+                                  ("abi-asm-label",1,1),("abi-noreturn",1,14)):
             run(name,"CXN0001",line,column)
         for name,line,column in (("abi-ms-abi",1,16),("abi-gnu-convention",1,3),("abi-clang-convention",1,3)):
             src=d/(name+".cpp");src.write_bytes((samples/src.name).read_bytes())

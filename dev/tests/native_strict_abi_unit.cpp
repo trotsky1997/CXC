@@ -65,16 +65,16 @@ struct Fixture {
         c.aux=mask;c.aux2=bytes;
     }
     void stack_call(uint32_t& target) {
-        const auto s=define("caller",{},TypeKind::I1);
-        target=define("mixed",{TypeKind::I32,TypeKind::I1,TypeKind::U32,TypeKind::I32,TypeKind::U32,
-            TypeKind::I32,TypeKind::I32,TypeKind::I1},TypeKind::I1);
+        const auto s=define("caller",{},TypeKind::U8);
+        target=define("mixed",{TypeKind::I32,TypeKind::U8,TypeKind::U32,TypeKind::I32,TypeKind::U32,
+            TypeKind::I32,TypeKind::I32,TypeKind::U8},TypeKind::U8);
         entry(s);
         inst(Op::Sub,TypeKind::I64,{Operand::make_reg(RSP),Operand::make_imm(16)});
         inst(Op::Store,TypeKind::I32,{Operand::make_mem(RSP,0),Operand::make_imm(42)});
-        inst(Op::Store,TypeKind::I1,{Operand::make_mem(RSP,8),Operand::make_imm(1)});
+        inst(Op::Store,TypeKind::U8,{Operand::make_mem(RSP,8),Operand::make_imm(1)});
         call(target);
         inst(Op::Add,TypeKind::I64,{Operand::make_reg(RSP),Operand::make_imm(16)});
-        ret(TypeKind::I1);
+        ret(TypeKind::U8);
     }
     NativeStrictAbiResult check() {
         mir.blocks.clear();Block block{};block.first=0;block.count=static_cast<uint32_t>(mir.insts.size());
@@ -99,17 +99,17 @@ void bad(const char* name,Fixture& f,std::string_view expected) {
 }
 int main() {
     {Fixture f;auto s=f.define("void",{},TypeKind::Void);f.entry(s);f.ret(TypeKind::Void);good("void-boundary",f,0,0,0);}
-    {Fixture f;auto s=f.define("mixed",{TypeKind::I32,TypeKind::U32,TypeKind::I1,TypeKind::I32,TypeKind::I1,TypeKind::U32,TypeKind::I32,TypeKind::I1},TypeKind::I1);
-     f.entry(s);f.ret(TypeKind::I1);good("incoming-six-reg-two-stack",f,0,6,2);}
+    {Fixture f;auto s=f.define("mixed",{TypeKind::I32,TypeKind::U32,TypeKind::U8,TypeKind::I32,TypeKind::U8,TypeKind::U32,TypeKind::I32,TypeKind::U8},TypeKind::U8);
+     f.entry(s);f.ret(TypeKind::U8);good("incoming-six-reg-two-stack",f,0,6,2);}
     {Fixture f;uint32_t t;f.stack_call(t);good("actual-outgoing-stack-shape",f,1,6,2);}
     {Fixture f;auto s=f.define("caller",{},TypeKind::U32),t=f.define("callee",{TypeKind::U32},TypeKind::U32);
      f.entry(s);f.call(t,true);good("direct-tail-return",f,1,1,0);}
     {Fixture f;auto s=f.define("bad",{TypeKind::I32},TypeKind::I32);f.entry(s);f.mir.parts[0].reg=RSI;f.ret(TypeKind::I32);bad("wrong-register",f,"incoming ABI parameter");}
-    {Fixture f;auto s=f.define("bad",{TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I1},TypeKind::I32);
+    {Fixture f;auto s=f.define("bad",{TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::I32,TypeKind::U8},TypeKind::I32);
      f.entry(s);f.mir.parts[6].stack=24;f.ret(TypeKind::I32);bad("wrong-incoming-stack",f,"incoming ABI parameter");}
-    {Fixture f;auto s=f.define("bad",{TypeKind::I1},TypeKind::I32);f.entry(s);f.mir.parts[0].type=TypeKind::I32;f.ret(TypeKind::I32);bad("wrong-incoming-width",f,"incoming ABI parameter");}
+    {Fixture f;auto s=f.define("bad",{TypeKind::U8},TypeKind::I32);f.entry(s);f.mir.parts[0].type=TypeKind::I32;f.ret(TypeKind::I32);bad("wrong-incoming-width",f,"incoming ABI parameter");}
     {Fixture f;auto s=f.define("bad",{},TypeKind::I32);f.entry(s);f.mir.return_parts[0].reg=RDX;f.ret(TypeKind::I32);bad("wrong-return-register",f,"return location");}
-    {Fixture f;auto s=f.define("bad",{},TypeKind::U32);f.entry(s);f.ret(TypeKind::I1);bad("wrong-return-width",f,"MIR return payload");}
+    {Fixture f;auto s=f.define("bad",{},TypeKind::U32);f.entry(s);f.ret(TypeKind::U8);bad("wrong-return-width",f,"MIR return payload");}
     {Fixture f;auto s=f.define("bad",{TypeKind::Ptr},TypeKind::I32);f.entry(s);f.ret(TypeKind::I32);bad("unknown-pointer-param",f,"ABI parameter outside");}
     {Fixture f;auto s=f.define("bad",{},TypeKind::I32);f.entry(s);f.program.signatures[f.program.functions[f.program.symbols[s].detail].signature].boundary.arity=ir_model::CAM_VARIADIC;f.ret(TypeKind::I32);bad("variadic-boundary",f,"ABI signature outside");}
     {Fixture f;uint32_t t;f.stack_call(t);f.program.symbols[t].kind=lowir::SymbolKind::FunctionDeclaration;bad("unknown-external",f,"owned function symbol");}
@@ -119,12 +119,12 @@ int main() {
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[3].aux2=8;bad("wrong-call-stack-count",f,"differs from selected");}
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[3].sub=0x40;bad("unproved-variadic-mask",f,"nondefault MIR call");}
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[0].ops[1].imm=32;f.mir.insts[4].ops[1].imm=32;bad("wrong-reserved-area",f,"stack reservation mismatch");}
-    {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[1].type=TypeKind::I1;bad("truncated-outgoing-stack-payload",f,"argument store width");}
+    {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[1].type=TypeKind::U8;bad("truncated-outgoing-stack-payload",f,"argument store width");}
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[2].ops[0].disp=0;bad("overlap-stack-store",f,"unique fixed slot");}
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[4].ops[1].imm=32;bad("wrong-stack-restoration",f,"restoration mismatch");}
     {Fixture f;auto s=f.define("bad",{},TypeKind::I32);f.entry(s);f.mir.preserve_mask=reg_bit(RAX);f.ret(TypeKind::I32);bad("noncallee-preserve-plan",f,"callee-save frame");}
     {Fixture f;auto s=f.define("bad",{},TypeKind::I32);f.entry(s);f.mir.preserve_mask=reg_bit(RBX);f.mir.stack_size=16;f.mir.preserve_offset=-8;f.ret(TypeKind::I32);bad("save-area-offset",f,"callee-save frame");}
     {Fixture f;auto s=f.define("bad",{},TypeKind::I32);f.entry(s);f.inst(Op::StackAlloc);f.ret(TypeKind::I32);bad("dynamic-stack-unsupported",f,"dynamic ABI stack");}
-    {Fixture f;auto s=f.define("caller",{},TypeKind::I32),t=f.define("callee",{},TypeKind::I1);f.entry(s);f.call(t,true);bad("tail-result-mismatch",f,"tail call stack or return");}
+    {Fixture f;auto s=f.define("caller",{},TypeKind::I32),t=f.define("callee",{},TypeKind::U8);f.entry(s);f.call(t,true);bad("tail-result-mismatch",f,"tail call stack or return");}
     {Fixture f;uint32_t t;f.stack_call(t);f.mir.insts[3].ops[0]=Operand::make_reg(RAX);bad("indirect-call-unknown",f,"nondefault MIR call");}
 }
