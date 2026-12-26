@@ -47,9 +47,38 @@ manifest profile/kind/target inconsistency, malformed optional file
 rejected only when selected, and actual alternate provider edition/body
 definition mismatch. No malformed material is executed. Full installed
 component usage is separately exercised by the stage's real consumer
-gates. Actual results await the one shared S27 production compiler build.
+gates. The following results are from the one shared final S27 native
+production compiler (10 actual CXX actions and link, 11.772915241 s).
 
 Reference: named module unit and attachment rules [module.unit]
 https://eel.is/c++draft/module.unit ; explicit target components as a
 toolchain distribution design reference
 https://rust-lang.github.io/rustup/concepts/components.html .
+
+## Actual final acceptance
+
+All current and affected prior probes passed, without another production
+build. The new direct unit linked against the actual shared production
+objects (1.519 s) and ran 25/25 cases (0.010 s). The independent public
+component CLI ran 23/23 observations (0.108 s), including the actual
+alternate provider, rejected edition and actual exported-definition
+mismatch, and accepted restoration. Both rc0. The actual installed
+minimal and modular roots used 33 probes for core-only inspection; the
+modular selected query used 39 (+6), read one 348-byte BMI and one
+2392-byte ELF object, and returned two decoded export records (source
+line 5:23 and 9:23). In the default modular query all three module work
+counters were zero, including when optional physical material was missing
+or malformed. Both root queries observed 64 driver header bytes, eight
+headers declared/checked, and 3374 archive bytes/two decoded members;
+query mode read zero header content bytes. No timing speedup is claimed.
+
+Affected previous tests on the same actual compiler passed: direct SDK
+path/discovery 56/56 (compile/link 1.735 s, run 0.015 s); public discovery
+path CLI 15/15 (0.074 s); native C/C++ and Strict header CLI 14/14
+(0.090 s), including three actual internal link/execute returns of 42
+and precise unsupported header/type/scope rejection; consume boundary
+CLI rc0 (0.132 s), including no host include fallback, protected SDK
+output path, missing root and installer preservation/refusal. All
+controlled invalid material was refused before use; no malformed
+component was executed. These receipts measure actual observed scope,
+not general library coverage or arbitrary replacement code trust.

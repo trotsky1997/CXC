@@ -73,3 +73,9 @@ modular-root unselected query wall 2004040 ns; these are actual single
 observations, not controlled performance rankings. Unsupported/duplicate
 component selection, unsupported target and existing-root replacement
 all returned 2; the previously installed bytes/root were preserved.
+
+The shared actual BMI export-record serialization change also passed the
+directly affected previous real standalone Native provider 17/17
+(136249911 ns), importer 18/18 (126218639 ns), and installed-core batch
+provider/importer 11/11 (129451971 ns) CLI gates. These are tests of the
+same exact S27 compiler, not an old binary or extra product build.
