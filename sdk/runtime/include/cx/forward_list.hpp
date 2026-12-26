@@ -7,6 +7,10 @@
 #define _GLIBCXX_FORWARD_LIST 1
 #include "linked_container.hpp"
 
+#ifdef CX_NATIVE_SELECTED_FORWARD_LIST
+namespace cx::cli { template<class T> class StableAppend; }
+#endif
+
 namespace std {
 template<class T, class Allocator = allocator<T>>
 class forward_list {
@@ -153,6 +157,9 @@ public:
 
 #ifdef CX_NATIVE_SELECTED_FORWARD_LIST
 private: // No public arbitrary-position mutation in this selected scope.
+    // Integrated CLI declaration owner maintains its own live tail. It never
+    // accepts an arbitrary caller iterator; grant only the matching T role.
+    friend class ::cx::cli::StableAppend<T>;
 #endif
     template<class... Args> iterator emplace_after(const_iterator position, Args&&... args) {
         if (!position.position_) cx::detail::linked::failure();

@@ -42,6 +42,7 @@ struct NativeStrictReport {
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;
+    std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
     std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
@@ -139,6 +140,8 @@ struct NativeStrictReport {
         type_only_template_alias_checks<=type_only_template_checks&&
         type_only_template_checks-type_only_template_alias_checks==type_only_selector_empty_primary_checks&&
         type_only_template_partial_checks<=type_only_template_checks&&
+        same_type_partial_checks<=same_type_primary_checks&&same_type_concrete_checks==same_type_value_checks&&
+        (!same_type_concrete_checks||same_type_partial_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
         (!enum_parameter_checks||enum_declaration_checks)&&
         wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
@@ -251,6 +254,10 @@ struct NativeStrictReport {
             << ",\"typeOnlyTemplateChecks\":" << type_only_template_checks
             << ",\"typeOnlyTemplateAliasChecks\":" << type_only_template_alias_checks
             << ",\"typeOnlySelectorEmptyPrimaryChecks\":" << type_only_selector_empty_primary_checks
+            << ",\"sameTypePrimaryChecks\":" << same_type_primary_checks
+            << ",\"sameTypePartialChecks\":" << same_type_partial_checks
+            << ",\"sameTypeConcreteChecks\":" << same_type_concrete_checks
+            << ",\"sameTypeValueChecks\":" << same_type_value_checks
             << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
             << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks

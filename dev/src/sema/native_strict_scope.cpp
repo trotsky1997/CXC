@@ -259,6 +259,7 @@ class Check {
 #include "sema/native_strict_forward_type_alias.inc"
 #include "sema/native_strict_void_pack_alias.inc"
 #include "sema/native_strict_bool_selector.inc"
+#include "sema/native_strict_same_type.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -420,7 +421,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -995,7 +996,7 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!summaries_&&inert_boolean_value_alias(binding)){}
+            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding))){}
             else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;

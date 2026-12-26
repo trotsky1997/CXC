@@ -571,3 +571,28 @@ One actual cxrt original now crosses bool selector into type_traits
 is_same template declaration, 4.727068000 s rc1; 64 complete/0 omitted,
 typeOnly14/13/7 forward4, empty-primary1, source57, no object/link/target.
 No full generation.
+
+## CP36 actual same-type predicate and stable CLI owner
+
+Direct actual same-type ordinary4/4 (nine static assertions and false
+refusal). Actual selected shared40→41 + one exact same-type header,
+existing selected forward_list changed private friend, count unchanged.
+Coherent17 differing paths current timestamps, actual5 CXX+link
+17.473467427 s, 35578648 B, three stamps unchanged. Actual matching
+SDK .652024730 s/36227567 B, installed forward_list20526 B exactly
+same source bytes. Actual matching Strict same-type12 observations
+PASS; affected host report unit rc0, actual compile-link1.922568718 s/
+146760 B target .070583855 s. Earlier direct ordinary not repeated.
+Actual direct stable append first missing genuine sibling overlay
+refusal retained, corrected5/5 positive target42 with 33 stable links/
+33 constructed=destroyed/one rejected and35 exact matched mappings,
+private/Strict refusals; actual targeted current host CLI fixture,
+arguments and path conversion 3 TUs, link and target0 with assertions,
+no PCH. Matching installed positive only target42. Original main
+crosses deque to variant arguments.hpp6:2 in3.226648001 s;
+original cxrt crosses is_same to remove_cv, type_traits_core16:1,
+3.340480794 s,64 complete/0 omitted, same-type primary1/partial1,
+18 type_traits findings, no object/link/target.
+Separate actual original lowir_liveness.cpp prior CP35 matching CPU
+Strict inventory10529 B failed line208:32 undeclared name in
+3.123068503 s; no GPU/object/link/target. No full Native generation.

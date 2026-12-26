@@ -412,3 +412,16 @@ failure preserved. One causally changed required CX cxrt actual source
 4.727068000 s rc1, first type_traits_core.hpp13:1 is_same false_type
 class template, 64 complete/0 omitted, 20 type_traits findings, no
 object/link/target. Raw cxrt-selected-bool-selector-frontier.
+
+## CP36 actual original liveness and CX frontiers
+
+Distinct unchanged original gpu_compile/lowir_liveness.cpp inventory
+10529 B flags empty, prior coherent CP35 matching Native Strict CPU
+compile-only failed3.123068503 s at line208:32 undeclared name.
+No object/link/target/GPU; raw cxc-required-lowir-liveness-cp35.
+No speculative optimization or repeated probe. Actual source-only
+same-type selected and stable append matching gates passed;
+causal actual CX main now missing variant arguments.hpp6:2,
+cxrt next remove_cv declaration type_traits_core16:1 with actual
+same-type primary/partial accepted but original source64 findings,
+18 type_traits findings, no objects. No completed generation.

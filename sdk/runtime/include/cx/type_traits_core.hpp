@@ -3,6 +3,7 @@
 #include <cx/type_identity_patterns.hpp>
 #include <cx/value_identity_patterns.hpp>
 #include <cx/bool_selector_patterns.hpp>
+#include <cx/same_type_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
@@ -10,8 +11,6 @@ namespace cx::rt {
 
 
 
-template<class T, class U> struct is_same : false_type {};
-template<class T> struct is_same<T,T> : true_type {};
 
 
 template<class T> struct remove_cv {

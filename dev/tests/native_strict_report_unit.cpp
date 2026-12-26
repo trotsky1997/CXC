@@ -82,9 +82,23 @@ int main(int argc, char** argv) {
     assert(!report.accepted());
     report.type_only_template_partial_checks=2;
     assert(report.accepted());
+    report.same_type_primary_checks=1;
+    report.same_type_concrete_checks=6;
+    report.same_type_value_checks=6;
+    assert(!report.accepted()); // no verified matching partial
+    report.same_type_partial_checks=1;
+    assert(report.accepted());
+    report.same_type_value_checks=5;
+    assert(!report.accepted()); // missing inherited value proof
+    report.same_type_value_checks=6;
+    report.same_type_partial_checks=2;
+    assert(!report.accepted()); // more partials than primary identities
+    report.same_type_partial_checks=1;
+    assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);
+    assert(out.str().find("\"sameTypeValueChecks\":6")!=std::string::npos);
     assert(out.str().find("\"sourceFunctionsChecked\":3") != std::string::npos);
     assert(out.str().find("\"constantOnlyFunctions\":1") != std::string::npos);
     assert(out.str().find("\"cxxEdition\":26") != std::string::npos);
