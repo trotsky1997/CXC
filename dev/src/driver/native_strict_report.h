@@ -46,6 +46,8 @@ struct NativeStrictReport {
     std::size_t cv_composition_pattern_checks=0,cv_composition_forward_checks=0,cv_composition_concrete_checks=0,cv_composition_result_checks=0;
     std::size_t unary_type_primary_checks=0,unary_type_partial_checks=0,unary_type_concrete_checks=0,unary_type_value_checks=0;
     std::size_t unary_const_checks=0,unary_lvalue_checks=0,unary_rvalue_checks=0;
+    std::size_t unary_pointer_checks=0;
+    std::size_t pointer_delegate_pattern_checks=0,pointer_delegate_concrete_checks=0,pointer_delegate_cv_checks=0,pointer_delegate_impl_checks=0,pointer_delegate_value_checks=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -151,7 +153,10 @@ struct NativeStrictReport {
         unary_type_primary_checks==unary_type_partial_checks&&unary_type_concrete_checks==unary_type_value_checks&&
         (!unary_type_concrete_checks||unary_type_primary_checks)&&unary_const_checks<=unary_type_concrete_checks&&
         unary_lvalue_checks<=unary_type_concrete_checks-unary_const_checks&&
-        unary_rvalue_checks==unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks&&
+        unary_rvalue_checks<=unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks&&
+        unary_pointer_checks==unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks-unary_rvalue_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_cv_checks&&pointer_delegate_concrete_checks==pointer_delegate_impl_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_value_checks&&(!pointer_delegate_concrete_checks||pointer_delegate_pattern_checks)&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -281,6 +286,12 @@ struct NativeStrictReport {
             << ",\"unaryConstChecks\":" << unary_const_checks
             << ",\"unaryLvalueChecks\":" << unary_lvalue_checks
             << ",\"unaryRvalueChecks\":" << unary_rvalue_checks
+            << ",\"unaryPointerChecks\":" << unary_pointer_checks
+            << ",\"pointerDelegatePatternChecks\":" << pointer_delegate_pattern_checks
+            << ",\"pointerDelegateConcreteChecks\":" << pointer_delegate_concrete_checks
+            << ",\"pointerDelegateCvChecks\":" << pointer_delegate_cv_checks
+            << ",\"pointerDelegateImplChecks\":" << pointer_delegate_impl_checks
+            << ",\"pointerDelegateValueChecks\":" << pointer_delegate_value_checks
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

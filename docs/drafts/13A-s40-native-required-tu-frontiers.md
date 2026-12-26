@@ -468,3 +468,22 @@ compile-only matching first CP39 selected producer, rc1
 3.179454866 s, first real source32:24 undeclared name, no object,
 link or target. Raw cxc-required-lowir-register-intervals-cp39.
 Original CX cxrt causal reference OR crossed pointer primary, no object.
+
+## CP40 actual register intervals
+
+Actual prior CP39 Native Strict original register refusal retained.
+CP40 exact ordinary causal first source66:21 undeclared name,rc1
+2.484572916 s; stable filter correction next73:5 rc1
+2.154224773 s, both no object. Exact local ordering source then
+ordinary production compile-only accepted81912 B/79 IDs297501 B
+2.463570925 s using final matching CP39 actual producer. Matching
+unchanged lowir_use_def59048 B/75 IDs287374 B, use_def104160 B/62
+IDs207787 B, consumer167000 B/75 IDs287509 B; internal link13
+objects3763 relocations94320 B,1.506657269 s; target42 .751981729 s,
+301 matched map/releases67387 B zero outstanding. Empty and
+cross-block [1,3],130 reverse temps/126 definitions/129 retained
+rows,3 same-first parameters,6 invalid controls. Actual liveness
+input records supplied not recomputed; no Strict/GPU or full product.
+Current CP40 maintenance producer pointer-only, proven register
+source deferred to next coherent producer increment.
+Causal CX original pointer crossed remove_pointer, no object.

@@ -1,7 +1,7 @@
 // Exact declaration-only unary type predicate shapes. Inheritance serves
 // only canonical bool member identity, never runtime object/ABI safety.
-    enum class UnaryPredicateKind : uint8_t { None,Const,Lvalue,Rvalue };
-    struct UnaryPredicate {const ClassEntity* partial=nullptr;UnaryPredicateKind kind=UnaryPredicateKind::None;};
+    enum class UnaryPredicateKind : uint8_t { None,Const,Lvalue,Rvalue,Pointer };
+    struct UnaryPredicate {const ClassEntity* partial=nullptr;UnaryPredicateKind kind=UnaryPredicateKind::None;const Scope* alias_scope=nullptr;};
     std::unordered_map<const ClassEntity*,UnaryPredicate> unary_predicates_;
     UnaryPredicateKind unary_partial_kind(const TemplateArgument& arg,const Type* actual,
                                            const TemplateParameterEntity* p,const Identifier* name) {
@@ -26,6 +26,7 @@
         if(ptr.alternative||ptr.class_name||!ptr.cv.empty()||ptr.atomic)return UnaryPredicateKind::None;
         if(ptr.kind==TokenKind::OP_AMP&&actual->kind==TypeKind::LValueReference)return UnaryPredicateKind::Lvalue;
         if(ptr.kind==TokenKind::OP_LAND&&actual->kind==TypeKind::RValueReference)return UnaryPredicateKind::Rvalue;
+        if(ptr.kind==TokenKind::OP_STAR&&actual->kind==TypeKind::Pointer)return UnaryPredicateKind::Pointer;
         return UnaryPredicateKind::None;
     }
     bool type_only_unary_predicate(const TemplateDecl& t) {
@@ -58,9 +59,17 @@
            !selector_type_head(wp,h->parameters[0],f->definition_parameters,0,false,
                h->defaults?h->defaults[0]:nullptr,h->default_values?h->default_values[0]:nullptr))return false;
         const auto* base=same_type_base(cls,partial);if(!base)return false;
-        const auto* be=graph_.names.find(cls->owner,bn->last().identifier);const auto* bb=be?be->type:nullptr;
+        const auto* alias_scope=cls->owner;
+        const auto* be=graph_.names.find(alias_scope,bn->last().identifier);
+        // The actual pointer implementation lives in the immediate nested
+        // namespace. Only absence of any local entry permits its enclosing
+        // namespace's exact Boolean alias; a shadow never does.
+        if(!be&&alias_scope->parent&&alias_scope->parent->kind==ScopeKind::Namespace) {
+            alias_scope=alias_scope->parent;be=graph_.names.find(alias_scope,bn->last().identifier);
+        }
+        const auto* bb=be?be->type:nullptr;
         if(!bb||bb->kind!=BindingKind::TypeAlias||bb->aligned_alias||!bb->entity||bb->entity->kind!=EntityKind::Typedef||
-           bb->declared_in!=cls->owner||bb->entity->owner!=cls->owner||!same_type(bb->type,base->type)||
+           bb->declared_in!=alias_scope||bb->entity->owner!=alias_scope||!same_type(bb->type,base->type)||
            !same_type(bb->type,bb->entity->type))return false;
         const auto* entry=graph_.names.find(cls->owner,cls->name);const auto* tag=entry?entry->tag:nullptr;
         if(!tag||!IsClassTemplate(tag)||tag->declared_in!=cls->owner||tag->name!=cls->name)return false;
@@ -69,9 +78,10 @@
             if(!primary||tag->entity!=primary||it==unary_predicates_.end()||it->second.partial||
                f->argument_count!=1||!f->arguments)return false;
             const auto kind=unary_partial_kind(w->name->last().arguments[0],f->arguments[0],h->parameters[0],wp->name);
-            if(kind==UnaryPredicateKind::None)return false;
+            if(kind==UnaryPredicateKind::None||it->second.alias_scope!=alias_scope||
+               (alias_scope!=cls->owner&&kind!=UnaryPredicateKind::Pointer))return false;
             it->second.partial=cls;it->second.kind=kind;
-        }else if(tag->entity!=cls||!unary_predicates_.emplace(cls,UnaryPredicate{}).second)return false;
+        }else if(tag->entity!=cls||!unary_predicates_.emplace(cls,UnaryPredicate{nullptr,UnaryPredicateKind::None,alias_scope}).second)return false;
         if(!type_only_patterns_.insert(cls).second)return false;
         if(partial)++out_.unary_type_partial_checks;else ++out_.unary_type_primary_checks;
         return true;
@@ -79,7 +89,8 @@
     bool audit_unary_predicates() {
         for(const auto& [cls,shape]:unary_predicates_) {
             if(!step(UINT32_MAX))return false;
-            if(!shape.partial||shape.kind==UnaryPredicateKind::None) {
+            if(!shape.partial||shape.kind==UnaryPredicateKind::None||!shape.alias_scope||
+               (shape.alias_scope!=cls->owner&&shape.kind!=UnaryPredicateKind::Pointer)) {
                 unknown(UINT32_MAX,"unary predicate has no exact checked matching partial");return false;
             }
         }
@@ -104,6 +115,7 @@
             value=arg->kind!=TypeKind::LValueReference&&arg->kind!=TypeKind::RValueReference&&(arg->cv&kConst);break;
         case UnaryPredicateKind::Lvalue:value=arg->kind==TypeKind::LValueReference;break;
         case UnaryPredicateKind::Rvalue:value=arg->kind==TypeKind::RValueReference;break;
+        case UnaryPredicateKind::Pointer:value=arg->kind==TypeKind::Pointer&&!arg->cv;break;
         default:return false;
         }
         if(value?f->partial!=it->second.partial:f->partial!=nullptr)return false;
@@ -112,6 +124,7 @@
         case UnaryPredicateKind::Const:++out_.unary_const_checks;break;
         case UnaryPredicateKind::Lvalue:++out_.unary_lvalue_checks;break;
         case UnaryPredicateKind::Rvalue:++out_.unary_rvalue_checks;break;
+        case UnaryPredicateKind::Pointer:++out_.unary_pointer_checks;break;
         default:return false;
         }
         ++out_.unary_type_concrete_checks;++out_.unary_type_value_checks;return true;

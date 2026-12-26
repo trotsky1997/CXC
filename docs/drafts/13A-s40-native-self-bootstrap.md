@@ -677,3 +677,30 @@ refusal preserved; no full Strict claim. Independent original
 lowir_register_intervals.cpp3949 B flags[] Strict CPU compile-only
 rc1 3.179454866 s line32:24 undeclared name, no object/link/target/GPU.
 No full Native generation.
+
+## CP40 pointer predicate, borrowed logging, register intervals
+
+Actual pointer ordinary4/4 (17 assertions and contrary refusal).
+Retained coherent pointer-only producer exact17 differing paths,
+5 CXX+link18.738541062 s/35875776 B,3 config stamps unchanged;
+matching selected install .641414234 s/36526110 B,shared44→45.
+Affected host report unit1.689031211 s/150856 B,target0 .079592950 s;
+actual selected pointer Strict14/14. Original cxrt crosses pointer
+primary/partial/wrapper to remove_pointer conditional_t type_traits
+core22:1,3.502288573 s rc1,64 complete0 omitted,traits7→4, no object.
+Native borrowed synchronous logging action actual9/9, 2 target42
+and five refusals; actual current hosted fixture5/5 with 76 retained
+dependency rows,3 affected TUs without PCH and 8 unchanged provider
+objects/7 configured unchanged libraries. Original main crosses
+chrono to bounded.hpp18:2 ranges via text/regex/config_patterns/
+pattern_consumers/main25,4.020986499 s rc1 no object.
+Register original two ordinary causal refusals at66:21 and73:5
+retained; local exact heap order corrected actual ordinary production
+81912 B,79 input IDs297501 B,2.463570925 s on matching final CP39.
+Only matching providers and direct consumer compile, internal13
+objects3763reloc94320 B,target42 .751981729 s,301 exact map/releases
+67387 B,129 retained intervals from130 temps, six invalid controls.
+Actual liveness input supplied, not recomputed. Verified register
+source is archived, not included in actual CP40 pointer-only
+maintenance producer; integration into next coherent candidate.
+No Strict register or GPU claim, no full Native generation.

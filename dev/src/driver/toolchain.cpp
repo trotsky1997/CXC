@@ -2426,6 +2426,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unary_const_checks+=result.unary_const_checks;
                 strict->unary_lvalue_checks+=result.unary_lvalue_checks;
                 strict->unary_rvalue_checks+=result.unary_rvalue_checks;
+                strict->unary_pointer_checks+=result.unary_pointer_checks;
+                strict->pointer_delegate_pattern_checks+=result.pointer_delegate_pattern_checks;
+                strict->pointer_delegate_concrete_checks+=result.pointer_delegate_concrete_checks;
+                strict->pointer_delegate_cv_checks+=result.pointer_delegate_cv_checks;
+                strict->pointer_delegate_impl_checks+=result.pointer_delegate_impl_checks;
+                strict->pointer_delegate_value_checks+=result.pointer_delegate_value_checks;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;
