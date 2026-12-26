@@ -2,7 +2,7 @@
 #include "sema/analyzer.h"
 
 #include <cstring>
-#include <ostream>
+#include "support/dump_output.h"
 #include <deque>
 #include <string>
 #include <unordered_set>
@@ -332,8 +332,8 @@ struct Item
 class Printer
 {
 public:
-	Printer(const SemanticGraph& graph, std::ostream& out) : graph_(graph), out_(out), function_(nullptr) {}
-	~Printer() { flush(); }
+	Printer(const SemanticGraph& graph,cxc::support::DumpOutput& out) : graph_(graph), out_(out), function_(nullptr) {}
+	bool finish() { flush(); return out_.finish(); }
 
 	void unit(const syntax::TranslationUnit& unit);
 
@@ -347,7 +347,7 @@ private:
 	}
 	void flush()
 	{
-		out_.write(line_.data(), static_cast<std::streamsize>(line_.size()));
+		out_.write(line_.data(),line_.size());
 		line_.clear();
 	}
 	void simple_line(unsigned depth, const char* text)
@@ -398,7 +398,7 @@ private:
 	void schedule(const DemandList* list);
 
 	const SemanticGraph& graph_;
-	std::ostream& out_;
+	cxc::support::PhysicalDumpLines out_;
 	std::string line_;
 	// The function whose body is printed (for `this`).
 	const FunctionEntity* function_;
@@ -1521,10 +1521,11 @@ void Printer::trailing()
 
 } // namespace
 
-void PrintSemanticsDump(const syntax::TranslationUnit& unit, const SemanticGraph& graph, std::ostream& out)
+bool PrintSemanticsDump(const syntax::TranslationUnit& unit,const SemanticGraph& graph,cxc::support::DumpOutput& out)
 {
 	Printer printer(graph, out);
 	printer.unit(unit);
+	return printer.finish();
 }
 
 } // namespace sema

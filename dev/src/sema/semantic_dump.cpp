@@ -1,7 +1,7 @@
 #include "sema/semantic_dump.h"
 #include "sema/analyzer.h"
 
-#include <ostream>
+#include "support/dump_output.h"
 #include <vector>
 
 #include "lex/identifier_table.h"
@@ -114,8 +114,8 @@ void AppendEnumeratorValue(const EnumeratorEntity& enumerator, std::string& out)
 class DumpWriter
 {
 public:
-	explicit DumpWriter(std::ostream& out) : out_(out) {}
-	~DumpWriter() { flush(); }
+	explicit DumpWriter(cxc::support::DumpOutput& out) : out_(out) {}
+	bool finish() { flush(); return out_.finish(); }
 
 	void scope(const Scope* scope, unsigned depth);
 
@@ -131,11 +131,11 @@ private:
 	}
 	void flush()
 	{
-		out_.write(line_.data(), static_cast<std::streamsize>(line_.size()));
+		out_.write(line_.data(),line_.size());
 		line_.clear();
 	}
 
-	std::ostream& out_;
+	cxc::support::PhysicalDumpLines out_;
 	std::string line_;
 };
 
@@ -382,11 +382,12 @@ void AppendTypeSpelling(const Type* type, std::string& out)
 	}
 }
 
-void PrintTypesDump(const SemanticGraph& graph, std::ostream& out)
+bool PrintTypesDump(const SemanticGraph& graph,cxc::support::DumpOutput& out)
 {
+	if(!cxc::support::byte_output::write_report(out,"translation-unit\n"))return false;
 	DumpWriter writer(out);
-	out << "translation-unit\n";
 	writer.scope(graph.global, 1);
+	return writer.finish();
 }
 
 } // namespace sema

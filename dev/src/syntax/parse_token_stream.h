@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "lex/post_tokenizer.h"
+#include "types/fundamental_type_count.h"
 #include "preprocess/c_float_pragmas.h"
 #include "preprocess/visibility_pragma.h"
 #include "support/memory/arena.h"

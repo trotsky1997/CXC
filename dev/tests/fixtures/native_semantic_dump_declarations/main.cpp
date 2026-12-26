@@ -4,8 +4,8 @@
 #include "sema/editor_facts_dump.h"
 #include <type_traits>
 
-using TypesDump=void(*)(const sema::SemanticGraph&,std::ostream&);
-using SemanticsDump=void(*)(const syntax::TranslationUnit&,const sema::SemanticGraph&,std::ostream&);
+using TypesDump=bool(*)(const sema::SemanticGraph&,cxc::support::DumpOutput&);
+using SemanticsDump=bool(*)(const syntax::TranslationUnit&,const sema::SemanticGraph&,cxc::support::DumpOutput&);
 using EditorDump=void(*)(const syntax::TranslationUnit&,const SourcePositions&,const std::string&,std::ostream&,const sema::SemanticGraph*,const std::string&,const SourceLexicalUsage*);
 static_assert(std::is_same<decltype(&sema::PrintTypesDump),TypesDump>::value);
 static_assert(std::is_same<decltype(&sema::PrintSemanticsDump),SemanticsDump>::value);

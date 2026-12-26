@@ -18,6 +18,7 @@
 #include "sema/semantics_dump.h"
 #include "sema/editor_facts_dump.h"
 #include "support/internal_error.h"
+#include "support/byte_output.h"
 #include "support/telemetry.h"
 #include "support/tool_errors.h"
 #include "support/tool_help_text.h"
@@ -41,6 +42,8 @@
 using namespace std;
 
 namespace {
+
+namespace dump_bytes=cxc::support::byte_output;
 
 enum class EmitMode
 {
@@ -986,7 +989,7 @@ int run_emit_ast_mode(vector<string> args)
 		return EXIT_FAILURE;
 	}
 	auto& out = transaction.output();
-	out << invocation.inputs.size() << " translation units\n";
+	if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	// Retain just one syntax owner at a time. The staged view cannot reach
 	// the requested destination until every TU has succeeded.
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
@@ -1023,13 +1026,9 @@ int run_emit_ast_mode(vector<string> args)
 				}
 			const auto parse_ms = milliseconds_since(start);
 			const auto print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			if (module_view)
-				syntax::PrintModuleIntentDocument(document, out);
-			else
-				syntax::PrintTranslationUnit(unit->tree(), out);
-			out << "end translation unit\n";
-			if (!out)
+			if (!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+			    !(module_view?syntax::PrintModuleIntentDocument(document,out):syntax::PrintTranslationUnit(unit->tree(),out))||
+			    !dump_bytes::write_report(out,"end translation unit\n"))
 			{
 				cerr << "ERROR: cannot write staged AST output" << endl;
 				return EXIT_FAILURE;
@@ -1117,7 +1116,7 @@ int run_emit_types_mode(vector<string> args)
         return EXIT_FAILURE;
     }
     auto& out=transaction.output();
-    out << invocation.inputs.size() << " translation units\n";
+    if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1164,9 +1163,9 @@ int run_emit_types_mode(vector<string> args)
 			}
 			const double analyze_ms = milliseconds_since(analyze_start);
 			const chrono::steady_clock::time_point print_start = chrono::steady_clock::now();
-			out << "start translation unit " << (i + 1) << "\n";
-			sema::PrintTypesDump(graph, out);
-			out << "end translation unit\n";
+			if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+			   !sema::PrintTypesDump(graph,out)||
+			   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
 			if (stats)
 				report_types_stats(
 					invocation.inputs[i], unit, graph, parse_ms, analyze_ms, milliseconds_since(print_start));
@@ -1308,7 +1307,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 	};
 	driver::NativeOutputTransaction transaction(invocation.outfile);
 	ofstream output_file;
-	ostream* output = &cout;
+	ostream* editor_output = &cout;
 	if (!editor_facts)
 	{
 		for (const auto& path : invocation.inputs)
@@ -1320,16 +1319,14 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
 			return EXIT_FAILURE;
 		}
-		output = &transaction.output();
+		if(!dump_bytes::write_report(transaction.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
 	}
 	else if (!invocation.outfile.empty() && invocation.outfile != "-")
 	{
 		output_file.open(invocation.outfile, ios::binary);
 		if (!output_file) { cerr << "ERROR: cannot open semantic output file" << endl; return EXIT_FAILURE; }
-		output = &output_file;
+		editor_output = &output_file;
 	}
-	ostream& out = *output;
-	if (!editor_facts) out << invocation.inputs.size() << " translation units\n";
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1384,13 +1381,14 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			if (editor_facts)
 			{
 				const auto lexical_usage = unit.lexical_usage();
-				sema::PrintEditorFacts(unit.tree(), unit.positions(), invocation.inputs[i], out, &graph,
+				sema::PrintEditorFacts(unit.tree(), unit.positions(), invocation.inputs[i], *editor_output, &graph,
 					editor_device, &lexical_usage);
 			}
 			else {
-				out << "start translation unit " << (i + 1) << "\n";
-				sema::PrintSemanticsDump(unit.tree(), graph, out);
-				out << "end translation unit\n";
+				auto& out=transaction.output();
+				if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
+				   !sema::PrintSemanticsDump(unit.tree(),graph,out)||
+				   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
 			}
 			if (stats)
 			{
@@ -1412,8 +1410,8 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		}
 		return EXIT_SUCCESS;
 	}
-	out.flush();
-	return out ? EXIT_SUCCESS : EXIT_FAILURE;
+	editor_output->flush();
+	return *editor_output ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 bool consume_flag(vector<string>& args, const char* flag)

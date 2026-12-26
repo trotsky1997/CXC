@@ -1,6 +1,6 @@
 #pragma once
 
-#include <iosfwd>
+#include "support/dump_output_fwd.h"
 
 namespace syntax { struct TranslationUnit; }
 
@@ -14,6 +14,6 @@ struct SemanticGraph;
 // (the facts analysis attached to the tree), then the implicitly defined
 // and inline member functions the unit odr-uses, in demand order. The dump
 // is a view; nothing reads it back.
-void PrintSemanticsDump(const syntax::TranslationUnit& unit, const SemanticGraph& graph, std::ostream& out);
+bool PrintSemanticsDump(const syntax::TranslationUnit& unit, const SemanticGraph& graph, cxc::support::DumpOutput& out);
 
 } // namespace sema

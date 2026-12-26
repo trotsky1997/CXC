@@ -2,6 +2,7 @@
 #include "native/object/elf_symbol_order.h"
 #include "native/object/elf_anchor_order.h"
 #include "native/object/elf_contents_bounds.h"
+#include "native/object/elf_string_bytes.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -428,7 +429,7 @@ void Encoder<Elf32>::add_symbols()
 	strings.name = name(".strtab", "");
 	strings.type = kShtStrtab;
 	strings.align = 1;
-	strings.built.assign(object_.strings.begin(), object_.strings.end());
+	assign_elf_string_bytes(strings.built, object_.strings);
 	sections_.push_back(std::move(strings));
 	if (extended_)
 	{
@@ -459,7 +460,7 @@ void Encoder<Elf32>::encode(std::vector<uint8_t>& out)
 		stack.name = name(".note.GNU-stack", "");
 	stack.type = kShtProgbits;
 	stack.align = 1;
-	shstrtab.built.assign(names_.begin(), names_.end());
+	assign_elf_string_bytes(shstrtab.built, names_);
 	sections_.push_back(std::move(shstrtab));
 	if (!has_stack_note_)
 		sections_.push_back(std::move(stack));

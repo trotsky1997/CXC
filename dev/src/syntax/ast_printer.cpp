@@ -1,4 +1,6 @@
 #include "syntax/ast_printer.h"
+#include "syntax/ast.h"
+#include "support/dump_output.h"
 
 #include "lex/identifier_table.h"
 #include "syntax/ast_render.h"
@@ -67,8 +69,9 @@ const size_t kFlushThreshold = 1 << 16;
 class AstDumper
 {
 public:
-	explicit AstDumper(std::ostream& stream) : stream_(stream), depth_(0) {}
-	~AstDumper() { flush(); }
+	explicit AstDumper(cxc::support::DumpOutput& stream,cxc::support::DumpIndent indent)
+		: stream_(stream,indent), depth_(0) {}
+	bool finish() { flush(); return stream_.finish(); }
 
 	void unit(const TranslationUnit& unit);
 
@@ -112,11 +115,11 @@ private:
 
 	void flush()
 	{
-		stream_.write(out_.data(), static_cast<std::streamsize>(out_.size()));
+		stream_.write(out_.data(),out_.size());
 		out_.clear();
 	}
 
-	std::ostream& stream_;
+	cxc::support::PhysicalDumpLines stream_;
 	std::string out_;
 	unsigned depth_;
 	// Chain nodes whose left operand is being printed (see expression).
@@ -1418,9 +1421,11 @@ void AstDumper::operand(const Expr& expr)
 
 } // namespace
 
-void PrintTranslationUnit(const TranslationUnit& unit, std::ostream& out)
+bool PrintTranslationUnit(const TranslationUnit& unit,cxc::support::DumpOutput& out,cxc::support::DumpIndent indent)
 {
-	AstDumper(out).unit(unit);
+	AstDumper dumper(out,indent);
+	dumper.unit(unit);
+	return dumper.finish();
 }
 
 } // namespace syntax

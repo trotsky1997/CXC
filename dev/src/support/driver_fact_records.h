@@ -128,4 +128,35 @@ public:
 		return true;
 	}
 };
+
+struct DiagnosticSeparatorWork { std::size_t examined=0,replaced=0; };
+
+// The captured record separators are literal LF bytes. Counted traversal
+// preserves every other byte, including NUL and high bits, without allocation.
+template<bool Measure=false>
+void replace_diagnostic_separators(std::string& bytes,DiagnosticSeparatorWork* work=nullptr) noexcept
+{
+    if constexpr(Measure){if(!work)return;}
+    const auto n=bytes.size();
+    for(std::size_t i=0;i<n;++i){
+        if constexpr(Measure)++work->examined;
+        if(bytes[i]=='\n'){
+            bytes[i]=',';
+            if constexpr(Measure)++work->replaced;
+        }
+    }
+}
+
+// The actual caller has already passed FactRecords::valid(). Keep the
+// empty record list valid; refuse a missing terminal separator unchanged.
+template<bool Measure=false>
+bool join_diagnostic_records(std::string& bytes,DiagnosticSeparatorWork* work=nullptr) noexcept
+{
+    if constexpr(Measure){if(!work)return false;}
+    if(bytes.empty())return true;
+    if(bytes.back()!='\n')return false;
+    bytes.pop_back();
+    replace_diagnostic_separators<Measure>(bytes,work);
+    return true;
+}
 } // namespace cxc::support

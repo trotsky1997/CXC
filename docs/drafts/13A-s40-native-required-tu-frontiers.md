@@ -248,3 +248,11 @@ producer then observed actual ELF vector range static assertion native_vector.hp
 in3.494803537 s and inner driver ast_printer.h3:2 missing include in8.204998480 s
 (after previous semantic_dump dependency crossed). Both exact original required
 compiles rc1, no accepted objects/link/target. No repeated unchanged sema/cxrt.
+
+## CP23 actual coherent dependent source advances
+Changed original constant_floating ordinary 23032 B and exact Strict2.225479303 s
+crossed fundamental_type global to semantic_types.h8 class; no accepted object.
+Actual coherent selected CP23 ELF crossed vector assertion to real Strict
+char_traits_core.hpp12:1 class, 64 complete findings, 5.452370389 s;
+inner crossed AST printer dependency to cppgm.cpp29:2 chrono,10.647972776 s.
+Both compile-only originals rc1, no object/link/target.

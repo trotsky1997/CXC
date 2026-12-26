@@ -298,3 +298,14 @@ selected numeric positive3/3 in3.064611207 s. Actual original outer CXC
 entry crossed std::cout to cxc.cpp836:4 std::replace undeclared; actual8.654177613 s,
 709 inventory/14073348 B, one source attempted, no object/link/test/G2. The
 maintenance artifact is not a Native self-host generation.
+
+## CP23 exact coherent maintenance and actual first Strict frontier
+All33 actual joint CXC files copied differing bytes at current write timestamps,
+unfinished thread/EH/TLS source explicitly excluded. One same-config actual -j3
+maintenance230 CXX+link108.624372949 s, 34781032 B producer, all3 stamps unchanged.
+One matching selected install0.547239182 s. Original whole inventory required
+entry/cxc crossed earlier undeclared replace to true Strict CXN0001, first
+native_descriptor_linux.hpp11/12 global objects then actual stdio aliases;
+64 complete diagnostics (type_traits_core33, allocator7 etc), 11.737062639 s
+actual/13.777550588 s outer, inventory709/14074231 B, one actual source attempted,
+0 object/link/test/Native generation. No source or Strict proof waiver.

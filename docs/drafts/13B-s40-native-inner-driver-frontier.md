@@ -76,3 +76,9 @@ CP22 new coherent actual original inner source crossed semantic_dump.h
 forward declarations to ast_printer.h3:2 missing include; actual8.204998480 s,
 rc1/no object/link/target. Raw /evidence/S40/receipts/cxc-distinct-required-tu-g1-cp22-target-output-numeric.
 Actual 7 declaration identities compiled without stream body, no general stream proof.
+
+CP23 coherent actual inner driver crossed the AST printer declaration dependency
+to dev/cppgm.cpp29:2 missing chrono in10.647972776 s (one actual original compile,
+rc1, no object/link/target). Raw /evidence/S40/receipts/cxc-distinct-inner-g1-cp23-dump-byte-boundary.
+Actual original ast_printer.cpp ordinary source accepted226328 B/65 physical
+inputs after counted-output migration, not a full Strict acceptance.

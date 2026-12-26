@@ -829,12 +829,13 @@ struct Compilation
 			facts_status = "invalid";
 			return;
 		}
-		facts_status = "captured";
-		if (!diagnostics.empty())
+		if (!cxc::support::join_diagnostic_records(diagnostics))
 		{
-			diagnostics.pop_back();
-			std::replace(diagnostics.begin(), diagnostics.end(), '\n', ',');
+			diagnostics.clear();
+			facts_status = "invalid";
+			return;
 		}
+		facts_status = "captured";
 	}
 
 	bool prepare(const Strings& args)

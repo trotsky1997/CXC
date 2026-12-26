@@ -74,8 +74,6 @@ enum class FundamentalType : uint8_t
 	Char8T
 };
 
-const unsigned kFundamentalTypeCount = static_cast<unsigned>(FundamentalType::Char8T) + 1;
-
 // The type's spelling as a simple-type-specifier sequence, e.g. "unsigned long int".
 const char* FundamentalTypeName(FundamentalType type);
 

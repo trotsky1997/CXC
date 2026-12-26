@@ -1,6 +1,6 @@
 #pragma once
 
-#include <iosfwd>
+#include "support/dump_output_fwd.h"
 #include <string>
 
 namespace sema {
@@ -20,6 +20,6 @@ void AppendWideEnumeratorValue(const WideEnumeratorEntity& enumerator, std::stri
 // rooted at `translation-unit`: each scope's bindings in declaration order,
 // then its child scopes in the order they were opened, indented two spaces
 // per level. The dump is a view; nothing reads it back.
-void PrintTypesDump(const SemanticGraph& graph, std::ostream& out);
+bool PrintTypesDump(const SemanticGraph& graph, cxc::support::DumpOutput& out);
 
 } // namespace sema

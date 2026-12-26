@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "sema/semantic_graph.h"
+#include "types/fundamental_type_count.h"
 #include "sema/subobject_address.h"
 #include "support/flat_map.h"
 #include "support/memory/arena.h"
