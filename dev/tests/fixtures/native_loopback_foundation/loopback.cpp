@@ -25,10 +25,16 @@ int main(){
     if(cx_net_wait(server,1,1000,false,&ready)!=0||ready!=1)return 17;
     if(cx_net_recv(server,received,3)!=0)return 18;
     if(cx_net_send(server,body,3)!=3)return 19;
+    // Do not consume the reply until both write halves are closed:
+    // a terminal locally owned socket may still have queued bytes.
+    if(cx_net_shutdown_write(server)!=0)return 23;
     if(cx_net_wait(client,1,1000,false,&ready)!=0||ready!=1)return 20;
     got=0;
     while(got<3){int n=cx_net_recv(client,received+got,3-got);if(n<=0)return 21;got+=unsigned(n);}
     if(received[0]!=42||received[1]!=0||received[2]!=255)return 22;
-    if(cx_net_close(server)!=0||cx_net_close(client)!=0||cx_net_close(listener)!=0)return 23;
+    received[0]=77;
+    if(cx_net_wait(client,1,1000,false,&ready)!=0||ready!=1||cx_net_recv(client,received,3)!=0||received[0]!=77)return 24;
+    if(cx_net_close(server)!=0||cx_net_close(client)!=0||cx_net_close(listener)!=0)return 25;
+    if(cx_net_recv(client,received,1)>=0||received[0]!=77)return 26;
     return 42;
 }

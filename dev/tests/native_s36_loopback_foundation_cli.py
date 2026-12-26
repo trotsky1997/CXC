@@ -48,6 +48,14 @@ def main():
         assert proof["sdkNetworkMembersDecoded"]==proof["sdkNetworkMembersSelected"]==1
         observed["link"]["proof"]=proof
         run("actual-loopback",[exe],42,d)
+        capacity_obj=d/"capacity.obj";capacity_exe=d/"capacity";capacity_facts=d/"capacity.link.json"
+        run("capacity-compile",[*base,"-c",samples/"capacity.cpp","-o",capacity_obj])
+        run("capacity-link",[*base,"--linker=cxclinker","--link-facts",capacity_facts,capacity_obj,"-o",capacity_exe])
+        proof=json.loads(capacity_facts.read_text())["proof"]
+        assert proof["accepted"] and proof["validatedImage"] and proof["sdkNetworkMembersSelected"]==1
+        observed["capacity-link"]["proof"]=proof
+        observed["capacity-compile"]["objectBytes"]=capacity_obj.stat().st_size
+        run("capacity-run",[capacity_exe],42,d)
         obj=d/"reject.obj"
         run("unselected-header",[*sdk,"-c",samples/"strict.cpp","-o",obj],1);assert not obj.exists()
         safety=d/"strict.jsonl"

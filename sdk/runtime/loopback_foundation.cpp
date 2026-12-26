@@ -11,6 +11,48 @@ constexpr unsigned localhost=0x0100007f; // Linux x64 little endian, 127.0.0.1
 struct Address {unsigned short family,port;unsigned ip;unsigned char zero[8];};
 struct PollFd {int fd;short events,revents;};
 struct TimeSpec {long sec,nsec;};
+// Exact Linux x64 fstat record layout (same native ABI as system runtime).
+struct KernelStat {unsigned long dev,ino,links;unsigned mode,uid,gid,pad;
+    unsigned long special;long size,block_size,blocks;
+    unsigned long at,an,mt,mn,ct,cn;long reserved[3];};
+static_assert(sizeof(KernelStat)==144);
+struct ConnectionIdentity {unsigned long dev,ino;int fd;bool active;};
+// Ordinary single-thread owner scope. Only a successfully peer-verified
+// connect/accept can mint a record. No arbitrary descriptor adoption.
+constexpr unsigned connection_limit=64;
+ConnectionIdentity connections[connection_limit];
+int socket_identity(int fd,KernelStat* st) noexcept {
+    long r=kernel(5,fd,reinterpret_cast<long>(st));
+    return r<0?int(r):(st->mode&0170000)==0140000?0:invalid;
+}
+int remember_connection(int fd) noexcept {
+    KernelStat st;int r=socket_identity(fd,&st);if(r<0)return r;
+    unsigned vacant=connection_limit;
+    for(unsigned i=0;i<connection_limit;++i) {
+        auto& e=connections[i];
+        if(e.active&&e.fd==fd) {
+            // A reused descriptor must not inherit an old identity.
+            e.active=false;
+        }
+        if(!e.active&&vacant==connection_limit)vacant=i;
+    }
+    if(vacant==connection_limit)return -24;
+    auto& e=connections[vacant];e.dev=st.dev;e.ino=st.ino;e.fd=fd;e.active=true;
+    return 0;
+}
+bool owns_connection(int fd) noexcept {
+    KernelStat st;int r=socket_identity(fd,&st);if(r<0)return false;
+    for(unsigned i=0;i<connection_limit;++i) {
+        const auto& e=connections[i];
+        if(e.active&&e.fd==fd&&e.dev==st.dev&&e.ino==st.ino)return true;
+    }
+    return false;
+}
+void forget_connection(int fd) noexcept {
+    for(unsigned i=0;i<connection_limit;++i)
+        if(connections[i].active&&connections[i].fd==fd)connections[i].active=false;
+}
+
 static_assert(sizeof(Address)==16 && sizeof(PollFd)==8 && sizeof(TimeSpec)==16);
 long close_raw(int fd) noexcept {return kernel(3,fd);}
 int socket_type(int fd,int option,int* value) noexcept {
@@ -98,6 +140,7 @@ extern "C" int cx_net_connect(int listener,unsigned timeout_ms) noexcept {
         if(r<0||error){close_raw(int(fd));return r<0?r:-error;}
     } else if(c<0) {close_raw(int(fd));return int(c);}
     r=connected(int(fd));
+    if(r>=0)r=remember_connection(int(fd));
     if(r<0){close_raw(int(fd));return r;}
     return int(fd);
 }
@@ -111,6 +154,8 @@ extern "C" int cx_net_accept(int listener,unsigned timeout_ms) noexcept {
         long fd=kernel(288,listener,reinterpret_cast<long>(&peer),reinterpret_cast<long>(&size),local_flags);
         if(fd>=0) {
             if(!address_ok(peer,size)||connected(int(fd))<0){close_raw(int(fd));return invalid;}
+            r=remember_connection(int(fd));
+            if(r<0){close_raw(int(fd));return r;}
             return int(fd);
         }
         if(fd!=-11&&fd!=-4)return int(fd);
@@ -135,8 +180,30 @@ extern "C" int cx_net_send(int fd,const unsigned char* buffer,unsigned size) noe
 }
 extern "C" int cx_net_recv(int fd,unsigned char* buffer,unsigned size) noexcept {
     if(size>64||(!buffer&&size))return invalid;
-    int r=connected(fd);if(r<0)return r;
-    return int(kernel(45,fd,reinterpret_cast<long>(buffer),size,0,0,0));
+    const int r=connected(fd);
+    if(r>=0)return int(kernel(45,fd,reinterpret_cast<long>(buffer),size,0,0,0));
+    // After orderly bilateral shutdown Linux can forget the peer
+    // endpoint, while the actual same socket remains locally addressable.
+    // Narrow exception ONLY for a previously minted peer-verified
+    // connection with matching live inode and genuine terminal HUP.
+    if(r!=-107||!owns_connection(fd))return r;
+    Address local;if(local_socket(fd,&local)<0)return r;
+    PollFd p;p.fd=fd;p.events=1;p.revents=0;
+    long observed=kernel(7,reinterpret_cast<long>(&p),1,0);
+    if(observed<0)return int(observed);
+    if(observed!=1||!(p.revents&16)||(p.revents&(8|32)))return r;
+    // The exact previously peer-verified socket can retain genuine
+    // queued bytes even after bilateral shutdown forgets the peer name.
+    // Receive at most the caller's proved capacity into a fixed scratch
+    // buffer, validate the actual result, then transfer only those bytes.
+    // HUP alone does not imply EOF; only a positive-capacity kernel zero
+    // receive does. No changed caller bytes on an actual error.
+    unsigned char scratch[64];
+    observed=kernel(45,fd,reinterpret_cast<long>(scratch),size,0x40,0,0); // MSG_DONTWAIT
+    if(observed<0)return int(observed);
+    if(static_cast<unsigned long>(observed)>size)return -5;
+    for(unsigned i=0;i<static_cast<unsigned>(observed);++i)buffer[i]=scratch[i];
+    return int(observed);
 }
 extern "C" int cx_net_shutdown_write(int fd) noexcept {
     int r=connected(fd);if(r<0)return r;
@@ -144,5 +211,6 @@ extern "C" int cx_net_shutdown_write(int fd) noexcept {
 }
 extern "C" int cx_net_close(int fd) noexcept {
     Address a;int r=local_socket(fd,&a);if(r<0)return r;
+    forget_connection(fd);
     return int(close_raw(fd));
 }
