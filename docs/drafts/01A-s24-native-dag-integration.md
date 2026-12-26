@@ -1,0 +1,3 @@
+# S24 actual Native compiler and linker integration
+
+CXC production source is unchanged. The actual verified S21 Native SDK was exercised in S24 genuine selected local package DAG explicit ordinary-native execution: final independent audit11 actual source compiles and one true internal link plus actual target42; restoration same actual counts, actual upstream compilation failure with no link or target and pending skipped. Default Strict unknown cross-package body still fails before actual compilation; no false Strict proof. No CXC producer rebuild or foreign fallback. [Actual joint receipt](../milestones/stage-24-native-dag-scheduling-joint-receipt.md). S25 module merging and S26 incremental not claimed.
