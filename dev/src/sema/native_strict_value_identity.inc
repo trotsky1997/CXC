@@ -178,6 +178,7 @@
         const auto* selected=graph_.names.find(b->declared_in,n->last().identifier);
         if(primary->name!=n->last().identifier||primary->owner!=b->declared_in||!selected||!selected->tag||
            !IsClassTemplate(selected->tag)||selected->tag->entity!=primary||selected->tag->declared_in!=b->declared_in)return false;
+        checked_boolean_aliases_.try_emplace(b,primary);
         ++out_.inert_value_alias_template_checks;return true;
     }
     bool inert_boolean_value_alias(const Binding* b) {

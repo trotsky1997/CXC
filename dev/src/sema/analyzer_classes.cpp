@@ -905,6 +905,16 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))
 		{
+            // Keep actual resolved type only for the written exact one-arg
+            // OR base form. The ordinary dependent-layout behavior below
+            // is unchanged; this does not instantiate anything.
+            if(semantic()&&base.name&&base.name->components.size==1&&base.name->last().has_arguments&&
+               base.name->last().arguments.size==1) {
+                const auto& a=base.name->last().arguments[0];
+                if(!a.type&&!a.pack&&a.expression&&a.expression->kind==syntax::ExprKind::Binary&&
+                   static_cast<const syntax::BinaryExpr*>(a.expression)->op==TokenKind::OP_LOR)
+                    graph_.logical_or_bases.remember(&base,type);
+            }
 			base.dependent = true;
 			entity->dependent_bases = true;
 			continue;

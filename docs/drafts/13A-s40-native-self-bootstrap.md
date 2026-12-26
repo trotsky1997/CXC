@@ -646,3 +646,34 @@ Native Strict compile-only rc1 4.631553476 s, 64 complete/0
 omitted, first selected native_exception_base.hpp6:1 class scope,
 unique_ptr16/utility11/traits8 etc. No object/link/target/GPU.
 No full Native generation.
+
+## CP39 actual reference OR, use-def closure, independent frontier
+
+Actual ordinary reference OR 4/4, 13 assertions and contrary refusal.
+Exact 23 differing paths once in retained configuration,169 CXX+link
+79.392620385 s,35830424 B, three config stamps unchanged. Initial
+selected install .640583195 s/36480363 B. Host new observation and
+affected report units passed; initial selected Strict failed on
+reference_or_patterns.hpp6:1 and ten aliases, no object. Actual
+isolated observer first compile ambiguity refusal retained, qualified
+compile1.908821916 s and stale CP28 object-list link refusal retained.
+Only retained observer object plus actual 712 current engine objects,
+link21.963726835 s, graph run .034450541 s observed all ten exact
+OR triples, exact canonical expression/scope identities and missing
+dependent placeholder valueType. Corrected narrow verified alias
+placeholder path,1 affected CXX+link11.061024503 s, stamps3 unchanged,
+same producer extent35830424 B; matching final install .765990648 s,
+36480363 B. Actual selected Strict13/13 including nine refusals.
+Actual original cxrt crosses reference OR to is_pointer_impl primary
+type_traits_core20:1,3.253715093 s rc1/no object,64 complete/0 omitted,
+traits findings8→7. Actual editor CLI declaration boundary verified
+1018 files,72/9 complete owners,5 exact retained, no compiler/link/run;
+actual original main crossed deque to event.hpp4:2 chrono,
+4.517704320 s rc1/no object. Distinct actual unchanged lowir_use_def
+ordinary provider compile-only2/2,59048/104160 B, retained true
+original fixture and consumer compile/link/run4/4 target42,
+13objects3172reloc82032 B,109 exact maps/releases9847 B. Prior Strict
+refusal preserved; no full Strict claim. Independent original
+lowir_register_intervals.cpp3949 B flags[] Strict CPU compile-only
+rc1 3.179454866 s line32:24 undeclared name, no object/link/target/GPU.
+No full Native generation.

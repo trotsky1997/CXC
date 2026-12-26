@@ -2426,6 +2426,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unary_const_checks+=result.unary_const_checks;
                 strict->unary_lvalue_checks+=result.unary_lvalue_checks;
                 strict->unary_rvalue_checks+=result.unary_rvalue_checks;
+                strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
+                strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
+                strict->reference_or_operand_checks+=result.reference_or_operand_checks;
+                strict->reference_or_value_checks+=result.reference_or_value_checks;
                 strict->type_only_template_partial_checks+=result.type_only_template_partial_checks;
                 strict->type_only_template_demand_checks+=result.type_only_template_demand_checks;
                 strict->enum_declaration_checks+=result.enum_declaration_checks;

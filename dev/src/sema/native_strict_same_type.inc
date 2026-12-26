@@ -4,9 +4,9 @@
     std::unordered_map<const ClassEntity*,SameTypePattern> same_type_patterns_;
     // The base must be the actual selected integral_constant<bool,V>
     // instance, not a class with a coincidentally shaped member.
-    const ClassEntity* same_type_base(const ClassEntity* cls,bool expected) {
+    const ClassEntity* same_type_base(const ClassEntity* cls,bool expected,bool dependent_origin=false) {
         const auto* base=cls?cls->bases:nullptr;
-        if(!cls||cls->base_count!=1||!base||base->next||base->is_virtual||base->dependent||
+        if(!cls||cls->base_count!=1||!base||base->next||base->is_virtual||base->dependent!=dependent_origin||
            base->access!=Access::Public||!base->base||base->base->kind!=EntityKind::Class)return nullptr;
         const auto* b=static_cast<const ClassEntity*>(base->base);
         const auto* f=b->templ;

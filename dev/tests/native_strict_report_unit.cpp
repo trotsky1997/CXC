@@ -112,6 +112,13 @@ int main(int argc, char** argv) {
     report.unary_rvalue_checks=4;assert(report.accepted());
     report.unary_const_checks=16;assert(!report.accepted());
     report.unary_const_checks=7;assert(report.accepted());
+    report.reference_or_concrete_checks=10;report.reference_or_operand_checks=20;report.reference_or_value_checks=10;
+    assert(!report.accepted());
+    report.reference_or_pattern_checks=1;assert(report.accepted());
+    report.reference_or_operand_checks=19;assert(!report.accepted());
+    report.reference_or_operand_checks=21;assert(!report.accepted());
+    report.reference_or_operand_checks=20;report.reference_or_value_checks=9;assert(!report.accepted());
+    report.reference_or_value_checks=10;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

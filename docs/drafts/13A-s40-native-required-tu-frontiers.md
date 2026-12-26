@@ -452,3 +452,19 @@ inline_object_slot4 findings among 64. No object/link/target/GPU,
 raw cxc-required-lowir-use-def-cp38. No speculative optimization.
 Selected unary fixture actual Strict12/12, causal original cxrt
 first is_reference OR predicate after unary roles crossed, no object.
+
+## CP39 actual use-def and register intervals
+
+Prior original Strict lowir_use_def refusal retained; unchanged real
+ordinary Native CPU lowir_use_def59048 B/74 IDs287151 B/2.353019339 s,
+use_def104160 B/61 IDs207564 B/1.971987066 s. Unchanged true fixture
+107440 B and new consumer128392 B compiled and linked with the two
+retained providers (internal13 objects3172 relocations82032 B);
+target42 .113890552 s,109 exact maps/releases9847 B and zero
+outstanding, original/reordered/empty, six invalid cases. No GPU,
+no Strict acceptance claimed. Distinct actual inventory required
+lowir_register_intervals.cpp3949 B flags[] Native Strict CPU
+compile-only matching first CP39 selected producer, rc1
+3.179454866 s, first real source32:24 undeclared name, no object,
+link or target. Raw cxc-required-lowir-register-intervals-cp39.
+Original CX cxrt causal reference OR crossed pointer primary, no object.

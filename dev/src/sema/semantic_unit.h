@@ -26,6 +26,32 @@ struct ConstantCallProof
 	bool stable;
 };
 
+// Sparse actual dependent-base observation for a written one-argument OR
+// template-id. No semantic changes; conflicting site identity is unusable.
+struct LogicalOrBaseObservations
+{
+    const Type* find(const void* site) const
+    {
+        if(!site)return nullptr;
+        const auto i=sites.find(site);
+        return i==PointerMap::kMissing?nullptr:types[i];
+    }
+    void remember(const void* site,const Type* type)
+    {
+        if(!site||!type)return;
+        const auto i=sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            if(types[i]!=type)types[i]=nullptr;
+            return;
+        }
+        if(types.size()>=PointerMap::kMissing)return;
+        sites.set(site,static_cast<uint32_t>(types.size()));types.push_back(type);
+    }
+private:
+    PointerMap sites;
+    std::vector<const Type*> types;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -53,6 +79,8 @@ struct SemanticGraph
 		runtime_bound_sites.set(site, static_cast<uint32_t>(runtime_bound_plans.size()));
 		runtime_bound_plans.push_back(bounds);
 	}
+	LogicalOrBaseObservations logical_or_bases;
+    const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
 	PointerMap runtime_bound_sites;
 	std::vector<const RuntimeTypeEvaluation*> runtime_bound_plans;
 	const FunctionEntity* scope_cleanup(const VariableEntity* variable) const

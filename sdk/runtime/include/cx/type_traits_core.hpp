@@ -6,6 +6,7 @@
 #include <cx/same_type_patterns.hpp>
 #include <cx/cv_composition_patterns.hpp>
 #include <cx/unary_type_predicates.hpp>
+#include <cx/reference_or_patterns.hpp>
 
 // Dependency-free elementary type transformations and predicates owned by
 // the Native runtime. These are building blocks, not a complete <type_traits>.
@@ -14,9 +15,6 @@ namespace cx::rt {
 
 
 
-
-template<class T> struct is_reference
-    : bool_constant<is_lvalue_reference<T>::value || is_rvalue_reference<T>::value> {};
 
 namespace trait_detail {
 template<class T> struct is_pointer_impl : false_type {};
