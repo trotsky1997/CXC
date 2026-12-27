@@ -2318,3 +2318,26 @@ strong export; compile-only pending real API. Actual initializer layout
 width source boundary crossed prior max to next no viable call, no
 object. Lane1 deferred entirely, no new Strict source rule.
 No successful whole Native generation.
+
+
+### CP94: actual bounded memory-range API and stopped combined build
+
+Actual retained CP93 memory_access_ranges provider45488B, genuine
+existing test consumer146528B2.770758237s/85 IDs338012B,81 shared
+identity inputs equal, sole named project import, internal link
+1.221594455s18obj2889reloc90496B, target0 .072360706s,33 matched
+maps/releases4927B zero residue. Actual3/3 bounded API, no broad
+solver/Strict/GPU or whole analyzer.
+
+Exact combined lane1 provider-rule7 plus lane3 source-role9 dedup15,
+actual 15/15 overlay; Make rc2 8.981487643s ZERO CXX/LINK because
+canonical frontend_source_sets requires missing configured source_input.o.
+Prior compiler37078104B/stamps3 unchanged and existing CP93 SDK only,
+no new installed candidate or actual Strict source-rule/negative gates.
+All source changes explicitly incomplete, lane1 exact saved toolchain
+400614B independent from combined400761B, no product promotion or
+fallback. Preserve actual failed build/cache and prior verified snapshot,
+no retry. SourceFacts split actual core3358B on immutable CP91 crossed
+ostream then pair comparison51:12–18 rc1 3.158683239s no object,
+serializer/caller/fixture not executed. New rule and diagnostic lane5
+not admitted, no full Native generation.
