@@ -779,3 +779,26 @@ precise preimages, canonical incomplete4394/6748B separated; no revert
 or hidden inclusion. Prior number/identifier still older in physical
 maintenance producer per CP52 actual API proof scope. No full Native
 generation.
+
+### CP54 — verified ordinary selected count and Linux JSON path
+Exact9 physical differing source overlay (count7 plus post-tokenizer
+compile-only observer/doc2, separately pending API). Actual Make0 CXX
++1 retained link6.439052712s/36,394,432B unchanged size, stamps3; selected
+install .648025365s/37,067,772B shared52 unchanged. Actual selected count
+direct7/7, installed4/4 target42,8 controls, bytes/input path zero allocation
+and owned path6 matched maps/releases. Actual original cxfmt_cpp
+2.198680103s rc1 source306:44 invalid compound assignment out+=newline,
+prior count crossed. Native Linux JSON actual helper4/4 target42, 4 matched
+maps/releases,18 filesystem syscalls zero; true hosted vendor target42
+roundtrips5 lexical NUL1 invalid UTF8/nonstring, actual compile-link
+5.075055433s/600032B. Actual original main3.909067213s rc1 selected
+native_vector.hpp382:5 static assertion, prior u8string_view crossed;
+no original object/link/target. Actual original post_tokenizer ordinary
+accepted37536B4.810253685s/113 inputs423698B,557 calls,35 template
+instances; further true imports unresolved, no API closure/link/target;
+exact2 observer/doc separate compile-accepted/API pending. Actual
+incomplete stack epoch checked lookup crosses prior map.at to
+source99:5–7 sort missing, rc1 2.665463382s; source+unit/observer/doc4
+separate, actual configured source+unit older precise4101/4625B preimages,
+canonical4819/8325 retained, no hidden product inclusion. No next
+Strict enrollment, no causal cxrt or full Native generation.

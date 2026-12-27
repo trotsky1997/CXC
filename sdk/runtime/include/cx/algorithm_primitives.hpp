@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/utility_core.hpp>
+#include <cx/iterator_core.hpp>
 
 // Owning SDK's independent iterator primitives. These require only a valid
 // input range [first,last) and, where used, a readable equality/predicate.
@@ -22,6 +23,18 @@ constexpr Input find(Input first, Input last, const Value& value) {
     for (; first != last; ++first)
         if (*first == value) return first;
     return last;
+}
+
+// Count the readable matching elements of a valid reachable range with
+// representable distance, exactly one equality query per element. Use the
+// actual iterator difference type, no pointer subtraction or allocation.
+template<class Input, class Value>
+constexpr typename cx::rt::iterator_traits<Input>::difference_type count(
+    Input first, Input last, const Value& value) {
+    typename cx::rt::iterator_traits<Input>::difference_type n = 0;
+    for (; first != last; ++first)
+        if (*first == value) ++n;
+    return n;
 }
 
 template<class Input, class Predicate>
