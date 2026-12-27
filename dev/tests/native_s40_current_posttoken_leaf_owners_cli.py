@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual current Native leaf owners demanded by CP145 posttoken objects."""
+"""Actual current Native leaf owners demanded by CP145/146 posttoken objects."""
 import argparse,json,os,re,struct,subprocess,time
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 for k in ("compiler","source-root","prior-identifier","prior-remaining","directory"):
     p.add_argument("--"+k,type=Path,required=True)
+p.add_argument("--prior-leaves",type=Path)
 p.add_argument("--owners",nargs="+",choices=("utf8","ud_suffix","unicode_identifier","interchange_float",
-    "fundamental_type","token_kind","arena"),required=True)
+    "fundamental_type","token_kind","arena","char_classes"),required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
 root=a.source_root.resolve(strict=True)
 assert sdk.name=="installed-g1-cp144-grouped-final-admission-runtime" and driver.stat().st_size==37768272
 assert len(set(a.owners))==len(a.owners)
+char_gate="char_classes" in a.owners
+assert (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None) or (not char_gate and a.prior_leaves is None)
 def load(p):return json.loads(p.read_text())
 prior=a.prior_remaining.resolve(strict=True)
 actual=[a.prior_identifier.resolve(strict=True)]+[prior/x/"receipts"/x for x in
     ("text_literal","string_concatenation","number_literal")]
 expected=[("identifier_table",56256),("text_literal",24016),("string_concatenation",33504),("number_literal",35160)]
+if char_gate:
+    leaves=a.prior_leaves.resolve(strict=True)
+    leaf_sizes=(("token_kind",30496),("arena",4520),("utf8",16112),("ud_suffix",27048),
+        ("unicode_identifier",591296),("interchange_float",59584),("fundamental_type",6696))
+    actual.extend(leaves/x/"receipts"/x for x,_ in leaf_sizes);expected.extend(leaf_sizes)
 imports={};definitions=set()
 for q,(owner,size) in zip(actual,expected):
     assert q.name==owner
@@ -29,7 +37,7 @@ for q,(owner,size) in zip(actual,expected):
     imports[q.name]=named
     definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+GLOBAL\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
 all_und=set.union(*imports.values())
-assert len(all_und)==60 and len(all_und&definitions)==3
+assert (len(all_und),len(all_und&definitions))==((69,19) if char_gate else (60,3))
 # Named current source demands, not maintenance or historical UND; map
 # exact original definitions and verify real fresh strong ELF exports.
 all_spec={
@@ -42,6 +50,10 @@ all_spec={
  "arena":("support/memory/arena",1590,{"_ZN5Arena13allocate_slowEmm","_ZN5Arena6rewindERKNS_4MarkE"},set()),
 }
 assert len(set.union(*(x[2]|x[3] for x in all_spec.values())))==13
+if char_gate:
+    char_demands={"_Z16IsAnnexE1Allowedi","_Z24IsC99IdentifierCharacterib","_Z28IsAnnexE2DisallowedInitiallyi"}
+    assert char_demands<=imports["ud_suffix"]-definitions
+    all_spec={"char_classes":("preprocess/lexer/char_classes",8123,char_demands,set())}
 spec=[];rows={}
 for name in a.owners:
     role,n,funcs,objects=all_spec[name]
