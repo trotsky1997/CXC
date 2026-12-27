@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_grouped_expected_declarations.h"
+#include "sema/native_strict_grouped_expected_runtime.h"
 #include "sema/native_expected_source_observer.h"
 #include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
@@ -194,6 +195,7 @@ class Check {
     const NativeStrictSummarySet* summaries_;
     const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
     NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
+    bool grouped_provider_runtime_ready_=false;
     std::unordered_set<const ClassEntity*> grouped_independent_records_;
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
@@ -3039,6 +3041,56 @@ class Check {
             unknown(e.loc,"recursive call graph outside native scalar scope");break;
         }
     }
+    // The typed whole-source plan, all actual declaration reconciliations,
+    // and the independently audited live semantic demand closure must all
+    // agree before the existing specialized body checker can cover a group
+    // provider. Do not turn a generic scalar refusal into acceptance.
+    void prepare_grouped_provider_runtime() {
+        if(!summaries_||!grouped_observation_||!grouped_expected_||!grouped_expected_->provider)return;
+        auto& role=grouped_observation_->provider_source;
+        role.status=NativeStrictGroupedProviderSourceStatus::Refused;
+        role.failure="provider-declarations-refused";
+        if(exhausted_||!out_.findings.empty())return;
+        role.failure="provider-declarations-incomplete";
+        if(!expected_provider_primary_[0]||!expected_provider_primary_[1]||
+           !expected_provider_unexpected_||!expected_provider_layout_object_||
+           !expected_provider_task_alias_||!expected_provider_result_alias_||
+           !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]||
+           grouped_observation_->enum_declarations!=1||grouped_observation_->enumerators!=2||
+           grouped_observation_->record_declarations!=1||grouped_observation_->record_fields!=2||
+           grouped_observation_->provider_storage_declarations!=1||grouped_observation_->provider_storage_members!=2||
+           out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
+           out_.expected_provider_unexpected_selections!=2||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_observed!=1||
+           out_.expected_provider_void_forward_declarations!=1||out_.expected_provider_declaration_aliases!=2||
+           out_.expected_provider_alias_prototypes!=2||out_.expected_provider_identity_assertions!=1||
+           out_.expected_provider_layout_objects!=1||out_.expected_provider_layout_queries!=6||
+           !(expected_provider_plan_==grouped_expected_->provider_plan))return;
+        const auto runtime=observe_grouped_expected_runtime(graph_,analyzer_,order_,&expected_provider_plan_,nullptr);
+        role.definitions=runtime.source_definitions;role.roles=runtime.roles;role.external_providers=runtime.external_providers;
+        role.root_demands=runtime.root_demands;role.member_demands=runtime.member_demands;
+        role.distinct_demands=runtime.distinct_demands;role.lists=runtime.lists;role.guard_trap_edges=runtime.guard_trap_edges;
+        role.demand_observed=runtime.observed();
+        if(!runtime.observed()) {
+            role.failure=runtime.error?runtime.error:"provider-runtime-demand-refused";
+            unknown(grouped_expected_->location,role.failure);
+            return;
+        }
+        grouped_provider_runtime_ready_=true;
+        role.failure="provider-body-reconciliation";
+    }
+    void finish_grouped_provider_runtime() {
+        if(!grouped_provider_runtime_ready_)return;
+        auto& role=grouped_observation_->provider_source;
+        if(exhausted_||!out_.findings.empty()||expected_provider_function_mask_!=7||
+           out_.expected_provider_source_functions!=3||out_.expected_provider_source_returns!=3||
+           out_.expected_provider_source_errors!=2||out_.expected_provider_source_values!=1||
+           order_.size()!=3||definitions_.size()!=3)return;
+        role.functions=out_.expected_provider_source_functions;role.returns=out_.expected_provider_source_returns;
+        role.errors=out_.expected_provider_source_errors;role.values=out_.expected_provider_source_values;
+        role.status=NativeStrictGroupedProviderSourceStatus::VerifiedPending;role.failure=nullptr;
+        unknown(grouped_expected_->location,"grouped expected provider whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
+    }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
         const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false,
@@ -3129,6 +3181,7 @@ public:
                 unknown(UINT32_MAX,"provisional allocation requires exact unique pinned selected role declarations");
             else out_.provisional_allocation_role_declarations=2;
         }
+        prepare_grouped_provider_runtime();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
@@ -3159,7 +3212,7 @@ public:
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
-            if(!summaries_&&out_.findings.empty()&&expected_provider_function_source(f,definition)) {
+            if((!summaries_||grouped_provider_runtime_ready_)&&out_.findings.empty()&&expected_provider_function_source(f,definition)) {
                 // Exact independent whole-body source checker covers this
                 // one actual Return. No runtime/ABI or machine permission:
                 // required source-pending and physical data findings below.
@@ -3208,6 +3261,7 @@ public:
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
         deny_cycles();
+        finish_grouped_provider_runtime();
         if(unexpected_enrolled_) {
             if(out_.unexpected_local_plans.size()!=1||
                !(out_.unexpected_local_plans[0]==*unexpected_enrolled_)||
@@ -3225,7 +3279,7 @@ public:
         // Only a fresh explicitly selected source observation may carry
         // these actual obligations as pending instead of creating the
         // diagnostic here. All ordinary source findings remain unchanged.
-        if(expected_provider_function_mask_==7&&out_.findings.empty()&&
+        if(!summaries_&&expected_provider_function_mask_==7&&out_.findings.empty()&&
            out_.expected_provider_source_functions==3&&out_.expected_provider_source_returns==3&&
            out_.expected_provider_source_errors==2&&out_.expected_provider_source_values==1&&
            out_.expected_provider_layout_objects==1&&out_.expected_provider_layout_queries==6&&expected_provider_layout_object_)
@@ -3279,7 +3333,7 @@ public:
                 }
             }
         }
-        if(expected_provider_function_mask_&&
+        if(!summaries_&&expected_provider_function_mask_&&
            (expected_provider_function_mask_!=7||out_.expected_provider_source_functions!=3||
             out_.expected_provider_source_returns!=3||out_.expected_provider_source_errors!=2||
             out_.expected_provider_source_values!=1||out_.expected_return_source_enrollments!=3||
@@ -3344,6 +3398,10 @@ NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::Trans
     observation.provider_identity_assertions=result.expected_provider_identity_assertions;result.expected_provider_identity_assertions=0;
     observation.provider_layout_objects=result.expected_provider_layout_objects;result.expected_provider_layout_objects=0;
     observation.provider_layout_queries=result.expected_provider_layout_queries;result.expected_provider_layout_queries=0;
+    // Never publish the old single-provider body/lowir counters or witness
+    // on a grouped source-only observation.
+    result.expected_provider_source_functions=0;result.expected_provider_source_returns=0;
+    result.expected_provider_source_errors=0;result.expected_provider_source_values=0;
     if(expected)result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
         witness.location,true});
     if(observation.independent_records||observation.inert_templates||observation.inert_aliases)

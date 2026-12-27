@@ -4,7 +4,16 @@
 namespace sema {
 // Source-local declaration evidence only. No body or summary admission,
 // no cross-unit semantic pointer, no runtime record/enum counters.
+enum class NativeStrictGroupedProviderSourceStatus { NotApplicable, Refused, VerifiedPending };
+struct NativeStrictGroupedProviderSourceObservation {
+    NativeStrictGroupedProviderSourceStatus status=NativeStrictGroupedProviderSourceStatus::NotApplicable;
+    const char* failure="no-provider-source-role";
+    bool demand_observed=false;
+    unsigned definitions=0,roles=0,external_providers=0,root_demands=0,member_demands=0,
+        distinct_demands=0,lists=0,guard_trap_edges=0,functions=0,returns=0,errors=0,values=0;
+};
 struct NativeStrictGroupedDeclarationObservation {
+    NativeStrictGroupedProviderSourceObservation provider_source;
     std::size_t provider_witnesses=0,caller_witnesses=0,enum_declarations=0,enumerators=0,
         record_declarations=0,record_fields=0,record_bytes=0,
         independent_records=0,independent_fields=0,independent_bytes=0,inert_templates=0,inert_aliases=0;

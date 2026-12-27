@@ -2504,6 +2504,28 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->grouped_expected_provider_identity_assertions+=grouped_declarations.provider_identity_assertions;
                 strict->grouped_expected_provider_layout_objects+=grouped_declarations.provider_layout_objects;
                 strict->grouped_expected_provider_layout_queries+=grouped_declarations.provider_layout_queries;
+                const auto& provider_source=grouped_declarations.provider_source;
+                if(provider_source.status!=sema::NativeStrictGroupedProviderSourceStatus::NotApplicable) {
+                    if(strict->grouped_expected_provider_source_status!="not-applicable")
+                        throw InvocationError("duplicate grouped expected provider source role");
+                    strict->grouped_expected_provider_source_status=
+                        provider_source.status==sema::NativeStrictGroupedProviderSourceStatus::VerifiedPending?
+                        "verified-pending":"refused";
+                    strict->grouped_expected_provider_source_failure=provider_source.failure?provider_source.failure:"";
+                    strict->grouped_expected_provider_source_demand_observed=provider_source.demand_observed;
+                    strict->grouped_expected_provider_source_definitions=provider_source.definitions;
+                    strict->grouped_expected_provider_source_roles=provider_source.roles;
+                    strict->grouped_expected_provider_source_external_providers=provider_source.external_providers;
+                    strict->grouped_expected_provider_source_root_demands=provider_source.root_demands;
+                    strict->grouped_expected_provider_source_member_demands=provider_source.member_demands;
+                    strict->grouped_expected_provider_source_distinct_demands=provider_source.distinct_demands;
+                    strict->grouped_expected_provider_source_lists=provider_source.lists;
+                    strict->grouped_expected_provider_source_guard_trap_edges=provider_source.guard_trap_edges;
+                    strict->grouped_expected_provider_source_functions=provider_source.functions;
+                    strict->grouped_expected_provider_source_returns=provider_source.returns;
+                    strict->grouped_expected_provider_source_errors=provider_source.errors;
+                    strict->grouped_expected_provider_source_values=provider_source.values;
+                }
                 if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
                    !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&

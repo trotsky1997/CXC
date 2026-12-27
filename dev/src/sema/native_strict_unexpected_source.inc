@@ -454,7 +454,7 @@
         return true;
     }
     bool expected_provider_function_source(const FunctionEntity* f,const Definition& d) {
-        if(summaries_||allocation_role_||unexpected_enrolled_||!expected_provider_primary_[0]||
+        if((summaries_&&!grouped_provider_runtime_ready_)||allocation_role_||unexpected_enrolled_||!expected_provider_primary_[0]||
            !expected_provider_primary_[1]||!expected_provider_layout_object_||
            out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
            out_.expected_provider_unexpected_selections!=2||out_.expected_provider_primary_declarations!=1||

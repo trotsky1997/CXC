@@ -263,6 +263,16 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_provider_layout_objects=1;
     declarations.grouped_expected_provider_layout_queries=6;
     assert(!declarations.accepted()&&!declarations.enum_declaration_checks&&!declarations.wide_record_layout_checks);
+    declarations.grouped_expected_provider_source_status="verified-pending";
+    declarations.grouped_expected_provider_source_failure.clear();
+    declarations.grouped_expected_provider_source_demand_observed=true;
+    declarations.grouped_expected_provider_source_definitions=3;
+    declarations.grouped_expected_provider_source_roles=12;
+    declarations.grouped_expected_provider_source_functions=3;
+    declarations.grouped_expected_provider_source_returns=3;
+    declarations.grouped_expected_provider_source_errors=2;
+    declarations.grouped_expected_provider_source_values=1;
+    assert(!declarations.accepted());
     std::ostringstream declaration_output;
     assert(declarations.write(declaration_output));
     assert(declaration_output.str().find("\"groupedExpectedEnumDeclarations\":1")!=std::string::npos);
@@ -284,6 +294,11 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedProviderIdentityAssertions\":1")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedProviderLayoutObjects\":1")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedProviderLayoutQueries\":6")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourceStatus\":\"verified-pending\"")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourceFailure\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourceDemandObserved\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourceRoles\":12")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourceGuardTrapEdges\":0")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));

@@ -139,6 +139,12 @@ struct NativeStrictReport {
         grouped_expected_provider_primary_constraints=0,grouped_expected_provider_void_forward_observed=0,grouped_expected_provider_void_forward_declarations=0,
         grouped_expected_provider_declaration_aliases=0,grouped_expected_provider_alias_prototypes=0,grouped_expected_provider_identity_assertions=0,
         grouped_expected_provider_layout_objects=0,grouped_expected_provider_layout_queries=0;
+    std::string grouped_expected_provider_source_status="not-applicable",grouped_expected_provider_source_failure="no-provider-source-role";
+    bool grouped_expected_provider_source_demand_observed=false;
+    std::size_t grouped_expected_provider_source_definitions=0,grouped_expected_provider_source_roles=0,grouped_expected_provider_source_external_providers=0,
+        grouped_expected_provider_source_root_demands=0,grouped_expected_provider_source_member_demands=0,grouped_expected_provider_source_distinct_demands=0,
+        grouped_expected_provider_source_lists=0,grouped_expected_provider_source_guard_trap_edges=0,grouped_expected_provider_source_functions=0,grouped_expected_provider_source_returns=0,
+        grouped_expected_provider_source_errors=0,grouped_expected_provider_source_values=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
     std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
     std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
@@ -643,6 +649,24 @@ struct NativeStrictReport {
             << ",\"groupedExpectedProviderIdentityAssertions\":" << grouped_expected_provider_identity_assertions
             << ",\"groupedExpectedProviderLayoutObjects\":" << grouped_expected_provider_layout_objects
             << ",\"groupedExpectedProviderLayoutQueries\":" << grouped_expected_provider_layout_queries
+            << ",\"groupedExpectedProviderSourceStatus\":";
+        support::write_json_string(out,grouped_expected_provider_source_status);
+        out << ",\"groupedExpectedProviderSourceFailure\":";
+        if(grouped_expected_provider_source_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_provider_source_failure);
+        out << ",\"groupedExpectedProviderSourceDemandObserved\":" << (grouped_expected_provider_source_demand_observed?"true":"false")
+            << ",\"groupedExpectedProviderSourceDefinitions\":" << grouped_expected_provider_source_definitions
+            << ",\"groupedExpectedProviderSourceRoles\":" << grouped_expected_provider_source_roles
+            << ",\"groupedExpectedProviderSourceExternalProviders\":" << grouped_expected_provider_source_external_providers
+            << ",\"groupedExpectedProviderSourceRootDemands\":" << grouped_expected_provider_source_root_demands
+            << ",\"groupedExpectedProviderSourceMemberDemands\":" << grouped_expected_provider_source_member_demands
+            << ",\"groupedExpectedProviderSourceDistinctDemands\":" << grouped_expected_provider_source_distinct_demands
+            << ",\"groupedExpectedProviderSourceLists\":" << grouped_expected_provider_source_lists
+            << ",\"groupedExpectedProviderSourceGuardTrapEdges\":" << grouped_expected_provider_source_guard_trap_edges
+            << ",\"groupedExpectedProviderSourceFunctions\":" << grouped_expected_provider_source_functions
+            << ",\"groupedExpectedProviderSourceReturns\":" << grouped_expected_provider_source_returns
+            << ",\"groupedExpectedProviderSourceErrors\":" << grouped_expected_provider_source_errors
+            << ",\"groupedExpectedProviderSourceValues\":" << grouped_expected_provider_source_values
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks
