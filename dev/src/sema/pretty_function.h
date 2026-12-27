@@ -4,6 +4,11 @@
 
 namespace sema {
 
+struct ClassEntity;
+// Bounded diagnostic-only display of an actual class specialization.
+// Empty means its qualified arguments could not be safely displayed.
+std::string PrettyClassInstantiation(const ClassEntity* entity);
+
 struct FunctionEntity;
 struct SemanticGraph;
 

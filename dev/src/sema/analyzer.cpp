@@ -2,6 +2,7 @@
 #include "driver/native_module_bmi.h"
 #include "native/link/runtime_library.h"
 #include "sema/analyzer.h"
+#include "sema/pretty_function.h"
 
 #include <algorithm>
 #include <cstring>
@@ -1513,8 +1514,32 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
 		constant_value(*decl.condition, scope, value, true);
 	if (value.type->kind == TypeKind::Enum && static_cast<const EnumEntity*>(value.type->entity)->scoped)
 		error(decl.condition->location, "a scoped enumeration value does not convert to bool");
-	if (value.bits == 0)
+	if (value.bits == 0) {
+        // Keep the primary diagnostic unchanged. Only an actual cloned
+        // class member static_assert in its owning instantiation gets a
+        // separate, bounded class-identity note.
+        if(semantic()&&!c_source_&&scope&&scope->kind==ScopeKind::Class&&
+           !class_instantiations_.empty()) {
+            const auto& frame=class_instantiations_.back();
+            const auto* owner=frame.entity;
+            const auto* templ=owner?owner->templ:nullptr;
+            if(owner&&scope==owner->scope&&scope->entity==owner&&templ&&
+               templ->role==TemplateRole::Specialization&&!templ->dependent&&
+               frame.pattern&&frame.copy&&frame.pattern!=frame.copy&&
+               frame.pattern->members.size==frame.copy->members.size&&frame.copy->members.size<=256) {
+                for(uint32_t i=0;i<frame.copy->members.size;++i)
+                    if(frame.copy->members[i]==&decl&&frame.pattern->members[i]&&
+                       frame.pattern->members[i]!=&decl&&frame.pattern->members[i]->kind==syntax::DeclKind::StaticAssert) {
+                        auto name=PrettyClassInstantiation(owner);
+                        std::string note="in class template instantiation: ";
+                        note+=name.empty()?"qualified arguments unavailable":name;
+                        throw SemanticError(decl.location!=0?decl.location:substitution_location_,
+                            "static assertion failed",note);
+                    }
+            }
+        }
 		error(decl.location, "static assertion failed");
+    }
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&
        value.type->fundamental==FundamentalType::Bool&&!value.type->cv&&value.bits==1) {
         // Observe only the genuine cloned one-argument error-owner

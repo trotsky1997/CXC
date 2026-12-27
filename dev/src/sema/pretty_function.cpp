@@ -456,7 +456,68 @@ void AppendBindings(
 	}
 }
 
+// Bound the existing display routine's recursive type/scope walk
+// before invoking it. Unsupported shapes never acquire guessed names.
+struct ClassDisplayBudget {
+    unsigned left=48;
+    bool name(const Identifier* id) {
+        if(!id||!id->spelling)return false;
+        for(unsigned i=0;i<=64;++i)if(id->spelling[i]=='\0')return i!=0;
+        return false;
+    }
+    bool spend(unsigned depth) {if(!left||depth>8)return false;--left;return true;}
+    bool scope(const Scope* s,unsigned depth) {
+        if(!spend(depth))return false;
+        if(!s)return true;
+        if(!s->entity)return s->kind==ScopeKind::Namespace&&!s->parent;
+        if(s->kind==ScopeKind::Namespace&&s->entity->kind==EntityKind::Namespace) {
+            const auto* n=static_cast<const NamespaceEntity*>(s->entity);
+            return !n->owner||(name(n->name)&&scope(n->owner,depth+1));
+        }
+        if(s->kind==ScopeKind::Class&&s->entity->kind==EntityKind::Class)
+            return cls(static_cast<const ClassEntity*>(s->entity),depth+1);
+        return false;
+    }
+    bool cls(const ClassEntity* c,unsigned depth) {
+        if(!spend(depth)||!c||!name(c->name)||!scope(c->owner,depth+1))return false;
+        const auto* f=c->templ;
+        if(!f)return true;
+        if(f->role!=TemplateRole::Specialization||f->dependent||f->argument_count>8||
+           (f->argument_count&&!f->arguments))return false;
+        for(uint32_t i=0;i<f->argument_count;++i)if(!type(f->arguments[i],depth+1))return false;
+        return true;
+    }
+    bool type(const Type* t,unsigned depth) {
+        if(!spend(depth)||!t||!t->canonical)return false;
+        switch(t->kind) {
+        case TypeKind::Fundamental:return true;
+        case TypeKind::Class:
+            return t->entity&&t->entity->kind==EntityKind::Class&&cls(static_cast<const ClassEntity*>(t->entity),depth+1);
+        case TypeKind::Enum:
+            return t->entity&&t->entity->kind==EntityKind::Enum&&name(t->entity->name)&&scope(t->entity->owner,depth+1);
+        case TypeKind::Pointer:case TypeKind::LValueReference:case TypeKind::RValueReference:
+            return type(t->element,depth+1);
+        case TypeKind::Value:
+            return !t->entity&&t->element&&t->element->kind==TypeKind::Fundamental&&IsIntegralType(t->element);
+        case TypeKind::Pack:
+            if(t->param_count>8||(t->param_count&&!t->params))return false;
+            for(uint32_t i=0;i<t->param_count;++i)if(!type(t->params[i],depth+1))return false;
+            return true;
+        default:return false;
+        }
+    }
+};
+
 } // namespace
+
+std::string PrettyClassInstantiation(const ClassEntity* entity)
+{
+    ClassDisplayBudget budget;
+    if(!entity||!entity->templ||entity->templ->role!=TemplateRole::Specialization||!budget.cls(entity,0))
+        return {};
+    std::string out;AppendClassName(entity,out);
+    return out.size()<=1024?out:std::string();
+}
 
 std::string PredefinedFunctionName(const FunctionEntity* function)
 {

@@ -1132,3 +1132,34 @@ TPOFF32 physical evidence. No target or provider replay; exact4
 observer/doc/fixture separate compile-accepted/API-pending. Prior
 post_tokenizer original pending CP54 remains separate. No full Native
 generation.
+
+### CP56 — verified diagnostic context, selected find and retained TLS ABI
+Actual physical coherent36 paths,27 differing/9 retained,187 CXX+link
+91.191560879s/36,432,440B, stamps3 unchanged, selected install
+.691341774s/37,106,039B. Physical candidate includes incomplete enrollment
+12 and exact designated correction. Host-only genuine diagnostic raw
+constructor predicate identified designated member init; actual selected
+source gate crosses ctor/getter, unexpectedSourceInitialized0 vs expected1,
+no six further diagnostic controls, no object/link/target/runtime proof.
+CP55 actual host units retained, no rerun. Independent bounded class
+static_assert diagnostic context five actual controls passed; actual
+original CX main4.042882712s rc1 native_vector.hpp382:5 now genuine note
+std::vector<bool, std::allocator<bool>>, confirms actual instantiation;
+no original object/link/target. Verified independent context12 source
+partition: toolchain.cpp only exact5 measured note-insertion lines applied
+to unique context of last verified CP53 producer source, incomplete
+observer-dependent changes excluded; selective PR source partition was
+not separately built, full physical integrated candidate preserved.
+Selected counted char find6/6 and installed3/3 target42, zero allocation;
+actual causal original layout cxfmt_cpp2.321441339s rc1 line337:56 no
+viable std::string(source) call, prior find crossed, no object/link/target.
+Original unchanged Arena necessary current ABI recompile4520B
+1.484901082s, six TPOFF32/TLS and no PC32; retained IdentifierTable
+consumer+provider exact missing-only actual link1.481891571s target42
+.027048700s,61560B image/911 TLS relocs,19 groups and1100 insert/relookup,
+verified API now includes prior4/current3 precise fixture/observer/doc.
+No prior compile or provider replay. Original lowir_copy_lifetime
+consumer ordinary accepted131592B2.762318111s,92 identities334526B,
+31 undefined including four true project symbols, no link/target/Strict;
+exact2 compile-accepted/API pending separately. Prior post_tokenizer
+CP54 pending separate. No full Native generation.

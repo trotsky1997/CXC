@@ -3492,6 +3492,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
             record_native_diagnostic(invocation,"semantic",e.what(),&unit.positions(),e.location());
 			std::cerr << "ERROR: " << unit.describe(e.location(), e.what()) << std::endl;
+            if(!e.instantiation_context().empty()) {
+                if(invocation.diagnostic_result)
+                    invocation.diagnostic_result->add("semantic","note",e.instantiation_context(),&unit.positions(),e.location());
+                std::cerr << "NOTE: " << unit.describe(e.location(),e.instantiation_context().c_str()) << std::endl;
+            }
 			return false;
 		}
 		catch (const lower::LoweringError& e)

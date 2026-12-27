@@ -148,6 +148,11 @@ public:
     constexpr size_type find_first_of(char c,size_type pos=0) const noexcept {
         return find_first_of(basic_string_view(&c,1),pos);
     }
+    // A single byte is exactly a one-member search set. Preserve the same
+    // live counted range, position bounds and no-allocation behavior.
+    constexpr size_type find(char c,size_type pos=0) const noexcept {
+        return find_first_of(c,pos);
+    }
     constexpr size_type find_last_of(char c,size_type pos=npos) const noexcept {
         return find_last_of(basic_string_view(&c,1),pos);
     }
