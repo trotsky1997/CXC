@@ -459,6 +459,7 @@
         if(list.elements.size!=6||list.designators||list.has_c_designators||list.union_member||list.result_source)return false;
         const ClassEntity* actual[]={expected_provider_primary_[0]->owner,
             expected_provider_unexpected_->owner,ClassOf(expected_provider_primary_[1]->argument)};
+        std::array<uint64_t,6> values{};
         for(unsigned j=0;j<6;++j) {
             const auto* cls=actual[j/2];
             const auto* e=list.elements[j];
@@ -494,8 +495,10 @@
                    !cv->target||!cv->result||
                    !same_type(cv->target->unqualified,obs->result)||!same_type(cv->result->unqualified,obs->result))return false;
             }
+            values[j]=value;
         }
         expected_provider_layout_object_=v;expected_provider_layout_location_=s.location;
+        expected_provider_layout_values_=values;
         ++out_.expected_provider_layout_objects;out_.expected_provider_layout_queries+=6;
         return true;
     }

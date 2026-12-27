@@ -120,6 +120,8 @@ class Check {
     uint32_t expected_provider_layout_location_=UINT32_MAX;
     NativeExpectedProviderPlan expected_provider_plan_{};
     uint8_t expected_provider_function_mask_=0;
+    std::array<uint64_t,6> expected_provider_layout_values_{};
+    const NativeStrictExpectedProviderSource* expected_provider_witness_=nullptr;
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
@@ -2878,9 +2880,11 @@ class Check {
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
-        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false)
+        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false,
+        const NativeStrictExpectedProviderSource* expected_provider_witness=nullptr)
         :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role),
-         unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir){}
+         unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir),
+         expected_provider_witness_(expected_provider_witness){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         // Independent origin and exact selected consumption evidence.
@@ -3054,7 +3058,19 @@ public:
             else unknown(unexpected_enrolled_->initializer->location,
                 "unexpected local source rules checked; physical and ABI proof remain unsupported");
         }
-        if(expected_provider_layout_object_)
+        // Only a fresh explicitly selected source observation may carry
+        // these actual obligations as pending instead of creating the
+        // diagnostic here. All ordinary source findings remain unchanged.
+        if(expected_provider_function_mask_==7&&out_.findings.empty()&&
+           out_.expected_provider_source_functions==3&&out_.expected_provider_source_returns==3&&
+           out_.expected_provider_source_errors==2&&out_.expected_provider_source_values==1&&
+           out_.expected_provider_layout_objects==1&&out_.expected_provider_layout_queries==6&&expected_provider_layout_object_)
+            out_.expected_provider_source={expected_provider_plan_,expected_provider_layout_object_,
+                expected_provider_layout_values_,expected_provider_layout_location_};
+        const bool provider_witness=expected_provider_witness_&&out_.expected_provider_source.layout&&
+            out_.expected_provider_source==*expected_provider_witness_;
+        uint8_t provider_pending_mask=0;
+        if(expected_provider_layout_object_&&!provider_witness)
             unknown(expected_provider_layout_location_,"expected provider layout object source checked; physical data/ABI proof remains unsupported");
         if(allocation_role_&&!out_.provisional_allocation.function)
             unknown(UINT32_MAX,"no complete provisional allocation source transaction");
@@ -3077,7 +3093,15 @@ public:
                     if(row.error)++out_.expected_return_source_errors;
                     else ++out_.expected_return_source_values;
                     ++out_.expected_source_pending;
-                    unknown(row.point,"expected return source enrolled; lifetime, physical and ABI proof remain unsupported");
+                    bool pending=false;
+                    if(provider_witness)for(unsigned i=0;i<expected_provider_plan_.returns.size();++i) {
+                        const auto& p=expected_provider_plan_.returns[i];const uint8_t bit=uint8_t(1u<<i);
+                        if(p.statement&&p.statement->location==row.point&&row.expected_class==p.result&&
+                           row.outer_ctor==p.outer&&row.error==bool(p.enumerator)&&!(provider_pending_mask&bit)) {
+                            provider_pending_mask|=bit;pending=true;break;
+                        }
+                    }
+                    if(!pending)unknown(row.point,"expected return source enrolled; lifetime, physical and ABI proof remain unsupported");
                 }
                 for(const auto& row:observer.callers()) {
                     ++out_.expected_caller_source_rows;
@@ -3097,6 +3121,13 @@ public:
             out_.expected_provider_source_values!=1||out_.expected_return_source_enrollments!=3||
             out_.expected_source_pending!=3||out_.expected_provider_layout_objects!=1||!expected_provider_layout_object_))
             unknown(UINT32_MAX,"expected provider function source reconciliation failed");
+        if(expected_provider_witness_) {
+            if(provider_witness&&provider_pending_mask==7&&out_.findings.empty()&&
+               out_.expected_source_pending==3&&out_.expected_return_source_enrollments==3&&
+               out_.expected_caller_source_rows==0&&out_.functions==3)
+                out_.expected_provider_lowir_pending=true;
+            else unknown(UINT32_MAX,"expected provider pending source witness reconciliation failed");
+        }
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }
@@ -3130,5 +3161,10 @@ NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::Tra
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
     const NativeStrictUnexpectedPlan& exact,bool observe_lowir) {
     return Check(graph,edition,analyzer,nullptr,nullptr,&exact,observe_lowir).run(tree,builtin_begin,builtin_end);
+}
+NativeStrictScopeResult CheckNativeStrictExpectedProviderSourceRules(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictExpectedProviderSource& exact) {
+    return Check(graph,edition,analyzer,nullptr,nullptr,nullptr,false,&exact).run(tree,builtin_begin,builtin_end);
 }
 }

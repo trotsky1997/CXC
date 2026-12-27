@@ -20,6 +20,7 @@
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
+#include "gpu_compile/native_strict_expected_provider_data.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -2350,6 +2351,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
             std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
             std::optional<sema::NativeExpectedProviderPlan> expected_provider;
+            std::optional<sema::NativeStrictExpectedProviderSource> expected_provider_probe;
             // A real ordinary Native optimization only for the exact
             // observed local shape. No instrumentation-dependent codegen,
             // no Strict scope bypass. Unrelated units skip this pass.
@@ -2464,6 +2466,31 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         // This owner is not a generic wide record: only
                         // its actual private-parent leaves will be mapped.
                         result.checked_objects.push_back({exact.function,exact.destination});
+                    }
+                }
+                // Exact single-unit diagnostic path, no output or final
+                // admission. Fresh typed source pass independently creates
+                // pending obligations; no filtering of original findings.
+                if(!unexpected_plan&&!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
+                   !program_sites&&!invocation.syntax_only&&invocation.compile_only&&invocation.inputs.size()==1&&
+                   !invocation.whole_source_lto&&invocation.optimizer.level==0&&lowering.object_mode()&&
+                   !lowering.host_objects()&&!lowering.exceptions()&&
+                   invocation.dependencies.mode==MakeDependencies::Mode::None&&invocation.typed_facts_output.empty()&&
+                   invocation.compile_facts_output.empty()&&invocation.diagnostic_facts_output.empty()&&
+                   invocation.dependency_facts_output.empty()&&options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                   invocation.c_environment==CEnvironment::Freestanding&&!invocation.native_sdk.root.empty()&&
+                   invocation.native_sdk.freestanding_headers_selected&&options.target==target_model::Target::Linux&&
+                   target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+                   result.expected_provider_source.layout&&result.expected_source_pending==3&&result.findings.size()==4) {
+                    const auto exact=result.expected_provider_source;
+                    result=sema::CheckNativeStrictExpectedProviderSourceRules(unit.tree(),unit.builtin_begin(),
+                        unit.builtin_end(),graph,options.cxx_edition,analyzer,exact);
+                    if(result.expected_provider_lowir_pending) {
+                        if(!result.findings.empty()||!(result.expected_provider_source==exact)||
+                           strict->expected_provider_preopt_pending)
+                            throw InvocationError("expected provider preopt source identity differs");
+                        strict->expected_provider_preopt_pending=true;
+                        expected_provider_probe=exact;expected_provider=exact.plan;
                     }
                 }
                 if(invocation.provisional_runtime) {
@@ -2790,6 +2817,44 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
                 expected_provider?&*expected_provider:nullptr,program_sites);
+            if(strict&&expected_provider_probe) {
+                // Consume actual same-graph lowering identities now, before
+                // generic runtime/ABI validation or any object transaction.
+                // Always refuse; even a successful data observation proves
+                // no machine/ELF/runtime or caller property.
+                const auto& p=lowering.program();
+                const auto& exact=*expected_provider_probe;
+                bool functions=emitted.size()==3&&checked_functions.size()==3;
+                std::unordered_set<uint32_t> seen;
+                for(const auto& def:emitted) {
+                    unsigned matches=0;
+                    for(const auto& ret:exact.plan.returns)matches+=ret.function==def.entity;
+                    if(matches!=1||def.symbol!=lowering.existing_function_symbol(def.entity)||
+                       def.symbol>=p.symbols.size()||p.symbols[def.symbol].kind!=lowir::SymbolKind::FunctionDefinition||
+                       p.symbols[def.symbol].detail!=def.function_index||def.function_index>=p.functions.size()||
+                       !p.functions[def.function_index].body||!seen.insert(def.symbol).second)functions=false;
+                }
+                unsigned all_definitions=0;
+                for(const auto& sym:p.symbols)all_definitions+=sym.kind==lowir::SymbolKind::FunctionDefinition;
+                const auto& counts=lowering.counters();
+                if(functions&&seen.size()==3&&all_definitions==3&&
+                   counts.expected_provider_plans==1&&counts.expected_provider_returns==3&&counts.expected_provider_stores==8)
+                    strict->expected_provider_preopt_functions=3;
+                const auto actual=lowering.existing_variable_symbol(exact.layout);
+                const auto data=cxc::gpu_compile::observe_strict_expected_provider_data(p,actual,exact.values);
+                if(data.observed()) {
+                    strict->expected_provider_preopt_data_objects=1;
+                    strict->expected_provider_preopt_data_items=data.items;
+                    strict->expected_provider_preopt_data_bytes=data.bytes;
+                    strict->expected_provider_preopt_data_alignment=data.alignment;
+                }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt data observation: ")+data.error,path,0,0,true});
+                if(strict->expected_provider_preopt_functions!=3)
+                    strict->findings.push_back({"CXN0001","expected provider preopt emitted identities differ",path,0,0,true});
+                strict->findings.push_back({"CXN0001",data.observed()&&strict->expected_provider_preopt_functions==3?
+                    "expected provider preopt layout data observed; physical ELF/ABI and return lifetime/runtime proof remain unsupported":
+                    "expected provider preopt observation incomplete; physical ELF/ABI and return lifetime/runtime proof remain unsupported",path,0,0,true});
+                return strict_result(invocation,*strict);
+            }
             if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }

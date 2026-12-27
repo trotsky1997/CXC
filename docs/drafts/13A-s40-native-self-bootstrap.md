@@ -2564,3 +2564,33 @@ pptoken original1773B refused iostream1:2 .802849054s, migration
 pending. Actual same CP98 stages_cpu5294B accepted116688B
 6.713965258s, four retained provider closure only, solver fixture
 pending. No full Native generation or product/ABI/Strict admission.
+
+
+### CP103: actual preopt provider data observation and retained init-flow API
+
+Actual independent CP102 source-set32750B retained, exact10 paths
+including actual isolated407446B (canonical combined407593B untouched).
+Host real LowIR checker 1+15 mutations, compile-link6.089459902s
+image1273320B target0 .020436339s; no Native generation claim.
+Actual maintenance7 CXX/link1 27.148253217s compiler37147416B stamps3,
+matching SDK37873911B 1.080051908s. Actual provider diagnostic-only
+rc1 .266310777s preoptPending true emitted3, actual data1 object,
+6 items48B alignment16, sourcePending3, sole explicit physical
+ELF/ABI and return lifetime/runtime unsupported. No output. Actual
+whole extra statement .259891166s21 findings and wrong layout order
+.297435323s13 findings rc1, pending3 but preopt false/all0. Prior
+failclosed source diagnostics preserved, no optimization/ELF/runtime
+admission. Genuine CP98 retained four init-flow provider objects +
+actual accepted CP103 consumer176496B, retained-only observer
+continuation, no compile replay. Actual internal21obj5368reloc147840B
+link1.612408375s target0 .301167390s,120 exact paired maps13102B,
+actual branch5 rounds/one diagnostic, linear2 clean and negative
+assertions. Exact12 cumulative paths now bounded API verified.
+Actual pptoken direct counted I/O 9/9 incl seven target42,12 events276B,
+real EBADF/ENOSPC; original migrated1843B actual rc1 2.958021387s
+source32 EXIT_SUCCESS undeclared, production pending. Actual include
+lexer12114B same CP101 producer/consumer route ordinary ELF116112B
+2.785001077s strong lex_cpp, pending full link. Actual original
+CX Strict main immutable CP102 one rc1 12.688401170s crossed prior129
+to obligation156:20 row.file ambiguous, no object/safety/link/target.
+No full Native generation or combined migration admission.

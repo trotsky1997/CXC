@@ -74,6 +74,9 @@ struct NativeStrictReport {
     std::size_t expected_provider_identity_assertions=0;
     std::size_t expected_provider_layout_objects=0,expected_provider_layout_queries=0;
     std::size_t expected_provider_source_functions=0,expected_provider_source_returns=0,expected_provider_source_errors=0,expected_provider_source_values=0;
+    bool expected_provider_preopt_pending=false;
+    std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
+        expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -184,7 +187,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return !unexpected_lowir_pending &&
+    bool checked_body_and_object() const { return !unexpected_lowir_pending && !expected_provider_preopt_pending &&
         ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
          (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
           unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
@@ -475,6 +478,12 @@ struct NativeStrictReport {
             << ",\"expectedProviderSourceReturns\":" << expected_provider_source_returns
             << ",\"expectedProviderSourceErrors\":" << expected_provider_source_errors
             << ",\"expectedProviderSourceValues\":" << expected_provider_source_values
+            << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
+            << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
+            << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects
+            << ",\"expectedProviderPreoptDataItems\":" << expected_provider_preopt_data_items
+            << ",\"expectedProviderPreoptDataBytes\":" << expected_provider_preopt_data_bytes
+            << ",\"expectedProviderPreoptDataAlignment\":" << expected_provider_preopt_data_alignment
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands

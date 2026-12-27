@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "sema/native_strict_allocation_source.h"
+#include "sema/native_expected_projection_plan.h"
 namespace syntax { struct TranslationUnit; struct Expr; struct ClassSpecifier; struct DeductionGuideDecl; }
 namespace sema {
 struct SemanticGraph;
@@ -56,8 +57,19 @@ struct NativeStrictUnexpectedPlan {
     const FunctionEntity* guide_selected=nullptr;
     bool operator==(const NativeStrictUnexpectedPlan&)const=default;
 };
+// Actual per-unit source identity and six checked typed query values.
+// This is a pending observation, never a cross-unit or runtime certificate.
+struct NativeStrictExpectedProviderSource {
+    NativeExpectedProviderPlan plan{};
+    const VariableEntity* layout=nullptr;
+    std::array<uint64_t,6> values{};
+    uint32_t location=UINT32_MAX;
+    bool operator==(const NativeStrictExpectedProviderSource&)const=default;
+};
 struct NativeStrictScopeResult
 {
+    NativeStrictExpectedProviderSource expected_provider_source{};
+    bool expected_provider_lowir_pending=false;
     std::vector<NativeStrictScopeFinding> findings;
     std::vector<NativeStrictUnexpectedPlan> unexpected_local_plans;
     bool unexpected_lowir_pending=false;
@@ -169,4 +181,7 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
     const NativeStrictUnexpectedPlan& exact,bool observe_lowir=false);
+NativeStrictScopeResult CheckNativeStrictExpectedProviderSourceRules(const syntax::TranslationUnit&,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
+    const NativeStrictExpectedProviderSource& exact);
 }

@@ -85,7 +85,7 @@ LowirInitFacts lower_init_facts(const lowir::FunctionBody& body)
         return g;
     }
 
-    g.nodes.emplace_back();
+    g.nodes.push_back(StrictNode{});
     const auto count = g.fact_to_slot.size();
     g.nodes[0].generate = count == 64 ? UINT64_MAX : (std::uint64_t(1) << count) - 1;
     g.node_to_inst.push_back(UINT32_MAX);

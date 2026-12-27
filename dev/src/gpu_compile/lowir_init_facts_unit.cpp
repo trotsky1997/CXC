@@ -70,6 +70,7 @@ void lowir_init_facts_unit()
     Slot slot{};
     slot.type = Type::scalar(TypeKind::I32);
     body.slots.push_back(slot);
+    body.literals.push_back(lowir::Literal{1,0});
     auto branch = instruction(Opcode::Branch);
     branch.ops[0] = Value::make(ValueKind::Integer, 0);
     branch.ops[1] = block_value(1);
@@ -99,7 +100,27 @@ void lowir_init_facts_unit()
     assert(graph.nodes[store_node].kill == 1);
     assert(graph.nodes[store_node].predecessors.at(0) == first_load);
 
-    // Both arms initialize the slot.
+    // Execute the real CPU flow-facts provider on the existing graph.
+    const auto solved = analyze_init_facts(graph, Device::cpu, 16);
+    assert(solved && solved.used == Device::cpu && solved.value.rounds == 5);
+    assert(graph.nodes.size() == 9 && solved.value.in_facts.size() == 9 && solved.value.out_facts.size() == 9);
+    const std::uint64_t expected_in[]{0,1,1,0,1,1,1,0,0};
+    const std::uint64_t expected_out[]{1,1,0,0,1,1,0,0,0};
+    for (std::size_t i=0; i<9; ++i) {
+        assert(solved.value.in_facts[i] == expected_in[i]);
+        assert(solved.value.out_facts[i] == expected_out[i]);
+    }
+    assert(solved.value.diagnostics.size() == 1);
+    assert(solved.value.diagnostics[0].node_index == first_load);
+    assert(solved.value.diagnostics[0].fact_id == 0 && solved.value.diagnostics[0].invalid_after_transfer);
+    const auto diagnostics = init_diagnostics(graph, solved.value);
+    assert(diagnostics.size() == 1 && diagnostics[0].slot == 0 && diagnostics[0].instruction == 4);
+    assert(diagnostics[0].field_offset == UINT64_MAX);
+    const auto capped = analyze_init_facts(graph, Device::cpu, 1);
+    assert(!capped && capped.value.rounds == 1);
+    assert(capped.error == "flow did not converge within maximum rounds");
+
+    // Replacing the right arm terminator with a store makes that block malformed.
     body.instructions[body.blocks[2].first] = store();
     body.instructions[body.blocks[2].first].next = kNoId;
     body.blocks[2].last = body.blocks[2].first;
@@ -118,12 +139,26 @@ void lowir_init_facts_unit()
     // A straight-line store kills the entry fact before the load.
     lowir::FunctionBody straight;
     straight.slots.push_back(slot);
+    straight.literals.push_back(lowir::Literal{1,0});
     add_block(straight, {store(), load(), instruction(Opcode::Return)});
     const auto linear = lower_init_facts(straight);
     assert(linear.supported());
     assert(linear.nodes[1].kill == 1);
     assert(linear.nodes[2].use_mask == 1);
     assert(linear.nodes[2].predecessors.at(0) == 1);
+    const auto clean = analyze_init_facts(linear, Device::cpu, 16);
+    assert(clean && clean.used == Device::cpu && clean.value.rounds == 2);
+    assert(clean.value.in_facts.size() == 4 && clean.value.out_facts.size() == 4);
+    assert(clean.value.in_facts[0] == 0 && clean.value.in_facts[1] == 1);
+    assert(clean.value.in_facts[2] == 0 && clean.value.in_facts[3] == 0);
+    assert(clean.value.out_facts[0] == 1 && clean.value.out_facts[1] == 0);
+    assert(clean.value.out_facts[2] == 0 && clean.value.out_facts[3] == 0);
+    assert(clean.value.diagnostics.empty() && init_diagnostics(linear, clean.value).empty());
 }
 
 } } // namespace cxc::gpu_compile
+
+int main() {
+    cxc::gpu_compile::lowir_init_facts_unit();
+    return 0;
+}

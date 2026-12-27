@@ -64,8 +64,10 @@ struct NativeExpectedProviderReturn {
     const FunctionEntity* getter=nullptr;
     const FunctionEntity* copy=nullptr;
     const FunctionEntity* dtors[4]={};
+    bool operator==(const NativeExpectedProviderReturn&)const=default;
 };
 struct NativeExpectedProviderPlan {
     std::array<NativeExpectedProviderReturn,3> returns{};
+    bool operator==(const NativeExpectedProviderPlan&)const=default;
 };
 }
