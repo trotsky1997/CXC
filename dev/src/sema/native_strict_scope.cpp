@@ -111,6 +111,9 @@ class Check {
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
     bool unexpected_observe_lowir_=false;
+    const UnexpectedConstraintObservation* expected_provider_unexpected_=nullptr;
+    const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
+    const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
     const FunctionEntity* allocation_provider_=nullptr;
     const FunctionEntity* release_provider_=nullptr;
@@ -2788,7 +2791,8 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
-                if(!unexpected_enrolled_template(td,item.lexical))template_pattern(td);
+                if(!unexpected_enrolled_template(td,item.lexical)&&
+                    !expected_provider_unexpected_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}
@@ -2914,7 +2918,11 @@ public:
                analyzer_.read_through_storage(x.selected))
                 unknown(x.concrete->location,"unexpected constraint retains actual static storage demand");
         }
+        prepare_expected_provider_unexpected(tree);
         collect(tree);
+        if(expected_provider_unexpected_&&(out_.expected_provider_unexpected_primaries!=1||
+           out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections!=2))
+            unknown(UINT32_MAX,"expected provider unexpected declaration reconciliation failed");
         observe_unexpected_local_source();
         if(allocation_role_) {
             if(summaries_||allocation_declarations_!=1||release_declarations_!=1||

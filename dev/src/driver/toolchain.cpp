@@ -2639,6 +2639,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->expected_caller_source_enrollments+=result.expected_caller_source_enrollments;
                 strict->expected_caller_source_reads+=result.expected_caller_source_reads;
                 strict->expected_source_pending+=result.expected_source_pending;
+                strict->expected_provider_unexpected_primaries+=result.expected_provider_unexpected_primaries;
+                strict->expected_provider_unexpected_guides+=result.expected_provider_unexpected_guides;
+                strict->expected_provider_unexpected_selections+=result.expected_provider_unexpected_selections;
                 strict->unexpected_constraint_observations+=result.unexpected_constraint_observations;
                 strict->unexpected_constraint_complete_suffixes+=result.unexpected_constraint_complete_suffixes;
                 strict->unexpected_constraint_new_demands+=result.unexpected_constraint_new_demands;

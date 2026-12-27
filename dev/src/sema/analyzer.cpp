@@ -1538,6 +1538,53 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
                     }
             }
         }
+        // Diagnostic only: the actual selected, currently instantiated
+        // static member function template body with one type argument,
+        // in a concrete one-type class specialization. Do not force a
+        // body/type, query layout, mutate facts or guess template args.
+        if(semantic()&&!c_source_&&scope&&body_&&!body_->pattern&&body_->function) {
+            const auto* function=body_->function;
+            const auto* primary=function->primary;
+            const auto* head=primary?HeadOf(primary):nullptr;
+            const auto* args=ArgumentsOf(function);
+            const Scope* lexical=scope;
+            unsigned depth=0;
+            while(lexical&&lexical->kind==ScopeKind::Block&&depth++<32)lexical=lexical->parent;
+            const auto* owner_scope=function->owner;
+            const auto* owner=owner_scope&&owner_scope->kind==ScopeKind::Class&&owner_scope->entity&&
+                owner_scope->entity->kind==EntityKind::Class?
+                static_cast<const ClassEntity*>(owner_scope->entity):nullptr;
+            const auto* cf=owner?owner->templ:nullptr;
+            const auto* class_head=cf&&cf->pattern&&cf->pattern->templ?cf->pattern->templ->head:nullptr;
+            const auto one_type=[](const TemplateHead* h) {
+                return h&&h->count==1&&h->trailing_pack==1&&h->parameters&&h->parameters[0]&&
+                    !h->parameters[0]->pack&&!h->parameters[0]->non_type&&!h->parameters[0]->template_template;
+            };
+            const auto* origin=primary&&primary->body?primary:(primary?PatternOf(primary):nullptr);
+            if(function->member&&function->is_static&&function->instantiated&&!function->explicit_specialization&&
+               function->instantiation==FactState::InProgress&&function->scope&&lexical==function->scope&&
+               lexical->entity==function&&primary&&primary!=function&&primary->owner==owner_scope&&
+               primary->name==function->name&&one_type(head)&&args&&args[0]&&function->body&&
+               origin&&origin->body&&function->body!=origin->body&&cf&&
+               cf->role==TemplateRole::Specialization&&!cf->dependent&&!cf->explicit_specialization&&
+               cf->argument_count==1&&cf->arguments&&cf->arguments[0]&&one_type(class_head)) {
+                // Bounded existing diagnostic rendering, not the unbounded
+                // PRETTY_FUNCTION spelling or a second specialization pass.
+                const char* name=function->name?function->name->spelling:nullptr;
+                unsigned n=0;
+                if(name)while(n<=64&&name[n])++n;
+                if(n&&n<=64) {
+                    auto owner_name=PrettyClassInstantiation(owner);
+                    if(owner_name.empty())owner_name=PrettyConstructionDiagnosticType(owner->type);
+                    std::string note="in static member template instantiation: ";
+                    note+=owner_name+"::"+std::string(name,n);
+                    note+="; ownerArgument[0]="+PrettyConstructionDiagnosticType(cf->arguments[0]);
+                    note+="; functionArgument[0]="+PrettyConstructionDiagnosticType(args[0]);
+                    throw SemanticError(decl.location!=0?decl.location:substitution_location_,
+                        "static assertion failed",note);
+                }
+            }
+        }
 		error(decl.location, "static assertion failed");
     }
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&

@@ -86,6 +86,92 @@
            !st||st->param_count!=1||st->variadic||!p->source||!same_type(st->params[0],p->source->type))return false;
         ++out_.unexpected_source_rule_guides;return true;
     }
+    // Actual whole-provider source plan, not a name-based declaration
+    // permission. Observe the two selected guide arguments again directly
+    // from the exact Return expressions. No lookup creates a specialization.
+    void prepare_expected_provider_unexpected(const TranslationUnit& tree) {
+        if(summaries_||allocation_role_||unexpected_enrolled_)return;
+        const auto& rows=graph_.unexpected_constraint_observations.rows();
+        if(rows.size()!=1||graph_.unexpected_guide_observations.selection_count()!=2)return;
+        const auto& x=rows[0];
+        if(!x.owner||!x.owner->templ||!x.owner->templ->pattern||!x.pattern||!x.copy||
+           !x.selected||!x.argument||!x.complete_suffix||x.new_demands!=1||x.consumed!=1||
+           x.consumed_member!=x.selected||x.prior_demands||x.prior_storage_read||
+           analyzer_.read_through_storage(x.selected))return;
+        for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)return;
+        NativeExpectedProviderPlan plan;
+        if(!BuildNativeExpectedProviderPlan(tree,graph_,builtin_begin_,builtin_end_,plan))return;
+        const auto* primary=x.owner->templ->pattern;
+        const UnexpectedGuideObservations::Written* written=nullptr;
+        const UnexpectedGuideObservations::Selected* selections[2]={};
+        unsigned count=0;
+        for(const auto& ret:plan.returns) {
+            if(!ret.inner)continue;
+            const auto* e=ret.statement?ret.statement->value:nullptr;
+            if(count>=2||!e||e->kind!=ExprKind::FunctionalCast||!e->facts||
+               e->facts->entity!=ret.inner||ClassOf(e->facts->type)!=x.owner)return;
+            const auto& cast=static_cast<const FunctionalCastExpr&>(*e);
+            if(cast.braced||cast.aggregate||cast.arguments.size!=1)return;
+            const auto* arg=cast.arguments[0];
+            if(!arg||!arg->facts||!same_type(arg->facts->type,x.argument))return;
+            const auto* selected=graph_.unexpected_guide_observations.selection(arg);
+            const auto* w=selected?graph_.unexpected_guide_observations.declaration(selected->declared):nullptr;
+            if(!selected||!w||!w->function||!w->declaration||!selected->selected||
+               selected->owner!=primary||w->owner!=primary||selected->declared!=w->function||
+               selected->argument!=arg||selected->location!=e->location||
+               !same_type(selected->result,e->facts->type)||
+               (written&&written!=w)||(count&&selections[0]==selected))return;
+            written=w;selections[count++]=selected;
+        }
+        if(count!=2||!written)return;
+        expected_provider_unexpected_=&x;expected_provider_guide_=written;
+        for(unsigned i=0;i<2;++i)expected_provider_selections_[i]=selections[i];
+    }
+    bool expected_provider_unexpected_template(const TemplateDecl& t,const Scope* lexical) {
+        const auto* x=expected_provider_unexpected_;
+        const auto* written=expected_provider_guide_;
+        if(!x||!written||summaries_||!t.parameters||t.parameters->parameters.size!=1||
+           TemplateConstraint(t)||!t.declaration||!lexical||lexical->kind!=ScopeKind::Namespace)return false;
+        const auto* wp=t.parameters->parameters[0];
+        if(!wp||wp->kind!=TemplateParameterKind::Type||wp->pack||wp->default_type||!wp->name)return false;
+        const auto* primary=written->owner;
+        const auto* cf=primary?primary->templ:nullptr;
+        if(!primary||x->owner->templ->pattern!=primary||primary->owner!=lexical||
+           !cf||!cf->head||!cf->definition_parameters||cf->definition!=x->pattern||
+           !primary->scope||primary->scope->entity!=primary||cf->role!=TemplateRole::Template||
+           cf->partials||cf->partial_positions||cf->explicit_specialization||cf->explicit_instantiation||
+           cf->extern_instantiation||cf->alias_stand_in||!primary->name)return false;
+        const auto* tag=graph_.names.find(lexical,primary->name);
+        if(!tag||!tag->tag||!IsClassTemplate(tag->tag)||tag->tag->entity!=primary)return false;
+        if(t.declaration->kind==DeclKind::Class) {
+            const auto& decl=static_cast<const ClassDecl&>(*t.declaration);
+            if(out_.expected_provider_unexpected_primaries||decl.specifier.kind!=DeclSpecKind::Class||
+               decl.specifier.class_specifier!=x->pattern||
+               cf->head->count!=1||cf->head->trailing_pack!=1||!cf->head->parameters||
+               !selector_type_head(wp,cf->head->parameters[0],cf->definition_parameters,0,false,
+                   cf->head->defaults?cf->head->defaults[0]:nullptr,
+                   cf->head->default_values?cf->head->default_values[0]:nullptr))return false;
+            ++out_.expected_provider_unexpected_primaries;return true;
+        }
+        if(t.declaration->kind!=DeclKind::DeductionGuide||t.declaration!=written->declaration||
+           out_.expected_provider_unexpected_guides)return false;
+        const auto* h=HeadOf(written->function);
+        const auto* ft=written->function->type?written->function->type->canonical:nullptr;
+        if(!h||h->count!=1||h->trailing_pack!=1||!h->parameters||!h->parameters[0]||
+           h->parameters[0]->name!=wp->name||!ft||ft->param_count!=1||ft->variadic||
+           !same_type(ft->params[0],h->parameters[0]->type))return false;
+        for(const auto* selected:expected_provider_selections_) {
+            const auto* st=selected&&selected->selected&&selected->selected->type?
+                selected->selected->type->canonical:nullptr;
+            if(!selected||selected->owner!=primary||selected->declared!=written->function||
+               graph_.unexpected_guide_observations.selection(selected->argument)!=selected||
+               !st||st->param_count!=1||st->variadic||!same_type(st->params[0],x->argument)||
+               ClassOf(selected->result)!=x->owner)return false;
+        }
+        ++out_.expected_provider_unexpected_guides;
+        out_.expected_provider_unexpected_selections+=2;
+        return true;
+    }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;
         if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||

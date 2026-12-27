@@ -2039,3 +2039,28 @@ no retry. SourceFacts split actual core3358B on immutable CP91 crossed
 ostream then pair comparison51:12–18 rc1 3.158683239s no object,
 serializer/caller/fixture not executed. New rule and diagnostic lane5
 not admitted, no full Native generation.
+
+
+### CP95: independently coherent provider source-rule and diagnostic scopes
+
+CP94 combined failed build preserved; restore exactly four actual CP93
+configured source paths (source-set32750B, module batch8874B, TU facts
+5257/1486B), not current canonical pending source migration. Selected
+lane1 isolated toolchain400614B (canonical combined400761B unchanged),
+seven rule paths and disjoint seven diagnostic paths; exact configured
+18 paths, 13 differing, actual maintenance14 CXX/link1 in29.231846163s,
+compiler37086856B, unchanged stamps3/3, matching selected SDK37810476B
+in.678542947s. Unselected pending serializer not built, no combined
+product assertion. Provider-only actual Strict source-rule three
+fail-closed compiles: positive counters1/1/2, enrollment3/pending3,
+rc1 .260086479s first remaining native_expected_primary.hpp17:1;
+wrong-tag and extra-body controls0/0/0 rc1 .254010067/.366812348s,
+native_unexpected.hpp11:1 remains. No output objects or full admission.
+Actual member-template static-assert diagnostic6/6, one valid ELF1160B,
+five genuine refusals, no semantic changes. Actual vendor causal
+rc1 5.031871102s, same native_vector.hpp102:13 identity guard, now
+observed owner T=basic_json<...> and function U=json_ref<same>,
+no outputs, no broader conversion or main re-probe. Independent original
+SourceFacts crossed pair inequality, next functional_core.hpp12 less
+pair compare refusal; unchanged slot-overlap source std::sort missing;
+both pending. No full Native generation or later gate.
