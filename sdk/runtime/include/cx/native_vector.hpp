@@ -454,6 +454,10 @@ public:
     void clear() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_.clear(); }
     void push_back(const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(value)); }
     void push_back(T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(cx::rt::move(value))); }
+    // Selected finite same-value rvalue append, not variadic emplacement.
+    // Reuse the guarded genuine alias-aware push and return the new live
+    // element reference only after success; old borrows may be invalidated.
+    reference emplace_back(T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); push_back(cx::rt::move(value)); return back(); }
     void pop_back() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); require(storage_.try_erase(size()-1,1)); }
     void assign(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_assign(n,value)); }
     // The real compiler-created const backing array lives through this

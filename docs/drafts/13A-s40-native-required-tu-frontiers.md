@@ -1992,3 +1992,27 @@ solver or Strict admission. Actual SourceFiles original6360B
 remaining actual project NativeTuDependencyFacts input/content; full
 production caller/dependency integration pending, actual fixture
 unrun. Exact4 separate. Lane1 deferred entirely. No Native generation.
+
+
+### CP93: actual selected rvalue vector emplace and guard frontier
+
+Exact one selected vector header changed, actual maintenance Make
+0 CXX/1 relink6.895593619s same compiler extent37078104B, stamps3
+unchanged; SDK37801724B .713558892s. Actual direct10/10 finite same
+rvalue vector emplace, 78 exact guard inventory including existing
+incomplete-vector count adjustment only, seven actual returned
+slots/owner operations and lifetime counts2/5/7/0, six negatives and
+Strict refusal. Matching installed3/3 compile2.716934593s,
+link1.634103464s,target42 .047212829s. Genuine vendor fixture crossed
+prior missing emplace to selected native_vector.hpp102:13 static
+assertion,5.567152572s rc1 no object/link/target/main. No generic
+vector, JSON or Strict admission.
+
+Actual original tu_dependency_facts unchanged5257B using retained
+CP91 rc1 missing ostream5:2,35.968554394s (host delay), no output;
+source integration pending separate. Actual unchanged memory_access_ranges
+3655B ordinary45488B7.513675372s82 IDs330726B,28 runtime-only UND
+strong export; compile-only pending real API. Actual initializer layout
+width source boundary crossed prior max to next no viable call, no
+object. Lane1 deferred entirely, no new Strict source rule.
+No successful whole Native generation.
