@@ -5,6 +5,10 @@
 namespace sema {
 
 struct ClassEntity;
+struct Type;
+// Bounded diagnostic-only display of existing construction type facts.
+// An explicit fallback marks unavailable qualified identities.
+std::string PrettyConstructionDiagnosticType(const Type* type);
 // Bounded diagnostic-only display of an actual class specialization.
 // Empty means its qualified arguments could not be safely displayed.
 std::string PrettyClassInstantiation(const ClassEntity* entity);

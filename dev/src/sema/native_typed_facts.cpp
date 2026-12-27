@@ -51,7 +51,10 @@ struct ExpectedReturnSite {
     uint32_t expected_class=0,expected_primary=0,value_type=0,error_type=0,
         operand_type=0,result_type=0,outer_ctor=0,outer_pattern=0,unexpected_class=0,
         unexpected_ctor=0,unexpected_pattern=0,guide=0,selected_guide=0,enumerator=0,dynamic=0,category=0;
-    bool error=false,initialization=false;
+    bool error=false,initialization=false,constructor_body=false;
+    const char* constructor_failure=nullptr;
+    uint32_t storage_member=0,tag_member=0,active_member=0,source_parameter=0,
+        selected_getter=0,record_copy=0,active_type=0,init_count=0,tag_bits=0;
     RefObservation result_argument,error_argument;
 };
 struct ExpectedResultCall {Point point;uint32_t entity=0,expected_class=0,result_type=0;};
@@ -171,6 +174,7 @@ public:
         row.operand_type=type(f->type);row.result_type=type(c->result);
         row.outer_ctor=entity(outer);row.outer_pattern=entity(old);row.dynamic=entity(dynamic);
         row.category=static_cast<uint32_t>(f->category);row.initialization=c->initialization;row.result_argument=ref(c->argument);
+        observe_constructor_body(row,cls,outer,pair,error_owner);
         return_sites_.push_back(std::move(row));
     }
     void expression(const syntax::Expr& e) override{
@@ -240,6 +244,12 @@ public:
                 out<<",\"temporary\":"<<(y.temporary?"true":"false")<<",\"rvalueReference\":"<<(y.rvalue?"true":"false")
                     <<",\"initialization\":"<<(y.initialization?"true":"false")<<'}';
             };
+            out<<",\"constructorBodyVerified\":"<<(x.constructor_body?"true":"false")<<",\"constructorFailure\":";
+            if(x.constructor_failure)WriteString(out,x.constructor_failure);else out<<"null";
+            field("storageMemberId",x.storage_member);field("tagMemberId",x.tag_member);
+            field("activeMemberId",x.active_member);field("sourceParameterId",x.source_parameter);
+            field("selectedGetterId",x.selected_getter);field("recordCopyId",x.record_copy);field("activeTypeId",x.active_type);
+            out<<",\"constructorInitCount\":"<<x.init_count<<",\"tagBits\":"<<x.tag_bits;
             reference("resultArgument",x.result_argument);
             if(x.error)reference("errorArgument",x.error_argument);
             else out<<",\"errorArgument\":null";
@@ -336,6 +346,124 @@ private:
             source&&source->unqualified&&same(ref->element->unqualified,source->unqualified)&&
             c->form==ConversionForm::Reference&&!c->ambiguous&&!c->constructor&&!c->argument&&!c->after&&
             same(c->target,ref)&&same(c->result,ref->element);
+    }
+    static bool lexical_ref(const Conversion* c,const Type* ref,const Type* source) {
+        return reference_argument(c,ref,source)&&c->rank==ConversionRank::Exact&&
+            !c->temporary&&!c->rvalue_reference&&c->first==LvalueTransform::None&&c->second==ValueConversion::None;
+    }
+    static const VariableEntity* actual_member(const DataMember* m,const ClassEntity* owner,uint32_t ordinal,Access access) {
+        if(!m||!m->variable||m->variable->kind!=EntityKind::Variable||m->ordinal!=ordinal||
+           m->access!=access||m->bit_field||m->packed||m->overlapping)return nullptr;
+        const auto* v=static_cast<const VariableEntity*>(m->variable);
+        return v->owner==owner->scope&&v->member&&!v->is_static&&!v->is_mutable&&!v->member_initializer&&v->data_member==m?v:nullptr;
+    }
+    static const FunctionEntity* declared_member_function(const syntax::Decl* d) {
+        if(!d||d->kind!=syntax::DeclKind::Function)return nullptr;
+        const auto* b=static_cast<const syntax::FunctionDecl*>(d)->declared;
+        return b&&b->entity&&b->entity->kind==EntityKind::Function?static_cast<const FunctionEntity*>(b->entity):nullptr;
+    }
+    // Separate source-only observation. No body is admitted or changed;
+    // an unproved body leaves the prior actual Return row intact.
+    void observe_constructor_body(ExpectedReturnSite& row,const ClassEntity* cls,const FunctionEntity* outer,
+        const ExpectedPrimaryConstraintObservation* const (&pair)[2],const UnexpectedConstraintObservation* error_owner) {
+        row.constructor_failure="constructor-shape";
+        if(!cls||!outer||!outer->is_constexpr||!outer->nothrow||!outer->inline_member||outer->is_explicit||
+           outer->is_virtual||outer->deleted||outer->delegation||outer->temporary_reference_initializer||
+           !outer->scope||!outer->body||!outer->body->body||outer->body->try_block||
+           !outer->body->body->items.empty()||!outer->body->ctor_initializer||
+           outer->body->ctor_initializer->initializers.size!=2||outer->init_count!=2||!outer->inits)return;
+        row.constructor_failure="storage-shape";
+        const auto* storage=cls->members;const auto* tag=storage?storage->next:nullptr;
+        if(!storage||!tag||tag->next||cls->last_member!=tag||cls->bases||cls->base_count)return;
+        const auto* sv=actual_member(storage,cls,0,Access::Private);
+        const auto* tv=actual_member(tag,cls,1,Access::Private);
+        if(!sv||!tv||!sv->type||!tv->type||tv->type->kind!=TypeKind::Fundamental||tv->type->cv||
+           tv->type->fundamental!=FundamentalType::Bool)return;
+        const auto* uc=ClassOf(sv->type);
+        if(!uc||!uc->complete||uc->key!=TokenKind::KW_UNION||uc->bases||uc->base_count||uc->member_count!=2||
+           !uc->members||!uc->members->next||uc->members->next->next)return;
+        const auto* val=actual_member(uc->members,uc,0,Access::Public);
+        const auto* err=actual_member(uc->members->next,uc,1,Access::Public);
+        if(!val||!err||!same(val->type,pair[0]->argument)||!same(err->type,pair[1]->argument))return;
+        const auto* active=row.error?uc->members->next:uc->members;
+        const auto* active_v=row.error?err:val;
+        const auto& si=outer->inits[0];const auto& ti=outer->inits[1];
+        const auto& written=outer->body->ctor_initializer->initializers;
+        const auto direct=[&](const SubobjectInit& i,const DataMember* m,const syntax::MemInitializer& w){
+            return i.member==m&&!i.base&&!i.default_initializer&&!i.forwards&&i.designated&&!i.inner_count&&
+                !i.inner&&!i.constructor&&!i.parameter_copy&&i.mem_initializer==&w&&!w.pack;
+        };
+        if(!direct(si,storage,written[0])||!direct(ti,tag,written[1])||!written[0].braced||!written[0].list||
+           written[1].braced||written[1].arguments.size!=1||written[1].list)return;
+        const auto* list=written[0].list;
+        if(list->union_member!=active||list->elements.size!=1||list->has_c_designators||list->result_source||
+           !list->facts||!same(list->facts->type,sv->type))return;
+        const auto* e=list->elements[0];const auto* bit=written[1].arguments[0];
+        row.constructor_failure="tag-value";
+        if(!bit||bit->kind!=syntax::ExprKind::KeywordLiteral||!bit->facts||!same(bit->facts->type,tv->type)||
+           bit->facts->category!=ValueCategory::PRValue||
+           static_cast<const syntax::KeywordLiteralExpr*>(bit)->keyword!=(row.error?TokenKind::KW_FALSE:TokenKind::KW_TRUE)||
+           bit->facts->value!=uint64_t(!row.error))return;
+        const auto* ft=outer->type?outer->type->canonical:nullptr;
+        if(!ft||ft->param_count!=1||!e||!e->facts)return;
+        const auto* ef=e->facts;const auto* cv=ef->conversion;
+        const Entity* parameter=nullptr;const FunctionEntity* getter=nullptr;const FunctionEntity* copy=nullptr;
+        if(row.error) {
+            row.constructor_failure="error-getter";
+            if(!error_owner||!error_owner->owner||!error_owner->pattern||!error_owner->copy||
+               error_owner->pattern->members.size!=6||error_owner->copy->members.size!=6)return;
+            const auto* error_class=error_owner->owner;
+            const auto* parent=actual_member(error_class->members,error_class,0,Access::Private);
+            if(!parent||error_class->member_count!=1||!same(parent->type,active_v->type))return;
+            getter=declared_member_function(error_owner->copy->members[4]);
+            const auto* old=declared_member_function(error_owner->pattern->members[4]);
+            const auto* gt=getter&&getter->type?getter->type->canonical:nullptr;
+            if(!getter||!old||PatternOf(getter)!=old||getter->owner!=error_class->scope||
+               !getter->defined||!getter->instantiated||!getter->is_constexpr||!getter->nothrow||
+               getter->is_virtual||getter->deleted||!gt||gt->param_count||gt->function_cv!=kConst||
+               gt->ref!=RefQualifier::LValue||!getter->body||!getter->body->body||
+               getter->body->try_block||getter->body->ctor_initializer||getter->body->body->items.size!=1)return;
+            const auto* gr=getter->body->body->items[0];
+            const auto* ge=gr&&gr->kind==syntax::StmtKind::Return?static_cast<const syntax::ValueStmt*>(gr)->value:nullptr;
+            if(!ge||!ge->facts||ge->facts->entity!=parent||ge->facts->category!=ValueCategory::LValue||
+               !lexical_ref(ge->facts->conversion,gt->element,ge->facts->type))return;
+            if(e->kind!=syntax::ExprKind::Call||ef->entity!=getter||!(ef->flags&kDirectCall)||
+               ef->category!=ValueCategory::LValue||!ef->type||ef->type->cv!=kConst||
+               !same(ef->type->unqualified,active_v->type))return;
+            const auto& call=static_cast<const syntax::CallExpr&>(*e);
+            if(!call.arguments.empty()||!call.callee||call.callee->kind!=syntax::ExprKind::Member||
+               !call.callee->facts||call.callee->facts->entity!=getter)return;
+            const auto& member=static_cast<const syntax::MemberExpr&>(*call.callee);
+            const auto* receiver=member.base;
+            const auto* rc=call.callee->facts->conversion;
+            if(member.op!=TokenKind::OP_DOT||!receiver||receiver->kind!=syntax::ExprKind::Id||!receiver->facts||
+               receiver->facts->category!=ValueCategory::LValue||!rc||
+               !lexical_ref(rc,ft->params[0],receiver->facts->type))return;
+            parameter=receiver->facts->entity;
+            row.constructor_failure="record-copy";
+            const auto* record=ClassOf(active_v->type);
+            copy=cv?cv->constructor:nullptr;
+            if(!record||!cv||cv->form!=ConversionForm::Standard||!cv->initialization||cv->ambiguous||cv->after||
+               !same(cv->target,active_v->type)||!same(cv->result,active_v->type)||
+               !copy||copy->owner!=record->scope||!copy->constructor||copy->copy_kind!=CopyKind::CopyConstructor||
+               !copy->trivial||copy->deleted||!copy->type||copy->type->canonical->param_count!=1||
+               !lexical_ref(cv->argument,copy->type->canonical->params[0],ef->type))return;
+        }else {
+            row.constructor_failure="value-read";
+            if(e->kind!=syntax::ExprKind::Id||ef->category!=ValueCategory::LValue||!ef->type||ef->type->cv!=kConst||
+               !same(ef->type->unqualified,active_v->type)||!cv||cv->form!=ConversionForm::Standard||
+               cv->constructor||cv->argument||cv->after||cv->ambiguous||
+               cv->first!=LvalueTransform::LvalueToRvalue||cv->second!=ValueConversion::None||
+               !same(cv->target,active_v->type)||!same(cv->result,active_v->type))return;
+            parameter=ef->entity;
+        }
+        row.constructor_failure="lexical-parameter";
+        if(!parameter||parameter->kind!=EntityKind::Parameter||parameter->owner!=outer->scope||
+           !same(parameter->type,ft->params[0]))return;
+        row.constructor_failure=nullptr;row.constructor_body=true;
+        row.storage_member=entity(sv);row.tag_member=entity(tv);row.active_member=entity(active_v);
+        row.active_type=type(active_v->type);row.source_parameter=entity(parameter);
+        row.selected_getter=entity(getter);row.record_copy=entity(copy);row.init_count=outer->init_count;row.tag_bits=uint32_t(!row.error);
     }
     RefObservation ref(const Conversion* c) {
         return {type(c->target),type(c->result),static_cast<uint32_t>(c->form),static_cast<uint32_t>(c->rank),

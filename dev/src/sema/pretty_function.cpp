@@ -460,12 +460,15 @@ void AppendBindings(
 // before invoking it. Unsupported shapes never acquire guessed names.
 struct ClassDisplayBudget {
     unsigned left=48;
+    unsigned depth_limit=8;
+    unsigned argument_limit=8;
+    bool construction=false;
     bool name(const Identifier* id) {
         if(!id||!id->spelling)return false;
         for(unsigned i=0;i<=64;++i)if(id->spelling[i]=='\0')return i!=0;
         return false;
     }
-    bool spend(unsigned depth) {if(!left||depth>8)return false;--left;return true;}
+    bool spend(unsigned depth) {if(!left||depth>depth_limit)return false;--left;return true;}
     bool scope(const Scope* s,unsigned depth) {
         if(!spend(depth))return false;
         if(!s)return true;
@@ -482,7 +485,7 @@ struct ClassDisplayBudget {
         if(!spend(depth)||!c||!name(c->name)||!scope(c->owner,depth+1))return false;
         const auto* f=c->templ;
         if(!f)return true;
-        if(f->role!=TemplateRole::Specialization||f->dependent||f->argument_count>8||
+        if(f->role!=TemplateRole::Specialization||f->dependent||f->argument_count>argument_limit||
            (f->argument_count&&!f->arguments))return false;
         for(uint32_t i=0;i<f->argument_count;++i)if(!type(f->arguments[i],depth+1))return false;
         return true;
@@ -497,10 +500,14 @@ struct ClassDisplayBudget {
             return t->entity&&t->entity->kind==EntityKind::Enum&&name(t->entity->name)&&scope(t->entity->owner,depth+1);
         case TypeKind::Pointer:case TypeKind::LValueReference:case TypeKind::RValueReference:
             return type(t->element,depth+1);
+        case TypeKind::Template:
+            return construction&&t->entity&&name(t->entity->name)&&scope(t->entity->owner,depth+1);
+        case TypeKind::Array:
+            return construction&&!t->runtime_array()&&type(t->element,depth+1);
         case TypeKind::Value:
             return !t->entity&&t->element&&t->element->kind==TypeKind::Fundamental&&IsIntegralType(t->element);
         case TypeKind::Pack:
-            if(t->param_count>8||(t->param_count&&!t->params))return false;
+            if(t->param_count>argument_limit||(t->param_count&&!t->params))return false;
             for(uint32_t i=0;i<t->param_count;++i)if(!type(t->params[i],depth+1))return false;
             return true;
         default:return false;
@@ -517,6 +524,32 @@ std::string PrettyClassInstantiation(const ClassEntity* entity)
         return {};
     std::string out;AppendClassName(entity,out);
     return out.size()<=1024?out:std::string();
+}
+
+std::string PrettyConstructionDiagnosticType(const Type* type)
+{
+    // This separate bounded display never instantiates, completes, or lays
+    // out a type. Preserve the previous class-static-assert display budget.
+    ClassDisplayBudget budget;
+    budget.left=128;budget.depth_limit=16;budget.argument_limit=16;budget.construction=true;
+    if(budget.type(type,0)) {
+        std::string out;AppendType(type,std::string(),out);
+        if(out.size()<=1024)return out;
+    }
+    if(!type)return "<type unavailable>";
+    std::string out="<qualified type unavailable; kind="+std::to_string(static_cast<unsigned>(type->kind));
+    out+="; cv="+std::to_string(type->cv);
+    const Type* named=type;
+    for(unsigned depth=0;depth<8&&named&&(named->kind==TypeKind::Pointer||named->is_reference()||
+                                        named->kind==TypeKind::Array);++depth)named=named->element;
+    if(named&&named->entity&&budget.name(named->entity->name)) {
+        out+="; entity="; out+=named->entity->name->spelling;
+        if(named->kind==TypeKind::Class&&named->entity->kind==EntityKind::Class) {
+            const auto* facts=static_cast<const ClassEntity*>(named->entity)->templ;
+            if(facts)out+="; templateArgumentCount="+std::to_string(facts->argument_count);
+        }
+    }
+    return out+">";
 }
 
 std::string PredefinedFunctionName(const FunctionEntity* function)

@@ -1722,3 +1722,40 @@ Actual unchanged formatter core source17220B first original ordinary
 rc1 2.578650857s cxfmt.cpp13:2 missing <cctype>, no object/link/target.
 Separate observer/doc refusal; prior lexer/layout accepted compile-only
 remain pending. No old replay, full Native generation or later gate.
+
+
+### CP73: exact constructor-body and aggregate trait diagnostics
+
+Actual coherent12/12 differing,8 CXX+link11.360423497s/36627320B,
+three stamps unchanged; selected SDK .693266821s/37337946B.
+Actual constructor observation provider typed compile .514527659s
+obj3168B, three bodyVerified rows; wrong tag .278767589s1184B
+row false tag-value, extra body .287636393s1192B row false
+constructor-shape, both retain prior Return identities without body IDs.
+No link/target, no semantic/ABI/runtime admission, prior actual ordinary
+return retained.
+
+Actual aggregate trait context6/6: genuine existing flat control
+compile .124312564s/link .172607353s/target42 .016446795s;
+65 bound/empty trait/ordinary empty each rc1 .106740126/.102709564/
+.102463859s. Actual original main rc1 4.350029450s same diagnostic
+type_traits27:73 with precise context note: target
+nlohmann::detail::identity_tag<std::initializer_list<nlohmann::detail::
+json_ref<nlohmann::basic_json<...>>>>, struct, memberCount0,
+argumentCount1, unsupportedShape=zero-members, requested/expression
+std::basic_string<char,...>, xvalue. Actual complete two diagnostics,
+no object/link/target, no constructibility semantics changed.
+
+Actual narrow formatter ASCII extension helper3/3: exact source
+boundary17220→16497B, compile2.168134591s40960B52 inputs, link
+1.088318284s10obj1395reloc36976B, target42 .019997642s, zero allocation,
+all256/26 folds/40 cases/7 unknown. Actual original core advanced
+to missing <sstream> line15:2 rc1 2.597762724s, no object/link/target;
+verified bounded classifier/substitution only, not fmt-core product.
+
+Original atomic-order actual ordinary34456B2.610784627s/79 IDs316122B
+26 runtime-only UND and strong collect_lowir_atomic_order_facts,
+separate compile-accepted/API-pending2. No unit/Strict/HB claim.
+Actual original IdentifierRunLookup rc1 2.375523300s source42:15
+std::move undeclared, no object/link/target, separate refusal2.
+Prior lexer/layout compile-only remain pending. No full Native generation.

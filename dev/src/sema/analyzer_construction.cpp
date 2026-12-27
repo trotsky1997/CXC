@@ -8,6 +8,7 @@
 #include "sema/aggregates.h"
 #include "sema/constant_interpreter.h"
 #include "sema/instantiation_context.h"
+#include "sema/pretty_function.h"
 #include "support/small_list.h"
 
 // Class object construction and destruction for the non-polymorphic object
@@ -1518,8 +1519,50 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
     // only ordinary flat arithmetic fields and no default-member init.
     // No brace elision, reference lifetime extension, or narrowing rule.
     if(entity->key==TokenKind::KW_UNION||entity->bases||entity->dynamic||
-       !entity->member_count||entity->member_count>64)
+       !entity->member_count||entity->member_count>64) {
+        // Diagnostic context only: the existing hard unsupported result
+        // remains hard. Select only the actual imaginary trait operands
+        // (synthetic declval in a soft, unevaluated initialization).
+        bool imaginary=unevaluated_!=0&&soft_substitution_!=0&&!init.arguments.empty();
+        for(const auto* argument:init.arguments) {
+            if(!argument||argument->kind!=syntax::ExprKind::BuiltinTrait||!argument->facts||
+               static_cast<const syntax::BuiltinTraitExpr*>(argument)->trait!=GnuTrait::Declval) {
+                imaginary=false;break;
+            }
+        }
+        if(imaginary) {
+            std::string note="parenthesized aggregate trait context: target=";
+            note+=PrettyConstructionDiagnosticType(type);
+            note+="; category=";
+            note+=entity->key==TokenKind::KW_UNION?"union":entity->key==TokenKind::KW_STRUCT?"struct":"class";
+            note+="; memberCount="+std::to_string(entity->member_count);
+            note+="; argumentCount="+std::to_string(init.arguments.size);
+            note+="; unsupportedShape=";
+            if(entity->key==TokenKind::KW_UNION)note+="union,";
+            if(entity->bases)note+="bases,";
+            if(entity->dynamic)note+="dynamic,";
+            if(!entity->member_count)note+="zero-members,";
+            if(entity->member_count>64)note+="over-64-members,";
+            const uint32_t shown=init.arguments.size>8?8:init.arguments.size;
+            for(uint32_t i=0;i<shown;++i) {
+                const auto* argument=static_cast<const syntax::BuiltinTraitExpr*>(init.arguments[i]);
+                note+="; arg["+std::to_string(i)+"] requested=";
+                note+=PrettyConstructionDiagnosticType(argument->type);
+                note+="; expression=";
+                note+=PrettyConstructionDiagnosticType(argument->facts->type);
+                note+="; valueCategory=";
+                switch(argument->facts->category) {
+                case ValueCategory::LValue:note+="lvalue";break;
+                case ValueCategory::XValue:note+="xvalue";break;
+                case ValueCategory::PRValue:note+="prvalue";break;
+                }
+            }
+            if(shown<init.arguments.size)note+="; omittedArguments="+std::to_string(init.arguments.size-shown);
+            throw SemanticError(location!=0?location:substitution_location_,
+                "Native parenthesized aggregate requires 1 to 64 flat arithmetic fields",note);
+        }
         error(location,"Native parenthesized aggregate requires 1 to 64 flat arithmetic fields");
+    }
     if(init.arguments.size>entity->member_count) {
         substitution_error(location,"too many parenthesized initializers for the aggregate");return;
     }
