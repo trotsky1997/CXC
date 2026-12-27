@@ -1,6 +1,7 @@
 #include "gpu_compile/lowir_return_origins.hpp"
 
 #include <cassert>
+#include <utility>
 
 using namespace cxc::gpu_compile;
 
@@ -89,10 +90,77 @@ void test_incomplete_and_nonreturn_facts()
     for (const auto& observation : observations)
         assert(has_evidence(observation, ReturnPointerOriginKind::unknown));
 }
+void test_reverse_returns_and_evidence()
+{
+    constexpr lowir::InstId count = 70;
+    lowir::FunctionBody body{};
+    body.parameter_count = 0;
+    body.slots.resize(2);
+    body.temps.resize(count);
+    body.instructions.resize(count);
+    body.blocks.resize(count);
+    LowirPointerOrigins origins;
+    for (lowir::InstId i = 0; i < count; ++i) {
+        body.temps[i].type = lowir::Type::pointer(8);
+        body.temps[i].def = lowir::kNoId;
+        auto& inst = body.instructions[i];
+        inst.op = lowir::Opcode::Return;
+        inst.ops[0] = temp_value(i);
+        inst.next = lowir::kNoId;
+        body.locations.push_back({i + 1, i + 100, i + 7, i + 10});
+        inst.location = i + 1;
+        body.blocks[i].first = i;
+        body.blocks[i].last = i;
+        body.layout.push_back(count - 1 - i);
+        LowirPointerOriginRow row;
+        row.temp = i;
+        if (i == 0) {
+            row.unknown = true;
+            row.origins.push_back({PointerOriginKind::slot, 1});
+            row.origins.push_back({PointerOriginKind::nullable, lowir::kNoId});
+            for (unsigned id = count; id != 0; --id)
+                row.origins.push_back({PointerOriginKind::global, id});
+            row.origins.push_back({PointerOriginKind::slot, 1});
+            row.origins.push_back({PointerOriginKind::global, count});
+            row.origins.push_back({PointerOriginKind::nullable, lowir::kNoId});
+            row.origins.push_back({PointerOriginKind::global, lowir::kNoId});
+        } else {
+            row.origins.push_back({PointerOriginKind::global, 1000 + i});
+        }
+        origins.rows.push_back(std::move(row));
+    }
+    body.layout.push_back(0); // Duplicate placed block must not add a return.
+    const auto observations = lowir_return_pointer_origins(body, origins);
+    assert(observations.size() == count);
+    for (lowir::InstId i = 0; i < count; ++i) {
+        const auto& r = observations[i];
+        assert(r.instruction == i && r.block == i && r.value_temp == i);
+        assert(r.location.file == i + 1 && r.location.line == i + 100 &&
+               r.location.column == i + 7 && r.location.scope == i + 10);
+        if (i != 0) {
+            assert(r.evidence.size() == 1);
+            assert(r.evidence[0].kind == ReturnPointerOriginKind::global_symbol);
+            assert(r.evidence[0].id == 1000 + i);
+            continue;
+        }
+        assert(r.evidence.size() == count + 3);
+        assert(r.evidence[0].kind == ReturnPointerOriginKind::local_slot && r.evidence[0].id == 1);
+        for (unsigned id = 1; id <= count; ++id) {
+            assert(r.evidence[id].kind == ReturnPointerOriginKind::global_symbol);
+            assert(r.evidence[id].id == id);
+        }
+        assert(r.evidence[count + 1].kind == ReturnPointerOriginKind::null_pointer);
+        assert(r.evidence[count + 1].id == lowir::kNoId);
+        assert(r.evidence[count + 2].kind == ReturnPointerOriginKind::unknown);
+        assert(r.evidence[count + 2].id == lowir::kNoId);
+    }
+}
+
 } // namespace
 
 int main()
 {
     test_return_origins();
     test_incomplete_and_nonreturn_facts();
+    test_reverse_returns_and_evidence();
 }
