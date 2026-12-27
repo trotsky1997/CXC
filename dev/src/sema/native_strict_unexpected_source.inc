@@ -413,6 +413,91 @@
            !expected_provider_assertion_arg(written->last().arguments[1],expected_provider_primary_[1]->argument))return false;
         ++out_.expected_provider_identity_assertions;return true;
     }
+    bool expected_provider_layout_written(const TypeId* type,unsigned index,const ClassEntity* actual) {
+        const auto* n=transform_name(type);
+        const auto* ns=expected_provider_assertion_namespace(n);
+        if(!ns||!actual)return false;
+        const auto* entry=graph_.names.find(ns,n->last().identifier);
+        if(!entry)return false;
+        if(index==0)return !n->last().has_arguments&&entry->type==expected_provider_result_alias_&&
+            ns==expected_provider_result_alias_->declared_in&&same_type(entry->type->type,actual->type);
+        if(index==2) {
+            const auto* b=entry->type;
+            return !n->last().has_arguments&&b&&b->kind==BindingKind::Type&&b->entity==actual&&
+                actual->owner==ns&&b->declared_in==ns&&binding_identity(b);
+        }
+        const auto* primary=actual->templ?actual->templ->pattern:nullptr;
+        return index==1&&primary&&primary->owner==ns&&entry->tag&&IsClassTemplate(entry->tag)&&
+            entry->tag->entity==primary&&n->last().has_arguments&&n->last().arguments.size==1&&
+            expected_provider_assertion_arg(n->last().arguments[0],expected_provider_primary_[1]->argument);
+    }
+    // Source-only identity and six exact class layout queries. No global
+    // storage or physical authorization follows; mandatory pending finding.
+    bool expected_provider_layout_declaration(const SimpleDecl& s,const InitDeclarator& i,const Scope* lexical) {
+        if(summaries_||out_.expected_provider_identity_assertions!=1||expected_provider_layout_object_||
+           !lexical||lexical!=graph_.global||s.attributes||s.decomposition||s.declarators.size!=1||
+           !i.declarator||!i.declared||i.declared->kind!=BindingKind::Variable||
+           !i.declared->entity||i.declared->entity->kind!=EntityKind::Variable||
+           !i.initializer||i.initializer->kind!=InitializerKind::Assign||i.initializer->array_copy||
+           !i.initializer->expression||i.initializer->expression->kind!=ExprKind::BracedInit)return false;
+        const auto* b=i.declared;const auto* v=static_cast<const VariableEntity*>(b->entity);
+        const auto* ty=v->type;
+        if(!b->name||b->declared_in!=lexical||v->owner!=lexical||!binding_identity(b)||
+           !v->defined||!v->c_linkage||v->internal_linkage||v->is_thread_local||v->member||
+           v->is_mutable||v->is_static||v->is_inline||v->constructor||v->initializer_pending||
+           v->alignment_request||v->templ||v->uninitialized||v->throwing_initializer||
+           !ty||ty->kind!=TypeKind::Array||ty->bound!=6||ty->function_cv||ty->owner||
+           ty->runtime_array()||ty->c_variably_modified||!checked_type(ty)||
+           !ty->element||ty->element->cv!=kConst||
+           !same_type(ty->element->unqualified,expected_provider_primary_[0]->argument))return false;
+        const auto* entry=graph_.names.find(lexical,b->name);
+        const auto* attrs=graph_.symbol_attributes(v);
+        if(!entry||entry->value!=b||graph_.asm_label(v)||(attrs&&(attrs->weak||attrs->used||attrs->section))||
+           graph_.object_alias_index.find(v)!=PointerMap::kMissing)return false;
+        const auto& list=static_cast<const BracedInitList&>(*i.initializer->expression);
+        if(list.elements.size!=6||list.designators||list.has_c_designators||list.union_member||list.result_source)return false;
+        const ClassEntity* actual[]={expected_provider_primary_[0]->owner,
+            expected_provider_unexpected_->owner,ClassOf(expected_provider_primary_[1]->argument)};
+        for(unsigned j=0;j<6;++j) {
+            const auto* cls=actual[j/2];
+            const auto* e=list.elements[j];
+            if(!cls||!cls->complete||cls->layout!=FactState::Done||!cls->size||!cls->alignment||
+               !e||!e->facts)return false;
+            // Actual sizeof and alignof are distinct syntax node kinds.
+            // Admit only their genuine type-id operands; no arbitrary
+            // expression query or runtime evaluation is permitted.
+            const TypeId* written=nullptr;
+            if(j%2) {
+                if(e->kind!=ExprKind::TypeTrait)return false;
+                const auto& query=static_cast<const TypeTraitExpr&>(*e);
+                if(query.keyword!=TokenKind::KW_ALIGNOF||!query.type||query.operand)return false;
+                written=query.type;
+            }else {
+                if(e->kind!=ExprKind::Sizeof)return false;
+                const auto& query=static_cast<const SizeofExpr&>(*e);
+                if(!query.type||query.operand)return false;
+                written=query.type;
+            }
+            const auto* f=e->facts;
+            const auto* obs=graph_.expected_alternative_observations.layout(e);
+            const auto value=j%2?cls->alignment:cls->size;
+            if(!expected_provider_layout_written(written,j/2,cls)||
+               !obs||obs->owner!=cls||!same_type(obs->operand,cls->type)||obs->bits!=value||
+               !same_type(obs->result,expected_provider_primary_[0]->argument)||
+               f->category!=ValueCategory::PRValue||f->entity||f->value!=value||
+               !same_type(f->type,obs->result))return false;
+            if(const auto* cv=f->conversion) {
+                if(cv->form!=ConversionForm::Standard||cv->rank!=ConversionRank::Exact||
+                   cv->first!=LvalueTransform::None||cv->second!=ValueConversion::None||
+                   cv->constructor||cv->argument||cv->after||cv->ambiguous||cv->temporary||
+                   !cv->target||!cv->result||
+                   !same_type(cv->target->unqualified,obs->result)||!same_type(cv->result->unqualified,obs->result))return false;
+            }
+        }
+        expected_provider_layout_object_=v;expected_provider_layout_location_=s.location;
+        ++out_.expected_provider_layout_objects;out_.expected_provider_layout_queries+=6;
+        return true;
+    }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;
         if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||

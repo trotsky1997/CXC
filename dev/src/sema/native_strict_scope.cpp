@@ -116,6 +116,8 @@ class Check {
     const Binding* expected_provider_task_alias_=nullptr;
     const Binding* expected_provider_result_alias_=nullptr;
     const FunctionEntity* expected_provider_alias_prototypes_[2]={};
+    const VariableEntity* expected_provider_layout_object_=nullptr;
+    uint32_t expected_provider_layout_location_=UINT32_MAX;
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
@@ -2792,7 +2794,10 @@ class Check {
                     } else if(i.declared && i.declared->entity && i.declared->entity->kind==EntityKind::Variable &&
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
-                    else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                    else if(i.initializer || !function(i.declared)) {
+                        if(!expected_provider_layout_declaration(s,i,item.lexical))
+                            unknown(d->location,"global object outside native scalar scope");
+                    }
                     else if(!explicit_abi_supported(function(i.declared)))
                         unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
                 }
@@ -3041,6 +3046,8 @@ public:
             else unknown(unexpected_enrolled_->initializer->location,
                 "unexpected local source rules checked; physical and ABI proof remain unsupported");
         }
+        if(expected_provider_layout_object_)
+            unknown(expected_provider_layout_location_,"expected provider layout object source checked; physical data/ABI proof remains unsupported");
         if(allocation_role_&&!out_.provisional_allocation.function)
             unknown(UINT32_MAX,"no complete provisional allocation source transaction");
         // Independent actual per-TU source enrollment: no diagnostic

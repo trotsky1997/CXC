@@ -2649,6 +2649,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->expected_provider_declaration_aliases+=result.expected_provider_declaration_aliases;
                 strict->expected_provider_alias_prototypes+=result.expected_provider_alias_prototypes;
                 strict->expected_provider_identity_assertions+=result.expected_provider_identity_assertions;
+                strict->expected_provider_layout_objects+=result.expected_provider_layout_objects;
+                strict->expected_provider_layout_queries+=result.expected_provider_layout_queries;
                 strict->unexpected_constraint_observations+=result.unexpected_constraint_observations;
                 strict->unexpected_constraint_complete_suffixes+=result.unexpected_constraint_complete_suffixes;
                 strict->unexpected_constraint_new_demands+=result.unexpected_constraint_new_demands;

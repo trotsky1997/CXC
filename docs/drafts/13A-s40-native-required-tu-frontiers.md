@@ -2195,3 +2195,36 @@ New descriptor correlation actual first ordinary compile rc1
 4.383183740s native_tuple.hpp146:17 invalid comparison, no typed/
 deps/object/link/target/Strict/main. No scope promotion, no replay,
 no full Native generation or combined product.
+
+
+### CP101: actual source layout observation now verified, diagnostic comparison context
+
+Actual prior CP100 incomplete independent source-set32750B retained,
+exact parity2 and diagnostic8, 10 differing; maintenance2 CXX/link1
+22.752473111s compiler37127728B stamps3 unchanged; matching selected
+SDK37853474B .658712584s. Cumulative layout11 scope now actual9/9:
+provider rc1 .278550460s layout1/6 pending3 first provider.cpp10:1
+function result/arity; duplicate layout .271919006s1/6 own refusal;
+wrong order .287748089s0/0; duplicate identity .240929480s and alias
+.270969812s1/6 own refusals; void .268547016s0/0 pending3; prior
+structural .244136312/.263411118s0/0 pending0; contradictory .280766830
+semantic failed. Mandatory physical/ABI pending, no artifacts.
+Actual diagnostic context five actions: tuple and direct rc1
+.590020642/.258554461s, valid rc0 .648464542s ELF5656B; first observer
+escaped byte literal halted after three actual actions. Exact missing-only
+resume actual soft .1.353394006s ELF576B/nonclass .551114351s rc1,
+cumulative5/5 no replay. Sole actual vendor ordinary causal rc1
+7.827758719s native_tuple.hpp146:17, both actual const
+std::vector<unsigned char,std::allocator<unsigned char>> lvalues;
+no semantic admission, no object/link/target/main.
+Actual retained SourceFiles six plus accepted CP100 consumer missing
+link/target2/2 PASS, image151928B link1.842224632s target42 .534464163s,
+25obj6538 checked/5421 applied/2125TLS, 280 paired maps32503B.
+Bounded source/input/memory/facts proof archived independently,
+production source-set/driver/migrated stdin callers pending.
+Actual local stable include order direct4/4, 4097 exact stable rows,
+normal6 mappings591690B, real scratch ENOMEM transaction unchanged;
+actual original includes crossed stable_sort to next append refusal,
+no full formatter source promotion. Stages original3143B actual
+same CP98 ordinary accepted47784B2.036618534s, remaining flow_cpu/
+classify_cpu demands, no solver/link/target. No full Native generation.

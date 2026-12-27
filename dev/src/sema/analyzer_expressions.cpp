@@ -10,6 +10,7 @@
 #include "lex/text_literal.h"
 #include "preprocess/preprocessor.h"
 #include "sema/aggregates.h"
+#include "sema/pretty_function.h"
 #include "sema/string_literals.h"
 
 // Clause 5 typing for the PA7 slice (semantics mode): each analyzed
@@ -1840,6 +1841,28 @@ ExprFacts* Analyzer::comparison(const syntax::BinaryExpr& expr, ExprFacts* left,
 			(IsMemberPointer(composite) || IsNullptrType(composite) ||
 				(c_source_ && (IsNullptrType(lt) || IsNullptrType(rt))))))
 	{
+        // Only the existing hard C++ class-operand failure. Read actual
+        // canonical operand identities/categories, not a new overload or
+        // instantiation query. Soft substitution keeps its exact path.
+        if(semantic()&&!c_source_&&soft_substitution_==0&&left->type&&right->type&&
+           left->type->canonical&&right->type->canonical&&
+           (lt->unqualified->kind==TypeKind::Class||rt->unqualified->kind==TypeKind::Class)) {
+            const auto category=[](ValueCategory value) {
+                switch(value) {
+                case ValueCategory::LValue:return "lvalue";
+                case ValueCategory::XValue:return "xvalue";
+                case ValueCategory::PRValue:return "prvalue";
+                }
+                return "unavailable";
+            };
+            std::string note="comparison operand context: leftType=";
+            note+=PrettyConstructionDiagnosticType(left->type->canonical);
+            note+="; leftCategory=";note+=category(left->category);
+            note+="; rightType=";note+=PrettyConstructionDiagnosticType(right->type->canonical);
+            note+="; rightCategory=";note+=category(right->category);
+            throw SemanticError(expr.location!=0?expr.location:substitution_location_,
+                "invalid operands to a comparison",note);
+        }
 		substitution_error(expr.location, "invalid operands to a comparison");
 		return nullptr;
 	}
@@ -3546,6 +3569,14 @@ ExprFacts* Analyzer::size_of(const syntax::SizeofExpr& expr, Scope* scope)
     if(const auto* frame=expected_alternative_frame();frame&&scope&&scope->kind==ScopeKind::Class&&
        scope->entity==frame->entity&&!expression_operand&&!c_source_)
         graph_.expected_alternative_observations.remember_layout(&expr,frame->entity,type,facts->type,size);
+    else if(semantic()&&!c_source_&&scope&&scope->kind==ScopeKind::Namespace&&!expression_operand&&
+       type&&type->kind==TypeKind::Class&&!type->cv) {
+        const auto* cls=ClassOf(type);
+        // Reuse the existing sparse typed layout evidence; namespace query
+        // owner is its actual queried complete class, not a class frame.
+        if(cls&&cls->complete&&cls->layout==FactState::Done)
+            graph_.expected_alternative_observations.remember_layout(&expr,cls,type,facts->type,size);
+    }
 	return facts;
 }
 

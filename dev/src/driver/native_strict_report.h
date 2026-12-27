@@ -72,6 +72,7 @@ struct NativeStrictReport {
     std::size_t expected_provider_void_forward_observed=0,expected_provider_void_forward_declarations=0;
     std::size_t expected_provider_declaration_aliases=0,expected_provider_alias_prototypes=0;
     std::size_t expected_provider_identity_assertions=0;
+    std::size_t expected_provider_layout_objects=0,expected_provider_layout_queries=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -467,6 +468,8 @@ struct NativeStrictReport {
             << ",\"expectedProviderDeclarationAliases\":" << expected_provider_declaration_aliases
             << ",\"expectedProviderAliasPrototypes\":" << expected_provider_alias_prototypes
             << ",\"expectedProviderIdentityAssertions\":" << expected_provider_identity_assertions
+            << ",\"expectedProviderLayoutObjects\":" << expected_provider_layout_objects
+            << ",\"expectedProviderLayoutQueries\":" << expected_provider_layout_queries
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands
