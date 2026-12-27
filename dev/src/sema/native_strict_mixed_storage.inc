@@ -63,11 +63,13 @@
     // Only the actual provider result's selected union primary. No
     // mixed runtime map or generic union demand is enrolled.
     bool grouped_expected_storage_template(const TemplateDecl& t,const Scope* lexical) {
-        if(!summaries_||!grouped_observation_||!grouped_expected_||!grouped_expected_->provider||
-           !expected_provider_primary_[0]||!expected_provider_primary_[1]||
-           grouped_observation_->provider_storage_declarations)return false;
-        const auto& rows=grouped_expected_->provider_plan.returns;
-        const auto* first=rows[0].storage;
+        if(!summaries_||!grouped_observation_||!grouped_expected_||
+           !expected_provider_primary_[0]||!expected_provider_primary_[1])return false;
+        const bool provider=grouped_expected_->provider;
+        auto& declarations=provider?grouped_observation_->provider_storage_declarations:grouped_observation_->caller_storage_declarations;
+        auto& members=provider?grouped_observation_->provider_storage_members:grouped_observation_->caller_storage_members;
+        if(declarations)return false;
+        const auto* first=provider?grouped_expected_->provider_plan.returns[0].storage:grouped_expected_->caller_plan.reads[0].storage;
         const auto* selected=first?ClassOf(first->type):nullptr;
         const auto* f=selected?selected->templ:nullptr;
         const auto* primary=f?f->pattern:nullptr;
@@ -93,16 +95,21 @@
             if(!variable->member||variable->is_static||variable->is_mutable||variable->member_initializer||
                variable->alignment_request||variable->data_member!=m)return false;
         }
-        for(const auto& row:rows)
-            if(row.storage!=first||row.result!=expected_provider_primary_[0]->owner||
-               !row.active||row.active->data_member!=concrete[row.enumerator?1:0])return false;
+        if(provider) {
+            for(const auto& row:grouped_expected_->provider_plan.returns)
+                if(row.storage!=first||row.result!=expected_provider_primary_[0]->owner||
+                   !row.active||row.active->data_member!=concrete[row.enumerator?1:0])return false;
+        } else {
+            for(const auto& row:grouped_expected_->caller_plan.reads)
+                if(row.storage!=first||!row.owner||ClassOf(row.owner->type)!=expected_provider_primary_[0]->owner||
+                   !row.active||row.guard_bit>1||row.active->data_member!=concrete[row.guard_bit?0:1])return false;
+        }
         const auto* match=match_mixed_union_pattern(t);
         if(match!=primary)return false;
         const auto* p=primary->members;
         for(unsigned i=0;i<2;++i,p=p->next)
             if(!p||!p->variable||p->variable->name!=concrete[i]->variable->name)return false;
-        ++grouped_observation_->provider_storage_declarations;
-        grouped_observation_->provider_storage_members+=2;
+        ++declarations;members+=2;
         return true;
     }
     bool type_only_mixed_union_alias(const Binding* binding) {

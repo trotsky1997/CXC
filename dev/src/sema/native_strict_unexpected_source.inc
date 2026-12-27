@@ -90,10 +90,78 @@
     // permission. Observe the two selected guide arguments again directly
     // from the exact Return expressions. No lookup creates a specialization.
     bool expected_provider_declaration_scope() const {
-        return !summaries_||(grouped_observation_&&grouped_expected_&&grouped_expected_->provider);
+        return !summaries_||(grouped_observation_&&grouped_expected_);
+    }
+    bool prepare_expected_primary_pair(const ClassEntity* result,const Type* error_type) {
+        const auto* rf=result?result->templ:nullptr;
+        const auto& pair=graph_.expected_primary_constraint_observations.rows();
+        if(!rf||rf->role!=TemplateRole::Specialization||rf->dependent||rf->partial||
+           rf->explicit_specialization||rf->explicit_instantiation||rf->extern_instantiation||rf->alias_stand_in||
+           !rf->pattern||rf->argument_count!=2||!rf->arguments||pair.size()!=2)return false;
+        const ExpectedPrimaryConstraintObservation* own[2]={};
+        for(const auto& q:pair) {
+            if(q.owner!=result||q.ordinal>1||own[q.ordinal]||!q.pattern||!q.copy||
+               !q.original||!q.concrete||q.original==q.concrete||!q.selected||
+               q.bits!=1||!q.complete_suffix||q.new_demands!=1||q.consumed!=1||
+               q.consumed_member!=q.selected||q.prior_demands||q.prior_storage_read||
+               analyzer_.read_through_storage(q.selected)||
+               !same_type(q.argument,rf->arguments[q.ordinal])||
+               graph_.expected_primary_constraint_observations.find(q.concrete)!=&q)return false;
+            for(const auto* v:analyzer_.demanded_variables())if(v==q.selected)return false;
+            own[q.ordinal]=&q;
+        }
+        if(!own[0]||!own[1]||own[0]->pattern!=own[1]->pattern||own[0]->copy!=own[1]->copy||
+           own[0]->pattern==own[0]->copy||own[0]->selected==own[1]->selected||
+           own[0]->original==own[1]->original||own[0]->concrete==own[1]->concrete||
+           own[0]->pattern->members.size<2||own[0]->copy->members.size<2||
+           own[0]->pattern->members[0]!=own[0]->original||own[0]->pattern->members[1]!=own[1]->original||
+           own[0]->copy->members[0]!=own[0]->concrete||own[0]->copy->members[1]!=own[1]->concrete||
+           !same_type(own[1]->argument,error_type))return false;
+        expected_provider_primary_[0]=own[0];expected_provider_primary_[1]=own[1];
+        return true;
+    }
+    void prepare_grouped_caller_primary() {
+        const auto& rows=grouped_expected_->caller_plan.reads;
+        const auto* result=rows[0].owner?ClassOf(rows[0].owner->type):nullptr;
+        if(!grouped_expected_->record||!prepare_expected_primary_pair(result,grouped_expected_->record->type))return;
+        // An actual concrete alias of the selected expected class names
+        // the inert unexpected<E> specialization in this graph. No lookup
+        // creates an instantiation, and caller CTAD is never inferred.
+        if(graph_.unexpected_guide_observations.selection_count())return;
+        const auto* written=graph_.unexpected_guide_observations.sole_written();
+        const auto* primary=written?written->owner:nullptr;
+        const auto* pair=expected_provider_primary_[0];
+        const auto* expected_primary=result->templ->pattern;
+        if(!primary||!written->function||!written->declaration||primary->owner!=expected_primary->owner||
+           !pair->pattern||!pair->copy||pair->pattern->members.size!=pair->copy->members.size||
+           !expected_primary->templ||!expected_primary->templ->head||expected_primary->templ->head->count!=2)return;
+        const auto* head=expected_primary->templ->head;
+        if(!head->parameters||!head->parameters[1]||!head->parameters[1]->name)return;
+        unsigned matched=0;
+        for(unsigned i=0;i<pair->copy->members.size;++i) {
+            const auto* original=pair->pattern->members[i];const auto* clone=pair->copy->members[i];
+            if(!original||!clone||original->kind!=DeclKind::Alias||clone->kind!=DeclKind::Alias)continue;
+            const auto& a=static_cast<const AliasDecl&>(*original);const auto& ca=static_cast<const AliasDecl&>(*clone);
+            const auto* b=ca.declared;const auto* ty=b?b->type:nullptr;
+            const auto* cl=ty?ClassOf(ty):nullptr;const auto* f=cl?cl->templ:nullptr;
+            if(!f||f->pattern!=primary)continue;
+            const auto* name=transform_name(a.type);
+            if(++matched!=1||a.attributes||ca.attributes||a.name!=ca.name||!b||b->kind!=BindingKind::TypeAlias||
+               b->declared_in!=result->scope||!b->entity||b->entity->owner!=result->scope||!binding_identity(b)||
+               !name||name->global||name->dependent_qualifier||name->components.size!=1||
+               name->last().identifier!=primary->name||!name->last().has_arguments||name->last().arguments.size!=1||
+               !selector_written_type_arg(name->last().arguments[0],head->parameters[1]->name)||
+               f->role!=TemplateRole::Specialization||f->dependent||f->partial||f->explicit_specialization||
+               f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
+               f->argument_count!=1||!f->arguments||!same_type(f->arguments[0],expected_provider_primary_[1]->argument))return;
+        }
+        if(matched!=1)return;
+        expected_caller_unexpected_primary_=primary;
+        expected_provider_guide_=written;
     }
     void prepare_expected_provider_unexpected(const TranslationUnit& tree) {
         if(!expected_provider_declaration_scope()||allocation_role_||unexpected_enrolled_)return;
+        if(summaries_&&!grouped_expected_->provider){prepare_grouped_caller_primary();return;}
         const auto& rows=graph_.unexpected_constraint_observations.rows();
         if(rows.size()!=1||graph_.unexpected_guide_observations.selection_count()!=2)return;
         const auto& x=rows[0];
@@ -130,45 +198,22 @@
         if(count!=2||!written)return;
         expected_provider_unexpected_=&x;expected_provider_guide_=written;
         for(unsigned i=0;i<2;++i)expected_provider_selections_[i]=selections[i];
-        const auto* result=plan.returns[0].result;
-        const auto* rf=result?result->templ:nullptr;
-        const auto& pair=graph_.expected_primary_constraint_observations.rows();
-        if(!rf||rf->role!=TemplateRole::Specialization||rf->dependent||rf->partial||
-           rf->explicit_specialization||rf->explicit_instantiation||rf->extern_instantiation||rf->alias_stand_in||
-           !rf->pattern||rf->argument_count!=2||!rf->arguments||pair.size()!=2)return;
-        const ExpectedPrimaryConstraintObservation* own[2]={};
-        for(const auto& q:pair) {
-            if(q.owner!=result||q.ordinal>1||own[q.ordinal]||!q.pattern||!q.copy||
-               !q.original||!q.concrete||q.original==q.concrete||!q.selected||
-               q.bits!=1||!q.complete_suffix||q.new_demands!=1||q.consumed!=1||
-               q.consumed_member!=q.selected||q.prior_demands||q.prior_storage_read||
-               analyzer_.read_through_storage(q.selected)||
-               !same_type(q.argument,rf->arguments[q.ordinal])||
-               graph_.expected_primary_constraint_observations.find(q.concrete)!=&q)return;
-            for(const auto* v:analyzer_.demanded_variables())if(v==q.selected)return;
-            own[q.ordinal]=&q;
-        }
-        if(!own[0]||!own[1]||own[0]->pattern!=own[1]->pattern||own[0]->copy!=own[1]->copy||
-           own[0]->pattern==own[0]->copy||own[0]->selected==own[1]->selected||
-           own[0]->original==own[1]->original||own[0]->concrete==own[1]->concrete||
-           own[0]->pattern->members.size<2||own[0]->copy->members.size<2||
-           own[0]->pattern->members[0]!=own[0]->original||own[0]->pattern->members[1]!=own[1]->original||
-           own[0]->copy->members[0]!=own[0]->concrete||own[0]->copy->members[1]!=own[1]->concrete||
-           !same_type(own[1]->argument,x.argument))return;
-        expected_provider_primary_[0]=own[0];expected_provider_primary_[1]=own[1];
+        if(!prepare_expected_primary_pair(plan.returns[0].result,x.argument))return;
         expected_provider_plan_=plan;
     }
     bool expected_provider_unexpected_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* x=expected_provider_unexpected_;
         const auto* written=expected_provider_guide_;
-        if(!x||!written||!expected_provider_declaration_scope()||!t.parameters||t.parameters->parameters.size!=1||
+        const bool caller=expected_caller_unexpected_primary_!=nullptr;
+        if((!caller&&!x)||!written||!expected_provider_declaration_scope()||!t.parameters||t.parameters->parameters.size!=1||
            TemplateConstraint(t)||!t.declaration||!lexical||lexical->kind!=ScopeKind::Namespace)return false;
         const auto* wp=t.parameters->parameters[0];
         if(!wp||wp->kind!=TemplateParameterKind::Type||wp->pack||wp->default_type||!wp->name)return false;
         const auto* primary=written->owner;
         const auto* cf=primary?primary->templ:nullptr;
-        if(!primary||x->owner->templ->pattern!=primary||primary->owner!=lexical||
-           !cf||!cf->head||!cf->definition_parameters||cf->definition!=x->pattern||
+        if(!primary||(caller?primary!=expected_caller_unexpected_primary_:x->owner->templ->pattern!=primary)||
+           primary->owner!=lexical||!cf||!cf->head||!cf->definition_parameters||!cf->definition||
+           (!caller&&cf->definition!=x->pattern)||
            !primary->scope||primary->scope->entity!=primary||cf->role!=TemplateRole::Template||
            cf->partials||cf->partial_positions||cf->explicit_specialization||cf->explicit_instantiation||
            cf->extern_instantiation||cf->alias_stand_in||!primary->name)return false;
@@ -177,7 +222,7 @@
         if(t.declaration->kind==DeclKind::Class) {
             const auto& decl=static_cast<const ClassDecl&>(*t.declaration);
             if(out_.expected_provider_unexpected_primaries||decl.specifier.kind!=DeclSpecKind::Class||
-               decl.specifier.class_specifier!=x->pattern||
+               decl.specifier.class_specifier!=cf->definition||
                cf->head->count!=1||cf->head->trailing_pack!=1||!cf->head->parameters||
                !selector_type_head(wp,cf->head->parameters[0],cf->definition_parameters,0,false,
                    cf->head->defaults?cf->head->defaults[0]:nullptr,
@@ -191,6 +236,13 @@
         if(!h||h->count!=1||h->trailing_pack!=1||!h->parameters||!h->parameters[0]||
            h->parameters[0]->name!=wp->name||!ft||ft->param_count!=1||ft->variadic||
            !same_type(ft->params[0],h->parameters[0]->type))return false;
+        if(caller) {
+            const auto* result=ClassOf(ft->element);const auto* rf=result?result->templ:nullptr;
+            if(!rf||rf->pattern!=primary||rf->argument_count!=1||!rf->arguments||
+               !same_type(rf->arguments[0],h->parameters[0]->type)||
+               graph_.unexpected_guide_observations.selection_count())return false;
+            ++out_.expected_provider_unexpected_guides;return true;
+        }
         for(const auto* selected:expected_provider_selections_) {
             const auto* st=selected&&selected->selected&&selected->selected->type?
                 selected->selected->type->canonical:nullptr;
@@ -388,7 +440,7 @@
     }
     bool expected_provider_identity_assertion(const StaticAssertDecl& d,const Scope* lexical) {
         const auto* q=expected_provider_primary_[0];const auto* b=expected_provider_result_alias_;
-        if(!q||!b||!expected_provider_declaration_scope()||out_.expected_provider_declaration_aliases!=2||
+        if(!q||!b||!expected_provider_declaration_scope()||(summaries_&&!grouped_expected_->provider)||out_.expected_provider_declaration_aliases!=2||
            out_.expected_provider_alias_prototypes!=2||out_.expected_provider_identity_assertions||
            !lexical||lexical!=graph_.global||d.has_message||!d.condition||
            d.condition->kind!=ExprKind::BuiltinTrait)return false;
@@ -439,7 +491,7 @@
     // Source-only identity and six exact class layout queries. No global
     // storage or physical authorization follows; mandatory pending finding.
     bool expected_provider_layout_declaration(const SimpleDecl& s,const InitDeclarator& i,const Scope* lexical) {
-        if(!expected_provider_declaration_scope()||out_.expected_provider_identity_assertions!=1||expected_provider_layout_object_)return false;
+        if(!expected_provider_declaration_scope()||(summaries_&&!grouped_expected_->provider)||out_.expected_provider_identity_assertions!=1||expected_provider_layout_object_)return false;
         const std::array<const ClassEntity*,3> actual{expected_provider_primary_[0]->owner,
             expected_provider_unexpected_->owner,ClassOf(expected_provider_primary_[1]->argument)};
         const auto site=ObserveNativeExpectedLayoutCore(graph_,s,i,lexical,actual,expected_provider_primary_[0]->argument,

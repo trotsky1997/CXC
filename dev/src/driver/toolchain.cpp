@@ -2511,15 +2511,48 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->grouped_expected_provider_identity_assertions+=grouped_declarations.provider_identity_assertions;
                 strict->grouped_expected_provider_layout_objects+=grouped_declarations.provider_layout_objects;
                 strict->grouped_expected_provider_layout_queries+=grouped_declarations.provider_layout_queries;
+                strict->grouped_expected_caller_storage_declarations+=grouped_declarations.caller_storage_declarations;
+                strict->grouped_expected_caller_storage_members+=grouped_declarations.caller_storage_members;
+                strict->grouped_expected_caller_unexpected_primaries+=grouped_declarations.caller_unexpected_primaries;
+                strict->grouped_expected_caller_unexpected_guides+=grouped_declarations.caller_unexpected_guides;
+                strict->grouped_expected_caller_unexpected_selections+=grouped_declarations.caller_unexpected_selections;
+                strict->grouped_expected_caller_primary_declarations+=grouped_declarations.caller_primary_declarations;
+                strict->grouped_expected_caller_primary_constraints+=grouped_declarations.caller_primary_constraints;
+                strict->grouped_expected_caller_void_forward_observed+=grouped_declarations.caller_void_forward_observed;
+                strict->grouped_expected_caller_void_forward_declarations+=grouped_declarations.caller_void_forward_declarations;
+                strict->grouped_expected_caller_declaration_aliases+=grouped_declarations.caller_declaration_aliases;
+                strict->grouped_expected_caller_alias_prototypes+=grouped_declarations.caller_alias_prototypes;
+                const auto& caller_source=grouped_declarations.caller_source;
+                if(caller_source.status!=sema::NativeStrictGroupedSourceStatus::NotApplicable) {
+                    if(strict->grouped_expected_caller_source_status!="not-applicable")
+                        throw InvocationError("duplicate grouped expected caller source role");
+                    strict->grouped_expected_caller_source_status=
+                        caller_source.status==sema::NativeStrictGroupedSourceStatus::VerifiedPending?"verified-pending":"refused";
+                    strict->grouped_expected_caller_source_failure=caller_source.failure?caller_source.failure:"";
+                    strict->grouped_expected_caller_source_demand_observed=caller_source.demand_observed;
+                    strict->grouped_expected_caller_source_definitions=caller_source.definitions;
+                    strict->grouped_expected_caller_source_roles=caller_source.roles;
+                    strict->grouped_expected_caller_source_external_providers=caller_source.external_providers;
+                    strict->grouped_expected_caller_source_root_demands=caller_source.root_demands;
+                    strict->grouped_expected_caller_source_member_demands=caller_source.member_demands;
+                    strict->grouped_expected_caller_source_distinct_demands=caller_source.distinct_demands;
+                    strict->grouped_expected_caller_source_lists=caller_source.lists;
+                    strict->grouped_expected_caller_source_guard_trap_edges=caller_source.guard_trap_edges;
+                    strict->grouped_expected_caller_source_functions=caller_source.functions;
+                    strict->grouped_expected_caller_source_owners=caller_source.owners;
+                    strict->grouped_expected_caller_source_guards=caller_source.guards;
+                    strict->grouped_expected_caller_source_reads=caller_source.reads;
+                    strict->grouped_expected_caller_source_returns=caller_source.returns;
+                }
                 const auto& provider_source=grouped_declarations.provider_source;
-                if(provider_source.status!=sema::NativeStrictGroupedProviderSourceStatus::NotApplicable) {
+                if(provider_source.status!=sema::NativeStrictGroupedSourceStatus::NotApplicable) {
                     if(strict->grouped_expected_provider_source_status!="not-applicable") {
                         if(!expected_collection||!expected_collection->caller_attempted)
                             throw InvocationError("duplicate grouped expected provider source role");
                         result.findings.push_back({"CXN0001","second grouped expected diagnostic source has provider role, not caller",kNoLocation,true});
                     }else {
                         strict->grouped_expected_provider_source_status=
-                            provider_source.status==sema::NativeStrictGroupedProviderSourceStatus::VerifiedPending?
+                            provider_source.status==sema::NativeStrictGroupedSourceStatus::VerifiedPending?
                             "verified-pending":"refused";
                         strict->grouped_expected_provider_source_failure=provider_source.failure?provider_source.failure:"";
                         strict->grouped_expected_provider_source_demand_observed=provider_source.demand_observed;

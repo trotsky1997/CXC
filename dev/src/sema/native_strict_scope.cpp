@@ -98,6 +98,7 @@ struct GroupedExpectedDeclarationWitness {
     uint32_t location=UINT32_MAX;
     bool provider=false;
     NativeExpectedProviderPlan provider_plan{};
+    NativeExpectedProjectionPlan caller_plan{};
 };
 bool grouped_expected_error_fields(GroupedExpectedDeclarationWitness& out,
     const Entity* k,const Entity* i) {
@@ -120,7 +121,7 @@ bool grouped_expected_error_fields(GroupedExpectedDeclarationWitness& out,
     out.enumeration=en;out.record=cls;out.kind=kind;out.index=index;return true;
 }
 GroupedExpectedDeclarationWitness grouped_expected_declaration_witness(const TranslationUnit& tree,
-    const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end) {
+    const SemanticGraph& graph,Analyzer& analyzer,uint32_t builtin_begin,uint32_t builtin_end) {
     GroupedExpectedDeclarationWitness out;
     if(graph.expected_primary_constraint_observations.rows().empty())return {};
     // Existing exact provider plan needs completed actual layout; no
@@ -143,30 +144,39 @@ GroupedExpectedDeclarationWitness grouped_expected_declaration_witness(const Tra
         if(errors!=2||values!=1||enumerators!=3)return {};
         out.provider=true;out.provider_plan=plan;return out;
     }
-    // Existing actual complete guarded source rows only, no layout
-    // request, forced destructor or cross-unit provider inference.
-    NativeExpectedPointerVisitor visitor(graph,builtin_begin,builtin_end,true);
-    const auto walked=WalkEditorFacts(tree,visitor,{131072});const auto& rows=visitor.callers();
-    if(!walked.complete||visitor.truncated()||rows.size()!=4)return {};
-    unsigned values=0,errors=0,ordinals=0;
-    for(unsigned i=0;i<rows.size();++i) {
-        const auto& row=rows[i];
-        if(!row.verified||!row.caller||!row.expected_class||!row.destination||!row.callee||
-           row.caller!=rows[0].caller||row.expected_class!=rows[0].expected_class||
-           !row.lexical_initializer||!row.lexical_scope||row.lexical_scope!=rows[0].lexical_scope||
-           !row.lexical_dtors[0]||!row.lexical_dtors[1]||!row.lexical_dtors[2]||
-           row.lexical_ordinal>=4||(ordinals&(1u<<row.lexical_ordinal))||row.guard_bit>1)return {};
-        for(unsigned j=0;j<i;++j)if(row.destination==rows[j].destination)return {};
-        ordinals|=1u<<row.lexical_ordinal;
-        if(row.guard_bit==1) {
-            if(row.read_count!=1||row.leaf0||row.leaf1)return {};
-            ++values;
-        } else {
-            if(row.read_count!=2||!grouped_expected_error_fields(out,row.leaf0,row.leaf1))return {};
-            ++errors;if(out.location==UINT32_MAX)out.location=row.point;
+    // One existing whole caller plan: it performs the bounded complete
+    // ordinary layout request only after its genuine source shape check.
+    NativeExpectedProjectionPlan caller;
+    NativeExpectedProjectionDiagnostic diagnostic;
+    if(!BuildNativeExpectedProjectionPlan(tree,graph,builtin_begin,builtin_end,caller,diagnostic,
+        [&](const Type* type,uint64_t& size,uint64_t& align){return analyzer.object_layout(type,size,align);}))return {};
+    const auto* first=caller.reads[0].owner;
+    unsigned ordinals=0,values=0,errors=0;
+    const VariableEntity* owners[4]={};
+    unsigned counts[4]={},bits[4]={};
+    for(const auto& row:caller.reads) {
+        if(!row.owner||!first||ClassOf(row.owner->type)!=ClassOf(first->type)||
+           !row.function||row.function!=caller.reads[0].function||row.lexical_ordinal>=4||
+           row.guard_bit>1||!row.lexical_initializer||!row.lexical_scope||
+           row.lexical_scope!=caller.reads[0].lexical_scope||
+           !row.lexical_dtors[0]||!row.lexical_dtors[1]||!row.lexical_dtors[2])return {};
+        const unsigned i=row.lexical_ordinal;
+        if(owners[i]&&(owners[i]!=row.owner||bits[i]!=row.guard_bit))return {};
+        owners[i]=row.owner;bits[i]=row.guard_bit;++counts[i];ordinals|=1u<<i;
+        if(!row.guard_bit) {
+            const auto* record=row.active?ClassOf(row.active->type):nullptr;
+            if(!record||!record->members||!record->members->next||
+               !grouped_expected_error_fields(out,record->members->variable,record->members->next->variable))return {};
+            if(out.location==UINT32_MAX)out.location=row.leaf->location;
         }
     }
+    for(unsigned i=0;i<4;++i) {
+        if(!owners[i]||counts[i]!=(bits[i]?1u:2u))return {};
+        for(unsigned j=0;j<i;++j)if(owners[i]==owners[j])return {};
+        if(bits[i])++values;else ++errors;
+    }
     if(values!=2||errors!=2||ordinals!=15)return {};
+    out.caller_plan=caller;
     return out;
 }
 
@@ -195,7 +205,7 @@ class Check {
     const NativeStrictSummarySet* summaries_;
     const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
     NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
-    bool grouped_provider_runtime_ready_=false;
+    bool grouped_provider_runtime_ready_=false,grouped_caller_runtime_ready_=false,grouped_caller_body_checked_=false;
     std::unordered_set<const ClassEntity*> grouped_independent_records_;
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
@@ -212,6 +222,7 @@ class Check {
     std::array<uint64_t,6> expected_provider_layout_values_{};
     const NativeStrictExpectedProviderSource* expected_provider_witness_=nullptr;
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
+    const ClassEntity* expected_caller_unexpected_primary_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
     const FunctionEntity* allocation_provider_=nullptr;
@@ -3048,7 +3059,7 @@ class Check {
     void prepare_grouped_provider_runtime() {
         if(!summaries_||!grouped_observation_||!grouped_expected_||!grouped_expected_->provider)return;
         auto& role=grouped_observation_->provider_source;
-        role.status=NativeStrictGroupedProviderSourceStatus::Refused;
+        role.status=NativeStrictGroupedSourceStatus::Refused;
         role.failure="provider-declarations-refused";
         if(exhausted_||!out_.findings.empty())return;
         role.failure="provider-declarations-incomplete";
@@ -3088,10 +3099,75 @@ class Check {
            order_.size()!=3||definitions_.size()!=3)return;
         role.functions=out_.expected_provider_source_functions;role.returns=out_.expected_provider_source_returns;
         role.errors=out_.expected_provider_source_errors;role.values=out_.expected_provider_source_values;
-        role.status=NativeStrictGroupedProviderSourceStatus::VerifiedPending;role.failure=nullptr;
+        role.status=NativeStrictGroupedSourceStatus::VerifiedPending;role.failure=nullptr;
         const auto before=out_.findings.size();
         unknown(grouped_expected_->location,"grouped expected provider whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
         role.mark_pending(NativeStrictGroupedProviderPending::WholeRole,before,out_.findings.size());
+    }
+    void prepare_grouped_caller_runtime() {
+        if(!summaries_||!grouped_observation_||!grouped_expected_||grouped_expected_->provider)return;
+        auto& role=grouped_observation_->caller_source;
+        role.status=NativeStrictGroupedSourceStatus::Refused;role.failure="caller-declarations-refused";
+        if(exhausted_||!out_.findings.empty())return;
+        role.failure="caller-declarations-incomplete";
+        if(!expected_provider_primary_[0]||!expected_provider_primary_[1]||!expected_caller_unexpected_primary_||
+           !expected_provider_task_alias_||!expected_provider_result_alias_||
+           !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]||
+           grouped_observation_->enum_declarations!=1||grouped_observation_->enumerators!=2||
+           grouped_observation_->record_declarations!=1||grouped_observation_->record_fields!=2||
+           grouped_observation_->caller_storage_declarations!=1||grouped_observation_->caller_storage_members!=2||
+           out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
+           out_.expected_provider_unexpected_selections||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_observed!=1||
+           out_.expected_provider_void_forward_declarations!=1||out_.expected_provider_declaration_aliases!=2||
+           out_.expected_provider_alias_prototypes!=2)return;
+        const auto runtime=observe_grouped_expected_runtime(graph_,analyzer_,order_,nullptr,&grouped_expected_->caller_plan);
+        role.definitions=runtime.source_definitions;role.roles=runtime.roles;role.external_providers=runtime.external_providers;
+        role.root_demands=runtime.root_demands;role.member_demands=runtime.member_demands;role.distinct_demands=runtime.distinct_demands;
+        role.lists=runtime.lists;role.guard_trap_edges=runtime.guard_trap_edges;role.demand_observed=runtime.observed();
+        if(!runtime.observed()) {
+            role.failure=runtime.error?runtime.error:"caller-runtime-demand-refused";
+            unknown(grouped_expected_->location,role.failure);return;
+        }
+        grouped_caller_runtime_ready_=true;role.failure="caller-body-reconciliation";
+    }
+    bool grouped_caller_function_source(const FunctionEntity* f,const Definition& d) {
+        if(!grouped_caller_runtime_ready_||grouped_caller_body_checked_||!f||!global_main(f)||
+           order_.size()!=1||definitions_.size()!=1||f!=order_[0]||
+           f->owner!=graph_.global||!f->defined||f->member||f->templated||f->instantiated||
+           f->is_consteval||f->is_constexpr||f->deleted||f->internal_linkage||!f->scope||f->scope->entity!=f||
+           !f->body||d.body!=f->body||!f->body->body||f->body->body->items.size!=9||
+           !f->type||!f->type->canonical)return false;
+        const auto* sig=f->type->canonical;
+        if(sig->kind!=TypeKind::Function||sig->param_count||sig->variadic||
+           !expected_provider_int32(sig->element)||!checked_type(sig))return false;
+        const auto& rows=grouped_expected_->caller_plan.reads;
+        unsigned owners=0;
+        for(const auto& row:rows) {
+            if(row.function!=f||row.lexical_ordinal>=4||!row.owner||!row.leaf||
+               !row.lexical_initializer||!row.lexical_scope||row.lexical_scope->parent!=f->scope)return false;
+            owners|=1u<<row.lexical_ordinal;
+        }
+        if(owners!=15)return false;
+        // Existing exact whole ProjectionPlan checked all nine actual body
+        // statements, lexical owner/guard associations and selected read
+        // leaves; the independent live demand audit covered selected calls.
+        grouped_caller_body_checked_=true;return true;
+    }
+    void finish_grouped_caller_runtime() {
+        if(!grouped_caller_runtime_ready_)return;
+        auto& role=grouped_observation_->caller_source;
+        if(exhausted_||!out_.findings.empty()||!grouped_caller_body_checked_||order_.size()!=1||definitions_.size()!=1)return;
+        const auto& reads=grouped_expected_->caller_plan.reads;
+        unsigned seen=0;
+        for(const auto& row:reads) {
+            const auto bit=1u<<row.lexical_ordinal;
+            if(!(seen&bit)){seen|=bit;++role.owners;}
+        }
+        role.functions=order_.size();role.guards=(order_[0]->body->body->items.size-1)/2;
+        role.reads=reads.size();role.returns=role.guards+1;
+        role.status=NativeStrictGroupedSourceStatus::VerifiedPending;role.failure=nullptr;
+        unknown(grouped_expected_->location,"grouped expected caller whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
@@ -3168,6 +3244,9 @@ public:
         if(expected_provider_unexpected_&&(out_.expected_provider_unexpected_primaries!=1||
            out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections!=2))
             unknown(UINT32_MAX,"expected provider unexpected declaration reconciliation failed");
+        if(expected_caller_unexpected_primary_&&(out_.expected_provider_unexpected_primaries!=1||
+           out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections))
+            unknown(UINT32_MAX,"expected caller inert unexpected declaration reconciliation failed");
         if(expected_provider_primary_[0]&&(out_.expected_provider_primary_declarations!=1||
            out_.expected_provider_primary_constraints!=2))
             unknown(UINT32_MAX,"expected provider primary declaration reconciliation failed");
@@ -3184,6 +3263,7 @@ public:
             else out_.provisional_allocation_role_declarations=2;
         }
         prepare_grouped_provider_runtime();
+        prepare_grouped_caller_runtime();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
@@ -3220,6 +3300,7 @@ public:
                 // required source-pending and physical data findings below.
                 continue;
             }
+            if(out_.findings.empty()&&grouped_caller_function_source(f,definition))continue;
             const auto admitted_value=[&](const Type* t,bool allow_void=false) {
                 return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&(wide_unsigned(t)||wide_signed(t)));
             };
@@ -3264,6 +3345,7 @@ public:
         check_inert_demands();
         deny_cycles();
         finish_grouped_provider_runtime();
+        finish_grouped_caller_runtime();
         if(unexpected_enrolled_) {
             if(out_.unexpected_local_plans.size()!=1||
                !(out_.unexpected_local_plans[0]==*unexpected_enrolled_)||
@@ -3385,22 +3467,22 @@ NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::Trans
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
     const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation) {
     observation={};
-    const auto witness=grouped_expected_declaration_witness(tree,graph,builtin_begin,builtin_end);
+    const auto witness=grouped_expected_declaration_witness(tree,graph,analyzer,builtin_begin,builtin_end);
     const bool expected=witness.enumeration&&witness.record;
     if(expected) {
         if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
     }
     auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation)
         .run(tree,builtin_begin,builtin_end);
-    observation.provider_unexpected_primaries=result.expected_provider_unexpected_primaries;result.expected_provider_unexpected_primaries=0;
-    observation.provider_unexpected_guides=result.expected_provider_unexpected_guides;result.expected_provider_unexpected_guides=0;
-    observation.provider_unexpected_selections=result.expected_provider_unexpected_selections;result.expected_provider_unexpected_selections=0;
-    observation.provider_primary_declarations=result.expected_provider_primary_declarations;result.expected_provider_primary_declarations=0;
-    observation.provider_primary_constraints=result.expected_provider_primary_constraints;result.expected_provider_primary_constraints=0;
-    observation.provider_void_forward_observed=result.expected_provider_void_forward_observed;result.expected_provider_void_forward_observed=0;
-    observation.provider_void_forward_declarations=result.expected_provider_void_forward_declarations;result.expected_provider_void_forward_declarations=0;
-    observation.provider_declaration_aliases=result.expected_provider_declaration_aliases;result.expected_provider_declaration_aliases=0;
-    observation.provider_alias_prototypes=result.expected_provider_alias_prototypes;result.expected_provider_alias_prototypes=0;
+    if(witness.provider)observation.provider_unexpected_primaries=result.expected_provider_unexpected_primaries;else observation.caller_unexpected_primaries=result.expected_provider_unexpected_primaries;result.expected_provider_unexpected_primaries=0;
+    if(witness.provider)observation.provider_unexpected_guides=result.expected_provider_unexpected_guides;else observation.caller_unexpected_guides=result.expected_provider_unexpected_guides;result.expected_provider_unexpected_guides=0;
+    if(witness.provider)observation.provider_unexpected_selections=result.expected_provider_unexpected_selections;else observation.caller_unexpected_selections=result.expected_provider_unexpected_selections;result.expected_provider_unexpected_selections=0;
+    if(witness.provider)observation.provider_primary_declarations=result.expected_provider_primary_declarations;else observation.caller_primary_declarations=result.expected_provider_primary_declarations;result.expected_provider_primary_declarations=0;
+    if(witness.provider)observation.provider_primary_constraints=result.expected_provider_primary_constraints;else observation.caller_primary_constraints=result.expected_provider_primary_constraints;result.expected_provider_primary_constraints=0;
+    if(witness.provider)observation.provider_void_forward_observed=result.expected_provider_void_forward_observed;else observation.caller_void_forward_observed=result.expected_provider_void_forward_observed;result.expected_provider_void_forward_observed=0;
+    if(witness.provider)observation.provider_void_forward_declarations=result.expected_provider_void_forward_declarations;else observation.caller_void_forward_declarations=result.expected_provider_void_forward_declarations;result.expected_provider_void_forward_declarations=0;
+    if(witness.provider)observation.provider_declaration_aliases=result.expected_provider_declaration_aliases;else observation.caller_declaration_aliases=result.expected_provider_declaration_aliases;result.expected_provider_declaration_aliases=0;
+    if(witness.provider)observation.provider_alias_prototypes=result.expected_provider_alias_prototypes;else observation.caller_alias_prototypes=result.expected_provider_alias_prototypes;result.expected_provider_alias_prototypes=0;
     observation.provider_identity_assertions=result.expected_provider_identity_assertions;result.expected_provider_identity_assertions=0;
     observation.provider_layout_objects=result.expected_provider_layout_objects;result.expected_provider_layout_objects=0;
     observation.provider_layout_queries=result.expected_provider_layout_queries;result.expected_provider_layout_queries=0;

@@ -397,6 +397,9 @@ struct UnexpectedGuideObservations {
         selected_sites.set(arg,static_cast<uint32_t>(selections.size()));
         selections.push_back({owner,declared,selected,arg,result,location});
     }
+    const Written* sole_written()const {
+        return written.size()==1&&written[0].owner?&written[0]:nullptr;
+    }
     uint64_t declaration_count()const {uint64_t n=0;for(const auto& x:written)if(x.owner)++n;return n;}
     uint64_t selection_count()const {uint64_t n=0;for(const auto& x:selections)if(x.owner)++n;return n;}
     const Selected* selection(const syntax::Expr* arg)const {

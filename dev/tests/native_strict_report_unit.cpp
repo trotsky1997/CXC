@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
     // not source proof. Product rows are marked at real insertion sites.
     {
     using Pending=sema::NativeStrictGroupedProviderPending;
-    using Status=sema::NativeStrictGroupedProviderSourceStatus;
+    using Status=sema::NativeStrictGroupedSourceStatus;
     const auto pending=[] {
         sema::NativeStrictGroupedProviderSourceObservation v;
         v.status=Status::VerifiedPending;v.failure=nullptr;v.demand_observed=true;return v;
@@ -305,6 +305,14 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_diagnostic_collection_caller_attempted=true;
     declarations.grouped_expected_diagnostic_collection_caller_source_checked=true;
     assert(!declarations.accepted());
+    declarations.grouped_expected_caller_storage_declarations=1;
+    declarations.grouped_expected_caller_unexpected_guides=1;
+    declarations.grouped_expected_caller_source_status="verified-pending";
+    declarations.grouped_expected_caller_source_failure.clear();
+    declarations.grouped_expected_caller_source_demand_observed=true;
+    declarations.grouped_expected_caller_source_guard_trap_edges=2;
+    declarations.grouped_expected_caller_source_reads=6;
+    assert(!declarations.accepted());
     std::ostringstream declaration_output;
     assert(declarations.write(declaration_output));
     assert(declaration_output.str().find("\"groupedExpectedEnumDeclarations\":1")!=std::string::npos);
@@ -336,6 +344,12 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionCallerAttempted\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionCallerSourceChecked\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionLoweredUnits\":0")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerStorageDeclarations\":1")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerUnexpectedSelections\":0")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerSourceStatus\":\"verified-pending\"")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerSourceFailure\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerSourceGuardTrapEdges\":2")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerSourceReads\":6")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));
