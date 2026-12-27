@@ -45,6 +45,27 @@ struct NativeProgramCallerAbiSite {
     unsigned read_count=0;
     std::array<ReadFootprint,2> reads{};
 };
+// Typed reusable same-Program provider machine predicate input. Numeric
+// source-backed closure and actual Store/Return identities only.
+struct NativeProgramProviderMachineRow {
+    lowir::SymbolId symbol=lowir::kNoId;
+    lowir::InstId returned=lowir::kNoId,last_store=lowir::kNoId;
+    bool error=false;
+    uint64_t enum_bits=0;
+    unsigned stores=0,destructors=0;
+};
+struct NativeProgramProviderMachineSeal {
+    const char* error="no-provider-machine-seal";
+    std::array<NativeProgramProviderMachineRow,3> rows{};
+    unsigned providers=0,stores=0,destructors=0;
+    bool observed()const{return error==nullptr;}
+};
+struct NativeProgramProviderMachineObservation {
+    const char* error="no-provider-machine-seal";
+    unsigned functions=0,instructions=0,bytes=0,stores=0,returns=0,
+        destructors=0,caller_relocations=0,definitions=0;
+    bool observed()const{return error==nullptr;}
+};
 struct NativeProgramCallerAbiSeal {
     const char* error="prerequisite";
     // Set only at the actual source/normal-effect selected report boundary.
@@ -54,6 +75,7 @@ struct NativeProgramCallerAbiSeal {
     std::array<NativeProgramCallerAbiSite,8> sites{};
     NativeProgramCallerAbiSite failed_first_parameter;
     NativeProgramCallerControlSeal control;
+    NativeProgramProviderMachineSeal provider_machine;
     bool observed()const{return error==nullptr;}
 };
 struct NativeProgramSelectedAbiRow {
@@ -74,6 +96,7 @@ struct NativeProgramPhysicalAbiObservation {
     unsigned caller_bytes=0,caller_instructions=0,tag_bytes=0,tag_instructions=0,call_relocations=0;
     std::array<NativeProgramPhysicalAbiOwner,4> slots{};
     NativeProgramCallerControlObservation control;
+    NativeProgramProviderMachineObservation provider_machine;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {

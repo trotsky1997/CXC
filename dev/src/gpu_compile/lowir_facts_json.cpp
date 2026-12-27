@@ -486,12 +486,12 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         if(!write_report(output,"],\"lexicalObserved\":",lexical_observed,
             ",\"lexicalComplete\":",lexical_observed==4&&u.lexical_locals.size()==4?"true":"false"))return false;
         NativeProgramReturnHandoff handoff;
+        std::array<NativeProgramProviderClosure,3> closures{};
         // Ordered distinct real source provenance, no cross-unit semantic
         // pointer; provider/read facts here already refer to one Program.
         if(providers.size()==3&&u.providers.empty()&&sites[1-unit].providers.size()==3&&
            !sites[1-unit].source.empty()&&!u.source.empty()&&sites[1-unit].source!=u.source&&
            lexical_observed==4&&u.lexical_locals.size()==4) {
-            std::array<NativeProgramProviderClosure,3> closures{};
             for(unsigned i=0;i<closures.size();++i) {
                 const auto& from=providers[i];auto& to=closures[i];
                 to.site=*from.site;to.writes=from.summary;
@@ -526,6 +526,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             if(seal->observed())return false; // more than one exact caller
             *seal=seal_native_program_caller_abi(program,normal,effect,facts);
             seal->formal_attempted=true;
+            seal->provider_machine=seal_native_program_provider_machine(closures,handoff,*seal);
         }
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
@@ -1391,7 +1392,26 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
     else if(!write_report(sink,"null"))return false;
     if(!write_report(sink,",\"hypotheses\":",control.hypotheses,",\"lowirNodes\":",control.lowir_nodes,
         ",\"machineNodes\":",control.machine_nodes,",\"predicates\":",control.predicates,
-        ",\"events\":",control.events,",\"returns\":",control.returns,"},\"formalProof\":{\"schema\":"))return false;
+        ",\"events\":",control.events,",\"returns\":",control.returns,"},\"normalProviderMachine\":{\"sealed\":",
+        seal.provider_machine.observed()?"true":"false",",\"sealFailure\":"))return false;
+    if(seal.provider_machine.error){if(!quote(sink,seal.provider_machine.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    const auto& provider_machine=physical.provider_machine;
+    if(!write_report(sink,",\"observed\":",provider_machine.observed()?"true":"false",",\"failure\":"))return false;
+    if(provider_machine.error){if(!quote(sink,provider_machine.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    if(!write_report(sink,",\"functions\":",provider_machine.functions,",\"instructions\":",provider_machine.instructions,
+        ",\"bytes\":",provider_machine.bytes,",\"stores\":",provider_machine.stores,",\"returns\":",provider_machine.returns,
+        ",\"destructorChecks\":",provider_machine.destructors,",\"callerRelocations\":",provider_machine.caller_relocations,
+        ",\"definitions\":",provider_machine.definitions,",\"layoutElfPending\":true,\"finalAdmission\":false,\"providers\":["))return false;
+    for(unsigned i=0;i<seal.provider_machine.providers;++i) {
+        const auto& row=seal.provider_machine.rows[i];
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"symbol\":",row.symbol,",\"return\":",row.returned,",\"lastStore\":",row.last_store,
+            ",\"errorAlternative\":",row.error?"true":"false",",\"enumBits\":",row.enum_bits,
+            ",\"stores\":",row.stores,",\"destructorChecks\":",row.destructors,'}'))return false;
+    }
+    if(!write_report(sink,"]},\"formalProof\":{\"schema\":"))return false;
     const auto proof=observe_native_formal_proof(seal,selected,physical);
     if(!quote(sink,std::string(native_formal_schema))||!write_report(sink,",\"scope\":")||!quote(sink,std::string(native_formal_scope))||
         !write_report(sink,",\"status\":")||!quote(sink,std::string(formal::name(proof.status)))||

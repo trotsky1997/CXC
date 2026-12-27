@@ -17,6 +17,53 @@ struct NativeExpectedProviderMachineProof {
     unsigned functions=0,instructions=0,bytes=0,stores=0,returns=0;
     bool observed()const{return unsupported==nullptr;}
 };
+// Reusable exact per-range byte predicate. Whole-object scope and
+// relocation ownership remain independent mandatory wrapper checks.
+inline NativeExpectedProviderMachineProof decode_expected_provider_machine_range(
+        const object::Section& sec,const MachineFunctionRange& r,
+        const NativeExpectedProviderMachineIdentity& id) {
+    NativeExpectedProviderMachineProof result;
+    const auto fail=[](const char* why){NativeExpectedProviderMachineProof p;p.unsupported=why;return p;};
+    if(!r.size||r.size>64||r.offset>sec.bytes.size()||r.size>sec.bytes.size()-r.offset||
+       id.enum_bits>255||(!id.error&&id.enum_bits))return fail("provider range decode bounds");
+    const auto& b=sec.bytes;uint64_t at=r.offset,end=r.offset+r.size;
+    const auto take=[&](uint8_t& x){if(at==end)return false;x=b[at++];return true;};
+    const auto exact=[&](std::initializer_list<uint8_t> bytes) {
+        for(auto expected:bytes){uint8_t actual=0;if(!take(actual)||actual!=expected)return false;}
+        return true;
+    };
+    // Decode only the actual observed base register and displacement
+    // family: no SIB, RIP, other registers, REX extension or disp32.
+    const auto address=[&](unsigned reg,unsigned expected) {
+        uint8_t modrm=0; if(!take(modrm)||((modrm>>3)&7)!=reg||(modrm&7)!=7)return false;
+        const auto mode=modrm>>6;
+        uint8_t disp=0;
+        if(mode==0)return expected==0;
+        return mode==1&&take(disp)&&disp<128&&disp==expected;
+    };
+    const auto byte_store=[&](unsigned off,uint64_t value) {
+        uint8_t imm=0;
+        return exact({0xc6})&&address(0,off)&&take(imm)&&imm==value;
+    };
+    const auto input_store=[&](unsigned off) {
+        // REX.W MOV r64 to memory, RSI source, RDI owner.
+        return exact({0x48,0x89})&&address(6,off);
+    };
+    if(!exact({0x55})||!exact({0x48,0x89,0xe5}))return fail("provider physical frame");
+    result.instructions+=2;
+    if(id.error) {
+        if(!byte_store(0,id.enum_bits))return fail("provider physical error enum store");
+        ++result.instructions;++result.stores;
+        if(!input_store(8))return fail("provider physical error value store");
+    } else if(!input_store(0))return fail("provider physical value store");
+    ++result.instructions;++result.stores;
+    if(!byte_store(16,id.error?0:1))return fail("provider physical active tag store");
+    ++result.instructions;++result.stores;
+    if(!exact({0x5d})||!exact({0xc3})||at!=end)return fail("provider physical return or trailing bytes");
+    result.instructions+=2;++result.returns;
+    result.bytes+=at-r.offset;++result.functions;
+    result.unsupported=nullptr;return result;
+}
 inline NativeExpectedProviderMachineProof observe_expected_provider_machine(
         const object::ObjectFile& o,const std::vector<MachineFunctionRange>& ranges,
         const std::array<NativeExpectedProviderMachineIdentity,3>& identities) {
@@ -54,42 +101,10 @@ inline NativeExpectedProviderMachineProof observe_expected_provider_machine(
                r.offset<prior.offset+prior.size&&prior.offset<r.offset+r.size))
                 return fail("provider overlapping or duplicate ranges");
         }
-        const auto& b=sec.bytes;uint64_t at=r.offset,end=r.offset+r.size;
-        const auto take=[&](uint8_t& x){if(at==end)return false;x=b[at++];return true;};
-        const auto exact=[&](std::initializer_list<uint8_t> bytes) {
-            for(auto expected:bytes){uint8_t actual=0;if(!take(actual)||actual!=expected)return false;}
-            return true;
-        };
-        // Decode only the actual observed base register and displacement
-        // family: no SIB, RIP, other registers, REX extension or disp32.
-        const auto address=[&](unsigned reg,unsigned expected) {
-            uint8_t modrm=0; if(!take(modrm)||((modrm>>3)&7)!=reg||(modrm&7)!=7)return false;
-            const auto mode=modrm>>6;
-            uint8_t disp=0;
-            if(mode==0)return expected==0;
-            return mode==1&&take(disp)&&disp<128&&disp==expected;
-        };
-        const auto byte_store=[&](unsigned off,uint64_t value) {
-            uint8_t imm=0;
-            return exact({0xc6})&&address(0,off)&&take(imm)&&imm==value;
-        };
-        const auto input_store=[&](unsigned off) {
-            // REX.W MOV r64 to memory, RSI source, RDI owner.
-            return exact({0x48,0x89})&&address(6,off);
-        };
-        if(!exact({0x55})||!exact({0x48,0x89,0xe5}))return fail("provider physical frame");
-        result.instructions+=2;
-        if(id.error) {
-            if(!byte_store(0,id.enum_bits))return fail("provider physical error enum store");
-            ++result.instructions;++result.stores;
-            if(!input_store(8))return fail("provider physical error value store");
-        } else if(!input_store(0))return fail("provider physical value store");
-        ++result.instructions;++result.stores;
-        if(!byte_store(16,id.error?0:1))return fail("provider physical active tag store");
-        ++result.instructions;++result.stores;
-        if(!exact({0x5d})||!exact({0xc3})||at!=end)return fail("provider physical return or trailing bytes");
-        result.instructions+=2;++result.returns;
-        result.bytes+=at-r.offset;++result.functions;
+        const auto decoded=decode_expected_provider_machine_range(sec,r,id);
+        if(!decoded.observed())return fail(decoded.unsupported);
+        result.functions+=decoded.functions;result.instructions+=decoded.instructions;
+        result.bytes+=decoded.bytes;result.stores+=decoded.stores;result.returns+=decoded.returns;
     }
     if(matched!=7||result.functions!=3||result.stores!=8||result.returns!=3)
         return fail("provider physical coverage");

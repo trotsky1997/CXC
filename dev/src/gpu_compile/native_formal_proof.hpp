@@ -18,7 +18,7 @@ struct NativeFormalProofObservation {
         {formal::rule_id(formal::RuleId::selected_caller_abi),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::physical_caller_footprint),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::normal_scalar_control),formal::State::not_run,"prior-obligation"},
-        {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::pending,"outside-bounded-observation"},
         {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::pending,"outside-bounded-observation"},
         {formal::rule_id(formal::RuleId::general_abi),formal::State::pending,"outside-bounded-observation"},
@@ -41,7 +41,8 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     };
     if(!seal.formal_attempted) {
         if(seal.observed()||selected.observed()||physical.observed()||
-           seal.control.observed()||physical.control.observed())
+           seal.control.observed()||physical.control.observed()||
+           seal.provider_machine.observed()||physical.provider_machine.observed())
             refuse(0,"inconsistent-unselected-predicate");
         return out;
     }
@@ -56,6 +57,9 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     pass(3);
     if(!seal.control.observed()){refuse(4,seal.control.error);return out;}
     if(!physical.control.observed()){refuse(4,physical.control.error);return out;}
-    pass(4);out.status=formal::Status::observed;return out;
+    pass(4);
+    if(!seal.provider_machine.observed()){refuse(5,seal.provider_machine.error);return out;}
+    if(!physical.provider_machine.observed()){refuse(5,physical.provider_machine.error);return out;}
+    pass(5);out.status=formal::Status::observed;return out;
 }
 } }

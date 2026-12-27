@@ -3,6 +3,7 @@
 #include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "native/object/native_strict_machine.h"
 #include "native/object/object_file.h"
+#include "native/object/native_program_provider_machine.hpp"
 #include <array>
 #include <initializer_list>
 namespace native {
@@ -219,6 +220,7 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
     if(!wants_control)out.control.error=seal.control.error;
     else if(!control_ok)out.control.error="physical scalar literal/return target";
     else out.control=reconcile_native_program_caller_control(seal.control,control);
+    out.provider_machine=observe_native_program_provider_machine(o,ranges,seal,out);
     return out;
 }
 }

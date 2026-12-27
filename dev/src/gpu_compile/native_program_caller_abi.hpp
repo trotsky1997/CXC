@@ -4,6 +4,45 @@
 #include "gpu_compile/native_program_call_effects.hpp"
 #include "gpu_compile/native_program_caller_control.hpp"
 namespace cxc { namespace gpu_compile {
+inline NativeProgramProviderMachineSeal seal_native_program_provider_machine(
+        const std::array<NativeProgramProviderClosure,3>& closures,
+        const NativeProgramReturnHandoff& handoff,const NativeProgramCallerAbiSeal& abi) {
+    using namespace lowir;
+    const auto fail=[](const char* why){NativeProgramProviderMachineSeal r;r.error=why;return r;};
+    if(!handoff.observed()||handoff.provider_closures!=3||handoff.provider_destructors!=11||
+       handoff.owners!=4||!abi.observed()||!abi.control.observed())return fail("provider closure prerequisite");
+    NativeProgramProviderMachineSeal out;
+    for(const auto& p:closures) {
+        const auto& site=p.site;const auto& w=p.writes;
+        if(!p.lifetime_observed||!w.observed()||!site.lifetime.observed||!site.lifetime.source_identity||
+           site.symbol==kNoId||site.symbol==abi.caller||w.symbol!=site.symbol||
+           site.lifetime.symbol!=site.symbol||site.lifetime.returned!=w.returned||
+           w.returned==kNoId||site.enum_bits>255||(!site.error&&site.enum_bits)||
+           w.error_alternative!=site.error||site.count!=(site.error?3u:2u)||w.regions!=site.count||
+           site.lifetime.destructor_checks!=(site.error?4u:3u))return fail("provider source identity");
+        for(unsigned j=0;j<out.providers;++j)if(out.rows[j].symbol==site.symbol)return fail("provider duplicate");
+        for(unsigned j=0;j<site.count;++j) {
+            const auto& a=site.stores[j];const auto& b=w.stores[j];
+            if(a.instruction==kNoId||a.instruction!=b.instruction||a.offset!=b.offset||
+               a.width!=b.width||a.depth!=b.depth)return fail("provider store identity");
+        }
+        const auto last=w.stores[w.regions-1].instruction;
+        unsigned owners=0;
+        for(const auto& h:handoff.handoffs)if(h.provider==site.symbol) {
+            if(h.returned!=w.returned||h.last_store!=last||h.regions!=site.count)return fail("provider handoff identity");
+            unsigned matched=0;
+            for(const auto& a:abi.sites)
+                if(a.provider&&a.callee==site.symbol&&a.call==h.call&&a.slot==h.slot)++matched;
+            if(matched!=1)return fail("provider actual call identity");
+            ++owners;
+        }
+        if(owners!=(site.error?1u:2u))return fail("provider call multiplicity");
+        out.rows[out.providers++]={site.symbol,w.returned,last,site.error,site.enum_bits,site.count,site.lifetime.destructor_checks};
+        out.stores+=site.count;out.destructors+=site.lifetime.destructor_checks;
+    }
+    if(out.providers!=3||out.stores!=8||out.destructors!=11)return fail("provider closure coverage");
+    out.error=nullptr;return out;
+}
 inline NativeProgramCallerAbiSeal seal_native_program_caller_abi(const lowir::Program& p,
         const NativeProgramNormalRegions& normal,const NativeProgramCallEffectReconciliation& effects,
         const LowirFacts& facts) {

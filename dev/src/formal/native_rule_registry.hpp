@@ -8,7 +8,7 @@ namespace cxc::formal {
 // not a solver, proof result, or permission to consume a historical report.
 inline constexpr std::string_view native_rule_graph_schema="cxc.native-formal-rule-graph.v2";
 inline constexpr std::string_view native_expected_scope="native.expected.normal-caller.v1";
-inline constexpr unsigned native_rule_registry_revision=1;
+inline constexpr unsigned native_rule_registry_revision=2;
 enum class RuleId : uint8_t {
     source_normal_handoff_effects,preopt_caller_abi,selected_caller_abi,
     physical_caller_footprint,normal_scalar_control,same_program_provider_machine,
@@ -88,7 +88,7 @@ inline constexpr NativeRuleRegistry native_expected_rule_registry=[] {
         {R::normal_scalar_control,I::active,mask(R::preopt_caller_abi,R::physical_caller_footprint),
          mask(E::preopt_scalar_control_cfg,E::placed_scalar_control,E::exhaustive_normal_path_traces),
          mask(V::program_lowir,V::cfg_ssa_region,V::mir_selection,V::placed_object),bit(D::unsupported)},
-        {R::same_program_provider_machine,I::pending,mask(R::source_normal_handoff_effects,R::selected_caller_abi,R::physical_caller_footprint,R::normal_scalar_control),
+        {R::same_program_provider_machine,I::active,mask(R::source_normal_handoff_effects,R::selected_caller_abi,R::physical_caller_footprint,R::normal_scalar_control),
          mask(E::provider_store_return_identity,E::provider_destructor_closure,E::placed_machine_range,E::physical_relocation_identity,E::independent_machine_decoder),
          mask(V::semantic_graph,V::program_lowir,V::mir_selection,V::placed_object),bit(D::unsupported)},
         {R::same_program_layout_elf,I::pending,bit(R::same_program_provider_machine),
@@ -121,7 +121,7 @@ inline constexpr bool valid_native_rule_registry(const NativeRuleRegistry& regis
     for(unsigned i=0;i<registry.size();++i) {
         const auto& r=registry[i];
         if(unsigned(r.id)!=i||rule_id(r.id).empty()||
-           r.implementation!=(i<5?RuleImplementation::active:RuleImplementation::pending)||
+           r.implementation!=(i<6?RuleImplementation::active:RuleImplementation::pending)||
            (r.prerequisites&~((Mask(1)<<i)-1))||bool(r.prerequisites)!=bool(i)||
            !r.requirements||(r.requirements&~evidence_mask)||!r.invalidated_by||(r.invalidated_by&~revision_mask)||
            !r.diagnostics||(r.diagnostics&~diagnostic_mask))return false;
