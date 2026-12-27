@@ -82,7 +82,8 @@ void ProgramLowering::lower_unit(
     const std::unordered_set<const syntax::Expr*>* integer_candidates,
     std::vector<IntegerOperationIdentity>* integer_operations,
     const sema::NativeStrictUnexpectedPlan* unexpected_plan,
-    const sema::NativeExpectedProjectionPlan* expected_projection)
+    const sema::NativeExpectedProjectionPlan* expected_projection,
+    const sema::NativeExpectedProviderPlan* expected_provider)
 {
 	definition_identities_ = definitions;
     strict_function_names_.clear();
@@ -91,6 +92,7 @@ void ProgramLowering::lower_unit(
     integer_candidate_entities_=integer_candidates;integer_operation_identities_=integer_operations;
     unexpected_plan_=unexpected_plan;unexpected_copy_consumed_=false;unexpected_getter_mask_=0;
     expected_projection_=expected_projection;expected_projection_mask_=0;
+    expected_provider_=expected_provider;expected_provider_mask_=0;
 	// TLS initialization is tied to the translation unit that defined it.
 	define_unit_thread_local_init();
 	// Entity identities are addresses in this unit's arena: the maps keyed
@@ -334,6 +336,12 @@ void ProgramLowering::lower_unit(
         ++counters_.expected_projection_plans;
     }
     expected_projection_=nullptr;expected_projection_mask_=0;
+    if(expected_provider_) {
+        if(expected_provider_mask_!=7)
+            throw LoweringError(expected_provider_->returns[0].statement->location,"exact expected provider plan was not fully consumed");
+        ++counters_.expected_provider_plans;
+    }
+    expected_provider_=nullptr;expected_provider_mask_=0;
 	graph_ = nullptr;
 	analyzer_ = nullptr;
 	positions_ = nullptr;

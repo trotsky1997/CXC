@@ -1619,6 +1619,9 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " unexpected_fieldwise_loads=" << lowered.unexpected_fieldwise_loads
               << " unexpected_fieldwise_stores=" << lowered.unexpected_fieldwise_stores
               << " unexpected_fieldwise_getter_reads=" << lowered.unexpected_fieldwise_getter_reads
+              << " expected_provider_plans=" << lowered.expected_provider_plans
+              << " expected_provider_returns=" << lowered.expected_provider_returns
+              << " expected_provider_stores=" << lowered.expected_provider_stores
               << " expected_projection_plans=" << lowered.expected_projection_plans
               << " expected_projection_reads=" << lowered.expected_projection_reads
               << " expected_projection_layout_requests=" << lowered.expected_projection_layout_requests
@@ -2330,6 +2333,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictCallEdge> ownership_edges;
             std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
             std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
+            std::optional<sema::NativeExpectedProviderPlan> expected_provider;
             // A real ordinary Native optimization only for the exact
             // observed local shape. No instrumentation-dependent codegen,
             // no Strict scope bypass. Unrelated units skip this pass.
@@ -2386,6 +2390,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     observed.expected_projection_field_ordinal=diagnostic.field_ordinal;
                     observed.expected_projection_field_offset_bits=diagnostic.field_offset_bits;
                 }
+            }
+            // Exact separate ordinary provider plan; genuine selected
+            // CTAD evidence is the cheap gate. No Strict or alternate
+            // exception/ABI route is admitted by this per-site transfer.
+            if(!strict&&!unexpected_plan&&!expected_projection&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&!lowering.exceptions()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               graph.unexpected_guide_observations.selection_count()) {
+                sema::NativeExpectedProviderPlan exact;
+                if(sema::BuildNativeExpectedProviderPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact))
+                    expected_provider=exact;
             }
             if (strict) {
                 // Check all physically selected headers, even if their
@@ -2737,7 +2756,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
                 selected_integer_candidates.empty()?nullptr:&integer_operations,
                 unexpected_plan?&*unexpected_plan:nullptr,
-                expected_projection?&*expected_projection:nullptr);
+                expected_projection?&*expected_projection:nullptr,
+                expected_provider?&*expected_provider:nullptr);
             if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }

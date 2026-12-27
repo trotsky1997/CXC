@@ -691,8 +691,10 @@ private:
 // No new lookup, specialization, mutation, or type/layout request.
 class NativeExpectedPointerVisitor final : public EditorWalkVisitor {
 public:
-    NativeExpectedPointerVisitor(const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end,bool caller_only=false)
-        :observer_(*this,&graph),builtin_begin_(builtin_begin),builtin_end_(builtin_end),caller_only_(caller_only){}
+    NativeExpectedPointerVisitor(const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end,
+            bool caller_only=false,bool provider_only=false)
+        :observer_(*this,&graph),builtin_begin_(builtin_begin),builtin_end_(builtin_end),
+         caller_only_(caller_only),provider_only_(provider_only){}
     const Entity* entity(const Entity* e){return e;}
     const Type* type(const Type* t){return t?t->canonical:nullptr;}
     bool failed()const{return false;}
@@ -702,8 +704,11 @@ public:
     }
     void return_statement(const syntax::ValueStmt& s)override{if(!caller_only_)observer_.observe_return(s);}
     void binding(const Binding& b,uint32_t)override{
-        if(b.entity&&b.entity->kind==EntityKind::Function)
-            observer_.observe_expected_caller(static_cast<const FunctionEntity*>(b.entity));
+        if(b.entity&&b.entity->kind==EntityKind::Function) {
+            const auto* fn=static_cast<const FunctionEntity*>(b.entity);
+            if(provider_only_)observer_.observe_provider_function(fn);
+            else observer_.observe_expected_caller(fn);
+        }
     }
     const auto& returns()const{return observer_.return_sites();}
     const auto& callers()const{return observer_.caller_sites();}
@@ -711,7 +716,7 @@ public:
 private:
     NativeExpectedSourceObserver<NativeExpectedPointerVisitor,const Entity*,const Type*,uint32_t> observer_;
     uint32_t builtin_begin_,builtin_end_;
-    bool caller_only_;
+    bool caller_only_,provider_only_;
 };
 
 // Ordinary-only whole bounded local caller plan. All guard/body facts
@@ -863,6 +868,77 @@ bool BuildNativeExpectedProjectionPlan(const syntax::TranslationUnit& tree,const
         }
     }
     if(n!=plan.reads.size()||values!=2||errors!=2)return reject(Reason::TotalCount);
+    out=plan;return true;
+}
+
+// Ordinary-only exactly three genuine source-verified providers. The
+// existing complete layout of the actual types is required; no new
+// semantic demand or type completion is introduced by this plan.
+inline bool BuildNativeExpectedProviderPlan(const syntax::TranslationUnit& tree,const SemanticGraph& graph,
+    uint32_t builtin_begin,uint32_t builtin_end,NativeExpectedProviderPlan& out) {
+    if(graph.expected_primary_constraint_observations.rows().empty()||
+       !graph.unexpected_guide_observations.selection_count())return false;
+    NativeExpectedPointerVisitor observer(graph,builtin_begin,builtin_end,false,true);
+    const auto walked=WalkEditorFacts(tree,observer,{131072});
+    const auto& rows=observer.returns();
+    if(!walked.complete||observer.truncated()||rows.size()!=3)return false;
+    const auto cls=[](const Entity* e)->const ClassEntity* {
+        return e&&e->kind==EntityKind::Class?static_cast<const ClassEntity*>(e):nullptr;
+    };
+    const auto fn=[](const Entity* e)->const FunctionEntity* {
+        return e&&e->kind==EntityKind::Function?static_cast<const FunctionEntity*>(e):nullptr;
+    };
+    const auto layout=[](const ClassEntity* p,uint64_t size,bool is_union) {
+        return p&&p->complete&&p->layout==FactState::Done&&p->size==size&&p->alignment==8&&
+            (p->key==TokenKind::KW_UNION)==is_union&&!p->bases&&!p->base_count&&!p->dynamic&&
+            !p->packed&&!p->pack&&!p->may_alias&&!p->contains_volatile;
+    };
+    const auto field=[](const Entity* e,const ClassEntity* owner,uint32_t ordinal,uint64_t offset)->const VariableEntity* {
+        if(!e||e->kind!=EntityKind::Variable||!owner||e->owner!=owner->scope)return nullptr;
+        const auto* v=static_cast<const VariableEntity*>(e);const auto* f=v->data_member;
+        return v->member&&!v->is_static&&!v->is_mutable&&!v->alignment_request&&v->type&&!v->type->cv&&
+            !v->type->is_reference()&&f&&f->variable==v&&f->ordinal==ordinal&&f->offset==offset*8&&
+            !f->bit_field&&!f->packed&&!f->overlapping?v:nullptr;
+    };
+    NativeExpectedProviderPlan plan;
+    unsigned n=0,values=0,errors=0;
+    const auto* result=cls(rows[0].expected_class);
+    for(const auto& row:rows) {
+        if(!row.provider_verified||!row.constructor_body||!row.provider_return||!row.provider_dynamic||
+           row.expected_class!=result||!layout(result,24,false)||!row.provider_parameter||
+           row.provider_parameter->kind!=EntityKind::Parameter||row.provider_parameter!=row.dynamic||
+           !row.provider_dynamic->facts||row.provider_dynamic->facts->entity!=row.provider_parameter||row.provider_statement_count!=1)return false;
+        auto& p=plan.returns[n];p.function=fn(row.provider);p.statement=row.provider_return;
+        p.parameter=row.provider_parameter;p.value=row.provider_dynamic;p.enumerator=row.provider_enum;
+        p.result=result;p.storage=field(row.storage_member,result,0,0);p.tag=field(row.tag_member,result,1,16);
+        p.outer=fn(row.outer_ctor);p.inner=fn(row.unexpected_ctor);p.getter=fn(row.selected_getter);p.copy=fn(row.record_copy);
+        p.dtors[0]=fn(row.expected_destructor);p.dtors[1]=fn(row.storage_destructor);
+        p.dtors[2]=fn(row.record_destructor);p.dtors[3]=fn(row.unexpected_destructor);
+        if(!p.function||!p.storage||!p.tag||!p.outer||!p.dtors[0]||!p.dtors[1]||!p.dtors[2])return false;
+        for(unsigned j=0;j<n;++j)if(plan.returns[j].function==p.function||plan.returns[j].parameter==p.parameter)return false;
+        const auto* u=ClassOf(p.storage->type);const auto* record=ClassOf(row.error_type);
+        if(!layout(u,16,true)||!layout(record,16,false)||!record->members||!record->members->next)return false;
+        p.active=field(row.active_member,u,row.error?1:0,0);
+        if(!p.active)return false;
+        if(row.error) {
+            const auto* uc=cls(row.unexpected_class);
+            const auto* inner_field=field(row.inner_field,uc,0,0);
+            if(!layout(uc,16,false)||!inner_field||ClassOf(inner_field->type)!=record||
+               ClassOf(p.active->type)!=record||!p.inner||!p.getter||!p.copy||!p.dtors[3]||
+               !p.enumerator||!p.enumerator->facts||p.enumerator->facts->entity!=row.enumerator||
+               row.inner_init_count!=1||row.destructor_count!=4||row.tag_bits)return false;
+            p.kind=field(record->members->variable,record,0,0);
+            p.index=field(record->members->next->variable,record,1,8);
+            if(!p.kind||!p.index)return false;
+            ++errors;
+        }else {
+            if(p.inner||p.getter||p.copy||p.dtors[3]||p.enumerator||row.inner_init_count||
+               row.destructor_count!=3||row.tag_bits!=1)return false;
+            ++values;
+        }
+        ++n;
+    }
+    if(n!=3||errors!=2||values!=1)return false;
     out=plan;return true;
 }
 } // namespace sema

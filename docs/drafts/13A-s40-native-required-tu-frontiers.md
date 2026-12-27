@@ -1690,3 +1690,28 @@ local literal equivalent, new consumer499 exact, actual consumer54960B
 only; no full lexer/GPU or provider replay. Original branch_facts
 compile-only3.703791630s47168B86 IDs348986B,28 runtime-only undefined;
 separate pending2, no API/link/target. No whole Native generation.
+
+
+### CP81: actual ordinary fieldwise provider and field-context observation
+
+One matching maintenance compiler16/16 changes,73 CXX+link54.945678100s,
+36888592B, three unchanged stamps; selected SDK37605558B .712926341s.
+Actual ordinary provider1.397721404s2944B, plan/returns/stores1/3/8,
+wholeComplete=false. Exact real scalar stores, input identities, no
+padding/call/SIMD in scoped provider, actual ELF .102786222s and
+machine .023929243s. Matching consumer .559872411s3512B real projection
+plan/read1/6 and layout request/success1/1; provider plan0 on consumer.
+Actual internal link .376238978s3obj14reloc8192B, target42 .012410269s.
+Two actual no-plan controls .307335499s2248B and .640244345s2384B,
+all provider counters0, ordinary compile only. No external ABI,
+general lifetime/initialization, lexical scope or Strict admission.
+
+Actual four field-trait diagnostic refusals, then one original CX
+main4.644806831s rc1 exact cx::rt::pair<const std::basic_string<char,...>,
+nlohmann::basic_json<...>> field first ordinal0 nonfundamental public
+nonoverlapping/nonpacked const string, one xvalue string arg, layout
+not done. No semantic weakening or object. Actual retained branch
+facts original provider and true unit3/3 consumer182968B/18obj3191
+reloc90496B/target0,21 matched maps5075B. Original SourceBuffer3998B
+rc1 2.716070294s source_buffer.cpp5:2 missing istream, separate refusal.
+No whole Native generation.

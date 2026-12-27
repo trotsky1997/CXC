@@ -1909,6 +1909,105 @@ bool FunctionLowering::lower_expected_projection_read(const syntax::Expr& e,RVal
     return true;
 }
 
+// Only the exact already-verified source Return, within its existing
+// class-return full-expression and cleanup path. Existing exclusive ABI
+// destination is checked from the actual lowered definition, not invented.
+bool FunctionLowering::lower_expected_provider_return(const syntax::ValueStmt& stmt,
+        const sema::ClassEntity* returned,lowir::Value destination) {
+    const auto& plan=*lowering_.expected_provider_;
+    unsigned n=0;while(n<plan.returns.size()&&plan.returns[n].statement!=&stmt)++n;
+    if(n==plan.returns.size())return false;
+    const auto& p=plan.returns[n];
+    const auto error=[&]{throw LoweringError(stmt.location,"exact expected provider return lacks recorded destination or field proof");};
+    if(function_!=p.function||returned!=p.result||(lowering_.expected_provider_mask_&(1u<<n))||
+       !stmt.value||!stmt.value->facts||!stmt.value->facts->conversion||stmt.value->facts->conversion->constructor!=p.outer||
+       !p.parameter||p.parameter->owner!=function_->scope||!p.value||!p.value->facts||
+       p.value->facts->entity!=p.parameter||!p.storage||!p.active||!p.tag||!p.dtors[0]||!p.dtors[1]||!p.dtors[2]||
+       lowering_.exceptions()||!result_type_.is_void()||!destination.is(lowir::ValueKind::Temp)||destination.index!=0)error();
+    const auto symbol=lowering_.existing_function_symbol(function_);
+    if(symbol>=program_.symbols.size()||program_.symbols[symbol].kind!=lowir::SymbolKind::FunctionDefinition||
+       program_.symbols[symbol].detail>=program_.functions.size())error();
+    const auto& definition=program_.functions[program_.symbols[symbol].detail];
+    if(definition.signature>=program_.signatures.size())error();
+    const auto& sig=program_.signatures[definition.signature];
+    if(!sig.result.is_void()||sig.parameter_count!=2||sig.first_parameter>=program_.parameters.size()||
+       sig.parameter_count>program_.parameters.size()-sig.first_parameter)error();
+    const auto* args=program_.parameters_of(sig);
+    const auto i64=lowir::Type::scalar(lowir::TypeKind::I64),u8=lowir::Type::scalar(lowir::TypeKind::U8);
+    if(args[0].pass!=ir_model::PPM_INDIRECT_RESULT||args[0].alias!=ir_model::PALM_EXCLUSIVE_RESULT||
+       args[0].type!=program_.pointer_type()||args[0].type.pointer_bytes()!=8||args[0].object_bytes!=24||
+       args[1].pass!=ir_model::PPM_DIRECT||args[1].type!=i64||builder_.body().parameter_count!=2||
+       builder_.body().temps.size()<2||builder_.body().temps[0].type!=args[0].type||
+       builder_.body().temps[1].type!=i64||builder_.body().temps[0].def!=lowir::kNoId||
+       builder_.body().temps[1].def!=lowir::kNoId)error();
+    // Evaluate the sole scalar source as the normal, actual bound local
+    // parameter object. For the aggregate braced operand, the enumerator
+    // precedes the parameter read; neither has a side effect or materialized
+    // ref. Outer and inner selected constructors/dtors were proved empty/
+    // trivial, so the new value transfer need not copy intermediate padding.
+    const auto first=builder_.body().instructions.size();
+    const bool is_error=p.enumerator!=nullptr;
+    RValue enum_value;
+    if(is_error) {
+        if(!p.kind||!p.index||!p.inner||!p.getter||!p.copy||!p.dtors[3]||!p.enumerator->facts||
+           !p.enumerator->facts->entity||p.enumerator->facts->entity->kind!=sema::EntityKind::Enumerator)error();
+        enum_value=operand(*p.enumerator,ConversionContext::MemberInitialization);
+        if(enum_value.type!=u8||!enum_value.value.is(lowir::ValueKind::Integer)||
+           enum_value.value.index>=builder_.body().literals.size())error();
+        const auto& lit=builder_.body().literals[enum_value.value.index];
+        if(lit.high||lit.low!=p.enumerator->facts->value||lit.low>255)error();
+    }else if(p.kind||p.index||p.inner||p.getter||p.copy||p.dtors[3]||p.value!=stmt.value)error();
+    auto source=variable_place(p.parameter,p.parameter->type,p.value->location);
+    const auto& body=builder_.body();
+    if(!source.storage.is(lowir::ValueKind::Slot)||source.storage.index>=body.slots.size()||
+       body.slots[source.storage.index].type!=i64||source.is_atomic||source.is_volatile||source.bit_int_width)error();
+    const auto scalar=load(i64,source);
+    const auto* ld=unexpected_def(body,scalar.value,i64,lowir::Opcode::Load);
+    if(!ld||ld->type!=i64||!unexpected_same_value(ld->ops[0],source.storage)||
+       (ld->flags&~lowir::IF_TYPED)||ld->extra_count)error();
+    const auto* uc=sema::ClassOf(p.storage->type);
+    if(!uc||!p.storage->data_member||!p.active->data_member||!p.tag->data_member||
+       p.storage->data_member->offset||p.active->data_member->offset||p.tag->data_member->offset!=128)error();
+    const auto outer=member_place(destination,returned,p.storage,p.storage->type,stmt.location);
+    const auto active=member_place(address_of(outer),uc,p.active,p.active->type,stmt.location);
+    // Independently recheck the exact actually emitted field address and
+    // Store width/operand/flags. No generic pointer arithmetic/byte copy.
+    const auto put=[&](const Place& place,const RValue& value,lowir::Type t,uint64_t off,unsigned depth,bool tag) {
+        if(value.type!=t||place.is_atomic||place.is_volatile||place.bit_int_width)error();
+        const auto* i=unexpected_index(body,place.storage,off);
+        for(unsigned k=1;k<depth&&i;++k)i=unexpected_index(body,i->ops[0],0);
+        if(!i||!unexpected_same_value(i->ops[0],destination))error();
+        store(t,value,place);
+        const auto& ins=body.instructions.back();
+        if(ins.op!=lowir::Opcode::Store||ins.type!=t||ins.result!=lowir::kNoId||ins.extra_count||
+           (ins.flags&~(tag?lowir::IF_TYPED:0))||
+           !unexpected_same_value(ins.ops[0],value.value)||!unexpected_same_value(ins.ops[1],place.storage)||
+           ins.ops[2].kind!=lowir::ValueKind::None)error();
+        ++lowering_.counters_.expected_provider_stores;
+    };
+    if(is_error) {
+        const auto* rec=sema::ClassOf(p.active->type);
+        if(!rec||!p.kind->data_member||!p.index->data_member||p.kind->data_member->offset||
+           p.index->data_member->offset!=64||lowering_.storage_type(p.kind->type)!=u8||
+           lowering_.storage_type(p.index->type)!=i64)error();
+        const auto kind=member_place(address_of(active),rec,p.kind,p.kind->type,stmt.location);
+        const auto index=member_place(address_of(active),rec,p.index,p.index->type,stmt.location);
+        put(kind,enum_value,u8,0,3,false);
+        put(index,scalar,i64,8,3,false);
+    }else {
+        if(lowering_.storage_type(p.active->type)!=i64)error();
+        put(active,scalar,i64,0,2,false);
+    }
+    const auto tag=member_place(destination,returned,p.tag,p.tag->type,stmt.location);
+    if(lowering_.storage_type(p.tag->type)!=u8)error();
+    put(tag,integer(p.tag->type,is_error?0:1),u8,16,1,true);
+    for(std::size_t i=first;i<body.instructions.size();++i)
+        if(body.instructions[i].op==lowir::Opcode::Call||body.instructions[i].op==lowir::Opcode::CopyObject)error();
+    lowering_.expected_provider_mask_|=uint8_t(1u<<n);
+    ++lowering_.counters_.expected_provider_returns;
+    return true;
+}
+
 void FunctionLowering::local_object(const sema::VariableEntity* variable, const Place& place,
 	const syntax::Initializer* initializer, uint32_t location, const sema::Type* object_type,
 	const StaticInitialization* initialization)

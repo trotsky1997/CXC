@@ -27,6 +27,7 @@ class Analyzer;
 struct ConstValue;
 struct NativeStrictUnexpectedPlan;
 struct NativeExpectedProjectionPlan;
+struct NativeExpectedProviderPlan;
 }
 
 // Procedural source-to-LowIR lowering: the analyzed translation units,
@@ -90,6 +91,7 @@ struct LoweringCounters
 {
     telemetry::Counter unexpected_fieldwise_plans=0,unexpected_fieldwise_loads=0,unexpected_fieldwise_stores=0,unexpected_fieldwise_getter_reads=0;
     telemetry::Counter expected_projection_plans=0,expected_projection_reads=0;
+    telemetry::Counter expected_provider_plans=0,expected_provider_returns=0,expected_provider_stores=0;
     telemetry::Counter expected_projection_layout_requests=0,expected_projection_layout_successes=0;
     telemetry::Counter expected_projection_attempts=0,expected_projection_reason=0,expected_projection_rows=0,
         expected_projection_verified=0,expected_projection_row=0,expected_projection_layout_present=0,
@@ -477,7 +479,8 @@ public:
         const std::unordered_set<const syntax::Expr*>* integer_candidates=nullptr,
         std::vector<IntegerOperationIdentity>* integer_operations=nullptr,
         const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr,
-        const sema::NativeExpectedProjectionPlan* expected_projection=nullptr);
+        const sema::NativeExpectedProjectionPlan* expected_projection=nullptr,
+        const sema::NativeExpectedProviderPlan* expected_provider=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1559,6 +1562,8 @@ private:
     const std::unordered_set<const syntax::Expr*>* integer_candidate_entities_=nullptr;
     const sema::NativeStrictUnexpectedPlan* unexpected_plan_=nullptr;
     const sema::NativeExpectedProjectionPlan* expected_projection_=nullptr;
+    const sema::NativeExpectedProviderPlan* expected_provider_=nullptr;
+    uint8_t expected_provider_mask_=0;
     uint8_t expected_projection_mask_=0;
     bool unexpected_copy_consumed_=false;
     uint8_t unexpected_getter_mask_=0;

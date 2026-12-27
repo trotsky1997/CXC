@@ -1518,18 +1518,99 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
     // member initializer or value-initialization. This finite route has
     // only ordinary flat arithmetic fields and no default-member init.
     // No brace elision, reference lifetime extension, or narrowing rule.
+    // These observers only read existing facts on the hard-error
+    // routes below. Never complete/lay out a class to print a note.
+    const auto imaginary_trait=[&]() {
+        if(unevaluated_==0||soft_substitution_==0||init.arguments.empty())return false;
+        for(const auto* argument:init.arguments) {
+            if(!argument||argument->kind!=syntax::ExprKind::BuiltinTrait||!argument->facts||
+               static_cast<const syntax::BuiltinTraitExpr*>(argument)->trait!=GnuTrait::Declval)
+                return false;
+        }
+        return true;
+    };
+    const auto trait_context=[&]() {
+        std::string note="parenthesized aggregate trait context: target=";
+        note+=PrettyConstructionDiagnosticType(type);
+        note+="; category=";
+        note+=entity->key==TokenKind::KW_UNION?"union":entity->key==TokenKind::KW_STRUCT?"struct":"class";
+        note+="; memberCount="+std::to_string(entity->member_count);
+        note+="; argumentCount="+std::to_string(init.arguments.size);
+        return note;
+    };
+    const auto append_arguments=[&](std::string& note) {
+        const uint32_t shown=init.arguments.size>8?8:init.arguments.size;
+        for(uint32_t i=0;i<shown;++i) {
+            const auto* argument=static_cast<const syntax::BuiltinTraitExpr*>(init.arguments[i]);
+            note+="; arg["+std::to_string(i)+"] requested=";
+            note+=PrettyConstructionDiagnosticType(argument->type);
+            note+="; expression=";
+            note+=PrettyConstructionDiagnosticType(argument->facts->type);
+            note+="; valueCategory=";
+            switch(argument->facts->category) {
+            case ValueCategory::LValue:note+="lvalue";break;
+            case ValueCategory::XValue:note+="xvalue";break;
+            case ValueCategory::PRValue:note+="prvalue";break;
+            }
+        }
+        if(shown<init.arguments.size)note+="; omittedArguments="+std::to_string(init.arguments.size-shown);
+    };
+    const auto field_error=[&](const DataMember* member,uint32_t index,bool structural) {
+        const char* message="Native parenthesized aggregate requires ordinary public nonoverlapping arithmetic fields";
+        if(imaginary_trait()) {
+            std::string note=trait_context();
+            const Entity* variable=member->variable;
+            const Type* field=variable?variable->type:nullptr;
+            note+="; fieldIndex="+std::to_string(index);
+            note+="; fieldOrdinal="+std::to_string(member->ordinal);
+            note+="; fieldName=";
+            if(variable&&variable->name&&variable->name->spelling&&variable->name->length<=64)
+                note+=std::string(variable->name->spelling,variable->name->length);
+            else note+="<name unavailable>";
+            note+="; fieldType="+PrettyConstructionDiagnosticType(field);
+            note+="; fieldAccess=";
+            switch(member->access) {
+            case Access::Public:note+="public";break;
+            case Access::Protected:note+="protected";break;
+            case Access::Private:note+="private";break;
+            }
+            note+="; bitField=";note+=member->bit_field?"true":"false";
+            if(member->bit_field)note+="; bitWidth="+std::to_string(member->width);
+            note+="; overlapping=";note+=member->overlapping?"true":"false";
+            note+="; packed=";note+=member->packed?"true":"false";
+            note+="; fieldOffsetBits=";
+            if(entity->layout==FactState::Done)note+=std::to_string(member->offset);
+            else note+="unavailable (layout not done)";
+            note+="; unsupportedField=";
+            if(structural) {
+                if(!variable)note+="missing-variable,";
+                else if(variable->kind!=EntityKind::Variable)note+="non-variable,";
+                if(member->bit_field)note+="bit-field,";
+                if(member->overlapping)note+="overlapping,";
+                if(member->packed)note+="packed,";
+                if(member->access!=Access::Public)note+="nonpublic,";
+            } else {
+                if(!field)note+="missing-type,";
+                else {
+                    if(field->kind!=TypeKind::Fundamental)note+="nonfundamental,";
+                    else if(!IsArithmetic(field))note+="nonarithmetic,";
+                    if(field->is_reference())note+="reference,";
+                    if(field->cv&kAtomic)note+="atomic,";
+                    if(field->cv&kVolatile)note+="volatile,";
+                }
+                if(!variable->name)note+="unnamed,";
+            }
+            append_arguments(note);
+            throw SemanticError(location!=0?location:substitution_location_,message,note);
+        }
+        error(location,message);
+    };
     if(entity->key==TokenKind::KW_UNION||entity->bases||entity->dynamic||
        !entity->member_count||entity->member_count>64) {
         // Diagnostic context only: the existing hard unsupported result
         // remains hard. Select only the actual imaginary trait operands
         // (synthetic declval in a soft, unevaluated initialization).
-        bool imaginary=unevaluated_!=0&&soft_substitution_!=0&&!init.arguments.empty();
-        for(const auto* argument:init.arguments) {
-            if(!argument||argument->kind!=syntax::ExprKind::BuiltinTrait||!argument->facts||
-               static_cast<const syntax::BuiltinTraitExpr*>(argument)->trait!=GnuTrait::Declval) {
-                imaginary=false;break;
-            }
-        }
+        const bool imaginary=imaginary_trait();
         // The actual constructor selection above found no viable
         // constructor. [dcl.init.general]: more expressions than
         // aggregate elements makes this imaginary initialization
@@ -1545,33 +1626,14 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
             return;
         }
         if(imaginary) {
-            std::string note="parenthesized aggregate trait context: target=";
-            note+=PrettyConstructionDiagnosticType(type);
-            note+="; category=";
-            note+=entity->key==TokenKind::KW_UNION?"union":entity->key==TokenKind::KW_STRUCT?"struct":"class";
-            note+="; memberCount="+std::to_string(entity->member_count);
-            note+="; argumentCount="+std::to_string(init.arguments.size);
+            std::string note=trait_context();
             note+="; unsupportedShape=";
             if(entity->key==TokenKind::KW_UNION)note+="union,";
             if(entity->bases)note+="bases,";
             if(entity->dynamic)note+="dynamic,";
             if(!entity->member_count)note+="zero-members,";
             if(entity->member_count>64)note+="over-64-members,";
-            const uint32_t shown=init.arguments.size>8?8:init.arguments.size;
-            for(uint32_t i=0;i<shown;++i) {
-                const auto* argument=static_cast<const syntax::BuiltinTraitExpr*>(init.arguments[i]);
-                note+="; arg["+std::to_string(i)+"] requested=";
-                note+=PrettyConstructionDiagnosticType(argument->type);
-                note+="; expression=";
-                note+=PrettyConstructionDiagnosticType(argument->facts->type);
-                note+="; valueCategory=";
-                switch(argument->facts->category) {
-                case ValueCategory::LValue:note+="lvalue";break;
-                case ValueCategory::XValue:note+="xvalue";break;
-                case ValueCategory::PRValue:note+="prvalue";break;
-                }
-            }
-            if(shown<init.arguments.size)note+="; omittedArguments="+std::to_string(init.arguments.size-shown);
+            append_arguments(note);
             throw SemanticError(location!=0?location:substitution_location_,
                 "Native parenthesized aggregate requires 1 to 64 flat arithmetic fields",note);
         }
@@ -1584,12 +1646,12 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
     for(const auto* member=entity->members;member;member=member->next) {
         if(!member->variable||member->variable->kind!=EntityKind::Variable||
            member->bit_field||member->overlapping||member->packed||member->access!=Access::Public)
-            error(location,"Native parenthesized aggregate requires ordinary public nonoverlapping arithmetic fields");
+            field_error(member,count,true);
         const auto* variable=static_cast<const VariableEntity*>(member->variable);
         const auto* field=variable->type;
         if(!field||field->kind!=TypeKind::Fundamental||!IsArithmetic(field)||field->is_reference()||
            (field->cv&(kAtomic|kVolatile))||!variable->name)
-            error(location,"Native parenthesized aggregate requires ordinary public nonoverlapping arithmetic fields");
+            field_error(member,count,false);
         if(variable->member_initializer)
             error(location,"Native parenthesized aggregate default member initializers are outside this finite scope");
         if(count<init.arguments.size) {

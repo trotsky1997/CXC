@@ -2,10 +2,12 @@
 #pragma once
 #include <array>
 #include <cstdint>
-namespace syntax { struct Expr; }
+namespace syntax { struct Expr; struct ValueStmt; }
 namespace sema {
 struct FunctionEntity;
 struct VariableEntity;
+struct ClassEntity;
+struct Entity;
 // Unit-local actual semantic identities. Never serialized, never reused
 // across semantic graphs, never a Strict or result-ABI certificate.
 struct NativeExpectedProjectionRead {
@@ -34,5 +36,28 @@ struct NativeExpectedProjectionDiagnostic {
 };
 struct NativeExpectedProjectionPlan {
     std::array<NativeExpectedProjectionRead,6> reads{};
+};
+// Actual whole-provider plan; never serialized or transferred to another
+// unit. It is an ordinary lowering plan, not a Strict/ABI certificate.
+struct NativeExpectedProviderReturn {
+    const FunctionEntity* function=nullptr;
+    const syntax::ValueStmt* statement=nullptr;
+    const Entity* parameter=nullptr;
+    const syntax::Expr* value=nullptr;
+    const syntax::Expr* enumerator=nullptr;
+    const ClassEntity* result=nullptr;
+    const VariableEntity* storage=nullptr;
+    const VariableEntity* active=nullptr;
+    const VariableEntity* tag=nullptr;
+    const VariableEntity* kind=nullptr;
+    const VariableEntity* index=nullptr;
+    const FunctionEntity* outer=nullptr;
+    const FunctionEntity* inner=nullptr;
+    const FunctionEntity* getter=nullptr;
+    const FunctionEntity* copy=nullptr;
+    const FunctionEntity* dtors[4]={};
+};
+struct NativeExpectedProviderPlan {
+    std::array<NativeExpectedProviderReturn,3> returns{};
 };
 }

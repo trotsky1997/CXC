@@ -1834,7 +1834,8 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 		if (returned_local_ == nullptr || e->kind != syntax::ExprKind::Id || e->facts->entity != returned_local_)
 		{
 			made.storage = result_destination_;
-			initialize_result(*stmt.value, conversion, returned, result_destination_, stmt.location);
+			if(!lowering_.expected_provider_||!lower_expected_provider_return(stmt,returned,result_destination_))
+                    initialize_result(*stmt.value, conversion, returned, result_destination_, stmt.location);
 		}
 	}
 	else
