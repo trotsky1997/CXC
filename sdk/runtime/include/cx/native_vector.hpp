@@ -31,6 +31,13 @@ template<class T> struct supported : bool_constant<
     alignof(T)<=16 && noexcept(T(cx::rt::declval<T&&>())) &&
     noexcept(cx::rt::declval<T&>().~T())> {};
 
+// Only the separately selected foreign const-wrapper constructor route.
+// The ordinary copy paths remain exact-element (or owned char string).
+template<class T,class U,class=void> struct wrapped_range_element : false_type {};
+template<class T,class U> struct wrapped_range_element<T,U,void_t<typename U::value_type>>
+    : bool_constant<is_same<T,typename U::value_type>::value &&
+                    __is_constructible(T,const U&)> {};
+
 template<class T> constexpr std::size_t maximum_count() noexcept {
     static_assert(supported<T>::value,"unsupported selected vector element lifetime");
     // Actual selected allocator has an additional PTRDIFF_MAX overhead
@@ -319,6 +326,25 @@ public:
         swap(staged); return true;
     }
 
+    // Fresh destination only: construct the actual T from each foreign
+    // const wrapper in its vacant slot. A throw destroys the staged live
+    // prefix; the failing slot is never counted. A const wrapper may
+    // genuinely transfer its mutable owner; source rollback is not promised.
+    template<class U>
+    bool try_construct_wrapped_range(const U* first,const U* last) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        static_assert(!is_same<T,std::string>::value && !is_same<T,U>::value &&
+                      wrapped_range_element<T,U>::value,
+                      "selected vector constructor requires an exact supported const wrapper");
+        owner staged;
+        std::size_t n=0;
+        if (!range_count(first,last,n) || !staged.try_reserve(n)) return false;
+        for (;first!=last;++first) {
+            ::new (placement{address(staged.bytes_,staged.size_)}) T(*first);
+            ++staged.size_;
+        }
+        swap(staged); return true;
+    }
+
     bool try_insert(std::size_t at,const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || size_==maximum_count<T>()) return false;
         if(at==size_)return try_push_back(value);
@@ -415,7 +441,20 @@ public:
     vector(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(n,value); }
     vector(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(elements); }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
-    vector(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(first,last); }
+    vector(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        using U=cx::rt::remove_cv_t<cx::rt::remove_pointer_t<Input>>;
+        if constexpr (cx::rt::is_same<T,U>::value || cx::rt::is_same<T,std::string>::value)
+            assign(first,last);
+        else {
+            constexpr bool admitted=cx::rt::is_same<Input,const U*>::value &&
+                cx::rt::finite_vector_detail::wrapped_range_element<T,U>::value;
+            static_assert(admitted,"selected vector constructor requires an exact supported const wrapper");
+            if constexpr (admitted) {
+                check_length(checked_range(first,last));
+                require_storage(storage_.try_construct_wrapped_range(first,last));
+            }
+        }
+    }
     vector(const vector& source) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require_storage(storage_.try_copy_from(source.storage_)); }
     vector(vector&& source) noexcept : storage_(cx::rt::move(source.storage_)) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
     vector& operator=(const vector& source) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require_storage(storage_.try_copy_from(source.storage_)); return *this; }

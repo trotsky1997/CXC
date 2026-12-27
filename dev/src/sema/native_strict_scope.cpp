@@ -112,6 +112,7 @@ class Check {
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
     bool unexpected_observe_lowir_=false;
     const UnexpectedConstraintObservation* expected_provider_unexpected_=nullptr;
+    const ExpectedPrimaryConstraintObservation* expected_provider_primary_[2]={};
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
@@ -2792,7 +2793,8 @@ class Check {
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
                 if(!unexpected_enrolled_template(td,item.lexical)&&
-                    !expected_provider_unexpected_template(td,item.lexical))template_pattern(td);
+                    !expected_provider_unexpected_template(td,item.lexical)&&
+                    !expected_provider_primary_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}
@@ -2923,6 +2925,9 @@ public:
         if(expected_provider_unexpected_&&(out_.expected_provider_unexpected_primaries!=1||
            out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections!=2))
             unknown(UINT32_MAX,"expected provider unexpected declaration reconciliation failed");
+        if(expected_provider_primary_[0]&&(out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2))
+            unknown(UINT32_MAX,"expected provider primary declaration reconciliation failed");
         observe_unexpected_local_source();
         if(allocation_role_) {
             if(summaries_||allocation_declarations_!=1||release_declarations_!=1||

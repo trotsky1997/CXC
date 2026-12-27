@@ -126,6 +126,32 @@
         if(count!=2||!written)return;
         expected_provider_unexpected_=&x;expected_provider_guide_=written;
         for(unsigned i=0;i<2;++i)expected_provider_selections_[i]=selections[i];
+        const auto* result=plan.returns[0].result;
+        const auto* rf=result?result->templ:nullptr;
+        const auto& pair=graph_.expected_primary_constraint_observations.rows();
+        if(!rf||rf->role!=TemplateRole::Specialization||rf->dependent||rf->partial||
+           rf->explicit_specialization||rf->explicit_instantiation||rf->extern_instantiation||rf->alias_stand_in||
+           !rf->pattern||rf->argument_count!=2||!rf->arguments||pair.size()!=2)return;
+        const ExpectedPrimaryConstraintObservation* own[2]={};
+        for(const auto& q:pair) {
+            if(q.owner!=result||q.ordinal>1||own[q.ordinal]||!q.pattern||!q.copy||
+               !q.original||!q.concrete||q.original==q.concrete||!q.selected||
+               q.bits!=1||!q.complete_suffix||q.new_demands!=1||q.consumed!=1||
+               q.consumed_member!=q.selected||q.prior_demands||q.prior_storage_read||
+               analyzer_.read_through_storage(q.selected)||
+               !same_type(q.argument,rf->arguments[q.ordinal])||
+               graph_.expected_primary_constraint_observations.find(q.concrete)!=&q)return;
+            for(const auto* v:analyzer_.demanded_variables())if(v==q.selected)return;
+            own[q.ordinal]=&q;
+        }
+        if(!own[0]||!own[1]||own[0]->pattern!=own[1]->pattern||own[0]->copy!=own[1]->copy||
+           own[0]->pattern==own[0]->copy||own[0]->selected==own[1]->selected||
+           own[0]->original==own[1]->original||own[0]->concrete==own[1]->concrete||
+           own[0]->pattern->members.size<2||own[0]->copy->members.size<2||
+           own[0]->pattern->members[0]!=own[0]->original||own[0]->pattern->members[1]!=own[1]->original||
+           own[0]->copy->members[0]!=own[0]->concrete||own[0]->copy->members[1]!=own[1]->concrete||
+           !same_type(own[1]->argument,x.argument))return;
+        expected_provider_primary_[0]=own[0];expected_provider_primary_[1]=own[1];
     }
     bool expected_provider_unexpected_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* x=expected_provider_unexpected_;
@@ -170,6 +196,42 @@
         }
         ++out_.expected_provider_unexpected_guides;
         out_.expected_provider_unexpected_selections+=2;
+        return true;
+    }
+    // Exact actual nonvoid primary declaration only. The forward partial
+    // specialization remains a separate unsupported declaration, as do
+    // all runtime uses and aliases. Never admit a selected partial.
+    bool expected_provider_primary_template(const TemplateDecl& t,const Scope* lexical) {
+        const auto* a=expected_provider_primary_[0];
+        const auto* b=expected_provider_primary_[1];
+        if(!a||!b||summaries_||out_.expected_provider_primary_declarations||
+           !t.parameters||t.parameters->parameters.size!=2||TemplateConstraint(t)||
+           !t.declaration||t.declaration->kind!=DeclKind::Class||!lexical||
+           lexical->kind!=ScopeKind::Namespace)return false;
+        const auto* concrete=a->owner;
+        const auto* primary=concrete&&concrete->templ?concrete->templ->pattern:nullptr;
+        const auto* cf=primary?primary->templ:nullptr;
+        const auto& decl=static_cast<const ClassDecl&>(*t.declaration);
+        if(!primary||primary->owner!=lexical||!primary->scope||primary->scope->entity!=primary||
+           !primary->name||!cf||cf->role!=TemplateRole::Template||!cf->head||
+           !cf->definition_parameters||cf->definition!=a->pattern||
+           cf->explicit_specialization||cf->explicit_instantiation||cf->extern_instantiation||
+           cf->alias_stand_in||decl.specifier.kind!=DeclSpecKind::Class||
+           decl.specifier.class_specifier!=a->pattern||cf->head->count!=2||
+           cf->head->trailing_pack!=2||!cf->head->parameters)return false;
+        const auto* tag=graph_.names.find(lexical,primary->name);
+        if(!tag||!tag->tag||!IsClassTemplate(tag->tag)||tag->tag->entity!=primary)return false;
+        for(unsigned i=0;i<2;++i) {
+            const auto* wp=t.parameters->parameters[i];
+            if(!wp||wp->kind!=TemplateParameterKind::Type||wp->pack||wp->default_type||!wp->name||
+               !selector_type_head(wp,cf->head->parameters[i],cf->definition_parameters,i,false,
+                   cf->head->defaults?cf->head->defaults[i]:nullptr,
+                   cf->head->default_values?cf->head->default_values[i]:nullptr))return false;
+        }
+        if(t.parameters->parameters[0]->name==t.parameters->parameters[1]->name||
+           cf->head->parameters[0]==cf->head->parameters[1])return false;
+        ++out_.expected_provider_primary_declarations;
+        out_.expected_provider_primary_constraints+=2;
         return true;
     }
     bool unexpected_enrolled_alias(const Binding* b) {

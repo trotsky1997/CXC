@@ -2366,3 +2366,27 @@ no outputs, no broader conversion or main re-probe. Independent original
 SourceFacts crossed pair inequality, next functional_core.hpp12 less
 pair compare refusal; unchanged slot-overlap source std::sort missing;
 both pending. No full Native generation or later gate.
+
+
+### CP96: independent provider nonvoid primary source rule and bounded const wrapper range
+
+Prior actual coherent CP95 source-set32750B retained, exact rule7
+including independent toolchain400834B (two counter transfers only,
+canonical combined400981B untouched), selected vector33040B. Actual
+8/8 differing, maintenance6 CXX/link1 23.774825240s, compiler37091080B,
+stamps3 unchanged, matching selected SDK37816826B .812320041s.
+Provider actual source-only fail-closed rc1 1.433814152s, old counters
+1/1/2, new1/2, enrolled3/pending3, first remaining void primary50:1.
+Wrong-tag and extra-body actual rc1 .547721189/.311648346s, counters
+all0 and no artifact. Independent actual selected vector const
+foreign wrapper range direct11/11 and installed3/3, target42, exact
+12 mappings/releases973B. Genuine original vendor crossed old copy_at
+identity refusal, now actual instrumentation entity identity budget
+exceeded rc1 5.153163134s, trace766406B; no object/typed/dependencies,
+link/target/main. No budget change. Actual original SourceFacts
+identity comparator accepted110928B3.374896187s, ABI and serializer/
+caller/fixture unproved. Slot overlap original corrected ordinary
+accepted53416B2.619177112s, bounded API still pending. Formatter
+preprocessor local widths crossed max and actual source86 owner/view
+comparison refusal. No combined product promotion, full Strict or
+Native generation claim.
