@@ -37,7 +37,7 @@ for name,expected in {'provider':(True,3,1,6,48,16,3,8,30,27,3,2,1),'provider-wh
         assert tuple(q[k] for k in selection_keys[:5])==(1,1,1,1,0),q
         assert q['expectedProviderSelectionRetained']==3 and q['expectedProviderSelectionPruned']==0 and q['expectedProviderSelectionOwnAbiEntries']==3,q
         assert q['abiFunctions']==3 and q['abiCalls']==0 and q['abiParameterChecks']==6 and q['abiReturnChecks']==6 and q['abiRegisterArguments']==6 and q['abiStackArguments']==0 and q['abiStackArgumentBytes']==0,q
-        assert tuple(q[k] for k in exact_keys)==(3,20,47,8,3),q
+        assert tuple(q[k] for k in exact_keys)==(3,29,83,8,3),q
         assert tuple(q[k] for k in generic_keys[:4])==(q[exact_keys[0]],q[exact_keys[1]],q[exact_keys[2]],0),q
         assert q[generic_keys[-2]]>0 and q[generic_keys[-1]]>0,q
         assert tuple(q[k] for k in layout_keys)==(1,6,48,16,1,6,48,16),q

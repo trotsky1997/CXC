@@ -72,6 +72,8 @@ for name,row in actual_names.items():
     assert not re.search(r'R_X86_64_\w+',body),body
     # Actual incoming destination is RDI; allow a single observed direct
     # transfer to callee-saved register, never arbitrary memory base.
+    assert len(re.findall(r'\bmov\s+QWORD PTR \[rbp-0x8\],rdi\b',body))==1,body
+    assert len(re.findall(r'\bmov\s+rax,QWORD PTR \[rbp-0x8\]',body))==1,body
     bases={'rdi'}
     copies=re.findall(r'\bmov\s+(r(?:bx|12|13|14|15)),rdi\b',body)
     assert len(copies)<=1,body

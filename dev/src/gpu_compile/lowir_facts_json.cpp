@@ -1459,6 +1459,7 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
     else if(!write_report(sink,"null"))return false;
     if(!write_report(sink,",\"functions\":",provider_machine.functions,",\"instructions\":",provider_machine.instructions,
         ",\"bytes\":",provider_machine.bytes,",\"stores\":",provider_machine.stores,",\"returns\":",provider_machine.returns,
+        ",\"destinationEchoes\":",provider_machine.echoes,
         ",\"destructorChecks\":",provider_machine.destructors,",\"callerRelocations\":",provider_machine.caller_relocations,
         ",\"definitions\":",provider_machine.definitions,",\"layoutElfPending\":true,\"finalAdmission\":false,\"providers\":["))return false;
     for(unsigned i=0;i<seal.provider_machine.providers;++i) {
@@ -1491,6 +1492,7 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
         ",\"parameters\":",entry.parameters,",\"returns\":",entry.returns,",\"directCalls\":",entry.direct_calls,
         ",\"mirInstructions\":",entry.mir_instructions,",\"placedDecoded\":",entry.placed_decoded,
         ",\"hiddenResultEchoUnproved\":",entry.hidden_result_echo_unproved,
+        ",\"hiddenResultEchoObserved\":",entry.hidden_result_echo_observed,
         ",\"generalAbiPending\":true,\"finalAdmission\":false,\"rows\":["))return false;
     for(unsigned i=0;i<entry.attempts&&i<entry.rows.size();++i) {
         const auto& x=entry.rows[i];
@@ -1512,7 +1514,7 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
         }
         if(!write_report(sink,"],\"returnType\":",x.return_type,",\"returnParts\":",x.return_parts,
             ",\"returnRegister\":",x.return_register,",\"frameBytes\":",x.frame_bytes,",\"preserveMask\":",x.preserve_mask,
-            ",\"omitFramePointer\":",x.omit_frame_pointer?"true":"false",",\"returns\":",x.returns,
+            ",\"omitFramePointer\":",x.omit_frame_pointer?"true":"false",",\"hiddenResultEcho\":",x.hidden_result_echo?"true":"false",",\"returns\":",x.returns,
             ",\"directCalls\":",x.direct_calls,",\"mirInstructions\":",x.mir_instructions,",\"placedSymbol\":")||
            !id_or_null(sink,x.placed_symbol)||!write_report(sink,",\"decodedSymbol\":")||!id_or_null(sink,x.decoded_symbol)||
            !write_report(sink,",\"section\":",x.section,",\"offset\":",x.offset,",\"size\":",x.size,'}'))return false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_source_result_echo_mir.hpp"
 #include "lowir/program.h"
 #include "native/mir/mir.h"
 
@@ -206,7 +207,8 @@ class Check {
         const bool returns=type!=TypeKind::Void;
         // Ret carries the actual source GPR for the emitter's move into RAX;
         // the register does not have to be RAX at this stage.
-        if(inst.type!=type||inst.nops!=(returns?1:0)||
+        if(inst.type!=type||inst.nops!=((returns||provider_)?1:0)||
+           (provider_&&(inst.ops[0].kind!=OperandKind::Reg||inst.ops[0].reg!=RAX))||
            (returns&&(inst.ops[0].kind!=OperandKind::Reg||!is_gpr(inst.ops[0].reg)||inst.ops[0].reg==RSP))||
            (inst.flags&~MF_FRAMELESS))
             return reject("actual MIR return payload shape or width mismatch");
@@ -260,6 +262,7 @@ class Check {
            machine_.blocks[0].count!=machine_.insts.size()||machine_.insts.empty()||
            machine_.insts.back().op!=Op::Ret))
             return reject("selected provider own ABI requires one complete returning MIR block");
+        if(provider_)if(const char* error=check_native_source_result_echo_mir(machine_))return reject(error);
         uint64_t prior_end=0;
         std::size_t exit_checks=0;
         std::vector<unsigned> stores;

@@ -109,13 +109,13 @@ inline cxc::gpu_compile::NativeProgramProviderMachineObservation observe_native_
                 return fail("provider range relocation overlap");
         const auto decoded=decode_expected_provider_machine_range(sec,*r,{p.symbol,p.error,p.enum_bits});
         if(!decoded.observed())return fail(decoded.unsupported);
-        if(decoded.stores!=p.stores||decoded.returns!=1)return fail("provider physical source coverage");
+        if(decoded.stores!=p.stores||decoded.returns!=1||decoded.echoes!=1)return fail("provider physical source coverage");
         if(p.error)++errors;else ++values;
         out.functions+=decoded.functions;out.instructions+=decoded.instructions;out.bytes+=decoded.bytes;
-        out.stores+=decoded.stores;out.returns+=decoded.returns;out.destructors+=p.destructors;
+        out.stores+=decoded.stores;out.returns+=decoded.returns;out.destructors+=p.destructors;out.echoes+=decoded.echoes;
     }
     if(definitions!=5||errors!=2||values!=1||out.functions!=3||out.stores!=8||
-       out.returns!=3||out.destructors!=11)return fail("same Program provider coverage");
+       out.returns!=3||out.destructors!=11||out.echoes!=3)return fail("same Program provider coverage");
     out.caller_relocations=reloc_count;out.definitions=definitions;out.error=nullptr;return out;
 }
 }

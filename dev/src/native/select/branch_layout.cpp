@@ -340,7 +340,10 @@ uint32_t form_tail_jumps(Function& f)
 			continue;
 		const Inst& r = f.insts[ret];
 		Inst& c = f.insts[call];
-		if ((r.flags & MF_FRAMELESS) ||
+		// A semantic void return with a physical operand is not a
+		// delegated scalar return: source-lowered SysV result must echo
+		// the original destination, not an unrelated callee's RAX.
+		if ((f.return_type.is_void()&&r.nops) || (r.flags & MF_FRAMELESS) ||
 			(r.nops != 0 &&
 				!(r.nops == 1 && r.ops[0].kind == OperandKind::Reg && (r.ops[0].reg == RAX || r.ops[0].reg == XMM0))) ||
 			c.eh != 0 || c.aux2 != 0 || (c.flags & (MF_STRLEN_PREFIX | MF_NORETURN)))

@@ -64,7 +64,7 @@ struct NativeProgramProviderMachineSeal {
 struct NativeProgramProviderMachineObservation {
     const char* error="no-provider-machine-seal";
     unsigned functions=0,instructions=0,bytes=0,stores=0,returns=0,
-        destructors=0,caller_relocations=0,definitions=0;
+        destructors=0,caller_relocations=0,definitions=0,echoes=0;
     bool observed()const{return error==nullptr;}
 };
 struct NativeProgramLayoutSeal {
@@ -126,7 +126,7 @@ struct NativeProgramEntryAbiRow {
     unsigned linkage=0,binding=0,visibility=0,unwind=0,parameters=0,return_type=0,return_parts=0,return_register=255;
     std::array<NativeProgramEntryParam,2> params{};
     unsigned frame_bytes=0,preserve_mask=0,returns=0,direct_calls=0,mir_instructions=0;
-    bool omit_frame_pointer=false;
+    bool omit_frame_pointer=false,hidden_result_echo=false;
     uint32_t placed_symbol=UINT32_MAX,decoded_symbol=UINT32_MAX,section=0;
     uint64_t offset=0,size=0;
     bool observed()const{return error==nullptr;}
@@ -139,7 +139,7 @@ struct NativeProgramEntryAbiCollection {
 struct NativeProgramEntryAbiObservation {
     const char* error="no-entry-abi";
     unsigned attempts=0,definitions=0,parameters=0,returns=0,direct_calls=0,mir_instructions=0,
-        placed_decoded=0,hidden_result_echo_unproved=0;
+        placed_decoded=0,hidden_result_echo_unproved=0,hidden_result_echo_observed=0;
     std::array<NativeProgramEntryAbiRow,5> rows{};
     bool observed()const{return error==nullptr;}
 };

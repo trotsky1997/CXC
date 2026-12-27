@@ -32,7 +32,12 @@ struct Fixture {
             mir.params.push_back({arg.name,arg.type,i,1});
             mir.parts.push_back({kArgGprs[i],0,arg.type.kind()});
         }
-        Inst ret{};ret.op=Op::Ret;ret.type=TypeKind::Void;mir.insts.push_back(ret);
+        mir.stack_size=16;
+        Inst save{};save.op=Op::Store;save.type=TypeKind::Ptr;save.nops=2;
+        save.ops[0]=Operand::make_frame(-8);save.ops[1]=Operand::make_reg(RDI);mir.insts.push_back(save);
+        Inst load{};load.op=Op::Load;load.type=TypeKind::Ptr;load.nops=2;
+        load.ops[0]=Operand::make_reg(RAX);load.ops[1]=Operand::make_frame(-8);mir.insts.push_back(load);
+        Inst ret{};ret.op=Op::Ret;ret.type=TypeKind::Void;ret.nops=1;ret.ops[0]=Operand::make_reg(RAX);mir.insts.push_back(ret);
     }
     NativeStrictAbiResult check(bool selected=true) {
         mir.blocks.clear();Block block{};block.first=0;block.count=mir.insts.size();
@@ -64,5 +69,8 @@ int main() {
     reject([](auto& f){Inst call{};call.op=Op::Call;f.mir.insts.insert(f.mir.insts.begin(),call);});
     reject([](auto& f){Inst tail{};tail.op=Op::TailJump;f.mir.insts.insert(f.mir.insts.begin(),tail);});
     reject([](auto& f){f.mir.insts.push_back(f.mir.insts[0]);});
-    std::cout<<"provider own diagnostic ABI 1 shape + generic refusal + 16 mutations\n";
+    reject([](auto& f){f.mir.insts[0].ops[1]=Operand::make_reg(RSI);});
+    reject([](auto& f){f.mir.insts[1].ops[1]=Operand::make_frame(-16);});
+    reject([](auto& f){f.mir.insts[2].nops=0;});
+    std::cout<<"provider own diagnostic ABI 1 shape + generic refusal + 19 mutations\n";
 }

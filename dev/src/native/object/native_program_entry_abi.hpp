@@ -2,10 +2,12 @@
 #pragma once
 #include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "native/mir/mir.h"
+#include "native/object/native_source_result_echo_mir.hpp"
 #include "native/object/native_strict_machine.h"
 namespace native {
 // Selected same-Program ordinary entry/exit observation only. Does not
-// certify external SysV hidden-result echo or a general ABI boundary.
+// certify a general ABI boundary; the exact source-lowered result echo
+// is independently checked in this bounded same-Program path.
 inline cxc::gpu_compile::NativeProgramEntryRole native_program_entry_role(
         const cxc::gpu_compile::NativeProgramCallerAbiSeal& seal,uint32_t symbol) {
     using namespace cxc::gpu_compile;
@@ -87,12 +89,13 @@ inline cxc::gpu_compile::NativeProgramEntryAbiRow observe_native_program_entry_a
     out.return_parts=mir.return_part_count;out.return_register=returns?RAX:kNoReg;
     if(mir.omit_frame_pointer||mir.preserve_mask||mir.preserve_offset||mir.aligned_base||
        mir.eh_records_pushed||mir.shrink_wrapped||!mir.jump_targets.empty()||!mir.code_labels.empty()||
-       mir.stack_size%16||(!caller&&mir.stack_size))
+       mir.stack_size%16||(provider&&mir.stack_size!=16)||(!provider&&!caller&&mir.stack_size))
         return fail("entry ABI actual frame/preserve");
     out.frame_bytes=mir.stack_size;out.preserve_mask=mir.preserve_mask;out.omit_frame_pointer=mir.omit_frame_pointer;
     if(mir.insts.empty()||mir.insts.size()>512||mir.blocks.empty()||mir.blocks.size()>128||
        (!caller&&(mir.blocks.size()!=1||!mir.abi_calls.empty()))||
        (caller&&mir.abi_calls.size()!=8))return fail("entry ABI body/plan extent");
+    if(provider)if(const char* error=check_native_source_result_echo_mir(mir))return fail(error);
     unsigned end=0,call_index=0;
     for(const auto& block:mir.blocks) {
         if(block.first!=end||block.first>mir.insts.size()||block.count>mir.insts.size()-block.first)
@@ -113,7 +116,8 @@ inline cxc::gpu_compile::NativeProgramEntryAbiRow observe_native_program_entry_a
                 ++call_index;
             }
             if(i.op==Op::Ret) {
-                if(i.type!=type||i.nops!=(returns?1u:0u)||(i.flags&~MF_FRAMELESS)||
+                if(i.type!=type||i.nops!=((returns||provider)?1u:0u)||(i.flags&~MF_FRAMELESS)||
+                   (provider&&(j+1!=mir.insts.size()||i.ops[0].kind!=OperandKind::Reg||i.ops[0].reg!=RAX))||
                    (returns&&(i.ops[0].kind!=OperandKind::Reg||!is_gpr(i.ops[0].reg)||i.ops[0].reg==RSP)))
                     return fail("entry ABI actual return payload");
                 ++out.returns;
@@ -122,7 +126,7 @@ inline cxc::gpu_compile::NativeProgramEntryAbiRow observe_native_program_entry_a
     }
     if(end!=mir.insts.size()||call_index!=mir.abi_calls.size()||
        out.returns!=(caller?5u:1u))return fail("entry ABI exit coverage");
-    out.direct_calls=call_index;out.mir_instructions=end;out.error=nullptr;return out;
+    out.direct_calls=call_index;out.mir_instructions=end;out.hidden_result_echo=provider;out.error=nullptr;return out;
 }
 inline void collect_native_program_entry_abi(cxc::gpu_compile::NativeProgramEntryAbiCollection& entries,
         cxc::gpu_compile::NativeProgramEntryAbiRow row) {
@@ -145,7 +149,7 @@ inline cxc::gpu_compile::NativeProgramEntryAbiObservation reconcile_native_progr
     if(entries.error)return fail(entries.error);
     if(!seal.observed()||!selected.observed()||!physical.observed()||!physical.provider_machine.observed()||
        !physical.layout_elf.observed()||!physical.layout_elf.image_reused||entries.attempts!=5||ranges.size()!=5||
-       physical.layout_elf.decoded_functions!=5)return fail("entry ABI placed/decoded prerequisite");
+       physical.layout_elf.decoded_functions!=5||physical.provider_machine.echoes!=3)return fail("entry ABI placed/decoded prerequisite");
     unsigned providers=0,tags=0,callers=0,params=0,returns=0,calls=0,insts=0,matched=0;
     for(auto& row:out.rows) {
         if(!row.observed())return fail(row.error);
@@ -161,7 +165,10 @@ inline cxc::gpu_compile::NativeProgramEntryAbiObservation reconcile_native_progr
         for(unsigned i=0;i<matched;++i)if(out.rows[i].symbol==row.symbol)return fail("entry ABI duplicate identity");
         row.placed_symbol=range->object_symbol;row.section=range->section;row.offset=range->offset;row.size=range->size;
         ++matched;
-        if(row.role==NativeProgramEntryRole::provider)++providers;
+        if(row.role==NativeProgramEntryRole::provider) {
+            if(!row.hidden_result_echo)return fail("entry ABI source result echo");
+            ++providers;
+        }
         else if(row.role==NativeProgramEntryRole::tag)++tags;
         else if(row.role==NativeProgramEntryRole::caller) {
             if(row.frame_bytes!=physical.frame_bytes||row.direct_calls!=selected.calls)return fail("entry ABI caller frame/calls");
@@ -173,8 +180,8 @@ inline cxc::gpu_compile::NativeProgramEntryAbiObservation reconcile_native_progr
         return fail("entry ABI selected coverage");
     out.definitions=5;out.parameters=params;out.returns=returns;out.direct_calls=calls;out.mir_instructions=insts;
     out.placed_decoded=5;
-    // Actual exact provider physical decoder accepts no RAX echo write;
-    // these three source-indirect result pointer obligations remain unproved.
-    out.hidden_result_echo_unproved=providers;out.error=nullptr;return out;
+    // Both selected MIR destination-home identities and independently
+    // decoded placed bytes were mandatory; no general ABI admission.
+    out.hidden_result_echo_observed=providers;out.error=nullptr;return out;
 }
 }

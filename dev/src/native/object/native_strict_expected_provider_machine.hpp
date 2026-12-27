@@ -14,7 +14,7 @@ struct NativeExpectedProviderMachineIdentity {
 };
 struct NativeExpectedProviderMachineProof {
     const char* unsupported="identity";
-    unsigned functions=0,instructions=0,bytes=0,stores=0,returns=0;
+    unsigned functions=0,instructions=0,bytes=0,stores=0,returns=0,echoes=0;
     bool observed()const{return unsupported==nullptr;}
 };
 // Reusable exact per-range byte predicate. Whole-object scope and
@@ -51,6 +51,12 @@ inline NativeExpectedProviderMachineProof decode_expected_provider_machine_range
     };
     if(!exact({0x55})||!exact({0x48,0x89,0xe5}))return fail("provider physical frame");
     result.instructions+=2;
+    // Exactly one owned 16-byte frame reservation; save the original
+    // RDI pointer in its private aligned 8-byte home. No guessed RDI
+    // current value, no extra memory and no generic x86 relaxation.
+    if(!exact({0x48,0x83,0xec,0x10})||!exact({0x48,0x89,0x7d,0xf8}))
+        return fail("provider physical saved destination");
+    result.instructions+=2;
     if(id.error) {
         if(!byte_store(0,id.enum_bits))return fail("provider physical error enum store");
         ++result.instructions;++result.stores;
@@ -59,8 +65,12 @@ inline NativeExpectedProviderMachineProof decode_expected_provider_machine_range
     ++result.instructions;++result.stores;
     if(!byte_store(16,id.error?0:1))return fail("provider physical active tag store");
     ++result.instructions;++result.stores;
-    if(!exact({0x5d})||!exact({0xc3})||at!=end)return fail("provider physical return or trailing bytes");
-    result.instructions+=2;++result.returns;
+    // Reload exactly the same saved 8-byte address to RAX before
+    // restoring the frame. The intervening exact stores touch only
+    // the exclusive result object, not the private home.
+    if(!exact({0x48,0x8b,0x45,0xf8}))return fail("provider physical destination echo");
+    if(!exact({0xc9})||!exact({0xc3})||at!=end)return fail("provider physical return or trailing bytes");
+    result.instructions+=3;++result.returns;++result.echoes;
     result.bytes+=at-r.offset;++result.functions;
     result.unsupported=nullptr;return result;
 }
@@ -104,9 +114,9 @@ inline NativeExpectedProviderMachineProof observe_expected_provider_machine(
         const auto decoded=decode_expected_provider_machine_range(sec,r,id);
         if(!decoded.observed())return fail(decoded.unsupported);
         result.functions+=decoded.functions;result.instructions+=decoded.instructions;
-        result.bytes+=decoded.bytes;result.stores+=decoded.stores;result.returns+=decoded.returns;
+        result.bytes+=decoded.bytes;result.stores+=decoded.stores;result.returns+=decoded.returns;result.echoes+=decoded.echoes;
     }
-    if(matched!=7||result.functions!=3||result.stores!=8||result.returns!=3)
+    if(matched!=7||result.functions!=3||result.stores!=8||result.returns!=3||result.echoes!=3)
         return fail("provider physical coverage");
     // No additional actual defined function symbol escapes coverage.
     for(uint32_t i=1;i<o.symbols.size();++i) {

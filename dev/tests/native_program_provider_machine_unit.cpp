@@ -16,20 +16,20 @@ struct Fixture {
     uint32_t text=0,tag_section=0;
     Fixture(bool combined=true) {
         text=object.add_section(".text",SectionKind::Text,16);
-        const std::array<uint8_t,17> err{0x55,0x48,0x89,0xe5,0xc6,0x07,0x00,0x48,0x89,0x77,0x08,0xc6,0x47,0x10,0x00,0x5d,0xc3};
-        auto err1=err;err1[6]=1;
-        const std::array<uint8_t,13> val{0x55,0x48,0x89,0xe5,0x48,0x89,0x37,0xc6,0x47,0x10,0x01,0x5d,0xc3};
+        const std::array<uint8_t,29> err{0x55,0x48,0x89,0xe5,0x48,0x83,0xec,0x10,0x48,0x89,0x7d,0xf8,0xc6,0x07,0x00,0x48,0x89,0x77,0x08,0xc6,0x47,0x10,0x00,0x48,0x8b,0x45,0xf8,0xc9,0xc3};
+        auto err1=err;err1[14]=1;
+        const std::array<uint8_t,25> val{0x55,0x48,0x89,0xe5,0x48,0x83,0xec,0x10,0x48,0x89,0x7d,0xf8,0x48,0x89,0x37,0xc6,0x47,0x10,0x01,0x48,0x8b,0x45,0xf8,0xc9,0xc3};
         auto& data=object.sections[text].bytes;
         data.insert(data.end(),err.begin(),err.end());data.insert(data.end(),err1.begin(),err1.end());
         data.insert(data.end(),val.begin(),val.end());
-        add(1,text,0,17,Binding::Global);add(2,text,17,17,Binding::Global);add(3,text,34,13,Binding::Global);
+        add(1,text,0,29,Binding::Global);add(2,text,29,29,Binding::Global);add(3,text,58,25,Binding::Global);
         object.sections[text].size=data.size();
         if(!combined)return;
         // Caller bytes are not evaluated in this join-only host input;
         // the actual independently validated physical observation is the
         // prerequisite in the real driver. Only relocation ranges here.
-        data.resize(292,0x90);object.sections[text].size=data.size();
-        add(4,text,80,212,Binding::Global);
+        data.resize(308,0x90);object.sections[text].size=data.size();
+        add(4,text,96,212,Binding::Global);
         tag_section=object.add_section(".text.tag",SectionKind::Text,16);
         object.sections[tag_section].bytes.resize(10,0x90);object.sections[tag_section].size=10;
         add(5,tag_section,0,10,Binding::Weak);
@@ -45,7 +45,7 @@ struct Fixture {
         const unsigned callee[]={3,5,3,5,1,5,2,5};
         for(unsigned i=0;i<8;++i) {
             auto& site=seal.sites[i];site.slot=i/2;site.callee=callee[i];site.call=i+1;site.provider=i%2==0;
-            object.sections[text].relocations.push_back({80+calls[i]+1,R_X86_64_PLT32,ranges[callee[i]-1].object_symbol,-4});
+            object.sections[text].relocations.push_back({96+calls[i]+1,R_X86_64_PLT32,ranges[callee[i]-1].object_symbol,-4});
         }
         for(unsigned i=0;i<4;++i) {
             physical.slots[i].slot=i;
@@ -64,7 +64,7 @@ template<class M>void reject(M m){Fixture f;m(f);assert(!f.run().observed());}
 }
 int main(){
     Fixture f;auto r=f.run();
-    assert(r.observed()&&r.functions==3&&r.instructions==20&&r.bytes==47&&r.stores==8&&r.returns==3&&
+    assert(r.observed()&&r.functions==3&&r.instructions==29&&r.bytes==83&&r.stores==8&&r.returns==3&&r.echoes==3&&
         r.destructors==11&&r.caller_relocations==8&&r.definitions==5);
     std::swap(f.ranges[0],f.ranges[4]);std::swap(f.seal.provider_machine.rows[0],f.seal.provider_machine.rows[2]);
     assert(f.run().observed());
@@ -78,9 +78,9 @@ int main(){
     reject([](auto& f){f.seal.provider_machine.rows[1].destructors=3;});
     reject([](auto& f){f.seal.provider_machine.rows[1].returned=f.seal.provider_machine.rows[1].last_store;});
     reject([](auto& f){f.seal.provider_machine.rows[1].symbol=1;});
-    reject([](auto& f){f.object.sections[f.text].bytes[6]=1;});
-    reject([](auto& f){f.object.sections[f.text].bytes[9]=0x47;});
     reject([](auto& f){f.object.sections[f.text].bytes[14]=1;});
+    reject([](auto& f){f.object.sections[f.text].bytes[17]=0x47;});
+    reject([](auto& f){f.object.sections[f.text].bytes[22]=1;});
     reject([](auto& f){f.object.symbols[f.ranges[0].object_symbol].binding=Binding::Weak;});
     reject([](auto& f){f.object.sections[f.text].group=0;});
     reject([](auto& f){f.object.groups[0].sections.push_back(f.text);});
@@ -92,5 +92,9 @@ int main(){
     reject([](auto& f){f.object.sections[f.text].relocations.push_back({0,R_X86_64_PC32,f.ranges[0].object_symbol,-4});});
     reject([](auto& f){f.object.sections[f.tag_section].relocations.push_back({0,R_X86_64_PC32,f.ranges[0].object_symbol,-4});});
     reject([](auto& f){f.add(6,f.text,60,1,Binding::Global);});
-    std::cout<<"same Program provider machine 2 shapes + strict wrapper control + 20 mutations\n";
+    reject([](auto& f){f.object.sections[f.text].bytes[10]=0x75;});
+    reject([](auto& f){f.object.sections[f.text].bytes[11]=0xf0;});
+    reject([](auto& f){f.object.sections[f.text].bytes[25]=0x4d;});
+    reject([](auto& f){f.object.sections[f.text].bytes[26]=0xf0;});
+    std::cout<<"same Program provider machine 2 shapes + strict wrapper control + 24 mutations\n";
 }

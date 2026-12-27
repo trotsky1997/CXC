@@ -47,9 +47,16 @@ struct Fixture {
                     mir.insts.push_back(call);AbiCallBoundary plan{};plan.symbol=calls[i];mir.abi_calls.push_back(plan);
                 }
             }
+            if(provider) {
+                mir.stack_size=16;
+                Inst save{};save.op=Op::Store;save.type=TypeKind::Ptr;save.nops=2;
+                save.ops[0]=Operand::make_frame(-8);save.ops[1]=Operand::make_reg(RDI);mir.insts.push_back(save);
+                Inst load{};load.op=Op::Load;load.type=TypeKind::Ptr;load.nops=2;
+                load.ops[0]=Operand::make_reg(RAX);load.ops[1]=Operand::make_frame(-8);mir.insts.push_back(load);
+            }
             for(unsigned i=0;i<(caller?5u:1u);++i){
                 Inst ret{};ret.op=Op::Ret;ret.type=sig.result.kind();
-                if(!provider){ret.nops=1;ret.ops[0]=Operand::make_reg(RAX);}
+                ret.nops=1;ret.ops[0]=Operand::make_reg(RAX);
                 mir.insts.push_back(ret);
             }
             Block b{};b.count=mir.insts.size();mir.blocks.push_back(b);
@@ -61,7 +68,7 @@ struct Fixture {
             physical.layout_elf.decoded_rows[id-1]={id,id+10,id+20};
         }
         selected.error=nullptr;selected.caller=4;selected.calls=8;
-        physical.error.clear();physical.provider_machine.error=nullptr;physical.layout_elf.error.clear();
+        physical.error.clear();physical.provider_machine.error=nullptr;physical.provider_machine.echoes=3;physical.layout_elf.error.clear();
         physical.layout_elf.image_reused=true;physical.layout_elf.decoded_functions=5;physical.frame_bytes=96;
     }
     NativeProgramEntryAbiRow row(unsigned id){return observe_native_program_entry_abi(program,seal,id,mirs[id-1]);}
@@ -76,7 +83,7 @@ template<class M>void reject(M m){Fixture f;m(f);assert(!f.run().observed());}
 }
 int main(){
     Fixture f;auto r=f.run();assert(r.observed()&&r.definitions==5&&r.parameters==7&&r.returns==9&&r.direct_calls==8&&
-        r.placed_decoded==5&&r.hidden_result_echo_unproved==3);
+        r.placed_decoded==5&&r.hidden_result_echo_unproved==0&&r.hidden_result_echo_observed==3);
     assert(f.row(1).role==NativeProgramEntryRole::provider&&f.row(5).role==NativeProgramEntryRole::tag&&
         f.row(4).role==NativeProgramEntryRole::caller);
     auto rows=f.rows();std::swap(rows.rows[0],rows.rows[4]);
@@ -93,7 +100,7 @@ int main(){
     reject([](auto& f){f.mirs[0].parts[1].type=TypeKind::I32;});
     reject([](auto& f){f.mirs[0].record_abi_calls=false;});
     reject([](auto& f){f.mirs[0].return_part_count=1;});
-    reject([](auto& f){f.mirs[0].stack_size=16;});
+    reject([](auto& f){f.mirs[0].stack_size=0;});
     reject([](auto& f){f.mirs[0].preserve_mask=reg_bit(RBX);});
     reject([](auto& f){f.mirs[0].insts[0].op=Op::TailJump;});
     reject([](auto& f){f.mirs[0].insts[0].op=Op::StackAlloc;});
@@ -104,5 +111,11 @@ int main(){
     reject([](auto& f){f.mirs[3].blocks[0].count--;});
     reject([](auto& f){f.physical.layout_elf.decoded_rows[0].placed=99;});
     reject([](auto& f){f.physical.layout_elf.image_reused=false;});
-    std::cout<<"same Program entry ABI 2 shapes + duplicate +22 mutations\n";
+    reject([](auto& f){f.mirs[0].insts[0].ops[1]=Operand::make_reg(RSI);});
+    reject([](auto& f){f.mirs[0].insts[0].ops[0]=Operand::make_frame(-16);});
+    reject([](auto& f){f.mirs[0].insts[1].ops[0]=Operand::make_reg(RCX);});
+    reject([](auto& f){f.mirs[0].insts[1].ops[1]=Operand::make_frame(-16);});
+    reject([](auto& f){f.mirs[0].insts[2].nops=0;});
+    reject([](auto& f){f.physical.provider_machine.echoes=2;});
+    std::cout<<"same Program entry ABI 2 shapes + duplicate +28 mutations\n";
 }

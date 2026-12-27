@@ -1,4 +1,6 @@
 #include "native/select/function_selector.h"
+#include "native/select/source_lowered_result_echo.hpp"
+#include "native/backend_error.h"
 #include "native/select/for_each_inst.h"
 
 #include <algorithm>
@@ -405,7 +407,11 @@ void FunctionSelector::emit_entry()
 		}
 		out_->params.push_back(param);
 	}
-	if (layout.sret)
+	const auto echo=source_lowered_result_echo(program_.target,i386_,program_.pointer_type(),
+		*signature_,params,layout);
+	if(echo==SourceLoweredResultEcho::invalid)
+		throw BackendError("source-lowered SysV result lacks its exact exclusive RDI boundary");
+	if (layout.sret || echo==SourceLoweredResultEcho::required)
 	{
 		sret_home_ = frame_alloc(8, 8);
 		emit2(Op::Store, TypeKind::Ptr, Operand::make_frame(sret_home_), Operand::make_reg(RDI));
@@ -931,6 +937,10 @@ void FunctionSelector::emit_call(uint32_t id)
 {
 	const lowir::FunctionBody& body = *body_;
 	const Instruction& inst = body.instructions[id];
+	// A required sibling transfer would bypass the original-address echo.
+	// Do not silently weaken a required tail call into an ordinary call.
+	if(inst.sub==lowir::kTailCall&&sret_home_&&signature_->result.is_void())
+		throw BackendError("required tail transfer cannot preserve source-lowered SysV result echo");
 	// The runtime's trap (__builtin_trap) is the trap instruction itself.
 	if (inst.ops[0].kind == ValueKind::Symbol && program_.trap_function(inst.ops[0].index))
 	{
@@ -1311,7 +1321,14 @@ void FunctionSelector::emit_return(const Instruction& inst)
 	const TypeKind kind = type.kind();
 	if (type.is_void())
 	{
-		emit(Op::Ret);
+		if(sret_home_&&signature_->result.is_void())
+		{
+			// The hidden pointer may have been clobbered by the body or a
+			// call. Return the original saved incoming address, not RDI.
+			emit2(Op::Load, TypeKind::Ptr, Operand::make_reg(RAX), Operand::make_frame(sret_home_));
+			emit1(Op::Ret, TypeKind::Void, Operand::make_reg(RAX));
+		}
+		else emit(Op::Ret);
 		return;
 	}
 	const Value v = resolve(inst.ops[0]);
