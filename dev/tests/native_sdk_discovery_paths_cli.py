@@ -39,7 +39,7 @@ def main():
         meta.write_bytes(data)
         include=sysroot/"usr/include";include.mkdir(parents=True)
         lib=sysroot/"usr/lib";lib.mkdir(parents=True)
-        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring"):
+        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring","float.h","cfloat"):
             shutil.copyfile(installed/"sysroot/usr/include"/name,include/name)
         runtime=lib/"libcxrt-minimal.a"
         shutil.copyfile(installed/"sysroot/usr/lib/libcxrt-minimal.a",runtime)
@@ -65,7 +65,7 @@ def main():
             assert doc["work"]["manifestBytes"]==len(meta.read_bytes()) and doc["work"]["driverBytes"]==64,doc
             assert doc["components"]["headers"]["available"] and doc["components"]["headers"]["path"]==str(include),doc
             assert doc["components"]["libraries"]["available"],doc
-            assert doc["work"]["headerFiles"]==8 and doc["work"]["archiveMembers"]==2 and doc["work"]["archiveBytes"]==runtime.stat().st_size,doc
+            assert doc["work"]["headerFiles"]==10 and doc["work"]["archiveMembers"]==2 and doc["work"]["archiveBytes"]==runtime.stat().st_size,doc
             assert doc["work"].get("headerBytes",0)==0,doc
             results[label]["actual"]=doc
             print(label+" PASS")

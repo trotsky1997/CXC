@@ -26,7 +26,7 @@ assert report["schema"]=="cxc.native-sdk-discovery.v1" and report["accepted"]
 assert report["scope"]=="native-sdk-layout-v1" and report["driverIdentity"]=="same-file"
 assert report["manifest"]==str(manifest) and report["driver"]==str(driver)
 assert report["work"]["manifestBytes"]==manifest.stat().st_size and report["work"]["driverBytes"]==64
-assert report["work"]["headerFiles"]==8 and report["work"]["archiveMembers"]==2
+assert report["work"]["headerFiles"]==10 and report["work"]["archiveMembers"]==2
 version=json.loads(invoke([driver,"--backend=native","--compile-device=cpu","--version","--json"]).stdout)
 assert version["sdkDiscoverySchema"]==report["schema"] and version["safetyScope"]==report["capabilities"]["strictScope"]
 assert version["linkProofScope"]==report["capabilities"]["linkProofScope"]

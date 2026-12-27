@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef CXC_MINIMAL_CFLOAT
+#define CXC_MINIMAL_CFLOAT
+#include <float.h>
+#endif

@@ -37,7 +37,7 @@ def main():
         proof=json.loads(result.stdout)
         assert proof["accepted"] and proof["assemblyScope"]=="native-sdk-components-v1" and proof["driverIdentity"]=="same-file",proof
         assert proof["selectedComponents"]==(["core","modules"] if selected else ["core"]),proof
-        assert proof["work"]["headerFiles"]==8 and proof["work"]["archiveMembers"]==2,proof
+        assert proof["work"]["headerFiles"]==10 and proof["work"]["archiveMembers"]==2,proof
         if not selected:
             assert "modules" not in proof["components"] and all(proof["work"][key]==0 for key in ("moduleBmiBytes","moduleObjectBytes","moduleRecords")),proof
         else:
@@ -67,7 +67,7 @@ def main():
         # All mutable fixture records and optional material are copies.
         os.link(modular/"bin/cxc",root/"bin/cxc")
         shutil.copyfile(modular/"share/cxc/sdk.json",manifest)
-        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring"):
+        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring","float.h","cfloat"):
             shutil.copyfile(modular/"sysroot/usr/include"/name,include/name)
         shutil.copyfile(modular/"sysroot/usr/lib/libcxrt-minimal.a",root/"sysroot/usr/lib/libcxrt-minimal.a")
         shutil.copyfile(Path(actual["components"]["modules"]["bmi"]),bmi)

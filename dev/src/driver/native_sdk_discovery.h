@@ -9,7 +9,7 @@
 
 namespace driver {
 inline constexpr const char* kNativeSdkHeaderNames[] = {
-    "limits.h", "stdint.h", "stddef.h", "string.h", "climits", "cstdint", "cstddef", "cstring"
+    "limits.h", "stdint.h", "stddef.h", "string.h", "climits", "cstdint", "cstddef", "cstring", "float.h", "cfloat"
 };
 inline constexpr std::size_t kNativeSdkHeaderCount = sizeof(kNativeSdkHeaderNames)/sizeof(kNativeSdkHeaderNames[0]);
 

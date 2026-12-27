@@ -15,7 +15,7 @@ import tempfile
 import time
 
 SDK=Path(__file__).resolve().parent
-HEADERS=("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring")
+HEADERS=("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring","float.h","cfloat")
 ARCHIVE="sysroot/usr/lib/libcxrt-minimal.a"
 MODULE_BASE="sysroot/usr/lib/cxc/modules/cx.sdk"
 MODULE_BMI=MODULE_BASE+".bmi"

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-HEADERS=("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring")
+HEADERS=("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring","float.h","cfloat")
 MEMBERS=("memory.obj","string.obj")
 SRC=Path(__file__).resolve().parent/"fixtures/s16-native-sdk"
 INSTALLER=Path(__file__).resolve().parents[2]/"sdk/install_native_minimal.py"
@@ -90,7 +90,7 @@ def main():
         installed=json.loads(receipt.stdout)
         assert installed["schema"]=="cxc.native-sdk-install.v1" and installed["accepted"] is True
         assert (installed["root"],installed["driver"],installed["sysroot"],installed["archive"])==tuple(map(str,(root,cxc,sysroot,archive)))
-        assert installed["headerFiles"]==8 and installed["archiveMembers"]==2 and installed["runtimeCompileElapsedNs"]>0,installed
+        assert installed["headerFiles"]==10 and installed["archiveMembers"]==2 and installed["runtimeCompileElapsedNs"]>0,installed
         print("actual install receipt "+json.dumps(installed,sort_keys=True),flush=True)
         for n in HEADERS:assert (includes/n).is_file() and not (includes/n).is_symlink()
         assert cxc.is_file() and not cxc.is_symlink() and manifest.is_file()
@@ -137,7 +137,7 @@ def main():
         assert crowded==layout,(crowded,layout)
         print("installed noise invariant actual work "+json.dumps(crowded["work"],sort_keys=True),flush=True)
         workcounts=layout["work"]
-        assert (workcounts["headerFiles"],workcounts["archiveMembers"],workcounts["archiveBytes"],workcounts["driverBytes"])==(8,2,len(raw),64),layout
+        assert (workcounts["headerFiles"],workcounts["archiveMembers"],workcounts["archiveBytes"],workcounts["driverBytes"])==(10,2,len(raw),64),layout
         assert workcounts["manifestBytes"]==manifest.stat().st_size and workcounts["pathProbes"]>0,layout
         physical={"headers":{n:(includes/n).stat().st_size for n in HEADERS},
                   "driver_bytes":cxc.stat().st_size,"manifest_bytes":manifest.stat().st_size,"archive_bytes":len(raw)}
