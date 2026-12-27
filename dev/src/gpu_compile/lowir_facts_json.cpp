@@ -2,6 +2,7 @@
 #include "gpu_compile/native_program_return_handoff.hpp"
 #include "gpu_compile/native_program_call_effects.hpp"
 #include "gpu_compile/native_program_caller_abi.hpp"
+#include "gpu_compile/native_formal_proof.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -486,6 +487,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         if(seal&&effect.observed()) {
             if(seal->observed())return false; // more than one exact caller
             *seal=seal_native_program_caller_abi(program,normal,effect,facts);
+            seal->formal_attempted=true;
         }
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
@@ -1351,8 +1353,22 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
     else if(!write_report(sink,"null"))return false;
     if(!write_report(sink,",\"hypotheses\":",control.hypotheses,",\"lowirNodes\":",control.lowir_nodes,
         ",\"machineNodes\":",control.machine_nodes,",\"predicates\":",control.predicates,
-        ",\"events\":",control.events,",\"returns\":",control.returns,"}}\n"))return false;
-    return sink.good();
+        ",\"events\":",control.events,",\"returns\":",control.returns,"},\"formalProof\":{\"schema\":"))return false;
+    const auto proof=observe_native_formal_proof(seal,selected,physical);
+    if(!quote(sink,std::string(native_formal_schema))||!write_report(sink,",\"scope\":")||!quote(sink,std::string(native_formal_scope))||
+        !write_report(sink,",\"status\":")||!quote(sink,std::string(formal::name(proof.status)))||
+        !write_report(sink,",\"finalAdmission\":false,\"obligations\":["))return false;
+    for(unsigned i=0;i<proof.obligations.size();++i) {
+        const auto& obligation=proof.obligations[i];
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"id\":")||!quote(sink,std::string(obligation.id))||
+           !write_report(sink,",\"state\":")||!quote(sink,std::string(formal::name(obligation.state)))||
+           !write_report(sink,",\"reason\":"))return false;
+        if(obligation.reason.empty()){if(!write_report(sink,"null"))return false;}
+        else if(!quote(sink,obligation.reason))return false;
+        if(!write_report(sink,'}'))return false;
+    }
+    return write_report(sink,"]}}\n")&&sink.good();
 }
 bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
                            const LowirFacts& facts,const std::string& input_name) {

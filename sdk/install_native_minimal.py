@@ -201,7 +201,8 @@ PLATFORM_MEMBERS=(("native_platform_linux.cpp","platform.obj"),("native_physical
 PROCESS_BASE="sysroot/usr/lib/cxc/freestanding-process"
 PROCESS_INCLUDE=PROCESS_BASE+"/include"
 PROCESS_ARCHIVE=PROCESS_BASE+"/libcxrt-process.a"
-PROCESS_HEADERS=(("runtime/include/cx/native_process_linux.hpp","cx/native_process_linux.hpp"),)
+PROCESS_HEADERS=(("runtime/include/cx/native_process_linux.hpp","cx/native_process_linux.hpp"),
+                 ("runtime/include/cx/native_formal_process_linux.hpp","cx/native_formal_process_linux.hpp"))
 MEMORY_BASE="sysroot/usr/lib/cxc/freestanding-memory"
 MEMORY_INCLUDE=MEMORY_BASE+"/include"
 MEMORY_ARCHIVE=MEMORY_BASE+"/libcxrt-memory.a"

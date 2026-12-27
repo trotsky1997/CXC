@@ -936,7 +936,6 @@ bool validate_native_sdk_process_archive(const std::vector<uint8_t>& bytes,
     member_count=0;error.clear();
     const auto reject=[&](std::string why){error="native freestanding process archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
-    constexpr std::string_view expected="_ZN2cx6native25run_interpreter_componentEPKPKcPKmmS4_mRiRNS0_20ComponentLaunchStageE";
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
     if(members.size()!=1||members[0].name!="process.obj")return reject("requires exactly actual process.obj");
@@ -948,40 +947,324 @@ bool validate_native_sdk_process_archive(const std::vector<uint8_t>& bytes,
     native::link::LinkInputValidationStats checked;
     if(!native::link::validate_x86_link_input(object,checked,why))return reject(why);
     if(!object.groups.empty())return reject("unexpected COMDAT material");
+
+    // Actual CP117 Native process provider physical role. Preserve the
+    // interpreter callable and admit only the four measured formal exports.
+    // No generic relocation/import policy, and no hash or opaque image check.
+    struct ExpectedSymbol {std::string_view name;uint64_t value,size;bool global,text;};
+    constexpr ExpectedSymbol expected_symbols[]={
+        {"_ZN12_GLOBAL__N_115valid_argumentsEPKPKcPKmm",0x0,290,false,true},
+        {"_ZN12_GLOBAL__N_117valid_environmentEPKPKcm",0x130,85,false,true},
+        {"_ZN12_GLOBAL__N_123canonical_absolute_pathEPKcm",0x350,284,false,true},
+        {"_ZN12_GLOBAL__N_113compiler_pathEPKcm",0x470,141,false,true},
+        {"_ZN12_GLOBAL__N_16littleEPKhj",0x500,85,false,true},
+        {"_ZN12_GLOBAL__N_112bounded_readElmmPhm",0x560,101,false,true},
+        {"_ZN12_GLOBAL__N_110formal_pieElRKN15cxc_native_exec10KernelStatEPKh",0x5d0,1412,false,true},
+        {"_ZN12_GLOBAL__N_118open_formal_pinnedEPKc",0xb60,177,false,true},
+        {"_ZN12_GLOBAL__N_18same_argEPKcmS1_m",0xc20,81,false,true},
+        {"_ZN12_GLOBAL__N_122matches_directory_statERKN15cxc_native_exec10KernelStatE",0xc80,163,false,true},
+        {"_ZN12_GLOBAL__N_118directory_identityEiPKcmm",0xd30,259,false,true},
+        {"_ZN12_GLOBAL__N_111formal_argvEPKPKcPKmmN2cx6native21FormalCompilerCaptureES1_",0xe40,1358,false,true},
+        {"_ZN12_GLOBAL__N_112launch_errorEiili",0x1390,155,false,true},
+        {"_ZN12_GLOBAL__N_119open_formal_captureEiPKc",0x1430,126,false,true},
+        {"_ZN15cxc_native_execL11open_pinnedEiPKc",0x2050,124,false,true},
+        {"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl",0x20d0,38,false,true},
+        {"_ZN12_GLOBAL__N_16kernelElllllll",0x2100,106,false,true},
+        {"_ZN15cxc_native_execL14execute_pinnedElPKPKcS3_",0x2170,59,false,true},
+        {"_ZN2cx2rtL24decode_linux_wait_statusEi",0x21b0,55,false,true},
+        {"_ZN15cxc_native_execL18open_pinned_headerEiPKcRNS_10KernelStatEPh",0x21f0,484,false,true},
+        {"_ZN12_GLOBAL__N_121cxc_native_descriptor7replaceEii",0x23e0,128,false,true},
+        {"_ZN12_GLOBAL__N_121cxc_native_descriptor11interruptedEv",0x2460,13,false,true},
+        {"_ZN12_GLOBAL__N_17invalidE",0x0,4,false,false},
+        {"_ZN12_GLOBAL__N_113child_missingE",0x4,4,false,false},
+        {"_ZN12_GLOBAL__N_18max_argsE",0x8,8,false,false},
+        {"_ZN12_GLOBAL__N_115max_environmentE",0x10,8,false,false},
+        {"_ZN12_GLOBAL__N_114max_arg_extentE",0x18,8,false,false},
+        {"_ZN12_GLOBAL__N_115max_argv_extentE",0x20,8,false,false},
+        {"@__constexpr_template__1",0x28,9,false,false},
+        {"@__constexpr_template__2",0x31,28,false,false},
+        {"@__strlit__1",0x4d,17,false,false},
+        {"@__strlit__2",0x5e,10,false,false},
+        {"@__strlit__3",0x68,7,false,false},
+        {"@__strlit__4",0x6f,4,false,false},
+        {"@__strlit__5",0x73,8,false,false},
+        {"@__strlit__6",0x7b,7,false,false},
+        {"@__strlit__7",0x82,9,false,false},
+        {"@__strlit__8",0x8b,10,false,false},
+        {"@__strlit__9",0x95,12,false,false},
+        {"@__strlit__10",0xa1,21,false,false},
+        {"@__strlit__11",0xb6,15,false,false},
+        {"@__strlit__12",0xc5,21,false,false},
+        {"@__strlit__13",0xda,3,false,false},
+        {"@__strlit__14",0xdd,3,false,false},
+        {"@__strlit__15",0xe0,15,false,false},
+        {"@__strlit__16",0xef,11,false,false},
+        {"@__strlit__17",0xfa,16,false,false},
+        {"@__strlit__18",0x10a,15,false,false},
+        {"@__strlit__19",0x119,11,false,false},
+        {"@__strlit__20",0x124,16,false,false},
+        {"@__strlit__21",0x134,9,false,false},
+        {"@__strlit__22",0x13d,11,false,false},
+        {"@__constexpr_template__3",0x148,24,false,false},
+        {"@__strlit__23",0x160,1,false,false},
+        {"_ZN2cx6native25run_interpreter_componentEPKPKcPKmmS4_mRiRNS0_20ComponentLaunchStageE",0x190,442,true,true},
+        {"_ZN2cx6native29FormalCompilerOutputDirectoryD2Ev",0x14b0,64,true,true},
+        {"_ZN2cx6native29FormalCompilerOutputDirectoryD1Ev",0x14f0,64,true,true},
+        {"_ZN2cx6native29create_formal_compiler_outputEPKcmRNS0_29FormalCompilerOutputDirectoryE",0x1530,573,true,true},
+        {"_ZN2cx6native19run_formal_compilerEPKPKcPKmmRNS0_29FormalCompilerOutputDirectoryENS0_21FormalCompilerCaptureERiRNS0_25FormalCompilerLaunchStageE",0x1770,2271,true,true},
+    };
+    struct ExpectedRelocation {uint64_t offset;uint32_t type;int64_t addend;std::string_view target;};
+    // Text first (165), then the two exact readonly environment pointers.
+    constexpr ExpectedRelocation expected_relocations[]={
+        {0x1b8,4,-4,"_ZN12_GLOBAL__N_115valid_argumentsEPKPKcPKmm"},
+        {0x1c9,4,-4,"_ZN12_GLOBAL__N_117valid_environmentEPKPKcm"},
+        {0x1f4,4,-4,"_ZN15cxc_native_execL11open_pinnedEiPKc"},
+        {0x208,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x236,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x256,4,-4,"_ZN15cxc_native_execL14execute_pinnedElPKPKcS3_"},
+        {0x27a,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2a3,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2b7,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x2f0,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x312,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x330,4,-4,"_ZN2cx2rtL24decode_linux_wait_statusEi"},
+        {0x488,4,-4,"_ZN12_GLOBAL__N_123canonical_absolute_pathEPKcm"},
+        {0x49d,2,-4,"@__constexpr_template__1"},
+        {0x4a9,2,4,"@__constexpr_template__1"},
+        {0x5ab,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x613,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x628,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x63d,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x661,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x674,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x687,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x721,4,-4,"_ZN12_GLOBAL__N_112bounded_readElmmPhm"},
+        {0x73a,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x74f,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x764,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x779,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x78e,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x7a3,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0x87e,2,-4,"@__constexpr_template__2"},
+        {0x88c,2,12,"@__constexpr_template__2"},
+        {0x89a,2,20,"@__constexpr_template__2"},
+        {0x8db,4,-4,"_ZN12_GLOBAL__N_112bounded_readElmmPhm"},
+        {0x9f9,4,-4,"_ZN12_GLOBAL__N_112bounded_readElmmPhm"},
+        {0xa15,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0xa2d,4,-4,"_ZN12_GLOBAL__N_16littleEPKhj"},
+        {0xb85,4,-4,"_ZN15cxc_native_execL18open_pinned_headerEiPKcRNS_10KernelStatEPh"},
+        {0xbd4,4,-4,"_ZN12_GLOBAL__N_110formal_pieElRKN15cxc_native_exec10KernelStatEPKh"},
+        {0xbff,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0xcf2,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0xd6c,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0xdaf,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0xdd9,4,-4,"_ZN12_GLOBAL__N_122matches_directory_statERKN15cxc_native_exec10KernelStatE"},
+        {0xde9,4,-4,"_ZN12_GLOBAL__N_122matches_directory_statERKN15cxc_native_exec10KernelStatE"},
+        {0xe5f,4,-4,"_ZN12_GLOBAL__N_115valid_argumentsEPKPKcPKmm"},
+        {0xe76,4,-4,"_ZN12_GLOBAL__N_113compiler_pathEPKcm"},
+        {0xea9,2,-4,"@__strlit__1"},
+        {0xeb3,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xee7,2,-4,"@__strlit__2"},
+        {0xef1,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xf25,2,-4,"@__strlit__3"},
+        {0xf2f,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xf81,2,-4,"@__strlit__4"},
+        {0xf8b,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xfaa,2,-4,"@__strlit__5"},
+        {0xfb4,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xfd3,2,-4,"@__strlit__6"},
+        {0xfdd,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0xffc,2,-4,"@__strlit__7"},
+        {0x1006,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x1025,2,-4,"@__strlit__8"},
+        {0x102f,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x104e,2,-4,"@__strlit__3"},
+        {0x1058,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x1073,2,-4,"@__strlit__9"},
+        {0x107d,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x1098,2,-4,"@__strlit__10"},
+        {0x10a2,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x1151,2,-4,"@__strlit__1"},
+        {0x115b,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x117a,2,-4,"@__strlit__11"},
+        {0x1184,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x119f,2,-4,"@__strlit__12"},
+        {0x11a9,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x11d4,2,-4,"@__strlit__13"},
+        {0x11de,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x1229,2,-4,"@__strlit__14"},
+        {0x1233,4,-4,"_ZN12_GLOBAL__N_18same_argEPKcmS1_m"},
+        {0x12dd,4,-4,"_ZN12_GLOBAL__N_123canonical_absolute_pathEPKcm"},
+        {0x13a8,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x13d5,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1421,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x145e,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1492,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x14a7,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x14df,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x151f,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1557,4,-4,"_ZN12_GLOBAL__N_123canonical_absolute_pathEPKcm"},
+        {0x15c2,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x15da,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x160f,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1630,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1641,4,-4,"_ZN12_GLOBAL__N_122matches_directory_statERKN15cxc_native_exec10KernelStatE"},
+        {0x167c,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x169d,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x16c6,4,-4,"_ZN12_GLOBAL__N_118directory_identityEiPKcmm"},
+        {0x1707,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1721,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x17ce,4,-4,"_ZN12_GLOBAL__N_111formal_argvEPKPKcPKmmN2cx6native21FormalCompilerCaptureES1_"},
+        {0x180e,4,-4,"_ZN12_GLOBAL__N_118directory_identityEiPKcmm"},
+        {0x1822,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1841,4,-4,"_ZN12_GLOBAL__N_118open_formal_pinnedEPKc"},
+        {0x1855,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1875,2,-4,"@__strlit__15"},
+        {0x188b,2,-4,"@__strlit__16"},
+        {0x1898,2,-4,"@__strlit__17"},
+        {0x18bc,2,-4,"@__strlit__18"},
+        {0x18d2,2,-4,"@__strlit__19"},
+        {0x18df,2,-4,"@__strlit__20"},
+        {0x1906,4,-4,"_ZN12_GLOBAL__N_119open_formal_captureEiPKc"},
+        {0x1932,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1952,4,-4,"_ZN12_GLOBAL__N_119open_formal_captureEiPKc"},
+        {0x197e,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x19a5,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x19b9,2,-4,"@__constexpr_template__3"},
+        {0x19c0,2,4,"@__constexpr_template__3"},
+        {0x19c7,2,12,"@__constexpr_template__3"},
+        {0x1a04,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1a3a,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1a61,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1a88,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1a95,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1acd,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1af4,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1b1b,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1b42,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1b69,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1ba5,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1be1,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1bf3,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor7replaceEii"},
+        {0x1c1c,4,-4,"_ZN12_GLOBAL__N_112launch_errorEiili"},
+        {0x1c2a,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor7replaceEii"},
+        {0x1c53,4,-4,"_ZN12_GLOBAL__N_112launch_errorEiili"},
+        {0x1c76,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1c9d,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1cb5,4,-4,"_ZN15cxc_native_execL14execute_pinnedElPKPKcS3_"},
+        {0x1cd6,4,-4,"_ZN12_GLOBAL__N_112launch_errorEiili"},
+        {0x1cf9,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1d20,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1d47,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1d6e,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1d9f,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1daf,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1df4,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1e49,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1e63,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1ea9,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1ee4,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x1f18,4,-4,"_ZN12_GLOBAL__N_118directory_identityEiPKcmm"},
+        {0x1f2c,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1f52,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x1fdc,4,-4,"_ZN2cx2rtL24decode_linux_wait_statusEi"},
+        {0x206b,4,-4,"_ZN15cxc_native_execL18open_pinned_headerEiPKcRNS_10KernelStatEPh"},
+        {0x20b5,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2177,2,-4,"@__strlit__23"},
+        {0x21a1,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2225,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x225c,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x22c4,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2310,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x23a3,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x241f,4,-4,"_ZN12_GLOBAL__N_16kernelElllllll"},
+        {0x2430,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor11interruptedEv"},
+        {0x2441,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor25checked_descriptor_resultEl"},
+        {0x2455,4,-4,"_ZN12_GLOBAL__N_121cxc_native_descriptor11interruptedEv"},
+        {0x148,1,0,"@__strlit__21"},
+        {0x150,1,0,"@__strlit__22"},
+    };
+    constexpr uint8_t expected_rodata[]={
+        0xea,0xff,0xff,0xff,0xf6,0xff,0xff,0xff,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,
+        0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x00,0x00,
+        0x00,0x00,0x20,0x00,0x00,0x00,0x00,0x00,0x2f,0x62,0x69,0x6e,0x2f,0x63,0x78,0x63,
+        0x00,0x2f,0x6c,0x69,0x62,0x36,0x34,0x2f,0x6c,0x64,0x2d,0x6c,0x69,0x6e,0x75,0x78,
+        0x2d,0x78,0x38,0x36,0x2d,0x36,0x34,0x2e,0x73,0x6f,0x2e,0x32,0x00,0x2d,0x2d,0x62,
+        0x61,0x63,0x6b,0x65,0x6e,0x64,0x3d,0x6e,0x61,0x74,0x69,0x76,0x65,0x00,0x2d,0x2d,
+        0x76,0x65,0x72,0x73,0x69,0x6f,0x6e,0x00,0x2d,0x2d,0x6a,0x73,0x6f,0x6e,0x00,0x73,
+        0x64,0x6b,0x00,0x69,0x6e,0x73,0x70,0x65,0x63,0x74,0x00,0x2d,0x2d,0x72,0x6f,0x6f,
+        0x74,0x00,0x2d,0x2d,0x74,0x61,0x72,0x67,0x65,0x74,0x00,0x6c,0x69,0x6e,0x75,0x78,
+        0x2d,0x78,0x36,0x34,0x00,0x2d,0x2d,0x63,0x6f,0x6d,0x70,0x6f,0x6e,0x65,0x6e,0x74,
+        0x00,0x66,0x72,0x65,0x65,0x73,0x74,0x61,0x6e,0x64,0x69,0x6e,0x67,0x2d,0x72,0x75,
+        0x6e,0x74,0x69,0x6d,0x65,0x00,0x2d,0x2d,0x74,0x61,0x72,0x67,0x65,0x74,0x3d,0x6c,
+        0x69,0x6e,0x75,0x78,0x00,0x2d,0x2d,0x63,0x6f,0x6d,0x70,0x69,0x6c,0x65,0x2d,0x64,
+        0x65,0x76,0x69,0x63,0x65,0x3d,0x63,0x70,0x75,0x00,0x2d,0x6f,0x00,0x2d,0x63,0x00,
+        0x76,0x65,0x72,0x73,0x69,0x6f,0x6e,0x2e,0x73,0x74,0x64,0x6f,0x75,0x74,0x00,0x73,
+        0x64,0x6b,0x2e,0x73,0x74,0x64,0x6f,0x75,0x74,0x00,0x63,0x6f,0x6d,0x70,0x69,0x6c,
+        0x65,0x72,0x2e,0x73,0x74,0x64,0x6f,0x75,0x74,0x00,0x76,0x65,0x72,0x73,0x69,0x6f,
+        0x6e,0x2e,0x73,0x74,0x64,0x65,0x72,0x72,0x00,0x73,0x64,0x6b,0x2e,0x73,0x74,0x64,
+        0x65,0x72,0x72,0x00,0x63,0x6f,0x6d,0x70,0x69,0x6c,0x65,0x72,0x2e,0x73,0x74,0x64,
+        0x65,0x72,0x72,0x00,0x4c,0x43,0x5f,0x41,0x4c,0x4c,0x3d,0x43,0x00,0x4e,0x4f,0x5f,
+        0x43,0x4f,0x4c,0x4f,0x52,0x3d,0x31,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+        0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+        0x00,
+    };
+    static_assert(std::size(expected_symbols)==59&&std::size(expected_relocations)==167&&sizeof(expected_rodata)==353);
+    const auto* text=static_cast<const native::object::Section*>(nullptr);
+    const auto* rodata=static_cast<const native::object::Section*>(nullptr);
     for(const auto& section:object.sections) {
-        if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray||section.kind==SectionKind::TlsData||
-           section.kind==SectionKind::TlsBss||((section.kind==SectionKind::Data||section.kind==SectionKind::Bss)&&section.size))
-            return reject("unexpected writable, lifecycle or TLS material");
-        for(const auto& rel:section.relocations)
-            if(section.kind!=SectionKind::Text||
-               (rel.type!=native::object::R_X86_64_PC32&&rel.type!=native::object::R_X86_64_PLT32))
-                return reject("unexpected process relocation");
+        if(section.kind==SectionKind::Text) {
+            if(text||section.size!=0x246d||section.bytes.size()!=0x246d)return reject("unexpected process text extent");
+            text=&section;
+        } else if(section.kind==SectionKind::Rodata) {
+            if(rodata||section.size!=sizeof(expected_rodata)||section.bytes.size()!=sizeof(expected_rodata)||
+               !std::equal(section.bytes.begin(),section.bytes.end(),std::begin(expected_rodata)))
+                return reject("unexpected process readonly bytes");
+            rodata=&section;
+        } else if(section.kind!=SectionKind::Null||section.size||!section.bytes.empty()||!section.relocations.empty())
+            return reject("unexpected writable, lifecycle, TLS or other process material");
     }
-    bool found=false,empty_path=false;
+    if(!text||!rodata||text->relocations.size()!=165||rodata->relocations.size()!=2)
+        return reject("unexpected process section/relocation extent");
+    if(object.symbols.size()!=std::size(expected_symbols)+1)return reject("unexpected process symbol count");
+    std::set<std::string_view> seen,exports;
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
-        if(!sym.section||sym.section>=object.sections.size())return reject("unproved external or unbounded symbol "+std::string(name));
+        if(!sym.section||sym.section>=object.sections.size())return reject("unproved external or unbounded process symbol");
+        const auto match=std::find_if(std::begin(expected_symbols),std::end(expected_symbols),
+            [&](const ExpectedSymbol& expected){return expected.name==name;});
+        if(match==std::end(expected_symbols)||!seen.insert(name).second)return reject("unexpected process symbol "+std::string(name));
         const auto& section=object.sections[sym.section];
-        if(!sym.size||sym.value>section.size||sym.size>section.size-sym.value)return reject("unbounded symbol extent");
-        if(sym.binding==Binding::Local) {
-            if((sym.type!=SymbolType::Function||section.kind!=SectionKind::Text)&&
-               (sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata))return reject("unexpected local process material");
-            if(name=="@__strlit__1") {
-                if(empty_path||sym.size!=1||sym.type!=SymbolType::Object||sym.value>=section.bytes.size()||section.bytes[sym.value]!=0)
-                    return reject("unexpected pinned executable path literal");
-                empty_path=true;
-            }
-            continue;
-        }
-        if(found||sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
-           section.kind!=SectionKind::Text||name!=expected)return reject("unexpected process export "+std::string(name));
-        found=true;
+        if(sym.visibility!=Visibility::Default||sym.binding!=(match->global?Binding::Global:Binding::Local)||
+           sym.type!=(match->text?SymbolType::Function:SymbolType::Object)||
+           &section!=(match->text?text:rodata)||sym.value!=match->value||sym.size!=match->size||
+           !sym.size||sym.value>section.size||sym.size>section.size-sym.value)
+            return reject("unexpected process symbol identity/extent "+std::string(name));
+        if(match->global)exports.insert(name);
     }
-    if(!found||!empty_path)return reject("exact process callable closure is missing");
+    if(seen.size()!=std::size(expected_symbols)||exports.size()!=5)return reject("exact process callable closure is missing");
+    // Exact section, offset, relocation type, target and addend. The only
+    // absolute sites are the two readonly pointer cells in the measured
+    // fixed LC_ALL=C / NO_COLOR=1 / null table; no broad rodata allowance.
+    for(const auto* section:{text,rodata}) {
+        const size_t begin=section==text?0:165;
+        std::set<uint64_t> sites;
+        for(const auto& rel:section->relocations) {
+            const auto* first=expected_relocations+begin;
+            const auto* last=first+section->relocations.size();
+            const auto* expected=std::find_if(first,last,[&](const ExpectedRelocation& e){return e.offset==rel.offset;});
+            if(expected==last||!sites.insert(rel.offset).second||rel.symbol>=object.symbols.size()||
+               rel.type!=expected->type||rel.addend!=expected->addend||object.symbol_name(rel.symbol)!=expected->target)
+                return reject("unexpected process exact relocation");
+        }
+    }
     const auto index=archive::symbol_index(bytes,members);
-    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=1||
-       index.entries[0].member!=0||index.entries[0].name!=expected)
-        return reject("required GNU32 index does not cover actual process definition");
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=exports.size())
+        return reject("required GNU32 index does not cover actual process definitions");
+    std::set<std::string_view> indexed;
+    for(const auto& entry:index.entries)
+        if(entry.member!=0||!exports.count(entry.name)||!indexed.insert(entry.name).second)
+            return reject("process index/member definition mismatch");
     member_count=1;return true;
 }
 

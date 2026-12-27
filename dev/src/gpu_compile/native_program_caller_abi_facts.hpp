@@ -47,6 +47,8 @@ struct NativeProgramCallerAbiSite {
 };
 struct NativeProgramCallerAbiSeal {
     const char* error="prerequisite";
+    // Set only at the actual source/normal-effect selected report boundary.
+    bool formal_attempted=false;
     lowir::SymbolId caller=lowir::kNoId;
     unsigned count=0;
     std::array<NativeProgramCallerAbiSite,8> sites{};
