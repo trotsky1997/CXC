@@ -6,6 +6,7 @@
 
 #include "lowir/program.h"
 #include "gpu_compile/stages.hpp"
+#include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "native/object/object_file.h"
 #include "native/object/native_strict_machine.h"
 #include "native/object/native_strict_abi.h"
@@ -87,6 +88,9 @@ struct ObjectStats
     // Only populated by the diagnostic-only finalized provider proof.
     NativeStrictExpectedProviderAbiIdentity expected_provider_abi[3]{};
     uint64_t expected_provider_abi_entries=0;
+    // Only an exact requested ordinary Program report supplies a seal.
+    cxc::gpu_compile::NativeProgramCallerAbiSeal program_caller_abi;
+    cxc::gpu_compile::NativeProgramSelectedAbiObservation selected_caller_abi;
     uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;

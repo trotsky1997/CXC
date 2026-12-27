@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "lowir/program.h"
+#include <array>
+namespace cxc { namespace gpu_compile {
+// Exact observed first parameter metadata, not a generic pointer rule.
+struct NativeProgramCallerAbiFirstParameter {
+    unsigned pointer_bytes=0,pass=0,alias=0,classes=0;
+    uint64_t object_bytes=0;
+    bool default_shape=false;
+};
+// AggregateShape equality deliberately omits the reserved byte. The
+// selected ABI boundary requires both default semantic shape and zero
+// reserved metadata, as the existing generic Strict validator does.
+inline bool native_program_caller_default_shape(const ir_model::AggregateShape& shape) {
+    return shape==ir_model::AggregateShape{}&&!shape.reserved;
+}
+inline NativeProgramCallerAbiFirstParameter observe_native_program_caller_first_parameter(const lowir::Parameter& p) {
+    return {p.type.is_pointer()?p.type.pointer_bytes():0u,unsigned(p.pass),unsigned(p.alias),
+        unsigned(p.classes),p.object_bytes,native_program_caller_default_shape(p.shape)};
+}
+inline const char* check_native_program_caller_first_parameter(const lowir::Parameter& p,lowir::Type ptr,bool provider) {
+    if(ptr!=lowir::Type::pointer(8)||p.type!=ptr)return "actual first parameter pointer type";
+    if(p.classes)return "actual first parameter classes";
+    if(!native_program_caller_default_shape(p.shape))return "actual first parameter shape";
+    if(p.pass!=(provider?ir_model::PPM_INDIRECT_RESULT:ir_model::PPM_DIRECT))return "actual first parameter pass";
+    if(p.alias!=(provider?ir_model::PALM_EXCLUSIVE_RESULT:ir_model::PALM_DEFAULT))return "actual first parameter alias";
+    // The selected const member's actual implicit object is a direct ptr8
+    // with the completed owner extent, not an unsized pointer.
+    if(p.object_bytes!=24)return provider?"actual provider first parameter extent":"actual tag first parameter extent";
+    return nullptr;
+}
+// Numeric same-Program preopt seal; no semantic pointers or report JSON.
+struct NativeProgramCallerAbiSite {
+    lowir::SlotId slot=lowir::kNoId;
+    lowir::SymbolId callee=lowir::kNoId;
+    lowir::InstId call=lowir::kNoId;
+    lowir::SignatureId signature=lowir::kNoId;
+    lowir::TempId address=lowir::kNoId,result=lowir::kNoId;
+    bool provider=false;
+    uint64_t value=0;
+    NativeProgramCallerAbiFirstParameter first_parameter;
+};
+struct NativeProgramCallerAbiSeal {
+    const char* error="prerequisite";
+    lowir::SymbolId caller=lowir::kNoId;
+    unsigned count=0;
+    std::array<NativeProgramCallerAbiSite,8> sites{};
+    NativeProgramCallerAbiSite failed_first_parameter;
+    bool observed()const{return error==nullptr;}
+};
+struct NativeProgramSelectedAbiRow {
+    NativeProgramCallerAbiSite site;
+    uint32_t mir_instruction=UINT32_MAX,argument_mask=0,stack_bytes=0;
+    unsigned return_type=0,return_register=0,return_parts=0;
+};
+struct NativeProgramSelectedAbiObservation {
+    const char* error="no-sealed-caller";
+    lowir::SymbolId caller=lowir::kNoId;
+    unsigned calls=0,provider_calls=0,tag_calls=0,register_arguments=0,stack_bytes=0;
+    std::array<NativeProgramSelectedAbiRow,8> rows{};
+    bool observed()const{return error==nullptr;}
+};
+} }

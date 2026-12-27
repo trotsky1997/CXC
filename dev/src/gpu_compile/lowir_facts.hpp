@@ -189,8 +189,14 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program, Device requested,
 bool write_lowir_facts_json(cxc::support::DumpOutput& output, const LowirFacts& facts,
                             const std::string& input_name = {});
 // Distinct ordinary multi-source observation; never a Strict proof.
+struct NativeProgramCallerAbiSeal;
+struct NativeProgramSelectedAbiObservation;
 bool write_native_program_facts_json(cxc::support::DumpOutput& output,
-    const lowir::Program& program,const LowirFacts& facts,const NativeProgramSites& sites);
+    const lowir::Program& program,const LowirFacts& facts,const NativeProgramSites& sites,
+    NativeProgramCallerAbiSeal* selected=nullptr);
+// Finish only a requested staged Program report, after actual selection.
+bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
+    const NativeProgramCallerAbiSeal&,const NativeProgramSelectedAbiObservation&);
 // Complete bounded owned report; refusal preserves the prior output.
 bool write_lowir_facts_json(std::string& output, std::size_t maximum_bytes,
                             const LowirFacts& facts, const std::string& input_name = {});

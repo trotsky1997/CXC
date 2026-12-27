@@ -4483,7 +4483,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             std::ofstream file(*program_facts_stage,std::ios::binary);
             if(!file)return false;
             const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
-            if(!cxc::gpu_compile::write_native_program_facts_json(file,program,facts,group_sites))return false;
+            if(!cxc::gpu_compile::write_native_program_facts_json(file,program,facts,group_sites,&stats.program_caller_abi))return false;
             file.flush();if(!file)return false;
         }
         optimize_unit(program, invocation, eh_model, options.language);
@@ -4521,6 +4521,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		}
 		else
 			builder->finish(object);
+        if(!invocation.program_facts_output.empty()) {
+            if(!program_facts_stage||proof_audit)return false;
+            std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
+            if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi))
+                return false;
+            file.flush();if(!file)return false;
+        }
         if(proof_audit) {
             // Actual retained or pruned range accounting must exhaust the
             // checked selection inputs exactly. No source names or counts

@@ -1061,7 +1061,7 @@ void FunctionSelector::emit_call(uint32_t id)
     if(out_->record_abi_calls && target.kind==OperandKind::Symbol) {
         const auto count=static_cast<uint8_t>(layout.result_parts);
         const auto reg=count ? layout.result_part[0].reg : kNoReg;
-        out_->abi_calls.push_back({target.symbol,inst.type.kind(),reg,count,arg_mask,layout.stack_bytes});
+        out_->abi_calls.push_back({target.symbol,inst.type.kind(),reg,count,arg_mask,layout.stack_bytes,id});
     }
 	call.flags |= boundary_flags(*sig) | cold_call_flags(program_, callee, cell);
 	// O1+: a direct strlen call of one pointer (in rdi) with a 64-bit

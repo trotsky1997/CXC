@@ -1,6 +1,7 @@
 #include "gpu_compile/native_program_normal_regions.hpp"
 #include "gpu_compile/native_program_return_handoff.hpp"
 #include "gpu_compile/native_program_call_effects.hpp"
+#include "gpu_compile/native_program_caller_abi.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -181,7 +182,7 @@ bool group_lexical_local(const lowir::Program& program,const NativeProgramLexica
     return at==owner.tag_call;
 }
 bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
-        const LowirFacts& facts,const NativeProgramSites& sites) {
+        const LowirFacts& facts,const NativeProgramSites& sites,NativeProgramCallerAbiSeal* seal) {
     // At most the actually consumed bounded provider/read rows. Summaries
     // and identities are Program-local, never derived from report strings.
     struct ProviderObservation {const NativeProgramProviderSite* site;NativeProgramProviderWrites summary;};
@@ -482,6 +483,10 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         }
         if(!write_report(output,"]}"))return false;
         const auto effect=observe_native_program_call_effects(handoff,normal,facts);
+        if(seal&&effect.observed()) {
+            if(seal->observed())return false; // more than one exact caller
+            *seal=seal_native_program_caller_abi(program,normal,effect,facts);
+        }
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
         else if(!write_report(output,"null"))return false;
@@ -503,11 +508,12 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
     return write_report(output,']');
 }
 bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::string& input_name,
-    const lowir::Program* program=nullptr,const NativeProgramSites* sites=nullptr) {
+    const lowir::Program* program=nullptr,const NativeProgramSites* sites=nullptr,
+    NativeProgramCallerAbiSeal* seal=nullptr) {
     { if(!write_report(output, sites?"{\"schema\":\"cxc.lowir-program-facts.v1\",\"stage\":\"preopt-program-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":":"{\"schema\":\"cxc.gpu-stage.v1\",\"stage\":\"lowir-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":", (facts.ok?"true":"false"), ",\"complete\":", (facts.complete?"true":"false"), ",\"optimizationChanged\":false,\"loweringDevice\":\"cpu\",\"requested\":")) return false; }
     { if(!quote(output,device_name(facts.requested))) return false; } { if(!write_report(output, ",\"target\":")) return false; } { if(!quote(output,target_model::spelling(facts.target))) return false; }
     if(sites) {
-        if(!program||!group_sites_json(output,*program,facts,*sites))return false;
+        if(!program||!group_sites_json(output,*program,facts,*sites,seal))return false;
     }else { if(!write_report(output, ",\"input\":")||!quote(output,input_name))return false; }
     { if(!write_report(output, ",\"callGraph\":{\"functions\":")) return false; }{ if(!numbers(output,facts.call_graph.functions)) return false; }
     { if(!write_report(output, ",\"edges\":[")) return false; }
@@ -1265,7 +1271,7 @@ bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::s
         }
         { if(!write_report(output, "]}}")) return false; }
     }
-    { if(!write_report(output, "]}\n")) return false; } return output.good();
+    { if(!write_report(output, seal?"]":"]}\n")) return false; } return output.good();
 }
 
 } // namespace
@@ -1276,9 +1282,47 @@ bool write_lowir_facts_json(cxc::support::DumpOutput& output,const LowirFacts& f
     return render_facts_json(sink,facts,input_name);
 }
 bool write_native_program_facts_json(cxc::support::DumpOutput& output,const lowir::Program& program,
-    const LowirFacts& facts,const NativeProgramSites& sites) {
+    const LowirFacts& facts,const NativeProgramSites& sites,NativeProgramCallerAbiSeal* seal) {
     FactJsonSink sink(output);
-    return render_facts_json(sink,facts,{},&program,&sites);
+    return render_facts_json(sink,facts,{},&program,&sites,seal);
+}
+bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
+        const NativeProgramCallerAbiSeal& seal,const NativeProgramSelectedAbiObservation& selected) {
+    FactJsonSink sink(output);
+    if(!write_report(sink,",\"selectedCallerAbi\":{\"sealed\":",seal.observed()?"true":"false",",\"sealFailure\":"))return false;
+    if(seal.error){if(!quote(sink,seal.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    const auto first_parameter=[&](const NativeProgramCallerAbiFirstParameter& p) {
+        return write_report(sink,"{\"pointerBytes\":",p.pointer_bytes,",\"pass\":",p.pass,",\"alias\":",p.alias,
+            ",\"classes\":",p.classes,",\"objectBytes\":",p.object_bytes,
+            ",\"defaultShape\":",p.default_shape?"true":"false",'}');
+    };
+    if(!write_report(sink,",\"firstParameterFailure\":"))return false;
+    const auto& failed=seal.failed_first_parameter;
+    if(failed.call==lowir::kNoId) {
+        if(!write_report(sink,"null"))return false;
+    }else if(!write_report(sink,"{\"slot\":",failed.slot,",\"callee\":",failed.callee,",\"call\":",failed.call,
+             ",\"provider\":",failed.provider?"true":"false",",\"actual\":")||
+             !first_parameter(failed.first_parameter)||!write_report(sink,'}'))return false;
+    if(!write_report(sink,",\"observed\":",selected.observed()?"true":"false",",\"failure\":"))return false;
+    if(selected.error){if(!quote(sink,selected.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    if(!write_report(sink,",\"caller\":")||!id_or_null(sink,selected.caller)||
+       !write_report(sink,",\"calls\":",selected.calls,",\"providerCalls\":",selected.provider_calls,
+        ",\"tagCalls\":",selected.tag_calls,",\"registerArguments\":",selected.register_arguments,
+        ",\"stackBytes\":",selected.stack_bytes,",\"rows\":["))return false;
+    for(unsigned i=0;i<selected.calls;++i) {
+        const auto& r=selected.rows[i];const auto& x=r.site;
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"slot\":",x.slot,",\"callee\":",x.callee,",\"call\":",x.call,
+            ",\"signature\":",x.signature,",\"addressTemp\":",x.address,",\"resultTemp\":")||
+           !id_or_null(sink,x.result)||!write_report(sink,",\"provider\":",x.provider?"true":"false",
+            ",\"valueBits\":",x.value,",\"mirInstruction\":",r.mir_instruction,",\"argumentMask\":",r.argument_mask,
+            ",\"stackBytes\":",r.stack_bytes,",\"returnType\":",r.return_type,
+            ",\"returnRegister\":",r.return_register,",\"returnParts\":",r.return_parts,
+            ",\"firstParameter\":")||!first_parameter(x.first_parameter)||!write_report(sink,'}'))return false;
+    }
+    return write_report(sink,"]}}\n")&&sink.good();
 }
 bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
                            const LowirFacts& facts,const std::string& input_name) {

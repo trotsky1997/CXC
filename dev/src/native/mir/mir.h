@@ -115,7 +115,7 @@ struct DebugSlot
 	int32_t offset;
 };
 
-// Actual selected direct call boundary, recorded only for Strict proof.
+// Actual selected direct call boundary, recorded for scoped observations.
 struct AbiCallBoundary
 {
     uint32_t symbol;
@@ -123,6 +123,7 @@ struct AbiCallBoundary
     Reg return_register;
     uint8_t return_part_count;
     uint32_t argument_mask, stack_bytes;
+    lowir::InstId lowir_instruction=lowir::kNoId;
 };
 struct Function
 {
