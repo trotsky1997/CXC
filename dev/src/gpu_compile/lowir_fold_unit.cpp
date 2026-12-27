@@ -64,11 +64,41 @@ void lowir_fold_unit()
     assert(unflagged_result.values[1].instruction==4&&unflagged_result.values[1].value&&*unflagged_result.values[1].value==1);
     assert(unflagged_result.values[2].instruction==5&&unflagged_result.values[2].value&&*unflagged_result.values[2].value==12);
     assert(body.instructions[0].flags==1&&body.instructions[3].flags==2&&body.instructions[2].ops[1].index==2);
+    const auto facts=plan_lowir_fold_facts(body);
+    assert(facts.plan.items.size()==3&&facts.skipped.size()==3);
+    assert(facts.plan.items[0].instruction==1&&facts.plan.items[1].instruction==4&&facts.plan.items[2].instruction==5);
+    assert(facts.skipped[0]==0&&facts.skipped[1]==2&&facts.skipped[2]==3);
     body.instructions.clear();
     body.instructions.push_back(flagged);
     assert(plan_unflagged_lowir_folds(body).items.empty());
+    const auto all_flagged=plan_lowir_fold_facts(body);
+    assert(all_flagged.plan.items.empty()&&all_flagged.skipped.size()==1&&all_flagged.skipped[0]==0);
     body.instructions.clear();
     assert(plan_unflagged_lowir_folds(body).items.empty());
+    const auto no_instructions=plan_lowir_fold_facts(body);
+    assert(no_instructions.plan.items.empty()&&no_instructions.skipped.empty());
+
+    // Actual ordinals cross 64 and 128: exact increasing candidate and
+    // skipped IDs, unsupported/flagged binaries accounted once, nonbinary
+    // instructions never added. No synthetic membership set.
+    lowir::Instruction nonbinary=add;nonbinary.op=lowir::Opcode::Copy;
+    for(std::size_t i=0;i<33;++i) {
+        body.instructions.push_back(add);
+        body.instructions.push_back(flagged);
+        body.instructions.push_back(wide_literal);
+        body.instructions.push_back(nonbinary);
+    }
+    const auto large=plan_lowir_fold_facts(body);
+    assert(large.plan.items.size()==33&&large.skipped.size()==66);
+    for(std::size_t i=0;i<33;++i) {
+        assert(large.plan.items[i].instruction==4*i);
+        assert(large.skipped[2*i]==4*i+1&&large.skipped[2*i+1]==4*i+2);
+        assert(body.instructions[4*i+3].op==lowir::Opcode::Copy);
+    }
+    const auto large_values=fold_lowir(large.plan,Device::cpu);
+    assert(large_values&&large_values.values.size()==33);
+    for(std::size_t i=0;i<33;++i)
+        assert(large_values.values[i].instruction==4*i&&large_values.values[i].value&&*large_values.values[i].value==12);
 }
 
 } } // namespace cxc::gpu_compile

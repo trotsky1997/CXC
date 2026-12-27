@@ -73,6 +73,10 @@ template<class A,class B> struct choose<A,B,true> {
 template<class T,class U> struct common_type<T,U> :
     selected_common_type_detail::choose<__decay(T),__decay(U),
         is_integral<__decay(T)>::value&&is_integral<__decay(U)>::value> {};
+// Actual array type category and one outer extent transformation. Preserve
+// the element cv-qualification; nonarrays retain their exact type.
+template<class T> struct remove_extent { using type=__remove_extent(T); };
+template<class T> struct is_array : bool_constant<__is_array(T)> {};
 using cx::rt::remove_pointer;
 using cx::rt::remove_pointer_t;
 using cx::rt::is_trivially_copyable;

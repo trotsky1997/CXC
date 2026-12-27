@@ -4,6 +4,7 @@
 // finite header profile; absent operations are not delegated to a host.
 #include <cx/algorithm_primitives.hpp>
 namespace std {
+using cx::rt::algorithm::min;
 using cx::rt::algorithm::find;
 using cx::rt::algorithm::find_if;
 using cx::rt::algorithm::any_of;

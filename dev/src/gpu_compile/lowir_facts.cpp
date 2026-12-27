@@ -447,11 +447,9 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program,Device requested,st
         // The shared scalar input does not encode nowrap/exact/poison flags.
         // Keep such instructions as explicit skipped facts, rather than
         // interpreting stronger IR contracts as ordinary modular arithmetic.
-        facts.fold_input=plan_unflagged_lowir_folds(body);
-        std::vector<bool> fold_candidate(body.instructions.size(),false);
-        for(const auto& item:facts.fold_input.items) fold_candidate[item.instruction]=true;
-        for(std::size_t i=0;i<body.instructions.size();++i)
-            if(body.instructions[i].op==lowir::Opcode::Binary && !fold_candidate[i]) facts.skipped_folds.push_back(static_cast<lowir::InstId>(i));
+        auto fold_plan_facts=plan_lowir_fold_facts(body);
+        facts.fold_input=std::move(fold_plan_facts.plan);
+        facts.skipped_folds=std::move(fold_plan_facts.skipped);
         if(facts.fold_input.items.empty()) completed(facts.fold_stage,Device::cpu,false);
         else {
             facts.fold_stage.attempted=true;

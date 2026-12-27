@@ -73,6 +73,8 @@ def main():
     result["actualResource"]={"maps":sum(maps.values()),"unmaps":sum(unmaps.values()),
         "requestedBytes":sum(n*c for (_,n),c in maps.items()),"unreleased":0}
     result["validatedCases"]={"existingRealUnit":True,"alternatingFlagsAndUnsupported":True,"stableInputOrder":True,
-        "actualFoldValues":3,"allFlagged":1,"emptyBody":1,"originalPlanUnchanged":True}
+        "actualFoldValues":3,"allFlagged":1,"emptyBody":1,"originalPlanUnchanged":True,
+        "actualFactsMixedSkippedIds":3,"actualLargeInstructionOrdinals":132,
+        "actualLargeCandidates":33,"actualLargeSkipped":66,"actualLargeNonbinaryOmitted":33}
     save("accepted");print(json.dumps(result));return 0
 if __name__=="__main__":raise SystemExit(main())

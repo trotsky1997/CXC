@@ -673,3 +673,24 @@ Exact shift5 paths retained1 CXX+link5.980415587s/36,373,768B, final
 matching install .674072430s/37,042,398B, unchanged shared51 and3 stamps.
 Previously compile-accepted number_literal3 remains separate API-pending
 source, not included in verified coherent producer. No full Native generation.
+
+### CP50 — verified ordinary cursor, selected traits and unexpected
+Exact23 ordinary paths, retained28 CXX+link19.735344682s/36,373,912B,
+three stamps unchanged; matching selected install .670566291s/37,043,667B
+shared51→52 only actual native_unexpected.hpp. Actual retained fold-facts
+cursor4/4 target0,34 exact map/releases, real132 visits33 candidates/66
+skipped/33 nonbinary; original analyzer Strict6.236425988s rc1 source481:51
+undeclared name, prior vector gate crossed, no object/link/target/GPU.
+Selected min6/6 and array5/5 direct and installed3/3; actual original
+formatter ordinary compile accepted54,792B object2.185301306s, one CXC
+55 inputs, no link/target or full product admission. Actual original CX
+main4.025228439s rc1 json.hpp4859:31 std::is_arithmetic missing, previous
+array traits crossed. Actual unexpected ordinary5/5 direct and installed
+3/3 target42; physical owner/record16/8, ctor12B MOVUPS16, getter9B,
+whole LowIR incomplete explicitly retained. No Strict new runtime proof
+or causal cxrt. Original identifier fixed table source9272B first
+2.487616142s rc1 min missing; selected min matching causal retry
+2.355273953s rc1 source285:9 std::equal undeclared,no object. Exact4
+source/runner/fixture/doc separately incomplete, not in producer.
+Previously compile-accepted number_literal3 API pending retained in prior
+CP49 separate archive. No full Native generation.

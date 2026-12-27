@@ -9,6 +9,14 @@
 // machinery is needed. This is not a complete <algorithm> implementation.
 namespace cx::rt::algorithm {
 
+// Two same-type objects, exactly one less-than comparison, first on
+// equivalence. The returned reference borrows the chosen argument;
+// temporaries must be consumed within their full-expression.
+template<class T>
+constexpr const T& min(const T& a,const T& b) {
+    return b < a ? b : a;
+}
+
 template<class Input, class Value>
 constexpr Input find(Input first, Input last, const Value& value) {
     for (; first != last; ++first)
