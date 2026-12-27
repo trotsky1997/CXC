@@ -69,7 +69,7 @@ struct Fixture {
         }
         selected.error=nullptr;selected.caller=4;selected.calls=8;
         physical.error.clear();physical.provider_machine.error=nullptr;physical.provider_machine.echoes=3;physical.layout_elf.error.clear();
-        physical.layout_elf.image_reused=true;physical.layout_elf.decoded_functions=5;physical.frame_bytes=96;
+        physical.layout_elf.exact_image_retained=true;physical.layout_elf.image_reused=true;physical.layout_elf.decoded_functions=5;physical.frame_bytes=96;
     }
     NativeProgramEntryAbiRow row(unsigned id){return observe_native_program_entry_abi(program,seal,id,mirs[id-1]);}
     NativeProgramEntryAbiCollection rows(){
@@ -110,12 +110,13 @@ int main(){
     reject([](auto& f){f.mirs[3].abi_calls[0].stack_bytes=8;});
     reject([](auto& f){f.mirs[3].blocks[0].count--;});
     reject([](auto& f){f.physical.layout_elf.decoded_rows[0].placed=99;});
-    reject([](auto& f){f.physical.layout_elf.image_reused=false;});
+    {Fixture retained;retained.physical.layout_elf.image_reused=false;assert(retained.run().observed());}
+    reject([](auto& f){f.physical.layout_elf.exact_image_retained=false;});
     reject([](auto& f){f.mirs[0].insts[0].ops[1]=Operand::make_reg(RSI);});
     reject([](auto& f){f.mirs[0].insts[0].ops[0]=Operand::make_frame(-16);});
     reject([](auto& f){f.mirs[0].insts[1].ops[0]=Operand::make_reg(RCX);});
     reject([](auto& f){f.mirs[0].insts[1].ops[1]=Operand::make_frame(-16);});
     reject([](auto& f){f.mirs[0].insts[2].nops=0;});
     reject([](auto& f){f.physical.provider_machine.echoes=2;});
-    std::cout<<"same Program entry ABI 2 shapes + duplicate +28 mutations\n";
+    std::cout<<"same Program entry ABI 3 shapes (including private retained) + duplicate +28 mutations\n";
 }

@@ -32,6 +32,7 @@
 #include "native/object/native_strict_expected_provider_layout.hpp"
 #include "native/object/native_program_layout_elf.hpp"
 #include "native/object/native_program_entry_abi.hpp"
+#include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_program_target_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
@@ -4327,6 +4328,83 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
     return true;
 }
 
+// One verifier for genuine placed ObjectFile and actual serializer bytes,
+// regardless of whether the caller can publish them.
+cxc::gpu_compile::NativeProgramPhysicalAbiObservation evaluate_native_program_physical_scope(
+    const lowir::Program& program,const native::object::ObjectFile& object,
+    const native::ObjectStats& stats,std::vector<uint8_t>* program_elf_image,bool ordinary_delivery) {
+    cxc::gpu_compile::NativeProgramPhysicalAbiObservation physical;
+    if(stats.selected_caller_abi.observed()) {
+        // Existing independent physical verifier on actual placed ranges.
+        bool identity=stats.pruned_machine_symbols.empty();
+        uint64_t actual_bytes=0;
+        for(const auto& range:stats.retained_machine_ranges) {
+            if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=object.symbols.size()) {
+                identity=false;break;
+            }
+            const auto& sym=program.symbols[range.lowir_symbol];
+            const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+            if(!name||name>=program.names.size()||object.symbols[range.object_symbol].name>=object.strings.size()||
+               std::strcmp(program.spelling(name),object.symbol_name(range.object_symbol))) {
+                identity=false;break;
+            }
+            actual_bytes+=range.size;
+        }
+        if(!identity)physical.error="actual physical Program symbol identity";
+        else {
+            const auto generic=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
+            if(!generic.supported())physical.error="generic machine observation: "+generic.unsupported;
+            else if(generic.functions!=5||generic.code_bytes!=actual_bytes)
+                physical.error="generic physical range coverage differs";
+            else physical=native::observe_native_program_caller_machine(object,stats.retained_machine_ranges,
+                stats.program_caller_abi,stats.selected_caller_abi);
+            physical.generic_functions=generic.functions;physical.generic_instructions=generic.instructions;
+            physical.generic_bytes=generic.code_bytes;physical.generic_branches=generic.branch_checks;
+            physical.generic_relocations=generic.relocation_checks;
+        }
+    }
+    const auto& layout=stats.program_caller_abi.layout;
+    auto& elf=physical.layout_elf;
+    if(!layout.observed())elf.error=layout.error;
+    else if(!physical.provider_machine.observed())elf.error="layout-provider-machine-prerequisite";
+    else if(!program_elf_image||layout.symbol>=program.symbols.size())elf.error="layout-actual-image-identity";
+    else {
+        const auto& sym=program.symbols[layout.symbol];
+        const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+        if(!name||name>=program.names.size()||sym.kind!=lowir::SymbolKind::GlobalDefinition||
+            sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding!=ir_model::SBM_STRONG||
+            sym.metadata.storage!=ir_model::GSM_READONLY)elf.error="layout-actual-program-symbol";
+        else {
+            const native::NativeExpectedProviderLayoutIdentity id{layout.symbol,program.spelling(name),
+                uint8_t(sym.metadata.visibility),layout.values};
+            const auto placed=native::observe_native_program_layout_placed(object,stats.retained_machine_ranges,
+                stats.program_caller_abi,physical,id,stats.program_layout_object_symbol);
+            if(!placed.observed())elf.error=placed.unsupported;
+            else {
+                elf.placed_object_symbol=placed.object_symbol;elf.placed_items=placed.items;
+                elf.placed_bytes=placed.bytes;elf.placed_alignment=placed.alignment;elf.group_checks=1;
+                std::vector<uint8_t> image;std::string error;native::object::ObjectFile decoded;
+                if(!strict_elf_roundtrip(object,image,error,&decoded))elf.error="layout-elf-roundtrip: "+error;
+                else {
+                    elf=native::observe_native_program_layout_decoded(object,decoded,stats.retained_machine_ranges,
+                        id,placed,image.size());
+                    if(elf.observed()) {
+                        // Retain the very same verified bytes. Only the ordinary
+                        // route supplies its existing atomic writer transaction.
+                        *program_elf_image=std::move(image);elf.exact_image_retained=true;
+                        elf.image_reused=ordinary_delivery;
+                    }
+                }
+            }
+        }
+    }
+    physical.entry_abi=native::reconcile_native_program_entry_abi(stats.program_caller_abi,
+        stats.selected_caller_abi,physical,stats.retained_machine_ranges,stats.program_entry_abi);
+    physical.target_abi=native::observe_native_program_target_abi(program,object,stats.retained_machine_ranges,
+        stats.program_caller_abi,stats.selected_caller_abi,physical);
+    return physical;
+}
+
 // With `lowir_output`, -S -emit-lowir: the program is written there as text
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
@@ -4414,6 +4492,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 "grouped expected private Strict backend refusal: "+strict.grouped_expected_candidate_machine_failure;
             strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
         }
+        if(strict.grouped_expected_candidate_physical_attempted) {
+            const auto message=strict.grouped_expected_candidate_physical_observed?
+                std::string("grouped expected private exact physical image observed; final admission remains unsupported"):
+                "grouped expected private physical refusal: "+strict.grouped_expected_candidate_physical_failure;
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
         if(!expected_collection.caller_source_checked)
             strict.findings.push_back({"CXN0001","grouped expected caller source collection incomplete",input->name,0,0,true});
         // Still a rejected source-only transaction, not verified lowering.
@@ -4481,11 +4565,21 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                     strict.grouped_expected_candidate_calls=seal.count;
                                     if(strict.grouped_expected_candidate_preopt_observed&&builder&&stats.strict_machine&&
                                        invocation.optimizer.level==0&&!streaming&&eh_model==native::EhModel::Course) {
-                                        // O0 optimize_unit is an actual no-op. The same joined
-                                        // live Program and already-verified provider own-entry
-                                        // identities feed the existing Strict backend unchanged.
-                                        // No ordinary caller-ABI observation flag, no fallback.
+                                        // O0 optimize_unit is an actual no-op. Bind the
+                                        // exact same-live source and selected preopt seal.
                                         optimize_unit(program,invocation,eh_model,options.language);
+                                        stats.program_caller_abi=seal;
+                                        const auto gate=native::NativeProgramCandidateMachineGate::bind(program,bridge,
+                                            stats.program_caller_abi,invocation.target,options.source_lex.compile_device,
+                                            eh_model,invocation.optimizer.level,stats.strict_machine,
+                                            invocation.exceptions==SourceExceptions::Disabled&&!options.modes.exceptions,
+                                            streaming,invocation.x86_code.assembly_text);
+                                        if(!gate.observed()) {
+                                            strict.grouped_expected_candidate_machine_failure=gate.error();
+                                            strict.findings.push_back({"CXN0001",std::string("grouped expected private machine gate refusal: ")+gate.error(),input->name,0,0,true});
+                                            return finish_expected_collection();
+                                        }
+                                        stats.candidate_machine=&gate;
                                         for(unsigned i=0;i<bridge.providers.size();++i)
                                             stats.expected_provider_abi[i].function=bridge.providers[i];
                                         strict.grouped_expected_candidate_machine_attempted=true;
@@ -4509,8 +4603,40 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                         strict.grouped_expected_candidate_machine_mir_instructions=stats.select.mir_instructions;
                                         strict.grouped_expected_candidate_machine_retained=stats.retained_machine_ranges.size();
                                         strict.grouped_expected_candidate_machine_pruned=stats.pruned_machine_symbols.size();
-                                        // staged is discarded regardless of the actual backend
-                                        // result. No writer, physical proof, or final admission.
+                                        stats.candidate_machine=nullptr;
+                                        if(strict.grouped_expected_candidate_machine_completed) {
+                                            strict.grouped_expected_candidate_physical_attempted=true;
+                                            std::vector<uint8_t> retained;
+                                            const auto physical=evaluate_native_program_physical_scope(program,staged,stats,&retained,false);
+                                            strict.grouped_expected_candidate_physical_exact_image_retained=physical.layout_elf.exact_image_retained;
+                                            auto& failure=strict.grouped_expected_candidate_physical_failure;
+                                            if(!physical.observed())failure=physical.error;
+                                            else if(!physical.control.observed())failure=physical.control.error;
+                                            else if(!physical.provider_machine.observed())failure=physical.provider_machine.error;
+                                            else if(!physical.layout_elf.observed())failure=physical.layout_elf.error;
+                                            else if(!physical.entry_abi.observed())failure=physical.entry_abi.error;
+                                            else if(!physical.target_abi.observed())failure=physical.target_abi.error;
+                                            else if(!physical.layout_elf.exact_image_retained||physical.layout_elf.image_reused||
+                                                retained.empty()||retained.size()!=physical.layout_elf.elf_bytes||
+                                                stats.abi_functions!=stats.retained_machine_ranges.size()||!stats.pruned_machine_symbols.empty())
+                                                failure="candidate retained image or machine coverage";
+                                            else failure.clear();
+                                            strict.grouped_expected_candidate_physical_observed=failure.empty();
+                                            strict.grouped_expected_candidate_physical_generic_functions=physical.generic_functions;
+                                            strict.grouped_expected_candidate_physical_generic_instructions=physical.generic_instructions;
+                                            strict.grouped_expected_candidate_physical_generic_bytes=physical.generic_bytes;
+                                            strict.grouped_expected_candidate_physical_control_hypotheses=physical.control.hypotheses;
+                                            strict.grouped_expected_candidate_physical_provider_functions=physical.provider_machine.functions;
+                                            strict.grouped_expected_candidate_physical_provider_echoes=physical.provider_machine.echoes;
+                                            strict.grouped_expected_candidate_physical_placed_items=physical.layout_elf.placed_items;
+                                            strict.grouped_expected_candidate_physical_decoded_items=physical.layout_elf.decoded_items;
+                                            strict.grouped_expected_candidate_physical_elf_bytes=physical.layout_elf.elf_bytes;
+                                            strict.grouped_expected_candidate_physical_entry_definitions=physical.entry_abi.definitions;
+                                            strict.grouped_expected_candidate_physical_target_definitions=physical.target_abi.definitions;
+                                            strict.grouped_expected_candidate_physical_target_calls=physical.target_abi.calls;
+                                            // Only local bytes; no ordinary writer, ownership or final admission.
+                                        }
+                                        // staged is discarded regardless of actual result.
                                     }
                                 }else expected_collection.candidate_failure="candidate-preopt-evaluation-unavailable";
                             }
@@ -4845,76 +4971,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 			builder->finish(object);
         if(!invocation.program_facts_output.empty()) {
             if(!program_facts_stage||proof_audit)return false;
-            cxc::gpu_compile::NativeProgramPhysicalAbiObservation physical;
-            if(stats.selected_caller_abi.observed()) {
-                // Ordinary requested observation only: never set strict_machine
-                // or a final validation flag. Actual real placed ranges.
-                bool identity=stats.pruned_machine_symbols.empty();
-                uint64_t actual_bytes=0;
-                for(const auto& range:stats.retained_machine_ranges) {
-                    if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=object.symbols.size()) {
-                        identity=false;break;
-                    }
-                    const auto& sym=program.symbols[range.lowir_symbol];
-                    const auto name=sym.metadata.object?sym.metadata.object:sym.name;
-                    if(!name||name>=program.names.size()||object.symbols[range.object_symbol].name>=object.strings.size()||
-                       std::strcmp(program.spelling(name),object.symbol_name(range.object_symbol))) {
-                        identity=false;break;
-                    }
-                    actual_bytes+=range.size;
-                }
-                if(!identity)physical.error="actual physical Program symbol identity";
-                else {
-                    const auto generic=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
-                    if(!generic.supported())physical.error="generic machine observation: "+generic.unsupported;
-                    else if(generic.functions!=5||generic.code_bytes!=actual_bytes)
-                        physical.error="generic physical range coverage differs";
-                    else physical=native::observe_native_program_caller_machine(object,stats.retained_machine_ranges,
-                        stats.program_caller_abi,stats.selected_caller_abi);
-                    physical.generic_functions=generic.functions;physical.generic_instructions=generic.instructions;
-                    physical.generic_bytes=generic.code_bytes;physical.generic_branches=generic.branch_checks;
-                    physical.generic_relocations=generic.relocation_checks;
-                }
-            }
-            const auto& layout=stats.program_caller_abi.layout;
-            auto& elf=physical.layout_elf;
-            if(!layout.observed())elf.error=layout.error;
-            else if(!physical.provider_machine.observed())elf.error="layout-provider-machine-prerequisite";
-            else if(!program_elf_image||layout.symbol>=program.symbols.size())elf.error="layout-ordinary-image-identity";
-            else {
-                const auto& sym=program.symbols[layout.symbol];
-                const auto name=sym.metadata.object?sym.metadata.object:sym.name;
-                if(!name||name>=program.names.size()||sym.kind!=lowir::SymbolKind::GlobalDefinition||
-                    sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding!=ir_model::SBM_STRONG||
-                    sym.metadata.storage!=ir_model::GSM_READONLY)elf.error="layout-actual-program-symbol";
-                else {
-                    const native::NativeExpectedProviderLayoutIdentity id{layout.symbol,program.spelling(name),
-                        uint8_t(sym.metadata.visibility),layout.values};
-                    const auto placed=native::observe_native_program_layout_placed(object,stats.retained_machine_ranges,
-                        stats.program_caller_abi,physical,id,stats.program_layout_object_symbol);
-                    if(!placed.observed())elf.error=placed.unsupported;
-                    else {
-                        elf.placed_object_symbol=placed.object_symbol;elf.placed_items=placed.items;
-                        elf.placed_bytes=placed.bytes;elf.placed_alignment=placed.alignment;elf.group_checks=1;
-                        std::vector<uint8_t> image;std::string error;native::object::ObjectFile decoded;
-                        if(!strict_elf_roundtrip(object,image,error,&decoded))elf.error="layout-elf-roundtrip: "+error;
-                        else {
-                            elf=native::observe_native_program_layout_decoded(object,decoded,stats.retained_machine_ranges,
-                                id,placed,image.size());
-                            if(elf.observed()) {
-                                // The very same successful serializer image
-                                // is the ordinary atomic-stage output; no
-                                // second encode and no final Strict admission.
-                                *program_elf_image=std::move(image);elf.image_reused=true;
-                            }
-                        }
-                    }
-                }
-            }
-            physical.entry_abi=native::reconcile_native_program_entry_abi(stats.program_caller_abi,
-                stats.selected_caller_abi,physical,stats.retained_machine_ranges,stats.program_entry_abi);
-            physical.target_abi=native::observe_native_program_target_abi(program,object,stats.retained_machine_ranges,
-                stats.program_caller_abi,stats.selected_caller_abi,physical);
+            auto physical=evaluate_native_program_physical_scope(program,object,stats,program_elf_image,true);
             std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
             if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi,physical))
                 return false;

@@ -336,6 +336,11 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_candidate_machine_completed=true;
     declarations.grouped_expected_candidate_machine_failure.clear();
     declarations.grouped_expected_candidate_machine_abi_functions=5;
+    declarations.grouped_expected_candidate_physical_attempted=true;
+    declarations.grouped_expected_candidate_physical_observed=true;
+    declarations.grouped_expected_candidate_physical_exact_image_retained=true;
+    declarations.grouped_expected_candidate_physical_failure.clear();
+    declarations.grouped_expected_candidate_physical_target_definitions=5;
     assert(!declarations.accepted());
     assert(!declarations.accepted());
     std::ostringstream declaration_output;
@@ -383,6 +388,11 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedCandidateMachineCompleted\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidateMachineFailure\":null")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidateMachineAbiFunctions\":5")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalAttempted\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalObserved\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalExactImageRetained\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalFailure\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalTargetDefinitions\":5")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));

@@ -61,6 +61,7 @@
 // routines take their C library names.
 namespace native {
 
+class NativeProgramCandidateMachineGate;
 struct ObjectStats
 {
 	// Whether the phase clocks run (--stats); the counters always do.
@@ -90,6 +91,8 @@ struct ObjectStats
     uint64_t expected_provider_abi_entries=0;
     // Only an exact requested ordinary Program report supplies a seal.
     cxc::gpu_compile::NativeProgramCallerAbiSeal program_caller_abi;
+    // Borrowed only during the private same-live Program Builder finish.
+    const NativeProgramCandidateMachineGate* candidate_machine=nullptr;
     cxc::gpu_compile::NativeProgramSelectedAbiObservation selected_caller_abi;
     uint32_t program_layout_object_symbol=UINT32_MAX;
     cxc::gpu_compile::NativeProgramEntryAbiCollection program_entry_abi;

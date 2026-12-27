@@ -25,7 +25,7 @@ inline cxc::gpu_compile::NativeProgramTargetAbiObservation observe_native_progra
        !selected.observed()||selected.caller!=seal.caller||!seal.control.observed()||
        !physical.observed()||!physical.control.observed()||!seal.provider_machine.observed()||
        !physical.provider_machine.observed()||!seal.layout.observed()||
-       !physical.layout_elf.observed()||!physical.layout_elf.image_reused||
+       !physical.layout_elf.observed()||!physical.layout_elf.exact_image_retained||
        !physical.entry_abi.observed()||ranges.size()!=5||seal.count!=8||
        selected.calls!=8||physical.calls!=8||physical.call_relocations!=8||
        physical.entry_abi.attempts!=5||physical.entry_abi.definitions!=5||

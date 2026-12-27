@@ -34,7 +34,7 @@ struct Fixture {
         physical.generic_functions=5;physical.generic_bytes=305;physical.frame_bytes=96;
         physical.calls=8;physical.call_relocations=8;physical.caller_bytes=212;physical.tag_bytes=10;
         auto& elf=physical.layout_elf;auto& entry=physical.entry_abi;
-        elf.error.clear();elf.image_reused=true;elf.decoded_functions=5;elf.placed_bytes=48;
+        elf.error.clear();elf.exact_image_retained=true;elf.image_reused=true;elf.decoded_functions=5;elf.placed_bytes=48;
         entry.error=nullptr;entry.attempts=5;entry.definitions=5;entry.placed_decoded=5;
         entry.hidden_result_echo_observed=3;
         const auto layout_id=program.symbol_for(program.names.intern("layout",6));assert(layout_id==0);
@@ -111,7 +111,8 @@ int main(){
     reject([](auto& f){f.physical.entry_abi.error="actual entry failure";});
     reject([](auto& f){f.physical.control.error="actual control failure";});
     reject([](auto& f){f.physical.provider_machine.error="actual machine failure";});
-    reject([](auto& f){f.physical.layout_elf.image_reused=false;});
+    {Fixture retained;retained.physical.layout_elf.image_reused=false;assert(retained.run().observed());}
+    reject([](auto& f){f.physical.layout_elf.exact_image_retained=false;});
     reject([](auto& f){f.program.symbols[1].metadata.visibility=ir_model::SV_HIDDEN;});
     reject([](auto& f){f.object.symbols[f.ranges[0].object_symbol].visibility=Visibility::Hidden;});
     reject([](auto& f){f.object.symbols[f.ranges[0].object_symbol].binding=Binding::Weak;});
@@ -133,5 +134,5 @@ int main(){
     reject([](auto& f){f.object.sections[f.tag_text].relocations.push_back({1,R_X86_64_PLT32,1,-4});});
     reject([](auto& f){f.program.declare_function(f.program.symbol_for(f.program.names.intern("extra",5)),
         lowir::SymbolKind::FunctionDefinition,0);});
-    std::cout<<"same Program target ABI join 2 shapes + 25 refusals\n";
+    std::cout<<"same Program target ABI join 3 shapes (including private retained) + 25 refusals\n";
 }

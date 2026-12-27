@@ -166,6 +166,21 @@ struct NativeStrictReport {
         grouped_expected_candidate_machine_abi_returns=0,grouped_expected_candidate_machine_register_arguments=0,grouped_expected_candidate_machine_stack_arguments=0,
         grouped_expected_candidate_machine_stack_argument_bytes=0,grouped_expected_candidate_machine_provider_own_entries=0,grouped_expected_candidate_machine_mir_instructions=0,
         grouped_expected_candidate_machine_retained=0,grouped_expected_candidate_machine_pruned=0;
+    bool grouped_expected_candidate_physical_attempted=false,grouped_expected_candidate_physical_observed=false,
+        grouped_expected_candidate_physical_exact_image_retained=false;
+    std::string grouped_expected_candidate_physical_failure="no-candidate-physical";
+    std::size_t grouped_expected_candidate_physical_generic_functions=0,
+        grouped_expected_candidate_physical_generic_instructions=0,
+        grouped_expected_candidate_physical_generic_bytes=0,
+        grouped_expected_candidate_physical_control_hypotheses=0,
+        grouped_expected_candidate_physical_provider_functions=0,
+        grouped_expected_candidate_physical_provider_echoes=0,
+        grouped_expected_candidate_physical_placed_items=0,
+        grouped_expected_candidate_physical_decoded_items=0,
+        grouped_expected_candidate_physical_elf_bytes=0,
+        grouped_expected_candidate_physical_entry_definitions=0,
+        grouped_expected_candidate_physical_target_definitions=0,
+        grouped_expected_candidate_physical_target_calls=0;
     std::size_t grouped_expected_candidate_provider_definitions=0,grouped_expected_candidate_caller_definitions=0,
         grouped_expected_candidate_owners=0,grouped_expected_candidate_reads=0,grouped_expected_candidate_calls=0;
     std::size_t grouped_expected_caller_source_definitions=0,grouped_expected_caller_source_roles=0,grouped_expected_caller_source_external_providers=0,
@@ -761,6 +776,25 @@ struct NativeStrictReport {
             << ",\"groupedExpectedCandidateMachineMirInstructions\":" << grouped_expected_candidate_machine_mir_instructions
             << ",\"groupedExpectedCandidateMachineRetained\":" << grouped_expected_candidate_machine_retained
             << ",\"groupedExpectedCandidateMachinePruned\":" << grouped_expected_candidate_machine_pruned
+            << ",\"groupedExpectedCandidatePhysicalAttempted\":" << (grouped_expected_candidate_physical_attempted?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalObserved\":" << (grouped_expected_candidate_physical_observed?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalExactImageRetained\":" << (grouped_expected_candidate_physical_exact_image_retained?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalFailure\":";
+        if(grouped_expected_candidate_physical_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_physical_failure);
+        out
+            << ",\"groupedExpectedCandidatePhysicalGenericFunctions\":" << grouped_expected_candidate_physical_generic_functions
+            << ",\"groupedExpectedCandidatePhysicalGenericInstructions\":" << grouped_expected_candidate_physical_generic_instructions
+            << ",\"groupedExpectedCandidatePhysicalGenericBytes\":" << grouped_expected_candidate_physical_generic_bytes
+            << ",\"groupedExpectedCandidatePhysicalControlHypotheses\":" << grouped_expected_candidate_physical_control_hypotheses
+            << ",\"groupedExpectedCandidatePhysicalProviderFunctions\":" << grouped_expected_candidate_physical_provider_functions
+            << ",\"groupedExpectedCandidatePhysicalProviderEchoes\":" << grouped_expected_candidate_physical_provider_echoes
+            << ",\"groupedExpectedCandidatePhysicalPlacedItems\":" << grouped_expected_candidate_physical_placed_items
+            << ",\"groupedExpectedCandidatePhysicalDecodedItems\":" << grouped_expected_candidate_physical_decoded_items
+            << ",\"groupedExpectedCandidatePhysicalElfBytes\":" << grouped_expected_candidate_physical_elf_bytes
+            << ",\"groupedExpectedCandidatePhysicalEntryDefinitions\":" << grouped_expected_candidate_physical_entry_definitions
+            << ",\"groupedExpectedCandidatePhysicalTargetDefinitions\":" << grouped_expected_candidate_physical_target_definitions
+            << ",\"groupedExpectedCandidatePhysicalTargetCalls\":" << grouped_expected_candidate_physical_target_calls
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

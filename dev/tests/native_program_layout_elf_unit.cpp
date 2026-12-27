@@ -63,7 +63,7 @@ int main(){
     auto reread=observe_native_program_layout_decoded(f.object,decoded.object,f.ranges,f.id,placed,1);
     assert(reread.observed()&&reread.placed_object_symbol!=reread.decoded_object_symbol&&reread.placed_items==6&&
         reread.decoded_items==6&&reread.decoded_bytes==48&&reread.decoded_alignment==16&&reread.group_checks==2&&
-        reread.decoded_functions==5&&!reread.image_reused);
+        reread.decoded_functions==5&&!reread.exact_image_retained&&!reread.image_reused);
     Fixture strict(false,false);
     assert(observe_expected_provider_layout(strict.object,strict.id).observed());
     assert(!observe_expected_provider_layout(f.object,f.id).observed());

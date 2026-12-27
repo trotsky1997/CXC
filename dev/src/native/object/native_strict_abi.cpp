@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_source_result_echo_mir.hpp"
 #include "lowir/program.h"
 #include "native/mir/mir.h"
@@ -48,6 +49,7 @@ class Check {
     NativeStrictAbiResult out_;
     const NativeStrictAllocationAbiIdentity* allocation_;
     const NativeStrictExpectedProviderAbiIdentity* provider_;
+    const NativeProgramCandidateAbiBoundary* candidate_;
     std::size_t allocation_calls_=0,release_calls_=0;
     bool allocation_boundary(uint32_t symbol) const {
         return allocation_&&symbol_==allocation_->function&&
@@ -120,10 +122,11 @@ class Check {
                 p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
             const bool provider_result=provider&&i==0&&p.type==Type::pointer(8)&&
                 p.pass==ir_model::PPM_INDIRECT_RESULT&&p.alias==ir_model::PALM_EXCLUSIVE_RESULT&&p.object_bytes==24;
+            const bool selected_p0=candidate_&&candidate_->first_parameter(program_,machine_,symbol_,symbol,id,i,p);
             if((provider&&i==0&&!provider_result)||
                (provider&&i==1&&(p.type!=Type::scalar(TypeKind::I64)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
-               (!provider_result&&!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
-               (!provider_result&&p.alias!=ir_model::PALM_DEFAULT)||p.classes||
+               (!provider_result&&!selected_p0&&!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               (!provider_result&&!selected_p0&&p.alias!=ir_model::PALM_DEFAULT)||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
             }
@@ -333,11 +336,14 @@ class Check {
     }
 public:
     Check(const lowir::Program& p,uint32_t symbol,const Function& f,const NativeStrictAllocationAbiIdentity* allocation,
-          const NativeStrictExpectedProviderAbiIdentity* provider)
-        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider){}
+          const NativeStrictExpectedProviderAbiIdentity* provider,const NativeProgramCandidateAbiBoundary* candidate)
+        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider),candidate_(candidate){}
     NativeStrictAbiResult run() {
         if(provider_&&(provider_->function!=symbol_||allocation_)) {
             reject("selected provider own ABI identity differs");return std::move(out_);
+        }
+        if(candidate_&&(!candidate_->observed()||provider_||allocation_)) {
+            reject("selected candidate ABI boundary identity differs");return std::move(out_);
         }
         const auto* own=boundary(symbol_);
         if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)) {
@@ -351,7 +357,8 @@ public:
 }
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
                                                 const Function& function,const NativeStrictAllocationAbiIdentity* allocation,
-                                                const NativeStrictExpectedProviderAbiIdentity* provider) {
-    return Check(program,symbol,function,allocation,provider).run();
+                                                const NativeStrictExpectedProviderAbiIdentity* provider,
+                                                const NativeProgramCandidateAbiBoundary* candidate) {
+    return Check(program,symbol,function,allocation,provider,candidate).run();
 }
 }

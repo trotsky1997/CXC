@@ -1,5 +1,6 @@
 #include "native/object/native_strict_abi.h"
 #include "native/object/native_program_caller_abi.hpp"
+#include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_program_entry_abi.hpp"
 #include "native/object/host_builtins.h"
 #include "native/object/object_compiler.h"
@@ -570,6 +571,14 @@ bool ObjectCompiler::emit_device_leaf(lowir::SymbolId symbol)
 
 void ObjectCompiler::function(lowir::SymbolId symbol)
 {
+    const auto* candidate=stats_.candidate_machine;
+    using cxc::gpu_compile::NativeProgramEntryRole;
+    const auto candidate_role=candidate?candidate->role(program_,stats_.program_caller_abi,symbol):NativeProgramEntryRole::none;
+    if(candidate&&(!stats_.strict_machine||candidate_role==NativeProgramEntryRole::none||
+        compile_device_!=cxc::gpu_compile::Device::cpu||eh_model_!=EhModel::Course||
+        image_.target!=Target::Linux||jump_thunk(symbol)))
+        throw BackendError("candidate machine role or placement identity");
+
 	if (target_model::is_i386(image_.target))
 	{
 		opt::legalize_i386_word_pairs(program_, symbol);
@@ -614,6 +623,16 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         if(observe_entry)collect_native_program_entry_abi(stats_.program_entry_abi,
             observe_native_program_entry_abi(program_,stats_.program_caller_abi,symbol,mir_));
         if(!stats_.strict_machine)return;
+        NativeProgramCandidateAbiBoundary candidate_boundary;
+        const NativeProgramCandidateAbiBoundary* scoped=nullptr;
+        if(candidate) {
+            candidate_boundary=candidate->observe(program_,stats_.program_caller_abi,symbol,mir_);
+            if(!candidate_boundary.observed())
+                throw BackendError(std::string("candidate selected ABI: ")+candidate_boundary.error());
+            collect_native_program_entry_abi(stats_.program_entry_abi,candidate_boundary.entry());
+            if(candidate_role==NativeProgramEntryRole::caller)stats_.selected_caller_abi=candidate_boundary.calls();
+            if(candidate_role!=NativeProgramEntryRole::provider)scoped=&candidate_boundary;
+        }
         const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
             &stats_.provisional_allocation_abi:nullptr;
         const NativeStrictExpectedProviderAbiIdentity* provider=nullptr;
@@ -622,7 +641,9 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
             if(provider)throw BackendError("duplicate selected provider own ABI identity");
             provider=&selected;
         }
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider);
+        if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
+            throw BackendError("candidate own provider ABI identity");
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
         if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;

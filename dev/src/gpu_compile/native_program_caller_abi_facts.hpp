@@ -84,7 +84,8 @@ struct NativeProgramLayoutElfObservation {
         roundtrips=0,group_checks=0,decoded_functions=0;
     uint64_t elf_bytes=0;
     std::array<NativeProgramDecodedFunctionIdentity,5> decoded_rows{};
-    bool image_reused=false;
+    // Actual same-object roundtrip bytes retained, not a publication flag.
+    bool exact_image_retained=false,image_reused=false;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramCallerAbiSeal {

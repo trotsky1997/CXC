@@ -148,7 +148,7 @@ inline cxc::gpu_compile::NativeProgramEntryAbiObservation reconcile_native_progr
     const auto fail=[&](const char* why){out.error=why;return out;};
     if(entries.error)return fail(entries.error);
     if(!seal.observed()||!selected.observed()||!physical.observed()||!physical.provider_machine.observed()||
-       !physical.layout_elf.observed()||!physical.layout_elf.image_reused||entries.attempts!=5||ranges.size()!=5||
+       !physical.layout_elf.observed()||!physical.layout_elf.exact_image_retained||entries.attempts!=5||ranges.size()!=5||
        physical.layout_elf.decoded_functions!=5||physical.provider_machine.echoes!=3)return fail("entry ABI placed/decoded prerequisite");
     unsigned providers=0,tags=0,callers=0,params=0,returns=0,calls=0,insts=0,matched=0;
     for(auto& row:out.rows) {

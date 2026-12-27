@@ -6,6 +6,7 @@
 namespace lowir { struct Program; }
 namespace native {
 struct Function;
+class NativeProgramCandidateAbiBoundary;
 struct NativeStrictAbiResult {
     std::string unsupported;
     uint32_t instruction=UINT32_MAX;
@@ -25,5 +26,6 @@ struct NativeStrictExpectedProviderAbiIdentity {
 };
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program&,uint32_t symbol,
                                                 const Function&,const NativeStrictAllocationAbiIdentity* allocation=nullptr,
-                                                const NativeStrictExpectedProviderAbiIdentity* provider=nullptr);
+                                                const NativeStrictExpectedProviderAbiIdentity* provider=nullptr,
+                                                const NativeProgramCandidateAbiBoundary* candidate=nullptr);
 }
