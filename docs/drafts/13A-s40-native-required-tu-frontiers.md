@@ -2326,3 +2326,39 @@ accepted190912B3.682148274s71 deps, strong diagnostic/indentation,
 12 actual project imports, pending link. Actual slot partition45159B
 refused std::make_pair at276:24,2.929078094s no output. No full
 Native generation or generic Strict admission.
+
+
+### CP105: actual generic strict backend ABI barrier, standalone lookup and SDK queries
+
+Actual independent CP104 source-set32750B unchanged, exact4 differing,
+actual isolated414538B (canonical combined414685B untouched),
+maintenance1 CXX/link1 21.371721472s compiler37192664B stamps3,
+SDK37919159B .701953621s. Reuse prior actual mutated host proofs,
+no replay. Three actual diagnostic controls: provider rc1 .262212234s,
+pending3 preopt true return3, selection sealed1 structural1 attempt1
+completed0 refused1 MIR0 retained0 pruned0. Genuine normal strict
+backend refuses s40_return_invalid unsupported native ABI proof,
+ABI parameter outside fixed direct scalar boundary; explicit physical
+machine/ELF/ABI/return lifetime/runtime unsupported remains. Actual
+whole extra .261211322s and wrong order .271804795s rc1, selection
+all0/pending3, prior source diagnostics, no outputs.
+Actual slot lookup standalone3/3, fixture47704B/93 IDs405433B,
+internal17obj1703reloc57728B target42, 268 queries1885 comparisons
+max8, one matched map9543B zero query allocation. Direct receipt
+actual20 existing canonical headers byte equal retained configured,
+private helper/fixture/direct observer/doc verified. Original
+production corrected44993B actual same CP98 rc1 3.241684730s
+source369 emplace, prior make_pair crossed, no object/link/target;
+production/original observer separately pending. Actual unchanged
+EmitPPTokens2075B same CP103 accepted31528B2.629944362s, remaining
+PPLexer and SourceLineCursor actual imports, no link. Actual same CP101
+cpp-layout211984B2.712182128s and preprocessor79032B2.466601427s
+accepted, no full formatter link.
+Actual standalone SDK single query direct4/4 on immutable CP104
+compile3.569158432s ELF49688B/46 deps169393B, link1.559867829s
+10obj1538reloc41072B target42 .037862997s, actual151 queries17/134
+and three maps263B, Strict refusal1.804994033s. Does not include
+production SDK discovery header. Actual original Strict entry crossed
+prior35 comparison to SDK discovery85 nodes.at roots.front no member
+rc1 4.523646043s no object/safety/link/target, production pending.
+No full Native generation or broad Strict/ABI admission.

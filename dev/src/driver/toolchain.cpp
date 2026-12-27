@@ -2130,11 +2130,19 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
        report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
         report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction/narrowing/addition proof differs from typed source operations",path,0,0,true});
 }
+// Diagnostic-only numeric witness; no semantic entity survives lower_source.
+struct ExpectedProviderSelectionProbe {
+    lowir::SymbolId layout=lowir::kNoId;
+    std::array<uint64_t,6> values{};
+    std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
+    cxc::gpu_compile::NativeProgramUnitSites sites;
+};
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
     StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
-    cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr)
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr,
+    std::optional<ExpectedProviderSelectionProbe>* selection_probe=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -2822,8 +2830,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             if(strict&&expected_provider_probe) {
                 // Consume actual same-graph lowering identities now, before
                 // generic runtime/ABI validation or any object transaction.
-                // Always refuse; even a successful data observation proves
-                // no machine/ELF/runtime or caller property.
+                // A complete numeric witness can reach the diagnostic-only
+                // selection barrier; it proves no machine/ELF/runtime property.
                 const auto& p=lowering.program();
                 const auto& exact=*expected_provider_probe;
                 bool functions=emitted.size()==3&&checked_functions.size()==3;
@@ -2853,8 +2861,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 if(strict->expected_provider_preopt_functions!=3)
                     strict->findings.push_back({"CXN0001","expected provider preopt emitted identities differ",path,0,0,true});
                 cxc::gpu_compile::NativeStrictExpectedProviderReturns returns;
+                std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
                 if(data.observed()&&strict->expected_provider_preopt_functions==3) {
-                    std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
                     bool source_identity=true;
                     for(unsigned i=0;i<identities.size();++i) {
                         const auto& src=exact.plan.returns[i];auto& id=identities[i];
@@ -2880,6 +2888,16 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->expected_provider_preopt_return_errors=returns.errors;
                     strict->expected_provider_preopt_return_values=returns.values;
                 }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt return observation: ")+returns.error,path,0,0,true});
+                // Transfer only the full, already checked numeric witness.
+                // The enclosing driver must independently recheck it after
+                // finish, and always refuse even if selection completes.
+                if(selection_probe&&!*selection_probe&&returns.observed()&&data.observed()&&
+                   strict->expected_provider_preopt_pending&&strict->expected_source_pending==3&&
+                   strict->findings.empty()) {
+                    selection_probe->emplace(ExpectedProviderSelectionProbe{
+                        actual,exact.values,identities,std::move(expected_provider_probe_sites)});
+                    return true;
+                }
                 strict->findings.push_back({"CXN0001",returns.observed()?
                     "expected provider preopt normal return regions observed; physical machine/ELF/ABI and return lifetime/runtime proof remain unsupported":
                     "expected provider preopt observation incomplete; physical ELF/ABI and return lifetime/runtime proof remain unsupported",path,0,0,true});
@@ -4160,6 +4178,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         StrictObjectRegions strict_objects;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
         cxc::gpu_compile::NativeProgramSites group_sites;
+        std::optional<ExpectedProviderSelectionProbe> selection_probe;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
@@ -4171,7 +4190,9 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             }
 			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
                 proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
-                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit))
+                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit,
+                proof_audit&&sources.end-sources.begin==1&&!lowir_output&&
+                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
@@ -4179,6 +4200,58 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !proof_audit)
             return true;
         lowering.finish();
+        if(selection_probe) {
+            // No object transaction, serialization or normal acceptance is
+            // reachable. Keep the actual backend strict ABI checker enabled.
+            const auto fail=[&](const std::string& why) {
+                strict.findings.push_back({"CXN0001",why,input->name,0,0,true});
+                strict.findings.push_back({"CXN0001","expected provider physical machine/ELF/ABI and return lifetime/runtime proof remain unsupported",input->name,0,0,true});
+                (void)strict_result(invocation,strict);
+                return false;
+            };
+            ++strict.expected_provider_selection_sealed;
+            if(!proof_audit||!invocation.native_strict||invocation.provisional_runtime||
+               !stats.strict_machine||!builder||streaming||arm||eh_model!=native::EhModel::Course||
+               invocation.optimizer.level!=0||sources.end-sources.begin!=1||lowir_output||
+               program_facts_stage||invocation.x86_code.assembly_text||
+               !strict.expected_provider_preopt_pending||strict.expected_source_pending!=3||
+               !strict.findings.empty())
+                return fail("expected provider diagnostic selection route differs");
+            const auto& witness=*selection_probe;
+            // Same real O0 optimizer entry, followed by the independently
+            // checked finalized numeric data and return bodies.
+            optimize_unit(program,invocation,eh_model,options.language);
+            const auto data=cxc::gpu_compile::observe_strict_expected_provider_data(program,witness.layout,witness.values);
+            const auto returns=cxc::gpu_compile::observe_strict_expected_provider_returns(program,witness.identities,witness.sites);
+            unsigned definitions=0;
+            for(const auto& sym:program.symbols)definitions+=sym.kind==lowir::SymbolKind::FunctionDefinition;
+            if(!data.observed()||!returns.observed()||definitions!=returns.functions)
+                return fail("expected provider finalized numeric witness differs");
+            lowir::Diagnostic invalid;
+            if(!lowir::validate_constructed_program(program,invalid))
+                return fail("invalid LowIR before machine selection: "+lowir::describe(program,invalid));
+            ++strict.expected_provider_selection_structural;
+            ++strict.expected_provider_selection_attempts;
+            const auto observe=[&] {
+                capture_abi_stats(strict,stats);
+                strict.expected_provider_selection_mir_instructions=stats.select.mir_instructions;
+                strict.expected_provider_selection_retained=stats.retained_machine_ranges.size();
+                strict.expected_provider_selection_pruned=stats.pruned_machine_symbols.size();
+            };
+            try {
+                native::object::ObjectFile staged;
+                staged.path=input->name;
+                staged.assembly_text=false;
+                builder->finish(staged);
+                ++strict.expected_provider_selection_completed;
+                observe();
+            } catch(const native::BackendError& e) {
+                ++strict.expected_provider_selection_refused;
+                observe();
+                return fail("expected provider diagnostic backend refusal: "+std::string(e.what()));
+            }
+            return fail("expected provider diagnostic selection completed without a final proof");
+        }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {
             auto& plan=*invocation.module_import_result;

@@ -74,6 +74,11 @@ struct NativeStrictReport {
     std::size_t expected_provider_identity_assertions=0;
     std::size_t expected_provider_layout_objects=0,expected_provider_layout_queries=0;
     std::size_t expected_provider_source_functions=0,expected_provider_source_returns=0,expected_provider_source_errors=0,expected_provider_source_values=0;
+    // Diagnostic-only backend outcome, not a validated physical proof.
+    std::size_t expected_provider_selection_sealed=0,expected_provider_selection_structural=0,
+        expected_provider_selection_attempts=0,expected_provider_selection_completed=0,
+        expected_provider_selection_refused=0,expected_provider_selection_mir_instructions=0,
+        expected_provider_selection_retained=0,expected_provider_selection_pruned=0;
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
@@ -481,6 +486,14 @@ struct NativeStrictReport {
             << ",\"expectedProviderSourceReturns\":" << expected_provider_source_returns
             << ",\"expectedProviderSourceErrors\":" << expected_provider_source_errors
             << ",\"expectedProviderSourceValues\":" << expected_provider_source_values
+            << ",\"expectedProviderSelectionSealed\":" << expected_provider_selection_sealed
+            << ",\"expectedProviderSelectionStructural\":" << expected_provider_selection_structural
+            << ",\"expectedProviderSelectionAttempts\":" << expected_provider_selection_attempts
+            << ",\"expectedProviderSelectionCompleted\":" << expected_provider_selection_completed
+            << ",\"expectedProviderSelectionRefused\":" << expected_provider_selection_refused
+            << ",\"expectedProviderSelectionMirInstructions\":" << expected_provider_selection_mir_instructions
+            << ",\"expectedProviderSelectionRetained\":" << expected_provider_selection_retained
+            << ",\"expectedProviderSelectionPruned\":" << expected_provider_selection_pruned
             << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
             << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
             << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects
