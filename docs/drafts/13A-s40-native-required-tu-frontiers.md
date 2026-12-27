@@ -1497,3 +1497,42 @@ source substitution not fmt-core whole acceptance. Actual corrected
 IdentifierRunLookup ordinary32912B2.663945341s, two strong ctor/find
 exports runtime-only imports, separate compile accepted/API pending3.
 No full Native generation or cxrt replay.
+
+
+### CP75: shared source-only expected enrollment, nothrow move and lookup closure
+
+Actual coherent9/9 differing,7 CXX+link24.582691998s compiler36712720B,
+three stamps unchanged; SDK .697421233s/37423777B shared52/vector4.
+Actual shared pointer identity source enrollment8 actions:
+Strict provider2.452075769s rc1 source rows/enroll3/3 error2/value1
+pending3; consumer .261617192s rc1 rows/enroll4/4 reads6 pending4.
+Actual wrong-tag/extra-body/unguarded/wrong-guard rc1
+.270433757/.238953165/.270517840/.252617362s, each observed1 but
+enroll0/pending0. All prior findings remain; no objects/LowIR/machine/
+physical/ABI validation. Affected ordinary typed adapter provider
+.276371689s3168B and consumer .326099923s2112B compile rc0 only.
+This is shared source identity enrollment, not lifetime/physical/ABI
+or general expected Strict runtime admission. No old link/target replay.
+
+Actual selected nothrow move direct6/6 and installed3/3,30 assertions
+and true 1 move/1 assign/3 destruct identities, two exact map/releases
+160B, targets42. Contradictory ctor/assign and Strict refuse. Matching
+installed compile2.108986707/link1.520502612/target42 .033455136s.
+One original main crossed vendor trait to own cps_model_cli.hpp11:9
+no viable function call, rc1 4.170067998s no object/link/target.
+
+Actual retained IdentifierRunLookup API real consumer74816B
+2.478220010s; first observer omitted const find mangling prefix and
+stopped before link, exact observer-only correction, retained same
+provider32912B/consumer. Actual resume internal link1.354148303s
+image53360B11obj2137 checked/2001 applied950 TLS/7 archive, target42
+.130984493s17 groups64 growth,80 exact matched maps/releases9119B,
+ctor6 physical relocs and find10 typed direct/relocs. Resume actual2/2
+wall1.947481570s, no recompile/provider replay or full lexical admission.
+
+Original EH marker ordinary51576B6.398321507s,79 IDs316357B,26
+runtime-only UND and strong collect_lowir_eh_regions, separate pending2,
+no unit/link/Strict. Actual formatter direct utility source dependency
+boundary passed, current original core15066B rc1 2.664338610s source100:9
+counted view append no viable function. Exact bounded include dependency
+verified, not original product acceptance. No full Native generation.

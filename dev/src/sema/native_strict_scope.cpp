@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/native_expected_source_observer.h"
 #include "sema/native_strict_summary.h"
 #include "sema/analyzer.h"
 #include "sema/semantic_graph.h"
@@ -3010,6 +3011,39 @@ public:
         }
         if(allocation_role_&&!out_.provisional_allocation.function)
             unknown(UINT32_MAX,"no complete provisional allocation source transaction");
+        // Independent actual per-TU source enrollment: no diagnostic
+        // deletion, type admission, cross-TU summary or physical permission.
+        // The same pointer-identity checker supplies requested ordinary
+        // typed facts, but Strict never consumes those JSON rows.
+        if(!summaries_&&!graph_.expected_primary_constraint_observations.rows().empty()) {
+            NativeExpectedPointerVisitor observer(graph_,builtin_begin_,builtin_end_);
+            const auto walked=WalkEditorFacts(tree,observer,{131072});
+            if(!walked.complete||observer.truncated())
+                unknown(UINT32_MAX,"expected source observation incomplete");
+            else {
+                for(const auto& row:observer.returns()) {
+                    ++out_.expected_return_source_rows;
+                    if(!row.constructor_body||!row.outer_ctor||!row.active_member||!row.source_parameter) {
+                        unknown(row.point,"expected return source enrollment not established");continue;
+                    }
+                    ++out_.expected_return_source_enrollments;
+                    if(row.error)++out_.expected_return_source_errors;
+                    else ++out_.expected_return_source_values;
+                    ++out_.expected_source_pending;
+                    unknown(row.point,"expected return source enrolled; lifetime, physical and ABI proof remain unsupported");
+                }
+                for(const auto& row:observer.callers()) {
+                    ++out_.expected_caller_source_rows;
+                    if(!row.verified||!row.destination||!row.callee||!row.active_getter||!row.active_member) {
+                        unknown(row.point,"expected caller source enrollment not established");continue;
+                    }
+                    ++out_.expected_caller_source_enrollments;
+                    out_.expected_caller_source_reads+=row.read_count;
+                    ++out_.expected_source_pending;
+                    unknown(row.point,"expected caller source enrolled; lifetime, physical and ABI proof remain unsupported");
+                }
+            }
+        }
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }

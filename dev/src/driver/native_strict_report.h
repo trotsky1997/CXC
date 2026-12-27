@@ -65,6 +65,8 @@ struct NativeStrictReport {
     std::size_t expected_primary_constraint_linked_unexpected_prior=0,expected_primary_constraint_linked_unexpected_error=0;
     std::size_t expected_primary_constraint_consumed=0,expected_primary_constraint_remaining=0;
     std::size_t expected_primary_constraint_value_consumed=0,expected_primary_constraint_error_consumed=0;
+    std::size_t expected_return_source_rows=0,expected_return_source_enrollments=0,expected_return_source_errors=0,expected_return_source_values=0;
+    std::size_t expected_caller_source_rows=0,expected_caller_source_enrollments=0,expected_caller_source_reads=0,expected_source_pending=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -442,6 +444,14 @@ struct NativeStrictReport {
             << ",\"expectedPrimaryConstraintRemaining\":" << expected_primary_constraint_remaining
             << ",\"expectedPrimaryConstraintValueConsumed\":" << expected_primary_constraint_value_consumed
             << ",\"expectedPrimaryConstraintErrorConsumed\":" << expected_primary_constraint_error_consumed
+            << ",\"expectedReturnSourceRows\":" << expected_return_source_rows
+            << ",\"expectedReturnSourceEnrollments\":" << expected_return_source_enrollments
+            << ",\"expectedReturnSourceErrors\":" << expected_return_source_errors
+            << ",\"expectedReturnSourceValues\":" << expected_return_source_values
+            << ",\"expectedCallerSourceRows\":" << expected_caller_source_rows
+            << ",\"expectedCallerSourceEnrollments\":" << expected_caller_source_enrollments
+            << ",\"expectedCallerSourceReads\":" << expected_caller_source_reads
+            << ",\"expectedSourcePending\":" << expected_source_pending
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands
