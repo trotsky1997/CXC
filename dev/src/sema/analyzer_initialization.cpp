@@ -394,7 +394,13 @@ void Analyzer::initialize_variable(
 	}
 	const bool saved_extensions = c_explicit_extension_;
 	c_explicit_extension_ |= initializer->explicit_c_extension;
-	variable->constructor = initialize_object(type, *initializer, scope, location);
+    // Only the actual automatic local route has matching ordinary
+    // element-by-element physical lowering; do not admit global/static,
+    // member or constexpr array forms by this branch.
+    const bool finite_local=variable->owner&&(variable->owner->kind==ScopeKind::Block||variable->owner->kind==ScopeKind::Function)&&
+        !variable->is_static&&!variable->is_extern&&!variable->is_thread_local&&!variable->member&&!variable->is_constexpr;
+    const bool local_array=finite_local&&initialize_parenthesized_scalar_array(type,*initializer,scope,location);
+    variable->constructor=local_array?nullptr:initialize_object(type,*initializer,scope,location,finite_local);
 	c_explicit_extension_ = saved_extensions;
 	if ((c_constexpr_initializer_ || c_static_initializer_ ||
 			c_legacy_initializer_ == CLegacyInitializer::AutomaticAggregate) &&

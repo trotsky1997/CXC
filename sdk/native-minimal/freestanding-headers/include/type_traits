@@ -17,6 +17,10 @@ using cx::rt::is_same;
 // Actual compiler unevaluated implicit conversion; complete-type/void/
 // array trait preconditions apply. This is not an arbitrary runtime cast.
 template<class From,class To> struct is_convertible : bool_constant<__is_convertible(From,To)> {};
+// Actual compiler unevaluated direct initialization and destruction.
+// Default construction is the same check with an empty argument pack.
+template<class T,class... Args> struct is_constructible : bool_constant<__is_constructible(T,Args...)> {};
+template<class T> struct is_default_constructible : is_constructible<T> {};
 using cx::rt::remove_reference;
 using cx::rt::remove_reference_t;
 using cx::rt::remove_const;

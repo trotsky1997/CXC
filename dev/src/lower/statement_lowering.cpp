@@ -867,6 +867,36 @@ void FunctionLowering::local_initializer(const sema::Type* type, const Local& lo
         }
         return;
     }
+    // The earlier strict object-slot branch still rejects this unproved
+    // syntax. Actual ordinary automatic arithmetic array initialization
+    // uses precisely the typed element copy-conversions from sema.
+    if(type->kind==sema::TypeKind::Array&&written.kind==syntax::InitializerKind::Parenthesized&&
+       !written.arguments.empty()&&type->has_array_bound()&&type->bound>0&&type->bound<=64&&
+       written.arguments.size<=type->bound&&type->element&&type->element->kind==sema::TypeKind::Fundamental&&
+       sema::IsArithmetic(type->element)) {
+        bool scalar_elements=true;
+        for(const auto* e:written.arguments) {
+            const auto* f=e?e->facts:nullptr;const auto* c=f?f->conversion:nullptr;
+            if(!f||!f->type||f->type->kind!=sema::TypeKind::Fundamental||!sema::IsArithmetic(f->type)||
+               !c||c->form!=sema::ConversionForm::Standard||c->constructor||c->argument||c->after||c->ambiguous||
+               !c->result||!c->result->unqualified||c->result->unqualified->canonical!=type->element->unqualified->canonical) {
+                scalar_elements=false;break;
+            }
+        }
+        if(scalar_elements) {
+            const auto base=address_of(place);const auto storage=lowering_.storage_type(type->element);
+            for(uint64_t i=0;i<type->bound;++i) {
+                Place element{};
+                element.storage=index(storage,ir_model::IPK_ARRAY_ELEMENT,base,
+                    integer(lowir::Type::scalar(lowir::TypeKind::I64),i),lowir::IndexBounds::InBounds).value;
+                qualify(element,type->element);
+                const auto value=i<written.arguments.size?
+                    fit(operand(*written.arguments[i],ConversionContext::Initialization),type->element):zero_value(type->element);
+                store_initializer(storage,value,element);
+            }
+            return;
+        }
+    }
 	initialize_storage(type, place, &written, location);
 }
 

@@ -790,3 +790,40 @@ Final exact seven-path integration2 CXX+link7.041592232 s/
 .799209701 s/36655006 B. Prior actual trait/original gates tied to
 initial tested producer,advisory integrated only after actual
 fixture pass; no previous gate replay. No full Native generation.
+
+## CP44 declval boundary, finite ordinary initialization and pp arithmetic
+
+Actual source declval boundary11/11, independent source-selected
+constructibility first refusal line32 bounded array. Exact30
+differing paths,115 CXX+link63.003998266 s/36007800 B,three
+config stamps unchanged; matching selected install .635052089 s/
+36659788 B,shared47→48. Focused actual bounded parenthesized
+scalar array9/9,target42 including64 bound and actual refusal
+controls. Extended wrapper next line37 aggregate assertion actual
+.432436211 s rc1,no object. Independent selected declval6/6;
+causal original cxrt3.579135966 s rc1 first native_expected.hpp16:1,
+64 complete0 omitted, later4 utility findings,no object.
+Precise actual aggregate19 differing paths,193 CXX+link
+86.140189186 s/36012048 B,stamps3,matching install .653399334 s/
+36664036 B,focused10/10 actual. Full wrapper next refusal
+.442583312 s overlay/type_traits22:73 flat arithmetic aggregate
+constraint from actual DeletedArg,isolated same declaration/
+assertion .386381461 s rc1 confirms,no object. Exact constructor
+classification correction4 differing paths,1 CXX+link9.158880732 s/
+36012048 B,stamps3,matching install .670832575 s/36664036 B;
+dedicated constructor4/4 actual C++17/23 distinction, full
+68-assert source wrapper5/5 and matching installed3/3, genuine
+array/aggregate/construction semantics, no broadened Strict.
+One actual original main now json.hpp3860:33 add_lvalue_reference<T>
+undeclared nested name,3.919013754 s rc1,no obj/link/target.
+Distinct actual original lowir_facts.cpp100323 B flags[], matching
+final CP43 Strict CPU compile-only5.768618826 s rc1 source6:2
+ostream missing,no obj/link/target/GPU. Distinct unchanged actual
+pp_arithmetic.cpp5864 B flags[], ordinary initial CP44 compile
+.290362366 s/4632 B,three real FUNC,no named UND; first observer
+unnamed UND regex refusal no actual action, corrected actual
+consumer10112 B .638098080 s/internal3 objects174 reloc16384 B
+1.145166055 s,target42 .020888816 s,22 precedence/7 unary/35
+binary actual controls with retained production. No Strict pp claim.
+All three actual producer/SDK identities retained,no earlier
+successful gates replayed. No full Native generation.

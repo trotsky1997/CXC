@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/type_traits_core.hpp>
+#include <cx/declval_core.hpp>
 
 namespace cx::rt {
 
@@ -21,10 +22,6 @@ constexpr T&& forward(remove_reference_t<T>&& value) noexcept {
                   "cx::rt::forward cannot forward an rvalue as an lvalue reference");
     return static_cast<T&&>(value);
 }
-
-// Only for an unevaluated expression with a referenceable T. No definition
-// is supplied. Other standard declval cases are outside this small kernel.
-template<class T> T&& declval() noexcept;
 
 // Public aggregate with two actual elements, normal aggregate semantics.
 // No converting/allocator constructor, tuple protocol or deduction guide.

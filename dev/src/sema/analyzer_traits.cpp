@@ -1979,11 +1979,30 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		return false;
 	if (target->kind == TypeKind::Array)
 	{
-		// An array of known bound is value-initialized; nothing else
-		// initializes an array from parenthesized values in C++11.
-		if (target->bound == 0 || count != 0)
-			return false;
-		return trait_constructible(WithoutArrays(target), nullptr, 0, location, scope, nothrow, trivial);
+        // Preserve prior value-initialization and pre-C++20 behavior.
+        if(count==0)return target->bound!=0&&trait_constructible(WithoutArrays(target),nullptr,0,location,scope,nothrow,trivial);
+        if(!cxx20_)return false;
+        if(target->has_array_bound()&&count>target->bound)return false;
+        // C++20 [dcl.init.general] and [meta.unary.prop]: use the same
+        // actual scalar array copy-initializer as the local object. An
+        // unsupported potentially valid positive is not silently false.
+        if(!target->has_array_bound()||!target->bound||target->runtime_array()||!target->element||
+           target->element->kind!=TypeKind::Fundamental||!IsArithmetic(target->element))
+            error(location,"Native parenthesized array constructibility requires a known one-dimensional arithmetic scalar array");
+        if(target->bound>64)error(location,"Native parenthesized scalar array initialization exceeds bounded extent 64");
+        SmallList<syntax::Expr*,4> operands;
+        for(uint32_t i=0;i<count;++i)operands.push_back(declval_operand(arguments[i],location));
+        syntax::Initializer init=syntax::Initializer();init.kind=syntax::InitializerKind::Parenthesized;
+        init.location=location;init.arguments={operands.data(),static_cast<uint32_t>(operands.size())};
+        SoftSubstitution soft(*this);
+        ++unevaluated_;const uint32_t saved_throwing=potentially_throwing_;
+        BodyContext* saved=body_;BodyContext context=BodyContext();if(body_==nullptr)body_=&context;
+        const bool recognized=initialize_parenthesized_scalar_array(target,init,scope,location);
+        if(recognized&&!soft.failed())check_destruction(target,scope,location);
+        body_=saved;potentially_throwing_=saved_throwing;--unevaluated_;
+        // All selected arithmetic copies are genuine standard conversions;
+        // omitted elements are scalar value-initialized, no class operations.
+        return recognized&&!soft.failed();
 	}
 	if (target->is_reference() ? count != 1 : (ClassType(target) == nullptr && count > 1))
 		return false;
@@ -2012,7 +2031,7 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		BodyContext context = BodyContext();
 		if (body_ == nullptr)
 			body_ = &context;
-		constructor = initialize_object(target, init, scope, location);
+		constructor = initialize_object(target, init, scope, location,true);
 		if (target->is_reference())
 		{
 			const Conversion* binding = operands[0]->facts != nullptr ? operands[0]->facts->conversion : nullptr;

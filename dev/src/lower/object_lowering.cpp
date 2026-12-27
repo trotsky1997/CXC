@@ -1725,6 +1725,14 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 		: nullptr;
 	const syntax::BracedInitList* list = initializer != nullptr && array_source == nullptr ? BracedList(*initializer)
 																						   : nullptr;
+    const auto* parenthesized=initializer?initializer->parenthesized_aggregate:nullptr;
+    if(parenthesized) {
+        if(lowering_.object_slot_identities_||static_local_||variable->constructor||list||
+           initializer->kind!=syntax::InitializerKind::Parenthesized||parenthesized->elements.data!=initializer->arguments.data||
+           parenthesized->elements.size!=initializer->arguments.size)
+            throw LoweringError(location,"parenthesized aggregate lacks ordinary finite local field plan");
+        list=parenthesized;
+    }
 	// `T x = T{...}` of an aggregate: the list initializes x itself
 	// (12.8p31), member by member as `T x = {...}` (the course's form).
 	const syntax::Expr* source = array_source != nullptr ? WithoutParentheses(array_source)
@@ -1841,7 +1849,7 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 	// with the block.
 	const sema::Entity* saved_extension = aggregate_extension_;
 	const bool saved_static_object = static_object_;
-	aggregate_extension_ = list != nullptr && !static_local_ ? variable : nullptr;
+	aggregate_extension_ = list != nullptr && !parenthesized && !static_local_ ? variable : nullptr;
 	struct DeclaredStart
 	{
 		lowir::BlockId& block;

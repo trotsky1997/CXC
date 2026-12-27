@@ -1573,11 +1573,12 @@ private:
 	// 8.5p16: initializes an object (or reference) of `type`; returns the
 	// constructor a class object runs.
 	FunctionEntity* initialize_class(ClassEntity* entity, const Type* type, const syntax::Initializer& init,
-		Scope* scope, uint32_t location, bool complete_object = true);
+		Scope* scope, uint32_t location, bool complete_object = true, bool finite_parenthesized = false);
 	FunctionEntity* direct_initialization(ClassEntity* entity, const syntax::Slice<syntax::Expr*>& arguments,
 		uint32_t location, bool complete_object = true);
 	ExprFacts* class_prvalue(const syntax::Expr& expr, const Type* type, const syntax::Initializer& view, Scope* scope);
 	bool parenthesized_aggregate(ClassEntity* entity, const syntax::Slice<syntax::Expr*>& arguments, Scope* scope);
+    void initialize_flat_parenthesized_aggregate(ClassEntity* entity,const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location);
 	bool same_class_source(const ClassEntity* entity, const syntax::Expr& source);
 	FunctionEntity* copy_initialization(ClassEntity* entity, const syntax::Expr& source, ConstructionKind kind,
 		uint32_t location, bool in_place = false, const Candidate* chosen = nullptr, bool complete_object = true);
@@ -1588,7 +1589,10 @@ private:
 	FunctionEntity* initialize_decomposition_array(
 		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location);
 	FunctionEntity* initialize_object(
-		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location);
+		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location, bool finite_parenthesized = false);
+    // Shared bounded C++20 arithmetic scalar array parenthesized form.
+    // False means not this shape; a recognized invalid initializer diagnoses.
+    bool initialize_parenthesized_scalar_array(const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location);
 	void constructor_plan(FunctionEntity* constructor, ClassEntity* entity, const syntax::CtorInitializer* list,
 		Scope* scope, uint32_t location);
 	void member_plans(const ClassEntity* entity, SubobjectInit* out);

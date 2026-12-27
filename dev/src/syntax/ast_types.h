@@ -343,6 +343,9 @@ struct Initializer
 	Slice<Expr*> arguments;
 	// The typed operand for an element constructor.
 	mutable const Expr* array_element = nullptr;
+	// Typed, finite parenthesized aggregate plan. Original syntax stays
+	// Parenthesized; do not reuse it across template instantiations.
+	mutable const BracedInitList* parenthesized_aggregate = nullptr;
 };
 
 struct ParameterDeclaration

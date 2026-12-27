@@ -538,3 +538,22 @@ proof, no Strict/GPU. Both actual proven production sources
 integrated final affected maintenance2 CXX+link, no repeat.
 Actual original cxrt crossed remaining type_traits to utility
 move; no object. No full Native generation.
+
+## CP44 distinct facts and pp arithmetic
+
+Distinct original lowir_facts.cpp100323 B flags[] matching actual
+final CP43 Native Strict CPU compile-only5.768618826 s rc1,
+source6:2 ostream missing,no object/link/target/GPU; raw
+cxc-required-lowir-facts-cp43. No speculative writer edit.
+Distinct original pp_arithmetic.cpp5864 B flags[] matching initial
+actual CP44 ordinary Native CPU compile-only accepted4632 B
+.290362366 s. Actual readelf three strong defined FUNC and no
+named undefined; first same-line observer typo refused before
+any compile/link/target. Corrected actual direct API consumer
+10112 B .638098080 s,internal3 objects174 reloc16384 B
+1.145166055 s,target42 .020888816 s,22 precedence/7 unary/35 binary
+controlled cases; no producer replay. No Strict/GPU claim.
+Selected declval installed6/6 and finite ordinary
+array9/aggregate10/constructor4 gates true; two causal original
+CX frontiers progress to expected class and add_lvalue_reference,
+no objects. No full Native generation.

@@ -4,7 +4,7 @@
 #error "selected Native expected requires -ffreestanding"
 #endif
 #include <cx/type_traits_core.hpp>
-#include <cx/utility_core.hpp>
+#include <cx/declval_core.hpp>
 
 // Explicit finite Native expected storage. Only bounded, cv-unqualified,
 // trivially copyable alternatives with nonthrowing copy operations are
