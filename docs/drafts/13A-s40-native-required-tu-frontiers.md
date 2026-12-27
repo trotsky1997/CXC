@@ -1762,3 +1762,25 @@ stdexcept D19 count corrected to20 actual; observer new utility_core
 pair addition2156B vs1047B stopped before link/target. Separate
 retained consumer2 and both raw attempts, no consumer/provider replay.
 No Program report change this checkpoint. No full Native generation.
+
+
+### CP84: incomplete Program report, retained link and original frontiers
+
+Actual matching maintenance candidate9/9 exact changed,75 CXX+link
+64.503556318s compiler36939768B, three unchanged stamps, SDK37658097B
+.695075394s. Candidate explicitly INCOMPLETE: actual first group
+.003482224s rc1 unsupported driver option --emit-program-facts, no
+object/report/physical or three preflight controls. Outer driver
+allowlist missing new option; no workaround, replay or admission.
+Prior ordinary actual same-Program target42 remains bounded and distinct.
+
+Actual retained SourceBuffer memory consumer link1.522744531s image
+53360B with validated inputs/image, actual stdexcept1/1; observer
+incorrectly required symbols in intentionally sectionless final image.
+No target executed; preserve both actual raw resume attempts and prior
+pending input migration13/consumer2. Exact resume2 remains pending.
+Actual original pointer_origins rc1 2.613008391s source61:43–54 missing
+emplace_back, no object/link/target/solver. Actual original formatter
+core ordinary accepted190912B but no retained real link, target or
+whole formatter. All product scopes separate pending; verified global
+documentation only this checkpoint. No whole Native generation.
