@@ -88,6 +88,12 @@ struct NativeStrictReport {
     std::size_t expected_provider_exact_machine_functions=0,expected_provider_exact_machine_instructions=0,
         expected_provider_exact_machine_bytes=0,expected_provider_exact_machine_stores=0,
         expected_provider_exact_machine_returns=0;
+    // In-memory placed and decoded layout observations only.
+    std::size_t expected_provider_placed_layout_objects=0,expected_provider_placed_layout_items=0,
+        expected_provider_placed_layout_bytes=0,expected_provider_placed_layout_alignment=0;
+    std::size_t expected_provider_decoded_layout_objects=0,expected_provider_decoded_layout_items=0,
+        expected_provider_decoded_layout_bytes=0,expected_provider_decoded_layout_alignment=0;
+    std::size_t expected_provider_diagnostic_elf_roundtrips=0,expected_provider_diagnostic_elf_bytes=0;
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
@@ -516,6 +522,16 @@ struct NativeStrictReport {
             << ",\"expectedProviderExactMachineBytes\":" << expected_provider_exact_machine_bytes
             << ",\"expectedProviderExactMachineStores\":" << expected_provider_exact_machine_stores
             << ",\"expectedProviderExactMachineReturns\":" << expected_provider_exact_machine_returns
+            << ",\"expectedProviderPlacedLayoutObjects\":" << expected_provider_placed_layout_objects
+            << ",\"expectedProviderPlacedLayoutItems\":" << expected_provider_placed_layout_items
+            << ",\"expectedProviderPlacedLayoutBytes\":" << expected_provider_placed_layout_bytes
+            << ",\"expectedProviderPlacedLayoutAlignment\":" << expected_provider_placed_layout_alignment
+            << ",\"expectedProviderDecodedLayoutObjects\":" << expected_provider_decoded_layout_objects
+            << ",\"expectedProviderDecodedLayoutItems\":" << expected_provider_decoded_layout_items
+            << ",\"expectedProviderDecodedLayoutBytes\":" << expected_provider_decoded_layout_bytes
+            << ",\"expectedProviderDecodedLayoutAlignment\":" << expected_provider_decoded_layout_alignment
+            << ",\"expectedProviderDiagnosticElfRoundtrips\":" << expected_provider_diagnostic_elf_roundtrips
+            << ",\"expectedProviderDiagnosticElfBytes\":" << expected_provider_diagnostic_elf_bytes
             << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
             << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
             << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects

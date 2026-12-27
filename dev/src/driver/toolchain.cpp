@@ -24,6 +24,7 @@
 #include "gpu_compile/native_strict_expected_provider_returns.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "native/object/native_strict_expected_provider_machine.hpp"
+#include "native/object/native_strict_expected_provider_layout.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -4041,7 +4042,7 @@ void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& sta
 // relocated fields and text symbol identities after the reader's documented
 // filtering of debugging/unwind metadata, not a second synthetic encoding.
 bool strict_elf_roundtrip(const native::object::ObjectFile& object,
-    std::vector<uint8_t>& image, std::string& error)
+    std::vector<uint8_t>& image, std::string& error,native::object::ObjectFile* observed_decoded=nullptr)
 {
     using namespace native::object;
     constexpr uint64_t byte_limit=64u<<20;
@@ -4118,6 +4119,9 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
             actual.push_back(key(decoded,s,true));
     std::sort(source.begin(),source.end());std::sort(actual.begin(),actual.end());
     if(source!=actual) {error="serialized ELF text symbols disagree with placed object";return false;}
+    // The diagnostic provider route may inspect the same successful reader
+    // result; all existing callers and checks remain unchanged.
+    if(observed_decoded)*observed_decoded=std::move(decoded);
     return true;
 }
 
@@ -4302,7 +4306,45 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.expected_provider_exact_machine_bytes=physical.bytes;
             strict.expected_provider_exact_machine_stores=physical.stores;
             strict.expected_provider_exact_machine_returns=physical.returns;
-            return fail("expected provider diagnostic machine store witness observed; no final proof");
+            // One actual bound numeric layout identity from the same
+            // finalized Program. No name-based source enrollment.
+            if(witness.layout>=program.symbols.size())
+                return fail("expected provider diagnostic layout symbol bounds");
+            const auto& layout=program.symbols[witness.layout];
+            const auto name=layout.metadata.object?layout.metadata.object:layout.name;
+            if(!name||name>=program.names.size()||layout.kind!=lowir::SymbolKind::GlobalDefinition||
+               layout.metadata.linkage!=ir_model::LLM_C||layout.metadata.binding!=ir_model::SBM_STRONG||
+               layout.metadata.storage!=ir_model::GSM_READONLY)
+                return fail("expected provider diagnostic layout symbol identity differs");
+            const native::NativeExpectedProviderLayoutIdentity layout_identity{
+                witness.layout,program.spelling(name),uint8_t(layout.metadata.visibility),witness.values};
+            const auto placed=native::observe_expected_provider_layout(staged,layout_identity);
+            if(!placed.observed())
+                return fail("expected provider diagnostic placed layout refusal: "+std::string(placed.unsupported));
+            ++strict.expected_provider_placed_layout_objects;
+            strict.expected_provider_placed_layout_items=placed.items;
+            strict.expected_provider_placed_layout_bytes=placed.bytes;
+            strict.expected_provider_placed_layout_alignment=placed.alignment;
+            // Real serializer and existing reader checks, in-memory only.
+            // The decoded data symbol needs its own exact proof (the
+            // generic roundtrip independently compares text symbols).
+            std::vector<uint8_t> image;
+            std::string elf_error;
+            native::object::ObjectFile decoded;
+            if(!strict_elf_roundtrip(staged,image,elf_error,&decoded))
+                return fail("expected provider diagnostic ELF refusal: "+elf_error);
+            ++strict.expected_provider_diagnostic_elf_roundtrips;
+            strict.expected_provider_diagnostic_elf_bytes=image.size();
+            const auto reread=native::observe_expected_provider_layout(decoded,layout_identity);
+            if(!reread.observed())
+                return fail("expected provider diagnostic decoded layout refusal: "+std::string(reread.unsupported));
+            if(placed.items!=reread.items||placed.bytes!=reread.bytes||placed.alignment!=reread.alignment)
+                return fail("expected provider diagnostic placed and decoded layout coverage differs");
+            ++strict.expected_provider_decoded_layout_objects;
+            strict.expected_provider_decoded_layout_items=reread.items;
+            strict.expected_provider_decoded_layout_bytes=reread.bytes;
+            strict.expected_provider_decoded_layout_alignment=reread.alignment;
+            return fail("expected provider diagnostic readonly data and ELF roundtrip observed; no final proof");
         }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {

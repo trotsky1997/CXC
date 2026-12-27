@@ -2432,3 +2432,35 @@ literals44312B, 10.696629764s total, pending real tool link.
 Actual Cpp2 utility source boundary passed, original15577B same
 CP101 rc1 assignment source293:9 3.689250036s, no object/full formatter.
 No complete Native generation or general physical/Strict admission.
+
+
+### CP108: actual placed and decoded in-memory ELF readonly data witness
+
+Actual independent CP107 source-set32750B retained, exact6 changed
+including isolated421793B (canonical combined421940B untouched).
+Maintenance1 CXX/link1 47.615826214s compiler37211592B stamps3,
+SDK37938714B .761970145s. Actual host2 shapes+16 mutations PASS
+with prior object_file.o exact, compile-link1.268179342s123144B
+target0 .013332085s. Three genuine diagnostic controls: provider
+rc1 .274861257s pending3, source layout1/6, exact machine3/20/47/8/3,
+preopt/placed/decoded readonly data each1 object/6 items/48B/alignment16;
+one actual in-memory diagnostic ELF roundtrip2944B. No emitted object,
+validatedLowIR/Machine/Object/ABI false, explicit readonly data/ELF
+observed/no final proof and physical/ABI/lifetime/runtime unsupported.
+Extra .279375153s/wrong order .253074621s rc1 pending3, all new
+placed/decoded/ELF/machine/preopt0/flags false, prior diagnostics.
+Actual corrected TLS standalone3/3 same CP98, fixture63728B91 IDs392948B,
+internal17obj1774reloc57728B target42,385 real queries unchanged
+node/type/storage,5 matched maps451B zero query-window maps, actual
+20 existing canonical headers match retained configured. Exact helper/
+corrected fixture/direct observer/doc4 verified; CP107 failed direct
+retained, production45151B same CP98 crossed TLS403 then refused
+501:13 out.partitions.emplace_back(),14.021987902s no artifact;
+production/original observer pending. Actual same CP103 Unicode/
+UTF8/stages/hints four originals 4/4 accepted,16112/591296/47784/
+138944B,32.755305231s total, first observer preflight before compiler
+preserved. No tool link. Actual Cpp2 owned gap boundary passes
+original15663B rc1 source344:25 no member3.043032239s. SDK report
+path fixture actual first ordinary rc1 4.164662652s native_functional24:9
+static assertion, no object/link/target/Strict/main; pending full.
+No complete Native generation or generic final proof.
