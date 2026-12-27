@@ -1457,3 +1457,43 @@ separate compile-accepted/API-pending2. No unit/Strict/HB claim.
 Actual original IdentifierRunLookup rc1 2.375523300s source42:15
 std::move undeclared, no object/link/target, separate refusal2.
 Prior lexer/layout compile-only remain pending. No full Native generation.
+
+
+### CP74: guarded caller observation, narrow empty aggregate trait, retained atomic API
+
+Actual 11 coherent differing paths,2 CXX+link10.704884041s/36655304B,
+three stamps unchanged; selected SDK .627016694s/37365930B. Actual
+caller observation ordinary compile .448702813s2112B four verified
+destination rows104/111/112/115, shared class105/tag106/storage107/
+bool108, value getter109/active110 read1+1, error getter113/active114
+leaves29/30 read2+2, no boolean reference conversion. Unguarded
+.279811945s1064B guard-shape false and wrong-guard .282059470s1328B
+active-access false, both actual compile-only rows retained with no
+active IDs. No old target/link, no ABI/semantic admission.
+
+Actual narrow zero-member trait7/7, tag compile1.170279505s/link
+1.080382601s/target42 .013516458s, 16 static assertions and dependent
+overload. 65-field/ordinary-empty/base/union genuine hard refusals
+.264110299/.249377492/.256179115/.263694356s. One actual original
+main crossed zero-member identity tag to json.hpp21173:14
+std::is_nothrow_move_constructible<value_t> undeclared nested-name
+rc1 4.007747025s, no object/link/target. Scope exact trait only,
+ordinary controls unchanged, no broad aggregate proof.
+
+Actual retained atomic-order original unit3/3, consumer2.983733464s
+97584B/82IDs320212B with retained original provider34456B; internal
+link1.277750914s18obj2197reloc65920B target0 .066433531s,
+7 exact maps/releases2545B. Existing assertions empty/three nonatomic/
+eleven storage/nine facts and six order values all pass. No provider
+replay or synchronization/HB/full analyzer/Strict proof.
+
+Actual bounded counted diff first source boundary passed, actual compile
+rc1 emplace_back absent; exact push_back correction, current direct3/3
+compile2.204479501s59528B53 inputs/internal1.080917659s10obj1487reloc
+41072B target42 .098753064s, eight diffs452B/max decimal,44 matched
+maps/releases5518B. Actual original core crossed sstream to move undeclared
+source66:13,2.557117276s rc1 no object/link/target. Verified bounded
+source substitution not fmt-core whole acceptance. Actual corrected
+IdentifierRunLookup ordinary32912B2.663945341s, two strong ctor/find
+exports runtime-only imports, separate compile accepted/API pending3.
+No full Native generation or cxrt replay.

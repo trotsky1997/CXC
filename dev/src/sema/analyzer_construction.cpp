@@ -1530,6 +1530,20 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
                 imaginary=false;break;
             }
         }
+        // The actual constructor selection above found no viable
+        // constructor. [dcl.init.general]: more expressions than
+        // aggregate elements makes this imaginary initialization
+        // ill-formed; [meta.unary.prop] observes that immediate failure.
+        // A complete unbased nonunion aggregate with no data members
+        // has exactly zero elements. Keep all other unsupported shapes
+        // and ordinary runtime initialization on their prior hard route.
+        if(imaginary&&entity->complete&&entity->key!=TokenKind::KW_UNION&&
+           !entity->bases&&!entity->base_count&&!entity->dynamic&&
+           !entity->member_count&&!entity->members&&!entity->user_declared_constructor&&
+           IsAggregateClass(entity)) {
+            substitution_error(location,"too many parenthesized initializers for the aggregate");
+            return;
+        }
         if(imaginary) {
             std::string note="parenthesized aggregate trait context: target=";
             note+=PrettyConstructionDiagnosticType(type);
