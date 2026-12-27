@@ -10,12 +10,15 @@ p.add_argument("--prior-leaves",type=Path)
 p.add_argument("--current-char",type=Path)
 p.add_argument("--prior-consumers",type=Path)
 p.add_argument("--prior-source-owners",type=Path)
+p.add_argument("--prior-lexer-owners",type=Path)
 for k in ("historical-entry","historical-tokenizer","historical-writer"):
     p.add_argument("--"+k,type=Path)
 p.add_argument("--owners",nargs="+",choices=("utf8","ud_suffix","unicode_identifier","interchange_float",
     "fundamental_type","token_kind","arena","char_classes","post_tokenizer","post_token_writer","posttoken",
     "source_input","source_buffer","pp_lexer","translation_reader","pp_lexer_literals","pp_lexer_punctuators",
-    "native_lexical_hints","gpu_compile_stages"),required=True)
+    "native_lexical_hints","gpu_compile_stages","stages_cpu","identifier_runs_cpu","comment_boundaries_cpu",
+    "simple_quoted_runs","line_splice_columns","lexical_state_columns","physical_decimal_runs",
+    "horizontal_whitespace_runs","native_identifier_run_lookup"),required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
 root=a.source_root.resolve(strict=True)
 assert sdk.name=="installed-g1-cp144-grouped-final-admission-runtime" and driver.stat().st_size==37768272
@@ -27,34 +30,43 @@ source_names={"source_input","source_buffer","pp_lexer"}
 source_gate=bool(source_names&set(a.owners))
 lexer_names={"translation_reader","pp_lexer_literals","pp_lexer_punctuators","native_lexical_hints","gpu_compile_stages"}
 lexer_gate=bool(lexer_names&set(a.owners))
+hint_names={"stages_cpu","identifier_runs_cpu","comment_boundaries_cpu","simple_quoted_runs",
+    "line_splice_columns","lexical_state_columns","physical_decimal_runs","horizontal_whitespace_runs","native_identifier_run_lookup"}
+hint_gate=bool(hint_names&set(a.owners))
 history_args=(a.historical_entry,a.historical_tokenizer,a.historical_writer)
 assert (
-    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not any(history_args)) or
-    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and not a.prior_consumers and not a.prior_source_owners and all(history_args)) or
-    (source_gate and set(a.owners)<=source_names and a.prior_leaves and a.current_char and a.prior_consumers and not a.prior_source_owners and not any(history_args)) or
-    (lexer_gate and set(a.owners)<=lexer_names and a.prior_leaves and a.current_char and a.prior_consumers and a.prior_source_owners and not any(history_args)) or
-    (not char_gate and not consumer_gate and not source_gate and not lexer_gate and a.prior_leaves is None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not any(history_args))
+    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not a.prior_lexer_owners and not any(history_args)) or
+    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and not a.prior_consumers and not a.prior_source_owners and not a.prior_lexer_owners and all(history_args)) or
+    (source_gate and set(a.owners)<=source_names and a.prior_leaves and a.current_char and a.prior_consumers and not a.prior_source_owners and not a.prior_lexer_owners and not any(history_args)) or
+    (lexer_gate and set(a.owners)<=lexer_names and a.prior_leaves and a.current_char and a.prior_consumers and a.prior_source_owners and not a.prior_lexer_owners and not any(history_args)) or
+    (hint_gate and set(a.owners)<=hint_names and a.prior_leaves and a.current_char and a.prior_consumers and a.prior_source_owners and a.prior_lexer_owners and not any(history_args)) or
+    (not char_gate and not consumer_gate and not source_gate and not lexer_gate and not hint_gate and a.prior_leaves is None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not a.prior_lexer_owners and not any(history_args))
 )
 def load(p):return json.loads(p.read_text())
 prior=a.prior_remaining.resolve(strict=True)
 actual=[a.prior_identifier.resolve(strict=True)]+[prior/x/"receipts"/x for x in
     ("text_literal","string_concatenation","number_literal")]
 expected=[("identifier_table",56256),("text_literal",24016),("string_concatenation",33504),("number_literal",35160)]
-if char_gate or consumer_gate or source_gate or lexer_gate:
+if char_gate or consumer_gate or source_gate or lexer_gate or hint_gate:
     leaves=a.prior_leaves.resolve(strict=True)
     leaf_sizes=(("token_kind",30496),("arena",4520),("utf8",16112),("ud_suffix",27048),
         ("unicode_identifier",591296),("interchange_float",59584),("fundamental_type",6696))
     actual.extend(leaves/x/"receipts"/x for x,_ in leaf_sizes);expected.extend(leaf_sizes)
-if consumer_gate or source_gate or lexer_gate:
+if consumer_gate or source_gate or lexer_gate or hint_gate:
     actual.append(a.current_char.resolve(strict=True));expected.append(("char_classes",6896))
-if source_gate or lexer_gate:
+if source_gate or lexer_gate or hint_gate:
     consumers=a.prior_consumers.resolve(strict=True)
     consumer_sizes=(("post_tokenizer",38512),("post_token_writer",31368),("posttoken",76152))
     actual.extend(consumers/x/"receipts"/x for x,_ in consumer_sizes);expected.extend(consumer_sizes)
-if lexer_gate:
+if lexer_gate or hint_gate:
     source_owners=a.prior_source_owners.resolve(strict=True)
     source_sizes=(("source_input",35816),("source_buffer",39080),("pp_lexer",121768))
     actual.extend(source_owners/x/"receipts"/x for x,_ in source_sizes);expected.extend(source_sizes)
+if hint_gate:
+    lexer_owners=a.prior_lexer_owners.resolve(strict=True)
+    lexer_sizes=(("translation_reader",35704),("pp_lexer_literals",44312),("pp_lexer_punctuators",35480),
+        ("native_lexical_hints",139024),("gpu_compile_stages",47848))
+    actual.extend(lexer_owners/x/"receipts"/x for x,_ in lexer_sizes);expected.extend(lexer_sizes)
 imports={};definitions=set();weak_definitions=set()
 for q,(owner,size) in zip(actual,expected):
     assert q.name==owner
@@ -68,7 +80,7 @@ for q,(owner,size) in zip(actual,expected):
     definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+GLOBAL\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
     weak_definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+WEAK\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
 all_und=set.union(*imports.values())
-assert (len(all_und),len(all_und&definitions))==((120,46) if lexer_gate else (102,40) if source_gate else (69,22) if consumer_gate else (69,19) if char_gate else (60,3))
+assert (len(all_und),len(all_und&definitions))==((141,68) if hint_gate else (120,46) if lexer_gate else (102,40) if source_gate else (69,22) if consumer_gate else (69,19) if char_gate else (60,3))
 # Named current source demands, not maintenance or historical UND; map
 # exact original definitions and verify real fresh strong ELF exports.
 all_spec={
@@ -147,6 +159,28 @@ if lexer_gate:
         "native_lexical_hints":"gpu_compile/native_lexical_hints.hpp","gpu_compile_stages":"gpu_compile/stages.hpp"}
     demand=set.union(*(x[2] for x in all_spec.values()))
     assert len(demand)==12 and demand<=(imports["pp_lexer"]|imports["source_buffer"])-definitions-weak_definitions
+hint_headers={}
+hint_wrapper_inputs={}
+if hint_gate:
+    all_spec={
+        "stages_cpu":("gpu_compile/stages_cpu",5294,{"_ZN3cxc11gpu_compile12classify_cpuERKSs","_ZN3cxc11gpu_compile8flow_cpuERKNS0_9FlowGraphEj"},set()),
+        "identifier_runs_cpu":("gpu_compile/native_identifier_runs_cpu",31,{"_ZN3cxc11gpu_compile15identifier_runsERKSt6vectorINS0_14IdentifierByteESaIS2_EENS0_6DeviceE"},set()),
+        "comment_boundaries_cpu":("gpu_compile/native_comment_boundaries_cpu",42,{"_ZN3cxc11gpu_compile18comment_boundariesERKSsRKNS0_19LexicalStateColumnsERKSt6vectorINS0_12CommentQueryESaIS7_EENS0_6DeviceE"},set()),
+        "simple_quoted_runs":("gpu_compile/simple_quoted_runs",3417,{"_ZN3cxc11gpu_compile18simple_quoted_runsERKSsRKNS0_19LexicalStateColumnsENS0_6DeviceE"},set()),
+        "line_splice_columns":("gpu_compile/line_splice_columns",1138,{"_ZN3cxc11gpu_compile19line_splice_columnsERKSsNS0_6DeviceE"},set()),
+        "lexical_state_columns":("gpu_compile/lexical_state_columns",1519,{"_ZN3cxc11gpu_compile21lexical_state_columnsERKSsNS0_6DeviceEm"},set()),
+        "physical_decimal_runs":("gpu_compile/physical_decimal_runs",3342,{"_ZN3cxc11gpu_compile21physical_decimal_runsERKSsNS0_6DeviceE"},set()),
+        "horizontal_whitespace_runs":("gpu_compile/horizontal_whitespace_runs",1569,{"_ZN3cxc11gpu_compile26horizontal_whitespace_runsERKSsNS0_6DeviceE"},set()),
+        "native_identifier_run_lookup":("gpu_compile/native_identifier_run_lookup",3854,{"_ZN3cxc11gpu_compile25NativeIdentifierRunLookupC1ESsNS0_14IdentifierRunsE",
+            "_ZNK3cxc11gpu_compile25NativeIdentifierRunLookup4findEmRSt17basic_string_viewIcSt11char_traitsIcEE"},set()),
+    }
+    hint_headers={name:role+".hpp" for name,(role,*_) in all_spec.items()}
+    hint_headers.update(stages_cpu="gpu_compile/stages.hpp",identifier_runs_cpu="gpu_compile/identifier_runs.hpp",
+        comment_boundaries_cpu="gpu_compile/lexical_comment_boundaries.hpp")
+    hint_wrapper_inputs={"identifier_runs_cpu":("gpu_compile/identifier_runs.cu",5835),
+        "comment_boundaries_cpu":("gpu_compile/lexical_comment_boundaries.cu",8862)}
+    demand=set.union(*(x[2] for x in all_spec.values()))
+    assert len(demand)==11 and demand<=(imports["native_lexical_hints"]|imports["gpu_compile_stages"])-definitions-weak_definitions
 spec=[];rows={}
 for name in a.owners:
     role,n,funcs,objects=all_spec[name]
@@ -161,9 +195,16 @@ for name in a.owners:
         rows[role]["historicalRole"]=history[name]
         del rows[role]["actualDemand"];del rows[role]["actualDemandOwners"]
     if lexer_gate:rows[role]["header"]=str(root/"dev/src"/lexer_headers[name])
+    if hint_gate:
+        rows[role]["header"]=str(root/"dev/src"/hint_headers[name])
+        if name in hint_wrapper_inputs:
+            wrapper,extent=hint_wrapper_inputs[name];w=root/"dev/src"/wrapper
+            assert w.stat().st_size==extent
+            rows[role]["wrapperInput"]={"path":str(w),"bytes":extent}
     spec.append((name,role,n,funcs,objects))
 out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start_all=time.monotonic_ns()
-summary={"scope":"ordinary-native-current-posttoken-lexer-support-owners" if lexer_gate else
+summary={"scope":"ordinary-native-current-posttoken-cpu-hint-owners" if hint_gate else
+         "ordinary-native-current-posttoken-lexer-support-owners" if lexer_gate else
          "ordinary-native-current-posttoken-source-owners" if source_gate else
          "ordinary-native-current-posttoken-consumers" if consumer_gate else "ordinary-native-current-posttoken-leaf-owners",
          "currentDemandReceipts":[str(x) for x in actual],"historicalObjectsUsed":False,"historicalConsumerRoles":history,
@@ -210,6 +251,9 @@ for name,role,n,funcs,objects in spec:
         physical.add(path.resolve(strict=True))
     header=Path(row["header"]) if "header" in row else src.with_suffix(".h")
     assert src in physical and (name=="posttoken" or header in physical)
+    if "wrapperInput" in row:
+        wrapper=Path(row["wrapperInput"]["path"])
+        assert wrapper in physical and wrapper.stat().st_size==row["wrapperInput"]["bytes"]
     assert all(x==src or x.is_relative_to(root/"dev/src") or x.is_relative_to(sdk/"sysroot") for x in physical)
     raw=subprocess.run(["/usr/bin/readelf","-Ws","-rW","-SW",obj],check=True,capture_output=True,text=True).stdout
     (folder/"physical-symbols.txt").write_text(raw)
