@@ -154,6 +154,15 @@ int main(int argc, char** argv) {
     report.expected_alternative_assert_consumed=4;report.expected_alternative_value_consumed=2;assert(report.accepted());
     report.expected_alternative_assert_consumed=5;assert(!report.accepted());report.expected_alternative_assert_consumed=4;
     report.expected_alternative_value_consumed=3;assert(!report.accepted());report.expected_alternative_value_consumed=2;assert(report.accepted());
+    report.mixed_union_pattern_checks=1;report.mixed_union_concrete_checks=1;report.mixed_union_lifetime_checks=1;
+    report.mixed_union_error_lifetimes=1;report.mixed_union_error_enum_regions=1;report.mixed_union_error_u64_regions=1;
+    report.mixed_union_reads=1;report.mixed_union_nested_projections=2;assert(report.accepted());
+    report.mixed_union_nested_projections=1;assert(!report.accepted());report.mixed_union_nested_projections=2;
+    report.mixed_union_error_u64_regions=0;assert(!report.accepted());report.mixed_union_error_u64_regions=1;
+    report.mixed_union_value_lifetimes=1;assert(!report.accepted());report.mixed_union_value_lifetimes=0;assert(report.accepted());
+    report.mixed_union_pattern_checks=0;report.mixed_union_concrete_checks=0;report.mixed_union_lifetime_checks=0;
+    report.mixed_union_error_lifetimes=0;report.mixed_union_error_enum_regions=0;report.mixed_union_error_u64_regions=0;
+    report.mixed_union_reads=0;report.mixed_union_nested_projections=0;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

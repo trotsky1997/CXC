@@ -111,7 +111,7 @@ bool enum_parameter_comparison(const lowir::FunctionBody& body,lowir::InstId sel
 // one checked 16B slot, zero-byte FIELD projection, complete U8 load and
 // Eq/Ne immediate, all in the same currently walked CFG block.
 bool enum_record_comparison(const lowir::FunctionBody& body,lowir::InstId selected,
-    lowir::SlotId slot,const std::vector<bool>& seen,const lowir::Block& block) {
+    lowir::SlotId slot,const std::vector<bool>& seen,const lowir::Block& block,bool mixed_nested) {
     const auto byte=Type::scalar(K::U8),ptr=Type::scalar(K::Ptr);
     if(slot>=body.slots.size()||body.slots[slot].type!=Type::object(16,3)||
        selected>=body.instructions.size())return false;
@@ -141,12 +141,24 @@ bool enum_record_comparison(const lowir::FunctionBody& body,lowir::InstId select
        index.index_bounds()!=IndexBounds::InBounds||index.flags||index.extra_count||index.next!=load_id||
        index.ops[2].kind!=ValueKind::None||!offset.is(ValueKind::Integer)||
        offset.index>=body.literals.size()||body.literals[offset.index].high||body.literals[offset.index].low)return false;
-    const auto addr_id=definition(index.ops[0],ptr,Opcode::Addr);
+    // Distinct exact mixed active record path: a zero-offset parent
+    // FIELD projection, then the zero-offset byte child, no other depth.
+    auto root=index.ops[0];auto first=index_id;
+    if(mixed_nested) {
+        const auto parent_id=definition(root,ptr,Opcode::Index);
+        if(parent_id==kNoId||block.first==parent_id)return false;
+        const auto& p=body.instructions[parent_id];const auto o=p.ops[1];
+        if(p.type!=Type::scalar(K::I8)||p.sub!=ir_model::IPK_FIELD||p.index_bounds()!=IndexBounds::InBounds||
+           p.flags||p.extra_count||p.next!=index_id||p.ops[2].kind!=ValueKind::None||!o.is(ValueKind::Integer)||
+           o.index>=body.literals.size()||body.literals[o.index].high||body.literals[o.index].low)return false;
+        root=p.ops[0];first=parent_id;
+    }
+    const auto addr_id=definition(root,ptr,Opcode::Addr);
     if(addr_id==kNoId)return false;
     const auto& addr=body.instructions[addr_id];
     // No chain may cross a block entry. Each actual next edge is exact.
     if(block.first==selected||block.first==load_id||block.first==index_id)return false;
-    return addr.type==ptr&&addr.next==index_id&&addr.ops[0].is(ValueKind::Slot)&&addr.ops[0].index==slot&&
+    return addr.type==ptr&&addr.next==first&&addr.ops[0].is(ValueKind::Slot)&&addr.ops[0].index==slot&&
         !addr.flags&&!addr.extra_count&&addr.ops[1].kind==ValueKind::None&&addr.ops[2].kind==ValueKind::None;
 }
 bool precise_compare(Type t,C c) {
@@ -156,7 +168,7 @@ bool precise_compare(Type t,C c) {
 }
 }
 NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& body,uint64_t budget,const std::unordered_set<lowir::InstId>* source_operations,
-    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records){
+    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records,const std::unordered_set<lowir::InstId>* mixed_nested_enum_records){
     NativeIntegerRuleResult out;
     const auto fail=[&](lowir::InstId id,const char* code,const char* why,bool unsupported=true){
         if(out.findings.size()<64)out.findings.push_back({id,code,why,unsupported});
@@ -175,6 +187,12 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
            body.instructions[id].op!=Opcode::Compare||body.instructions[id].type!=Type::scalar(K::U8)||
            slot>=body.slots.size()) {
             fail(id,"CXN0001","invalid typed local enum comparison witness");return out;
+        }
+    }
+    if(mixed_nested_enum_records)for(auto id:*mixed_nested_enum_records) {
+        if(!spend())return out;
+        if(!enum_records||!enum_records->count(id)) {
+            fail(id,"CXN0001","mixed nested enum lacks separate checked local witness");return out;
         }
     }
     // Extra state only for actual typed-source-selected truncations or
@@ -336,8 +354,9 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                     std::unordered_map<lowir::InstId,lowir::SlotId>::const_iterator{};
                 bool proved=false;
                 if(enum_records&&member!=enum_records->end()) {
-                    if(!spend(4))return out;
-                    proved=enum_record_comparison(body,id,member->second,seen,body.blocks[b]);
+                    const bool nested=mixed_nested_enum_records&&mixed_nested_enum_records->count(id);
+                    if(!spend(nested?5:4))return out;
+                    proved=enum_record_comparison(body,id,member->second,seen,body.blocks[b],nested);
                     if(!proved)fail(id,"CXN0001","enum equality lacks exact actual checked local byte field comparison");
                 }else {
                     if(!spend(body.instructions.size()))return out;

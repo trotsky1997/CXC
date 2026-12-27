@@ -11,6 +11,7 @@ struct SemanticGraph;
 struct Entity;
 struct FunctionEntity;
 struct VariableEntity;
+struct DataMember;
 struct NativeStrictSummarySet;
 class Analyzer;
 struct NativeStrictScopeFinding
@@ -22,7 +23,7 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
-struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; };
+struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; const DataMember* mixed_union_active=nullptr; };
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
@@ -42,6 +43,8 @@ struct NativeStrictScopeResult
     std::vector<const FunctionEntity*> checked_static_members;
     std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;
+    std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;
+    std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;

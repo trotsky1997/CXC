@@ -269,6 +269,7 @@ class Check {
 #include "sema/native_strict_trivial_copy.inc"
 #include "sema/native_strict_trivial_copy_forward.inc"
 #include "sema/native_strict_expected_alternative.inc"
+#include "sema/native_strict_mixed_storage.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -432,7 +433,7 @@ class Check {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||type_only_trivial_copy_forward(t)||type_only_expected_alternative(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||type_only_trivial_copy_forward(t)||type_only_expected_alternative(t)||type_only_mixed_union(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -1007,7 +1008,7 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||type_only_cv_concrete_alias(binding))){}
+            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||type_only_mixed_union_alias(binding)||type_only_cv_concrete_alias(binding))){}
             else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
@@ -1431,7 +1432,7 @@ class Check {
     }
     bool wide_record_member(const Expr* e) const {
         const auto* owner=member_owner(e);
-        return owner&&wide_record_classes_.contains(ClassOf(owner->type));
+        return (owner&&wide_record_classes_.contains(ClassOf(owner->type)))||mixed_union_field(e).owner;
     }
     bool wide_record_input(const Expr* e,const Type* type) {
         const auto* v=bare(e);
@@ -1443,6 +1444,8 @@ class Check {
     }
     const Type* checked_member(const Expr* e,bool write) {
         const auto* root=bare(e);
+        const auto mixed=mixed_union_field(root);
+        if(mixed.owner)return checked_mixed_union_member(root,write,mixed);
         const auto* owner=member_owner(root);
         if(!owner)return nullptr;
         const auto* field=root->facts->entity;
@@ -2200,6 +2203,8 @@ class Check {
         ++out_.array_lifetime_checks;
     }
     void local_object(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        const auto mixed=mixed_union_shapes_.find(ClassOf(object->type));
+        if(mixed!=mixed_union_shapes_.end()){mixed_union_local(object,init,loc,mixed->second);return;}
         const auto* shape=checked_class(object->type);
         const auto* cls=shape ? ClassOf(object->type) : nullptr;
         if(!shape || object->is_constexpr || object->is_mutable || object->alignment_request ||

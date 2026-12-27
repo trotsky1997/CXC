@@ -78,6 +78,7 @@ struct ClosedScalarAliases {
     std::vector<SlotId> write_owner;
     std::vector<bool> address;
     std::vector<uint32_t> field_access;
+    std::size_t mixed_nested_projections=0;
     std::vector<bool> borrowed_load;
     std::vector<std::vector<SlotId>> call_reads;
     std::vector<bool> proved_calls;
@@ -134,6 +135,10 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
     std::vector<SlotId> binding(body.slots.size(),kNoId);
     std::vector<SlotId> root(body.temps.size(),kNoId);
     std::vector<uint32_t> field(body.temps.size(),kNoId);
+    const bool has_nested=std::any_of(regions.begin(),regions.end(),[](const auto& r){return r.mixed_nested;});
+    std::vector<SlotId> nested_parent(has_nested?body.temps.size():0,kNoId);
+    std::vector<uint32_t> nested_uses(has_nested?body.temps.size():0,0);
+    std::vector<bool> nested_slot(has_nested?body.slots.size():0,false);
     std::vector<bool> object(body.slots.size(),false);
     std::vector<uint32_t> first_array(body.slots.size(),kNoId);
     out.field_access.assign(body.instructions.size(),kNoId);
@@ -160,6 +165,24 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         if(prior!=kNoId && prior!=r.slot && first_array[prior]!=kNoId &&
            end!=body.slots[prior].type.bytes)
             return fail(kNoId,"incomplete fixed array physical element closure");
+        if(r.mixed_nested) {
+            // Only the actual two-field active record region in one 16B
+            // storage slot. No generalized nested object or pointer graph.
+            if(r.array_element||body.slots[r.slot].type!=Type::object(16,3))
+                return fail(kNoId,"invalid mixed nested physical slot");
+            if(prior!=r.slot) {
+                if(r.byte_offset||r.type!=Type::scalar(TypeKind::U8)||region_index+1>=regions.size())
+                    return fail(kNoId,"mixed nested region lacks exact first U8 field");
+                const auto& second=regions[region_index+1];
+                if(second.slot!=r.slot||!second.mixed_nested||second.array_element||second.byte_offset!=8||
+                   second.type!=Type::scalar(TypeKind::I64)||
+                   (region_index+2<regions.size()&&regions[region_index+2].slot==r.slot))
+                    return fail(kNoId,"mixed nested region lacks exact second I64 field");
+                nested_slot[r.slot]=true;
+            } else if(!nested_slot[r.slot]||r.byte_offset!=8||r.type!=Type::scalar(TypeKind::I64))
+                return fail(kNoId,"invalid mixed nested child region");
+        } else if(has_nested&&nested_slot[r.slot])
+            return fail(kNoId,"mixed nested slot cannot contain other physical regions");
         if(r.array_element) {
             if(prior!=r.slot) {
                 if(r.byte_offset) return fail(kNoId,"fixed array does not begin at element zero");
@@ -222,17 +245,25 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto base=inst.ops[0], off=inst.ops[1];
         // Remote byte-view projection is checked after its unique parameter
         // spill and reload have been independently reconciled below.
-        if(array_view_body&&pointer_temp(base)&&root[base.index]==kNoId)continue;
-        if (!pointer_temp(base) || root[base.index]==kNoId ||
+        const bool nested=has_nested&&pointer_temp(base)&&nested_parent[base.index]!=kNoId;
+        if(array_view_body&&pointer_temp(base)&&root[base.index]==kNoId&&!nested)continue;
+        if (!pointer_temp(base) || (root[base.index]==kNoId&&!nested) ||
             inst.index_bounds()!=IndexBounds::InBounds || !off.is(ValueKind::Integer) ||
             off.index>=body.literals.size() || body.literals[off.index].high ||
             inst.flags || inst.ops[2].kind!=ValueKind::None || inst.extra_count ||
             inst.result>=body.temps.size() || !body.temps[inst.result].type.is_pointer() ||
             body.temps[inst.result].def!=id)
             return fail(id,"unsupported object field address");
-        const auto slot=root[base.index];
+        const auto slot=nested?nested_parent[base.index]:root[base.index];
         uint64_t offset=body.literals[off.index].low;
         const bool array=first_array[slot]!=kNoId;
+        if(has_nested&&nested_slot[slot]&&!nested) {
+            // The actual active union record's sole parent projection is
+            // offset zero, not itself a scalar address or a general root.
+            if(array||offset||inst.sub!=ir_model::IPK_FIELD||inst.type!=Type::scalar(TypeKind::I8))
+                return fail(id,"mixed active record parent is not exact offset zero");
+            nested_parent[inst.result]=slot;out.address[id]=true;++out.mixed_nested_projections;continue;
+        }
         if(array) {
             const auto& elem=regions[first_array[slot]];
             const auto width=storage_bytes(elem.type);
@@ -245,7 +276,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto key=std::make_pair(slot,offset);
         const auto it=std::lower_bound(regions.begin(),regions.end(),key,
             [](const auto& r,const auto& k){return std::make_pair(r.slot,r.byte_offset)<k;});
-        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key || it->array_element!=array)
+        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key || it->array_element!=array||it->mixed_nested!=nested)
             return fail(id,"object field address has no checked region");
         field[inst.result]=static_cast<uint32_t>(it-regions.begin());
         out.address[id]=true;
@@ -286,7 +317,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto& inst=body.instructions[id];
         if(inst.op!=Opcode::Index)continue;
         const auto base=inst.ops[0],off=inst.ops[1];
-        if(pointer_temp(base)&&root[base.index]!=kNoId)continue; // checked local root above
+        if(pointer_temp(base)&&(root[base.index]!=kNoId||(has_nested&&nested_parent[base.index]!=kNoId)))continue; // checked local root above
         if(!pointer_temp(base)||remote[base.index]!=view_storage||
            inst.index_bounds()!=IndexBounds::InBounds||inst.sub!=ir_model::IPK_ARRAY_ELEMENT||inst.type!=view_element||
            !off.is(ValueKind::Integer)||off.index>=body.literals.size()||body.literals[off.index].high||body.literals[off.index].low>=4||
@@ -300,7 +331,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
         const auto& inst = body.instructions[id];
         if (inst.result != kNoId && inst.result < body.temps.size() &&
             body.temps[inst.result].type.is_pointer() && temp_owner[inst.result] == kNoId &&
-            root[inst.result]==kNoId && field[inst.result]==kNoId && remote[inst.result].is_void() && (!array_view_body||remote_view_cell[inst.result]==kNoId) && (!tls||tls_owner[inst.result]==kNoId))
+            root[inst.result]==kNoId && field[inst.result]==kNoId && (!has_nested||nested_parent[inst.result]==kNoId) && remote[inst.result].is_void() && (!array_view_body||remote_view_cell[inst.result]==kNoId) && (!tls||tls_owner[inst.result]==kNoId))
             return fail(id,"pointer-producing instruction outside closed scalar aliases");
         if (inst.extra_count && static_cast<uint64_t>(inst.extra_first)+inst.extra_count > body.operands.size())
             return fail(id,"invalid extended alias operands");
@@ -381,6 +412,13 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 return fail(id,"readonly byte view cell escapes or is not a full one-byte read");
             }
             if(array_view_body&&remote[operand.index]==view_storage&&inst.op==Opcode::Index&&i==0&&out.address[id])continue;
+            if(has_nested&&nested_parent[operand.index]!=kNoId) {
+                if(inst.op==Opcode::Index&&i==0&&out.address[id]&&inst.result<body.temps.size()&&
+                   field[inst.result]!=kNoId&&regions[field[inst.result]].mixed_nested&&
+                   regions[field[inst.result]].slot==nested_parent[operand.index]&&
+                   ++nested_uses[operand.index]==1)continue;
+                return fail(id,"mixed active record parent escapes its one checked child projection");
+            }
             if (root[operand.index]!=kNoId) {
                 if (inst.op==Opcode::Index && i==0 && out.address[id]) continue;
                 return fail(id,"object root address escapes its field projection");
@@ -419,6 +457,8 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             return fail(id,"pointer escapes or is used by an unsupported access");
         }
     }
+    if(has_nested)for(size_t i=0;i<nested_parent.size();++i)
+        if(nested_parent[i]!=kNoId&&nested_uses[i]!=1)return fail(kNoId,"mixed parent lacks one checked child projection");
     if(tls)for(size_t i=0;i<tls_owner.size();++i)if(tls_owner[i]!=kNoId&&tls_uses[i]!=1)
         return fail(kNoId,"unused private TLS address");
     return out;
@@ -475,6 +515,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
         ++count;
     }
     out.object_regions=regions.size();
+    if(aliases)out.mixed_nested_projections=aliases->mixed_nested_projections;
     if (body.layout.empty()) {
         fail("empty function layout");
         return out;

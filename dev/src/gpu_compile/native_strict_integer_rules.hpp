@@ -27,5 +27,6 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody&,ui
     const std::unordered_set<lowir::InstId>* source_operations=nullptr,
     // Only driver-transferred exact typed local enum owner slots after the
     // independently successful full CFG region ownership/init proof.
-    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records=nullptr);
+    const std::unordered_map<lowir::InstId,lowir::SlotId>* enum_records=nullptr,
+    const std::unordered_set<lowir::InstId>* mixed_nested_enum_records=nullptr);
 }

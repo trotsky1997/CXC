@@ -250,7 +250,7 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
 
 namespace {
 // New fourth member only. Actual errno-only, no-EH selected float_parse.obj
-// has precisely three strong C functions and four known weak helper groups.
+// has precisely four strong C functions and four known weak helper groups.
 // The three existing cstdlib member rules below remain unchanged.
 bool validate_selected_float_parse(const ObjectFile& object,size_t member,
                                    std::map<std::string,size_t>& definitions,
@@ -260,21 +260,128 @@ bool validate_selected_float_parse(const ObjectFile& object,size_t member,
     constexpr std::string_view from_d="_ZN2cx6detail4math9from_bitsIdEET_NS1_6binaryIS3_E4bitsE";
     constexpr std::string_view nan_f="_ZN2cx6detail4math9quiet_nanIfEET_NS1_6binaryIS3_E4bitsE";
     constexpr std::string_view nan_d="_ZN2cx6detail4math9quiet_nanIdEET_NS1_6binaryIS3_E4bitsE";
-    const std::map<std::string_view,uint64_t> strong={{"strtof",11},{"strtod",11},{"atof",13}};
+    const std::map<std::string_view,std::pair<uint64_t,uint64_t>> strong={
+        {"strtof",{0x1e0,11}},
+        {"strtod",{0x1f0,11}},
+        {"atof",{0x200,13}},
+        {"strtold",{0x210,21}}};
     const std::map<std::string_view,uint64_t> weak={{from_f,26},{from_d,27},{nan_f,25},{nan_d,37}};
-    const std::map<std::string_view,uint64_t> local_functions={
-        {"_ZN12_GLOBAL__N_15spaceEc",74},{"_ZN12_GLOBAL__N_16letterEcc",60},{"_ZN12_GLOBAL__N_15digitEc",81},
-        {"_ZN12_GLOBAL__N_14wordERPKcS1_",101},{"_ZN12_GLOBAL__N_15parseIfEET_PKcPPc",1721},
-        {"_ZN12_GLOBAL__N_15parseIdEET_PKcPPc",1754},{"_ZN12_GLOBAL__N_17naturalC1Ej",35},
-        {"_ZN12_GLOBAL__N_17naturalC2Ej",35},{"_ZN12_GLOBAL__N_17natural8multiplyEjj",151},
-        {"_ZNK12_GLOBAL__N_17natural5widthEv",84},{"_ZN12_GLOBAL__N_111range_valueIfEET_bb",90},
-        {"_ZN12_GLOBAL__N_110from_ratioIfEET_RNS_7naturalEibbb",835},
-        {"_ZN12_GLOBAL__N_111range_valueIdEET_bb",106},{"_ZN12_GLOBAL__N_110from_ratioIdEET_RNS_7naturalEibbb",863},
-        {"_ZN12_GLOBAL__N_17natural6power5Ej",114},{"_ZN12_GLOBAL__N_17natural4leftEj",221},
-        {"_ZNK12_GLOBAL__N_17natural7compareERKS0_",154},{"_ZN12_GLOBAL__N_17natural8subtractERKS0_",199}};
+    const std::map<std::string_view,std::pair<uint64_t,uint64_t>> local_functions={
+        {"_ZN12_GLOBAL__N_15spaceEc",{0x0,74}},
+        {"_ZN12_GLOBAL__N_16letterEcc",{0x50,60}},
+        {"_ZN12_GLOBAL__N_15digitEc",{0x90,81}},
+        {"_ZN12_GLOBAL__N_14wordERPKcS1_",{0xf0,101}},
+        {"_ZN12_GLOBAL__N_19x87_valueEmt",{0x160,125}},
+        {"_ZN12_GLOBAL__N_15parseIfEET_PKcPPc",{0x230,1563}},
+        {"_ZN12_GLOBAL__N_15parseIdEET_PKcPPc",{0x850,1563}},
+        {"_ZN12_GLOBAL__N_15parseIeEET_PKcPPc",{0xe70,1680}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE3infEb",{0x1500,46}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE3nanEb",{0x1530,39}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EEC1Ej",{0x1560,35}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE8multiplyEjj",{0x1590,151}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE4zeroEb",{0x1630,39}},
+        {"_ZNK12_GLOBAL__N_17naturalILj128EE5widthEv",{0x1660,84}},
+        {"_ZN12_GLOBAL__N_111range_valueIfEET_bb",{0x16c0,71}},
+        {"_ZN12_GLOBAL__N_110from_ratioIfLj128EEET_RNS_7naturalIXT0_EEEibbb",{0x1710,817}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE3infEb",{0x1a50,61}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE3nanEb",{0x1a90,48}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE4zeroEb",{0x1ac0,48}},
+        {"_ZN12_GLOBAL__N_111range_valueIdEET_bb",{0x1af0,71}},
+        {"_ZN12_GLOBAL__N_110from_ratioIdLj128EEET_RNS_7naturalIXT0_EEEibbb",{0x1b40,825}},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE3infEb",{0x1e80,39}},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE3nanEb",{0x1eb0,39}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EEC1Ej",{0x1ee0,35}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE8multiplyEjj",{0x1f10,151}},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE4zeroEb",{0x1fb0,28}},
+        {"_ZNK12_GLOBAL__N_17naturalILj1280EE5widthEv",{0x1fd0,84}},
+        {"_ZN12_GLOBAL__N_111range_valueIeEET_bb",{0x2030,119}},
+        {"_ZN12_GLOBAL__N_110from_ratioIeLj1280EEET_RNS_7naturalIXT0_EEEibbb",{0x20b0,830}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE6power5Ej",{0x23f0,114}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE4leftEj",{0x2470,220}},
+        {"_ZNK12_GLOBAL__N_17naturalILj128EE7compareERKS1_",{0x2550,154}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE8subtractERKS1_",{0x25f0,199}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE6finishEjiibb",{0x26c0,151}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE6finishEmiibb",{0x2760,168}},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE4packEmjb",{0x2810,67}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE6power5Ej",{0x2860,114}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE4leftEj",{0x28e0,220}},
+        {"_ZNK12_GLOBAL__N_17naturalILj1280EE7compareERKS1_",{0x29c0,154}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE8subtractERKS1_",{0x2a60,199}},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE6finishEmiibb",{0x2b30,198}},
+        {"_ZN12_GLOBAL__N_17naturalILj128EEC2Ej",{0x1560,35}},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EEC2Ej",{0x1ee0,35}}};
     const std::map<std::string_view,std::pair<uint64_t,uint64_t>> literals={
-        {"@__strlit__1",{0,4}},{"@__strlit__2",{4,6}},{"@__strlit__3",{10,4}}};
-    constexpr std::array<uint8_t,14> robytes={'i','n','f',0,'i','n','i','t','y',0,'n','a','n',0};
+        {"@__strlit__1",{0x0,4}},
+        {"@__strlit__2",{0x4,6}},
+        {"@__strlit__3",{0xa,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE12decimal_keepE",{0x10,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE8capacityE",{0x14,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE4biasE",{0x18,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE5upperE",{0x1c,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE8fractionE",{0x20,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE5lowerE",{0x24,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE12decimal_keepE",{0x28,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE8capacityE",{0x2c,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE4biasE",{0x30,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE5upperE",{0x34,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE8fractionE",{0x38,4}},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE5lowerE",{0x3c,4}}};
+    constexpr std::array<uint8_t,64> robytes={
+        0x69,0x6e,0x66,0x00,0x69,0x6e,0x69,0x74,0x79,0x00,0x6e,0x61,0x6e,0x00,0x00,0x00,
+        0x2a,0x03,0x00,0x00,0x80,0x00,0x00,0x00,0x7f,0x00,0x00,0x00,0x26,0x00,0x00,0x00,
+        0x17,0x00,0x00,0x00,0xd2,0xff,0xff,0xff,0x2a,0x03,0x00,0x00,0x80,0x00,0x00,0x00,
+        0xff,0x03,0x00,0x00,0x34,0x01,0x00,0x00,0x34,0x00,0x00,0x00,0xbc,0xfe,0xff,0xff};
+    const std::map<std::string_view,size_t> expected_calls={
+        {"_ZN12_GLOBAL__N_110from_ratioIdLj128EEET_RNS_7naturalIXT0_EEEibbb",1},
+        {"_ZN12_GLOBAL__N_110from_ratioIeLj1280EEET_RNS_7naturalIXT0_EEEibbb",1},
+        {"_ZN12_GLOBAL__N_110from_ratioIfLj128EEET_RNS_7naturalIXT0_EEEibbb",1},
+        {"_ZN12_GLOBAL__N_111range_valueIdEET_bb",8},
+        {"_ZN12_GLOBAL__N_111range_valueIeEET_bb",4},
+        {"_ZN12_GLOBAL__N_111range_valueIfEET_bb",8},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE3infEb",3},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE3nanEb",1},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE4zeroEb",2},
+        {"_ZN12_GLOBAL__N_112parse_formatIdE6finishEmiibb",1},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE3infEb",3},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE3nanEb",1},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE4packEmjb",4},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE4zeroEb",2},
+        {"_ZN12_GLOBAL__N_112parse_formatIeE6finishEmiibb",1},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE3infEb",3},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE3nanEb",1},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE4zeroEb",2},
+        {"_ZN12_GLOBAL__N_112parse_formatIfE6finishEjiibb",1},
+        {"_ZN12_GLOBAL__N_14wordERPKcS1_",9},
+        {"_ZN12_GLOBAL__N_15digitEc",12},
+        {"_ZN12_GLOBAL__N_15parseIdEET_PKcPPc",2},
+        {"_ZN12_GLOBAL__N_15parseIeEET_PKcPPc",1},
+        {"_ZN12_GLOBAL__N_15parseIfEET_PKcPPc",1},
+        {"_ZN12_GLOBAL__N_15spaceEc",3},
+        {"_ZN12_GLOBAL__N_16letterEcc",4},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE4leftEj",4},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE6power5Ej",2},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE8multiplyEjj",4},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EE8subtractERKS1_",1},
+        {"_ZN12_GLOBAL__N_17naturalILj1280EEC1Ej",2},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE4leftEj",8},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE6power5Ej",4},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE8multiplyEjj",5},
+        {"_ZN12_GLOBAL__N_17naturalILj128EE8subtractERKS1_",2},
+        {"_ZN12_GLOBAL__N_17naturalILj128EEC1Ej",4},
+        {"_ZN12_GLOBAL__N_19x87_valueEmt",1},
+        {"_ZN2cx6detail4math9from_bitsIdEET_NS1_6binaryIS3_E4bitsE",3},
+        {"_ZN2cx6detail4math9from_bitsIfEET_NS1_6binaryIS3_E4bitsE",3},
+        {"_ZN2cx6detail4math9quiet_nanIdEET_NS1_6binaryIS3_E4bitsE",1},
+        {"_ZN2cx6detail4math9quiet_nanIfEET_NS1_6binaryIS3_E4bitsE",1},
+        {"_ZNK12_GLOBAL__N_17naturalILj1280EE5widthEv",3},
+        {"_ZNK12_GLOBAL__N_17naturalILj1280EE7compareERKS1_",3},
+        {"_ZNK12_GLOBAL__N_17naturalILj128EE5widthEv",6},
+        {"_ZNK12_GLOBAL__N_17naturalILj128EE7compareERKS1_",6},
+        {"cx_errno_location",12}};
+    const std::map<std::string_view,size_t> expected_literal_refs={
+        {"@__strlit__1",3},
+        {"@__strlit__2",3},
+        {"@__strlit__3",3}};
     if(object.groups.size()!=weak.size())return reject("unexpected float parse COMDAT count");
     std::map<std::string_view,uint32_t> groups;
     for(uint32_t i=0;i<object.groups.size();++i) {
@@ -298,7 +405,7 @@ bool validate_selected_float_parse(const ObjectFile& object,size_t member,
         if(section.kind==SectionKind::Text) {
             ++text_count;
             if(section.group==native::object::kNoGroup) {
-                if(main_text||section.size!=0x1aa7)return reject("unexpected float parse main text extent");
+                if(main_text||section.size!=0x2bf6)return reject("unexpected float parse main text extent");
                 main_text=i;
             }
         } else if(section.kind==SectionKind::Rodata) {
@@ -327,7 +434,7 @@ bool validate_selected_float_parse(const ObjectFile& object,size_t member,
         if(sym.value>section.size||sym.size>section.size-sym.value)return reject("unbounded float parse symbol extent");
         if(sym.binding==Binding::Local) {
             if(const auto local=local_functions.find(name);local!=local_functions.end()) {
-                if(sym.type!=SymbolType::Function||sym.section!=main_text||sym.size!=local->second||
+                if(sym.type!=SymbolType::Function||sym.section!=main_text||sym.value!=local->second.first||sym.size!=local->second.second||
                    !seen_locals.insert(name).second)return reject("unexpected float parse local function");
             } else if(const auto literal=literals.find(name);literal!=literals.end()) {
                 if(sym.type!=SymbolType::Object||sym.section!=rodata||sym.value!=literal->second.first||
@@ -338,7 +445,7 @@ bool validate_selected_float_parse(const ObjectFile& object,size_t member,
         }
         if(const auto exact=strong.find(name);exact!=strong.end()) {
             if(sym.binding!=Binding::Global||sym.type!=SymbolType::Function||sym.section!=main_text||
-               sym.size!=exact->second||!seen_strong.insert(name).second)
+               sym.value!=exact->second.first||sym.size!=exact->second.second||!seen_strong.insert(name).second)
                 return reject("unexpected float parse strong export");
         } else if(const auto exact=weak.find(name);exact!=weak.end()) {
             if(sym.binding!=Binding::Weak||sym.type!=SymbolType::Function||sym.value||sym.size!=exact->second||
@@ -351,18 +458,16 @@ bool validate_selected_float_parse(const ObjectFile& object,size_t member,
        seen_locals.size()!=local_functions.size()||seen_literals.size()!=literals.size())
         return reject("missing exact float parse symbol closure");
     size_t plt32=0,errno_calls=0;
-    std::map<std::string_view,size_t> literal_refs;
+    std::map<std::string_view,size_t> literal_refs,calls;
     for(const auto& rel:object.sections[main_text].relocations) {
         if(rel.symbol>=object.symbols.size()||rel.addend!=-4)return reject("unexpected float parse text relocation");
         const std::string_view name=object.symbol_name(rel.symbol);
-        if(rel.type==native::object::R_X86_64_PC32&&literals.count(name))++literal_refs[name];
-        else if(rel.type==native::object::R_X86_64_PLT32&&
-                (local_functions.count(name)||strong.count(name)||weak.count(name)||name=="cx_errno_location")) {
-            ++plt32;if(name=="cx_errno_location")++errno_calls;
+        if(rel.type==native::object::R_X86_64_PC32&&expected_literal_refs.count(name))++literal_refs[name];
+        else if(rel.type==native::object::R_X86_64_PLT32&&expected_calls.count(name)) {
+            ++calls[name];++plt32;if(name=="cx_errno_location")++errno_calls;
         } else return reject("unexpected float parse text relocation");
     }
-    if(plt32!=93||errno_calls!=6||literal_refs.size()!=literals.size()||
-       std::any_of(literal_refs.begin(),literal_refs.end(),[](const auto& entry){return entry.second!=2;}))
+    if(plt32!=155||errno_calls!=12||literal_refs!=expected_literal_refs||calls!=expected_calls)
         return reject("unexpected float parse main text relocation closure");
     for(const auto& [name,i]:groups) {
         const auto& section=object.sections[object.groups[i].sections[0]];
@@ -408,6 +513,10 @@ bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
         native::link::LinkInputValidationStats checked;
         if(!native::link::validate_x86_link_input(object,checked,why))return reject(member.name+": "+why);
         if(i==3) {
+            // Exact measured physical member/section and symbol-table extent.
+            // ELF decoding above has already validated the header and bounds.
+            if(member.size!=21128||first[60]!=18||first[61]!=0||object.symbols.size()!=68)
+                return reject(member.name+": unexpected float parse physical member extent");
             if(!validate_selected_float_parse(object,i,definitions,imports,why))return reject(member.name+": "+why);
             continue;
         }

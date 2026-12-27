@@ -405,14 +405,7 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program,Device requested,st
         facts.branch_index_bounds=lowir_branch_index_bounds(program,body,facts.signed_ranges,
             facts.signed_branch_ranges,facts.unsigned_branch_ranges,term_widths);
         if(facts.phi_edges) {
-            facts.phi_constants=lowir_phi_constants(facts.phi_edges,facts.constprop,[&](const lowir::Value& value) {
-                PhiConstantOperand result;
-                if(value.is(lowir::ValueKind::Temp)) { result.kind=PhiConstantOperand::Kind::temporary; result.temporary=value.index; }
-                else if(value.is(lowir::ValueKind::Integer) && value.index<body.literals.size() && !body.literals[value.index].high) {
-                    result.kind=PhiConstantOperand::Kind::literal;result.literal=body.literals[value.index].low;
-                }
-                return result;
-            });
+            facts.phi_constants=lowir_phi_constants(facts.phi_edges,facts.constprop,body.literals);
             for(auto& row:facts.phi_constants.observations) if(row.value) {
                 const unsigned width=row.destination<facts.signed_ranges.temps.size()?facts.signed_ranges.temps[row.destination].width:0;
                 const bool mismatched=row.status==PhiConstantStatus::propagated &&

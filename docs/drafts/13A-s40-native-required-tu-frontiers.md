@@ -620,3 +620,29 @@ Original CX main ordinary3.992663843s rc1 json.hpp4197:32 is_signed
 undeclared; original formatter ordinary2.220918973s rc1 at42:12–14
 std::string(tail) no viable call,substr crossed. No originals linked or
 run. No full Native generation.
+
+### CP48 — verified local mixed Strict and ordinary selected closure
+Exact initial30 paths, retained11 CXX+link18.396961354s/36,360,496B,
+selected install .639048857s/37,018,468B; affected mixed regions/report
+host units passed, actual mixed initial refusal retained. Exact2 path
+correction one CXX+link18.078602917s same physical size, matching install
+.673092608s; actual mixed local Strict12/12, object2200B, target42 and
+five negative controls, three active regions/read/write and nested
+integer proof. No general runtime union admission. Exact original cxrt
+3.580209493s rc1 complete64/0 omitted first native_expected16:1 void
+storage template, mixed crossed; no object/link/target. Selected signedness
+64 assertions and installed3/3, original CX main3.849510180s rc1
+json.hpp4222:42 common_type undeclared, previous signedness crossed.
+True ordinary formatter ownership Native+host target42, original formatter
+2.189402306s rc1 line157:41–54 no viable function, prior string(tail)
+crossed. True retained phi constants ordinary3/3, target0 and47 matched
+allocations/releases; original analyzer Strict6.176889903s rc1 source451:38
+undeclared, prior408 crossed, no object/link/target. Exact x87 selected
+same-member10 paths1 CXX+link7.629841989s/36,378,208B, final install
+.688967700s/37,045,215B, shared50 unchanged, all three build stamps unchanged.
+Archive controls5/5 restored30396B; actual provider+consumer and installed
+28 x87+14 prior binary controls target42. Original number_literal ordinary
+compile PASS35112B2.290273058s and text_literal PASS23040B2.677325977s,
+no product API closure/link/target. Prior formerly incomplete source3
+separately archived as ordinary compile accepted/API closure pending;
+not included in coherent producer. No full Native generation.

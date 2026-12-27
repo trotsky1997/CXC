@@ -32,6 +32,9 @@ struct NativeStrictReport {
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
+    std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;
+    std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
+    std::size_t mixed_union_value_regions=0,mixed_union_error_enum_regions=0,mixed_union_error_u64_regions=0,mixed_union_nested_projections=0;
     std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0,wide_record_enum_regions=0,wide_record_u64_regions=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
@@ -128,6 +131,16 @@ struct NativeStrictReport {
         union_physical_regions<=union_lifetime_checks &&
         wide_record_enum_regions+wide_record_u64_regions<=object_memory_regions &&
         wide_record_layout_checks<=object_layout_checks && wide_record_lifetime_checks<=object_lifetime_checks &&
+        (!mixed_union_concrete_checks||mixed_union_pattern_checks)&&(!mixed_union_lifetime_checks||mixed_union_concrete_checks)&&
+        mixed_union_lifetime_checks<=object_lifetime_checks&&mixed_union_value_lifetimes<=mixed_union_lifetime_checks&&
+        mixed_union_error_lifetimes==mixed_union_lifetime_checks-mixed_union_value_lifetimes&&
+        mixed_union_value_regions==mixed_union_value_lifetimes&&mixed_union_error_enum_regions==mixed_union_error_lifetimes&&
+        mixed_union_error_u64_regions==mixed_union_error_lifetimes&&mixed_union_reads<=object_field_reads&&
+        mixed_union_value_regions<=object_memory_regions&&
+        mixed_union_error_enum_regions<=object_memory_regions-mixed_union_value_regions&&
+        mixed_union_error_u64_regions<=object_memory_regions-mixed_union_value_regions-mixed_union_error_enum_regions&&
+        mixed_union_nested_projections>=mixed_union_error_enum_regions&&
+        mixed_union_nested_projections-mixed_union_error_enum_regions>=mixed_union_error_u64_regions&&
         wide_record_reads+wide_record_writes<=member_access_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
         array_bounds_checks==array_read_checks+array_write_checks &&
@@ -398,6 +411,16 @@ struct NativeStrictReport {
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"mixedUnionPatternChecks\":" << mixed_union_pattern_checks
+            << ",\"mixedUnionConcreteChecks\":" << mixed_union_concrete_checks
+            << ",\"mixedUnionLifetimeChecks\":" << mixed_union_lifetime_checks
+            << ",\"mixedUnionReads\":" << mixed_union_reads
+            << ",\"mixedUnionValueLifetimes\":" << mixed_union_value_lifetimes
+            << ",\"mixedUnionErrorLifetimes\":" << mixed_union_error_lifetimes
+            << ",\"mixedUnionValueRegions\":" << mixed_union_value_regions
+            << ",\"mixedUnionErrorEnumRegions\":" << mixed_union_error_enum_regions
+            << ",\"mixedUnionErrorU64Regions\":" << mixed_union_error_u64_regions
+            << ",\"mixedUnionNestedProjections\":" << mixed_union_nested_projections
             << ",\"wideRecordLayoutChecks\":" << wide_record_layout_checks
             << ",\"wideRecordLifetimeChecks\":" << wide_record_lifetime_checks
             << ",\"wideRecordEnumFields\":" << wide_record_enum_fields

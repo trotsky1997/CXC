@@ -1766,6 +1766,7 @@ using StrictMutableRegions=std::unordered_map<uint32_t,cxc::gpu_compile::LowirMu
 struct StrictIntegerOperation {
     lowir::InstId instruction;
     lowir::SlotId enum_record_slot=lowir::kNoId;
+    bool mixed_nested_enum=false;
 };
 using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<StrictIntegerOperation>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
@@ -1952,6 +1953,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         report.mutable_alias_writes+=graphs.mutable_alias_writes;
         report.object_memory_regions += graphs.object_regions;
         report.object_field_reads += graphs.object_field_reads;
+        report.mixed_union_nested_projections += graphs.mixed_nested_projections;
         report.object_field_writes += graphs.object_field_writes;
         report.cfg_blocks += body.layout.size();
         // Each partition has an identical physical node mapping, with
@@ -2035,6 +2037,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         const auto& operations=functions.at(i);
         std::unordered_set<lowir::InstId> selected;
         std::unordered_map<lowir::InstId,lowir::SlotId> enum_records;
+        std::unordered_set<lowir::InstId> mixed_nested_enums;
         for(const auto& op:operations) {
             if(!selected.insert(op.instruction).second) {
                 report.findings.push_back({"CXN0001","duplicate actual integer operation",path,0,0,true});return;
@@ -2046,12 +2049,13 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
             size_t matches=0;
             if(region!=objects.end())for(const auto& cell:region->second)
                 if(cell.slot==op.enum_record_slot&&cell.byte_offset==0&&!cell.array_element&&
-                   cell.type==lowir::Type::scalar(lowir::TypeKind::U8))++matches;
+                   cell.type==lowir::Type::scalar(lowir::TypeKind::U8)&&cell.mixed_nested==op.mixed_nested_enum)++matches;
             if(matches!=1||!enum_records.emplace(op.instruction,op.enum_record_slot).second) {
                 report.findings.push_back({"CXN0001","enum comparison lacks exact checked local byte region",path,0,0,true});return;
             }
+            if(op.mixed_nested_enum)mixed_nested_enums.insert(op.instruction);
         }
-        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected,&enum_records);
+        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected,&enum_records,&mixed_nested_enums);
         report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
         report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
         report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
@@ -2380,6 +2384,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->wide_record_reads+=result.wide_record_reads;
                 strict->wide_record_writes+=result.wide_record_writes;
                 strict->object_layout_checks += result.object_layout_checks;
+                strict->mixed_union_pattern_checks+=result.mixed_union_pattern_checks;
+                strict->mixed_union_concrete_checks+=result.mixed_union_concrete_checks;
+                strict->mixed_union_lifetime_checks+=result.mixed_union_lifetime_checks;
+                strict->mixed_union_reads+=result.mixed_union_reads;
+                strict->mixed_union_value_lifetimes+=result.mixed_union_value_lifetimes;
+                strict->mixed_union_error_lifetimes+=result.mixed_union_error_lifetimes;
                 strict->object_lifetime_checks += result.object_lifetime_checks;
                 strict->member_access_checks += result.member_access_checks;
                 strict->object_call_checks += result.object_call_checks;
@@ -2831,6 +2841,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         strict->findings.push_back({"CXN0001","duplicate lowered record enum owner slot",path,0,0,true});
                     else it->second.slot=&o;
                 }
+                struct MixedUnionOwner {
+                    const sema::FunctionEntity* function;
+                    const sema::DataMember* active;
+                    const lower::ProgramLowering::ObjectSlotIdentity* slot=nullptr;
+                };
+                std::unordered_map<const sema::VariableEntity*,MixedUnionOwner> mixed_owners;
+                for(const auto& o:checked_objects)if(o.mixed_union_active)
+                    if(!mixed_owners.emplace(o.variable,MixedUnionOwner{o.function,o.mixed_union_active}).second)
+                        strict->findings.push_back({"CXN0001","duplicate checked mixed union owner identity",path,0,0,true});
+                if(!mixed_owners.empty())for(const auto& o:object_slots) {
+                    auto it=mixed_owners.find(o.variable);
+                    if(it==mixed_owners.end())continue;
+                    if(it->second.slot)strict->findings.push_back({"CXN0001","duplicate lowered mixed union owner slot",path,0,0,true});
+                    else it->second.slot=&o;
+                }
                 std::unordered_map<uint32_t,std::unordered_set<lowir::InstId>> unique_integer;
                 for(const auto& actual:integer_operations) {
                     const auto e=pending_integer.find(actual.expression);
@@ -2841,6 +2866,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         actual.instruction<actual.body->instructions.size()&&
                         unique_integer[f->second].insert(actual.instruction).second;
                     lowir::SlotId enum_record_slot=lowir::kNoId;
+                    bool mixed_nested_enum=false;
                     if(valid){
                         const auto& ins=actual.body->instructions[actual.instruction];
                         const auto* src=actual.expression;
@@ -2859,6 +2885,106 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto* c=e->facts->conversion;
                             return c&&c->form==sema::ConversionForm::Standard?c->result:e->facts->type;
                         };
+                        // Independent typed source path and same real LowIR
+                        // slot for the exact immutable active mixed alternative.
+                        struct MixedOrigin {bool applies=false,valid=false,nested=false;lowir::SlotId slot=lowir::kNoId;};
+                        const auto mixed_origin=[&]() -> MixedOrigin {
+                            if(mixed_owners.empty()||!src||src->kind!=syntax::ExprKind::Binary)return {};
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto bare=[](const syntax::Expr* x) {
+                                while(x&&x->kind==syntax::ExprKind::Paren)x=static_cast<const syntax::ParenExpr*>(x)->inner;return x;
+                            };
+                            const auto* member=bare(b.left);
+                            if(!member||member->kind!=syntax::ExprKind::Member||!member->facts||!member->facts->entity||
+                               member->facts->entity->kind!=sema::EntityKind::Variable)return {};
+                            const auto& m=static_cast<const syntax::MemberExpr&>(*member);const auto* base=bare(m.base);
+                            const bool nested=base&&base->kind==syntax::ExprKind::Member;
+                            const auto* root=nested?bare(static_cast<const syntax::MemberExpr*>(base)->base):base;
+                            const auto* v=root&&root->kind==syntax::ExprKind::Id&&root->facts?root->facts->entity:nullptr;
+                            if(!v||v->kind!=sema::EntityKind::Variable)return {};
+                            const auto it=mixed_owners.find(static_cast<const sema::VariableEntity*>(v));
+                            if(it==mixed_owners.end())return {};
+                            MixedOrigin result{true,false,nested};
+                            const auto* cls=sema::ClassOf(v->type);const auto* active=it->second.active;const auto* slot=it->second.slot;
+                            const auto* field=static_cast<const sema::VariableEntity*>(member->facts->entity);
+                            const auto* dm=field->data_member;
+                            if(!active||!active->variable||!cls||!dm||dm->variable!=field||m.op!=TokenKind::OP_DOT||
+                               !root->facts->type||root->facts->type->canonical!=v->type->canonical||root->facts->conversion||
+                               root->facts->category!=sema::ValueCategory::LValue||v->type->cv||it->second.function!=e->second||
+                               !slot||slot->body!=actual.body||slot->slot>=actual.body->slots.size()||
+                               actual.body->slots[slot->slot].type!=lowir::Type::object(16,3)||cls->key!=TokenKind::KW_UNION||
+                               cls->layout!=sema::FactState::Done||cls->size!=16||cls->alignment!=8||active->offset||
+                               !field->type||!member->facts->type||member->facts->type->canonical!=field->type->canonical||
+                               member->facts->category!=sema::ValueCategory::LValue||field->type->cv)return result;
+                            uint64_t offset=0;
+                            if(nested) {
+                                const auto& p=static_cast<const syntax::MemberExpr&>(*base);
+                                const auto* record=sema::ClassOf(active->variable->type);
+                                if(p.op!=TokenKind::OP_DOT||!base->facts||base->facts->entity!=active->variable||
+                                   !base->facts->type||base->facts->type->canonical!=active->variable->type->canonical||
+                                   base->facts->conversion||base->facts->category!=sema::ValueCategory::LValue||
+                                   active->ordinal!=1||!record||!record->scope||record->key!=TokenKind::KW_STRUCT||
+                                   record->member_count!=2||!record->members||record->layout!=sema::FactState::Done||record->size!=16||record->alignment!=8||
+                                   field->owner!=record->scope||dm->ordinal>1||dm->offset!=dm->ordinal*64||
+                                   dm!=(dm->ordinal?record->members->next:record->members))return result;
+                                offset=dm->offset/8;
+                            } else if(active!=dm||active->ordinal||field->owner!=cls->scope||!wide(field->type))return result;
+                            const auto storage=lowering.storage_type(field->type);
+                            if(ins.op!=lowir::Opcode::Compare||ins.type!=storage||ins.flags||
+                               (b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)||!b.right||!b.right->facts)return result;
+                            const auto literal=ins.ops[1];const auto& body=*actual.body;
+                            if(!literal.is(lowir::ValueKind::Integer)||literal.index>=body.literals.size())return result;
+                            const auto& bits=body.literals[literal.index];
+                            if(bits.low!=b.right->facts->value)return result;
+                            if(wide(field->type)) {
+                                const auto* rhs=bare(b.right);
+                                if(storage!=lowir::Type::scalar(lowir::TypeKind::I64)||
+                                   !rhs||rhs->kind!=syntax::ExprKind::Literal||!rhs->facts||rhs->facts->entity||
+                                   rhs->facts->category!=sema::ValueCategory::PRValue||!wide(rhs->facts->type)||
+                                   !wide(effective(b.left))||!wide(effective(b.right))||
+                                   effective(b.left)->unqualified->canonical!=effective(b.right)->unqualified->canonical||
+                                   field->type->unqualified->canonical!=rhs->facts->type->unqualified->canonical||
+                                   rhs->facts->value!=bits.low)return result;
+                                const auto& source_literal=static_cast<const syntax::LiteralExpr&>(*rhs);
+                                if(source_literal.floating||source_literal.imaginary||source_literal.bit_int||source_literal.has_string_value)
+                                    return result;
+                                // The actual 64-bit lowering builder sign-extends its
+                                // width-neutral integer literal to both words. Verify
+                                // that representation, not a zero high word for U64.
+                                if(bits.high!=((bits.low>>63)?UINT64_MAX:uint64_t(0)))return result;
+                            } else if(bits.high)return result;
+                            const auto def=[&](lowir::Value value,lowir::Type type,lowir::Opcode opcode) {
+                                if(!value.is(lowir::ValueKind::Temp)||value.index>=body.temps.size())return lowir::kNoId;
+                                const auto& t=body.temps[value.index];
+                                if(t.type!=type||t.def>=body.instructions.size())return lowir::kNoId;
+                                const auto& i=body.instructions[t.def];
+                                return i.op==opcode&&i.result==value.index?t.def:lowir::kNoId;
+                            };
+                            const auto ptr=lowir::Type::scalar(lowir::TypeKind::Ptr);
+                            const auto load=def(ins.ops[0],storage,lowir::Opcode::Load);
+                            if(load==lowir::kNoId)return result;
+                            const auto& li=body.instructions[load];
+                            if(li.type!=storage||(li.flags&~lowir::IF_TYPED)||li.extra_count||li.next!=actual.instruction||
+                               li.ops[1].kind!=lowir::ValueKind::None||li.ops[2].kind!=lowir::ValueKind::None)return result;
+                            const auto index=[&](lowir::Value input,uint64_t off,lowir::InstId next) {
+                                const auto id=def(input,ptr,lowir::Opcode::Index);
+                                if(id==lowir::kNoId)return id;
+                                const auto& i=body.instructions[id];const auto v=i.ops[1];
+                                if(i.type!=lowir::Type::scalar(lowir::TypeKind::I8)||i.sub!=ir_model::IPK_FIELD||
+                                   i.index_bounds()!=lowir::IndexBounds::InBounds||i.flags||i.extra_count||i.next!=next||
+                                   i.ops[2].kind!=lowir::ValueKind::None||!v.is(lowir::ValueKind::Integer)||
+                                   v.index>=body.literals.size()||body.literals[v.index].high||body.literals[v.index].low!=off)return lowir::kNoId;
+                                return id;
+                            };
+                            auto first=index(li.ops[0],offset,load);if(first==lowir::kNoId)return result;
+                            if(nested){first=index(body.instructions[first].ops[0],0,first);if(first==lowir::kNoId)return result;}
+                            const auto addr=def(body.instructions[first].ops[0],ptr,lowir::Opcode::Addr);
+                            if(addr==lowir::kNoId)return result;
+                            const auto& ad=body.instructions[addr];
+                            if(!ad.ops[0].is(lowir::ValueKind::Slot)||ad.ops[0].index!=slot->slot||ad.next!=first||
+                               ad.flags||ad.extra_count||ad.ops[1].kind!=lowir::ValueKind::None||ad.ops[2].kind!=lowir::ValueKind::None)return result;
+                            result.valid=true;result.slot=slot->slot;return result;
+                        }();
                         if(src&&src->facts&&src->facts->type&&src->kind==syntax::ExprKind::Cast&&
                            ins.op==lowir::Opcode::Convert) {
                             const auto& cast=static_cast<const syntax::CastExpr&>(*src);
@@ -2888,6 +3014,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             // enum member and its observed slot/field/load chain.
                             const bool param_lhs=param&&param->kind==sema::EntityKind::Parameter&&param->owner==e->second->scope;
                             const auto record_lhs=[&]() -> bool {
+                                if(mixed_origin.applies) {
+                                    if(!mixed_origin.valid||!mixed_origin.nested)return false;
+                                    enum_record_slot=mixed_origin.slot;mixed_nested_enum=true;return true;
+                                }
                                 if(!lhs||lhs->kind!=sema::TypeKind::Enum||!param||param->kind!=sema::EntityKind::Variable)return false;
                                 const auto bare=[](const syntax::Expr* x) {
                                     while(x&&x->kind==syntax::ExprKind::Paren)x=static_cast<const syntax::ParenExpr*>(x)->inner;
@@ -2965,7 +3095,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
                             const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
                             const bool signed_cmp=signed_wide(lhs)&&signed_wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
-                            valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
+                            valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags&&
+                                (!mixed_origin.applies||mixed_origin.valid);
                             if(signed_cmp) {
                                 using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
                                 switch(b.op) {case TokenKind::OP_LT:expected=C::Lt;break;case TokenKind::OP_LE:expected=C::Le;break;
@@ -3010,7 +3141,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         }
                     }
                     if(!valid)strict->findings.push_back({"CXN0001","typed integer operation differs from actual lowered identity",path,0,0,true});
-                    else {integer_functions->at(f->second).push_back({actual.instruction,enum_record_slot});pending_integer.erase(e);}
+                    else {integer_functions->at(f->second).push_back({actual.instruction,enum_record_slot,mixed_nested_enum});pending_integer.erase(e);}
                 }
                 for(const auto& [expr,fn]:pending_integer)if(expr) {
                     const auto loc=expr->location;
@@ -3122,6 +3253,52 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
                     auto& dest=(*strict_objects)[e->second];
+                    const auto mixed=mixed_owners.find(o.variable);
+                    if(mixed!=mixed_owners.end()) {
+                        // Re-establish actual active-alternative layout from
+                        // source identities and physical slot. ONLY active
+                        // disjoint scalar cells, not overlapping union facts.
+                        const auto* active=mixed->second.active;
+                        const auto* f=cls->templ;
+                        const auto* value=cls->members;const auto* error=value?value->next:nullptr;
+                        const auto wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!t->cv&&
+                                t->fundamental==FundamentalType::UnsignedLongInt&&t->target==target_model::Target::Linux&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
+                        const auto i64=lowir::Type::scalar(lowir::TypeKind::I64),u8=lowir::Type::scalar(lowir::TypeKind::U8);
+                        bool ok=cls->key==TokenKind::KW_UNION&&physical==lowir::Type::object(16,3)&&cls->member_count==2&&
+                            value&&error&&!error->next&&(active==value||active==error)&&f&&f->argument_count==2&&f->arguments&&
+                            value->variable&&error->variable&&value->variable->name&&error->variable->name&&
+                            value->variable->type&&error->variable->type&&f->arguments[0]&&f->arguments[1]&&
+                            value->variable->type->canonical==f->arguments[0]->canonical&&error->variable->type->canonical==f->arguments[1]->canonical&&
+                            !value->ordinal&&error->ordinal==1&&!value->offset&&!error->offset&&wide(value->variable->type)&&
+                            lowering.storage_type(value->variable->type)==i64;
+                        const auto* record=ok?sema::ClassOf(error->variable->type):nullptr;
+                        const auto* kind=record?record->members:nullptr;const auto* index=kind?kind->next:nullptr;
+                        const auto* kt=kind&&kind->variable?kind->variable->type:nullptr;
+                        const auto* en=kt&&kt->kind==sema::TypeKind::Enum&&kt->entity&&kt->entity->kind==sema::EntityKind::Enum?
+                            static_cast<const sema::EnumEntity*>(kt->entity):nullptr;
+                        ok=ok&&record&&record->key==TokenKind::KW_STRUCT&&record->layout==sema::FactState::Done&&
+                           record->size==16&&record->alignment==8&&record->member_count==2&&kind&&index&&!index->next&&
+                           !kind->ordinal&&index->ordinal==1&&!kind->offset&&index->offset==64&&kind->variable->name&&
+                           index->variable&&index->variable->name&&wide(index->variable->type)&&
+                           en&&en->defined&&en->scoped&&en->fixed&&!kt->cv&&en->type&&kt->canonical==en->type->canonical&&
+                           en->underlying&&en->underlying->kind==sema::TypeKind::Fundamental&&
+                           en->underlying->fundamental==FundamentalType::UnsignedChar&&
+                           en->underlying->target==target_model::Target::Linux&&FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)==1&&
+                           lowering.storage_type(kt)==u8&&lowering.storage_type(index->variable->type)==i64;
+                        if(!ok){object_error("mixed active union disagrees with exact actual local layout");continue;}
+                        if(active==value) {
+                            dest.push_back({o.slot,0,i64,value->variable->name->spelling});
+                            ++strict->mixed_union_value_regions;
+                        }else {
+                            dest.push_back({o.slot,0,u8,kind->variable->name->spelling,false,true});
+                            dest.push_back({o.slot,8,i64,index->variable->name->spelling,false,true});
+                            ++strict->mixed_union_error_enum_regions;++strict->mixed_union_error_u64_regions;
+                        }
+                        objects.erase(it);continue;
+                    }
                     if(wide_record_objects.contains(o.variable)) {
                         // Independent physical check of only the exact source
                         // marked shape. No generic enum/64-bit region bypass.

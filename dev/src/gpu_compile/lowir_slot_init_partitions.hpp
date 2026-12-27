@@ -23,6 +23,7 @@ struct LowirObjectFieldRegion {
     lowir::Type type;
     std::string name;
     bool array_element=false; // exact source-checked contiguous scalar array cell
+    bool mixed_nested=false; // exact checked active two-field mixed record, depth two only
 };
 
 struct LowirSlotInitPartitions {
@@ -30,7 +31,7 @@ struct LowirSlotInitPartitions {
     std::string unsupported;
     std::uint32_t unsupported_inst = UINT32_MAX;
     std::size_t closed_alias_reads = 0;
-    std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0;
+    std::size_t object_regions = 0, object_field_reads = 0, object_field_writes = 0, mixed_nested_projections=0;
     std::size_t mutable_alias_writes=0;
     std::unordered_map<uint32_t,std::pair<std::size_t,std::size_t>> tls_uses;
     std::size_t tls_addresses=0;
