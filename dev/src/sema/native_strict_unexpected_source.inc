@@ -152,6 +152,7 @@
            own[0]->copy->members[0]!=own[0]->concrete||own[0]->copy->members[1]!=own[1]->concrete||
            !same_type(own[1]->argument,x.argument))return;
         expected_provider_primary_[0]=own[0];expected_provider_primary_[1]=own[1];
+        expected_provider_plan_=plan;
     }
     bool expected_provider_unexpected_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* x=expected_provider_unexpected_;
@@ -497,6 +498,62 @@
         expected_provider_layout_object_=v;expected_provider_layout_location_=s.location;
         ++out_.expected_provider_layout_objects;out_.expected_provider_layout_queries+=6;
         return true;
+    }
+    bool expected_provider_function_source(const FunctionEntity* f,const Definition& d) {
+        if(summaries_||allocation_role_||unexpected_enrolled_||!expected_provider_primary_[0]||
+           !expected_provider_primary_[1]||!expected_provider_layout_object_||
+           out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
+           out_.expected_provider_unexpected_selections!=2||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_declarations!=1||
+           out_.expected_provider_declaration_aliases!=2||out_.expected_provider_alias_prototypes!=2||
+           out_.expected_provider_identity_assertions!=1||out_.expected_provider_layout_objects!=1||
+           out_.expected_provider_layout_queries!=6||order_.size()!=3||definitions_.size()!=3||
+           !f||f->owner!=graph_.global||!f->defined||f->member||f->templated||f->instantiated||
+           f->is_constexpr||f->is_consteval||f->deleted||f->constructor||f->destructor||
+           f->c_linkage||f->internal_linkage||f->default_arguments||!f->scope||f->scope->entity!=f||
+           !f->body||d.body!=f->body||!f->body->body||f->body->try_block||f->body->ctor_initializer||
+           f->body->body->items.size!=1||!f->type||!f->type->canonical)return false;
+        const auto* sig=f->type->canonical;
+        if(!expected_provider_plain_function(sig,1)||!checked_type(sig)||
+           !same_type(sig->element,expected_provider_primary_[0]->owner->type)||
+           !same_type(sig->params[0],expected_provider_primary_[0]->argument))return false;
+        // Reconcile the entire actual collected function set, not just a
+        // selected name or coincidentally shaped return site.
+        for(const auto* actual:order_) {
+            unsigned matches=0;
+            for(const auto& p:expected_provider_plan_.returns)matches+=p.function==actual;
+            if(matches!=1)return false;
+        }
+        for(unsigned i=0;i<expected_provider_plan_.returns.size();++i) {
+            const auto& p=expected_provider_plan_.returns[i];
+            if(p.function!=f)continue;
+            const uint8_t bit=uint8_t(1u<<i);
+            if((expected_provider_function_mask_&bit)||!p.statement||
+               p.statement->kind!=StmtKind::Return||f->body->body->items[0]!=p.statement||
+               p.result!=expected_provider_primary_[0]->owner||
+               !p.parameter||p.parameter->kind!=EntityKind::Parameter||p.parameter->owner!=f->scope||
+               !p.parameter->name||!same_type(p.parameter->type,sig->params[0])||
+               !p.value||p.value->kind!=ExprKind::Id||!p.value->facts||p.value->facts->entity!=p.parameter||
+               !p.outer||!p.storage||!p.tag||!p.active||!p.dtors[0]||!p.dtors[1]||!p.dtors[2])return false;
+            const auto* param=graph_.names.find(f->scope,p.parameter->name);
+            if(!param||!param->value||param->value->entity!=p.parameter||
+               param->value->declared_in!=f->scope||!same_type(param->value->type,sig->params[0]))return false;
+            const bool error=p.enumerator!=nullptr;
+            if(error) {
+                if(!p.inner||!p.getter||!p.copy||!p.kind||!p.index||!p.dtors[3]||
+                   !p.enumerator->facts||p.enumerator->facts->category!=ValueCategory::PRValue)return false;
+            }else if(p.inner||p.getter||p.copy||p.kind||p.index||p.dtors[3])return false;
+            // The retained complete actual provider plan independently
+            // checked the selected outer/inner constructor bodies,
+            // trivial destruction, active member/tag and all operands.
+            // Nothing here constitutes a runtime call or return ABI proof.
+            expected_provider_function_mask_|=bit;
+            ++out_.expected_provider_source_functions;
+            ++out_.expected_provider_source_returns;
+            if(error)++out_.expected_provider_source_errors;else ++out_.expected_provider_source_values;
+            return true;
+        }
+        return false;
     }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;

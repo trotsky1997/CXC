@@ -114,6 +114,7 @@ struct NativeStrictScopeResult
     std::size_t expected_provider_declaration_aliases=0,expected_provider_alias_prototypes=0;
     std::size_t expected_provider_identity_assertions=0;
     std::size_t expected_provider_layout_objects=0,expected_provider_layout_queries=0;
+    std::size_t expected_provider_source_functions=0,expected_provider_source_returns=0,expected_provider_source_errors=0,expected_provider_source_values=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;

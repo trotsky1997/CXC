@@ -118,6 +118,8 @@ class Check {
     const FunctionEntity* expected_provider_alias_prototypes_[2]={};
     const VariableEntity* expected_provider_layout_object_=nullptr;
     uint32_t expected_provider_layout_location_=UINT32_MAX;
+    NativeExpectedProviderPlan expected_provider_plan_{};
+    uint8_t expected_provider_function_mask_=0;
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
@@ -2989,6 +2991,12 @@ public:
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
+            if(out_.findings.empty()&&expected_provider_function_source(f,definition)) {
+                // Exact independent whole-body source checker covers this
+                // one actual Return. No runtime/ABI or machine permission:
+                // required source-pending and physical data findings below.
+                continue;
+            }
             const auto admitted_value=[&](const Type* t,bool allow_void=false) {
                 return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&(wide_unsigned(t)||wide_signed(t)));
             };
@@ -3083,6 +3091,12 @@ public:
                 }
             }
         }
+        if(expected_provider_function_mask_&&
+           (expected_provider_function_mask_!=7||out_.expected_provider_source_functions!=3||
+            out_.expected_provider_source_returns!=3||out_.expected_provider_source_errors!=2||
+            out_.expected_provider_source_values!=1||out_.expected_return_source_enrollments!=3||
+            out_.expected_source_pending!=3||out_.expected_provider_layout_objects!=1||!expected_provider_layout_object_))
+            unknown(UINT32_MAX,"expected provider function source reconciliation failed");
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }

@@ -530,6 +530,23 @@ public:
 
 } // namespace std
 
+namespace std {
+// Exact selected byte owner equality required by the binary tuple
+// consumer. Ordinary live elements only, never unused capacity, owner
+// addresses or object representation. No generic vector relation.
+inline bool operator==(const vector<unsigned char,allocator<unsigned char>>& left,
+                       const vector<unsigned char,allocator<unsigned char>>& right) noexcept {
+    static_assert(cx::rt::finite_vector_detail::supported<unsigned char>::value,
+                  "unsupported selected Native vector byte lifetime");
+    if(left.size()!=right.size())return false;
+    const size_t count=left.size();
+    for(size_t i=0;i<count;++i)
+        if(left[i]!=right[i])return false;
+    return true;
+}
+
+} // namespace std
+
 // The distinct selected packed specialization is not admitted by the
 // generic contiguous object owner above.
 #include <cx/native_vector_bool.hpp>

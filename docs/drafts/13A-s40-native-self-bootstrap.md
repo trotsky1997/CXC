@@ -2530,3 +2530,37 @@ actual original includes crossed stable_sort to next append refusal,
 no full formatter source promotion. Stages original3143B actual
 same CP98 ordinary accepted47784B2.036618534s, remaining flow_cpu/
 classify_cpu demands, no solver/link/target. No full Native generation.
+
+
+### CP102: whole provider source-only rule and genuine selected byte-vector comparison
+
+Actual independently coherent CP101 source-set32750B, exact rule8
+and vector33789B, 9/9 differing, actual isolated toolchain401983B
+(canonical combined402130B untouched), maintenance6 CXX/link1
+23.068403695s compiler37131952B stamps3; SDK37858447B .713079175s.
+Ten actual fail-closed source controls: provider .266520422s new
+3 functions/3 returns/2 errors/1 value, layout1/6 pending3, mandatory
+physical layout/ABI plus three return physical/lifetime pending
+findings, first provider4:12. All negatives new0, duplicate layout
+.265841541s, wrong order .250033148s, duplicate identity .267656055s,
+duplicate alias .269611641s, void .278901888s, prior structural
+.241314564/.225022497s, whole provider extra statement .317357159s
+prior enrollment3 but new0; contradictory .288867580s semantic
+assertion failed. No object or physical admission.
+Actual selected byte-vector equality direct positive accepted then
+observer tuple path mismatch, exact missing-only resume no compile
+replay cumulative7/7, installed3/3 target42, exact two maps638B,
+ELF48744B. Actual prior CP100 vendor input correlation ordinary
+4/4 compile6.473585579s ELF505168B,111 inputs1377056B/2905 probes,
+link3.095013014s17obj5712reloc143760B target42 1.342034038s,
+actual2/20 controls,544 paired maps41949B, explicit requested0/
+typed work0, Strict refusal4.576211583s. Actual fixture consumes
+standalone helper only, not production obligation; no main.
+Actual include-sort stable direct prior proof and now counted
+reconstruction boundary/pass original5059B ordinary ELF99040B
+2.987777988s58 deps strong plan_include_sort and retained lex_cpp,
+bounded compile-only verified, no full formatter/link. Actual migrated
+pptoken original1773B refused iostream1:2 .802849054s, migration
+pending. Actual same CP98 stages_cpu5294B accepted116688B
+6.713965258s, four retained provider closure only, solver fixture
+pending. No full Native generation or product/ABI/Strict admission.
