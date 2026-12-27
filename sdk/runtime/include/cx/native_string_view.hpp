@@ -115,6 +115,58 @@ public:
         // and rejects null with the same actual fail-closed guard.
         return ends_with(basic_string_view(suffix));
     }
+    // Counted byte-set search. Reuse the actual character-traits find
+    // kernel for membership; no owning copy or pointer arithmetic on
+    // an empty view. Forward starts at pos, reverse clamps to size-1.
+    constexpr size_type find_first_of(basic_string_view set,size_type pos=0) const noexcept {
+        if(set.empty())return npos;
+        for(size_type i=pos;i<count_;++i)
+            if(traits_type::find(set.pointer_,set.count_,pointer_[i]))return i;
+        return npos;
+    }
+    constexpr size_type find_last_of(basic_string_view set,size_type pos=npos) const noexcept {
+        if(!count_||set.empty())return npos;
+        size_type i=pos<count_?pos:count_-1;
+        for(;;) {
+            if(traits_type::find(set.pointer_,set.count_,pointer_[i]))return i;
+            if(i==0)return npos;
+            --i;
+        }
+    }
+    constexpr size_type find_first_not_of(basic_string_view set,size_type pos=0) const noexcept {
+        if(pos>=count_)return npos;
+        if(set.empty())return pos;
+        for(size_type i=pos;i<count_;++i)
+            if(!traits_type::find(set.pointer_,set.count_,pointer_[i]))return i;
+        return npos;
+    }
+    constexpr size_type find_first_of(char c,size_type pos=0) const noexcept {
+        return find_first_of(basic_string_view(&c,1),pos);
+    }
+    constexpr size_type find_last_of(char c,size_type pos=npos) const noexcept {
+        return find_last_of(basic_string_view(&c,1),pos);
+    }
+    constexpr size_type find_first_not_of(char c,size_type pos=0) const noexcept {
+        return find_first_not_of(basic_string_view(&c,1),pos);
+    }
+    constexpr size_type find_first_of(const char* text,size_type pos=0) const noexcept {
+        return find_first_of(basic_string_view(text),pos);
+    }
+    constexpr size_type find_last_of(const char* text,size_type pos=npos) const noexcept {
+        return find_last_of(basic_string_view(text),pos);
+    }
+    constexpr size_type find_first_not_of(const char* text,size_type pos=0) const noexcept {
+        return find_first_not_of(basic_string_view(text),pos);
+    }
+    constexpr size_type find_first_of(const char* text,size_type pos,size_type n) const noexcept {
+        return find_first_of(basic_string_view(text,n),pos);
+    }
+    constexpr size_type find_last_of(const char* text,size_type pos,size_type n) const noexcept {
+        return find_last_of(basic_string_view(text,n),pos);
+    }
+    constexpr size_type find_first_not_of(const char* text,size_type pos,size_type n) const noexcept {
+        return find_first_not_of(basic_string_view(text,n),pos);
+    }
     // Throwing at()/substr() deliberately absent until typed
     // out_of_range is supported by the selected runtime.
 };

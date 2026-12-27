@@ -12,8 +12,8 @@
 // member's lifetime, including a value/error state transition. No generic
 // nontrivial ownership, monadic functions or typed bad_expected_access.
 namespace cx::rt::native_expected_detail {
-struct value_tag {};
-struct error_tag {};
+enum class value_tag : unsigned char { select };
+enum class error_tag : unsigned char { select };
 
 template<class T,class E> union storage {
     T value;
@@ -55,11 +55,11 @@ public:
     using error_type=E;
     using unexpected_type=unexpected<E>;
     constexpr expected() noexcept requires (noexcept(T{}))
-        : storage_(cx::rt::native_expected_detail::value_tag{}),has_(true) {}
+        : storage_(cx::rt::native_expected_detail::value_tag::select),has_(true) {}
     constexpr expected(const T& value) noexcept
-        : storage_(cx::rt::native_expected_detail::value_tag{},value),has_(true) {}
+        : storage_(cx::rt::native_expected_detail::value_tag::select,value),has_(true) {}
     constexpr expected(const unexpected<E>& error) noexcept
-        : storage_(cx::rt::native_expected_detail::error_tag{},error.error()),has_(false) {}
+        : storage_(cx::rt::native_expected_detail::error_tag::select,error.error()),has_(false) {}
     constexpr expected(const expected&) noexcept=default;
     constexpr expected& operator=(const expected&) noexcept=default;
     constexpr bool has_value() const noexcept { return has_; }

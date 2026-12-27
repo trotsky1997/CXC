@@ -869,3 +869,38 @@ compiled and rich consumer1074320 B/internal20objects16106reloc
 Source/drafts and actual raw preserved separately as incomplete;
 not in this verified source snapshot or maintenance producer.
 No full Native generation.
+
+## CP46 checked writer integration and selected role refresh
+
+Actual preceding CP45 incomplete writer raw retained separately.
+Exact checked-lambda writer causal compile538784 B/166 IDs573568 B/
+4.903991761 s,changed consumer1103800 B/164 IDs489803 B/
+4.899067984 s,internal20objects16381reloc434560 B1.391312469 s,
+target42 1.155140595 s,actual31480 B exact bytes/1642 writes,
+198 matched mappings/releases203286 B zero outstanding,4 nested
+cap+9 old controls. Actual retained type-columns and projected
+policy objects unchanged, no adapter linked or Strict claim.
+Distinct original now separated analyzer39834 B matching final
+CP45 Native Strict CPU compile-only rc1 6.126429945 s first source
+267:46–69 no viable call,no object/link/target/GPU. No full analyzer
+proof. Verified 33 differing coherent paths, first actual6 CXX+
+attempted link18.357520972 s rc2 from omitted write_lowir_facts_json
+maintenance source inventory,prior producer36133752 B retained;
+exact two Make source lists+observer no-action .361760800 s four
+roles exactly once. Exact3 differing continuation2 CXX+link
+8.247141931 s/36201576 B,stamps3 unchanged,six compiled objects
+retained. Matching install .657804254 s/36857554 B,selected49
+unchanged. Actual source view6/6 (1536 byte results,zero maps),
+assignment5/5 (91 assertions),tags5/5 (ordinary constructor/layout
+and negatives),matching installed positives each3/3; no prior
+direct/negative gate repeat.
+Causal actual original main3.866059774 s rc1 json.hpp4045:24
+is_integral missing,formatter2.217753611 s rc1 source40:27–32
+gap.substr no member, cxrt4.109016353 s rc1 native_expected.hpp18:1
+union storage template,64 complete0 omitted,expected8→6, no objects/
+link/target. Runtime union not admitted.
+Independent number_literal.cpp changed cfloat source causal direct
+rc1 2.392388634 s next written526:6 std::memchr undeclared,
+no object, text_literal unattempted, source/runner/doc separate
+incomplete scope not included in this producer/source snapshot.
+No full Native generation.

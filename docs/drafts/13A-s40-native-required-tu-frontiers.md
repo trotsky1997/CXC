@@ -583,3 +583,22 @@ archived separately incomplete,not verified producer/source
 scope. No link replay or claim of complete writer/Strict.
 Selected expected type-only scope crossed to runtime class
 declaration, actual original cxrt no object. No full Native generation.
+
+## CP46 actual checked writer and original analyzer
+
+Actual CP45 previously incomplete writer corrected exact checked
+lambda returns: matching retained final CP44 ordinary writer
+538784 B,consumer1103800 B,internal20 objects16381 relocs434560 B,
+target42 1.155140595 s,31480 B exact paired output/1642 writes,
+198 matched maps/releases203286 B zero outstanding,4 nested and9
+old caps,retained projected policy/type-columns only. No adapter
+linked/full analyzer or Strict proof. Distinct now separated
+original lowir_facts.cpp39834 B flags[] matching final CP45 Strict
+CPU compile-only6.126429945 s rc1 first source267:46–69 no viable
+function for call,no object/link/target/GPU. Exact maintenance source
+inventory missing split writer/adapter fixed,6 initial CXX objects
+retained,2 newly needed CXX and actual link done,3 stamps unchanged.
+Distinct original formatter ordinary advances find_first_of to
+gap.substr no member,no object. Independent changed number_literal
+ordinary crosses cfloat to memchr, no object; text unattempted and
+separate incomplete source. No full Native generation.

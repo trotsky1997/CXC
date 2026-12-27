@@ -21,6 +21,14 @@ template<class From,class To> struct is_convertible : bool_constant<__is_convert
 // Default construction is the same check with an empty argument pack.
 template<class T,class... Args> struct is_constructible : bool_constant<__is_constructible(T,Args...)> {};
 template<class T> struct is_default_constructible : is_constructible<T> {};
+// Actual unevaluated assignment and ordinary reference collapsing. The
+// compiler's non-referenceable transforms preserve void/qualified functions;
+// those cannot satisfy the underlying assignment expression.
+template<class T,class U> struct is_assignable : bool_constant<__is_assignable(T,U)> {};
+template<class T> struct is_move_assignable :
+    is_assignable<__add_lvalue_reference(T),__add_rvalue_reference(T)> {};
+template<class T> struct is_copy_assignable :
+    is_assignable<__add_lvalue_reference(T),__add_lvalue_reference(const T)> {};
 using cx::rt::remove_reference;
 using cx::rt::remove_reference_t;
 // Genuine Native reference transformation: collapse reference types and

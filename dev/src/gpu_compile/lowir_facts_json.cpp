@@ -1,0 +1,885 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "gpu_compile/lowir_facts.hpp"
+#include "gpu_compile/native_strict_lifetime_policy.hpp"
+#include "support/dump_output.h"
+#include "support/quoted_byte_runs.h"
+#if __STDC_HOSTED__
+#include "../../../sdk/runtime/include/cx/native_decimal_tail.hpp" // maintenance source identity
+#else
+#include <cx/native_decimal_tail.hpp> // selected Native canonical identity
+#endif
+#include <stdexcept>
+#include <utility>
+
+namespace cxc { namespace gpu_compile {
+namespace {
+using cxc::support::byte_output::write_report;
+
+// One renderer, two actual destinations: a borrowed concrete output or
+// the bounded caller-owned string staging required by resident reports.
+// On failure no further bytes are written. No stream ABI or ownership transfer.
+class FactJsonSink {
+    cxc::support::DumpOutput* stream_=nullptr;
+    std::string* text_=nullptr;
+    std::size_t remaining_=0;
+    bool ok_=true;
+public:
+    explicit FactJsonSink(cxc::support::DumpOutput& stream):stream_(&stream) {}
+    FactJsonSink(std::string& text,std::size_t limit):text_(&text),remaining_(limit) {}
+    FactJsonSink(const FactJsonSink&)=delete;
+    FactJsonSink& operator=(const FactJsonSink&)=delete;
+    bool good() const {return ok_ && (!stream_ || cxc::support::byte_output::good(*stream_));}
+    bool write(const char* data,std::size_t count) {
+        if(!good() || (!data && count)) return ok_=false;
+        if(!count) return true;
+        if(stream_) return ok_=cxc::support::byte_output::write_data(*stream_,data,count);
+        if(count>remaining_) return ok_=false;
+        text_->append(data,count);remaining_-=count;return true;
+    }
+};
+// ADL supplies the two actual counted byte primitives to the existing
+// byte_output::write_report and its typed part dispatch.
+bool write_data(FactJsonSink& output,const char* bytes,std::size_t count) {
+    return output.write(bytes,count);
+}
+bool write_number(FactJsonSink& output,unsigned long long value) {
+    char digits[21];const auto first=cx::rt::native_decimal_tail(digits,value,false);
+    return output.write(digits+first,21-first);
+}
+bool write_number(FactJsonSink& output,long long value) {
+    const bool negative=value<0;
+    const auto magnitude=negative?0ULL-static_cast<unsigned long long>(value):static_cast<unsigned long long>(value);
+    char digits[21];const auto first=cx::rt::native_decimal_tail(digits,magnitude,negative);
+    return output.write(digits+first,21-first);
+}
+
+const char* device_name(Device device) { return device==Device::cpu?"cpu":device==Device::gpu?"gpu":"auto"; }
+const char* state_name(FactState state) {
+    switch(state) { case FactState::computed:return "computed"; case FactState::empty:return "empty"; case FactState::unsupported:return "unsupported"; case FactState::error:return "error"; }
+    return "error";
+}
+bool quote_data(FactJsonSink& output,const char* data,std::size_t size) {
+    auto emit=[&](const char* part,std::size_t count){return output.write(part,count);};
+    auto raw_high=[](std::size_t)->std::size_t{return 1;};
+    return cxc::support::emit_quoted_bytes(emit,data,size,cxc::support::QuoteControls::short_lf_cr_tab,raw_high);
+}
+bool quote(FactJsonSink& output,const std::string& text) {
+    return quote_data(output,text.data(),text.size());
+}
+bool quote(FactJsonSink& output,const char* text) {
+    return quote_data(output,text,std::char_traits<char>::length(text));
+}
+template<class T> bool numbers(FactJsonSink& output,const std::vector<T>& values) {
+    { if(!write_report(output, '[')) return false; }
+    for (std::size_t i=0;i<values.size();++i) { if(i) { if(!write_report(output, ',')) return false; } { if(!write_report(output, static_cast<std::uint64_t>(values[i]))) return false; } }
+    { if(!write_report(output, ']')) return false; }
+    return output.good();
+}
+bool id_or_null(FactJsonSink& output,std::uint32_t id) { if(id==lowir::kNoId) { if(!write_report(output, "null")) return false; } else { if(!write_report(output, id)) return false; }     return output.good();
+}
+bool stage_fields(FactJsonSink& output,const FactStage& stage) {
+    { if(!write_report(output, "\"status\":")) return false; } { if(!quote(output,state_name(stage.state))) return false; } { if(!write_report(output, ",\"requested\":")) return false; } { if(!quote(output,device_name(stage.requested))) return false; }
+    { if(!write_report(output, ",\"device\":")) return false; } if(stage.completed) { if(!quote(output,device_name(stage.used))) return false; } else { if(!write_report(output, "null")) return false; }
+    { if(!write_report(output, ",\"attempted\":", (stage.attempted?"true":"false"), ",\"completed\":", (stage.completed?"true":"false"), ",\"fallback\":", (stage.fallback?"true":"false"))) return false; }
+    if(!stage.message.empty()) { { if(!write_report(output, ",\"message\":")) return false; } { if(!quote(output,stage.message)) return false; } }
+    return output.good();
+}
+const char* source_name(LowIrValueSource source) {
+    switch(source) { case LowIrValueSource::temporary:return "temporary"; case LowIrValueSource::slot:return "slot"; case LowIrValueSource::parameter:return "parameter"; case LowIrValueSource::result:return "result"; }
+    return "unknown";
+}
+const char* fold_status(FoldStatus status) { return status==FoldStatus::folded?"folded":status==FoldStatus::overflow?"overflow":"invalid"; }
+bool effect_domain_json(FactJsonSink& output,const LowirEffectDomain& effect) {
+    { if(!write_report(output, "{\"observedLocalReads\":", (effect.local_reads?"true":"false"), ",\"observedLocalWrites\":", (effect.local_writes?"true":"false"), ",\"mayReadNonlocalMemory\":", (effect.nonlocal_reads?"true":"false"), ",\"mayWriteNonlocalMemory\":", (effect.nonlocal_writes?"true":"false"), ",\"hasCalls\":", (effect.calls?"true":"false"), ",\"mayUnwind\":", (effect.may_unwind?"true":"false"), ",\"mayHaveAtomicOperations\":", (effect.atomics?"true":"false"), ",\"hasExplicitThrow\":", (effect.explicit_throw?"true":"false"), ",\"hasExplicitResume\":", (effect.explicit_resume?"true":"false"), ",\"hasDeclaredNoReturnCall\":", (effect.declared_noreturn_call?"true":"false"), '}')) return false; }
+    return output.good();
+}
+bool effect_counts_json(FactJsonSink& output,const LowirEffectSummary& effect) {
+    { if(!write_report(output, "{\"localReads\":", effect.local_reads, ",\"localWrites\":", effect.local_writes, ",\"unknownReads\":", effect.unknown_reads, ",\"unknownWrites\":", effect.unknown_writes, ",\"calls\":", effect.calls, ",\"unknownCalls\":", effect.unknown_calls, ",\"atomicOperations\":", effect.atomic_operations, ",\"mayUnwindCalls\":", effect.may_unwind_calls, '}')) return false; }
+    return output.good();
+}
+const char* effect_call_kind(LowirCallTargetKind kind) {
+    switch(kind) {
+    case LowirCallTargetKind::defined_function:return "defined-function";
+    case LowirCallTargetKind::external_function:return "external-function";
+    case LowirCallTargetKind::unresolved:return "unresolved";
+    case LowirCallTargetKind::indirect:return "indirect";
+    }
+    return "unresolved";
+}
+
+bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::string& input_name) {
+    { if(!write_report(output, "{\"schema\":\"cxc.gpu-stage.v1\",\"stage\":\"lowir-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":", (facts.ok?"true":"false"), ",\"complete\":", (facts.complete?"true":"false"), ",\"optimizationChanged\":false,\"loweringDevice\":\"cpu\",\"requested\":")) return false; }
+    { if(!quote(output,device_name(facts.requested))) return false; } { if(!write_report(output, ",\"target\":")) return false; } { if(!quote(output,target_model::spelling(facts.target))) return false; }
+    { if(!write_report(output, ",\"input\":")) return false; } { if(!quote(output,input_name)) return false; }
+    { if(!write_report(output, ",\"callGraph\":{\"functions\":")) return false; }{ if(!numbers(output,facts.call_graph.functions)) return false; }
+    { if(!write_report(output, ",\"edges\":[")) return false; }
+    for(std::size_t i=0;i<facts.call_graph.edges.size();++i){
+        if(i){ if(!write_report(output, ',')) return false; }const auto& edge=facts.call_graph.edges[i];
+        { if(!write_report(output, "{\"caller\":", edge.caller, ",\"callee\":")) return false; }{ if(!id_or_null(output,edge.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", edge.instruction, ",\"targetKind\":", unsigned(edge.target_kind), ",\"recursive\":", (i<facts.call_graph.recursive_edges.size()&&facts.call_graph.recursive_edges[i]?"true":"false"), '}')) return false; }
+    }
+    { if(!write_report(output, "],\"components\":[")) return false; }
+    for(std::size_t i=0;i<facts.call_graph.components.size();++i){
+        if(i){ if(!write_report(output, ',')) return false; }const auto& c=facts.call_graph.components[i];
+        { if(!write_report(output, "{\"recursive\":", (c.kind==LowirCallComponentKind::recursive?"true":"false"), ",\"functions\":")) return false; }{ if(!numbers(output,c.functions)) return false; }{ if(!write_report(output, '}')) return false; }
+    }
+    const auto& propagated=facts.interprocedural_effects;
+    { if(!write_report(output, "]},\"callArgumentOrigins\":{\"arguments\":[")) return false; }
+    for(std::size_t j=0;j<facts.call_argument_origins.arguments.size();++j) {
+        if(j){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.call_argument_origins.arguments[j];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.instruction, ",\"ordinal\":", row.ordinal, ",\"targetKind\":", unsigned(row.target_kind), ",\"kind\":", unsigned(row.kind), ",\"temporary\":")) return false; }{ if(!id_or_null(output,row.temp)) return false; }
+        { if(!write_report(output, ",\"unknown\":", (row.unknown?"true":"false"), ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"origins\":[")) return false; }
+        for(std::size_t q=0;q<row.origins.size();++q) {
+            if(q){ if(!write_report(output, ',')) return false; }const auto& origin=row.origins[q];
+            { if(!write_report(output, "{\"kind\":", unsigned(origin.kind), ",\"id\":")) return false; }{ if(!id_or_null(output,origin.id)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]}")) return false; }
+    }
+    { if(!write_report(output, "],\"issues\":[")) return false; }
+    for(std::size_t j=0;j<facts.call_argument_origins.issues.size();++j) {
+        if(j){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.call_argument_origins.issues[j];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.instruction, ",\"issue\":", unsigned(row.issue), '}')) return false; }
+    }
+    { if(!write_report(output, "]},\"callEffectCoverage\":[")) return false; }
+    for(std::size_t i=0;i<facts.call_effect_coverage.calls.size();++i) {
+        if(i){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.call_effect_coverage.calls[i];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.coverage.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.coverage.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.coverage.instruction, ",\"usesSummary\":", (row.uses_propagated_effects?"true":"false"), ",\"bodyCoverageComplete\":", (row.body_coverage_complete?"true":"false"), ",\"allBoundariesPresent\":", (row.all_nonlocal_boundaries_present?"true":"false"), ",\"mayRead\":", (row.may_read?"true":"false"), ",\"mayWrite\":", (row.may_write?"true":"false"), ",\"mayUnwind\":", (row.may_unwind?"true":"false"), '}')) return false; }
+    }
+    { if(!write_report(output, "],\"directCallConstants\":[")) return false; }
+    for(std::size_t i=0;i<facts.direct_call_constants.arguments.size();++i) {
+        if(i){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.direct_call_constants.arguments[i];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.instruction, ",\"ordinal\":", row.ordinal, ",\"state\":", unsigned(row.fact.state), ",\"temporary\":")) return false; }
+        { if(!id_or_null(output,row.temp)) return false; }
+        if(row.fact.value){ if(!write_report(output, ",\"value\":", *row.fact.value)) return false; }
+        { if(!write_report(output, '}')) return false; }
+    }
+    { if(!write_report(output, "],\"directReturnAliases\":[")) return false; }
+    for(std::size_t i=0;i<facts.direct_return_aliases.size();++i) {
+        if(i){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.direct_return_aliases[i];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.instruction, ",\"evidence\":[")) return false; }
+        for(std::size_t j=0;j<row.evidence.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& item=row.evidence[j];
+            { if(!write_report(output, "{\"kind\":", unsigned(item.kind), ",\"id\":")) return false; }
+            { if(!id_or_null(output,item.id)) return false; }
+            { if(!write_report(output, ",\"returnInstruction\":")) return false; }{ if(!id_or_null(output,item.return_instruction)) return false; }
+            { if(!write_report(output, ",\"parameter\":")) return false; }{ if(!id_or_null(output,item.parameter)) return false; }
+            if(item.kind==DirectReturnAliasKind::caller_origin) {
+                { if(!write_report(output, ",\"callerOrigin\":{\"kind\":", unsigned(item.caller_origin.kind), ",\"id\":")) return false; }
+                { if(!id_or_null(output,item.caller_origin.id)) return false; }{ if(!write_report(output, '}')) return false; }
+            }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]}")) return false; }
+    }
+    { if(!write_report(output, "],\"unwindCalls\":[")) return false; }
+    for(std::size_t i=0;i<facts.unwind_calls.calls.size();++i) {
+        if(i){ if(!write_report(output, ',')) return false; }
+        const auto& row=facts.unwind_calls.calls[i];
+        { if(!write_report(output, "{\"caller\":")) return false; }{ if(!id_or_null(output,row.edge.caller)) return false; }
+        { if(!write_report(output, ",\"callee\":")) return false; }{ if(!id_or_null(output,row.edge.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", row.edge.instruction, ",\"boundary\":", unsigned(row.boundary), ",\"conflictingDeclarations\":", (row.conflicting_declarations?"true":"false"), ",\"effectCoverage\":", (row.has_effect_coverage?"true":"false"), ",\"localFacts\":", (row.has_local_facts?"true":"false"), ",\"localExitsTruncated\":", (row.local_exits_truncated?"true":"false"), ",\"cleanupExits\":[")) return false; }
+        bool first=true;
+        for(const auto& handler:row.handlers)for(const auto& exit:handler.exits) {
+            if(!first){ if(!write_report(output, ',')) return false; }first=false;
+            { if(!write_report(output, "{\"origin\":")) return false; }{ if(!id_or_null(output,exit.origin)) return false; }
+            { if(!write_report(output, ",\"handler\":")) return false; }{ if(!id_or_null(output,exit.handler)) return false; }
+            { if(!write_report(output, ",\"exit\":")) return false; }{ if(!id_or_null(output,exit.exit)) return false; }
+            { if(!write_report(output, ",\"kind\":", unsigned(exit.kind), '}')) return false; }
+        }
+        { if(!write_report(output, "]}")) return false; }
+    }
+    { if(!write_report(output, "],\"interproceduralEffects\":{\"scope\":\"program-local-direct-definitions\",", "\"identity\":\"lowir-symbol-id\",\"propagation\":\"scc-definition-closure\",", "\"instructionScope\":\"all-laid-out-blocks\",\"executionDevice\":\"cpu\",\"optimizationChanged\":false,", "\"bodyCoverageComplete\":", (propagated.body_coverage_complete?"true":"false"), ",\"allNonlocalCallsHaveBoundary\":", (propagated.all_nonlocal_boundaries_present?"true":"false"), ",\"unavailableDefinitions\":")) return false; }{ if(!numbers(output,propagated.unavailable_definitions)) return false; }
+    { if(!write_report(output, ",\"functions\":[")) return false; }
+    for(std::size_t i=0;i<propagated.functions.size();++i) {
+        if(i) { if(!write_report(output, ',')) return false; }
+        const auto& function=propagated.functions[i];
+        { if(!write_report(output, "{\"symbol\":", function.symbol, ",\"scc\":")) return false; }
+        if(function.component==static_cast<std::size_t>(-1)) { if(!write_report(output, "null")) return false; } else { if(!write_report(output, function.component)) return false; }
+        { if(!write_report(output, ",\"recursive\":", (function.recursive?"true":"false"), ",\"reachesRecursion\":", (function.reaches_recursion?"true":"false"), ",\"localSummaryAvailable\":", (function.local_summary_available?"true":"false"), ",\"bodyCoverageComplete\":", (function.body_coverage_complete?"true":"false"), ",\"allNonlocalCallsHaveBoundary\":", (function.all_nonlocal_boundaries_present?"true":"false"), ",\"reachableDefinitions\":")) return false; }{ if(!numbers(output,function.reachable_definitions)) return false; }
+        { if(!write_report(output, ",\"uncoveredCalls\":")) return false; }{ if(!numbers(output,function.uncovered_calls)) return false; }
+        { if(!write_report(output, ",\"localCounts\":")) return false; }{ if(!effect_counts_json(output,function.local)) return false; }
+        { if(!write_report(output, ",\"intrinsic\":")) return false; }{ if(!effect_domain_json(output,function.intrinsic)) return false; }
+        { if(!write_report(output, ",\"effects\":")) return false; }{ if(!effect_domain_json(output,function.propagated)) return false; }{ if(!write_report(output, '}')) return false; }
+    }
+    { if(!write_report(output, "],\"calls\":[")) return false; }
+    for(std::size_t i=0;i<propagated.calls.size();++i) {
+        if(i) { if(!write_report(output, ',')) return false; }
+        const auto& call=propagated.calls[i];
+        { if(!write_report(output, "{\"caller\":", call.caller, ",\"callee\":")) return false; }{ if(!id_or_null(output,call.callee)) return false; }
+        { if(!write_report(output, ",\"instruction\":", call.instruction, ",\"targetKind\":")) return false; }{ if(!quote(output,effect_call_kind(call.target_kind))) return false; }
+        { if(!write_report(output, ",\"boundaryPresent\":", (call.boundary_present?"true":"false"), ",\"usesLocalSummary\":", (call.uses_local_summary?"true":"false"), ",\"unavailableDefinition\":", (call.unavailable_definition?"true":"false"), ",\"mayReadNonlocalMemory\":", (call.may_read?"true":"false"), ",\"mayWriteNonlocalMemory\":", (call.may_write?"true":"false"), ",\"mayUnwind\":", (call.may_unwind?"true":"false"), ",\"declaredNoReturn\":", (call.declared_noreturn?"true":"false"), ",\"location\":{\"file\":")) return false; }{ if(!quote(output,call.source_file)) return false; }
+        { if(!write_report(output, ",\"line\":", call.location.line, ",\"column\":", call.location.column, ",\"columnUnit\":\"byte\"}}")) return false; }
+    }
+    { if(!write_report(output, "]},\"functions\":[")) return false; }
+    for(std::size_t n=0;n<facts.functions.size();++n) {
+        if(n) { if(!write_report(output, ',')) return false; }
+        const auto& f=facts.functions[n];
+        { if(!write_report(output, "{\"symbol\":", f.symbol, ",\"name\":")) return false; } { if(!quote(output,f.name)) return false; } { if(!write_report(output, ",\"objectName\":")) return false; } { if(!quote(output,f.object_name)) return false; }
+        { if(!write_report(output, ",\"signature\":")) return false; } { if(!id_or_null(output,f.signature)) return false; }
+        { if(!write_report(output, ",\"location\":{\"file\":")) return false; } { if(!quote(output,f.source_file)) return false; } { if(!write_report(output, ",\"line\":", f.location.line, ",\"column\":", f.location.column, "},\"cfg\":{")) return false; }
+        { if(!stage_fields(output,f.cfg_stage)) return false; } { if(!write_report(output, ",\"entry\":")) return false; } { if(!id_or_null(output,f.cfg.entry)) return false; }
+        { if(!write_report(output, ",\"blockIds\":")) return false; } { if(!numbers(output,f.cfg.block_ids)) return false; } { if(!write_report(output, ",\"predecessorOffsets\":")) return false; } { if(!numbers(output,f.cfg.predecessor_offsets)) return false; }
+        { if(!write_report(output, ",\"predecessors\":")) return false; } { if(!numbers(output,f.cfg.predecessors)) return false; } { if(!write_report(output, ",\"reachable\":")) return false; } { if(!numbers(output,f.reachability.reachable)) return false; }
+        { if(!write_report(output, ",\"rounds\":", f.reachability.rounds, "},\"unreachableSource\":[")) return false; }
+        for(std::size_t i=0;i<f.unreachable_source.size();++i) {
+            if(i) { if(!write_report(output, ',')) return false; }
+            const auto& item=f.unreachable_source[i];
+            { if(!write_report(output, "{\"block\":", item.block, ",\"instruction\":", item.instruction, ",\"fileId\":", item.location.file, ",\"line\":", item.location.line, ",\"column\":", item.location.column, ",\"source\":")) return false; }
+            { if(!quote(output,item.source_file)) return false; }
+            { if(!write_report(output, ",\"columnUnit\":\"byte\",\"unreachable\":true}")) return false; }
+        }
+        { if(!write_report(output, "],\"dominators\":{")) return false; }
+        { if(!stage_fields(output,f.dominance_stage)) return false; }
+        { if(!write_report(output, ",\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.dominance.dominators.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            { if(!numbers(output,f.dominance.dominators[j])) return false; }
+        }
+        { if(!write_report(output, "],\"immediate\":[")) return false; }
+        for(std::size_t j=0;j<f.dominance.immediate_dominator.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            { if(!id_or_null(output,f.dominance.immediate_dominator[j])) return false; }
+        }
+        { if(!write_report(output, "]},\"loopPlanning\":{")) return false; }
+        { if(!stage_fields(output,f.loop_stage)) return false; }
+        { if(!write_report(output, ",\"loops\":[")) return false; }
+        for(std::size_t j=0;j<f.loops.loops.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& loop=f.loops.loops[j];
+            { if(!write_report(output, "{\"header\":", loop.header, ",\"latches\":")) return false; }{ if(!numbers(output,loop.latches)) return false; }
+            { if(!write_report(output, ",\"members\":")) return false; }{ if(!numbers(output,loop.members)) return false; }
+            { if(!write_report(output, ",\"parent\":")) return false; }{ if(!id_or_null(output,loop.parent)) return false; }
+            { if(!write_report(output, ",\"children\":")) return false; }{ if(!numbers(output,loop.children)) return false; }
+            { if(!write_report(output, ",\"exits\":[")) return false; }
+            for(std::size_t k=0;k<loop.exits.size();++k) {
+                if(k){ if(!write_report(output, ',')) return false; }
+                { if(!write_report(output, "{\"from\":", loop.exits[k].from, ",\"to\":", loop.exits[k].to, '}')) return false; }
+            }
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "],\"irreducible\":[")) return false; }
+        for(std::size_t j=0;j<f.loops.irreducible_regions.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& region=f.loops.irreducible_regions[j];
+            { if(!write_report(output, "{\"members\":")) return false; }{ if(!numbers(output,region.members)) return false; }
+            { if(!write_report(output, ",\"entries\":")) return false; }{ if(!numbers(output,region.entries)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"phiTransfers\":{")) return false; }
+        { if(!stage_fields(output,f.phi_stage)) return false; }
+        { if(!write_report(output, ",\"edges\":[")) return false; }
+        for(std::size_t j=0;j<f.phi_edges.edges.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& edge=f.phi_edges.edges[j];
+            { if(!write_report(output, "{\"predecessor\":", edge.predecessor, ",\"successor\":", edge.successor, ",\"critical\":", (edge.critical?"true":"false"), ",\"transfers\":[")) return false; }
+            for(std::size_t k=0;k<edge.transfers.size();++k) {
+                if(k){ if(!write_report(output, ',')) return false; }
+                const auto& transfer=edge.transfers[k];
+                { if(!write_report(output, "{\"destination\":", transfer.destination, ",\"sourceKind\":", static_cast<unsigned>(transfer.source.kind), ",\"sourceIndex\":", transfer.source.index, '}')) return false; }
+            }
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "]},\"postdominance\":{")) return false; }
+        { if(!stage_fields(output,f.postdominance_stage)) return false; }
+        { if(!write_report(output, ",\"virtualExit\":", f.postdominance.virtual_exit, ",\"blocks\":[")) return false; }
+        for (std::size_t j=0; j<f.postdominance.status.size(); ++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            { if(!write_report(output, "{\"dense\":", j, ",\"block\":", f.cfg.block_ids[j], ",\"status\":", static_cast<unsigned>(f.postdominance.status[j]), ",\"immediate\":", f.postdominance.immediate_post_dominator[j], ",\"postdominators\":")) return false; }
+            { if(!numbers(output,f.postdominance.post_dominators[j])) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"controlDependence\":{")) return false; }
+        { if(!stage_fields(output,f.control_dependence_stage)) return false; }
+        { if(!write_report(output, ",\"edges\":[")) return false; }
+        for(std::size_t j=0;j<f.control_dependence.edges.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& e=f.control_dependence.edges[j];
+            { if(!write_report(output, "{\"controller\":", e.controller, ",\"successor\":", e.successor, ",\"dependent\":", e.dependent, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"liveness\":{")) return false; }
+        { if(!stage_fields(output,f.liveness_stage)) return false; }
+        { if(!write_report(output, ",\"rounds\":", f.liveness.rounds, ",\"blocks\":[")) return false; }
+        for (std::size_t j=0; j<f.liveness.block_ids.size(); ++j) {
+            if (j) { if(!write_report(output, ',')) return false; }
+            { if(!write_report(output, "{\"block\":", f.liveness.block_ids[j], ",\"liveIn\":")) return false; }
+            { if(!numbers(output,f.liveness.live_in[j])) return false; }
+            { if(!write_report(output, ",\"liveOut\":")) return false; } { if(!numbers(output,f.liveness.live_out[j])) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"reachingDefinitions\":{")) return false; }
+        { if(!stage_fields(output,f.reaching_definition_stage)) return false; }
+        { if(!write_report(output, ",\"rounds\":", f.reaching_definitions.rounds, ",\"loads\":[")) return false; }
+        for(std::size_t j=0;j<f.reaching_definitions.loads.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& load=f.reaching_definitions.loads[j];
+            { if(!write_report(output, "{\"slot\":", load.slot, ",\"instruction\":", load.instruction, ",\"definitions\":")) return false; }
+            { if(!numbers(output,load.definitions)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"registerIntervals\":{")) return false; }
+        { if(!stage_fields(output,f.interval_stage)) return false; }
+        { if(!write_report(output, ",\"values\":[")) return false; }
+        for(std::size_t j=0;j<f.intervals.intervals.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& v=f.intervals.intervals[j];
+            { if(!write_report(output, "{\"temporary\":", v.value, ",\"class\":", static_cast<unsigned>(v.type), ",\"first\":", v.first, ",\"last\":", v.last, ",\"crossesBlock\":", (v.crosses_block?"true":"false"), ",\"parameter\":", (v.parameter?"true":"false"), '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"constantPropagation\":{")) return false; }
+        { if(!stage_fields(output,f.constprop_stage)) return false; }
+        { if(!write_report(output, ",\"rounds\":", f.constprop.rounds, ",\"foldBatches\":", f.constprop.fold_batches, ",\"converged\":", (f.constprop.converged?"true":"false"), ",\"temps\":[")) return false; }
+        for(std::size_t j=0;j<f.constprop.temps.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& fact=f.constprop.temps[j];
+            const char* name=fact.state==ConstState::known?"known":fact.state==ConstState::unsupported?"unsupported":
+                fact.state==ConstState::invalid?"invalid":fact.state==ConstState::overflow?"overflow":"unknown";
+            { if(!write_report(output, "{\"temp\":", j, ",\"state\":")) return false; } { if(!quote(output,name)) return false; }
+            { if(!write_report(output, ",\"value\":")) return false; } if(fact.value) { if(!write_report(output, *fact.value)) return false; } else { if(!write_report(output, "null")) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"pointerNullness\":{")) return false; }
+        { if(!stage_fields(output,f.nullness_stage)) return false; }
+        { if(!write_report(output, ",\"rounds\":", f.nullness.rounds, ",\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.nullness.rows.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.nullness.rows[j];
+            { if(!write_report(output, "{\"temporary\":", r.temp, ",\"state\":", static_cast<unsigned>(r.state), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"dereferences\":[")) return false; }
+        for(std::size_t j=0;j<f.nullness.dereferences.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.nullness.dereferences[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"temporary\":", r.address_temp, ",\"state\":", static_cast<unsigned>(r.state), ",\"line\":", r.location.line, ",\"column\":", r.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"localMemoryRanges\":[")) return false; }
+        for(std::size_t j=0;j<f.memory_ranges.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.memory_ranges[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"temporary\":", r.address_temp, ",\"access\":", static_cast<unsigned>(r.access), ",\"status\":", static_cast<unsigned>(r.status), ",\"slot\":", r.slot_id, ",\"offset\":", r.byte_offset, ",\"width\":", r.access_width_bytes, ",\"slotBytes\":", r.slot_size_bytes, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"instructionLocations\":[")) return false; }
+        for(std::size_t j=0;j<f.instruction_sources.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.instruction_sources[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"source\":")) return false; }{ if(!quote(output,row.source_file)) return false; }
+            { if(!write_report(output, ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\"}")) return false; }
+        }
+        { if(!write_report(output, "],\"adjacentSlotOverlaps\":{\"skipped\":", f.slot_overlaps.skipped, ",\"truncated\":", (f.slot_overlaps.truncated?"true":"false"), ",\"pairs\":[")) return false; }
+        for(std::size_t j=0;j<f.slot_overlaps.pairs.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& p=f.slot_overlaps.pairs[j];
+            { if(!write_report(output, "{\"slot\":", p.slot_id, ",\"first\":", p.first, ",\"second\":", p.second, ",\"relation\":", unsigned(p.relation), '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"localStoreLiveness\":{\"scope\":\"direct-local-within-block\",\"stores\":[")) return false; }
+        for(std::size_t j=0;j<f.local_store_liveness.stores.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& store=f.local_store_liveness.stores[j];
+            { if(!write_report(output, "{\"instruction\":")) return false; }{ if(!id_or_null(output,store.store)) return false; }
+            { if(!write_report(output, ",\"overwrittenBy\":")) return false; }{ if(!id_or_null(output,store.overwritten_by)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"unsupported\":")) return false; }{ if(!numbers(output,f.local_store_liveness.unsupported)) return false; }
+        { if(!write_report(output, "},\"localAliasPairs\":{\"truncated\":", (f.alias_pairs.truncated?"true":"false"), ",\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.alias_pairs.rows.size();++j){if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.alias_pairs.rows[j];
+            { if(!write_report(output, "{\"first\":", r.first, ",\"second\":", r.second, ",\"relation\":", unsigned(r.relation), '}')) return false; }}
+        { if(!write_report(output, "]},\"returnPointerOrigins\":[")) return false; }
+        for(std::size_t j=0;j<f.return_origins.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.return_origins[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"block\":", r.block, ",\"temporary\":", r.value_temp, ",\"line\":", r.location.line, ",\"column\":", r.location.column, ",\"evidence\":[")) return false; }
+            for(std::size_t q=0;q<r.evidence.size();++q) {
+                if(q){ if(!write_report(output, ',')) return false; }const auto& e=r.evidence[q];
+                { if(!write_report(output, "{\"kind\":", unsigned(e.kind), ",\"id\":")) return false; }{ if(!id_or_null(output,e.id)) return false; }{ if(!write_report(output, '}')) return false; }
+            }
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "],\"stackAddressStores\":[")) return false; }
+        for(std::size_t j=0;j<f.stack_address_stores.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.stack_address_stores[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"slot\":", row.slot, ",\"valueTemp\":")) return false; }{ if(!id_or_null(output,row.value_temp)) return false; }
+            { if(!write_report(output, ",\"addressTemp\":")) return false; }{ if(!id_or_null(output,row.address_temp)) return false; }
+            { if(!write_report(output, ",\"destination\":", unsigned(row.destination), ",\"symbol\":")) return false; }
+            { if(!id_or_null(output,row.symbol)) return false; }
+            { if(!write_report(output, ",\"definiteSlotOrigin\":", (row.definite_slot_origin?"true":"false"), ",\"line\":", row.location.line, ",\"column\":", row.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"branchIndexBounds\":[")) return false; }
+        for(std::size_t j=0;j<f.branch_index_bounds.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.branch_index_bounds[j];
+            { if(!write_report(output, "{\"instruction\":", row.index.instruction, ",\"slot\":", row.index.slot, ",\"branch\":", row.branch, ",\"comparison\":", row.comparison, ",\"destination\":", row.destination, ",\"temporary\":", row.subject, ",\"trueEdge\":", (row.true_edge?"true":"false"), ",\"contradictory\":", (row.contradictory?"true":"false"), ",\"minimumOffset\":", row.index.minimum_offset, ",\"maximumOffset\":", row.index.maximum_offset, ",\"slotBytes\":", row.index.slot_bytes, ",\"status\":", unsigned(row.index.status), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"phiEdgeRanges\":[")) return false; }
+        for(std::size_t j=0;j<f.phi_edge_ranges.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.phi_edge_ranges[j];
+            { if(!write_report(output, "{\"phi\":", row.incoming.phi, ",\"predecessor\":", row.incoming.predecessor, ",\"destination\":", row.incoming.destination, ",\"temporary\":", row.incoming.temporary, ",\"sourceTemp\":")) return false; }{ if(!id_or_null(output,row.incoming.source)) return false; }
+            { if(!write_report(output, ",\"branch\":")) return false; }{ if(!id_or_null(output,row.branch)) return false; }
+            { if(!write_report(output, ",\"trueEdge\":", (row.true_edge?"true":"false"), ",\"signedState\":", unsigned(row.signed_range.state), ",\"unsignedState\":", unsigned(row.unsigned_range.state))) return false; }
+            if(row.signed_range.interval.known)
+                { if(!write_report(output, ",\"minimumSigned\":", row.signed_range.interval.minimum, ",\"maximumSigned\":", row.signed_range.interval.maximum)) return false; }
+            if(row.unsigned_range.interval.known)
+                { if(!write_report(output, ",\"minimumUnsigned\":", row.unsigned_range.interval.minimum, ",\"maximumUnsigned\":", row.unsigned_range.interval.maximum)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"phiIncomingConstants\":[")) return false; }
+        for(std::size_t j=0;j<f.phi_constants.observations.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.phi_constants.observations[j];
+            { if(!write_report(output, "{\"predecessor\":", row.predecessor, ",\"successor\":", row.successor, ",\"destination\":", row.destination, ",\"status\":", unsigned(row.status), ",\"sourceTemp\":")) return false; }{ if(!id_or_null(output,row.source_temporary)) return false; }
+            if(row.value){ if(!write_report(output, ",\"value\":", *row.value)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"copyLifetimeEffects\":[")) return false; }
+        auto copy_range=[&](const LowirCopyLocalRange& range) {
+            { if(!write_report(output, "{\"slot\":")) return false; }{ if(!id_or_null(output,range.slot)) return false; }
+            if(range.offset){ if(!write_report(output, ",\"offset\":", *range.offset)) return false; }
+            if(range.bytes){ if(!write_report(output, ",\"bytes\":", *range.bytes)) return false; }
+            { if(!write_report(output, '}')) return false; }
+            return output.good();
+        };
+        for(std::size_t j=0;j<f.copy_lifetime_effects.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.copy_lifetime_effects[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"zeroInit\":", (row.zero_init?"true":"false"), ",\"sourceRange\":")) return false; }if(!copy_range(row.source_range)) return false;
+            { if(!write_report(output, ",\"destinationRange\":")) return false; }if(!copy_range(row.destination_range)) return false;
+            if(row.origin_match.same_slot){ if(!write_report(output, ",\"sameSlot\":", (*row.origin_match.same_slot?"true":"false"))) return false; }
+            if(row.origin_match.same_range){ if(!write_report(output, ",\"sameRange\":", (*row.origin_match.same_range?"true":"false"))) return false; }
+            if(row.initialization_present){ if(!write_report(output, ",\"completeSlotInitialization\":", (row.initialization.complete_slot?"true":"false"))) return false; }
+            { if(!write_report(output, ",\"line\":", row.location.line, ",\"column\":", row.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"memoryTransferOverlap\":[")) return false; }
+        for(std::size_t j=0;j<f.transfer_overlaps.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.transfer_overlaps[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"relation\":", unsigned(r.overlap.relation), ",\"sameSlot\":", (r.overlap.same_slot?"true":"false"), ",\"policy\":", unsigned(r.policy), ",\"sourceSlot\":")) return false; }{ if(!id_or_null(output,r.source.slot)) return false; }
+            { if(!write_report(output, ",\"destinationSlot\":")) return false; }{ if(!id_or_null(output,r.destination.slot)) return false; }
+            if(r.source.offset){ if(!write_report(output, ",\"sourceOffset\":", *r.source.offset)) return false; }
+            if(r.destination.offset){ if(!write_report(output, ",\"destinationOffset\":", *r.destination.offset)) return false; }
+            if(r.source.bytes){ if(!write_report(output, ",\"sourceBytes\":", *r.source.bytes)) return false; }
+            if(r.destination.bytes){ if(!write_report(output, ",\"destinationBytes\":", *r.destination.bytes)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"releaseAcquireCandidates\":{\"advisory\":true,\"truncated\":", (f.release_acquire.truncated?"true":"false"), ",\"pairs\":[")) return false; }
+        for(std::size_t j=0;j<f.release_acquire.potential_pairs.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.release_acquire.potential_pairs[j];
+            { if(!write_report(output, "{\"release\":", r.release.instruction, ",\"acquire\":", r.acquire.instruction, ",\"storageKind\":", unsigned(r.storage.kind), ",\"storageId\":")) return false; }{ if(!id_or_null(output,r.storage.id)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"unknownOrigins\":[")) return false; }
+        for(std::size_t j=0;j<f.release_acquire.unknown_origins.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.release_acquire.unknown_origins[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"temporary\":")) return false; }{ if(!id_or_null(output,r.pointer)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"mixedAtomicAccesses\":{\"advisory\":true,\"truncated\":", (f.mixed_atomic.truncated?"true":"false"), ",\"comparisons\":", f.mixed_atomic.comparisons, ",\"pairs\":[")) return false; }
+        for(std::size_t j=0;j<f.mixed_atomic.potential_pairs.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.mixed_atomic.potential_pairs[j];
+            { if(!write_report(output, "{\"atomicInstruction\":", row.atomic.instruction, ",\"plainInstruction\":", row.plain_instruction, ",\"atomicOpcode\":", unsigned(row.atomic.opcode), ",\"atomicOrder\":", unsigned(row.atomic.order), ",\"atomicEffect\":", unsigned(row.atomic.effect), ",\"plainAccess\":", unsigned(row.plain_access), ",\"storageKind\":", unsigned(row.storage.kind), ",\"storageId\":")) return false; }
+            { if(!id_or_null(output,row.storage.id)) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        auto unknown_accesses=[&](const auto& rows) {
+            for(std::size_t j=0;j<rows.size();++j) {
+                if(j){ if(!write_report(output, ',')) return false; }
+                { if(!write_report(output, "{\"instruction\":", rows[j].instruction, ",\"temporary\":")) return false; }
+                { if(!id_or_null(output,rows[j].pointer)) return false; } { if(!write_report(output, '}')) return false; }
+            }
+            return output.good();
+        };
+        { if(!write_report(output, "],\"unknownAtomicOrigins\":[")) return false; } if(!unknown_accesses(f.mixed_atomic.unknown_atomic_origins)) return false;
+        { if(!write_report(output, "],\"unknownPlainOrigins\":[")) return false; } if(!unknown_accesses(f.mixed_atomic.unknown_plain_origins)) return false;
+        { if(!write_report(output, "]},\"atomicOrders\":[")) return false; }
+        for(std::size_t j=0;j<f.atomics.size();++j){if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.atomics[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"opcode\":", unsigned(r.opcode), ",\"order\":", unsigned(r.order), ",\"effect\":", unsigned(r.effect), '}')) return false; }}
+        { if(!write_report(output, "],\"exceptionRegions\":[")) return false; }
+        for(std::size_t j=0;j<f.eh_regions.markers.size();++j){if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.eh_regions.markers[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"block\":", r.block, ",\"kind\":", unsigned(r.kind), ",\"line\":", r.source.line, ",\"column\":", r.source.column, '}')) return false; }}
+        { if(!write_report(output, "],\"nativeExceptionFlow\":{\"kind\":\"declared-handler-may-reach\",\"paths\":[")) return false; }
+        for(std::size_t j=0;j<f.exception_flow.paths.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& path=f.exception_flow.paths[j];
+            { if(!write_report(output, "{\"originMarker\":", path.edge.origin, ",\"from\":", path.edge.from, ",\"handlerBlock\":", path.edge.to, ",\"handlerMarker\":", path.edge.handler_marker, ",\"reachableBlocks\":")) return false; } { if(!numbers(output,path.reachable_blocks)) return false; }
+            { if(!write_report(output, ",\"initSites\":[")) return false; }
+            for(std::size_t k=0;k<path.init_sites.size();++k) {
+                if(k) { if(!write_report(output, ',')) return false; }
+                const auto& site=path.init_sites[k];
+                { if(!write_report(output, "{\"node\":", site.node, ",\"instruction\":", site.instruction, ",\"block\":", site.block, ",\"line\":", site.location.line, ",\"column\":", site.location.column, '}')) return false; }
+            }
+            { if(!write_report(output, "],\"stackObservations\":[")) return false; }
+            for(std::size_t k=0;k<path.stack_observations.size();++k) {
+                if(k) { if(!write_report(output, ',')) return false; }
+                const auto& observation=path.stack_observations[k];
+                { if(!write_report(output, "{\"instruction\":", observation.instruction, ",\"block\":", observation.block, ",\"allocation\":", observation.allocation, ",\"restore\":", observation.restore, '}')) return false; }
+            }
+            { if(!write_report(output, "],\"stackUnsupported\":", path.stack_unsupported.size(), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"issues\":[")) return false; }
+        for(std::size_t j=0;j<f.exception_flow.issues.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& issue=f.exception_flow.issues[j];
+            { if(!write_report(output, "{\"kind\":", unsigned(issue.kind), ",\"instruction\":")) return false; } { if(!id_or_null(output,issue.instruction)) return false; }
+            { if(!write_report(output, ",\"block\":")) return false; } { if(!id_or_null(output,issue.block)) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        const auto lifetime_policy=evaluate_native_strict_lifetime_policy(f);
+        { if(!write_report(output, "]},\"nativeStrictLifetime\":{\"scope\":\"local-stack-epoch\",\"status\":")) return false; }
+        switch(lifetime_policy.status) {
+        case StrictLifetimeStatus::safe_verified: { if(!quote(output,"covered-no-findings")) return false; } break;
+        case StrictLifetimeStatus::proven_violation: { if(!quote(output,"proven-violation")) return false; } break;
+        case StrictLifetimeStatus::advisory_only: { if(!quote(output,"advisory-only")) return false; } break;
+        case StrictLifetimeStatus::unsupported: { if(!quote(output,"unsupported")) return false; } break;
+        }
+        { if(!write_report(output, ",\"provenViolationCount\":", lifetime_policy.proven_violation_count, ",\"advisoryCount\":", lifetime_policy.advisory_count, ",\"unsupportedCount\":", lifetime_policy.unsupported_count, ",\"findings\":[")) return false; }
+        for(std::size_t j=0;j<lifetime_policy.findings.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& finding=lifetime_policy.findings[j];
+            { if(!write_report(output, "{\"kind\":")) return false; } { if(!quote(output,finding.kind==StrictLifetimeFindingKind::proven_violation
+                ?"proven-violation":finding.kind==StrictLifetimeFindingKind::advisory?"advisory":"unsupported")) return false; }
+            { if(!write_report(output, ",\"code\":")) return false; } { if(!quote(output,finding.rule_code)) return false; }
+            { if(!write_report(output, ",\"source\":")) return false; } { if(!quote(output,finding.source_file)) return false; }
+            { if(!write_report(output, ",\"line\":", finding.location.line, ",\"column\":", finding.location.column, ",\"columnUnit\":\"byte\",\"detail\":")) return false; } { if(!quote(output,finding.detail)) return false; }
+            { if(!write_report(output, ",\"instruction\":")) return false; } { if(!id_or_null(output,finding.instruction)) return false; }
+            { if(!write_report(output, ",\"allocation\":")) return false; } { if(!id_or_null(output,finding.allocation)) return false; }
+            { if(!write_report(output, ",\"restore\":")) return false; } { if(!id_or_null(output,finding.restore)) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"inductionPatterns\":[")) return false; }
+        for(std::size_t j=0;j<f.induction.size();++j){if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.induction[j];
+            { if(!write_report(output, "{\"header\":", r.header, ",\"latch\":", r.latch, ",\"temporary\":", r.induction, ",\"update\":", r.update, ",\"initialKind\":", unsigned(r.initial.kind), ",\"initialIndex\":", r.initial.index, ",\"stride\":", r.stride, '}')) return false; }}
+        { if(!write_report(output, "],\"affineLoopBounds\":[")) return false; }
+        for(std::size_t j=0;j<f.affine_loop_bounds.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.affine_loop_bounds[j];
+            { if(!write_report(output, "{\"header\":", row.header, ",\"latch\":", row.latch, ",\"exit\":", row.exit, ",\"temporary\":", row.induction, ",\"comparison\":", row.comparison, ",\"stride\":", row.stride, ",\"width\":", row.width, ",\"initial\":", row.initial, ",\"bound\":", row.bound)) return false; }
+            if(row.trip_count){ if(!write_report(output, ",\"continuingHeaderVisits\":", row.trip_count->continuing_headers, ",\"terminalValue\":", row.trip_count->terminal_value)) return false; }
+            else { if(!write_report(output, ",\"continuingHeaderVisits\":null")) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"valueIntervals\":[")) return false; }
+        bool interval_first=true;
+        for(std::size_t j=0;j<f.value_intervals.temps.size();++j){
+            const auto& r=f.value_intervals.temps[j];if(!r.known)continue;
+            if(!interval_first){ if(!write_report(output, ',')) return false; }interval_first=false;
+            { if(!write_report(output, "{\"temporary\":", j, ",\"width\":", r.width, ",\"minimumUnsigned\":", r.minimum, ",\"maximumUnsigned\":", r.maximum, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"knownBits\":{\"converged\":", (f.known_bits.converged?"true":"false"), ",\"rounds\":", f.known_bits.rounds, ",\"rows\":[")) return false; }
+        bool first_bits=true;
+        for(std::size_t j=0;j<f.known_bits.temps.size();++j) {
+            const auto& r=f.known_bits.temps[j];
+            if(!r.width || !(r.known_zero || r.known_one)) continue;
+            if(!first_bits){ if(!write_report(output, ',')) return false; }first_bits=false;
+            { if(!write_report(output, "{\"temporary\":", j, ",\"width\":", r.width, ",\"knownZero\":", r.known_zero, ",\"knownOne\":", r.known_one, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"unsignedBranchRanges\":[")) return false; }
+        for(std::size_t j=0;j<f.unsigned_branch_ranges.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& r=f.unsigned_branch_ranges[j];
+            { if(!write_report(output, "{\"branch\":", r.branch, ",\"comparison\":", r.comparison, ",\"destination\":", r.destination, ",\"temporary\":", r.subject, ",\"trueEdge\":", (r.true_edge?"true":"false"), ",\"relation\":", unsigned(r.relation), ",\"literal\":", r.literal, ",\"state\":", unsigned(r.result.state))) return false; }
+            if(r.result.interval.known){ if(!write_report(output, ",\"minimumUnsigned\":", r.result.interval.minimum, ",\"maximumUnsigned\":", r.result.interval.maximum)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"signedRanges\":[")) return false; }
+        bool first_signed=true;
+        for(std::size_t j=0;j<f.signed_ranges.temps.size();++j){
+            if(!f.signed_ranges.temps[j].known)continue;
+            if(!first_signed){ if(!write_report(output, ',')) return false; }first_signed=false;
+            const auto& row=f.signed_ranges.temps[j];
+            { if(!write_report(output, "{\"temporary\":", j, ",\"width\":", row.width, ",\"minimum\":", row.minimum, ",\"maximum\":", row.maximum, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"signedBranchRanges\":[")) return false; }
+        for(std::size_t j=0;j<f.signed_branch_ranges.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.signed_branch_ranges[j];
+            { if(!write_report(output, "{\"branch\":", row.branch, ",\"comparison\":", row.comparison, ",\"destination\":", row.destination, ",\"temporary\":", row.subject, ",\"trueEdge\":", (row.true_edge?"true":"false"), ",\"state\":", unsigned(row.result.state))) return false; }
+            if(row.result.interval.known){ if(!write_report(output, ",\"minimum\":", row.result.interval.minimum, ",\"maximum\":", row.result.interval.maximum)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"nullBranchEdges\":[")) return false; }
+        for(std::size_t j=0;j<f.null_branch_edges.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.null_branch_edges[j];
+            { if(!write_report(output, "{\"branch\":", row.branch, ",\"comparison\":", row.compare, ",\"sourceBlock\":", row.source, ",\"destination\":", row.destination, ",\"temporary\":", row.pointer, ",\"trueEdge\":", (row.true_edge?"true":"false"), ",\"state\":", unsigned(row.state), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"signedRangeBatch\":{\"cpuBatches\":", f.signed_ranges.cpu_batches, ",\"gpuBatches\":", f.signed_ranges.gpu_batches, ",\"converged\":", (f.signed_ranges.converged?"true":"false"), ",\"error\":")) return false; }
+        { if(!quote(output,f.signed_ranges.device_error)) return false; }{ if(!write_report(output, "},\"indexRangeBatch\":{")) return false; }
+        { if(!stage_fields(output,f.index_range_stage)) return false; }{ if(!write_report(output, ",\"advisory\":true},\"indexRanges\":[")) return false; }
+        for(std::size_t j=0;j<f.index_ranges.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.index_ranges[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"slot\":")) return false; }{ if(!id_or_null(output,row.slot)) return false; }
+            { if(!write_report(output, ",\"status\":", unsigned(row.status), ",\"minimumOffset\":", row.minimum_offset, ",\"maximumOffset\":", row.maximum_offset, ",\"slotBytes\":", row.slot_bytes, ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }
+            { if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"integerFaults\":{\"status\":")) return false; }
+        { if(!quote(output,f.integer_faults_computed?"computed":"unavailable")) return false; }
+        { if(!write_report(output, ",\"advisory\":true,\"execution\":\"cpu\",\"reachability\":\"unknown\",\"records\":[")) return false; }
+        for(std::size_t j=0;j<f.integer_faults.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& row=f.integer_faults[j];
+            const char* kind=row.kind==IntegerFaultKind::divide_by_zero?"divide-by-zero":
+                row.kind==IntegerFaultKind::signed_divide_overflow?"signed-divide-overflow":"shift-count-outside-width";
+            const auto operand=[&](const IntegerOperandEvidence& evidence) {
+                { if(!write_report(output, "{\"kind\":")) return false; }
+                { if(!quote(output,evidence.kind==IntegerEvidenceKind::literal?"literal":
+                    evidence.kind==IntegerEvidenceKind::constant_fact?"constant-fact":"unknown")) return false; }
+                { if(!write_report(output, ",\"bits\":")) return false; }
+                if(evidence.kind==IntegerEvidenceKind::unknown) { if(!write_report(output, "null")) return false; } else { if(!write_report(output, evidence.bits)) return false; }
+                { if(!write_report(output, '}')) return false; }
+                return output.good();
+            };
+            { if(!write_report(output, "{\"kind\":")) return false; }{ if(!quote(output,kind)) return false; }
+            { if(!write_report(output, ",\"instruction\":", row.instruction, ",\"block\":", row.block, ",\"width\":", unsigned(row.width), ",\"lhs\":")) return false; }if(!operand(row.lhs)) return false;{ if(!write_report(output, ",\"rhs\":")) return false; }if(!operand(row.rhs)) return false;
+            { if(!write_report(output, ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }
+            { if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"leafRegisterPlan\":{\"status\":", unsigned(f.leaf_register_plan.status), ",\"reason\":")) return false; }
+        { if(!quote(output,f.leaf_register_plan.reason?f.leaf_register_plan.reason:"")) return false; }
+        { if(!write_report(output, ",\"assignments\":[")) return false; }
+        for(std::size_t j=0;j<f.leaf_register_plan.assignments.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.leaf_register_plan.assignments[j];
+            { if(!write_report(output, "{\"temporary\":", row.value, ",\"register\":", unsigned(row.reg), '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"memoryCopies\":[")) return false; }
+
+        for(std::size_t j=0;j<f.memory_copies.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.memory_copies[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"zeroInit\":", (r.zero_init?"true":"false"), ",\"extentKnown\":", (r.extent_known?"true":"false"), ",\"bytes\":", r.bytes, ",\"sourceKind\":", unsigned(r.source.kind), ",\"sourceIndex\":", r.source.index, ",\"destinationKind\":", unsigned(r.destination.kind), ",\"destinationIndex\":", r.destination.index, ",\"overlap\":", unsigned(r.overlap), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"memoryInitialization\":[")) return false; }
+        for(std::size_t j=0;j<f.memory_initialization.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.memory_initialization[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"slot\":", row.slot, ",\"offset\":", row.byte_offset, ",\"size\":", row.bytes, ",\"zeroInit\":", (row.zero_init?"true":"false"), ",\"sourceKnown\":", (row.source_known?"true":"false"), ",\"completeSlot\":", (row.complete_slot?"true":"false"), ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }{ if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"stackLifetime\":{")) return false; }{ if(!stage_fields(output,f.stack_lifetime_stage)) return false; }
+        { if(!write_report(output, ",\"advisory\":true,\"rounds\":", f.stack_lifetime.rounds, ",\"observations\":[")) return false; }
+        for(std::size_t j=0;j<f.stack_lifetime.observations.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.stack_lifetime.observations[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"temporary\":", row.address_temp, ",\"allocation\":", row.allocation, ",\"restore\":", row.restore, ",\"block\":", row.block, ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }{ if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"unsupported\":", f.stack_lifetime.unsupported.size(), "},\"liveAliases\":{")) return false; }
+        { if(!stage_fields(output,f.live_borrow_stage)) return false; }{ if(!write_report(output, ",\"advisory\":true,\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.live_borrows.rows.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.live_borrows.rows[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"temporary\":", row.temporary, ",\"slot\":", row.slot, ",\"reason\":", unsigned(row.reason), ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }{ if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"feasibleCfg\":{")) return false; }{ if(!stage_fields(output,f.feasible_cfg_stage)) return false; }
+        { if(!write_report(output, ",\"blockIds\":")) return false; }{ if(!numbers(output,f.feasible_cfg.cfg.block_ids)) return false; }
+        { if(!write_report(output, ",\"reachable\":")) return false; }{ if(!numbers(output,f.feasible_cfg.reachability.reachable)) return false; }
+        { if(!write_report(output, ",\"edges\":[")) return false; }
+        for(std::size_t j=0;j<f.feasible_cfg.edges.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& edge=f.feasible_cfg.edges[j];
+            { if(!write_report(output, "{\"from\":", edge.from, ",\"to\":", edge.to, ",\"instruction\":", edge.instruction, ",\"eliminated\":", (edge.eliminated?"true":"false"), '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"unusedPureValues\":[")) return false; }
+        for(std::size_t j=0;j<f.unused_values.size();++j){if(j){ if(!write_report(output, ',')) return false; }const auto& r=f.unused_values[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"temporary\":", r.result, '}')) return false; }}
+        { if(!write_report(output, "],\"loopInvariants\":[")) return false; }
+        for(std::size_t j=0;j<f.loop_invariants.loops.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& loop=f.loop_invariants.loops[j];
+            { if(!write_report(output, "{\"header\":", loop.header, ",\"instructions\":")) return false; }{ if(!numbers(output,loop.instructions)) return false; }
+            { if(!write_report(output, ",\"constantInstructions\":")) return false; }{ if(!numbers(output,loop.constant_instructions)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        const auto& effect=f.effect_summary;
+        { if(!write_report(output, "],\"memoryEffects\":{\"localReads\":", effect.local_reads, ",\"localWrites\":", effect.local_writes, ",\"unknownReads\":", effect.unknown_reads, ",\"unknownWrites\":", effect.unknown_writes, ",\"calls\":", effect.calls, ",\"unknownCalls\":", effect.unknown_calls, ",\"atomicOperations\":", effect.atomic_operations, ",\"mayUnwindCalls\":", effect.may_unwind_calls, "},\"blockSchedule\":[")) return false; }
+        for(std::size_t j=0;j<f.schedule.blocks.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& block=f.schedule.blocks[j];{ if(!write_report(output, "{\"block\":", block.block, ",\"batches\":[")) return false; }
+            for(std::size_t k=0;k<block.batches.size();++k){if(k){ if(!write_report(output, ',')) return false; }const auto& batch=block.batches[k];
+                { if(!write_report(output, "{\"barrier\":", (batch.barrier?"true":"false"), ",\"instructions\":")) return false; }{ if(!numbers(output,batch.instructions)) return false; }{ if(!write_report(output, '}')) return false; }}
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "],\"pointerAlignment\":[")) return false; }
+        for(std::size_t j=0;j<f.pointer_alignment.rows.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.pointer_alignment.rows[j];
+            { if(!write_report(output, "{\"temporary\":", row.temp, ",\"alignment\":", row.alignment, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"stackEpochAccesses\":[")) return false; }
+        for(std::size_t j=0;j<f.stack_epochs.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.stack_epochs[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"temporary\":", row.address_temp, ",\"allocation\":", row.allocation, ",\"restore\":", row.restore, ",\"block\":", row.block, ",\"line\":", row.location.line, ",\"column\":", row.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"constantBranches\":[")) return false; }
+        for(std::size_t j=0;j<f.branch_facts.branches.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.branch_facts.branches[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"taken\":", row.taken, ",\"untaken\":", row.untaken, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"cleanupExitPaths\":{\"mayReach\":true,\"truncated\":", (f.cleanup_exits.truncated?"true":"false"), ",\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.cleanup_exits.rows.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.cleanup_exits.rows[j];
+            { if(!write_report(output, "{\"origin\":")) return false; }{ if(!id_or_null(output,row.origin)) return false; }
+            { if(!write_report(output, ",\"handler\":")) return false; }{ if(!id_or_null(output,row.handler)) return false; }
+            { if(!write_report(output, ",\"exit\":")) return false; }{ if(!id_or_null(output,row.exit)) return false; }
+            { if(!write_report(output, ",\"block\":")) return false; }{ if(!id_or_null(output,row.exit_block)) return false; }
+            { if(!write_report(output, ",\"kind\":", unsigned(row.kind), ",\"line\":", row.location.line, ",\"column\":", row.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"returnSlotEscapes\":[")) return false; }
+        for(std::size_t j=0;j<f.local.return_escapes.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.local.return_escapes[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"temporary\":", r.temporary, ",\"slot\":", r.slot, ",\"exclusiveOrigin\":", (r.exclusive_origin?"true":"false"), ",\"line\":", r.location.line, ",\"column\":", r.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }
+            { if(!quote(output,r.source_file)) return false; }{ if(!write_report(output, ",\"slotName\":")) return false; }{ if(!quote(output,r.slot_name)) return false; }{ if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"callEffects\":[")) return false; }
+        for(std::size_t j=0;j<f.local.calls.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.local.calls[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"callee\":", r.callee, ",\"boundaryKnown\":", (r.boundary_known?"true":"false"), ",\"mayRead\":", (r.may_read?"true":"false"), ",\"mayWrite\":", (r.may_write?"true":"false"), ",\"mayUnwind\":", (r.may_unwind?"true":"false"), ",\"noReturn\":", (r.no_return?"true":"false"), '}')) return false; }
+        }
+        { if(!write_report(output, "],\"exceptionSites\":[")) return false; }
+        for(std::size_t j=0;j<f.local.exception_sites.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& r=f.local.exception_sites[j];
+            { if(!write_report(output, "{\"instruction\":", r.instruction, ",\"opcode\":", static_cast<unsigned>(r.opcode), ",\"line\":", r.location.line, ",\"column\":", r.location.column, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"phiParallelCopies\":[")) return false; }
+        for(std::size_t j=0;j<f.phi_copies.edges.size();++j){
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& e=f.phi_copies.edges[j];
+            { if(!write_report(output, "{\"predecessor\":", e.predecessor, ",\"successor\":", e.successor, ",\"scratchCount\":", e.plan.scratch_count, ",\"copies\":[")) return false; }
+            for(std::size_t k=0;k<e.plan.copies.size();++k){
+                if(k){ if(!write_report(output, ',')) return false; }
+                const auto& r=e.plan.copies[k];
+                { if(!write_report(output, "{\"kind\":", static_cast<unsigned>(r.kind), ",\"destination\":", r.destination, ",\"sourceTemporary\":", r.source_temporary, ",\"scratch\":", r.scratch, ",\"transferIndex\":", r.transfer_index, '}')) return false; }
+            }
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "],\"pointerOrigins\":{")) return false; }
+        { if(!stage_fields(output,f.pointer_origin_stage)) return false; }
+        { if(!write_report(output, ",\"advisory\":true,\"rounds\":", f.pointer_origins.rounds, ",\"rows\":[")) return false; }
+        for(std::size_t j=0;j<f.pointer_origins.rows.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& row=f.pointer_origins.rows[j];
+            { if(!write_report(output, "{\"temp\":", row.temp, ",\"unknown\":", (row.unknown?"true":"false"), ",\"origins\":[")) return false; }
+            for(std::size_t k=0;k<row.origins.size();++k) {
+                if(k) { if(!write_report(output, ',')) return false; }
+                const auto& origin=row.origins[k];
+                const char* kind=origin.kind==PointerOriginKind::slot?"slot":origin.kind==PointerOriginKind::global?"global":"nullable";
+                { if(!write_report(output, "{\"kind\":")) return false; } { if(!quote(output,kind)) return false; }
+                { if(!write_report(output, ",\"id\":")) return false; } { if(!id_or_null(output,origin.id)) return false; } { if(!write_report(output, '}')) return false; }
+            }
+            { if(!write_report(output, "]}")) return false; }
+        }
+        { if(!write_report(output, "],\"dereferences\":[")) return false; }
+        for(std::size_t j=0;j<f.pointer_dereferences.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& d=f.pointer_dereferences[j];
+            { if(!write_report(output, "{\"instruction\":", d.instruction, ",\"addressTemp\":")) return false; } { if(!id_or_null(output,d.address_temp)) return false; }
+            { if(!write_report(output, ",\"kind\":")) return false; } { if(!quote(output,d.kind==PointerDereferenceKind::explicit_null?"explicit-null":"nullable")) return false; }
+            { if(!write_report(output, ",\"access\":")) return false; } { if(!quote(output,d.access==PointerAccessKind::load?"load":"store")) return false; }
+            { if(!write_report(output, ",\"fileId\":", d.location.file, ",\"line\":", d.location.line, ",\"column\":", d.location.column)) return false; }
+            if(!d.source_file.empty() && d.location.line && d.location.column) { { if(!write_report(output, ",\"source\":")) return false; } { if(!quote(output,d.source_file)) return false; } { if(!write_report(output, ",\"columnUnit\":\"byte\"")) return false; } }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "]},\"localInitialization\":{")) return false; }
+        { if(!stage_fields(output,f.init_stage)) return false; }
+        { if(!write_report(output, ",\"advisory\":true,\"slots\":")) return false; }
+        std::vector<std::uint32_t> init_slots;
+        for(const auto& partition:f.init_partitions.partitions)
+            init_slots.insert(init_slots.end(),partition.fact_to_slot.begin(),partition.fact_to_slot.end());
+        { if(!numbers(output,init_slots)) return false; }
+        { if(!write_report(output, ",\"partitions\":[")) return false; }
+        for(std::size_t p=0;p<f.init_partitions.partitions.size();++p) {
+            if(p){ if(!write_report(output, ',')) return false; }
+            { if(!write_report(output, "{\"slots\":")) return false; }{ if(!numbers(output,f.init_partitions.partitions[p].fact_to_slot)) return false; }
+            if(p<f.partition_results.size()) {
+                { if(!write_report(output, ",\"device\":")) return false; }{ if(!quote(output,device_name(f.partition_results[p].used))) return false; }
+                { if(!write_report(output, ",\"rounds\":", f.partition_results[p].rounds)) return false; }
+            }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, ']')) return false; }
+        { if(!write_report(output, ",\"diagnostics\":[")) return false; }
+        for(std::size_t j=0;j<f.init_diagnostics.size();++j) {
+            if(j) { if(!write_report(output, ',')) return false; }
+            const auto& d=f.init_diagnostics[j];
+            { if(!write_report(output, "{\"slot\":", d.slot, ",\"instruction\":", d.instruction, ",\"fileId\":", d.location.file, ",\"line\":", d.location.line, ",\"column\":", d.location.column)) return false; }
+            if (!d.source_file.empty() && d.location.line && d.location.column) { { if(!write_report(output, ",\"source\":")) return false; } { if(!quote(output,d.source_file)) return false; } { if(!write_report(output, ",\"columnUnit\":\"byte\"")) return false; } }
+            if (!d.slot_name.empty()) { { if(!write_report(output, ",\"slotName\":")) return false; } { if(!quote(output,d.slot_name)) return false; } }
+            { if(!write_report(output, "}")) return false; }
+        }
+        { if(!write_report(output, "]},\"useDef\":{")) return false; } { if(!stage_fields(output,f.use_def_stage)) return false; }
+        { if(!write_report(output, ",\"instructionIds\":")) return false; } { if(!numbers(output,f.use_def_input.instruction_ids)) return false; } { if(!write_report(output, ",\"parameterIds\":")) return false; } { if(!numbers(output,f.use_def_input.parameter_ids)) return false; }
+        { if(!write_report(output, ",\"uses\":[")) return false; }
+        for(std::size_t i=0;i<f.use_def.uses.size();++i) {
+            if(i) { if(!write_report(output, ',')) return false; }
+            const auto& use=f.use_def.uses[i];
+            { if(!write_report(output, "{\"value\":", use.value_id, ",\"instruction\":")) return false; }
+            { if(!id_or_null(output,use.instruction_id<f.use_def_input.instruction_ids.size()?f.use_def_input.instruction_ids[use.instruction_id]:lowir::kNoId)) return false; }
+            { if(!write_report(output, ",\"definition\":")) return false; }
+            { if(!id_or_null(output,use.defining_instruction_id<f.use_def_input.instruction_ids.size()?f.use_def_input.instruction_ids[use.defining_instruction_id]:lowir::kNoId)) return false; }
+            { if(!write_report(output, ",\"definitionKind\":")) return false; }
+            const char* definition_kind="instruction";
+            if(use.defining_instruction_id==use_def_unresolved) {
+                definition_kind="unresolved";
+                const auto& parameters=f.use_def_input.parameter_ids;
+                for(std::size_t parameter=0;parameter<parameters.size();++parameter) {
+                    if(parameters[parameter]==use.value_id) {definition_kind="parameter";break;}
+                }
+            }
+            { if(!quote(output,definition_kind)) return false; }
+            { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"useOffsets\":")) return false; } { if(!numbers(output,f.use_def.use_offsets)) return false; } { if(!write_report(output, ",\"useIndices\":")) return false; } { if(!numbers(output,f.use_def.use_indices)) return false; }
+        { if(!write_report(output, "},\"literalFolds\":{")) return false; } { if(!stage_fields(output,f.fold_stage)) return false; } { if(!write_report(output, ",\"candidateInstructions\":[")) return false; }
+        for(std::size_t i=0;i<f.fold_input.items.size();++i) { if(i) { if(!write_report(output, ',')) return false; } { if(!write_report(output, f.fold_input.items[i].instruction)) return false; } }
+        { if(!write_report(output, "],\"values\":[")) return false; }
+        for(std::size_t i=0;i<f.fold.values.size();++i) {
+            if(i) { if(!write_report(output, ',')) return false; }
+            const auto& value=f.fold.values[i];
+            { if(!write_report(output, "{\"instruction\":", value.instruction, ",\"status\":")) return false; } { if(!quote(output,fold_status(value.status))) return false; }
+            { if(!write_report(output, ",\"value\":")) return false; } if(value.value) { if(!write_report(output, *value.value)) return false; } else { if(!write_report(output, "null")) return false; } { if(!write_report(output, '}')) return false; }
+        }
+        { if(!write_report(output, "],\"skippedInstructions\":")) return false; } { if(!numbers(output,f.skipped_folds)) return false; }
+        { if(!write_report(output, ",\"skippedReason\":\"outside independent supported integer-literal operations\"")) return false; }
+        { if(!write_report(output, "},\"types\":{\"status\":")) return false; } { if(!quote(output,f.type_error.empty()?"computed":f.signature==lowir::kNoId?"unsupported":"error")) return false; }
+        { if(!write_report(output, ",\"device\":\"cpu\",\"cpuOnly\":true")) return false; }
+        if(!f.type_error.empty()) { { if(!write_report(output, ",\"message\":")) return false; } { if(!quote(output,f.type_error)) return false; } }
+        { if(!write_report(output, ",\"rows\":[")) return false; }
+        for(std::size_t i=0;i<f.types.size();++i) {
+            if(i) { if(!write_report(output, ',')) return false; }
+            { if(!write_report(output, "{\"source\":")) return false; } { if(!quote(output,source_name(f.types.sources()[i]))) return false; } { if(!write_report(output, ",\"index\":", f.types.indices()[i], ",\"definition\":")) return false; }
+            { if(!id_or_null(output,f.types.definitions()[i])) return false; } { if(!write_report(output, ",\"kind\":")) return false; } { if(!quote(output,lowir::spelling(f.types.kinds()[i]))) return false; }
+            { if(!write_report(output, ",\"byteWidth\":", f.types.byte_widths()[i], ",\"byteAlignment\":", f.types.byte_alignments()[i], ",\"objectSpan\":", f.types.object_spans()[i])) return false; }
+            const auto integer=query_lowir_integer_type(f.types.kinds()[i]);
+            { if(!write_report(output, ",\"integerQuery\":{\"supported\":", (integer.supported?"true":"false"))) return false; }
+            if(integer.supported) {
+                { if(!write_report(output, ",\"bits\":", unsigned(integer.value.bits), ",\"signedness\":")) return false; }
+                { if(!quote(output,f.types.kinds()[i]==lowir::TypeKind::I64?"neutral":integer.value.sign==LowIrIntegerSign::signed_integer?"signed":"unsigned")) return false; }
+            }
+            { if(!write_report(output, "}}")) return false; }
+        }
+        { if(!write_report(output, "]}}")) return false; }
+    }
+    { if(!write_report(output, "]}\n")) return false; } return output.good();
+}
+
+} // namespace
+
+bool write_lowir_facts_json(cxc::support::DumpOutput& output,const LowirFacts& facts,
+                           const std::string& input_name) {
+    FactJsonSink sink(output);
+    return render_facts_json(sink,facts,input_name);
+}
+bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
+                           const LowirFacts& facts,const std::string& input_name) {
+    // Only publish a complete owned JSON document. A bounded refusal or
+    // actual allocation failure preserves the caller's prior string.
+    try {
+        std::string staged;
+        FactJsonSink sink(staged,maximum_bytes);
+        if(!render_facts_json(sink,facts,input_name)) return false;
+        output=std::move(staged);return true;
+    } catch(const std::bad_alloc&) { return false; }
+      catch(const std::length_error&) { return false; }
+}
+
+} } // namespace cxc::gpu_compile

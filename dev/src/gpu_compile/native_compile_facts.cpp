@@ -7,7 +7,7 @@
 #include <filesystem>
 
 namespace cxc { namespace gpu_compile {
-bool emit_native_compile_facts(std::ostream& output, const lowir::Program& program,
+bool emit_native_compile_facts(cxc::support::DumpOutput& output, const lowir::Program& program,
     Device requested, const std::string& input) {
     return write_lowir_facts_json(output,analyze_lowir_facts(program,requested),input);
 }

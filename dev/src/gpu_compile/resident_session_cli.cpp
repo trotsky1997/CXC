@@ -227,10 +227,9 @@ Result dispatch(const Row& row, ResidentSession& session, Device requested,
             ResidentLowirAnalysisJob job(session, {field(row, 1)}, field(row, 2));
             r.ok = job.execute(requested);
             if (r.ok) {
-                std::ostringstream material;
-                write_lowir_facts_json(material, *job.report(), "<resident-lowir>");
-                auto report = material.str();
-                if (report.size() > max_reply_bytes - reply_bytes)
+                std::string report;
+                if (!write_lowir_facts_json(report, max_reply_bytes - reply_bytes,
+                                           *job.report(), "<resident-lowir>"))
                     throw std::runtime_error("resident LowIR report exceeds reply budget");
                 reply_bytes += report.size();
                 r.extra = "\"hostCopyPerformed\":" + std::string(job.host_transfer_performed() ? "true" : "false") + ",\"facts\":" + report;

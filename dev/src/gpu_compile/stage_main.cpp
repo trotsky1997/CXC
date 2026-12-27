@@ -49,6 +49,7 @@
 #include "type_queries.hpp"
 #include "resident.hpp"
 #include "lowir_facts.hpp"
+#include "support/byte_output.h"
 #include "link_symbols_cli.hpp"
 #include "resident_session_cli.hpp"
 #include "resident_dependency_graph.hpp"
@@ -269,7 +270,7 @@ int execute(const std::string& source, bool tokens, std::uint32_t maximum_rounds
         std::string error;
         if (!lowir::read_program_text(program,source,input_path,error)) return fail(error);
         const auto facts = analyze_lowir_facts(program,requested,maximum_rounds);
-        if (!write_lowir_facts_json(std::cout,facts,input_path)) return 1;
+        if (!write_lowir_facts_json(cxc::support::byte_output::stdout_sink(),facts,input_path)) return 1;
         return facts.ok ? 0 : 1;
     }
     if(command=="coff-lowir" || command=="elf-lowir") {
