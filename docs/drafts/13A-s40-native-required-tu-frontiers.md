@@ -2398,3 +2398,37 @@ private helper/direct fixture/observer/doc verified; actual production
 tool link. Actual module imports53216B accepted and Cpp2 original
 source261:31 refusal on CP101, no full formatter. No full Native
 generation or generic ABI/Strict admission.
+
+
+### CP107: actual diagnostic-only generic and exact bounded machine witness
+
+Actual independent CP106 source-set32750B retained, exact6 changed,
+isolated418573B (canonical combined418720B untouched), maintenance
+1 CXX/link1 66.279814281s compiler37207096B stamps3, SDK37934218B
+1.766603157s. Actual host prior CP65 configured object_file.o link
+2 shapes+18 mutations PASS compile-link3.053452598s148232B target0
+.090677742s. Three real diagnostic controls: provider rc1
+2.900911138s pending3, selection completed1 retained3 MIR11 own ABI3;
+generic machine3 functions20 instructions47B/0 branch/23 relocs/
+7 sections/9 symbols; independent exact3 functions20 instructions47B
+8 stores3 returns. Global validatedMachine false and global machine
+counters all0. Two explicit findings diagnostic machine store witness
+observed/no final proof and physical machine/ELF/ABI/return lifetime/
+runtime unsupported. Actual extra statement .495856653s and wrong
+layout .528679206s rc1 all new generic/exact/selection0 pending3,
+prior findings; no artifacts. No final machine proof or emission.
+Actual standalone SDK report parser stack ordinary4/4 on immutable
+CP106 compile5.257426924s ELF719168B111 deps1379853B/2922 probes,
+link2.003542664s19obj8817reloc233872B target42 .543106773s,13 inputs/
+15 scopes,351 maps/releases28040B, explicit typed requested0/work0,
+actual Strict refusal4.024364310s. Fixture does not include product
+SDK discovery. Original Strict entry once actual rc1 4.107777487s
+crossed callback113 to discovery134:12 mixed report root path
+ambiguous, no object/safety/link/target. Actual TLS direct first
+ordinary refusal3.020568895s selected unordered_table47:14, no
+original or output. Actual same CP103 lexer dependencies four
+ordinary originals accepted reader35704/char6896/punct35480/
+literals44312B, 10.696629764s total, pending real tool link.
+Actual Cpp2 utility source boundary passed, original15577B same
+CP101 rc1 assignment source293:9 3.689250036s, no object/full formatter.
+No complete Native generation or general physical/Strict admission.

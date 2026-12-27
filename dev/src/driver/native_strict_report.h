@@ -80,6 +80,14 @@ struct NativeStrictReport {
         expected_provider_selection_refused=0,expected_provider_selection_mir_instructions=0,
         expected_provider_selection_retained=0,expected_provider_selection_pruned=0,
         expected_provider_selection_own_abi_entries=0;
+    // Diagnostic machine observations only; final machine/object flags stay false.
+    std::size_t expected_provider_generic_machine_functions=0,expected_provider_generic_machine_instructions=0,
+        expected_provider_generic_machine_bytes=0,expected_provider_generic_machine_branches=0,
+        expected_provider_generic_machine_relocations=0,expected_provider_generic_machine_sections=0,
+        expected_provider_generic_machine_symbols=0;
+    std::size_t expected_provider_exact_machine_functions=0,expected_provider_exact_machine_instructions=0,
+        expected_provider_exact_machine_bytes=0,expected_provider_exact_machine_stores=0,
+        expected_provider_exact_machine_returns=0;
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
@@ -496,6 +504,18 @@ struct NativeStrictReport {
             << ",\"expectedProviderSelectionRetained\":" << expected_provider_selection_retained
             << ",\"expectedProviderSelectionPruned\":" << expected_provider_selection_pruned
             << ",\"expectedProviderSelectionOwnAbiEntries\":" << expected_provider_selection_own_abi_entries
+            << ",\"expectedProviderGenericMachineFunctions\":" << expected_provider_generic_machine_functions
+            << ",\"expectedProviderGenericMachineInstructions\":" << expected_provider_generic_machine_instructions
+            << ",\"expectedProviderGenericMachineBytes\":" << expected_provider_generic_machine_bytes
+            << ",\"expectedProviderGenericMachineBranches\":" << expected_provider_generic_machine_branches
+            << ",\"expectedProviderGenericMachineRelocations\":" << expected_provider_generic_machine_relocations
+            << ",\"expectedProviderGenericMachineSections\":" << expected_provider_generic_machine_sections
+            << ",\"expectedProviderGenericMachineSymbols\":" << expected_provider_generic_machine_symbols
+            << ",\"expectedProviderExactMachineFunctions\":" << expected_provider_exact_machine_functions
+            << ",\"expectedProviderExactMachineInstructions\":" << expected_provider_exact_machine_instructions
+            << ",\"expectedProviderExactMachineBytes\":" << expected_provider_exact_machine_bytes
+            << ",\"expectedProviderExactMachineStores\":" << expected_provider_exact_machine_stores
+            << ",\"expectedProviderExactMachineReturns\":" << expected_provider_exact_machine_returns
             << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
             << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
             << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects

@@ -23,6 +23,7 @@
 #include "gpu_compile/native_strict_expected_provider_data.hpp"
 #include "gpu_compile/native_strict_expected_provider_returns.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
+#include "native/object/native_strict_expected_provider_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -4244,8 +4245,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 strict.expected_provider_selection_retained=stats.retained_machine_ranges.size();
                 strict.expected_provider_selection_pruned=stats.pruned_machine_symbols.size();
             };
+            native::object::ObjectFile staged;
             try {
-                native::object::ObjectFile staged;
                 staged.path=input->name;
                 staged.assembly_text=false;
                 builder->finish(staged);
@@ -4261,7 +4262,47 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                strict.expected_provider_selection_retained!=returns.functions||
                strict.expected_provider_selection_pruned)
                 return fail("expected provider diagnostic own ABI/selection coverage differs");
-            return fail("expected provider diagnostic own ABI selection observed; no final proof");
+            // Independent generic decoder still covers the whole real local
+            // object. This observation never sets validatedMachine.
+            const auto generic=native::ValidateNativeStrictMachine(staged,stats.retained_machine_ranges);
+            strict.expected_provider_generic_machine_functions=generic.functions;
+            strict.expected_provider_generic_machine_instructions=generic.instructions;
+            strict.expected_provider_generic_machine_bytes=generic.code_bytes;
+            strict.expected_provider_generic_machine_branches=generic.branch_checks;
+            strict.expected_provider_generic_machine_relocations=generic.relocation_checks;
+            strict.expected_provider_generic_machine_sections=generic.section_checks;
+            strict.expected_provider_generic_machine_symbols=generic.symbol_checks;
+            if(!generic.supported())
+                return fail("expected provider diagnostic generic machine refusal: "+generic.unsupported);
+            std::array<native::NativeExpectedProviderMachineIdentity,3> exact{};
+            for(unsigned i=0;i<exact.size();++i) {
+                const auto& id=witness.identities[i];
+                exact[i]={id.symbol,id.error,id.enum_bits};
+            }
+            // Check actual LowIR-to-object identity rather than treating
+            // a spelling as enrollment. Both names are already bound.
+            for(const auto& range:stats.retained_machine_ranges) {
+                if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=staged.symbols.size())
+                    return fail("expected provider diagnostic physical symbol bounds");
+                const auto& sym=program.symbols[range.lowir_symbol];
+                const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+                if(!name||name>=program.names.size()||
+                   staged.symbols[range.object_symbol].name>=staged.strings.size()||
+                   std::strcmp(program.spelling(name),staged.symbol_name(range.object_symbol)))
+                    return fail("expected provider diagnostic physical symbol identity differs");
+            }
+            const auto physical=native::observe_expected_provider_machine(staged,stats.retained_machine_ranges,exact);
+            if(!physical.observed())
+                return fail("expected provider diagnostic independent machine refusal: "+std::string(physical.unsupported));
+            if(physical.functions!=generic.functions||physical.instructions!=generic.instructions||
+               physical.bytes!=generic.code_bytes||generic.branch_checks)
+                return fail("expected provider diagnostic generic and exact machine coverage differs");
+            strict.expected_provider_exact_machine_functions=physical.functions;
+            strict.expected_provider_exact_machine_instructions=physical.instructions;
+            strict.expected_provider_exact_machine_bytes=physical.bytes;
+            strict.expected_provider_exact_machine_stores=physical.stores;
+            strict.expected_provider_exact_machine_returns=physical.returns;
+            return fail("expected provider diagnostic machine store witness observed; no final proof");
         }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {
