@@ -1004,3 +1004,30 @@ compile-accepted/API-pending2 scopes, no link/target/replay. Hosted
 formatter targeted flat-object candidate actual compile/link but target-6
 layout is not stable; current and prior role/inline/diagnostic scope
 incomplete, no new original layout attempt. No full Native generation.
+
+
+### CP62: retained producer, exact dependency and source diagnostics
+
+No changed compiler product source, no new compiler build or SDK install.
+Actual matching CP61 producer36486528B/selected SDK37177877B preserved,
+see cp62-retained-cp61-producer-provenance.json. Actual original main
+with exact owned JSON profile explicit <cerrno> crossed errno to
+json.hpp9940:20 undeclared std::back_inserter (BSON reader), rc1
+4.197680923s, one complete/zero omitted diagnostic, no object/link/target.
+
+Actual original classification stages.cpp ordinary compiled46848B
+in 5.087340904s, only project classify_cpu/flow_cpu imports; actual
+unchanged LowIR program.cpp compiled351288B in 2.616795132s with
+call_boundary strong and two project imports still unclosed. Separate
+compile-accepted/API-pending exact2 each, no links/targets or providers
+replayed. No broader CPU/GPU/Strict admission.
+
+Actual Hosted fixture diagnostic reproduced contracts_and_inspect
+spacing idempotence (pre (x) becomes pre(x), same post spacing);
+observer identifies true failure, no product pass. Actual source
+counted-gap boundary exactly four conversions and causal original
+ordinary advanced to old.starts_with line357:21, rc1 2.117383691s,
+no object/link/target. Diagnostic and boundary observers/docs are
+evidence only of the current Hosted-incomplete source, not independently
+verified product; exact full actual source/fixture held separately.
+No new physical/ABI proof, no full Native generation.
