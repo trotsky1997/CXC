@@ -235,6 +235,8 @@ public:
     // substitution, demand, instantiation or request counter increment.
     const ClassEntity* existing_unary_class_specialization(const ClassEntity* primary,const Type* argument);
     const ClassEntity* existing_binary_class_specialization(const ClassEntity* primary,const Type* first,const Type* second);
+    const ClassEntity* observed_void_forward_partial(const syntax::Name* name) const;
+    bool no_existing_void_first_class_specialization(const ClassEntity* primary) const;
     const ClassEntity* existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no);
 	// The member functions explicit instantiation definitions name (14.7.2),
 	// which the lowering emits as object roots.
@@ -3093,6 +3095,10 @@ private:
 	// The class and function template specializations declared so far,
 	// by template and (canonical) arguments; owned by the unit's analysis.
 	FlatMap<SpecializationKey, Entity*, SpecializationHash> specializations_;
+    // Only actual elaborated lone partial declarations with the exact
+    // void/own-type parameter shape; conflicting observation is a tombstone.
+    PointerMap void_forward_partial_sites_;
+    std::vector<const ClassEntity*> void_forward_partials_;
 	// Immutable concept definition + canonical arguments, within this
 	// target's unit. Definitions cannot be redeclared, so entries do not
 	// invalidate; explicit in-progress state detects recursive satisfaction.

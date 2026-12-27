@@ -234,6 +234,44 @@
         out_.expected_provider_primary_constraints+=2;
         return true;
     }
+    bool expected_provider_void_forward_template(const TemplateDecl& t,const Scope* lexical) {
+        const auto* a=expected_provider_primary_[0];
+        if(!a||summaries_||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_declarations||
+           !t.parameters||t.parameters->parameters.size!=1||TemplateConstraint(t)||
+           !t.declaration||t.declaration->kind!=DeclKind::Class||!lexical||
+           lexical->kind!=ScopeKind::Namespace)return false;
+        const auto* wp=t.parameters->parameters[0];
+        const auto& spec=static_cast<const ClassDecl&>(*t.declaration).specifier;
+        const auto* n=spec.kind==DeclSpecKind::Elaborated?spec.name:nullptr;
+        const auto* primary=a->owner&&a->owner->templ?a->owner->templ->pattern:nullptr;
+        if(!primary||primary->owner!=lexical||!primary->name||!wp||wp->kind!=TemplateParameterKind::Type||
+           wp->pack||wp->default_type||!wp->name||spec.keyword!=primary->key||!n||n->global||
+           n->dependent_qualifier||n->typename_keyword||n->components.size!=1||
+           n->last().kind!=NameComponentKind::Identifier||n->last().identifier!=primary->name||
+           n->last().template_keyword||!n->last().has_arguments||n->last().arguments.size!=2)return false;
+        const auto& av=n->last().arguments[0];
+        const auto& ae=n->last().arguments[1];
+        if(av.pack||av.expression||!selector_void_default(av.type)||!selector_written_type_arg(ae,wp->name))return false;
+        const auto* tag=graph_.names.find(lexical,primary->name);
+        if(!tag||!tag->tag||!IsClassTemplate(tag->tag)||tag->tag->entity!=primary)return false;
+        const auto* partial=analyzer_.observed_void_forward_partial(n);
+        const auto* f=partial?partial->templ:nullptr;
+        const auto* h=f?f->head:nullptr;
+        if(!partial||partial->owner!=lexical||partial->name!=primary->name||partial->key!=primary->key||
+           partial->complete||partial->members||partial->member_count||partial->bases||partial->base_count||
+           !f||f->role!=TemplateRole::Partial||f->pattern!=primary||!f->dependent||f->definition||
+           f->definition_state!=FactState::NotStarted||f->explicit_specialization||f->explicit_instantiation||
+           f->extern_instantiation||f->alias_stand_in||f->argument_count!=2||!f->arguments||
+           !h||h->count!=1||h->trailing_pack!=1||!h->parameters||
+           !selector_type_head(wp,h->parameters[0],f->definition_parameters,0,false,
+              h->defaults?h->defaults[0]:nullptr,h->default_values?h->default_values[0]:nullptr)||
+           !f->arguments[0]||f->arguments[0]->cv||!IsVoid(f->arguments[0])||
+           !same_type(f->arguments[1],h->parameters[0]->type))return false;
+        ++out_.expected_provider_void_forward_observed;
+        if(!analyzer_.no_existing_void_first_class_specialization(primary))return false;
+        ++out_.expected_provider_void_forward_declarations;return true;
+    }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;
         if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||

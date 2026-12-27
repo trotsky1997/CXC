@@ -2794,7 +2794,8 @@ class Check {
                 const auto& td=static_cast<const TemplateDecl&>(*d);
                 if(!unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
-                    !expected_provider_primary_template(td,item.lexical))template_pattern(td);
+                    !expected_provider_primary_template(td,item.lexical)&&
+                    !expected_provider_void_forward_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}

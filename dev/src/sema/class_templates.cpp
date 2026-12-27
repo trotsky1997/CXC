@@ -1475,6 +1475,31 @@ const ClassEntity* Analyzer::existing_binary_class_specialization(const ClassEnt
     return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
 }
 
+const ClassEntity* Analyzer::observed_void_forward_partial(const syntax::Name* name) const
+{
+    if(!name)return nullptr;
+    const auto i=void_forward_partial_sites_.find(name);
+    return i==PointerMap::kMissing?nullptr:void_forward_partials_[i];
+}
+
+bool Analyzer::no_existing_void_first_class_specialization(const ClassEntity* primary) const
+{
+    if(!primary||!primary->templ||primary->templ->role!=TemplateRole::Template)return false;
+    // All actual cached keys for this primary, including incomplete,
+    // explicitly specialized or dependent requests. A void-first key
+    // conservatively blocks the inert forward-declaration rule.
+    return specializations_.visit_bounded(262144,[&](const SpecializationKey& key,Entity* const& entity) {
+        if(key.primary!=primary)return true;
+        if(!entity||entity->kind!=EntityKind::Class||key.count!=2||!key.arguments||!key.arguments[0]||
+           !key.arguments[0]->canonical)return false;
+        const auto* cl=static_cast<const ClassEntity*>(entity);
+        const auto* f=cl->templ;
+        if(!f||f->pattern!=primary||f->role!=TemplateRole::Specialization||f->argument_count!=2||
+           !f->arguments||f->arguments[0]!=key.arguments[0]||f->arguments[1]!=key.arguments[1])return false;
+        return !IsVoid(key.arguments[0]);
+    });
+}
+
 const ClassEntity* Analyzer::existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no)
 {
     if(!primary||!primary->templ||!primary->templ->head||primary->templ->head->count!=3||

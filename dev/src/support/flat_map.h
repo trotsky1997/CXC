@@ -77,6 +77,19 @@ public:
 		if constexpr(TrackWork)tick(work_.inserted);
 	}
 
+    // Const bounded inspection of actual occupied slots. No lookup,
+    // mutation, rehash or count changes; incomplete scans return false.
+    template<class Visitor>
+    bool visit_bounded(size_t slot_limit,Visitor&& visit) const {
+        if(capacity_>slot_limit)return false;
+        size_t seen=0;
+        for(size_t i=0;i<capacity_;++i)if(full_[i]) {
+            ++seen;
+            if(!visit(slots_[i].key,slots_[i].value))return false;
+        }
+        return seen==count_;
+    }
+
 	size_t size() const { return count_; }
 	size_t capacity() const noexcept {return capacity_;}
 	const auto& work() const noexcept {return work_;}

@@ -2390,3 +2390,32 @@ accepted53416B2.619177112s, bounded API still pending. Formatter
 preprocessor local widths crossed max and actual source86 owner/view
 comparison refusal. No combined product promotion, full Strict or
 Native generation claim.
+
+
+### CP97: provider unused void forward, genuine retained slot API, standalone descriptor product
+
+Actual independent prior CP96 source-set32750B, exact12 rule paths
+including actual isolated401068B (canonical combined401215B untouched).
+Actual maintenance288 CXX/link1 due real flat_map/analyzer dependencies,
+128.028600709s compiler37099992B, stamps3 unchanged; selected SDK
+37825738B .985282907s. Four real Strict refusals: provider .293708153s
+old1/1/2+1/2 void1/1 pending3 first cxrt.hpp24 alias; true void-demand
+.569657184s same source rows void1/0 pending3 first primary50;
+wrong-tag .343283567s and extra-body .261362032s all0/no enrollment
+first unexpected11; all no objects or validation. No full admission.
+Actual retained slot overlap CP96 provider53416B and CP97 consumer
+79808B sole exact two imports, internal18obj2432reloc78208B target0,
+28 paired maps25204B, 75 rows70 pairs existing+new assertions;
+six scoped paths now proven. Actual standalone descriptor genuine
+ordinary opt-in on immutable CP96 compile4.590338944s ELF395720B,
+link2.113397313s17 objects4533reloc115088B, target42 .097239281s,
+Strict refusal3.735351660s. 111 deps1373807B/2905 probes, typed
+requested0/work0/no sidecar, 26 accepted64 rejected56 counted bytes,
+53 paired mappings4359B, real missing-key catch. No full typed/product
+JSON claim, standalone helper/test only. One actual original Strict
+main prior exact flags rc1 4.300812682s crossed mixed comparison
+to native_runtime_obligation.hpp86:53 zero-argument emplace, no
+object/safety/link/target; obligation source pending. SourceFacts
+serializer ordinary actual rc1 map.at missing, preprocessor formatter
+boundary passed then original next no viable call. No full Native
+generation or combined migration admission.
