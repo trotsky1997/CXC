@@ -95,6 +95,10 @@ template<class T> struct remove_extent { using type=__remove_extent(T); };
 template<class T> struct is_array : bool_constant<__is_array(T)> {};
 using cx::rt::remove_pointer;
 using cx::rt::remove_pointer_t;
+// Actual trivial-type query: trivial copyability alone is insufficient.
+// The compiler also checks eligible trivial default construction; this
+// deprecated selected trait does not prove arbitrary object bytes/lifetime.
+template<class T> struct is_trivial : bool_constant<__is_trivial(T)> {};
 using cx::rt::is_trivially_copyable;
 using cx::rt::is_trivially_copyable_v;
 // Selected Native intrinsic asks whether destruction is well-formed

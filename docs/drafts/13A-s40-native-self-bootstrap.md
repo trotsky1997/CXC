@@ -1472,3 +1472,42 @@ layout ordinary accepted201696B/2.578848340s,59 dependency inputs,
 23 physical imports including project indentation/lex_cpp; no link/target
 or Strict. Separate actual CX layout3 compile-accepted/API-pending
 source/runner/doc; no full product/generation.
+
+
+### CP67: scoped memory transfer and selected is_trivial; originals still refuse
+
+Actual coherent six changed paths (selected header and test/docs),
+actual Make0 CXX+1 LINK8.011705516s physical compiler36534512B,
+three stamps unchanged; matching install .635219673s/37232378B
+shared52/vector4 unchanged. No full compiler rebuild.
+
+Actual retained6 memory transfer composition3/3. One consumer
+2.556048722s/213680B/88 IDs338121B, internal link1.725714539s
+23obj7016 retained relocations8321 checked/image192896B, target0
+.120097225s,36 exact maps/releases13980B. Existing14 range and ten
+actual observed controls, two named consumer project imports resolved;
+no provider replay, no blanket ABI/Strict/analyzer proof. Prior CP66
+actual transfer provider observer/doc now bounded proven.
+
+Actual selected is_trivial direct5/5 and installed3/3,25 assertions
+and768 byte round trips for all three scalar char types, inline byte
+load/store no memcpy runtime or memory allocation; incomplete and
+Strict refuse. Matching installed compile2.671761613/link1.602518760/
+target42 .031734964s. One original main crossed to json.hpp19687:17
+std::prev(this->end()) undeclared,4.096274096s rc1 no object/link/target.
+
+Actual original CXC dev/cxc.cpp95015B selected CP66 Strict rc1
+9.040433412s,716 inventory TUs/14425399B; first char_traits_core.hpp13:1
+class outside checked fixed scalar-field scope. Actual original CX runtime
+rc1 3.781515421s,64 complete/0 omitted, first native_unexpected.hpp12:5
+CXN0001 retains actual static storage demand (prior1/final1/new0/
+consumed0, source59/functions0, enrollment/LowIR/machine0, all validated
+false). No outputs/links/targets/fallback; distinct diagnostic-only
+receipts, CP66 bounded proof remains valid.
+
+Original horizontal whitespace runs ordinary39720B/2.050266850s
+actual accepted but one project gpu_backend_built import, cumulative
+lexical columns/siblings compile-only separate6. Actual original
+formatter lexer unchanged12032B rc1 2.231707408s source135:16 std::move
+undeclared, no output/link/target, separate refusal2. Prior actual layout
+compile-only remains pending. No full Native generation.
