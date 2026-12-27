@@ -1,4 +1,5 @@
 #include "gpu_compile/native_program_normal_regions.hpp"
+#include "gpu_compile/native_program_return_handoff.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -368,8 +369,8 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         }
         if(!write_report(output,"]"))return false;
         NativeProgramNormalRegions normal;
+        NativeProgramCallerMemory memory;
         if(!u.reads.empty()) {
-            NativeProgramCallerMemory memory;
             const auto* f=group_definition(program,u.reads.front().caller);
             const auto* ff=group_facts(facts,u.reads.front().caller);
             if(memory_prerequisites&&memory_rows==memory_input.size()&&f&&ff&&
@@ -442,7 +443,43 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                     ",\"observed\":",observed?"true":"false",'}'))return false;
         }
         if(!write_report(output,"],\"lexicalObserved\":",lexical_observed,
-            ",\"lexicalComplete\":",lexical_observed==4&&u.lexical_locals.size()==4?"true":"false",'}'))return false;
+            ",\"lexicalComplete\":",lexical_observed==4&&u.lexical_locals.size()==4?"true":"false"))return false;
+        NativeProgramReturnHandoff handoff;
+        // Ordered distinct real source provenance, no cross-unit semantic
+        // pointer; provider/read facts here already refer to one Program.
+        if(providers.size()==3&&u.providers.empty()&&sites[1-unit].providers.size()==3&&
+           !sites[1-unit].source.empty()&&!u.source.empty()&&sites[1-unit].source!=u.source&&
+           lexical_observed==4&&u.lexical_locals.size()==4) {
+            std::array<NativeProgramProviderClosure,3> closures{};
+            for(unsigned i=0;i<closures.size();++i) {
+                const auto& from=providers[i];auto& to=closures[i];
+                to.site=*from.site;to.writes=from.summary;
+                const auto* f=group_definition(program,to.site.symbol);
+                if(!f||!to.writes.observed()||f->body->blocks.size()!=1||
+                   to.site.source_temp>=f->body->temps.size())continue;
+                const auto& b=*f->body;const auto load=b.temps[to.site.source_temp].def;
+                const auto ret=b.blocks[0].last;
+                to.lifetime_observed=match_expected_provider_lifetime(to.site,load,ret,b.instructions.size())&&
+                    to.writes.returned==ret&&b.instructions[load].op==lowir::Opcode::Load&&
+                    b.instructions[ret].op==lowir::Opcode::Return&&b.instructions[ret].type.is_void();
+            }
+            handoff=observe_native_program_return_handoff(memory,normal,closures,u.lexical_locals,slots);
+        }
+        if(!write_report(output,",\"normalHandoff\":{\"observed\":",handoff.observed()?"true":"false",",\"failure\":"))return false;
+        if(handoff.error){if(!quote(output,handoff.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"providerClosures\":",handoff.provider_closures,
+            ",\"providerDestructorChecks\":",handoff.provider_destructors,",\"ownerCount\":",handoff.owners,
+            ",\"callerDestructorChecks\":",handoff.caller_destructors,",\"regionCount\":",handoff.regions,
+            ",\"readCount\":",handoff.reads,",\"owners\":["))return false;
+        for(unsigned i=0;i<handoff.owners;++i) {
+            if(i&&!write_report(output,','))return false;
+            const auto& x=handoff.handoffs[i];
+            if(!write_report(output,"{\"slot\":",x.slot,",\"ordinal\":",x.ordinal,",\"provider\":",x.provider,
+                ",\"providerCall\":",x.call,",\"providerReturn\":",x.returned,",\"lastStore\":",x.last_store,
+                ",\"regions\":",x.regions,",\"reads\":",x.reads,'}'))return false;
+        }
+        if(!write_report(output,"]}}"))return false;
     }
     return write_report(output,']');
 }
