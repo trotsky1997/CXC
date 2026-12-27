@@ -1,4 +1,5 @@
 #include "gpu_compile/native_program_normal_regions.hpp"
+#include "gpu_compile/native_program_scope_evaluation.hpp"
 #include "gpu_compile/native_program_return_handoff.hpp"
 #include "gpu_compile/native_program_call_effects.hpp"
 #include "gpu_compile/native_program_caller_abi.hpp"
@@ -186,15 +187,44 @@ bool group_lexical_local(const lowir::Program& program,const NativeProgramLexica
         at=b.instructions[at].next;
     return at==owner.tag_call;
 }
-bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
-        const LowirFacts& facts,const NativeProgramSites& sites,NativeProgramCallerAbiSeal* seal) {
+// Typed bounded evaluation. Only the renderer sees JSON; the candidate
+// consumes the same actual proof kernel and numeric seal directly.
+struct NativeProgramScopeEvaluation {
+    struct TagObservation {lowir::SymbolId symbol;NativeProgramTagRead summary;};
+    struct ProviderObservation {NativeProgramProviderWrites summary;bool signature,stores;};
+    struct ReadObservation {
+        bool callee,read,accessor_observed,provider_guard;
+        unsigned calls,tag_calls;lowir::InstId call,tag_call;
+        NativeProgramGuardEdge guard;
+    };
+    struct Unit {
+        std::vector<ProviderObservation> providers;
+        std::vector<ReadObservation> reads;
+        unsigned guard_builds=0,guard_checks=0,guard_reuses=0,lexical_observed=0;
+        NativeProgramCallerMemory memory;
+        NativeProgramNormalRegions normal;
+        std::vector<bool> lexical;
+        NativeProgramReturnHandoff handoff;
+        NativeProgramCallEffectReconciliation effect;
+        NativeProgramClosedNoUnwind closed;
+        NativeProgramActiveInit active_init;
+        NativeProgramScopedLifetimeSeal scoped_lifetime;
+    };
+    std::vector<TagObservation> tags;
+    std::array<NativeProgramLayoutDataObservation,2> layout_data{};
+    std::array<Unit,2> units{};
+    NativeProgramCallerAbiSeal seal;
+    bool valid=true,seal_attempted=false;
+};
+NativeProgramScopeEvaluation evaluate_group_sites(const lowir::Program& program,
+    const LowirFacts& facts,const NativeProgramSites& sites,bool include_seal) {
+    NativeProgramScopeEvaluation out;
     // At most the actually consumed bounded provider/read rows. Summaries
     // and identities are Program-local, never derived from report strings.
     struct ProviderObservation {const NativeProgramProviderSite* site;NativeProgramProviderWrites summary;};
-    struct TagObservation {lowir::SymbolId symbol;NativeProgramTagRead summary;};
     std::vector<ProviderObservation> providers;
-    std::vector<TagObservation> tags;
-    std::array<NativeProgramLayoutDataObservation,2> layout_data{};
+    auto& tags=out.tags;
+    auto& layout_data=out.layout_data;
     for(unsigned i=0;i<sites.size();++i)layout_data[i]=observe_native_program_layout_data(program,sites,i);
     for(const auto& unit:sites) {
         for(const auto& r:unit.providers) {
@@ -216,31 +246,9 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             tags.push_back({r.boolean_getter,summary});
         }
     }
-    if(!write_report(output,",\"tagAccessors\":["))return false;
-    for(size_t n=0;n<tags.size();++n) {
-        const auto& tag=tags[n];const auto& s=tag.summary;
-        if(n&&!write_report(output,','))return false;
-        if(!write_report(output,"{\"symbol\":")||!id_or_null(output,tag.symbol)||
-           !write_report(output,",\"observed\":",s.observed()?"true":"false",",\"failure\":"))return false;
-        if(s.error) {if(!quote(output,s.error))return false;}
-        else if(!write_report(output,"null"))return false;
-        if(!write_report(output,",\"load\":")||!id_or_null(output,s.load)||
-           !write_report(output,",\"return\":")||!id_or_null(output,s.returned)||
-           !write_report(output,",\"coveredInstructions\":",s.covered_instructions,
-               ",\"coveredUses\":",s.covered_uses,'}'))return false;
-    }
-    if(!write_report(output,"],\"sources\":["))return false;
     for(unsigned unit=0;unit<sites.size();++unit) {
-        if(unit&&!write_report(output,','))return false;
-        if(!quote(output,sites[unit].source))return false;
-    }
-    if(!write_report(output,"],\"siteObservations\":["))return false;
-    for(unsigned unit=0;unit<sites.size();++unit) {
-        if(unit&&!write_report(output,','))return false;
-        if(!write_report(output,"{\"unit\":",unit,",\"providers\":["))return false;
-        const auto& u=sites[unit];
+        const auto& u=sites[unit];auto& evaluated=out.units[unit];
         for(size_t n=0;n<u.providers.size();++n) {
-            if(n&&!write_report(output,','))return false;
             const auto& r=u.providers[n];const auto* f=group_definition(program,r.symbol);
             const auto* facts_row=group_facts(facts,r.symbol);
             const auto* sig=f&&f->signature<program.signatures.size()?&program.signatures[f->signature]:nullptr;
@@ -268,53 +276,10 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                     !group_store_address(*f->body,inst.ops[1],a)||
                     (a.width==8&&(!inst.ops[0].is(lowir::ValueKind::Temp)||inst.ops[0].index!=r.source_temp))) {stores=false;break;}
             }
-            if(!write_report(output,"{\"symbol\":",r.symbol,",\"line\":",r.location.line,
-                ",\"column\":",r.location.column,",\"parameterSlot\":",r.parameter,",\"sourceTemp\":",r.source_temp,
-                ",\"error\":",r.error?"true":"false",",\"definition\":",f?"true":"false",
-                ",\"signature\":"))return false;
-            if(!id_or_null(output,f?f->signature:lowir::kNoId))return false;
-            if(args) {
-                if(!write_report(output,",\"abi\":{\"voidResult\":",sig->result.is_void()?"true":"false",
-                    ",\"parameters\":",sig->parameter_count,",\"resultPass\":",unsigned(args[0].pass),
-                    ",\"resultAlias\":",unsigned(args[0].alias),",\"resultPointerBytes\":",
-                    args[0].type==program.pointer_type()?args[0].type.pointer_bytes():0,
-                    ",\"resultObjectBytes\":",args[0].object_bytes,",\"valuePass\":",unsigned(args[1].pass),'}'))return false;
-            }else if(!write_report(output,",\"abi\":null"))return false;
-            if(!write_report(output,",\"exclusiveResultSignature\":",signature?"true":"false",
-                ",\"storeInstructionsObserved\":",stores?"true":"false",",\"stores\":["))return false;
-            for(unsigned j=0;j<r.count;++j) {
-                if(j&&!write_report(output,','))return false;
-                if(!group_field_json(output,r.stores[j]))return false;
-            }
-            if(!write_report(output,"]"))return false;
             NativeProgramProviderWrites summary;
             for(const auto& observed:providers)if(observed.site==&r)summary=observed.summary;
-            if(!write_report(output,",\"normalCompletion\":{\"observed\":",summary.observed()?"true":"false",
-                ",\"failure\":"))return false;
-            if(summary.error) {if(!quote(output,summary.error))return false;}
-            else if(!write_report(output,"null"))return false;
-            if(!write_report(output,",\"return\":")||!id_or_null(output,summary.returned)||
-                !write_report(output,",\"coveredInstructions\":",summary.covered_instructions,
-                 ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
+            evaluated.providers.push_back({summary,signature,stores});
         }
-        const auto& layout=u.provider_layout;
-        const auto& data=layout_data[unit];
-        if(!write_report(output,"],\"providerLayoutSource\":{\"sourceObserved\":",layout.observed()?"true":"false",
-            ",\"sourceFailure\":"))return false;
-        if(layout.error){if(!quote(output,layout.error))return false;}
-        else if(!write_report(output,"null"))return false;
-        if(!write_report(output,",\"symbol\":")||!id_or_null(output,layout.symbol)||
-           !write_report(output,",\"line\":",layout.line,",\"column\":",layout.column,",\"queries\":",layout.queries,
-           ",\"values\":["))return false;
-        if(layout.observed())for(unsigned j=0;j<layout.values.size();++j) {
-            if(j&&!write_report(output,','))return false;
-            if(!write_report(output,layout.values[j]))return false;
-        }
-        if(!write_report(output,"],\"preoptObserved\":",data.observed()?"true":"false",",\"preoptFailure\":"))return false;
-        if(data.error){if(!quote(output,data.error))return false;}
-        else if(!write_report(output,"null"))return false;
-        if(!write_report(output,",\"items\":",data.items,",\"bytes\":",data.bytes,",\"alignment\":",data.alignment,
-            ",\"placedElfPending\":true,\"finalAdmission\":false},\"reads\":["))return false;
         NativeProgramCallerMemoryInput memory_input{};
         std::array<NativeProgramNormalRegionContext,6> normal_context{};
         unsigned memory_rows=0;bool memory_prerequisites=true;
@@ -392,23 +357,10 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         unsigned guard_builds=guard_batch.graph_builds,guard_checks=guard_batch.guard_checks,
             guard_reuses=guard_batch.reuses;
         for(size_t n=0;n<u.reads.size();++n) {
-            if(n&&!write_report(output,','))return false;
             const auto& r=u.reads[n];const auto& row=observations[n];
             const auto read=row.read,provider_guard=row.provider_guard,accessor_observed=row.accessor_observed;
             const auto calls=row.calls,tag_calls=row.tag_calls;const auto call=row.call,tag_call=row.tag_call;
             const auto* selected_provider=row.selected_provider;const auto* selected_tag=row.selected_tag;
-            if(!write_report(output,"{\"caller\":",r.caller,",\"callee\":",r.callee,
-                ",\"line\":",r.location.line,",\"column\":",r.location.column,
-                ",\"destinationSlot\":",r.destination,",\"calleeDefinition\":",row.callee?"true":"false",
-                ",\"fixedFrameReadObserved\":",read?"true":"false",
-                ",\"matchingDirectDestinationCalls\":",calls,",\"call\":"))return false;
-            if(!id_or_null(output,calls==1?call:lowir::kNoId)||!write_report(output,",\"field\":")||
-                !group_field_json(output,r.field)||!write_report(output,",\"tagBinding\":{\"accessor\":")||
-                !id_or_null(output,r.boolean_getter)||!write_report(output,",\"sourceGuard\":",r.guard_bit,
-                    ",\"providerGuardMatches\":",provider_guard?"true":"false",
-                    ",\"accessorObserved\":",accessor_observed?"true":"false",
-                    ",\"matchingOwnerCalls\":",tag_calls,",\"call\":")||
-                !id_or_null(output,tag_calls==1?tag_call:lowir::kNoId)||!write_report(output,"}"))return false;
             NativeProgramGuardEdge guard;
             if(shared)guard=guard_batch.rows[n];
             else if(row.eligible) {
@@ -420,18 +372,9 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 normal_context[memory_rows]={*selected_provider,*selected_tag,guard};
                 ++memory_rows;
             }else memory_prerequisites=false;
-            if(!write_report(output,",\"normalGuardEdge\":{\"observed\":",guard.observed()?"true":"false",",\"failure\":"))return false;
-            if(guard.error) {if(!quote(output,guard.error))return false;}
-            else if(!write_report(output,"null"))return false;
-            if(!write_report(output,",\"branch\":")||!id_or_null(output,guard.branch)||
-                !write_report(output,",\"compare\":")||!id_or_null(output,guard.compare)||
-                !write_report(output,",\"from\":")||!id_or_null(output,guard.from)||
-                !write_report(output,",\"continuation\":")||!id_or_null(output,guard.continuation)||
-                !write_report(output,",\"readBlock\":")||!id_or_null(output,guard.read_block)||
-                !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
+            evaluated.reads.push_back({row.callee,read,accessor_observed,provider_guard,calls,tag_calls,call,tag_call,guard});
         }
-        if(!write_report(output,"],\"guardGraphReuse\":{\"graphBuilds\":",guard_builds,
-            ",\"guardChecks\":",guard_checks,",\"reuse\":",guard_reuses,'}'))return false;
+        evaluated.guard_builds=guard_builds;evaluated.guard_checks=guard_checks;evaluated.guard_reuses=guard_reuses;
         NativeProgramNormalRegions normal;
         NativeProgramCallerMemory memory;
         if(!u.reads.empty()) {
@@ -445,13 +388,185 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 memory=observe_native_program_caller_memory(program,*f->body,memory_input,ff->cfg,
                     ff->use_def_input,ff->use_def,ff->pointer_origins);
             else memory.error="unavailable-prerequisite";
+            normal=observe_native_program_normal_regions(memory,normal_context);
+        }
+        evaluated.memory=memory;evaluated.normal=normal;
+        unsigned lexical_observed=0;
+        std::array<bool,4> ordinals{},slots{};
+        for(const auto& l:u.lexical_locals) {
+            const bool observed=group_lexical_local(program,l,normal)&&!ordinals[l.ordinal]&&!slots[l.slot];
+            if(observed){++lexical_observed;ordinals[l.ordinal]=true;slots[l.slot]=true;}
+            evaluated.lexical.push_back(observed);
+        }
+        evaluated.lexical_observed=lexical_observed;
+        NativeProgramReturnHandoff handoff;
+        std::array<NativeProgramProviderClosure,3> closures{};
+        // Ordered distinct real source provenance, no cross-unit semantic
+        // pointer; provider/read facts here already refer to one Program.
+        if(providers.size()==3&&u.providers.empty()&&sites[1-unit].providers.size()==3&&
+           !sites[1-unit].source.empty()&&!u.source.empty()&&sites[1-unit].source!=u.source&&
+           lexical_observed==4&&u.lexical_locals.size()==4) {
+            for(unsigned i=0;i<closures.size();++i) {
+                const auto& from=providers[i];auto& to=closures[i];
+                to.site=*from.site;to.writes=from.summary;
+                const auto* f=group_definition(program,to.site.symbol);
+                if(!f||!to.writes.observed()||f->body->blocks.size()!=1||
+                   to.site.source_temp>=f->body->temps.size())continue;
+                const auto& b=*f->body;const auto load=b.temps[to.site.source_temp].def;
+                const auto ret=b.blocks[0].last;
+                to.lifetime_observed=match_expected_provider_lifetime(to.site,load,ret,b.instructions.size())&&
+                    to.writes.returned==ret&&b.instructions[load].op==lowir::Opcode::Load&&
+                    b.instructions[ret].op==lowir::Opcode::Return&&b.instructions[ret].type.is_void();
+            }
+            handoff=observe_native_program_return_handoff(memory,normal,closures,u.lexical_locals,slots);
+        }
+        const auto effect=observe_native_program_call_effects(handoff,normal,facts);
+        NativeProgramClosedNoUnwind closed;
+        if(handoff.observed()&&effect.observed())
+            closed=observe_native_program_closed_no_unwind(program,facts,memory,normal,closures,u.lexical_locals);
+        NativeProgramActiveInit active_init;
+        NativeProgramScopedLifetimeSeal scoped_lifetime;
+        if(include_seal&&effect.observed()) {
+            if(out.seal.observed()){out.valid=false;return out;} // more than one exact caller
+            out.seal=seal_native_program_caller_abi(program,normal,effect,facts);
+            out.seal.formal_attempted=true;out.seal_attempted=true;
+            out.seal.provider_machine=seal_native_program_provider_machine(closures,handoff,out.seal);
+            out.seal.layout=seal_native_program_layout(sites[1-unit].provider_layout,layout_data[1-unit]);
+            active_init=observe_native_program_active_init(program,normal,handoff,effect,out.seal,closed,closures,u.lexical_locals);
+            scoped_lifetime=seal_native_program_scoped_lifetime(program,out.seal.caller,closed,active_init);
+            out.seal.scoped_lifetime=scoped_lifetime;
+        }
+        evaluated.handoff=handoff;evaluated.effect=effect;evaluated.closed=closed;
+        evaluated.active_init=active_init;evaluated.scoped_lifetime=scoped_lifetime;
+    }
+    return out;
+}
+bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
+        const LowirFacts& facts,const NativeProgramSites& sites,NativeProgramCallerAbiSeal* seal) {
+    const auto evaluated=evaluate_group_sites(program,facts,sites,seal!=nullptr);
+    if(!evaluated.valid)return false;
+    if(seal&&evaluated.seal_attempted) {
+        if(seal->observed())return false;
+        *seal=evaluated.seal;
+    }
+    const auto& tags=evaluated.tags;const auto& layout_data=evaluated.layout_data;
+    if(!write_report(output,",\"tagAccessors\":["))return false;
+    for(size_t n=0;n<tags.size();++n) {
+        const auto& tag=tags[n];const auto& s=tag.summary;
+        if(n&&!write_report(output,','))return false;
+        if(!write_report(output,"{\"symbol\":")||!id_or_null(output,tag.symbol)||
+           !write_report(output,",\"observed\":",s.observed()?"true":"false",",\"failure\":"))return false;
+        if(s.error) {if(!quote(output,s.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"load\":")||!id_or_null(output,s.load)||
+           !write_report(output,",\"return\":")||!id_or_null(output,s.returned)||
+           !write_report(output,",\"coveredInstructions\":",s.covered_instructions,
+               ",\"coveredUses\":",s.covered_uses,'}'))return false;
+    }
+    if(!write_report(output,"],\"sources\":["))return false;
+    for(unsigned unit=0;unit<sites.size();++unit) {
+        if(unit&&!write_report(output,','))return false;
+        if(!quote(output,sites[unit].source))return false;
+    }
+    if(!write_report(output,"],\"siteObservations\":["))return false;
+    for(unsigned unit=0;unit<sites.size();++unit) {
+        if(unit&&!write_report(output,','))return false;
+        if(!write_report(output,"{\"unit\":",unit,",\"providers\":["))return false;
+        const auto& u=sites[unit];
+        const auto& proof=evaluated.units[unit];
+        for(size_t n=0;n<u.providers.size();++n) {
+            if(n&&!write_report(output,','))return false;
+            const auto& r=u.providers[n];const auto* f=group_definition(program,r.symbol);
+            const auto* sig=f&&f->signature<program.signatures.size()?&program.signatures[f->signature]:nullptr;
+            const auto* args=sig&&sig->parameter_count==2&&sig->first_parameter<program.parameters.size()&&
+                sig->parameter_count<=program.parameters.size()-sig->first_parameter?program.parameters_of(*sig):nullptr;
+            const auto& proved=proof.providers[n];
+            const bool signature=proved.signature,stores=proved.stores;
+            if(!write_report(output,"{\"symbol\":",r.symbol,",\"line\":",r.location.line,
+                ",\"column\":",r.location.column,",\"parameterSlot\":",r.parameter,",\"sourceTemp\":",r.source_temp,
+                ",\"error\":",r.error?"true":"false",",\"definition\":",f?"true":"false",
+                ",\"signature\":"))return false;
+            if(!id_or_null(output,f?f->signature:lowir::kNoId))return false;
+            if(args) {
+                if(!write_report(output,",\"abi\":{\"voidResult\":",sig->result.is_void()?"true":"false",
+                    ",\"parameters\":",sig->parameter_count,",\"resultPass\":",unsigned(args[0].pass),
+                    ",\"resultAlias\":",unsigned(args[0].alias),",\"resultPointerBytes\":",
+                    args[0].type==program.pointer_type()?args[0].type.pointer_bytes():0,
+                    ",\"resultObjectBytes\":",args[0].object_bytes,",\"valuePass\":",unsigned(args[1].pass),'}'))return false;
+            }else if(!write_report(output,",\"abi\":null"))return false;
+            if(!write_report(output,",\"exclusiveResultSignature\":",signature?"true":"false",
+                ",\"storeInstructionsObserved\":",stores?"true":"false",",\"stores\":["))return false;
+            for(unsigned j=0;j<r.count;++j) {
+                if(j&&!write_report(output,','))return false;
+                if(!group_field_json(output,r.stores[j]))return false;
+            }
+            if(!write_report(output,"]"))return false;
+            const auto& summary=proved.summary;
+            if(!write_report(output,",\"normalCompletion\":{\"observed\":",summary.observed()?"true":"false",
+                ",\"failure\":"))return false;
+            if(summary.error) {if(!quote(output,summary.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"return\":")||!id_or_null(output,summary.returned)||
+                !write_report(output,",\"coveredInstructions\":",summary.covered_instructions,
+                 ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
+        }
+        const auto& layout=u.provider_layout;
+        const auto& data=layout_data[unit];
+        if(!write_report(output,"],\"providerLayoutSource\":{\"sourceObserved\":",layout.observed()?"true":"false",
+            ",\"sourceFailure\":"))return false;
+        if(layout.error){if(!quote(output,layout.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"symbol\":")||!id_or_null(output,layout.symbol)||
+           !write_report(output,",\"line\":",layout.line,",\"column\":",layout.column,",\"queries\":",layout.queries,
+           ",\"values\":["))return false;
+        if(layout.observed())for(unsigned j=0;j<layout.values.size();++j) {
+            if(j&&!write_report(output,','))return false;
+            if(!write_report(output,layout.values[j]))return false;
+        }
+        if(!write_report(output,"],\"preoptObserved\":",data.observed()?"true":"false",",\"preoptFailure\":"))return false;
+        if(data.error){if(!quote(output,data.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"items\":",data.items,",\"bytes\":",data.bytes,",\"alignment\":",data.alignment,
+            ",\"placedElfPending\":true,\"finalAdmission\":false},\"reads\":["))return false;
+        for(size_t n=0;n<u.reads.size();++n) {
+            if(n&&!write_report(output,','))return false;
+            const auto& r=u.reads[n];const auto& row=proof.reads[n];
+            const auto read=row.read,provider_guard=row.provider_guard,accessor_observed=row.accessor_observed;
+            const auto calls=row.calls,tag_calls=row.tag_calls;const auto call=row.call,tag_call=row.tag_call;
+            if(!write_report(output,"{\"caller\":",r.caller,",\"callee\":",r.callee,
+                ",\"line\":",r.location.line,",\"column\":",r.location.column,
+                ",\"destinationSlot\":",r.destination,",\"calleeDefinition\":",row.callee?"true":"false",
+                ",\"fixedFrameReadObserved\":",read?"true":"false",
+                ",\"matchingDirectDestinationCalls\":",calls,",\"call\":"))return false;
+            if(!id_or_null(output,calls==1?call:lowir::kNoId)||!write_report(output,",\"field\":")||
+                !group_field_json(output,r.field)||!write_report(output,",\"tagBinding\":{\"accessor\":")||
+                !id_or_null(output,r.boolean_getter)||!write_report(output,",\"sourceGuard\":",r.guard_bit,
+                    ",\"providerGuardMatches\":",provider_guard?"true":"false",
+                    ",\"accessorObserved\":",accessor_observed?"true":"false",
+                    ",\"matchingOwnerCalls\":",tag_calls,",\"call\":")||
+                !id_or_null(output,tag_calls==1?tag_call:lowir::kNoId)||!write_report(output,"}"))return false;
+            const auto& guard=row.guard;
+            if(!write_report(output,",\"normalGuardEdge\":{\"observed\":",guard.observed()?"true":"false",",\"failure\":"))return false;
+            if(guard.error) {if(!quote(output,guard.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"branch\":")||!id_or_null(output,guard.branch)||
+                !write_report(output,",\"compare\":")||!id_or_null(output,guard.compare)||
+                !write_report(output,",\"from\":")||!id_or_null(output,guard.from)||
+                !write_report(output,",\"continuation\":")||!id_or_null(output,guard.continuation)||
+                !write_report(output,",\"readBlock\":")||!id_or_null(output,guard.read_block)||
+                !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
+        }
+        const auto guard_builds=proof.guard_builds,guard_checks=proof.guard_checks,guard_reuses=proof.guard_reuses;
+        if(!write_report(output,"],\"guardGraphReuse\":{\"graphBuilds\":",guard_builds,
+            ",\"guardChecks\":",guard_checks,",\"reuse\":",guard_reuses,'}'))return false;
+        const auto& normal=proof.normal;const auto& memory=proof.memory;
+        if(!u.reads.empty()) {
             if(!write_report(output,",\"callerMemory\":{\"observed\":",memory.observed()?"true":"false",",\"failure\":"))return false;
             if(memory.error){if(!quote(output,memory.error))return false;}
             else if(!write_report(output,"null"))return false;
             if(!write_report(output,",\"owners\":",memory.owners,",\"calls\":",memory.calls,",\"reads\":",memory.reads,
                 ",\"pointerTemps\":",memory.pointer_temps,",\"addressRoots\":",memory.address_roots,
                 ",\"indices\":",memory.indices,'}'))return false;
-            normal=observe_native_program_normal_regions(memory,normal_context);
             if(!write_report(output,",\"normalRegions\":{\"observed\":",normal.observed()?"true":"false",",\"failure\":"))return false;
             if(normal.error){if(!quote(output,normal.error))return false;}
             else if(!write_report(output,"null"))return false;
@@ -480,14 +595,12 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             }
             if(!write_report(output,"]}"))return false;
         }
-        unsigned lexical_observed=0;
-        std::array<bool,4> ordinals{},slots{};
+        const auto lexical_observed=proof.lexical_observed;
         if(!write_report(output,",\"lexicalLocals\":["))return false;
         for(size_t i=0;i<u.lexical_locals.size();++i) {
             if(i&&!write_report(output,','))return false;
             const auto& l=u.lexical_locals[i];
-            const bool observed=group_lexical_local(program,l,normal)&&!ordinals[l.ordinal]&&!slots[l.slot];
-            if(observed){++lexical_observed;ordinals[l.ordinal]=true;slots[l.slot]=true;}
+            const bool observed=proof.lexical[i];
             if(!write_report(output,"{\"caller\":",l.caller,",\"callee\":",l.callee,",\"slot\":",l.slot,
                 ",\"ordinal\":",l.ordinal,",\"line\":",l.location.line,",\"column\":",l.location.column,
                 ",\"sourceIdentity\":",l.source_identity?"true":"false",",\"destructorChecks\":",l.destructor_checks,
@@ -508,27 +621,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         }
         if(!write_report(output,"],\"lexicalObserved\":",lexical_observed,
             ",\"lexicalComplete\":",lexical_observed==4&&u.lexical_locals.size()==4?"true":"false"))return false;
-        NativeProgramReturnHandoff handoff;
-        std::array<NativeProgramProviderClosure,3> closures{};
-        // Ordered distinct real source provenance, no cross-unit semantic
-        // pointer; provider/read facts here already refer to one Program.
-        if(providers.size()==3&&u.providers.empty()&&sites[1-unit].providers.size()==3&&
-           !sites[1-unit].source.empty()&&!u.source.empty()&&sites[1-unit].source!=u.source&&
-           lexical_observed==4&&u.lexical_locals.size()==4) {
-            for(unsigned i=0;i<closures.size();++i) {
-                const auto& from=providers[i];auto& to=closures[i];
-                to.site=*from.site;to.writes=from.summary;
-                const auto* f=group_definition(program,to.site.symbol);
-                if(!f||!to.writes.observed()||f->body->blocks.size()!=1||
-                   to.site.source_temp>=f->body->temps.size())continue;
-                const auto& b=*f->body;const auto load=b.temps[to.site.source_temp].def;
-                const auto ret=b.blocks[0].last;
-                to.lifetime_observed=match_expected_provider_lifetime(to.site,load,ret,b.instructions.size())&&
-                    to.writes.returned==ret&&b.instructions[load].op==lowir::Opcode::Load&&
-                    b.instructions[ret].op==lowir::Opcode::Return&&b.instructions[ret].type.is_void();
-            }
-            handoff=observe_native_program_return_handoff(memory,normal,closures,u.lexical_locals,slots);
-        }
+        const auto& handoff=proof.handoff;
         if(!write_report(output,",\"normalHandoff\":{\"observed\":",handoff.observed()?"true":"false",",\"failure\":"))return false;
         if(handoff.error){if(!quote(output,handoff.error))return false;}
         else if(!write_report(output,"null"))return false;
@@ -544,10 +637,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 ",\"regions\":",x.regions,",\"reads\":",x.reads,'}'))return false;
         }
         if(!write_report(output,"]}"))return false;
-        const auto effect=observe_native_program_call_effects(handoff,normal,facts);
-        NativeProgramClosedNoUnwind closed;
-        if(handoff.observed()&&effect.observed())
-            closed=observe_native_program_closed_no_unwind(program,facts,memory,normal,closures,u.lexical_locals);
+        const auto& effect=proof.effect;const auto& closed=proof.closed;
         if(!write_report(output,",\"closedNoUnwind\":{\"scopedNoUnwindObserved\":",
             closed.scopedNoUnwindObserved()?"true":"false",",\"failure\":"))return false;
         if(closed.error){if(!quote(output,closed.error))return false;}
@@ -557,18 +647,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             ",\"providerDestructorChecks\":",closed.provider_destructors,
             ",\"callerDestructorChecks\":",closed.caller_destructors,
             ",\"initializationLifetimePending\":true,\"finalAdmission\":false}"))return false;
-        NativeProgramActiveInit active_init;
-        NativeProgramScopedLifetimeSeal scoped_lifetime;
-        if(seal&&effect.observed()) {
-            if(seal->observed())return false; // more than one exact caller
-            *seal=seal_native_program_caller_abi(program,normal,effect,facts);
-            seal->formal_attempted=true;
-            seal->provider_machine=seal_native_program_provider_machine(closures,handoff,*seal);
-            seal->layout=seal_native_program_layout(sites[1-unit].provider_layout,layout_data[1-unit]);
-            active_init=observe_native_program_active_init(program,normal,handoff,effect,*seal,closed,closures,u.lexical_locals);
-            scoped_lifetime=seal_native_program_scoped_lifetime(program,seal->caller,closed,active_init);
-            seal->scoped_lifetime=scoped_lifetime;
-        }
+        const auto& active_init=proof.active_init;const auto& scoped_lifetime=proof.scoped_lifetime;
         if(!write_report(output,",\"activeInitializationOwnership\":{\"scopedActiveInitObserved\":",
             active_init.scopedInitializationOwnershipObserved()?"true":"false",",\"failure\":"))return false;
         if(active_init.error){if(!quote(output,active_init.error))return false;}
@@ -1373,6 +1452,15 @@ bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::s
 }
 
 } // namespace
+
+bool evaluate_native_program_preopt_scope(const lowir::Program& program,const LowirFacts& facts,
+        const NativeProgramSites& sites,NativeProgramCallerAbiSeal& seal) {
+    if(seal.observed())return false;
+    const auto evaluated=evaluate_group_sites(program,facts,sites,true);
+    if(!evaluated.valid||!evaluated.seal_attempted)return false;
+    seal=evaluated.seal;
+    return true;
+}
 
 bool write_lowir_facts_json(cxc::support::DumpOutput& output,const LowirFacts& facts,
                            const std::string& input_name) {

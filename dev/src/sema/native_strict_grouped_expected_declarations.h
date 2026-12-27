@@ -28,12 +28,34 @@ struct NativeStrictGroupedProviderSourceObservation {
             pending_mask==15&&pending_rows==4&&findings==pending_rows;
     }
 };
+enum class NativeStrictGroupedCallerPending : unsigned {
+    WholeRole=1, ExpectedDeclarations=2, InertDeclarations=4
+};
 struct NativeStrictGroupedCallerSourceObservation {
     NativeStrictGroupedSourceStatus status=NativeStrictGroupedSourceStatus::NotApplicable;
     const char* failure="no-caller-source-role";
     bool demand_observed=false;
     unsigned definitions=0,roles=0,external_providers=0,root_demands=0,member_demands=0,
         distinct_demands=0,lists=0,guard_trap_edges=0,functions=0,owners=0,guards=0,reads=0,returns=0;
+    unsigned pending_mask=0,pending_rows=0;
+    void mark_pending(NativeStrictGroupedCallerPending kind,std::size_t before,std::size_t after) {
+        const unsigned bit=unsigned(kind);
+        if(status==NativeStrictGroupedSourceStatus::VerifiedPending&&
+           !failure&&demand_observed&&after==before+1&&before==pending_rows&&pending_mask==bit-1) {
+            pending_mask|=bit;++pending_rows;
+        }
+    }
+    bool pending_only(std::size_t findings) const {
+        return status==NativeStrictGroupedSourceStatus::VerifiedPending&&!failure&&demand_observed&&
+            pending_mask==7&&pending_rows==3&&findings==pending_rows;
+    }
+};
+// Optional graph-local handoff for private diagnostic lowering. This is
+// not part of the value-only report and cannot outlive its semantic unit.
+struct NativeStrictGroupedCandidateSource {
+    NativeStrictExpectedProviderSource provider;
+    NativeExpectedProjectionPlan caller;
+    bool provider_ready=false,caller_ready=false;
 };
 struct NativeStrictGroupedDeclarationObservation {
     NativeStrictGroupedProviderSourceObservation provider_source;
@@ -53,5 +75,5 @@ struct NativeStrictGroupedDeclarationObservation {
 };
 NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
-    const NativeStrictSummarySet&,NativeStrictGroupedDeclarationObservation&);
+    const NativeStrictSummarySet&,NativeStrictGroupedDeclarationObservation&,NativeStrictGroupedCandidateSource* candidate=nullptr);
 }

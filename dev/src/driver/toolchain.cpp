@@ -25,6 +25,8 @@
 #include "gpu_compile/native_strict_expected_provider_data.hpp"
 #include "gpu_compile/native_strict_expected_provider_returns.hpp"
 #include "gpu_compile/native_strict_expected_provider_lifetime.hpp"
+#include "gpu_compile/native_program_scope_evaluation.hpp"
+#include "gpu_compile/native_program_source_bridge.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "native/object/native_strict_expected_provider_machine.hpp"
 #include "native/object/native_strict_expected_provider_layout.hpp"
@@ -2152,6 +2154,9 @@ struct ExpectedProviderSelectionProbe {
 struct GroupedExpectedSourceCollection {
     bool provider_pending=false,caller_attempted=false,caller_source_checked=false;
     unsigned lowered_units=0;
+    bool candidate_eligible=false,candidate_attempted=false;
+    const char* candidate_failure="no-candidate";
+    std::array<cxc::gpu_compile::NativeProgramSourceUnitCapture,2> captures{};
 };
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
@@ -2473,6 +2478,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
                 sema::NativeStrictGroupedDeclarationObservation grouped_declarations;
+                sema::NativeStrictGroupedCandidateSource candidate_source;
                 const bool grouped_declaration_scope=invocation.strict_program&&invocation.ownership&&
                     !invocation.module_program&&invocation.inputs.size()==2&&!invocation.provisional_runtime&&
                     !importer&&!program_unit&&!invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
@@ -2482,7 +2488,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     target_model::describe(options.target).architecture==target_model::Architecture::X86_64;
                 auto result = grouped_declaration_scope?
                     sema::CheckNativeStrictGroupedDeclarations(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
-                        graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations):
+                        graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations,
+                        expected_collection&&expected_collection->candidate_eligible&&!options.modes.exceptions?&candidate_source:nullptr):
                     sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
                         invocation.provisional_runtime?&invocation.provisional_role:nullptr);
                 strict->grouped_expected_provider_declaration_witnesses+=grouped_declarations.provider_witnesses;
@@ -2543,6 +2550,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->grouped_expected_caller_source_guards=caller_source.guards;
                     strict->grouped_expected_caller_source_reads=caller_source.reads;
                     strict->grouped_expected_caller_source_returns=caller_source.returns;
+                    strict->grouped_expected_caller_source_pending_rows=caller_source.pending_rows;
                 }
                 const auto& provider_source=grouped_declarations.provider_source;
                 if(provider_source.status!=sema::NativeStrictGroupedSourceStatus::NotApplicable) {
@@ -2925,6 +2933,58 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         located ? unit.positions().line_of(d.location) : 0,
                         located ? unit.positions().column_of(d.location) : 0,d.unsupported});
                 }
+                if(expected_collection&&expected_collection->candidate_eligible&&grouped_declaration_scope&&
+                   !options.modes.exceptions&&program_sites) {
+                    const bool caller=expected_collection->caller_attempted;
+                    const bool provider_ready=!caller&&candidate_source.provider_ready&&
+                        provider_source.pending_only(result.findings.size())&&
+                        strict->findings.size()==result.findings.size()&&!expected_collection->lowered_units;
+                    const bool caller_ready=caller&&candidate_source.caller_ready&&
+                        caller_source.pending_only(result.findings.size())&&
+                        strict->findings.size()==result.findings.size()+4&&
+                        expected_collection->captures[0].observed()&&expected_collection->lowered_units==1;
+                    if(caller)expected_collection->caller_source_checked=true;
+                    if(provider_ready||caller_ready) {
+                        expected_collection->provider_pending=true;
+                        expected_collection->candidate_attempted=true;
+                        expected_collection->candidate_failure="candidate-local-lowering-incomplete";
+                        std::vector<lower::ProgramLowering::DefinitionIdentity> definitions;
+                        const auto* provider_plan=provider_ready?&candidate_source.provider.plan:nullptr;
+                        const auto* caller_plan=caller_ready?&candidate_source.caller:nullptr;
+                        // Private candidate only. Source diagnostics stay;
+                        // no scalar summary, optimizer, machine or output.
+                        lowering.lower_unit(unit.tree(),graph,analyzer,&definitions,nullptr,nullptr,nullptr,nullptr,
+                            nullptr,caller_plan,provider_plan,program_sites);
+                        ++expected_collection->lowered_units;
+                        sema::NativeExpectedLayoutSource layout;
+                        if(provider_ready) {
+                            const auto& source=candidate_source.provider;
+                            layout={nullptr,source.layout,source.values,source.location};
+                            auto& numeric=program_sites->provider_layout;
+                            const auto symbol=lowering.existing_variable_symbol(layout.variable);
+                            if(symbol==lowir::kNoId)numeric.error="layout-lowered-symbol";
+                            else {
+                                numeric.error=nullptr;numeric.symbol=symbol;numeric.values=layout.values;numeric.queries=6;
+                                numeric.line=unit.positions().line_of(layout.location);
+                                numeric.column=unit.positions().column_of(layout.location);
+                            }
+                        }
+                        const unsigned index=caller?1:0;
+                        auto& capture=expected_collection->captures[index];
+                        capture=cxc::gpu_compile::capture_native_program_source_unit(lowering,*program_sites,
+                            definitions,index,provider_plan,caller_plan,provider_ready?&layout:nullptr);
+                        expected_collection->candidate_failure=capture.observed()?
+                            (caller?"candidate-preopt-pending":"candidate-caller-source-pending"):capture.error;
+                        return false;
+                    }
+                    if(caller)expected_collection->candidate_failure=caller_source.failure?
+                        caller_source.failure:"candidate-caller-pending-reconciliation";
+                    else if(provider_source.pending_only(result.findings.size())) {
+                        expected_collection->provider_pending=true;expected_collection->candidate_attempted=true;
+                        expected_collection->candidate_failure="candidate-provider-handoff-prerequisite";
+                        return false;
+                    }
+                }
                 if(expected_collection&&expected_collection->caller_attempted) {
                     expected_collection->caller_source_checked=true;
                     return false;
@@ -2955,7 +3015,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_integer_candidates.empty()?nullptr:&integer_operations,
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
-                expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:program_sites);
+                expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:(strict?nullptr:program_sites));
             if(program_sites&&!strict&&expected_provider) {
                 auto& numeric=program_sites->provider_layout;
                 numeric.error=expected_layout.error;
@@ -4320,11 +4380,34 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
     NativeStrictReport strict;
     strict.provisional_runtime=invocation.provisional_runtime;
     GroupedExpectedSourceCollection expected_collection;
+    expected_collection.candidate_eligible=proof_audit&&invocation.native_strict&&invocation.strict_program&&
+        invocation.ownership&&!invocation.module_program&&!invocation.provisional_runtime&&
+        invocation.exceptions==SourceExceptions::Disabled&&!options.modes.exceptions&&
+        sources.end-sources.begin==2&&eh_model==native::EhModel::Course&&
+        invocation.target==native::Target::Linux&&!arm&&!streaming&&invocation.optimizer.level==0&&
+        options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+        options.source_lex.compile_device==cxc::gpu_compile::Device::cpu&&
+        invocation.c_environment==CEnvironment::Freestanding&&
+        !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+        !lowir_output&&!program_facts_stage&&!invocation.syntax_only&&!invocation.x86_code.assembly_text;
     const auto finish_expected_collection=[&]() {
         strict.grouped_expected_diagnostic_collection_provider_pending=expected_collection.provider_pending;
         strict.grouped_expected_diagnostic_collection_caller_attempted=expected_collection.caller_attempted;
         strict.grouped_expected_diagnostic_collection_caller_source_checked=expected_collection.caller_source_checked;
         strict.grouped_expected_diagnostic_collection_lowered_units=expected_collection.lowered_units;
+        if(expected_collection.candidate_attempted&&expected_collection.caller_attempted&&!expected_collection.caller_source_checked)
+            expected_collection.candidate_failure="candidate-caller-source-incomplete";
+        strict.grouped_expected_candidate_attempted=expected_collection.candidate_attempted;
+        strict.grouped_expected_candidate_provider_captured=expected_collection.captures[0].observed();
+        strict.grouped_expected_candidate_caller_captured=expected_collection.captures[1].observed();
+        strict.grouped_expected_candidate_failure=expected_collection.candidate_failure?expected_collection.candidate_failure:"";
+        strict.grouped_expected_candidate_provider_definitions=expected_collection.captures[0].observed()?expected_collection.captures[0].definitions:0;
+        strict.grouped_expected_candidate_caller_definitions=expected_collection.captures[1].observed()?expected_collection.captures[1].definitions:0;
+        if(expected_collection.candidate_attempted) {
+            const auto* message=expected_collection.candidate_failure?expected_collection.candidate_failure:
+                "grouped expected local Program preopt observed; machine, ELF, ABI and final admission remain unsupported";
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
         if(!expected_collection.caller_source_checked)
             strict.findings.push_back({"CXN0001","grouped expected caller source collection incomplete",input->name,0,0,true});
         // Still a rejected source-only transaction, not verified lowering.
@@ -4343,7 +4426,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		{
 			input = source;
             cxc::gpu_compile::NativeProgramUnitSites* group_unit=nullptr;
-            if(!invocation.program_facts_output.empty()) {
+            if(!invocation.program_facts_output.empty()||expected_collection.candidate_eligible) {
                 const auto index=static_cast<size_t>(source-sources.begin);
                 if(index>=group_sites.size())return false;
                 group_unit=&group_sites[index];group_unit->source=source->name;
@@ -4363,8 +4446,36 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!lowered) {
                 if(expected_collection.provider_pending) {
                     if(source==sources.begin&&!expected_collection.caller_attempted) {
+                        if(expected_collection.candidate_attempted&&!expected_collection.captures[0].observed())
+                            return finish_expected_collection();
                         unit_start=std::chrono::steady_clock::now();
                         continue;
+                    }
+                    if(expected_collection.candidate_attempted&&expected_collection.captures[0].observed()&&
+                       expected_collection.captures[1].observed()&&expected_collection.lowered_units==2) {
+                        // Both semantic arenas have now been destroyed.
+                        lowering.finish();
+                        const auto bridge=cxc::gpu_compile::join_native_program_source_bridge(program,group_sites,
+                            expected_collection.captures[0],expected_collection.captures[1]);
+                        strict.grouped_expected_candidate_bridge_observed=bridge.observed();
+                        expected_collection.candidate_failure=bridge.error;
+                        if(bridge.observed()) {
+                            for(const auto& owner:bridge.owners)if(owner.slot!=lowir::kNoId)++strict.grouped_expected_candidate_owners;
+                            for(const auto& read:bridge.reads)if(read.field.instruction!=lowir::kNoId)++strict.grouped_expected_candidate_reads;
+                            lowir::Diagnostic invalid;
+                            if(!lowir::validate_constructed_program(program,invalid)) {
+                                strict.findings.push_back({"CXN0001","invalid grouped candidate LowIR: "+lowir::describe(program,invalid),input->name,0,0,true});
+                                expected_collection.candidate_failure="candidate-invalid-lowir";
+                            }else {
+                                const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
+                                cxc::gpu_compile::NativeProgramCallerAbiSeal seal;
+                                if(cxc::gpu_compile::evaluate_native_program_preopt_scope(program,facts,group_sites,seal)) {
+                                    expected_collection.candidate_failure=cxc::gpu_compile::native_program_source_bridge_preopt(program,bridge,seal);
+                                    strict.grouped_expected_candidate_preopt_observed=expected_collection.candidate_failure==nullptr;
+                                    strict.grouped_expected_candidate_calls=seal.count;
+                                }else expected_collection.candidate_failure="candidate-preopt-evaluation-unavailable";
+                            }
+                        }
                     }
                     return finish_expected_collection();
                 }

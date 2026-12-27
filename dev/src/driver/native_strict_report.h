@@ -155,6 +155,13 @@ struct NativeStrictReport {
         grouped_expected_caller_declaration_aliases=0,grouped_expected_caller_alias_prototypes=0;
     std::string grouped_expected_caller_source_status="not-applicable",grouped_expected_caller_source_failure="no-caller-source-role";
     bool grouped_expected_caller_source_demand_observed=false;
+    std::size_t grouped_expected_caller_source_pending_rows=0;
+    bool grouped_expected_candidate_attempted=false,grouped_expected_candidate_provider_captured=false,
+        grouped_expected_candidate_caller_captured=false,grouped_expected_candidate_bridge_observed=false,
+        grouped_expected_candidate_preopt_observed=false;
+    std::string grouped_expected_candidate_failure="no-candidate";
+    std::size_t grouped_expected_candidate_provider_definitions=0,grouped_expected_candidate_caller_definitions=0,
+        grouped_expected_candidate_owners=0,grouped_expected_candidate_reads=0,grouped_expected_candidate_calls=0;
     std::size_t grouped_expected_caller_source_definitions=0,grouped_expected_caller_source_roles=0,grouped_expected_caller_source_external_providers=0,
         grouped_expected_caller_source_root_demands=0,grouped_expected_caller_source_member_demands=0,grouped_expected_caller_source_distinct_demands=0,
         grouped_expected_caller_source_lists=0,grouped_expected_caller_source_guard_trap_edges=0,grouped_expected_caller_source_functions=0,
@@ -717,6 +724,20 @@ struct NativeStrictReport {
             << ",\"groupedExpectedCallerSourceGuards\":" << grouped_expected_caller_source_guards
             << ",\"groupedExpectedCallerSourceReads\":" << grouped_expected_caller_source_reads
             << ",\"groupedExpectedCallerSourceReturns\":" << grouped_expected_caller_source_returns
+            << ",\"groupedExpectedCallerSourcePendingRows\":" << grouped_expected_caller_source_pending_rows
+            << ",\"groupedExpectedCandidateAttempted\":" << (grouped_expected_candidate_attempted?"true":"false")
+            << ",\"groupedExpectedCandidateProviderCaptured\":" << (grouped_expected_candidate_provider_captured?"true":"false")
+            << ",\"groupedExpectedCandidateCallerCaptured\":" << (grouped_expected_candidate_caller_captured?"true":"false")
+            << ",\"groupedExpectedCandidateBridgeObserved\":" << (grouped_expected_candidate_bridge_observed?"true":"false")
+            << ",\"groupedExpectedCandidatePreoptObserved\":" << (grouped_expected_candidate_preopt_observed?"true":"false")
+            << ",\"groupedExpectedCandidateFailure\":";
+        if(grouped_expected_candidate_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_failure);
+        out << ",\"groupedExpectedCandidateProviderDefinitions\":" << grouped_expected_candidate_provider_definitions
+            << ",\"groupedExpectedCandidateCallerDefinitions\":" << grouped_expected_candidate_caller_definitions
+            << ",\"groupedExpectedCandidateOwners\":" << grouped_expected_candidate_owners
+            << ",\"groupedExpectedCandidateReads\":" << grouped_expected_candidate_reads
+            << ",\"groupedExpectedCandidateCalls\":" << grouped_expected_candidate_calls
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

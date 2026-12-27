@@ -205,6 +205,7 @@ class Check {
     const NativeStrictSummarySet* summaries_;
     const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
     NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
+    NativeStrictGroupedCandidateSource* grouped_candidate_=nullptr;
     bool grouped_provider_runtime_ready_=false,grouped_caller_runtime_ready_=false,grouped_caller_body_checked_=false;
     std::unordered_set<const ClassEntity*> grouped_independent_records_;
     const NativeAllocationRoleSource* allocation_role_;
@@ -3103,6 +3104,9 @@ class Check {
         const auto before=out_.findings.size();
         unknown(grouped_expected_->location,"grouped expected provider whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
         role.mark_pending(NativeStrictGroupedProviderPending::WholeRole,before,out_.findings.size());
+        if(grouped_candidate_)
+            grouped_candidate_->provider={expected_provider_plan_,expected_provider_layout_object_,
+                expected_provider_layout_values_,expected_provider_layout_location_};
     }
     void prepare_grouped_caller_runtime() {
         if(!summaries_||!grouped_observation_||!grouped_expected_||grouped_expected_->provider)return;
@@ -3167,16 +3171,18 @@ class Check {
         role.functions=order_.size();role.guards=(order_[0]->body->body->items.size-1)/2;
         role.reads=reads.size();role.returns=role.guards+1;
         role.status=NativeStrictGroupedSourceStatus::VerifiedPending;role.failure=nullptr;
+        const auto before=out_.findings.size();
         unknown(grouped_expected_->location,"grouped expected caller whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
+        role.mark_pending(NativeStrictGroupedCallerPending::WholeRole,before,out_.findings.size());
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
         const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false,
         const NativeStrictExpectedProviderSource* expected_provider_witness=nullptr,
         const GroupedExpectedDeclarationWitness* grouped_expected=nullptr,
-        NativeStrictGroupedDeclarationObservation* grouped_observation=nullptr)
+        NativeStrictGroupedDeclarationObservation* grouped_observation=nullptr,NativeStrictGroupedCandidateSource* grouped_candidate=nullptr)
         :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),
-         grouped_expected_(grouped_expected),grouped_observation_(grouped_observation),allocation_role_(allocation_role),
+         grouped_expected_(grouped_expected),grouped_observation_(grouped_observation),grouped_candidate_(grouped_candidate),allocation_role_(allocation_role),
          unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir),
          expected_provider_witness_(expected_provider_witness){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
@@ -3465,14 +3471,14 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tr
 }
 NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::TranslationUnit& tree,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
-    const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation) {
-    observation={};
+    const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation,NativeStrictGroupedCandidateSource* candidate) {
+    observation={};if(candidate)*candidate={};
     const auto witness=grouped_expected_declaration_witness(tree,graph,analyzer,builtin_begin,builtin_end);
     const bool expected=witness.enumeration&&witness.record;
     if(expected) {
         if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
     }
-    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation)
+    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation,candidate)
         .run(tree,builtin_begin,builtin_end);
     if(witness.provider)observation.provider_unexpected_primaries=result.expected_provider_unexpected_primaries;else observation.caller_unexpected_primaries=result.expected_provider_unexpected_primaries;result.expected_provider_unexpected_primaries=0;
     if(witness.provider)observation.provider_unexpected_guides=result.expected_provider_unexpected_guides;else observation.caller_unexpected_guides=result.expected_provider_unexpected_guides;result.expected_provider_unexpected_guides=0;
@@ -3495,12 +3501,21 @@ NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::Trans
         result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
             witness.location,true});
         observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::ExpectedDeclarations,before,result.findings.size());
+        observation.caller_source.mark_pending(NativeStrictGroupedCallerPending::ExpectedDeclarations,before,result.findings.size());
     }
     if(observation.independent_records||observation.inert_templates||observation.inert_aliases) {
         const auto before=result.findings.size();
         result.findings.push_back({"CXN0001","grouped inert declaration-only observation; runtime and full Program proof remain unsupported",
             UINT32_MAX,true});
         observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::InertDeclarations,before,result.findings.size());
+        observation.caller_source.mark_pending(NativeStrictGroupedCallerPending::InertDeclarations,before,result.findings.size());
+    }
+    if(candidate) {
+        if(witness.provider&&observation.provider_source.pending_only(result.findings.size())&&candidate->provider.layout)
+            candidate->provider_ready=true;
+        else if(!witness.provider&&expected&&observation.caller_source.pending_only(result.findings.size())) {
+            candidate->caller=witness.caller_plan;candidate->caller_ready=true;
+        }else *candidate={};
     }
     return result;
 }

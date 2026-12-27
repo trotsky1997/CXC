@@ -34,6 +34,15 @@ int main(int argc, char** argv) {
     wrong=pending();wrong.mark_pending(Pending::WholeRole,0,1);wrong.mark_pending(Pending::Layout,2,3);
     wrong.mark_pending(Pending::ExpectedDeclarations,3,4);wrong.mark_pending(Pending::InertDeclarations,4,5);
     assert(!wrong.pending_only(5));
+    using CallerPending=sema::NativeStrictGroupedCallerPending;
+    sema::NativeStrictGroupedCallerSourceObservation caller;
+    caller.status=Status::VerifiedPending;caller.failure=nullptr;caller.demand_observed=true;
+    caller.mark_pending(CallerPending::WholeRole,0,1);
+    caller.mark_pending(CallerPending::ExpectedDeclarations,1,2);
+    assert(!caller.pending_only(2));
+    caller.mark_pending(CallerPending::InertDeclarations,2,3);
+    assert(caller.pending_only(3)&&!caller.pending_only(4));
+    caller.failure="refused";assert(!caller.pending_only(3));
     }
     driver::NativeStrictReport report;
     assert(!report.accepted());
@@ -312,6 +321,17 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_caller_source_demand_observed=true;
     declarations.grouped_expected_caller_source_guard_trap_edges=2;
     declarations.grouped_expected_caller_source_reads=6;
+    declarations.grouped_expected_caller_source_pending_rows=3;
+    declarations.grouped_expected_candidate_attempted=true;
+    declarations.grouped_expected_candidate_provider_captured=true;
+    declarations.grouped_expected_candidate_caller_captured=true;
+    declarations.grouped_expected_candidate_bridge_observed=true;
+    declarations.grouped_expected_candidate_preopt_observed=true;
+    declarations.grouped_expected_candidate_failure.clear();
+    declarations.grouped_expected_candidate_provider_definitions=3;
+    declarations.grouped_expected_candidate_caller_definitions=2;
+    declarations.grouped_expected_candidate_reads=6;
+    declarations.grouped_expected_candidate_calls=8;
     assert(!declarations.accepted());
     std::ostringstream declaration_output;
     assert(declarations.write(declaration_output));
@@ -350,6 +370,10 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedCallerSourceFailure\":null")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCallerSourceGuardTrapEdges\":2")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCallerSourceReads\":6")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCallerSourcePendingRows\":3")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidatePreoptObserved\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateFailure\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateCalls\":8")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));
