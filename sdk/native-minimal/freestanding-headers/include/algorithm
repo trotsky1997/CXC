@@ -13,6 +13,7 @@ using cx::rt::algorithm::all_of;
 using cx::rt::algorithm::none_of;
 using cx::rt::algorithm::equal;
 using cx::rt::algorithm::copy;
+using cx::rt::algorithm::move;
 using cx::rt::algorithm::fill;
 using cx::rt::algorithm::transform;
 using cx::rt::algorithm::reverse;

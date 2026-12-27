@@ -15,6 +15,8 @@ using NativeProgramCallerMemoryInput=std::array<NativeProgramCallerReadBinding,6
 struct NativeProgramCallerMemory {
     const char* error="body";
     unsigned owners=0,calls=0,reads=0,pointer_temps=0,address_roots=0,indices=0;
+    lowir::SymbolId caller=lowir::kNoId;
+    NativeProgramCallerMemoryInput bindings{};
     bool observed()const{return error==nullptr;}
 };
 inline NativeProgramCallerMemory observe_native_program_caller_memory(
@@ -184,7 +186,8 @@ inline NativeProgramCallerMemory observe_native_program_caller_memory(
         }
     }
     NativeProgramCallerMemory out;out.error=nullptr;out.owners=4;out.calls=calls;out.reads=reads;
-    out.pointer_temps=pointer_count;out.address_roots=roots;out.indices=indices;return out;
+    out.pointer_temps=pointer_count;out.address_roots=roots;out.indices=indices;
+    out.caller=caller;out.bindings=sites;return out;
 }
 
 } }

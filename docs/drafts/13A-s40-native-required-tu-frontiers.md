@@ -1916,3 +1916,31 @@ json.hpp20498:21 no viable call5.004254780s rc1 no output/target/main.
 Migrated SourceFiles direct forward declaration crossed to
 source_files.cpp5:2 missing sys/stat.h,2.731577786s rc1 no object.
 Exact3 remains pending and source migration separate. No Native generation.
+
+
+### CP90: actual bounded normal-region association and selected range move
+
+Actual synthetic host association1 positive+18 mutations refused,
+compile/link1.582008449s image35792B target0 .015222202s. Matching
+11/11 actual differing,1 CXX+link8.379425742s compiler37055672B stamp3
+unchanged; SDK37776420B .670347088s. Actual metadata group
+.879315056s ELF4600B/report144439B, observed true failure null,
+4 owners/10 write ranges/4 tags/6 exact reads; slots0/1/2/3
+providers3/3/1/2, provider calls1/15/29/50 tag calls3/17/31/52,
+returns7/7/10/10 bits1/1/0/0 guards5/19/32/53,
+continuations3/7/12/17. Provider stores4/4/6/7/6/7 to actual caller
+reads9/23/37/44/58/65, blocks3/7/12/11/17/16, widths8/8/1/8/1/8
+offsets0/0/0/8/0/8. Whole complete=false, generic init/mayUnwind
+unchanged; association only, no transfer, target, external ABI or Strict.
+
+Selected range move direct6/6 and installed3/3 actual. One true vendor
+fixture crossed range move to json.hpp3109:15 no member,
+5.314294960s rc1 no object/link/target/main. Actual Native path identity
+direct3/3 wall2.879551878s obj31640B/image41088B target42;17 real
+newfstatat, six physical device/inode pairs96B and18 balanced maps1008B.
+Bounded direct proof separately from migrated SourceFiles production:
+one actual updated original crossed sys/stat to source90:26–42
+no viable string-to-view dependency content3.347338288s rc1 no object.
+First observer preflight preserved; no integration admission.
+Actual unchanged pointer_derefs rc1 2.585036472s source66:5–7
+std::sort undeclared no object/link/target/solver. No whole generation.

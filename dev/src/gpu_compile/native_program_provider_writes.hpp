@@ -9,6 +9,9 @@ namespace cxc { namespace gpu_compile {
 struct NativeProgramProviderWrites {
     const char* error="definition";
     lowir::InstId returned=lowir::kNoId;
+    lowir::SymbolId symbol=lowir::kNoId;
+    bool error_alternative=false;
+    std::array<NativeProgramFieldSite,3> stores{};
     unsigned covered_instructions=0, covered_uses=0, regions=0;
     bool observed() const {return error==nullptr;}
 };
@@ -126,7 +129,8 @@ inline NativeProgramProviderWrites observe_native_program_provider_writes(
     if(u!=uses.uses.size())return fail("use-def");
     for(unsigned t=2;t<b.temps.size();++t)if(definitions[t]!=1)return fail("use-def");
     NativeProgramProviderWrites out;out.error=nullptr;out.returned=ret;
-    out.covered_instructions=n;out.covered_uses=u;out.regions=site.count;return out;
+    out.covered_instructions=n;out.covered_uses=u;out.regions=site.count;
+    out.symbol=site.symbol;out.error_alternative=site.error;out.stores=site.stores;return out;
 }
 
 } }

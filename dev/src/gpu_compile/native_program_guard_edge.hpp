@@ -13,6 +13,10 @@ struct NativeProgramGuardEdge {
     const char* error="identity";
     lowir::InstId branch=lowir::kNoId,compare=lowir::kNoId;
     lowir::BlockId from=lowir::kNoId,continuation=lowir::kNoId,read_block=lowir::kNoId;
+    lowir::SymbolId caller=lowir::kNoId;
+    lowir::InstId provider_call=lowir::kNoId,tag_call=lowir::kNoId,read=lowir::kNoId;
+    lowir::SlotId owner=lowir::kNoId;
+    unsigned guard_bit=2;
     unsigned blocks=0,edges=0;
     bool observed()const{return error==nullptr;}
 };
@@ -125,7 +129,8 @@ inline NativeProgramGuardEdge observe_native_program_guard_edge(
     if(reached[read_node])return fail("bypass");
     NativeProgramGuardEdge out;out.error=nullptr;out.branch=branch;out.compare=compare;
     out.from=b.layout[from];out.continuation=b.layout[next];out.read_block=b.layout[read_node];
-    out.blocks=blocks;out.edges=edge_count;return out;
+    out.blocks=blocks;out.edges=edge_count;out.caller=site.caller;out.provider_call=provider;
+    out.tag_call=tag;out.read=read;out.owner=site.destination;out.guard_bit=site.guard_bit;return out;
 }
 
 } }

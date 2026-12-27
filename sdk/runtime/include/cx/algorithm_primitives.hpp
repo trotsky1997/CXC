@@ -99,6 +99,20 @@ constexpr Output copy(Input first, Input last, Output out) {
     return out;
 }
 
+// Valid reachable source range and writable destination with enough
+// extent (or a distinct live append owner). The output must not begin
+// within the source or invalidate it. One genuine move-assignment per
+// element in order; throwing operations preserve only completed prefix.
+// No allocation by the algorithm, raw bytes or source erase/clear.
+template<class Input, class Output>
+constexpr Output move(Input first, Input last, Output out) {
+    for (; first != last; ++first) {
+        *out = cx::rt::move(*first);
+        ++out;
+    }
+    return out;
+}
+
 template<class Forward, class Value>
 constexpr void fill(Forward first, Forward last, const Value& value) {
     for (; first != last; ++first)

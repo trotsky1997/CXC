@@ -11,6 +11,8 @@ namespace cxc { namespace gpu_compile {
 struct NativeProgramTagRead {
     const char* error="definition";
     lowir::InstId load=lowir::kNoId,returned=lowir::kNoId;
+    lowir::SymbolId symbol=lowir::kNoId;
+    unsigned offset=0,width=0;
     unsigned covered_instructions=0,covered_uses=0;
     bool observed() const {return error==nullptr;}
 };
@@ -83,7 +85,7 @@ inline NativeProgramTagRead observe_native_program_tag_read(const lowir::Program
     }
     if(u!=4||defs[1]!=1||defs[2]!=1||defs[3]!=1)return fail("use-def");
     NativeProgramTagRead out;out.error=nullptr;out.load=order[3];out.returned=order[4];
-    out.covered_instructions=5;out.covered_uses=u;return out;
+    out.covered_instructions=5;out.covered_uses=u;out.symbol=symbol;out.offset=16;out.width=1;return out;
 }
 
 // Reconcile the actual argument-origin row with the actual direct call and

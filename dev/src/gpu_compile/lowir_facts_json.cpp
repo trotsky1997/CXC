@@ -1,3 +1,4 @@
+#include "gpu_compile/native_program_normal_regions.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -256,6 +257,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         }
         if(!write_report(output,"],\"reads\":["))return false;
         NativeProgramCallerMemoryInput memory_input{};
+        std::array<NativeProgramNormalRegionContext,6> normal_context{};
         unsigned memory_rows=0;bool memory_prerequisites=true;
         for(size_t n=0;n<u.reads.size();++n) {
             if(n&&!write_report(output,','))return false;
@@ -264,9 +266,14 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             bool read=false;unsigned calls=0;lowir::InstId call=lowir::kNoId;
             unsigned tag_calls=0;lowir::InstId tag_call=lowir::kNoId;
             bool accessor_observed=false,provider_guard=false;unsigned provider_rows=0;
-            for(const auto& t:tags)if(t.symbol==r.boolean_getter)accessor_observed=t.summary.observed();
+            const NativeProgramProviderWrites* selected_provider=nullptr;
+            const NativeProgramTagRead* selected_tag=nullptr;
+            for(const auto& t:tags)if(t.symbol==r.boolean_getter) {
+                accessor_observed=t.summary.observed();selected_tag=&t.summary;
+            }
             for(const auto& p:providers)if(p.site->symbol==r.callee) {
                 ++provider_rows;provider_guard=p.summary.observed()&&r.guard_bit==(p.site->error?0u:1u);
+                selected_provider=&p.summary;
             }
             provider_guard=provider_rows==1&&provider_guard;
             if(f&&ff&&r.field.instruction<f->body->instructions.size()&&group_use(*ff,r.field.instruction)) {
@@ -312,9 +319,11 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 ff->cleanup_exits.rows.empty()&&!ff->cleanup_exits.truncated)
                 guard=observe_native_program_guard_edge(*f->body,r,call,tag_call,ff->cfg,ff->dominance,ff->use_def_input,ff->use_def);
             else guard.error="unavailable-prerequisite";
-            if(memory_rows<memory_input.size()&&guard.observed())
-                memory_input[memory_rows++]={r,call,tag_call};
-            else memory_prerequisites=false;
+            if(memory_rows<memory_input.size()&&guard.observed()&&selected_provider&&selected_tag) {
+                memory_input[memory_rows]={r,call,tag_call};
+                normal_context[memory_rows]={*selected_provider,*selected_tag,guard};
+                ++memory_rows;
+            }else memory_prerequisites=false;
             if(!write_report(output,",\"normalGuardEdge\":{\"observed\":",guard.observed()?"true":"false",",\"failure\":"))return false;
             if(guard.error) {if(!quote(output,guard.error))return false;}
             else if(!write_report(output,"null"))return false;
@@ -344,6 +353,34 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             if(!write_report(output,",\"owners\":",memory.owners,",\"calls\":",memory.calls,",\"reads\":",memory.reads,
                 ",\"pointerTemps\":",memory.pointer_temps,",\"addressRoots\":",memory.address_roots,
                 ",\"indices\":",memory.indices,'}'))return false;
+            const auto normal=observe_native_program_normal_regions(memory,normal_context);
+            if(!write_report(output,",\"normalRegions\":{\"observed\":",normal.observed()?"true":"false",",\"failure\":"))return false;
+            if(normal.error){if(!quote(output,normal.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"ownerCount\":",normal.owner_count,",\"regionCount\":",normal.region_count,
+                ",\"tagCount\":",normal.tag_count,",\"readCount\":",normal.read_count,",\"owners\":["))return false;
+            for(unsigned i=0;i<normal.owner_count;++i) {
+                const auto& x=normal.owners[i];
+                if(i&&!write_report(output,','))return false;
+                if(!write_report(output,"{\"slot\":",x.slot,",\"provider\":",x.provider,",\"tagAccessor\":",x.tag_accessor,
+                    ",\"providerCall\":",x.provider_call,",\"tagCall\":",x.tag_call,",\"providerReturn\":",x.provider_return,
+                    ",\"tagLoad\":",x.tag_load,",\"guardBranch\":",x.guard_branch,",\"continuation\":",x.continuation,
+                    ",\"tagBit\":",x.tag_bit,",\"writes\":["))return false;
+                for(unsigned j=0;j<x.write_count;++j) {
+                    if(j&&!write_report(output,','))return false;
+                    if(!group_field_json(output,x.writes[j]))return false;
+                }
+                if(!write_report(output,"]}"))return false;
+            }
+            if(!write_report(output,"],\"reads\":["))return false;
+            for(unsigned i=0;i<normal.read_count;++i) {
+                const auto& x=normal.reads[i];
+                if(i&&!write_report(output,','))return false;
+                if(!write_report(output,"{\"slot\":",x.slot,",\"provider\":",x.provider,",\"providerStore\":",x.provider_store,
+                    ",\"callerRead\":",x.caller_read,",\"providerCall\":",x.provider_call,",\"tagCall\":",x.tag_call,
+                    ",\"branch\":",x.branch,",\"readBlock\":",x.read_block,",\"offset\":",x.offset,",\"width\":",x.width,'}'))return false;
+            }
+            if(!write_report(output,"]}"))return false;
         }
         if(!write_report(output,'}'))return false;
     }
