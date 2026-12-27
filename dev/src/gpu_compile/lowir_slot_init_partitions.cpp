@@ -1,4 +1,10 @@
 #include "lowir_slot_init_partitions.hpp"
+#include "lowir_slot_region_lookup.hpp"
+#include "lowir_slot_call_observation.hpp"
+#include "lowir_slot_tls_type_match.hpp"
+#include "lowir_slot_partition_append.hpp"
+#include "lowir_slot_init_diagnostic_order.hpp"
+#include "lowir_slot_tls_use_count.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -273,12 +279,10 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             offset*=width;
         } else if(inst.sub!=ir_model::IPK_FIELD || inst.type!=Type::scalar(TypeKind::I8))
             return fail(id,"unsupported object field address");
-        const auto key=std::make_pair(slot,offset);
-        const auto it=std::lower_bound(regions.begin(),regions.end(),key,
-            [](const auto& r,const auto& k){return std::make_pair(r.slot,r.byte_offset)<k;});
-        if (it==regions.end() || std::make_pair(it->slot,it->byte_offset)!=key || it->array_element!=array||it->mixed_nested!=nested)
+        const auto* it=detail::find_checked_slot_region(regions,slot,offset);
+        if (!it || it->array_element!=array||it->mixed_nested!=nested)
             return fail(id,"object field address has no checked region");
-        field[inst.result]=static_cast<uint32_t>(it-regions.begin());
+        field[inst.result]=static_cast<uint32_t>(it-regions.data());
         out.address[id]=true;
     }
     for (auto id : active) {
@@ -367,7 +371,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                             return fail(id,"readonly byte view owner cell identity differs");
                         out.array_view_call_fields[id].push_back(r+cell);
                     }
-                    out.array_view_calls.emplace_back(inst.ops[0].index,slot);
+                    detail::append_slot_call_observation(out.array_view_calls,inst.ops[0].index,slot);
                 } else if(mutable_bool_call) {
                     // No remote or forwarded borrow: exactly one direct
                     // local scalar owner, separately checked initialized
@@ -377,7 +381,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                        !remote[value.index].is_void())
                         return fail(id,"mutable bool call argument lacks checked direct local owner");
                     out.call_reads[id].push_back(owner);
-                    out.mutable_bool_calls.emplace_back(inst.ops[0].index,owner);
+                    detail::append_slot_call_observation(out.mutable_bool_calls,inst.ops[0].index,owner);
                 } else if(owner!=kNoId && body.slots[owner].type==expected)out.call_reads[id].push_back(owner);
                 else if(remote[value.index]!=expected)return fail(id,"readonly call argument lacks exact closed referent");
             } else if(pointer_temp(value)||pointer_slot(value))
@@ -400,7 +404,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             if(tls && tls_owner[operand.index]!=kNoId) {
                 const auto sym=tls_owner[operand.index];
                 if(((inst.op==Opcode::Load&&i==0)||(inst.op==Opcode::Store&&i==1)) &&
-                   inst.type==tls->at(sym)&&!(inst.flags&~IF_TYPED)&&!inst.extra_count&&
+                   detail::matches_slot_tls_type(*tls,sym,inst.type)&&!(inst.flags&~IF_TYPED)&&!inst.extra_count&&
                    inst.ops[2].kind==ValueKind::None&&++tls_uses[operand.index]==1) {out.tls_access[id]=sym;continue;}
                 return fail(id,"private TLS address escapes or has non-exact/repeated access");
             }
@@ -497,7 +501,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
         const auto p = count / lowir_slot_init_bits_per_partition;
         const auto bit = std::uint64_t(1) << (count % lowir_slot_init_bits_per_partition);
         if (p == out.partitions.size())
-            out.partitions.emplace_back();
+            detail::append_empty_slot_init_partition(out.partitions);
         facts[s] = {p, bit};
         out.partitions[p].fact_to_slot.push_back(static_cast<std::uint32_t>(s));
         if (!regions.empty()) out.partitions[p].fact_to_field_offset.push_back(UINT64_MAX);
@@ -508,7 +512,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
         if(count==capacity) { fail("object field partition limit exceeded"); return out; }
         const auto p=count/lowir_slot_init_bits_per_partition;
         const auto bit=uint64_t(1)<<(count%lowir_slot_init_bits_per_partition);
-        if(p==out.partitions.size()) out.partitions.emplace_back();
+        if(p==out.partitions.size()) detail::append_empty_slot_init_partition(out.partitions);
         field_facts.push_back({p,bit});
         out.partitions[p].fact_to_slot.push_back(r.slot);
         out.partitions[p].fact_to_field_offset.push_back(r.byte_offset);
@@ -522,7 +526,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
     }
     // Retain the single-graph behavior for functions with no scalar slots.
     if (out.partitions.empty())
-        out.partitions.emplace_back();
+        detail::append_empty_slot_init_partition(out.partitions);
     for (auto& g : out.partitions) {
         StrictNode seed;
         const auto size = g.fact_to_slot.size();
@@ -593,8 +597,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             if (closed_address) address_operand = 0;
             else if(aliases&&!aliases->tls_access.empty()&&aliases->tls_access[id]!=kNoId) {
                 address_operand=inst.op==Opcode::Load?0:1;
-                auto& uses=out.tls_uses[aliases->tls_access[id]];
-                if(inst.op==Opcode::Load)++uses.first;else ++uses.second;
+                detail::record_slot_tls_use(out.tls_uses,aliases->tls_access[id],inst.op==Opcode::Load);
             }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
             else if(aliases&&!aliases->mutable_bool_store.empty()&&aliases->mutable_bool_store[id])address_operand=1;
@@ -810,11 +813,7 @@ std::vector<LowirInitDiagnostic> slot_init_partition_diagnostics(
         auto part = init_diagnostics(g, r);
         out.insert(out.end(), part.begin(), part.end());
     }
-    std::sort(out.begin(), out.end(), [](const LowirInitDiagnostic& a, const LowirInitDiagnostic& b) {
-        if (a.instruction != b.instruction)
-            return a.instruction < b.instruction;
-        return a.slot != b.slot ? a.slot < b.slot : a.field_offset < b.field_offset;
-    });
+    detail::order_slot_init_diagnostics(out);
     return out;
 }
 
