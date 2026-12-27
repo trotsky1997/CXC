@@ -1646,3 +1646,37 @@ rc1 4.069926042s no object/link/target. Actual lexer raw delimiter
 boundary12109B and sole original advanced to algorithm_primitives.hpp24:13
 invalid operands ==,rc1 2.464607536s no object/link/target; cumulative
 lexer remains incomplete. No whole analyzer/formatter/Native generation.
+
+
+### CP71: bounded ordinary internal DispatchResult by-value, selected scalar trait
+
+Actual genuine selected two-TU ordinary prerequisite12 actions, provider
+compile1.502227095s6632B and consumer1.038580008s4792B, four actual
+ELF/machine inspectors rc0, physical layout24/8,16/8,16/8, lowered
+sret3/4, actual internal link .335336043s3obj28reloc8192B target42
+.007669618s. Strict provider/temporary-escape/inactive-read rc1
+.272872126/.292580790/.265396953s; wrong-payload rc1 .301611877s.
+No external SysV RAX echo proof; bounded internal Course ordinary
+only, no generic ABI/Strict/general expected result admission.
+
+Actual selected is_scalar direct7/7 installed3/3,28 assertions and
+SFINAE/requires paths, three true negatives plus Strict rc1.
+Coherent selected header-only update6605B, no new compiler/link action,
+same compiler inode/36567296B and three stamps; actual selected install
+.722452644s/37269396B. One actual original main crossed scalar to
+selected native_vector.hpp24:5 alignof(T) size of incomplete class,
+rc1 3.984037898s one complete zero omitted, no concrete T in diagnostic,
+no object/link/target.
+
+Original unchanged effect-summary ordinary38456B/2.623429041s,
+20 runtime-only undefined and one strong export, no retained unit/link/
+target, separate pending2. Actual corrected original simple_quoted_runs
+ordinary46584B/2.197035178s, one project gpu_backend_built import,
+separate pending3 source/observer/doc, no API link/target.
+Actual lexer local macro membership boundary passed and original now
+accepted115136B/2.285297582s,56 input dependencies, strong lex_cpp
+FUNC GLOBAL size7829 (matches earlier true retained layout import);
+28 physical imports including diagnostic project owner, no link/target
+or Strict/full formatter. Cumulative actual lexer source/observers/docs
+now compile-accepted/API-pending separate, prior layout retained.
+No full Native generation or old EH/cxrt replay.
