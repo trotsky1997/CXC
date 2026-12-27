@@ -1189,3 +1189,32 @@ separately. Real unchanged lowir_memory_copy_facts ordinary provider
 PASS51240B2.369850427s/82 identities310830B, zero project UND, 27 runtime
 undefined; no API/target/link, exact2 pending separately. No full
 Native generation.
+
+### CP58 — verified ordinary selected upper_bound and packed bool
+Physical coherent12 exact paths differing,3 CXX+link17.230343078s/
+36,432,440B unchanged size, stamps3. Matching install .712891413s/
+37,120,359B, selected vector header exact3→4 adding native_vector_bool
+12891B only, shared52 unchanged/no new provider. Actual upper_bound
+direct5/5 after exact observer-only retained3 + missing two negatives,
+no positive replay; actual13 groups770 offsets6165 comparisons/2087B
+matched map/release, installed3/3 target42. Actual original PPLexer
+ordinary accepted120952B2.679645224s,65 IDs224534B/623 probes,621 calls
+21 templates, physical520 EH TPOFF32; no link/target, exact2 original
+runner/doc compile-accepted/API pending separate. Actual packed bool
+ordinary direct7/7,23 matched maps/releases1729B,1025/1033 bits129/130
+payload; genuine child-only16MiB RLIMIT failure map33554471B ENOMEM
+and rollback, target42, true negative controls; selected installed3/3
+target42 same physical behavior, no negatives replay. No broader Strict
+vector acceptance (actual Strict refusal); actual original CX main
+4.068283781s rc1 json.hpp6632:13 std::advance undeclared, bool guard
+crossed. Actual current formatter role source boundary passes but
+true hosted target-6 expected layout fragment missing. Original
+layout CP57 2.350772842s vector<bool,allocator<bool>> refusal, then
+actual matching packed SDK with same unverified role source
+2.330815748s rc1 source340:29 s.rfind missing; no original obj/link/target.
+Exact role4 source/test/doc incomplete separate, non-verified role.
+Memory-copy existing original unit compile2.574387451s rc1 source5
+make_instruction undeclared, retained actual provider untouched,
+no object/link/target; exact2 incomplete separate. Prior copy_lifetime
+and post_tokenizer API pending remain separate. No runtime Strict
+admission, no cxrt or full Native generation.

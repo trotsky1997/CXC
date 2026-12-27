@@ -189,7 +189,7 @@ FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional"
         "scalar_hash_core.hpp","text_hash_core.hpp"))
 VECTOR_INCLUDE="sysroot/usr/lib/cxc/freestanding-vector/include"
 VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),)+tuple(
-    ("runtime/include/cx/"+name,"cx/"+name) for name in ("vector.hpp","native_vector.hpp"))
+    ("runtime/include/cx/"+name,"cx/"+name) for name in ("vector.hpp","native_vector.hpp","native_vector_bool.hpp"))
 
 PLATFORM_BASE="sysroot/usr/lib/cxc/freestanding-platform"
 PLATFORM_INCLUDE=PLATFORM_BASE+"/include"

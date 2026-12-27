@@ -17,6 +17,7 @@ using cx::rt::algorithm::fill;
 using cx::rt::algorithm::transform;
 using cx::rt::algorithm::reverse;
 using cx::rt::algorithm::lower_bound;
+using cx::rt::algorithm::upper_bound;
 using cx::rt::algorithm::binary_search;
 using cx::rt::algorithm::remove;
 }

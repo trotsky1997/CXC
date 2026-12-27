@@ -477,3 +477,7 @@ public:
 };
 
 } // namespace std
+
+// The distinct selected packed specialization is not admitted by the
+// generic contiguous object owner above.
+#include <cx/native_vector_bool.hpp>

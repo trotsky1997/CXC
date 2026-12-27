@@ -195,6 +195,34 @@ struct less_values {
     }
 };
 
+// Valid reachable range partitioned by !comp(value,element), with
+// representable extent. First element strictly beyond the value in that
+// ordering; equivalent elements remain in the preceding partition.
+// Contiguous pointers use constant-time distance/advance, while a genuine
+// forward cursor only promises logarithmic comparisons and linear steps.
+template<class Forward, class Value, class Compare>
+constexpr Forward upper_bound(Forward first, Forward last, const Value& value, Compare comp) {
+    extent_type count = cx::rt::algorithm::forward_distance(first, last);
+    while (count != 0) {
+        const extent_type step = count / 2;
+        Forward middle = first;
+        cx::rt::algorithm::advance_forward(middle, step);
+        if (comp(value, *middle)) {
+            count = step;
+        } else {
+            ++middle;
+            first = middle;
+            count -= step + 1;
+        }
+    }
+    return first;
+}
+
+template<class Forward, class Value>
+constexpr Forward upper_bound(Forward first, Forward last, const Value& value) {
+    return cx::rt::algorithm::upper_bound(first, last, value, less_values{});
+}
+
 // Comparator must establish the actual sorted/partitioned ordering in
 // both element/value directions. Once lower_bound is found, only one
 // reverse-direction comparison (unless at end) is necessary.
