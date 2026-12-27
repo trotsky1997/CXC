@@ -1368,7 +1368,46 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
         else if(!quote(sink,obligation.reason))return false;
         if(!write_report(sink,'}'))return false;
     }
-    return write_report(sink,"]}}\n")&&sink.good();
+    // Actual producer registry metadata, not an imported proof certificate.
+    if(!write_report(sink,"],\"ruleGraph\":{\"schema\":")||
+       !quote(sink,std::string(formal::native_rule_graph_schema))||
+       !write_report(sink,",\"scope\":")||!quote(sink,std::string(formal::native_expected_scope))||
+       !write_report(sink,",\"registryRevision\":",formal::native_rule_registry_revision,",\"rules\":["))return false;
+    const auto labels=[&](formal::Mask mask,const auto& names) {
+        bool first=true;
+        if(!write_report(sink,'['))return false;
+        for(unsigned i=0;i<names.size();++i)if(mask&(formal::Mask(1)<<i)) {
+            if(!first&&!write_report(sink,','))return false;
+            if(!quote(sink,std::string(names[i])))return false;first=false;
+        }
+        return write_report(sink,']');
+    };
+    for(unsigned i=0;i<formal::native_expected_rule_registry.size();++i) {
+        const auto& r=formal::native_expected_rule_registry[i];
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"id\":")||!quote(sink,std::string(formal::rule_id(r.id)))||
+           !write_report(sink,",\"implementation\":")||!quote(sink,std::string(formal::name(r.implementation)))||
+           !write_report(sink,",\"prerequisites\":")||!labels(r.prerequisites,formal::rule_ids)||
+           !write_report(sink,",\"requirements\":")||!labels(r.requirements,formal::evidence_ids)||
+           !write_report(sink,",\"invalidatedBy\":")||!labels(r.invalidated_by,formal::revision_ids)||
+           !write_report(sink,",\"diagnostics\":["))return false;
+        bool first=true;
+        for(unsigned j=0;j<formal::diagnostic_categories.size();++j)if(r.diagnostics&(formal::Mask(1)<<j)) {
+            if(!first&&!write_report(sink,','))return false;
+            if(!quote(sink,std::string(formal::diagnostic_categories[j].code)))return false;first=false;
+        }
+        if(!write_report(sink,"]}"))return false;
+    }
+    if(!write_report(sink,"],\"diagnosticCategories\":["))return false;
+    for(unsigned i=0;i<formal::diagnostic_categories.size();++i) {
+        const auto& category=formal::diagnostic_categories[i];
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"code\":")||!quote(sink,std::string(category.code))||
+           !write_report(sink,",\"category\":")||!quote(sink,std::string(category.category))||
+           !write_report(sink,",\"meaning\":")||!quote(sink,std::string(category.meaning))||
+           !write_report(sink,'}'))return false;
+    }
+    return write_report(sink,"]}}}\n")&&sink.good();
 }
 bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
                            const LowirFacts& facts,const std::string& input_name) {

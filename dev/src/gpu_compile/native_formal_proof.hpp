@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "gpu_compile/native_program_caller_abi_facts.hpp"
-#include "formal/proof_status.hpp"
+#include "formal/native_rule_registry.hpp"
 #include <array>
 namespace cxc { namespace gpu_compile {
 // Stable typed view over actual existing in-memory CXC predicates. It is
 // deliberately not a new checker, theorem prover, or generic admission.
-inline constexpr std::string_view native_formal_scope="native.expected.normal-caller.v1";
+inline constexpr std::string_view native_formal_scope=formal::native_expected_scope;
 inline constexpr std::string_view native_formal_schema="cxc.native-formal-observation.v1";
 struct NativeFormalProofObservation {
     formal::Status status=formal::Status::not_applicable;
     // Ordinary observation never admits Native Strict or final proof.
     static constexpr bool final_admission=false;
     std::array<formal::Obligation,10> obligations{{
-        {"source-normal-handoff-effects",formal::State::not_run,"scope-not-selected"},
-        {"preopt-caller-abi",formal::State::not_run,"prior-obligation"},
-        {"selected-caller-abi",formal::State::not_run,"prior-obligation"},
-        {"physical-caller-footprint",formal::State::not_run,"prior-obligation"},
-        {"normal-scalar-control",formal::State::not_run,"prior-obligation"},
-        {"same-program-provider-machine",formal::State::pending,"outside-bounded-observation"},
-        {"same-program-layout-elf",formal::State::pending,"outside-bounded-observation"},
-        {"exceptional-control-lifetime",formal::State::pending,"outside-bounded-observation"},
-        {"general-abi",formal::State::pending,"outside-bounded-observation"},
-        {"final-strict-admission",formal::State::pending,"ordinary-observation-only"}
+        {formal::rule_id(formal::RuleId::source_normal_handoff_effects),formal::State::not_run,"scope-not-selected"},
+        {formal::rule_id(formal::RuleId::preopt_caller_abi),formal::State::not_run,"prior-obligation"},
+        {formal::rule_id(formal::RuleId::selected_caller_abi),formal::State::not_run,"prior-obligation"},
+        {formal::rule_id(formal::RuleId::physical_caller_footprint),formal::State::not_run,"prior-obligation"},
+        {formal::rule_id(formal::RuleId::normal_scalar_control),formal::State::not_run,"prior-obligation"},
+        {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::general_abi),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::final_strict_admission),formal::State::pending,"ordinary-observation-only"}
     }};
 };
 // Result statuses depend on actual predicate outcomes, not report JSON or
