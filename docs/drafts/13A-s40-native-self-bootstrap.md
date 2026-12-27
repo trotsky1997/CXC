@@ -1838,3 +1838,38 @@ no unit/link/Strict. Actual formatter direct utility source dependency
 boundary passed, current original core15066B rc1 2.664338610s source100:9
 counted view append no viable function. Exact bounded include dependency
 verified, not original product acceptance. No full Native generation.
+
+
+### CP76: bounded retained EH and CPS borrow, ordinary projection still incomplete
+
+Actual coherent10/10 differing,72 CXX+link50.303865245s compiler
+36731128B, three stamps unchanged; matching SDK .654037352s/37442185B.
+Actual ordinary projection provider .753261870s6632B and consumer
+.470148640s4792B compile accepted, consumer plan/read0/0 instead of
+expected1/6; four exact previously verified typed rows and six reads
+remain, LowIR95/MIR94/328B14 fixups observed. No physical plan,
+ELF/machine/link/target/no-plan controls. Separate incomplete10
+source and explicit incomplete physical compiler/SDK. Actual isolated
+host diagnostic compile2.539608138s/link31.237619084s; graph rc3
+parse .043949554s due hosted parser/dialect option mismatch, no graph
+or semantic result. Both first raw attempts retained, no repeat.
+
+Independent actual retained EH unit first existing fixture parse EOF
+rc1 2.853107468s; exact missing namespace closing brace only correction
+and same retained original provider51576B. Actual corrected consumer
+2.553012333s137456B/82IDs321170B; link1.196246033s18obj2695reloc82304B
+target0 .045039043s,14 matched maps/releases9685B, actual67 storage
+records66 distinct placed/four marker rows/six kinds with location/
+cycle/invalid/unplaced controls. Bounded API verified, no provider
+replay or full EH semantics/Strict.
+
+Actual explicit CPS live-owner borrow boundary/direct6/6, actual
+original main rc1 4.223987096s advanced to cps_model_cli.hpp47:22
+component.starts_with(':') no member. No object/link/target.
+Actual formatter counted apply_edits boundary source15142B, original
+core crossed counted append to std::overflow_error undeclared at120:19,
+rc1 2.745756683s no object/link/target; bounded source boundary only.
+Actual original identifier CPU wrapper31B/real .cu5835B compile
+45168B2.353718530s,50 inputs169154B/493 probes,132 EH TLS, only runtime
+imports and routed/CPU strong exports, no CUDA imports/actual GPU.
+Separate compile-accepted/API-pending2. No full Native generation.
