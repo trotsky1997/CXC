@@ -54,7 +54,7 @@ def compile_source(src,flags,required):
 if a.original_after:
     prior=json.loads((a.original_after/"observations.json").read_text())
     assert prior["selectedSdk"]==str(sdk) and prior["fixtureObserved"]
-    src=root/"dev/cppgm.cpp";assert src.stat().st_size==66629
+    src=root/"dev/cppgm.cpp";assert src.stat().st_size==66575
     compile_source(src,["-Dmain=cxc_native_main"],"_Z15cxc_native_mainiPPc")
     report["originalDirectOnly"]=True;save();print(json.dumps(report));raise SystemExit(0)
 obj=compile_source(root/"dev/tests/fixtures/native_cppgm_counted_io/main.cpp",[],"main")

@@ -14,7 +14,10 @@ FunctionRows index_pointer_facts(const std::vector<LowirFunctionPointerOrigins>&
     FunctionRows result;
     // Ambiguous duplicate rows must not produce a definitive fact.
     for (const auto& function : facts) {
-        auto& rows = result[function.function];
+        // try_emplace returns the existing or newly inserted node; repeated
+        // function rows merge, and an empty RowMap owns no allocated nodes.
+        auto indexed = result.try_emplace(function.function, RowMap{});
+        auto& rows = indexed.first->second;
         for (const auto& row : function.facts.rows) {
             auto inserted = rows.emplace(row.temp, &row);
             if (!inserted.second) inserted.first->second = nullptr;

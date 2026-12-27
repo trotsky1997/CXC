@@ -5,6 +5,7 @@
 #include "driver/editor_facts_output.h"
 #include "gpu_compile/native_compile_facts.hpp"
 #include "driver/cli_value_options.h"
+#include "driver/source_macro_prefix.h"
 #include "driver/host_link.h"
 #include "driver/aarch64_environment.h"
 #include "driver/wasm_environment.h"
@@ -44,6 +45,12 @@ using namespace std;
 namespace {
 
 namespace dump_bytes=cxc::support::byte_output;
+
+// The original cppgm CLI reports success (0), ordinary failure (1),
+// and separately the existing internal compiler error exit status.
+// This tool-owned process contract does not require C library macros.
+constexpr int kToolExitSuccess=0;
+constexpr int kToolExitFailure=1;
 
 enum class EmitMode
 {
@@ -160,7 +167,7 @@ bool consume_joined_or_separate_option(
 
 int run_not_implemented_batch_mode()
 {
-	return dump_bytes::not_implemented_batch(stdin,dump_bytes::stdout_sink()) ? EXIT_SUCCESS : EXIT_FAILURE;
+	return dump_bytes::not_implemented_batch(stdin,dump_bytes::stdout_sink()) ? kToolExitSuccess : kToolExitFailure;
 }
 
 void consume_emit_flag(vector<string>& args, const string& flag, EmitMode value, EmitMode& out)
@@ -551,24 +558,10 @@ SourceOutputInvocation parse_source_output_invocation(const vector<string>& args
 	if (!invocation.popcnt_explicit)
 		invocation.popcnt = invocation.sse_level >= 4;
 	// Keep source views and object compilation on the same header paths.
-	if (invocation.optimizer.level > 0)
-	{
-		invocation.command_line.insert(0, "#define __OPTIMIZE__ 1\n");
-	}
-	if (invocation.optimizer.level == 0 || !invocation.optimizer.optional_inlining)
-		invocation.command_line.insert(0, "#define __NO_INLINE__ 1\n");
-	if (invocation.optimize_size)
-		invocation.command_line.insert(0, "#define __OPTIMIZE_SIZE__ 1\n");
 	if (target_model::is_darwin(invocation.target) && invocation.pic_level == 0)
 		invocation.pic_level = 2;
-	if (invocation.pic_level != 0)
-		invocation.command_line.insert(0,
-			"#define __PIC__ " + to_string(invocation.pic_level) + "\n#define __pic__ " +
-				to_string(invocation.pic_level) + "\n");
-	if (invocation.pie_level != 0)
-		invocation.command_line.insert(0,
-			"#define __PIE__ " + to_string(invocation.pie_level) + "\n#define __pie__ " +
-				to_string(invocation.pie_level) + "\n");
+	driver::prepend_source_macros(invocation.command_line,invocation.optimizer.level,
+		invocation.optimizer.optional_inlining,invocation.optimize_size,invocation.pic_level,invocation.pie_level);
 	if (invocation.debug_optimization && invocation.debug_types)
 		invocation.optimizer.level = 0;
 	return invocation;
@@ -972,16 +965,16 @@ int run_emit_ast_mode(vector<string> args)
 		if (aliases_output(path))
 		{
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: AST output aliases source input: ", path);
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	driver::NativeOutputTransaction transaction(invocation.outfile);
 	if (!transaction.open())
 	{
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage AST output: ", invocation.outfile);
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
 	auto& out = transaction.output();
-	if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
+	if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return kToolExitFailure;
 	// Retain just one syntax owner at a time. The staged view cannot reach
 	// the requested destination until every TU has succeeded.
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
@@ -1000,13 +993,13 @@ int run_emit_ast_mode(vector<string> args)
 					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit->error());
 					if (stats)
 						report_ast_stats(path, *unit, milliseconds_since(start), 0);
-					return EXIT_FAILURE;
+					return kToolExitFailure;
 				}
 				unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
 				if (!unit->inspect_module_source(document, false))
 				{
 					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit->error());
-					return EXIT_FAILURE;
+					return kToolExitFailure;
 				}
 				module_view = true;
 			}
@@ -1014,7 +1007,7 @@ int run_emit_ast_mode(vector<string> args)
 				if (aliases_output(header))
 				{
 					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: AST output aliases included header: ", header);
-					return EXIT_FAILURE;
+					return kToolExitFailure;
 				}
 			const auto parse_ms = milliseconds_since(start);
 			const auto print_start = phase_now();
@@ -1023,7 +1016,7 @@ int run_emit_ast_mode(vector<string> args)
 			    !dump_bytes::write_report(out,"end translation unit\n"))
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot write staged AST output");
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			if (stats)
 				report_ast_stats(path, *unit, parse_ms, milliseconds_since(print_start));
@@ -1031,15 +1024,15 @@ int run_emit_ast_mode(vector<string> args)
 		catch (const PreprocessError& e)
 		{
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", path, ": ", e.what());
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	}
 	if (!transaction.commit())
 	{
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot publish AST output: ", invocation.outfile);
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
-	return EXIT_SUCCESS;
+	return kToolExitSuccess;
 }
 
 bool consume_stats_flag(vector<string>& args)
@@ -1095,15 +1088,15 @@ int run_emit_types_mode(vector<string> args)
     for(const auto& path:invocation.inputs)
         if(aliases_output(path)) {
             dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: type output aliases source input: ", path);
-            return EXIT_FAILURE;
+            return kToolExitFailure;
         }
     driver::NativeOutputTransaction transaction(invocation.outfile);
     if(!transaction.open()) {
         dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage type output: ", invocation.outfile);
-        return EXIT_FAILURE;
+        return kToolExitFailure;
     }
     auto& out=transaction.output();
-    if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
+    if(!dump_bytes::write_report(out,invocation.inputs.size()," translation units\n"))return kToolExitFailure;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1114,12 +1107,12 @@ int run_emit_types_mode(vector<string> args)
 			if (!unit.parse())
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
             for(const auto& header:unit.dependency_headers(true))
                 if(aliases_output(header)) {
                     dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: type output aliases included header: ", header);
-                    return EXIT_FAILURE;
+                    return kToolExitFailure;
                 }
 			const double parse_ms = milliseconds_since(parse_start);
 			const PhaseMark analyze_start = phase_now();
@@ -1142,7 +1135,7 @@ int run_emit_types_mode(vector<string> args)
 			catch (const sema::SemanticError& e)
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			catch (const InternalError& e)
 			{
@@ -1152,7 +1145,7 @@ int run_emit_types_mode(vector<string> args)
 			const PhaseMark print_start = phase_now();
 			if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
 			   !sema::PrintTypesDump(graph,out)||
-			   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
+			   !dump_bytes::write_report(out,"end translation unit\n"))return kToolExitFailure;
 			if (stats)
 				report_types_stats(
 					invocation.inputs[i], unit, graph, parse_ms, analyze_ms, milliseconds_since(print_start));
@@ -1160,14 +1153,14 @@ int run_emit_types_mode(vector<string> args)
 		catch (const PreprocessError& e)
 		{
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	}
     if(!transaction.commit()) {
         dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot publish type output: ", invocation.outfile);
-        return EXIT_FAILURE;
+        return kToolExitFailure;
     }
-    return EXIT_SUCCESS;
+    return kToolExitSuccess;
 }
 
 // `--stats` for --emit-semantics: the semantics mode's work counters.
@@ -1242,7 +1235,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, editor_facts, editor_facts, true);
 	if (editor_facts && invocation.inputs.size() != 1) {
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: --emit-editor-facts requires exactly one translation unit");
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
 	SourcePreprocessors preprocessors(invocation);
 	// Explicit file artifacts (including editor facts) stage once and publish
@@ -1255,13 +1248,13 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		for(const auto& path:invocation.inputs)
 			if(aliases_output(path)) {
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: semantic output aliases source input: ", path);
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 	if(!artifact.open()) {
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage semantic output: ", invocation.outfile);
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
-	if(!editor_facts&&!dump_bytes::write_report(artifact.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
+	if(!editor_facts&&!dump_bytes::write_report(artifact.output(),invocation.inputs.size()," translation units\n"))return kToolExitFailure;
 	for (size_t i = 0; i < invocation.inputs.size(); ++i)
 	{
 		try
@@ -1272,13 +1265,13 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			if (!unit.parse())
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			if (artifact.file_destination())
 				for (const auto& header : unit.dependency_headers(true))
 					if (aliases_output(header)) {
 						dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: semantic output aliases included header: ", header);
-						return EXIT_FAILURE;
+						return kToolExitFailure;
 					}
 			const double parse_ms = milliseconds_since(parse_start);
 			const PhaseMark analyze_start = phase_now();
@@ -1305,7 +1298,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 				// can be published. This is telemetry, never an acceptance.
 				if (stats)
 					report_semantics_stats(invocation.inputs[i], graph);
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			catch (const InternalError& e)
 			{
@@ -1317,13 +1310,13 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			{
 				const auto lexical_usage = unit.lexical_usage();
 				if(!sema::PrintEditorFacts(unit.tree(),unit.positions(),invocation.inputs[i],artifact.output(),&graph,
-					editor_device,&lexical_usage))return EXIT_FAILURE;
+					editor_device,&lexical_usage))return kToolExitFailure;
 			}
 			else {
 				auto& out=artifact.output();
 				if(!dump_bytes::write_report(out,"start translation unit ",i+1,'\n')||
 				   !sema::PrintSemanticsDump(unit.tree(),graph,out)||
-				   !dump_bytes::write_report(out,"end translation unit\n"))return EXIT_FAILURE;
+				   !dump_bytes::write_report(out,"end translation unit\n"))return kToolExitFailure;
 			}
 			if (stats)
 			{
@@ -1335,14 +1328,14 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		catch (const PreprocessError& e)
 		{
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	}
 	if(!artifact.finish()) {
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot finish semantic output: ", invocation.outfile);
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
-	return EXIT_SUCCESS;
+	return kToolExitSuccess;
 }
 
 bool consume_flag(vector<string>& args, const char* flag)
@@ -1443,7 +1436,7 @@ int run_emit_lowir_mode(vector<string> args)
 	for (const auto& path : invocation.inputs)
 		if (aliases_output(path)) {
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: LowIR output aliases source input: ", path);
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	lowir::Program program;
 	lower::ProgramLowering lowering(program);
@@ -1474,12 +1467,12 @@ int run_emit_lowir_mode(vector<string> args)
 			if (!unit.parse())
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			for (const auto& header : unit.dependency_headers(true))
 				if (aliases_output(header)) {
 					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: LowIR output aliases included header: ", header);
-					return EXIT_FAILURE;
+					return kToolExitFailure;
 				}
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
 			graph.names.reserve(unit.counters().bindings);
@@ -1500,7 +1493,7 @@ int run_emit_lowir_mode(vector<string> args)
 			catch (const sema::SemanticError& e)
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			catch (const InternalError& e)
 			{
@@ -1515,12 +1508,12 @@ int run_emit_lowir_mode(vector<string> args)
 			catch (const lower::LoweringError& e)
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			catch (const sema::SemanticError& e)
 			{
 				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
-				return EXIT_FAILURE;
+				return kToolExitFailure;
 			}
 			catch (const InternalError& e)
 			{
@@ -1562,7 +1555,7 @@ int run_emit_lowir_mode(vector<string> args)
 		catch (const PreprocessError& e)
 		{
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
-			return EXIT_FAILURE;
+			return kToolExitFailure;
 		}
 	}
 	lowering.finish();
@@ -1590,7 +1583,7 @@ int run_emit_lowir_mode(vector<string> args)
 	if (!written)
 	{
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot write ", invocation.outfile);
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
 	if (stats)
 	{
@@ -1598,7 +1591,7 @@ int run_emit_lowir_mode(vector<string> args)
 		if (optimizing)
 			dump_bytes::write_report_line(dump_bytes::stderr_sink(), opt::describe_stats(optimizer_stats));
 	}
-	return EXIT_SUCCESS;
+	return kToolExitSuccess;
 }
 
 int run_driver_mode(const vector<string>& args)
@@ -1640,7 +1633,7 @@ int run_cppgm(const vector<string>& raw_args)
 				"  -flto              fold identical Wasm functions; on AArch64, use full source LTO\n"
 				"  -flto=full         optimize consecutive sources together on Wasm, Linux x86-64 and AArch64\n"
 				"                      on supported native targets, -c with -o writes one combined object\n");
-		return EXIT_SUCCESS;
+		return kToolExitSuccess;
 	}
 
 	vector<string> args = raw_args;
@@ -1681,6 +1674,6 @@ int main(int argc, char** argv)
 	catch (const exception& e)
 	{
 		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", e.what());
-		return EXIT_FAILURE;
+		return kToolExitFailure;
 	}
 }
