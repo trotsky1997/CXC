@@ -1968,3 +1968,27 @@ then precise immutable literal-target equality, resume missing2/2
 16 groups65 queries and47 matched maps/releases8856B, no replay.
 Only those bounded APIs (not whole lexical pipeline or analyzer).
 No successful whole Native generations.
+
+
+### CP80: source-only provider prerequisites and bounded retained hints
+
+One actual matching maintenance build6 exact differences,3 CXX+link
+19.669332520s,3 unchanged stamps,compiler36864496B and selected SDK
+37581462B .720026309s. Actual provider metadata .596350574s3168B
+three source rows verified; selected inner field122/parameter123/copy118,
+destructors119/120/121/124, actual two error rows inner init1/dtor4,
+value inner0/dtor3. Structural extra statement .305415909s2248B
+provider-lexical-body; wrong source .303163904s2384B provider-parameter.
+Both actual compile-only false controls preserved constructor identity
+and refused provider proof. No link/target/codegen, lifetime/ABI or
+Strict admission, no old target replay.
+
+Actual retained11 hints API3/3 first6.946107352s, real retained668880B,
+15 project edges,3052 provider weak comparisons3047 exact+5 actual
+local literal equivalent, new consumer499 exact, actual consumer54960B
+2.167160971s/50 IDs170954B, link21obj4760 applied/1994TLS122992B
+2.234826561s, target42 .309419622s19 groups64 each/256 whitespace,
+141 matched maps/releases32023B. Scope actual CPU classify and hints
+only; no full lexer/GPU or provider replay. Original branch_facts
+compile-only3.703791630s47168B86 IDs348986B,28 runtime-only undefined;
+separate pending2, no API/link/target. No whole Native generation.

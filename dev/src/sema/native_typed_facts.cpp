@@ -89,8 +89,11 @@ public:
         if(decls_.size()+exprs_.size()>=kObservationLimit){fail("native typed facts observation budget exceeded");return;}
         decls_.push_back({std::move(p),entity(b.entity),type(b.type)});
         ++r_.work.declarations;
-        if(b.entity->kind==EntityKind::Function)
-            observer_.observe_expected_caller(static_cast<const FunctionEntity*>(b.entity));
+        if(b.entity->kind==EntityKind::Function) {
+            const auto* fn=static_cast<const FunctionEntity*>(b.entity);
+            observer_.observe_expected_caller(fn);
+            observer_.observe_provider_function(fn);
+        }
     }
     void return_statement(const syntax::ValueStmt& stmt) override{observer_.observe_return(stmt);}
     void expression(const syntax::Expr& e) override{
@@ -169,6 +172,15 @@ public:
             reference("resultArgument",x.result_argument);
             if(x.error)reference("errorArgument",x.error_argument);
             else out<<",\"errorArgument\":null";
+            out<<",\"providerAttempted\":"<<(x.provider_attempted?"true":"false")
+               <<",\"providerVerified\":"<<(x.provider_verified?"true":"false")<<",\"providerFailure\":";
+            if(x.provider_failure)WriteString(out,x.provider_failure);else out<<"null";
+            field("providerId",x.provider);field("providerParameterId",x.provider_parameter);
+            field("innerFieldId",x.inner_field);field("innerParameterId",x.inner_parameter);field("innerCopyId",x.inner_copy);
+            field("expectedDestructorId",x.expected_destructor);field("storageDestructorId",x.storage_destructor);
+            field("recordDestructorId",x.record_destructor);field("unexpectedDestructorId",x.unexpected_destructor);
+            out<<",\"providerStatementCount\":"<<x.provider_statement_count<<",\"innerInitCount\":"<<x.inner_init_count
+               <<",\"providerDestructorCount\":"<<x.destructor_count;
             out<<'}';
         }
         out<<"],\"expectedResultCalls\":[";

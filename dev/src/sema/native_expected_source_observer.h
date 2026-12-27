@@ -9,6 +9,7 @@
 #include "sema/native_expected_projection_plan.h"
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 #include <utility>
 
 namespace sema {
@@ -30,6 +31,16 @@ template<class E,class T,class P> struct NativeExpectedReturnSite {
     T active_type=0;
     uint32_t init_count=0,tag_bits=0;
     NativeExpectedRefObservation<T> result_argument,error_argument;
+    // Requested source-only provider prerequisite, independent of the
+    // previous Return/constructor observation; no ABI or lifetime admission.
+    E provider=0,provider_parameter=0,inner_field=0,inner_parameter=0,inner_copy=0,
+        expected_destructor=0,storage_destructor=0,record_destructor=0,unexpected_destructor=0;
+    uint32_t provider_statement_count=0,inner_init_count=0,destructor_count=0;
+    bool provider_attempted=false,provider_verified=false;
+    const char* provider_failure=nullptr;
+    const syntax::ValueStmt* provider_return=nullptr;
+    const syntax::Expr* provider_enum=nullptr;
+    const syntax::Expr* provider_dynamic=nullptr;
 };
 template<class E,class T,class P> struct NativeExpectedCallerSite {
     P point{};
@@ -54,6 +65,26 @@ public:
     const std::vector<ExpectedReturnSite>& return_sites()const{return return_sites_;}
     const std::vector<ExpectedCallerSite>& caller_sites()const{return caller_sites_;}
     bool truncated()const{return expected_truncated_;}
+    // Only the requested typed observer enrolls actual written function
+    // bindings; the previous Strict diagnostic and ordinary caller plan do
+    // not consume this new observation. Register direct Returns, including
+    // those in a body with an extra statement, so failure is observable.
+    void observe_provider_function(const FunctionEntity* fn) {
+        if(!graph_||failed()||!fn||fn->member||!fn->defined||!fn->body||!fn->body->body||
+           !fn->type||!fn->type->canonical||!fn->scope)return;
+        const auto* cls=ClassOf(fn->type->canonical->element);
+        const ExpectedPrimaryConstraintObservation* pair[2]={};
+        if(!expected_pair(cls,pair))return;
+        const auto& items=fn->body->body->items;
+        if(items.size>kNativeExpectedSiteLimit){expected_truncated_=true;return;}
+        for(const auto* item:items)if(item&&item->kind==syntax::StmtKind::Return) {
+            const auto* stmt=static_cast<const syntax::ValueStmt*>(item);
+            auto found=provider_functions_.find(stmt);
+            if(found!=provider_functions_.end()){if(found->second!=fn)found->second=nullptr;continue;}
+            if(provider_functions_.size()>=kNativeExpectedSiteLimit){expected_truncated_=true;return;}
+            provider_functions_.emplace(stmt,fn);
+        }
+    }
     void observe_return(const syntax::ValueStmt& stmt) {
         if(!graph_||failed()||!stmt.value||!stmt.value->facts)return;
         const auto* e=stmt.value;const auto* f=e->facts;const auto* c=f->conversion;
@@ -73,6 +104,7 @@ public:
         const UnexpectedGuideObservations::Selected* selected=nullptr;
         const FunctionEntity* inner=nullptr;const FunctionEntity* inner_pattern=nullptr;
         const Entity* enum_value=nullptr;const Entity* dynamic=nullptr;
+        const syntax::Expr* enum_expr=nullptr;const syntax::Expr* dynamic_expr=e;
         const Conversion* error_ref=nullptr;
         if(row.error) {
             const auto* uc=ClassOf(f->type);
@@ -106,7 +138,7 @@ public:
                !same(ix->facts->type,record->members->next->variable->type)||
                !en->facts->entity||en->facts->entity->kind!=EntityKind::Enumerator||
                !ix->facts->entity||(ix->facts->entity->kind!=EntityKind::Parameter&&ix->facts->entity->kind!=EntityKind::Variable))return;
-            enum_value=en->facts->entity;dynamic=ix->facts->entity;
+            enum_value=en->facts->entity;dynamic=ix->facts->entity;enum_expr=en;dynamic_expr=ix;
             selected=graph_->unexpected_guide_observations.selection(arg);
             const auto* written=selected?graph_->unexpected_guide_observations.declaration(selected->declared):nullptr;
             if(!selected||!written||selected->argument!=arg||selected->location!=e->location||
@@ -128,6 +160,10 @@ public:
         row.outer_ctor=entity(outer);row.outer_pattern=entity(old);row.dynamic=entity(dynamic);
         row.category=static_cast<uint32_t>(f->category);row.initialization=c->initialization;row.result_argument=ref(c->argument);
         observe_constructor_body(row,cls,outer,pair,error_owner);
+        const auto provider=provider_functions_.find(&stmt);
+        if(provider!=provider_functions_.end())
+            observe_provider_body(row,stmt,provider->second,cls,pair,error_owner,inner,inner_pattern,
+                enum_value,dynamic,enum_expr,dynamic_expr);
         return_sites_.push_back(std::move(row));
     }
     static bool same(const Type* a,const Type* b){return a&&b&&a->canonical&&a->canonical==b->canonical;}
@@ -292,6 +328,113 @@ public:
         row.storage_member=entity(sv);row.tag_member=entity(tv);row.active_member=entity(active_v);
         row.active_type=type(active_v->type);row.source_parameter=entity(parameter);
         row.selected_getter=entity(getter);row.record_copy=entity(copy);row.init_count=outer->init_count;row.tag_bits=uint32_t(!row.error);
+    }
+    // Actual destructor entry only: completion has already installed the
+    // class's implicit/defaulted facts. No lookup/instantiation is requested.
+    static const FunctionEntity* trivial_destructor(const ClassEntity* cls) {
+        const auto* d=cls?cls->destructor:nullptr;
+        return cls&&cls->complete&&d&&d->owner==cls->scope&&d->destructor&&d->defined&&d->trivial&&
+            !d->deleted&&!d->is_virtual&&d->nothrow?d:nullptr;
+    }
+    void observe_provider_body(ExpectedReturnSite& row,const syntax::ValueStmt& stmt,const FunctionEntity* fn,
+        const ClassEntity* cls,const ExpectedPrimaryConstraintObservation* const (&pair)[2],
+        const UnexpectedConstraintObservation* error_owner,const FunctionEntity* inner,const FunctionEntity* inner_pattern,
+        const Entity* enum_value,const Entity* dynamic,const syntax::Expr* en,const syntax::Expr* value) {
+        row.provider_attempted=true;row.provider_failure="provider-owner";
+        if(!fn)return;
+        row.provider=entity(fn);
+        const auto* ft=fn->type?fn->type->canonical:nullptr;
+        if(!fn->defined||fn->member||fn->templated||fn->constructor||fn->destructor||fn->deleted||
+           !fn->scope||!ft||ft->kind!=TypeKind::Function||ft->variadic||ft->param_count!=1||
+           !same(ft->element,cls->type)||!u64(ft->params[0])||!fn->body||!fn->body->body||
+           fn->body->try_block||fn->body->ctor_initializer)return;
+        const auto& items=fn->body->body->items;
+        row.provider_statement_count=items.size;
+        row.provider_failure="provider-lexical-body";
+        if(items.size!=1||items[0]!=&stmt)return;
+        row.provider_failure="provider-parameter";
+        if(!dynamic||dynamic->kind!=EntityKind::Parameter||dynamic->owner!=fn->scope||!dynamic->name||
+           !same(dynamic->type,ft->params[0])||!value||value->kind!=syntax::ExprKind::Id||!value->facts||
+           value->facts->entity!=dynamic||!fn->parameters||fn->parameters->ellipsis||
+           fn->parameters->parameters.size!=1)return;
+        const auto* written=fn->parameters->parameters[0];
+        const auto* name=written&&!written->default_argument?syntax::NameOfDeclarator(written->declarator):nullptr;
+        const auto* binding=graph_->names.find(fn->scope,dynamic->name);
+        if(!name||name->global||name->components.size!=1||name->last().kind!=syntax::NameComponentKind::Identifier||
+           name->last().identifier!=dynamic->name||!binding||!binding->value||binding->value->entity!=dynamic||
+           binding->value->declared_in!=fn->scope||!same(binding->value->type,ft->params[0]))return;
+        row.provider_parameter=entity(dynamic);
+        if(!row.constructor_body){row.provider_failure="provider-outer-constructor";return;}
+        // Checked outer/union and record destruction is independent of the
+        // active branch and the returned object's external destination.
+        row.provider_failure="provider-destruction";
+        const auto* storage=actual_member(cls->members,cls,0,Access::Private);
+        const auto* u=storage?ClassOf(storage->type):nullptr;
+        const auto* record=ClassOf(pair[1]->argument);
+        const auto* ed=trivial_destructor(cls);const auto* sd=trivial_destructor(u);
+        const auto* rd=trivial_destructor(record);
+        if(!ed||!sd||!rd)return;
+        row.expected_destructor=entity(ed);row.storage_destructor=entity(sd);row.record_destructor=entity(rd);
+        row.destructor_count=3;
+        if(row.error) {
+            row.provider_failure="provider-enumerator";
+            const auto* field0=record?actual_member(record->members,record,0,Access::Public):nullptr;
+            const auto* field1=record&&record->members?actual_member(record->members->next,record,1,Access::Public):nullptr;
+            const auto* enumerator=enum_value&&enum_value->kind==EntityKind::Enumerator?
+                static_cast<const EnumeratorEntity*>(enum_value):nullptr;
+            const auto* et=field0?field0->type:nullptr;
+            const auto* enum_cls=et&&et->kind==TypeKind::Enum&&et->entity&&et->entity->kind==EntityKind::Enum?
+                static_cast<const EnumEntity*>(et->entity):nullptr;
+            if(!field1||!u64(field1->type)||!enum_cls||!enumerator||enumerator->enumeration!=enum_cls||
+               enumerator->value_dependent||enumerator->extended_value||!same(enumerator->type,et)||
+               !en||en->kind!=syntax::ExprKind::Id||!en->facts||en->facts->entity!=enumerator||
+               en->facts->category!=ValueCategory::PRValue||!same(en->facts->type,et)||
+               en->facts->value!=enumerator->value.bits||en->facts->value>255||
+               !scalar_read(value->facts,field1->type))return;
+            row.provider_failure="provider-unexpected-constructor";
+            const auto* uc=error_owner?error_owner->owner:nullptr;
+            const auto* ud=trivial_destructor(uc);
+            if(!ud||!uc||uc->key!=TokenKind::KW_CLASS||uc->bases||uc->base_count||uc->dynamic||
+               uc->member_count!=1||!uc->members||uc->members->next||
+               !error_owner->pattern||!error_owner->copy||error_owner->pattern->members.size!=6||
+               error_owner->copy->members.size!=6||!inner||!inner_pattern||
+               member_pattern(inner,uc,error_owner->pattern,error_owner->copy)!=inner_pattern||
+               !inner->is_explicit||!inner->is_constexpr||!inner->nothrow||!inner->inline_member||
+               inner->is_virtual||inner->deleted||inner->delegation||inner->temporary_reference_initializer||
+               !inner->scope||!inner->body||!inner->body->body||inner->body->try_block||
+               !inner->body->body->items.empty()||!inner->body->ctor_initializer||
+               inner->body->ctor_initializer->initializers.size!=1||inner->init_count!=1||!inner->inits)return;
+            const auto* parent=actual_member(uc->members,uc,0,Access::Private);
+            const auto bound_field=[](const syntax::Decl* d)->const Entity* {
+                if(!d||d->kind!=syntax::DeclKind::Simple)return nullptr;
+                const auto& s=static_cast<const syntax::SimpleDecl&>(*d);
+                return s.declarators.size==1&&s.declarators[0].declared?s.declarators[0].declared->entity:nullptr;
+            };
+            const auto* primary=uc->templ?uc->templ->pattern:nullptr;
+            const auto* head=primary&&primary->templ?primary->templ->head:nullptr;
+            const auto* original=bound_field(error_owner->pattern->members[1]);
+            if(!parent||!primary||!head||head->count!=1||!head->parameters||!original||
+               original->kind!=EntityKind::Variable||original->owner!=primary->scope||
+               !same(original->type,head->parameters[0]->type)||original->name!=parent->name||
+               bound_field(error_owner->copy->members[1])!=parent)return;
+            const auto* ct=inner->type?inner->type->canonical:nullptr;
+            const auto& sub=inner->inits[0];const auto* mi=sub.mem_initializer;const auto* copy=sub.constructor;
+            if(!parent||!same(parent->type,pair[1]->argument)||!ct||ct->variadic||ct->param_count!=1||
+               sub.member!=uc->members||sub.base||sub.default_initializer||sub.forwards||!sub.designated||sub.inner_count||
+               !mi||mi!=&inner->body->ctor_initializer->initializers[0]||mi->braced||mi->pack||mi->arguments.size!=1||
+               !copy||copy->owner!=record->scope||!copy->constructor||copy->copy_kind!=CopyKind::CopyConstructor||
+               !copy->trivial||copy->deleted||!copy->type||!copy->type->canonical||
+               copy->type->canonical->param_count!=1||!same(ct->params[0],copy->type->canonical->params[0]))return;
+            const auto* param=mi->arguments[0];const auto* f=param?param->facts:nullptr;
+            const auto* pe=f?f->entity:nullptr;
+            if(!param||param->kind!=syntax::ExprKind::Id||!pe||pe->kind!=EntityKind::Parameter||
+               pe->owner!=inner->scope||!same(pe->type,ct->params[0])||f->category!=ValueCategory::LValue||
+               !lexical_ref(f->conversion,copy->type->canonical->params[0],f->type))return;
+            row.inner_field=entity(parent);row.inner_parameter=entity(pe);row.inner_copy=entity(copy);
+            row.inner_init_count=1;row.unexpected_destructor=entity(ud);row.destructor_count=4;
+        }
+        row.provider_failure=nullptr;row.provider_verified=true;
+        row.provider_return=&stmt;row.provider_enum=en;row.provider_dynamic=value;
     }
     static bool bool_type(const Type* t) {
         return t&&t->kind==TypeKind::Fundamental&&!t->cv&&t->fundamental==FundamentalType::Bool;
@@ -541,6 +684,7 @@ private:
     std::vector<ExpectedReturnSite> return_sites_;
     std::vector<ExpectedCallerSite> caller_sites_;
     std::unordered_set<const FunctionEntity*> observed_caller_functions_;
+    std::unordered_map<const syntax::ValueStmt*,const FunctionEntity*> provider_functions_;
 };
 
 // Actual Strict source observer: pointer rows stay local to this graph.
