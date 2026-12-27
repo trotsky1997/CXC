@@ -1698,6 +1698,13 @@ void ObjectCompiler::finish(ObjectFile& out)
 	if (program_.assembly && !program_.assembly->functions.empty())
 		add_aliases();
 	place_inline_modules();
+    // Read only an already placed actual Program symbol identity. Calling
+    // object_symbol() here could create a missing symbol, which is not proof.
+    if(stats_.selected_caller_abi.observed()&&stats_.program_caller_abi.layout.observed()) {
+        const auto symbol=stats_.program_caller_abi.layout.symbol;
+        if(symbol<program_.symbols.size()&&symbol<object_symbol_.size()&&object_symbol_[symbol])
+            stats_.program_layout_object_symbol=object_symbol_[symbol];
+    }
     for(const auto& range:ranges_) {
         if(range.dropped) {
             if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);

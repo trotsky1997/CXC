@@ -19,7 +19,7 @@ struct NativeFormalProofObservation {
         {formal::rule_id(formal::RuleId::physical_caller_footprint),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::normal_scalar_control),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::not_run,"prior-obligation"},
-        {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::pending,"outside-bounded-observation"},
         {formal::rule_id(formal::RuleId::general_abi),formal::State::pending,"outside-bounded-observation"},
         {formal::rule_id(formal::RuleId::final_strict_admission),formal::State::pending,"ordinary-observation-only"}
@@ -42,7 +42,8 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     if(!seal.formal_attempted) {
         if(seal.observed()||selected.observed()||physical.observed()||
            seal.control.observed()||physical.control.observed()||
-           seal.provider_machine.observed()||physical.provider_machine.observed())
+           seal.provider_machine.observed()||physical.provider_machine.observed()||
+           seal.layout.observed()||physical.layout_elf.observed())
             refuse(0,"inconsistent-unselected-predicate");
         return out;
     }
@@ -60,6 +61,10 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     pass(4);
     if(!seal.provider_machine.observed()){refuse(5,seal.provider_machine.error);return out;}
     if(!physical.provider_machine.observed()){refuse(5,physical.provider_machine.error);return out;}
-    pass(5);out.status=formal::Status::observed;return out;
+    pass(5);
+    if(!seal.layout.observed()){refuse(6,seal.layout.error);return out;}
+    if(!physical.layout_elf.observed()){refuse(6,physical.layout_elf.error);return out;}
+    if(!physical.layout_elf.image_reused){refuse(6,"missing-actual-ordinary-elf-image");return out;}
+    pass(6);out.status=formal::Status::observed;return out;
 }
 } }

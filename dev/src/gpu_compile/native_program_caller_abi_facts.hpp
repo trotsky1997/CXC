@@ -66,6 +66,22 @@ struct NativeProgramProviderMachineObservation {
         destructors=0,caller_relocations=0,definitions=0;
     bool observed()const{return error==nullptr;}
 };
+struct NativeProgramLayoutSeal {
+    const char* error="no-provider-layout-source";
+    lowir::SymbolId symbol=lowir::kNoId;
+    std::array<uint64_t,6> values{};
+    unsigned queries=0,items=0,bytes=0,alignment=0;
+    bool observed()const{return error==nullptr;}
+};
+struct NativeProgramLayoutElfObservation {
+    std::string error="no-provider-layout-source";
+    uint32_t placed_object_symbol=UINT32_MAX,decoded_object_symbol=UINT32_MAX;
+    unsigned placed_items=0,placed_bytes=0,placed_alignment=0,decoded_items=0,decoded_bytes=0,decoded_alignment=0,
+        roundtrips=0,group_checks=0,decoded_functions=0;
+    uint64_t elf_bytes=0;
+    bool image_reused=false;
+    bool observed()const{return error.empty();}
+};
 struct NativeProgramCallerAbiSeal {
     const char* error="prerequisite";
     // Set only at the actual source/normal-effect selected report boundary.
@@ -76,6 +92,7 @@ struct NativeProgramCallerAbiSeal {
     NativeProgramCallerAbiSite failed_first_parameter;
     NativeProgramCallerControlSeal control;
     NativeProgramProviderMachineSeal provider_machine;
+    NativeProgramLayoutSeal layout;
     bool observed()const{return error==nullptr;}
 };
 struct NativeProgramSelectedAbiRow {
@@ -97,6 +114,7 @@ struct NativeProgramPhysicalAbiObservation {
     std::array<NativeProgramPhysicalAbiOwner,4> slots{};
     NativeProgramCallerControlObservation control;
     NativeProgramProviderMachineObservation provider_machine;
+    NativeProgramLayoutElfObservation layout_elf;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {

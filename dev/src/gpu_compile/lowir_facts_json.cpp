@@ -4,6 +4,7 @@
 #include "gpu_compile/native_program_caller_abi.hpp"
 #include "gpu_compile/native_formal_proof.hpp"
 #include "gpu_compile/native_program_layout_source.hpp"
+#include "gpu_compile/native_program_closed_no_unwind.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -191,6 +192,8 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
     struct TagObservation {lowir::SymbolId symbol;NativeProgramTagRead summary;};
     std::vector<ProviderObservation> providers;
     std::vector<TagObservation> tags;
+    std::array<NativeProgramLayoutDataObservation,2> layout_data{};
+    for(unsigned i=0;i<sites.size();++i)layout_data[i]=observe_native_program_layout_data(program,sites,i);
     for(const auto& unit:sites) {
         for(const auto& r:unit.providers) {
             NativeProgramProviderWrites summary;const auto* f=group_facts(facts,r.symbol);
@@ -293,7 +296,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                  ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
         }
         const auto& layout=u.provider_layout;
-        const auto data=observe_native_program_layout_data(program,sites,unsigned(unit));
+        const auto& data=layout_data[unit];
         if(!write_report(output,"],\"providerLayoutSource\":{\"sourceObserved\":",layout.observed()?"true":"false",
             ",\"sourceFailure\":"))return false;
         if(layout.error){if(!quote(output,layout.error))return false;}
@@ -540,11 +543,24 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         }
         if(!write_report(output,"]}"))return false;
         const auto effect=observe_native_program_call_effects(handoff,normal,facts);
+        NativeProgramClosedNoUnwind closed;
+        if(handoff.observed()&&effect.observed())
+            closed=observe_native_program_closed_no_unwind(program,facts,memory,normal,closures,u.lexical_locals);
+        if(!write_report(output,",\"closedNoUnwind\":{\"scopedNoUnwindObserved\":",
+            closed.scopedNoUnwindObserved()?"true":"false",",\"failure\":"))return false;
+        if(closed.error){if(!quote(output,closed.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"definitions\":",closed.definitions,
+            ",\"placedLowirInstructions\":",closed.placed_instructions,",\"directCalls\":",closed.direct_calls,
+            ",\"providerDestructorChecks\":",closed.provider_destructors,
+            ",\"callerDestructorChecks\":",closed.caller_destructors,
+            ",\"initializationLifetimePending\":true,\"finalAdmission\":false}"))return false;
         if(seal&&effect.observed()) {
             if(seal->observed())return false; // more than one exact caller
             *seal=seal_native_program_caller_abi(program,normal,effect,facts);
             seal->formal_attempted=true;
             seal->provider_machine=seal_native_program_provider_machine(closures,handoff,*seal);
+            seal->layout=seal_native_program_layout(sites[1-unit].provider_layout,layout_data[1-unit]);
         }
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
@@ -1429,7 +1445,22 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
             ",\"errorAlternative\":",row.error?"true":"false",",\"enumBits\":",row.enum_bits,
             ",\"stores\":",row.stores,",\"destructorChecks\":",row.destructors,'}'))return false;
     }
-    if(!write_report(sink,"]},\"formalProof\":{\"schema\":"))return false;
+    if(!write_report(sink,"]},\"normalProviderLayoutElf\":{\"sealed\":",seal.layout.observed()?"true":"false",",\"sealFailure\":"))return false;
+    if(seal.layout.error){if(!quote(sink,seal.layout.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    const auto& elf=physical.layout_elf;
+    if(!write_report(sink,",\"observed\":",elf.observed()?"true":"false",",\"failure\":"))return false;
+    if(elf.observed()){if(!write_report(sink,"null"))return false;}
+    else if(!quote(sink,elf.error))return false;
+    if(!write_report(sink,",\"sourceSymbol\":")||!id_or_null(sink,seal.layout.symbol)||
+       !write_report(sink,",\"placedObjectSymbol\":")||!id_or_null(sink,elf.placed_object_symbol)||
+       !write_report(sink,",\"decodedObjectSymbol\":")||!id_or_null(sink,elf.decoded_object_symbol)||
+       !write_report(sink,",\"placedItems\":",elf.placed_items,",\"placedBytes\":",elf.placed_bytes,
+        ",\"placedAlignment\":",elf.placed_alignment,",\"decodedItems\":",elf.decoded_items,
+        ",\"decodedBytes\":",elf.decoded_bytes,",\"decodedAlignment\":",elf.decoded_alignment,
+        ",\"roundtrips\":",elf.roundtrips,",\"elfBytes\":",elf.elf_bytes,",\"groupChecks\":",elf.group_checks,
+        ",\"decodedFunctions\":",elf.decoded_functions,",\"imageReused\":",elf.image_reused?"true":"false",
+        ",\"finalAdmission\":false},\"formalProof\":{\"schema\":"))return false;
     const auto proof=observe_native_formal_proof(seal,selected,physical);
     if(!quote(sink,std::string(native_formal_schema))||!write_report(sink,",\"scope\":")||!quote(sink,std::string(native_formal_scope))||
         !write_report(sink,",\"status\":")||!quote(sink,std::string(formal::name(proof.status)))||

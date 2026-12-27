@@ -27,6 +27,7 @@
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "native/object/native_strict_expected_provider_machine.hpp"
 #include "native/object/native_strict_expected_provider_layout.hpp"
+#include "native/object/native_program_layout_elf.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -41,6 +42,7 @@
 #include <memory>
 #include <sys/stat.h>
 #include "support/path_identity.h"
+#include "support/file_bytes.h"
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
@@ -4151,7 +4153,8 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
 	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
-    std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr)
+    std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr,
+    std::vector<uint8_t>* program_elf_image=nullptr)
 {
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	lowir::Program program;
@@ -4573,6 +4576,41 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     physical.generic_functions=generic.functions;physical.generic_instructions=generic.instructions;
                     physical.generic_bytes=generic.code_bytes;physical.generic_branches=generic.branch_checks;
                     physical.generic_relocations=generic.relocation_checks;
+                }
+            }
+            const auto& layout=stats.program_caller_abi.layout;
+            auto& elf=physical.layout_elf;
+            if(!layout.observed())elf.error=layout.error;
+            else if(!physical.provider_machine.observed())elf.error="layout-provider-machine-prerequisite";
+            else if(!program_elf_image||layout.symbol>=program.symbols.size())elf.error="layout-ordinary-image-identity";
+            else {
+                const auto& sym=program.symbols[layout.symbol];
+                const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+                if(!name||name>=program.names.size()||sym.kind!=lowir::SymbolKind::GlobalDefinition||
+                    sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding!=ir_model::SBM_STRONG||
+                    sym.metadata.storage!=ir_model::GSM_READONLY)elf.error="layout-actual-program-symbol";
+                else {
+                    const native::NativeExpectedProviderLayoutIdentity id{layout.symbol,program.spelling(name),
+                        uint8_t(sym.metadata.visibility),layout.values};
+                    const auto placed=native::observe_native_program_layout_placed(object,stats.retained_machine_ranges,
+                        stats.program_caller_abi,physical,id,stats.program_layout_object_symbol);
+                    if(!placed.observed())elf.error=placed.unsupported;
+                    else {
+                        elf.placed_object_symbol=placed.object_symbol;elf.placed_items=placed.items;
+                        elf.placed_bytes=placed.bytes;elf.placed_alignment=placed.alignment;elf.group_checks=1;
+                        std::vector<uint8_t> image;std::string error;native::object::ObjectFile decoded;
+                        if(!strict_elf_roundtrip(object,image,error,&decoded))elf.error="layout-elf-roundtrip: "+error;
+                        else {
+                            elf=native::observe_native_program_layout_decoded(object,decoded,stats.retained_machine_ranges,
+                                id,placed,image.size());
+                            if(elf.observed()) {
+                                // The very same successful serializer image
+                                // is the ordinary atomic-stage output; no
+                                // second encode and no final Strict admission.
+                                *program_elf_image=std::move(image);elf.image_reused=true;
+                            }
+                        }
+                    }
                 }
             }
             std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
@@ -5047,8 +5085,16 @@ int compile_lto_object(const Invocation& invocation)
         }
         native::object::ObjectFile obj;
         const auto group_stage=facts_stage.stage();
-        if(!compile_native_sources(sources,invocation,object_eh_model(invocation,output),obj,nullptr,nullptr,&group_stage)||
-            !write_native_output(obj,obj_stage.stage(),invocation))return EXIT_FAILURE;
+        std::vector<uint8_t> proved_ordinary_image;
+        if(!compile_native_sources(sources,invocation,object_eh_model(invocation,output),obj,nullptr,nullptr,
+                &group_stage,&proved_ordinary_image))return EXIT_FAILURE;
+        if(proved_ordinary_image.empty()) {
+            if(!write_native_output(obj,obj_stage.stage(),invocation))return EXIT_FAILURE;
+        }else if(cxc::support::file_bytes::write(obj_stage.stage().c_str(),proved_ordinary_image.data(),proved_ordinary_image.size())
+                    !=cxc::support::file_bytes::Status::ok) {
+            error="cannot write "+obj_stage.stage();
+            std::cerr<<"ERROR: "<<error<<'\n';record_native_diagnostic(invocation,"driver",error);return EXIT_FAILURE;
+        }
         if(!obj_stage.publish(error)||!facts_stage.publish(error)) {
             std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
         }

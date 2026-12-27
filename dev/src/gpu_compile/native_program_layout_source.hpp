@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "gpu_compile/native_program_facts.hpp"
+#include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "gpu_compile/native_strict_expected_provider_data.hpp"
 namespace cxc { namespace gpu_compile {
 // Reconcile real same-Program captured source identity and actual readonly
@@ -30,5 +31,16 @@ inline NativeProgramLayoutDataObservation observe_native_program_layout_data(
     const auto data=observe_strict_expected_provider_data(p,site.symbol,site.values);
     if(!data.observed())return fail(data.error);
     return {nullptr,data.items,data.bytes,data.alignment};
+}
+inline NativeProgramLayoutSeal seal_native_program_layout(
+        const NativeProgramLayoutSite& source,const NativeProgramLayoutDataObservation& data) {
+    NativeProgramLayoutSeal out;
+    if(!source.observed()){out.error=source.error;return out;}
+    if(!data.observed()){out.error=data.error;return out;}
+    if(source.symbol==lowir::kNoId||source.queries!=6||data.items!=6||data.bytes!=48||data.alignment!=16) {
+        out.error="layout-source-data-identity";return out;
+    }
+    out.error=nullptr;out.symbol=source.symbol;out.values=source.values;out.queries=source.queries;
+    out.items=data.items;out.bytes=data.bytes;out.alignment=data.alignment;return out;
 }
 } }

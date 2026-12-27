@@ -91,6 +91,7 @@ struct ObjectStats
     // Only an exact requested ordinary Program report supplies a seal.
     cxc::gpu_compile::NativeProgramCallerAbiSeal program_caller_abi;
     cxc::gpu_compile::NativeProgramSelectedAbiObservation selected_caller_abi;
+    uint32_t program_layout_object_symbol=UINT32_MAX;
     uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;

@@ -19,12 +19,14 @@ struct NativeExpectedProviderLayoutProof {
     unsigned items=0,bytes=0,alignment=0;
     bool observed()const{return unsupported==nullptr;}
 };
-inline NativeExpectedProviderLayoutProof observe_expected_provider_layout(
+// Shared independent readonly symbol/section/value predicate; wrappers
+// must separately establish exact whole-object/group scope.
+inline NativeExpectedProviderLayoutProof observe_expected_provider_layout_data(
         const object::ObjectFile& o,const NativeExpectedProviderLayoutIdentity& id) {
     using namespace object;
     const auto fail=[](const char* why){NativeExpectedProviderLayoutProof r;r.unsupported=why;return r;};
     if(o.architecture!=target_model::Architecture::X86_64||id.symbol==UINT32_MAX||
-       id.name.empty()||id.visibility>uint8_t(Visibility::Protected)||!o.groups.empty())
+       id.name.empty()||id.visibility>uint8_t(Visibility::Protected))
         return fail("provider layout identity");
     uint32_t found=0;
     for(uint32_t i=1;i<o.symbols.size();++i) {
@@ -67,5 +69,10 @@ inline NativeExpectedProviderLayoutProof observe_expected_provider_layout(
         if(bits!=id.values[i])return fail("provider layout actual value bytes");
     }
     return {nullptr,found,sym.section,6,48,16};
+}
+inline NativeExpectedProviderLayoutProof observe_expected_provider_layout(
+        const object::ObjectFile& o,const NativeExpectedProviderLayoutIdentity& id) {
+    if(!o.groups.empty()){NativeExpectedProviderLayoutProof r;r.unsupported="provider layout identity";return r;}
+    return observe_expected_provider_layout_data(o,id);
 }
 }
