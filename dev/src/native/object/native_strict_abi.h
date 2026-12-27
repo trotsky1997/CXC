@@ -18,6 +18,12 @@ struct NativeStrictAbiResult {
 struct NativeStrictAllocationAbiIdentity {
     uint32_t function=UINT32_MAX,allocate=UINT32_MAX,release=UINT32_MAX;
 };
+// Only the exact finalized source-backed provider diagnostic route supplies
+// this numeric identity. Own entry only; never an outgoing call contract.
+struct NativeStrictExpectedProviderAbiIdentity {
+    uint32_t function=UINT32_MAX;
+};
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program&,uint32_t symbol,
-                                                const Function&,const NativeStrictAllocationAbiIdentity* allocation=nullptr);
+                                                const Function&,const NativeStrictAllocationAbiIdentity* allocation=nullptr,
+                                                const NativeStrictExpectedProviderAbiIdentity* provider=nullptr);
 }

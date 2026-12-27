@@ -78,7 +78,8 @@ struct NativeStrictReport {
     std::size_t expected_provider_selection_sealed=0,expected_provider_selection_structural=0,
         expected_provider_selection_attempts=0,expected_provider_selection_completed=0,
         expected_provider_selection_refused=0,expected_provider_selection_mir_instructions=0,
-        expected_provider_selection_retained=0,expected_provider_selection_pruned=0;
+        expected_provider_selection_retained=0,expected_provider_selection_pruned=0,
+        expected_provider_selection_own_abi_entries=0;
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
@@ -494,6 +495,7 @@ struct NativeStrictReport {
             << ",\"expectedProviderSelectionMirInstructions\":" << expected_provider_selection_mir_instructions
             << ",\"expectedProviderSelectionRetained\":" << expected_provider_selection_retained
             << ",\"expectedProviderSelectionPruned\":" << expected_provider_selection_pruned
+            << ",\"expectedProviderSelectionOwnAbiEntries\":" << expected_provider_selection_own_abi_entries
             << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
             << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
             << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects

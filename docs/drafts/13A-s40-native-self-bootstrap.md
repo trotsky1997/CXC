@@ -2664,3 +2664,39 @@ production SDK discovery header. Actual original Strict entry crossed
 prior35 comparison to SDK discovery85 nodes.at roots.front no member
 rc1 4.523646043s no object/safety/link/target, production pending.
 No full Native generation or broad Strict/ABI admission.
+
+
+### CP106: local numeric own Course ABI observation, selected map at and slot append
+
+Actual independent prior CP105 source-set32750B retained; exact9
+rule + selected map header1, actual isolated415394B (canonical
+combined415541B untouched). Observer-only preflight wrong numeric
+constants corrected before any action, first actual10/10 changed
+maintenance4 CXX/link1 43.996647226s compiler37192872B stamps3,
+SDK37919994B .934907946s. Host real updated native_strict_abi.o
+199456B plus exact prior30 LowIR/support objects,1 shape/generic
+refusal/16 mutations PASS, compile-link7.558668375s image1392968B
+target0 .021361335s. Three real diagnostic controls: provider rc1
+.277090932s pending3, sealed1 structural1 attempt1 completed1 refused0,
+MIR11 retained3 pruned0 own ABI entries3, ABI functions3/calls0,
+param6/return6/regs6/stack0/symbol0. Explicit own ABI selection
+observed no final proof, physical machine/ELF/ABI and return lifetime/
+runtime unsupported. Whole extra .276024012s and wrong layout
+.270389202s all selection/ABI0 pending3 original findings, no artifacts.
+Actual selected map at direct6/6 and installed4/4; actual ELF69616B,
+55 inputs161063B installed428 probes,10obj1787reloc45168B image,
+selected stdexcept1/1 EH2 RTTI1, hit12 maps981B/miss11 maps917B
+all released, three true typed misses and const mutation/Strict reject.
+Actual original Strict causal crossed SDK discovery85 map.at to
+113:48 no viable,8.963321724s rc1 no object/safety/link/target.
+Actual standalone slot append3/3, fixture38064B/91 IDs393061B,
+internal17obj1628reloc53632B target42,192 ordered pairs,
+two matched reserve maps1614B zero append allocations. Direct
+actual20 existing canonical headers all byte equal configured,
+private helper/direct fixture/observer/doc verified; actual production
+45084B crossed previous append, refused tls->at403:36 on CP98
+2.737097649s, pending original source/observer. Actual SourceBuffer
+39064B and PPLexer121768B ordinary same CP103 accepted, no full
+tool link. Actual module imports53216B accepted and Cpp2 original
+source261:31 refusal on CP101, no full formatter. No full Native
+generation or generic ABI/Strict admission.

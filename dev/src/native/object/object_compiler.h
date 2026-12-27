@@ -84,6 +84,9 @@ struct ObjectStats
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
     NativeStrictAllocationAbiIdentity provisional_allocation_abi;
+    // Only populated by the diagnostic-only finalized provider proof.
+    NativeStrictExpectedProviderAbiIdentity expected_provider_abi[3]{};
+    uint64_t expected_provider_abi_entries=0;
     uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;

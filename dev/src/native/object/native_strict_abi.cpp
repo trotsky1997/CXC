@@ -46,6 +46,7 @@ class Check {
     const uint32_t symbol_;
     NativeStrictAbiResult out_;
     const NativeStrictAllocationAbiIdentity* allocation_;
+    const NativeStrictExpectedProviderAbiIdentity* provider_;
     std::size_t allocation_calls_=0,release_calls_=0;
     bool allocation_boundary(uint32_t symbol) const {
         return allocation_&&symbol_==allocation_->function&&
@@ -85,6 +86,13 @@ class Check {
             reject("ABI function has no actual declared signature");return nullptr;
         }
         const auto& sig=program_.signatures[id];
+        const bool provider=provider_&&provider_->function==symbol_&&symbol==symbol_;
+        if(provider&&(external||allocation_||program_.target!=target_model::Target::Linux||
+           program_.pointer_type()!=Type::pointer(8)||s.metadata.linkage!=ir_model::LLM_DEFAULT||
+           s.metadata.binding!=ir_model::SBM_STRONG||sig.parameter_count!=2||
+           sig.result!=Type::scalar(TypeKind::Void))) {
+            reject("selected provider own ABI signature outside exact Course boundary");return nullptr;
+        }
         if(sig.parameter_count>kMaxParameters||
            sig.first_parameter>program_.parameters.size()||
            sig.parameter_count>program_.parameters.size()-sig.first_parameter||
@@ -109,8 +117,12 @@ class Check {
                 (p.object_bytes==1||p.object_bytes==4);
             const bool release_pointer=external&&!alloc&&i==0&&p.type==Type::pointer(8)&&
                 p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
-            if((!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
-               p.alias!=ir_model::PALM_DEFAULT||p.classes||
+            const bool provider_result=provider&&i==0&&p.type==Type::pointer(8)&&
+                p.pass==ir_model::PPM_INDIRECT_RESULT&&p.alias==ir_model::PALM_EXCLUSIVE_RESULT&&p.object_bytes==24;
+            if((provider&&i==0&&!provider_result)||
+               (provider&&i==1&&(p.type!=Type::scalar(TypeKind::I64)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               (!provider_result&&!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               (!provider_result&&p.alias!=ir_model::PALM_DEFAULT)||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
             }
@@ -168,6 +180,7 @@ class Check {
     }
     bool check_plans() {
         if(machine_.abi_calls.size()>kWorkLimit)return reject("ABI outgoing plan resource limit");
+        if(provider_&&!machine_.abi_calls.empty())return reject("selected provider own ABI has outgoing plans");
         if(allocation_&&symbol_==allocation_->function&&
            (allocation_->allocate==allocation_->release||machine_.abi_calls.size()!=2))
             return reject("provisional allocation needs exactly two selected outgoing ABI plans");
@@ -243,6 +256,10 @@ class Check {
     bool check_mir(const Boundary& own) {
         if(machine_.insts.size()>kWorkLimit||machine_.blocks.size()>kWorkLimit)
             return reject("native Strict ABI MIR resource limit");
+        if(provider_&&(machine_.blocks.size()!=1||machine_.blocks[0].first||
+           machine_.blocks[0].count!=machine_.insts.size()||machine_.insts.empty()||
+           machine_.insts.back().op!=Op::Ret))
+            return reject("selected provider own ABI requires one complete returning MIR block");
         uint64_t prior_end=0;
         std::size_t exit_checks=0;
         std::vector<unsigned> stores;
@@ -284,6 +301,7 @@ class Check {
                         return reject("actual outgoing ABI stack store has no unique fixed slot");
                     stores[static_cast<uint32_t>(dst.disp)/8]=width;
                 } else if(inst.op==Op::Call||inst.op==Op::TailJump) {
+                    if(provider_)return reject("selected provider own ABI has outgoing transfer");
                     if(called||!check_call(inst,own,area,stores)) {
                         if(out_.unsupported.empty())reject("multiple actual calls in one outgoing area");
                         return false;
@@ -296,6 +314,8 @@ class Check {
                         return false;
                     }
                     ++exit_checks;
+                    if(provider_&&(exit_checks!=1||i+1!=block.count))
+                        return reject("selected provider own ABI has extra return");
                 } else if(inst.op==Op::StackAlloc||inst.op==Op::StackSave||inst.op==Op::StackRestore||
                           inst.op==Op::VaStart||inst.op==Op::VaArg||inst.op==Op::Asm||
                           inst.op==Op::FRet||inst.op==Op::IndirectJump) {
@@ -309,9 +329,13 @@ class Check {
         return true;
     }
 public:
-    Check(const lowir::Program& p,uint32_t symbol,const Function& f,const NativeStrictAllocationAbiIdentity* allocation)
-        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation){}
+    Check(const lowir::Program& p,uint32_t symbol,const Function& f,const NativeStrictAllocationAbiIdentity* allocation,
+          const NativeStrictExpectedProviderAbiIdentity* provider)
+        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider){}
     NativeStrictAbiResult run() {
+        if(provider_&&(provider_->function!=symbol_||allocation_)) {
+            reject("selected provider own ABI identity differs");return std::move(out_);
+        }
         const auto* own=boundary(symbol_);
         if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)) {
             if(allocation_&&symbol_==allocation_->function&&
@@ -323,7 +347,8 @@ public:
 };
 }
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
-                                                const Function& function,const NativeStrictAllocationAbiIdentity* allocation) {
-    return Check(program,symbol,function,allocation).run();
+                                                const Function& function,const NativeStrictAllocationAbiIdentity* allocation,
+                                                const NativeStrictExpectedProviderAbiIdentity* provider) {
+    return Check(program,symbol,function,allocation,provider).run();
 }
 }

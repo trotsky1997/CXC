@@ -607,7 +607,14 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         if(!stats_.strict_machine)return;
         const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
             &stats_.provisional_allocation_abi:nullptr;
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation);
+        const NativeStrictExpectedProviderAbiIdentity* provider=nullptr;
+        for(const auto& selected:stats_.expected_provider_abi) {
+            if(selected.function!=symbol)continue;
+            if(provider)throw BackendError("duplicate selected provider own ABI identity");
+            provider=&selected;
+        }
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider);
+        if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
         stats_.abi_parameter_checks+=proof.parameter_checks;

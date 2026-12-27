@@ -4231,8 +4231,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!lowir::validate_constructed_program(program,invalid))
                 return fail("invalid LowIR before machine selection: "+lowir::describe(program,invalid));
             ++strict.expected_provider_selection_structural;
+            // Exactly the three source-backed numeric own definitions.
+            // This local stats instance is not an ordinary or final Strict
+            // ABI grant, and no call contract is created.
+            for(unsigned i=0;i<witness.identities.size();++i)
+                stats.expected_provider_abi[i].function=witness.identities[i].symbol;
             ++strict.expected_provider_selection_attempts;
             const auto observe=[&] {
+                strict.expected_provider_selection_own_abi_entries=stats.expected_provider_abi_entries;
                 capture_abi_stats(strict,stats);
                 strict.expected_provider_selection_mir_instructions=stats.select.mir_instructions;
                 strict.expected_provider_selection_retained=stats.retained_machine_ranges.size();
@@ -4250,7 +4256,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 observe();
                 return fail("expected provider diagnostic backend refusal: "+std::string(e.what()));
             }
-            return fail("expected provider diagnostic selection completed without a final proof");
+            if(strict.expected_provider_selection_own_abi_entries!=returns.functions||
+               strict.abi_functions!=returns.functions||strict.abi_calls||
+               strict.expected_provider_selection_retained!=returns.functions||
+               strict.expected_provider_selection_pruned)
+                return fail("expected provider diagnostic own ABI/selection coverage differs");
+            return fail("expected provider diagnostic own ABI selection observed; no final proof");
         }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {

@@ -8,6 +8,7 @@
 #undef CX_NATIVE_SELECTED_MAP
 #include <functional>
 #include <initializer_list>
+#include <cx/native_stdexcept_abi.hpp>
 
 // Non-template ordered node links, shared by each actual typed map.
 // Header has height zero and left=root. Real nodes have heights >=1.
@@ -207,6 +208,19 @@ public:
     template<class K> iterator find(const K& key){auto s=locate(key);return iterator(s.existing?s.existing:sentinel());}
     template<class K> const_iterator find(const K& key)const{auto s=locate(key);return const_iterator(s.existing?s.existing:sentinel());}
     template<class K> size_type count(const K& key)const{return locate(key).existing?1:0;}
+    // Exact Key lookup only, using existing bounded AVL locate. Do
+    // not insert, default construct mapped state, or touch a null node.
+    // Combined selected runtime supplies the real typed exception.
+    T& at(const Key& key) {
+        const auto s=locate(key);
+        if(!s.existing)throw out_of_range("selected map key not found");
+        return element(s.existing).second;
+    }
+    const T& at(const Key& key)const {
+        const auto s=locate(key);
+        if(!s.existing)throw out_of_range("selected map key not found");
+        return element(s.existing).second;
+    }
     template<class K> bool contains(const K& key)const{return locate(key).existing!=nullptr;}
     template<class K,class V> pair<iterator,bool> emplace(K&& key,V&& mapped){
         auto s=locate(key);
