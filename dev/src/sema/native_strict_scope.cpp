@@ -113,6 +113,9 @@ class Check {
     bool unexpected_observe_lowir_=false;
     const UnexpectedConstraintObservation* expected_provider_unexpected_=nullptr;
     const ExpectedPrimaryConstraintObservation* expected_provider_primary_[2]={};
+    const Binding* expected_provider_task_alias_=nullptr;
+    const Binding* expected_provider_result_alias_=nullptr;
+    const FunctionEntity* expected_provider_alias_prototypes_[2]={};
     const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
     const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
@@ -2751,7 +2754,10 @@ class Check {
                 if(entity && !explicit_abi_supported(entity)) {
                     unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");break;
                 }
-                if(!f.body.body && !f.body.try_block)break;
+                if(!f.body.body && !f.body.try_block) {
+                    if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
+                    break;
+                }
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -2765,6 +2771,8 @@ class Check {
                 const auto& s=static_cast<const SimpleDecl&>(*d);
                 for(const auto& i:s.declarators) {
                     observe_allocation_role(i.declared,i.declarator);
+                    if(!i.initializer&&!s.attributes&&i.declarator)
+                        observe_expected_provider_alias_prototype(i.declared,item.lexical);
                     if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
                         type_alias(i.declared,d->location);
                     else if(i.initializer && i.initializer->kind==InitializerKind::Delete &&
@@ -2798,7 +2806,8 @@ class Check {
                     !expected_provider_void_forward_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
-                if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}
+                if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
+                    !expected_provider_declaration_alias(a,item.lexical)))type_alias(a.declared,d->location);break;}
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
             case DeclKind::Empty:break;
@@ -2929,6 +2938,11 @@ public:
         if(expected_provider_primary_[0]&&(out_.expected_provider_primary_declarations!=1||
            out_.expected_provider_primary_constraints!=2))
             unknown(UINT32_MAX,"expected provider primary declaration reconciliation failed");
+        if(out_.expected_provider_void_forward_declarations==1&&
+           (out_.expected_provider_declaration_aliases!=2||out_.expected_provider_alias_prototypes!=2||
+            !expected_provider_task_alias_||!expected_provider_result_alias_||
+            !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]))
+            unknown(UINT32_MAX,"expected provider declaration-only aliases/prototypes reconciliation failed");
         observe_unexpected_local_source();
         if(allocation_role_) {
             if(summaries_||allocation_declarations_!=1||release_declarations_!=1||

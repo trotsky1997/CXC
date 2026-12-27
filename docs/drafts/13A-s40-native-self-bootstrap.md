@@ -2419,3 +2419,28 @@ object/safety/link/target; obligation source pending. SourceFacts
 serializer ordinary actual rc1 map.at missing, preprocessor formatter
 boundary passed then original next no viable call. No full Native
 generation or combined migration admission.
+
+
+### CP98: independent declaration-only provider aliases and real set-stack controls
+
+Actual independent prior CP97 source-set32750B, exact8 rule paths
+including actual isolated401280B (canonical combined401427B untouched).
+Actual8/8 differing, maintenance6 CXX/link1 24.672447579s compiler
+37104704B, stamps3 unchanged; selected SDK37830450B 1.069643606s.
+Five actual Strict rc1: provider .354849279s and duplicate .432010086s
+aliases/prototypes2/2, void1/1, enrolled3/pending3 first provider.cpp3:1
+declaration; duplicate extra refusal remains. Void-demand .370809625s
+alias0/0 void1/0 pending3 first primary50; wrong-tag .275762177s and
+extra-body .258988450s all0 first unexpected11. No objects/validation.
+Actual isolated descriptor set-stack fixture on immutable CP97 ordinary
+4/4 including actual full typed835 types1652 entities, ELF66480B,
+63 inputs237740B/534 probes,10obj1599reloc41072B image target42,
+30 paired maps2937B, real Strict refusal. Original Strict main causal
+crossed zeroarg emplace to obligation.hpp104:12 ambiguous comparison
+rc1 4.396327573s, no object/safety/link/target. Stage only actual
+standalone tests/doc; production obligation remains pending.
+Actual serializer original4531B compiled49176B3.233292586s, strong
+write_json; actual preprocessor6416B compiled79032B2.556269829s strong
+layout and retained lex_cpp import; no link/target, both API pending.
+Actual init facts unchanged11103B refused88:5 zeroarg emplace,
+4.649063430s no object. No full product, Strict or Native generation.

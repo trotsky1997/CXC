@@ -272,6 +272,80 @@
         if(!analyzer_.no_existing_void_first_class_specialization(primary))return false;
         ++out_.expected_provider_void_forward_declarations;return true;
     }
+    const Scope* expected_provider_alias_scope() const {
+        const auto* q=expected_provider_primary_[1];
+        const auto* record=q?ClassOf(q->argument):nullptr;
+        return !summaries_&&out_.expected_provider_void_forward_declarations==1&&record&&
+            record->owner&&record->owner->kind==ScopeKind::Namespace?record->owner:nullptr;
+    }
+    bool expected_provider_void_pointer(const Type* ty) {
+        return ty&&ty->kind==TypeKind::Pointer&&!ty->cv&&ty->target==target_model::Target::Linux&&
+            ty->dependence!=2&&checked_type(ty)&&ty->element&&!ty->element->cv&&IsVoid(ty->element)&&
+            checked_type(ty->element);
+    }
+    bool expected_provider_int32(const Type* ty) {
+        return ty&&ty->kind==TypeKind::Fundamental&&!ty->cv&&ty->target==target_model::Target::Linux&&
+            ty->fundamental==FundamentalType::Int&&FundamentalTypeSize(ty->fundamental,ty->target)==4&&
+            checked_type(ty);
+    }
+    static bool expected_provider_plain_function(const Type* ty,unsigned arity) {
+        return ty&&ty->kind==TypeKind::Function&&!ty->cv&&!ty->function_cv&&ty->ref==RefQualifier::None&&
+            !ty->variadic&&!ty->bound&&!ty->owner&&ty->dependence!=2&&ty->param_count==arity&&ty->params;
+    }
+    // Only actual lexical declaration identities, not a function-pointer
+    // value, call, address, storage, alias-through-reference or ABI rule.
+    bool expected_provider_declaration_alias(const AliasDecl& a,const Scope* lexical) {
+        const auto* owner=expected_provider_alias_scope();
+        const auto* b=a.declared;
+        if(!owner||owner!=lexical||!a.type||a.attributes||!a.name||!b||b->name!=a.name||
+           b->kind!=BindingKind::TypeAlias||b->aligned_alias||b->declared_in!=owner||
+           !b->entity||b->entity->kind!=EntityKind::Typedef||b->entity->owner!=owner||
+           !b->type||b->type->cv||b->type->dependence==2||!binding_identity(b))return false;
+        const auto* entry=graph_.names.find(owner,a.name);
+        if(!entry||entry->type!=b)return false;
+        const auto* ty=b->type;
+        const auto* result=expected_provider_primary_[0]->owner;
+        if(ClassOf(ty)==result&&same_type(ty,result->type)) {
+            if(expected_provider_result_alias_)return false;
+            expected_provider_result_alias_=b;
+        }else {
+            const auto* sig=ty->kind==TypeKind::Pointer?ty->element:nullptr;
+            if(expected_provider_task_alias_||ty->target!=target_model::Target::Linux||
+               !expected_provider_plain_function(sig,2)||!checked_type(sig)||
+               !expected_provider_int32(sig->element)||!expected_provider_void_pointer(sig->params[0])||
+               !same_type(sig->params[1],expected_provider_primary_[0]->argument))return false;
+            expected_provider_task_alias_=b;
+        }
+        ++out_.expected_provider_declaration_aliases;
+        ++out_.lookup_identity_checks;
+        return true;
+    }
+    void observe_expected_provider_alias_prototype(const Binding* b,const Scope* lexical) {
+        const auto* owner=expected_provider_alias_scope();
+        if(!owner||owner!=lexical||!expected_provider_task_alias_||!expected_provider_result_alias_)return;
+        const auto* f=function(b);
+        const auto* sig=f&&f->type?f->type->canonical:nullptr;
+        if(!f||b->kind!=BindingKind::Function||b->declared_in!=owner||f->owner!=owner||
+           f->defined||f->body||f->member||f->templated||f->instantiated||f->c_linkage||f->internal_linkage||
+           f->deleted||f->default_arguments||f->definition_demanded||f->demand_node||f->used||
+           !explicit_abi_supported(f)||!binding_identity(b)||!expected_provider_plain_function(sig,4)||
+           !checked_type(sig)||!same_type(sig->params[0],expected_provider_primary_[0]->argument)||
+           !expected_provider_int32(sig->params[1])||!same_type(sig->params[2],expected_provider_task_alias_->type)||
+           !expected_provider_void_pointer(sig->params[3])||
+           !same_type(sig->params[3],expected_provider_task_alias_->type->element->params[0]))return;
+        if(!b->name)return;
+        const auto* entry=graph_.names.find(owner,b->name);
+        if(!entry||!entry->functions||entry->functions->binding!=b||entry->functions->next)return;
+        unsigned i=2;
+        if(same_type(sig->element,expected_provider_result_alias_->type))i=0;
+        else if(same_type(sig->element,expected_provider_primary_[0]->argument))i=1;
+        if(i==2)return;
+        if(expected_provider_alias_prototypes_[i]) {
+            unknown(UINT32_MAX,"ambiguous expected provider declaration-only prototype");return;
+        }
+        expected_provider_alias_prototypes_[i]=f;
+        ++out_.expected_provider_alias_prototypes;
+    }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;
         if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||
