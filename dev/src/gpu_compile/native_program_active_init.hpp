@@ -7,6 +7,10 @@ namespace cxc { namespace gpu_compile {
 // whole-object initialization, reachable unwind, or Strict admission.
 struct NativeProgramActiveInit {
     const char* error="no-active-init";
+    // Only the full actual Program predicate binds identity. The reduced
+    // transfer helper and its test never have a source Program identity.
+    const lowir::Program* live_program=nullptr;
+    lowir::SymbolId caller=lowir::kNoId;
     unsigned graph_nodes=0,graph_edges=0,owners=0,initialized_regions=0,
         tag_reads=0,guard_edges=0,payload_reads=0,normal_returns=0,return_live_owners=0;
     bool scopedInitializationOwnershipObserved()const{return error==nullptr;}
@@ -162,7 +166,7 @@ inline NativeProgramActiveInit observe_native_program_active_init(
     using namespace active_init_detail;
     const auto fail=[](const char* why){NativeProgramActiveInit r;r.error=why;return r;};
     if(!normal.observed()||!handoff.observed()||!effects.observed()||!abi.observed()||!abi.control.observed()||
-       !closed.scopedNoUnwindObserved()||closed.definitions!=5||closed.placed_instructions!=106||
+       !closed.scopedNoUnwindObserved()||closed.live_program!=&program||closed.caller!=normal.caller||closed.definitions!=5||closed.placed_instructions!=106||
        closed.direct_calls!=8||closed.provider_destructors!=11||closed.caller_destructors!=12||
        normal.caller!=abi.caller||normal.owner_count!=4||normal.region_count!=10||normal.read_count!=6||
        normal.tag_count!=4||handoff.owners!=4||handoff.regions!=10||handoff.reads!=6||
@@ -284,6 +288,7 @@ inline NativeProgramActiveInit observe_native_program_active_init(
     auto out=transfer(graph,plan);
     if(!out.scopedInitializationOwnershipObserved())return out;
     if(out.graph_nodes!=71||out.graph_edges!=76||out.return_live_owners!=14)return fail("exact normal transfer totals");
+    out.live_program=&program;out.caller=normal.caller;
     return out;
 }
 } } // namespace cxc::gpu_compile

@@ -20,7 +20,7 @@ struct NativeFormalProofObservation {
         {formal::rule_id(formal::RuleId::normal_scalar_control),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::not_run,"prior-obligation"},
-        {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::general_abi),formal::State::pending,"outside-bounded-observation"},
         {formal::rule_id(formal::RuleId::final_strict_admission),formal::State::pending,"ordinary-observation-only"}
     }};
@@ -43,7 +43,7 @@ inline NativeFormalProofObservation observe_native_formal_proof(
         if(seal.observed()||selected.observed()||physical.observed()||
            seal.control.observed()||physical.control.observed()||
            seal.provider_machine.observed()||physical.provider_machine.observed()||
-           seal.layout.observed()||physical.layout_elf.observed())
+           seal.layout.observed()||physical.layout_elf.observed()||seal.scoped_lifetime.observed())
             refuse(0,"inconsistent-unselected-predicate");
         return out;
     }
@@ -65,6 +65,10 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     if(!seal.layout.observed()){refuse(6,seal.layout.error);return out;}
     if(!physical.layout_elf.observed()){refuse(6,physical.layout_elf.error);return out;}
     if(!physical.layout_elf.image_reused){refuse(6,"missing-actual-ordinary-elf-image");return out;}
-    pass(6);out.status=formal::Status::observed;return out;
+    pass(6);
+    if(seal.scoped_lifetime.error){refuse(7,seal.scoped_lifetime.error);return out;}
+    if(seal.scoped_lifetime.caller!=seal.caller){refuse(7,"scoped-lifetime-caller-identity");return out;}
+    if(!seal.scoped_lifetime.observed()){refuse(7,"missing-scoped-lifetime-predicate");return out;}
+    pass(7);out.status=formal::Status::observed;return out;
 }
 } }

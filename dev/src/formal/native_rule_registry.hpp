@@ -8,7 +8,7 @@ namespace cxc::formal {
 // not a solver, proof result, or permission to consume a historical report.
 inline constexpr std::string_view native_rule_graph_schema="cxc.native-formal-rule-graph.v2";
 inline constexpr std::string_view native_expected_scope="native.expected.normal-caller.v1";
-inline constexpr unsigned native_rule_registry_revision=3;
+inline constexpr unsigned native_rule_registry_revision=4;
 enum class RuleId : uint8_t {
     source_normal_handoff_effects,preopt_caller_abi,selected_caller_abi,
     physical_caller_footprint,normal_scalar_control,same_program_provider_machine,
@@ -94,7 +94,7 @@ inline constexpr NativeRuleRegistry native_expected_rule_registry=[] {
         {R::same_program_layout_elf,I::active,bit(R::same_program_provider_machine),
          mask(E::source_layout_query_identity,E::typed_readonly_data_identity,E::actual_elf_roundtrip),
          mask(V::ordered_source_closure,V::semantic_graph,V::program_lowir,V::placed_object,V::elf_serialization),bit(D::unsupported)},
-        {R::exceptional_control_lifetime,I::pending,mask(R::source_normal_handoff_effects,R::normal_scalar_control),
+        {R::exceptional_control_lifetime,I::active,mask(R::source_normal_handoff_effects,R::normal_scalar_control),
          mask(E::exception_cfg_cleanup,E::initialization_ownership_lifetime),
          mask(V::semantic_graph,V::program_lowir,V::cfg_ssa_region,V::exception_lifetime,V::strict_policy),mask(D::unsupported,D::possibly_uninitialized_read)},
         {R::general_abi,I::pending,mask(R::selected_caller_abi,R::physical_caller_footprint,R::same_program_provider_machine,R::same_program_layout_elf),
@@ -121,7 +121,7 @@ inline constexpr bool valid_native_rule_registry(const NativeRuleRegistry& regis
     for(unsigned i=0;i<registry.size();++i) {
         const auto& r=registry[i];
         if(unsigned(r.id)!=i||rule_id(r.id).empty()||
-           r.implementation!=(i<7?RuleImplementation::active:RuleImplementation::pending)||
+           r.implementation!=(i<8?RuleImplementation::active:RuleImplementation::pending)||
            (r.prerequisites&~((Mask(1)<<i)-1))||bool(r.prerequisites)!=bool(i)||
            !r.requirements||(r.requirements&~evidence_mask)||!r.invalidated_by||(r.invalidated_by&~revision_mask)||
            !r.diagnostics||(r.diagnostics&~diagnostic_mask))return false;

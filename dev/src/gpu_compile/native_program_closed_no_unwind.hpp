@@ -9,6 +9,9 @@ namespace cxc { namespace gpu_compile {
 // exception path, general lifetime, initialization, noexcept or admission.
 struct NativeProgramClosedNoUnwind {
     const char* error="no-closed-program";
+    // Ephemeral identity only: never serialized or retained as proof.
+    const lowir::Program* live_program=nullptr;
+    lowir::SymbolId caller=lowir::kNoId;
     unsigned definitions=0,placed_instructions=0,direct_calls=0,
         provider_destructors=0,caller_destructors=0;
     bool scopedNoUnwindObserved()const{return error==nullptr;}
@@ -187,6 +190,7 @@ inline NativeProgramClosedNoUnwind observe_native_program_closed_no_unwind(
        caller_placement.calls!=8||handoff.provider_destructors!=11||handoff.caller_destructors!=12)
         return fail("actual caller control/cleanup closure");
     NativeProgramClosedNoUnwind out;out.error=nullptr;out.definitions=definitions;
+    out.live_program=&p;out.caller=normal.caller;
     out.placed_instructions=instructions+caller_placement.instructions;out.direct_calls=caller_placement.calls;
     out.provider_destructors=handoff.provider_destructors;out.caller_destructors=handoff.caller_destructors;
     return out;

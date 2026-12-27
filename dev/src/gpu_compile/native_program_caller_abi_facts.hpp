@@ -2,6 +2,7 @@
 #pragma once
 #include "lowir/program.h"
 #include "gpu_compile/native_program_caller_control_facts.hpp"
+#include "gpu_compile/native_program_scoped_lifetime_facts.hpp"
 #include <array>
 namespace cxc { namespace gpu_compile {
 // Exact observed first parameter metadata, not a generic pointer rule.
@@ -97,6 +98,7 @@ struct NativeProgramCallerAbiSeal {
     NativeProgramCallerControlSeal control;
     NativeProgramProviderMachineSeal provider_machine;
     NativeProgramLayoutSeal layout;
+    NativeProgramScopedLifetimeSeal scoped_lifetime;
     bool observed()const{return error==nullptr;}
 };
 struct NativeProgramSelectedAbiRow {

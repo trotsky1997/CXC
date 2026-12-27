@@ -6,6 +6,7 @@
 #include "gpu_compile/native_program_layout_source.hpp"
 #include "gpu_compile/native_program_closed_no_unwind.hpp"
 #include "gpu_compile/native_program_active_init.hpp"
+#include "gpu_compile/native_program_scoped_lifetime.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -557,6 +558,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             ",\"callerDestructorChecks\":",closed.caller_destructors,
             ",\"initializationLifetimePending\":true,\"finalAdmission\":false}"))return false;
         NativeProgramActiveInit active_init;
+        NativeProgramScopedLifetimeSeal scoped_lifetime;
         if(seal&&effect.observed()) {
             if(seal->observed())return false; // more than one exact caller
             *seal=seal_native_program_caller_abi(program,normal,effect,facts);
@@ -564,6 +566,8 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             seal->provider_machine=seal_native_program_provider_machine(closures,handoff,*seal);
             seal->layout=seal_native_program_layout(sites[1-unit].provider_layout,layout_data[1-unit]);
             active_init=observe_native_program_active_init(program,normal,handoff,effect,*seal,closed,closures,u.lexical_locals);
+            scoped_lifetime=seal_native_program_scoped_lifetime(program,seal->caller,closed,active_init);
+            seal->scoped_lifetime=scoped_lifetime;
         }
         if(!write_report(output,",\"activeInitializationOwnership\":{\"scopedActiveInitObserved\":",
             active_init.scopedInitializationOwnershipObserved()?"true":"false",",\"failure\":"))return false;
@@ -575,6 +579,12 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             ",\"payloadReads\":",active_init.payload_reads,",\"normalReturns\":",active_init.normal_returns,
             ",\"returnLiveOwners\":",active_init.return_live_owners,
             ",\"exceptionalLifetimePending\":true,\"finalAdmission\":false}"))return false;
+        if(!write_report(output,",\"scopedClosedLifetime\":{\"observed\":",scoped_lifetime.observed()?"true":"false",
+            ",\"failure\":"))return false;
+        if(scoped_lifetime.error){if(!quote(output,scoped_lifetime.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"caller\":")||!id_or_null(output,scoped_lifetime.caller)||
+           !write_report(output,",\"generalReachableExceptionPending\":true,\"finalAdmission\":false}"))return false;
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
         else if(!write_report(output,"null"))return false;
