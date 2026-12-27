@@ -20,6 +20,7 @@ static_assert(sizeof(Stat)==144&&alignof(Stat)==8&&
 bool regular(const Stat& s)noexcept{return (s.mode&0170000)==0100000;}
 void copy_meta(const Stat& s,PinnedReadMetadata& m)noexcept{
     m.device=s.device;m.inode=s.inode;m.size=s.size;
+    m.executable=(s.mode&0111)!=0;
 }
 bool component(const char* p,pinned_size n)noexcept{
     if(!p||!n||n>255)return false;

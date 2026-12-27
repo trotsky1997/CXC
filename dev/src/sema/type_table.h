@@ -9,7 +9,7 @@
 #include "sema/subobject_address.h"
 #include "support/flat_map.h"
 #include "support/memory/arena.h"
-#include "support/memory/zeroed_allocator.h"
+#include "support/memory/zeroed_slots.h"
 #include "support/telemetry.h"
 
 namespace sema {
@@ -115,11 +115,15 @@ private:
 	{
 		uint32_t hash;
 		const Type* type;
+		static bool zeroed_representation() noexcept {
+			const Slot zero{};
+			return cxc::support::zeroed_slot_field(zero.hash)&&cxc::support::zeroed_slot_field(zero.type);
+		}
 	};
 
 	Arena& arena_;
 	const target_model::Target target_;
-	std::vector<Slot, ZeroedAllocator<Slot>> slots_;
+	cxc::support::ZeroedSlots<Slot> slots_;
 	// slots_.size() - 1, the probes' index mask.
 	uint32_t mask_ = 255;
 	uint32_t count_;

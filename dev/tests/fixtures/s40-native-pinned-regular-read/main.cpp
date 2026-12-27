@@ -44,8 +44,8 @@ int main(int argc,char** argv){
     {
         PinnedRegularRead f;
         const unsigned char want[4]={'a',0,255,'z'};unsigned char data[4]{};
-        if(!pin(f,root,"bytes",w)||!f.pinned()||f.readable()||f.metadata().size!=4)return 6;
-        if(f.open(4,w)||!f.readable())return 7;
+        if(!pin(f,root,"bytes",w)||!f.pinned()||f.readable()||f.metadata().size!=4||f.metadata().executable)return 6;
+        if(f.open(4,w)||!f.readable()||f.metadata().executable)return 7;
         auto before=w.bytes;
         if(f.read_exact(data,2,w)||f.finish(w)==0||f.read_exact(data+2,2,w)||
            f.finish(w)||!equal(data,want,4)||w.bytes!=before+4)return 8;
@@ -93,10 +93,10 @@ int main(int argc,char** argv){
         const char* image=argv[0];pinned_size length=count(image),slash=length;
         while(slash&&image[slash-1]!='/')--slash;
         if(!slash||!walk(image,slash,parent,w)||!pin(f,parent,image+slash,w)||
-           pinned_read_current_image(f.metadata(),w)||!pin(wrong,root,"bytes",w)||
+           !f.metadata().executable||pinned_read_current_image(f.metadata(),w)||!pin(wrong,root,"bytes",w)||
            !pinned_read_current_image(wrong.metadata(),w))return 23;
         unsigned char elf[64]{};
-        if(f.open(static_cast<pinned_size>(f.metadata().size),w)||f.read_exact(elf,64,w)||
+        if(f.open(static_cast<pinned_size>(f.metadata().size),w)||!f.metadata().executable||f.read_exact(elf,64,w)||
            elf[0]!=127||elf[1]!='E'||elf[2]!='L'||elf[3]!='F')return 24;
     }
     return 42;

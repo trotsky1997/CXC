@@ -105,7 +105,7 @@ __attribute__((always_inline)) inline bool TypeTable::same(const Type& a, const 
 
 void TypeTable::grow()
 {
-	std::vector<Slot, ZeroedAllocator<Slot>> old(slots_.size() * 2);
+	cxc::support::ZeroedSlots<Slot> old(slots_.doubled_size());
 	old.swap(slots_);
 	const uint32_t mask = static_cast<uint32_t>(slots_.size() - 1);
 	mask_ = mask;

@@ -175,7 +175,7 @@ uint64_t NameLookup::key_of(const Scope* scope, const Identifier* name)
 
 void NameLookup::grow()
 {
-	std::vector<Slot, ZeroedAllocator<Slot>> old(slots_.size() * 2);
+	cxc::support::ZeroedSlots<Slot> old(slots_.doubled_size());
 	old.swap(slots_);
 	const uint64_t mask = slots_.size() - 1;
 	slot_mask_ = mask;
@@ -494,7 +494,7 @@ NameLookup::OverloadSlot* NameLookup::overload_slot(
 {
 	if (insert && (overload_count_ + 1) * 2 > overloads_.size())
 	{
-		std::vector<OverloadSlot, ZeroedAllocator<OverloadSlot>> old(overloads_.size() * 2);
+		cxc::support::ZeroedSlots<OverloadSlot> old(overloads_.doubled_size());
 		old.swap(overloads_);
 		overload_count_ = 0;
 		for (const OverloadSlot& slot : old)
@@ -990,7 +990,7 @@ NameLookup::MemberSlot* NameLookup::member_slot(
 {
 	if (insert && (member_count_ + 1) * 2 > members_.size() && member_count_ < member_limit())
 	{
-		std::vector<MemberSlot, ZeroedAllocator<MemberSlot>> old(members_.size() * 2);
+		cxc::support::ZeroedSlots<MemberSlot> old(members_.doubled_size());
 		old.swap(members_);
 		member_count_ = 0;
 		for (const MemberSlot& slot : old)

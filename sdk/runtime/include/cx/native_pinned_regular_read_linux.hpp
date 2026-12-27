@@ -8,6 +8,7 @@ using pinned_size=__SIZE_TYPE__;
 struct PinnedReadMetadata {
     unsigned long device=0,inode=0;
     long size=0;
+    bool executable=false; // any execute mode bit of the actual regular inode
 };
 struct PinnedReadWork {
     unsigned long long path_probes=0,bytes=0;
@@ -49,7 +50,8 @@ public:
     // Pin and inspect regular leaf only; no readable handle yet.
     int pin(const PinnedReadDirectory&,const char*,pinned_size,PinnedReadWork&) noexcept;
     // Reopen own pin, compare regular dev/inode, check post-open bound.
-    // Never reopen caller path; -27 denotes extent above max_bytes.
+    // Never reopen caller path; refreshed metadata includes actual execute bits.
+    // -27 denotes extent above max_bytes.
     int open(pinned_size max_bytes,PinnedReadWork&) noexcept;
     // Can be a prefix (driver ELF64) or the complete bounded extent.
     // Caller must discard any partially filled buffer on error.
