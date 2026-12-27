@@ -2474,3 +2474,26 @@ no sidecar. Original Strict main crossed104 then actual obligation
 link/target. Production obligation pending. Includes original comparison
 refusal, init facts corrected11112B accepted148864B but solver pending.
 No full product, Strict or Native generation.
+
+
+### CP100: independent candidate stopped at actual layout source observation
+
+Actual independent prior CP99 source-set32750B exact11 selected
+paths (actual isolated401587B, canonical combined401734B unchanged).
+11/11 changed, maintenance8 CXX/link1 33.787488375s compiler37123504B,
+stamps3 unchanged, installed SDK37849250B 1.117552339s. Actual first
+provider compile rc1 .424896658s, prior counters preserved but actual
+layout object/query0/0 vs intended1/6, first provider.cpp4:12 global
+object outside scalar scope; stopped, no other8 controls or artifacts.
+Physical candidate explicitly incomplete, not promoted; last verified
+CP99 remains independent source-rule scope. Actual retained six
+SourceFiles API consumer accepted65952B3.489434359s but observer
+stopped retained Reader vs consumer C1/C2 D1/D2 variant; no link
+or target, whole migration pending. Original strict_facts unchanged
+4310B compiled95456B1.973317935s on same CP98, strong export and
+two project imports solve_flow/valid_graph, no solver/target.
+Includes original exact key comparison crossed to stable_sort refusal.
+New descriptor correlation actual first ordinary compile rc1
+4.383183740s native_tuple.hpp146:17 invalid comparison, no typed/
+deps/object/link/target/Strict/main. No scope promotion, no replay,
+no full Native generation or combined product.
