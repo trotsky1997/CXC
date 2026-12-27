@@ -141,6 +141,10 @@ struct NativeStrictReport {
         grouped_expected_provider_layout_objects=0,grouped_expected_provider_layout_queries=0;
     std::string grouped_expected_provider_source_status="not-applicable",grouped_expected_provider_source_failure="no-provider-source-role";
     bool grouped_expected_provider_source_demand_observed=false;
+    std::size_t grouped_expected_provider_source_pending_rows=0,grouped_expected_diagnostic_collection_lowered_units=0;
+    bool grouped_expected_diagnostic_collection_provider_pending=false,
+        grouped_expected_diagnostic_collection_caller_attempted=false,
+        grouped_expected_diagnostic_collection_caller_source_checked=false;
     std::size_t grouped_expected_provider_source_definitions=0,grouped_expected_provider_source_roles=0,grouped_expected_provider_source_external_providers=0,
         grouped_expected_provider_source_root_demands=0,grouped_expected_provider_source_member_demands=0,grouped_expected_provider_source_distinct_demands=0,
         grouped_expected_provider_source_lists=0,grouped_expected_provider_source_guard_trap_edges=0,grouped_expected_provider_source_functions=0,grouped_expected_provider_source_returns=0,
@@ -663,6 +667,11 @@ struct NativeStrictReport {
             << ",\"groupedExpectedProviderSourceDistinctDemands\":" << grouped_expected_provider_source_distinct_demands
             << ",\"groupedExpectedProviderSourceLists\":" << grouped_expected_provider_source_lists
             << ",\"groupedExpectedProviderSourceGuardTrapEdges\":" << grouped_expected_provider_source_guard_trap_edges
+            << ",\"groupedExpectedProviderSourcePendingRows\":" << grouped_expected_provider_source_pending_rows
+            << ",\"groupedExpectedDiagnosticCollectionProviderPending\":" << (grouped_expected_diagnostic_collection_provider_pending?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionCallerAttempted\":" << (grouped_expected_diagnostic_collection_caller_attempted?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionCallerSourceChecked\":" << (grouped_expected_diagnostic_collection_caller_source_checked?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionLoweredUnits\":" << grouped_expected_diagnostic_collection_lowered_units
             << ",\"groupedExpectedProviderSourceFunctions\":" << grouped_expected_provider_source_functions
             << ",\"groupedExpectedProviderSourceReturns\":" << grouped_expected_provider_source_returns
             << ",\"groupedExpectedProviderSourceErrors\":" << grouped_expected_provider_source_errors

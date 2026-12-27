@@ -2147,12 +2147,19 @@ struct ExpectedProviderSelectionProbe {
     std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
     cxc::gpu_compile::NativeProgramUnitSites sites;
 };
+// A false return is still a refusal. Only this internal source-only
+// disposition allows the next actual input to be inspected.
+struct GroupedExpectedSourceCollection {
+    bool provider_pending=false,caller_attempted=false,caller_source_checked=false;
+    unsigned lowered_units=0;
+};
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
     StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
     cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr,
-    std::optional<ExpectedProviderSelectionProbe>* selection_probe=nullptr)
+    std::optional<ExpectedProviderSelectionProbe>* selection_probe=nullptr,
+    GroupedExpectedSourceCollection* expected_collection=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -2506,25 +2513,30 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->grouped_expected_provider_layout_queries+=grouped_declarations.provider_layout_queries;
                 const auto& provider_source=grouped_declarations.provider_source;
                 if(provider_source.status!=sema::NativeStrictGroupedProviderSourceStatus::NotApplicable) {
-                    if(strict->grouped_expected_provider_source_status!="not-applicable")
-                        throw InvocationError("duplicate grouped expected provider source role");
-                    strict->grouped_expected_provider_source_status=
-                        provider_source.status==sema::NativeStrictGroupedProviderSourceStatus::VerifiedPending?
-                        "verified-pending":"refused";
-                    strict->grouped_expected_provider_source_failure=provider_source.failure?provider_source.failure:"";
-                    strict->grouped_expected_provider_source_demand_observed=provider_source.demand_observed;
-                    strict->grouped_expected_provider_source_definitions=provider_source.definitions;
-                    strict->grouped_expected_provider_source_roles=provider_source.roles;
-                    strict->grouped_expected_provider_source_external_providers=provider_source.external_providers;
-                    strict->grouped_expected_provider_source_root_demands=provider_source.root_demands;
-                    strict->grouped_expected_provider_source_member_demands=provider_source.member_demands;
-                    strict->grouped_expected_provider_source_distinct_demands=provider_source.distinct_demands;
-                    strict->grouped_expected_provider_source_lists=provider_source.lists;
-                    strict->grouped_expected_provider_source_guard_trap_edges=provider_source.guard_trap_edges;
-                    strict->grouped_expected_provider_source_functions=provider_source.functions;
-                    strict->grouped_expected_provider_source_returns=provider_source.returns;
-                    strict->grouped_expected_provider_source_errors=provider_source.errors;
-                    strict->grouped_expected_provider_source_values=provider_source.values;
+                    if(strict->grouped_expected_provider_source_status!="not-applicable") {
+                        if(!expected_collection||!expected_collection->caller_attempted)
+                            throw InvocationError("duplicate grouped expected provider source role");
+                        result.findings.push_back({"CXN0001","second grouped expected diagnostic source has provider role, not caller",kNoLocation,true});
+                    }else {
+                        strict->grouped_expected_provider_source_status=
+                            provider_source.status==sema::NativeStrictGroupedProviderSourceStatus::VerifiedPending?
+                            "verified-pending":"refused";
+                        strict->grouped_expected_provider_source_failure=provider_source.failure?provider_source.failure:"";
+                        strict->grouped_expected_provider_source_demand_observed=provider_source.demand_observed;
+                        strict->grouped_expected_provider_source_definitions=provider_source.definitions;
+                        strict->grouped_expected_provider_source_roles=provider_source.roles;
+                        strict->grouped_expected_provider_source_external_providers=provider_source.external_providers;
+                        strict->grouped_expected_provider_source_root_demands=provider_source.root_demands;
+                        strict->grouped_expected_provider_source_member_demands=provider_source.member_demands;
+                        strict->grouped_expected_provider_source_distinct_demands=provider_source.distinct_demands;
+                        strict->grouped_expected_provider_source_lists=provider_source.lists;
+                        strict->grouped_expected_provider_source_guard_trap_edges=provider_source.guard_trap_edges;
+                        strict->grouped_expected_provider_source_functions=provider_source.functions;
+                        strict->grouped_expected_provider_source_returns=provider_source.returns;
+                        strict->grouped_expected_provider_source_errors=provider_source.errors;
+                        strict->grouped_expected_provider_source_values=provider_source.values;
+                        strict->grouped_expected_provider_source_pending_rows=provider_source.pending_rows;
+                    }
                 }
                 if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
                    !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
@@ -2880,8 +2892,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         located ? unit.positions().line_of(d.location) : 0,
                         located ? unit.positions().column_of(d.location) : 0,d.unsupported});
                 }
+                if(expected_collection&&expected_collection->caller_attempted) {
+                    expected_collection->caller_source_checked=true;
+                    return false;
+                }
+                if(expected_collection&&grouped_declaration_scope&&!expected_collection->provider_pending&&
+                   !expected_collection->lowered_units&&provider_source.pending_only(result.findings.size())&&
+                   strict->findings.size()==result.findings.size()) {
+                    expected_collection->provider_pending=true;
+                    return false;
+                }
                 if (!strict->findings.empty()) return strict_result(invocation,*strict);
             }
+            if(expected_collection&&expected_collection->caller_attempted)return false;
 			if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile) {
                 auto headers=unit.dependency_headers(invocation.dependencies.include_system);
                 if (strict_dependencies) *strict_dependencies=std::move(headers);
@@ -4263,6 +4286,18 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	const Input* input = sources.begin;
     NativeStrictReport strict;
     strict.provisional_runtime=invocation.provisional_runtime;
+    GroupedExpectedSourceCollection expected_collection;
+    const auto finish_expected_collection=[&]() {
+        strict.grouped_expected_diagnostic_collection_provider_pending=expected_collection.provider_pending;
+        strict.grouped_expected_diagnostic_collection_caller_attempted=expected_collection.caller_attempted;
+        strict.grouped_expected_diagnostic_collection_caller_source_checked=expected_collection.caller_source_checked;
+        strict.grouped_expected_diagnostic_collection_lowered_units=expected_collection.lowered_units;
+        if(!expected_collection.caller_source_checked)
+            strict.findings.push_back({"CXN0001","grouped expected caller source collection incomplete",input->name,0,0,true});
+        // Still a rejected source-only transaction, not verified lowering.
+        (void)strict_result(invocation,strict);
+        return false;
+    };
 	try
 	{
 		auto unit_start = start;
@@ -4280,12 +4315,30 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(index>=group_sites.size())return false;
                 group_unit=&group_sites[index];group_unit->source=source->name;
             }
-			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
+            GroupedExpectedSourceCollection* collect_expected=nullptr;
+            if(proof_audit&&invocation.strict_program&&sources.end-sources.begin==2&&
+               !lowir_output&&!program_facts_stage&&!invocation.x86_code.assembly_text&&
+               (source==sources.begin||expected_collection.provider_pending)) {
+                collect_expected=&expected_collection;
+                if(source!=sources.begin)expected_collection.caller_attempted=true;
+            }
+            const bool lowered=lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
                 proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
                 proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit,
                 proof_audit&&sources.end-sources.begin==1&&!lowir_output&&
-                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr))
-				return false;
+                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr,collect_expected);
+            if(!lowered) {
+                if(expected_collection.provider_pending) {
+                    if(source==sources.begin&&!expected_collection.caller_attempted) {
+                        unit_start=std::chrono::steady_clock::now();
+                        continue;
+                    }
+                    return finish_expected_collection();
+                }
+                return false;
+            }
+            if(collect_expected)++expected_collection.lowered_units;
+            if(expected_collection.provider_pending)return finish_expected_collection();
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
 		}
@@ -4883,7 +4936,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	{
         record_native_diagnostic(invocation,"preprocess",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
-		return false;
+		return expected_collection.provider_pending?finish_expected_collection():false;
 	}
 	catch (const lower::LoweringError& e)
 	{
@@ -4912,7 +4965,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	{
         record_native_diagnostic(invocation,"driver",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
-		return false;
+		return expected_collection.provider_pending?finish_expected_collection():false;
 	}
 	if (invocation.stats) {
 		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());

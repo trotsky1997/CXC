@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_strict_report.h"
+#include "sema/native_strict_grouped_expected_declarations.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -7,6 +8,33 @@
 
 int main(int argc, char** argv) {
     assert(argc == 2);
+    // This synthetic unit checks only the typed pending-row reconciliation,
+    // not source proof. Product rows are marked at real insertion sites.
+    {
+    using Pending=sema::NativeStrictGroupedProviderPending;
+    using Status=sema::NativeStrictGroupedProviderSourceStatus;
+    const auto pending=[] {
+        sema::NativeStrictGroupedProviderSourceObservation v;
+        v.status=Status::VerifiedPending;v.failure=nullptr;v.demand_observed=true;return v;
+    };
+    const auto mark_all=[](auto& v) {
+        v.mark_pending(Pending::WholeRole,0,1);
+        v.mark_pending(Pending::Layout,1,2);
+        v.mark_pending(Pending::ExpectedDeclarations,2,3);
+        v.mark_pending(Pending::InertDeclarations,3,4);
+    };
+    auto p=pending();
+    assert(!p.pending_only(0));mark_all(p);
+    assert(p.pending_only(4)&&!p.pending_only(3)&&!p.pending_only(5));
+    auto wrong=pending();wrong.mark_pending(Pending::Layout,0,1);mark_all(wrong);assert(wrong.pending_only(4));
+    wrong=pending();wrong.mark_pending(Pending::WholeRole,0,2);assert(!wrong.pending_only(4));
+    wrong=pending();wrong.status=Status::Refused;mark_all(wrong);assert(!wrong.pending_only(4));
+    wrong=pending();wrong.failure="actual failure";mark_all(wrong);assert(!wrong.pending_only(4));
+    wrong=pending();wrong.demand_observed=false;mark_all(wrong);assert(!wrong.pending_only(4));
+    wrong=pending();wrong.mark_pending(Pending::WholeRole,0,1);wrong.mark_pending(Pending::Layout,2,3);
+    wrong.mark_pending(Pending::ExpectedDeclarations,3,4);wrong.mark_pending(Pending::InertDeclarations,4,5);
+    assert(!wrong.pending_only(5));
+    }
     driver::NativeStrictReport report;
     assert(!report.accepted());
     report.functions = 2;
@@ -272,6 +300,10 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_provider_source_returns=3;
     declarations.grouped_expected_provider_source_errors=2;
     declarations.grouped_expected_provider_source_values=1;
+    declarations.grouped_expected_provider_source_pending_rows=4;
+    declarations.grouped_expected_diagnostic_collection_provider_pending=true;
+    declarations.grouped_expected_diagnostic_collection_caller_attempted=true;
+    declarations.grouped_expected_diagnostic_collection_caller_source_checked=true;
     assert(!declarations.accepted());
     std::ostringstream declaration_output;
     assert(declarations.write(declaration_output));
@@ -299,6 +331,11 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedProviderSourceDemandObserved\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedProviderSourceRoles\":12")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedProviderSourceGuardTrapEdges\":0")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedProviderSourcePendingRows\":4")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionProviderPending\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionCallerAttempted\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionCallerSourceChecked\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDiagnosticCollectionLoweredUnits\":0")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));

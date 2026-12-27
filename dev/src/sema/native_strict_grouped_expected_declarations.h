@@ -5,12 +5,28 @@ namespace sema {
 // Source-local declaration evidence only. No body or summary admission,
 // no cross-unit semantic pointer, no runtime record/enum counters.
 enum class NativeStrictGroupedProviderSourceStatus { NotApplicable, Refused, VerifiedPending };
+// Marks are set only at the respective actual diagnostic insertion sites.
+enum class NativeStrictGroupedProviderPending : unsigned {
+    WholeRole=1, Layout=2, ExpectedDeclarations=4, InertDeclarations=8
+};
 struct NativeStrictGroupedProviderSourceObservation {
     NativeStrictGroupedProviderSourceStatus status=NativeStrictGroupedProviderSourceStatus::NotApplicable;
     const char* failure="no-provider-source-role";
     bool demand_observed=false;
     unsigned definitions=0,roles=0,external_providers=0,root_demands=0,member_demands=0,
         distinct_demands=0,lists=0,guard_trap_edges=0,functions=0,returns=0,errors=0,values=0;
+    unsigned pending_mask=0,pending_rows=0;
+    void mark_pending(NativeStrictGroupedProviderPending kind,std::size_t before,std::size_t after) {
+        const unsigned bit=unsigned(kind);
+        if(status==NativeStrictGroupedProviderSourceStatus::VerifiedPending&&
+           !failure&&demand_observed&&after==before+1&&before==pending_rows&&pending_mask==bit-1) {
+            pending_mask|=bit;++pending_rows;
+        }
+    }
+    bool pending_only(std::size_t findings) const {
+        return status==NativeStrictGroupedProviderSourceStatus::VerifiedPending&&!failure&&demand_observed&&
+            pending_mask==15&&pending_rows==4&&findings==pending_rows;
+    }
 };
 struct NativeStrictGroupedDeclarationObservation {
     NativeStrictGroupedProviderSourceObservation provider_source;

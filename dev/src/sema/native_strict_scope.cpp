@@ -3089,7 +3089,9 @@ class Check {
         role.functions=out_.expected_provider_source_functions;role.returns=out_.expected_provider_source_returns;
         role.errors=out_.expected_provider_source_errors;role.values=out_.expected_provider_source_values;
         role.status=NativeStrictGroupedProviderSourceStatus::VerifiedPending;role.failure=nullptr;
+        const auto before=out_.findings.size();
         unknown(grouped_expected_->location,"grouped expected provider whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
+        role.mark_pending(NativeStrictGroupedProviderPending::WholeRole,before,out_.findings.size());
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
@@ -3288,8 +3290,12 @@ public:
         const bool provider_witness=expected_provider_witness_&&out_.expected_provider_source.layout&&
             out_.expected_provider_source==*expected_provider_witness_;
         uint8_t provider_pending_mask=0;
-        if(expected_provider_layout_object_&&!provider_witness)
+        if(expected_provider_layout_object_&&!provider_witness) {
+            const auto before=out_.findings.size();
             unknown(expected_provider_layout_location_,"expected provider layout object source checked; physical data/ABI proof remains unsupported");
+            if(grouped_observation_)
+                grouped_observation_->provider_source.mark_pending(NativeStrictGroupedProviderPending::Layout,before,out_.findings.size());
+        }
         if(allocation_role_&&!out_.provisional_allocation.function)
             unknown(UINT32_MAX,"no complete provisional allocation source transaction");
         // Independent actual per-TU source enrollment: no diagnostic
@@ -3402,11 +3408,18 @@ NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::Trans
     // on a grouped source-only observation.
     result.expected_provider_source_functions=0;result.expected_provider_source_returns=0;
     result.expected_provider_source_errors=0;result.expected_provider_source_values=0;
-    if(expected)result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
-        witness.location,true});
-    if(observation.independent_records||observation.inert_templates||observation.inert_aliases)
+    if(expected) {
+        const auto before=result.findings.size();
+        result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
+            witness.location,true});
+        observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::ExpectedDeclarations,before,result.findings.size());
+    }
+    if(observation.independent_records||observation.inert_templates||observation.inert_aliases) {
+        const auto before=result.findings.size();
         result.findings.push_back({"CXN0001","grouped inert declaration-only observation; runtime and full Program proof remain unsupported",
             UINT32_MAX,true});
+        observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::InertDeclarations,before,result.findings.size());
+    }
     return result;
 }
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
