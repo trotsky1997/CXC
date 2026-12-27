@@ -265,6 +265,11 @@ public:
     size_type find_first_of(const basic_string& set,size_type position=0) const {
         return find_first_of(set.data(),position,set.size());
     }
+    // A single counted char has exactly the same first-match semantics
+    // as find(char,pos), including embedded NUL and positions beyond size.
+    size_type find_first_of(char value,size_type position=0) const noexcept {
+        return find(value,position);
+    }
     size_type find_first_not_of(const char* set,size_type position,size_type count) const {
         require(set || !count);
         for (size_type i=position;i<size();++i)

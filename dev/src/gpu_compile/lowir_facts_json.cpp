@@ -1,3 +1,4 @@
+#include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
 #include "gpu_compile/native_program_provider_writes.hpp"
 // SPDX-License-Identifier: Apache-2.0
@@ -298,7 +299,25 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                     ",\"providerGuardMatches\":",provider_guard?"true":"false",
                     ",\"accessorObserved\":",accessor_observed?"true":"false",
                     ",\"matchingOwnerCalls\":",tag_calls,",\"call\":")||
-                !id_or_null(output,tag_calls==1?tag_call:lowir::kNoId)||!write_report(output,"}}"))return false;
+                !id_or_null(output,tag_calls==1?tag_call:lowir::kNoId)||!write_report(output,"}"))return false;
+            NativeProgramGuardEdge guard;
+            if(f&&ff&&read&&calls==1&&tag_calls==1&&provider_guard&&accessor_observed&&
+                ff->cfg_stage.state==FactState::computed&&ff->cfg_stage.completed&&
+                ff->dominance_stage.state==FactState::computed&&ff->dominance_stage.completed&&
+                ff->use_def_stage.state==FactState::computed&&ff->use_def_stage.completed&&
+                ff->eh_regions.markers.empty()&&ff->exception_flow.paths.empty()&&ff->exception_flow.issues.empty()&&
+                ff->cleanup_exits.rows.empty()&&!ff->cleanup_exits.truncated)
+                guard=observe_native_program_guard_edge(*f->body,r,call,tag_call,ff->cfg,ff->dominance,ff->use_def_input,ff->use_def);
+            else guard.error="unavailable-prerequisite";
+            if(!write_report(output,",\"normalGuardEdge\":{\"observed\":",guard.observed()?"true":"false",",\"failure\":"))return false;
+            if(guard.error) {if(!quote(output,guard.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"branch\":")||!id_or_null(output,guard.branch)||
+                !write_report(output,",\"compare\":")||!id_or_null(output,guard.compare)||
+                !write_report(output,",\"from\":")||!id_or_null(output,guard.from)||
+                !write_report(output,",\"continuation\":")||!id_or_null(output,guard.continuation)||
+                !write_report(output,",\"readBlock\":")||!id_or_null(output,guard.read_block)||
+                !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
         }
         if(!write_report(output,"]}"))return false;
     }

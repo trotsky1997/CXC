@@ -1866,3 +1866,28 @@ Original unchanged stages.cpp47784B1.678023155s/50 IDs171605B, real
 solve_flow export and flow_cpu/classify_cpu imports, compile-only,
 no solver or target. Actual formatter JSON layout accepted118120B
 but no retained API/current full product. No Native generation.
+
+
+### CP88: actual guarded-edge observations and selected char search
+
+Actual host compile/link4.056486994s image1330224B target0 .023922750s,
+two positives and eleven mutation refusals PASS. Matching6/6 changed,
+1 CXX+link7.711767461s compiler37018440B stamps3 unchanged, SDK
+37738310B .631117764s. Actual one new metadata group .908643735s
+combined4600B/report142234B, six observed rows failure null, CFG
+19 blocks24 edges. Four slot bindings0/1/2/3 branches5/19/32/53,
+compares4/18/null/null, from0/4/8/13 continuation3/7/12/17, read
+blocks3/7/12/11/17/16. Prior tag and owner calls unchanged. No
+initialization transfer, generic safety/ABI/Strict or target replay.
+
+Selected owned-char find_first_of direct cumulative5/5 actual with
+observer-only correction and missing Strict only, matching installed3/3.
+Real vendor descriptor crossed to std::add_pointer<ReferenceType>::type
+json.hpp21473:56–66 rc1 4.806403616s, no obj/link/target/main.
+Actual migrated SourceFiles source_files.h160:5–27 missing forward
+declaration NativeTuDependencyFacts rc1 2.704054835s no object.
+Source input and memory bounded prior proof separate, production callers
+pending. Actual matching stages_cpu ordinary116688B1.773339991s
+49 IDs171737B, strong classify_cpu/flow_cpu and sole project valid_graph.
+Three actual CP85 retained objects now named, no solver/target yet.
+No complete Native generation.
