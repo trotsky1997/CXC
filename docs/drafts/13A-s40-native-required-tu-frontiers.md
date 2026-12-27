@@ -802,3 +802,31 @@ source99:5–7 sort missing, rc1 2.665463382s; source+unit/observer/doc4
 separate, actual configured source+unit older precise4101/4625B preimages,
 canonical4819/8325 retained, no hidden product inclusion. No next
 Strict enrollment, no causal cxrt or full Native generation.
+
+### CP55 — verified stack detector and source-boundary diagnostics
+Actual stack epoch provider ordinary PASS109416B2.592580058s/85 input
+identities341345B; real retained extended unit3/3 target0,66 reverse
+blocks264 instructions,66 complete row/location checks and prior cases,
+376 exact maps/releases164800B zero residue. Prior packed and lookup
+refusals retained; exact4 source scope now integrated. No full analyzer
+or Strict admission. Actual real formatter line-gap append scope passes
+source-boundary/fixture; causal original layout2.306179039s rc1
+source311:47–50 .find(char) missing, no object/link/target. Independent
+vector<bool> candidate actual ordinary compile ACCEPT13960B .957126085s
+zero diagnostics, observer rc1 precise nonreproduction; not a confirmed
+product static assert cause, no link/target/main replay.
+Actual physical coherent19 paths all differing includes incomplete
+source diagnostic enrollment12,168 CXX+link84.207576457s/36,427,648B,
+stamps3 unchanged, selected install .656183740s/37,100,988B. Both host
+guide/report units passed, first source-enrollment actual Strict refuses
+but unexpectedSourceConstructors0 vs expected1, no further six controls,
+object/physical proof/link/target. Exact12 CXC and six CX negative source
+fixtures/doc7 separately incomplete, actual physical maintenance compiler
+cache explicitly labeled enrollment incomplete. No runtime proof.
+Original IdentifierTable ordinary actual compile PASS55256B2.405969657s
+and actual API consumer49488B2.404253193s; actual link rc1 1.374366580s
+ordinary relocation cannot address TLS, retained old Arena PC32 vs current
+TPOFF32 physical evidence. No target or provider replay; exact4
+observer/doc/fixture separate compile-accepted/API-pending. Prior
+post_tokenizer original pending CP54 remains separate. No full Native
+generation.
