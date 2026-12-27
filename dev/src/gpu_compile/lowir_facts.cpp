@@ -444,12 +444,10 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program,Device requested,st
             completed(facts.index_range_stage,index_batch.used);
             facts.index_range_stage.fallback=requested==Device::automatic&&index_batch.used==Device::cpu;
         } else facts.index_range_stage.message=index_batch.error;
-        facts.fold_input=plan_lowir_folds(body);
         // The shared scalar input does not encode nowrap/exact/poison flags.
         // Keep such instructions as explicit skipped facts, rather than
         // interpreting stronger IR contracts as ordinary modular arithmetic.
-        facts.fold_input.items.erase(std::remove_if(facts.fold_input.items.begin(),facts.fold_input.items.end(),
-            [&](const LowirFoldItem& item) { return body.instructions[item.instruction].flags != 0; }),facts.fold_input.items.end());
+        facts.fold_input=plan_unflagged_lowir_folds(body);
         std::vector<bool> fold_candidate(body.instructions.size(),false);
         for(const auto& item:facts.fold_input.items) fold_candidate[item.instruction]=true;
         for(std::size_t i=0;i<body.instructions.size();++i)

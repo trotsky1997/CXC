@@ -948,3 +948,30 @@ compile PASS35112B2.290273058s and text_literal PASS23040B2.677325977s,
 no product API closure/link/target. Prior formerly incomplete source3
 separately archived as ordinary compile accepted/API closure pending;
 not included in coherent producer. No full Native generation.
+
+### CP49 — verified local fold, primary dependency and ordinary shift
+Exact19 paths, retained28 CXX+link19.785521230s/36,377,976B, selected
+install .793509371s/37,046,606B, shared50→51 primary-only header. Actual
+retained unflagged fold4/4 target0,11 matched mappings/releases,
+ordinary common_type7/7 and installed3/3 (56 assertions), primary and
+public two-TU ordinary direct5/5 and installed4/4 target42, actual3 named
+cross-TU edges. No full runtime template proof. Actual original analyzer
+Strict6.081585999s rc1 native_vector.hpp382:5 static assertion, previous
+451 crossed; no object/link/target/GPU. Original CX main4.021609963s rc1
+json.hpp4300:34 remove_extent undeclared, previous common_type crossed.
+Actual formatter borrow Native+host9/9, original formatter2.272453722s
+rc1 line183 std::min undeclared, no object/link/target. Actual original
+cxrt3.706565620s rc1 complete64/0 omitted first native_expected_primary
+16:1 unexpected<E>, full umbrella absent from actual dependency.
+Lexical original fundamental_type PASS6696B; initial interchange_float
+count insert semantic refusal retained. Precise actual shift helper
+compile/link/normal and child target42, exact 8MiB child-only limit
+physical denied map12582951B and rollback, 33 matched mappings/releases
+normal, all child allocations released. Observer-only replay no subprocess
+replay. Subsequent original interchange_float58624B, utf816112B and
+ud_suffix26072B compile accepted; identifier next rc1 line49:20 no viable
+function, no object; no lexical API closure, link/target or Strict claim.
+Exact shift5 paths retained1 CXX+link5.980415587s/36,373,768B, final
+matching install .674072430s/37,042,398B, unchanged shared51 and3 stamps.
+Previously compile-accepted number_literal3 remains separate API-pending
+source, not included in verified coherent producer. No full Native generation.

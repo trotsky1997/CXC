@@ -55,6 +55,24 @@ template<class T> inline constexpr bool is_integral_v=is_integral<T>::value;
 // signed, non-arithmetic types are neither).
 template<class T> struct is_signed : bool_constant<__is_signed(T)> {};
 template<class T> struct is_unsigned : bool_constant<__is_unsigned(T)> {};
+// Selected two-integral common type: actual decay and the compiler's
+// conditional expression type. Do not model arbitrary class conversions,
+// wider arity or the standard trait's generic substitution protocol here.
+template<class... T> struct common_type {
+    static_assert(sizeof...(T)==2,"selected common_type requires exactly two integral types");
+};
+namespace selected_common_type_detail {
+template<class A,class B,bool Integral> struct choose {
+    static_assert(is_integral<A>::value&&is_integral<B>::value,
+                  "selected common_type requires integral operands");
+};
+template<class A,class B> struct choose<A,B,true> {
+    using type=decltype(false ? A{} : B{});
+};
+}
+template<class T,class U> struct common_type<T,U> :
+    selected_common_type_detail::choose<__decay(T),__decay(U),
+        is_integral<__decay(T)>::value&&is_integral<__decay(U)>::value> {};
 using cx::rt::remove_pointer;
 using cx::rt::remove_pointer_t;
 using cx::rt::is_trivially_copyable;

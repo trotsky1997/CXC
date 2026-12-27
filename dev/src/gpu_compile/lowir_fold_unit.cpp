@@ -39,6 +39,36 @@ void lowir_fold_unit()
     assert(result.values.size() == 2);
     assert(result.values[0].value && *result.values[0].value == 12);
     assert(result.values[1].value && *result.values[1].value == 1);
+
+    // Existing unfiltered planner remains the exact input for other callers.
+    // The facts role excludes every nonzero flag, preserves order and keeps
+    // unsupported original operations omitted by the first real planner.
+    body.instructions.clear();
+    lowir::Instruction flagged=add;flagged.flags=1;
+    body.instructions.push_back(flagged);
+    body.instructions.push_back(add);
+    body.instructions.push_back(wide_literal);
+    flagged.flags=2;body.instructions.push_back(flagged);
+    body.instructions.push_back(divide);
+    body.instructions.push_back(add);
+    const auto original=plan_lowir_folds(body);
+    assert(original.items.size()==5&&original.items[0].instruction==0&&original.items[2].instruction==3);
+    const auto unflagged=plan_unflagged_lowir_folds(body);
+    assert(unflagged.items.size()==3&&unflagged.items[0].instruction==1&&
+           unflagged.items[1].instruction==4&&unflagged.items[2].instruction==5);
+    assert(unflagged.items[0].input.op==FoldOp::add&&unflagged.items[0].input.lhs==7&&unflagged.items[0].input.rhs==5);
+    assert(unflagged.items[1].input.op==FoldOp::div);
+    const auto unflagged_result=fold_lowir(unflagged,Device::cpu);
+    assert(unflagged_result&&unflagged_result.values.size()==3);
+    assert(unflagged_result.values[0].instruction==1&&unflagged_result.values[0].value&&*unflagged_result.values[0].value==12);
+    assert(unflagged_result.values[1].instruction==4&&unflagged_result.values[1].value&&*unflagged_result.values[1].value==1);
+    assert(unflagged_result.values[2].instruction==5&&unflagged_result.values[2].value&&*unflagged_result.values[2].value==12);
+    assert(body.instructions[0].flags==1&&body.instructions[3].flags==2&&body.instructions[2].ops[1].index==2);
+    body.instructions.clear();
+    body.instructions.push_back(flagged);
+    assert(plan_unflagged_lowir_folds(body).items.empty());
+    body.instructions.clear();
+    assert(plan_unflagged_lowir_folds(body).items.empty());
 }
 
 } } // namespace cxc::gpu_compile

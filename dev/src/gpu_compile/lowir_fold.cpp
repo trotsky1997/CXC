@@ -70,6 +70,21 @@ LowirFoldPlan plan_lowir_folds(const lowir::FunctionBody& body)
     return plan;
 }
 
+LowirFoldPlan plan_unflagged_lowir_folds(const lowir::FunctionBody& body)
+{
+    auto plan=plan_lowir_folds(body);
+    // Each item was emitted for its actual ordinal in body.instructions.
+    // Stable one-pass compaction; only shrink the existing owned storage.
+    std::size_t kept=0;
+    for(std::size_t read=0;read<plan.items.size();++read) {
+        if(body.instructions[plan.items[read].instruction].flags!=0)continue;
+        if(kept!=read)plan.items[kept]=plan.items[read];
+        ++kept;
+    }
+    if(kept!=plan.items.size())plan.items.resize(kept);
+    return plan;
+}
+
 LowirFoldResult fold_lowir(const LowirFoldPlan& plan, Device requested)
 {
     LowirFoldResult out;
