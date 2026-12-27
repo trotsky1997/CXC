@@ -1739,3 +1739,26 @@ sole project import TranslationReader::spliced_new_line; memory compile
 only, file/pipe/whole input closure unverified, not in physical producer.
 Original local_alias_pairs ordinary47472B2.640353099s83 IDs332162B,
 28 runtime-only undefined, no API/link/target. Separate pending2.
+
+
+### CP83: selected array size and retained local alias pairs API
+
+Exact selected header-only change1, actual maintenance Make0 CXX/1
+relink7.323595041s same compiler extent36888592B/unchanged stamps3.
+Fresh selected SDK37606921B .764017608s. Actual fixed array size
+direct7/7 and installed3/3 compile2.754962187s/link1.555103910s/
+target42 .032820049s, genuine source descriptor observed, no allocation
+or generic range trait/Strict claim. Actual original CX main
+4.177357703s rc1 crossed prior std::size to native_runtime_obligation.hpp
+62:16 ambiguous overloaded comparison, one complete semantic diagnostic,
+no output.
+
+Actual retained local alias pairs API3/3, existing CP82 provider47472B,
+consumer110920B/18 objects2497 relocations74112B, target0,23 matched
+maps/releases2061B. Only bounded advisory API, no whole analyzer or
+general alias/lifetime admission. Source input migration13 remains
+pending; new actual consumer52288B1.744234317s accepted, first stale
+stdexcept D19 count corrected to20 actual; observer new utility_core
+pair addition2156B vs1047B stopped before link/target. Separate
+retained consumer2 and both raw attempts, no consumer/provider replay.
+No Program report change this checkpoint. No full Native generation.

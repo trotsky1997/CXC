@@ -35,6 +35,10 @@ template<class T, decltype(sizeof(0)) N>
 constexpr T* begin(T (&owner)[N]) noexcept { return owner; }
 template<class T, decltype(sizeof(0)) N>
 constexpr T* end(T (&owner)[N]) noexcept { return owner+N; }
+// Exact built-in array extent; deduction requires the actual array
+// reference, not an inferred pointer extent or reads of the elements.
+template<class T, decltype(sizeof(0)) N>
+constexpr decltype(sizeof(0)) size(const T (&)[N]) noexcept { return N; }
 
 // Finite same-base reverse adapter. A real base points one past the
 // referred element; the owner/range must be live and reachable. Only
