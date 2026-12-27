@@ -17,6 +17,7 @@
 #include <filesystem>
 #include "sema/native_strict_scope.h"
 #include "sema/native_expected_source_observer.h"
+#include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
@@ -2364,6 +2365,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
             std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
             std::optional<sema::NativeExpectedProviderPlan> expected_provider;
+            sema::NativeExpectedLayoutSource expected_layout;
             std::optional<sema::NativeStrictExpectedProviderSource> expected_provider_probe;
             cxc::gpu_compile::NativeProgramUnitSites expected_provider_probe_sites;
             // A real ordinary Native optimization only for the exact
@@ -2435,8 +2437,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
                graph.unexpected_guide_observations.selection_count()) {
                 sema::NativeExpectedProviderPlan exact;
-                if(sema::BuildNativeExpectedProviderPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact))
+                if(sema::BuildNativeExpectedProviderPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact)) {
                     expected_provider=exact;
+                    if(program_sites&&!strict)
+                        expected_layout=sema::ObserveNativeExpectedProviderLayout(unit.tree(),graph,exact);
+                }
             }
             if (strict) {
                 // Check all physically selected headers, even if their
@@ -2831,6 +2836,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
                 expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:program_sites);
+            if(program_sites&&!strict&&expected_provider) {
+                auto& numeric=program_sites->provider_layout;
+                numeric.error=expected_layout.error;
+                if(expected_layout.observed()) {
+                    // Real lowering identity while the exact source graph
+                    // still lives. No textual symbol search or new demand.
+                    const auto symbol=lowering.existing_variable_symbol(expected_layout.variable);
+                    if(symbol==lowir::kNoId)numeric.error="layout-lowered-symbol";
+                    else {
+                        numeric.symbol=symbol;numeric.values=expected_layout.values;numeric.queries=6;
+                        numeric.line=unit.positions().line_of(expected_layout.location);
+                        numeric.column=unit.positions().column_of(expected_layout.location);
+                    }
+                }
+            }
             if(strict&&expected_provider_probe) {
                 // Consume actual same-graph lowering identities now, before
                 // generic runtime/ABI validation or any object transaction.

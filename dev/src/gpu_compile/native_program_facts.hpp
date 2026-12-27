@@ -63,11 +63,21 @@ struct NativeProgramLexicalLocal {
     bool source_identity=false,full_expression_region=false,inert=false,destroyed=false,
         returned_local=false,static_or_reference=false;
 };
+// Numeric immutable layout source identity captured while the actual
+// provider unit semantic graph lives; data bytes independently checked later.
+struct NativeProgramLayoutSite {
+    const char* error="no-provider-layout-source";
+    lowir::SymbolId symbol=lowir::kNoId;
+    std::array<uint64_t,6> values{};
+    unsigned line=0,column=0,queries=0;
+    bool observed()const{return error==nullptr;}
+};
 struct NativeProgramUnitSites {
     std::string source;
     std::vector<NativeProgramProviderSite> providers;
     std::vector<NativeProgramReadSite> reads;
     std::vector<NativeProgramLexicalLocal> lexical_locals;
+    NativeProgramLayoutSite provider_layout;
 };
 using NativeProgramSites=std::array<NativeProgramUnitSites,2>;
 

@@ -3,6 +3,7 @@
 #include "gpu_compile/native_program_call_effects.hpp"
 #include "gpu_compile/native_program_caller_abi.hpp"
 #include "gpu_compile/native_formal_proof.hpp"
+#include "gpu_compile/native_program_layout_source.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -291,7 +292,24 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 !write_report(output,",\"coveredInstructions\":",summary.covered_instructions,
                  ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
         }
-        if(!write_report(output,"],\"reads\":["))return false;
+        const auto& layout=u.provider_layout;
+        const auto data=observe_native_program_layout_data(program,sites,unsigned(unit));
+        if(!write_report(output,"],\"providerLayoutSource\":{\"sourceObserved\":",layout.observed()?"true":"false",
+            ",\"sourceFailure\":"))return false;
+        if(layout.error){if(!quote(output,layout.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"symbol\":")||!id_or_null(output,layout.symbol)||
+           !write_report(output,",\"line\":",layout.line,",\"column\":",layout.column,",\"queries\":",layout.queries,
+           ",\"values\":["))return false;
+        if(layout.observed())for(unsigned j=0;j<layout.values.size();++j) {
+            if(j&&!write_report(output,','))return false;
+            if(!write_report(output,layout.values[j]))return false;
+        }
+        if(!write_report(output,"],\"preoptObserved\":",data.observed()?"true":"false",",\"preoptFailure\":"))return false;
+        if(data.error){if(!quote(output,data.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"items\":",data.items,",\"bytes\":",data.bytes,",\"alignment\":",data.alignment,
+            ",\"placedElfPending\":true,\"finalAdmission\":false},\"reads\":["))return false;
         NativeProgramCallerMemoryInput memory_input{};
         std::array<NativeProgramNormalRegionContext,6> normal_context{};
         unsigned memory_rows=0;bool memory_prerequisites=true;

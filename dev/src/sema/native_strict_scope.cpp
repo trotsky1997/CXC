@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
 #include "sema/native_expected_source_observer.h"
+#include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
 #include "sema/analyzer.h"
 #include "sema/semantic_graph.h"
