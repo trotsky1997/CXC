@@ -106,6 +106,7 @@ inline cxc::gpu_compile::NativeProgramLayoutElfObservation observe_native_progra
         const auto symbol=native_program_layout_decoded_symbol(placed,decoded,r.object_symbol);
         if(symbol==UINT32_MAX){out.error="layout-decoded-function-identity";return out;}
         for(unsigned j=0;j<count;++j)if(remapped[j]==symbol){out.error="layout-decoded-function-duplicate";return out;}
+        out.decoded_rows[count]={r.lowir_symbol,r.object_symbol,symbol};
         remapped[count++]=symbol;
         if(r.object_symbol==placed.groups[0].signature)decoded_tag=symbol;
     }

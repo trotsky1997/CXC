@@ -28,6 +28,7 @@
 #include "native/object/native_strict_expected_provider_machine.hpp"
 #include "native/object/native_strict_expected_provider_layout.hpp"
 #include "native/object/native_program_layout_elf.hpp"
+#include "native/object/native_program_entry_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -4613,6 +4614,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     }
                 }
             }
+            physical.entry_abi=native::reconcile_native_program_entry_abi(stats.program_caller_abi,
+                stats.selected_caller_abi,physical,stats.retained_machine_ranges,stats.program_entry_abi);
             std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
             if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi,physical))
                 return false;

@@ -1,5 +1,6 @@
 #include "native/object/native_strict_abi.h"
 #include "native/object/native_program_caller_abi.hpp"
+#include "native/object/native_program_entry_abi.hpp"
 #include "native/object/host_builtins.h"
 #include "native/object/object_compiler.h"
 #include "native/object/gpu_leaf.h"
@@ -605,9 +606,13 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 		return;
     const bool observe_caller=!stats_.strict_machine&&stats_.program_caller_abi.observed()&&
         stats_.program_caller_abi.caller==symbol;
-    mir_.record_abi_calls=stats_.strict_machine||observe_caller;
+    const bool observe_entry=!stats_.strict_machine&&native_program_entry_role(stats_.program_caller_abi,symbol)!=
+        cxc::gpu_compile::NativeProgramEntryRole::none;
+    mir_.record_abi_calls=stats_.strict_machine||observe_caller||observe_entry;
     auto check_abi=[&] {
         if(observe_caller)stats_.selected_caller_abi=observe_native_program_caller_abi(stats_.program_caller_abi,mir_);
+        if(observe_entry)collect_native_program_entry_abi(stats_.program_entry_abi,
+            observe_native_program_entry_abi(program_,stats_.program_caller_abi,symbol,mir_));
         if(!stats_.strict_machine)return;
         const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
             &stats_.provisional_allocation_abi:nullptr;

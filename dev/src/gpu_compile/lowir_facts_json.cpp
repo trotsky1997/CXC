@@ -5,6 +5,7 @@
 #include "gpu_compile/native_formal_proof.hpp"
 #include "gpu_compile/native_program_layout_source.hpp"
 #include "gpu_compile/native_program_closed_no_unwind.hpp"
+#include "gpu_compile/native_program_active_init.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -555,13 +556,25 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             ",\"providerDestructorChecks\":",closed.provider_destructors,
             ",\"callerDestructorChecks\":",closed.caller_destructors,
             ",\"initializationLifetimePending\":true,\"finalAdmission\":false}"))return false;
+        NativeProgramActiveInit active_init;
         if(seal&&effect.observed()) {
             if(seal->observed())return false; // more than one exact caller
             *seal=seal_native_program_caller_abi(program,normal,effect,facts);
             seal->formal_attempted=true;
             seal->provider_machine=seal_native_program_provider_machine(closures,handoff,*seal);
             seal->layout=seal_native_program_layout(sites[1-unit].provider_layout,layout_data[1-unit]);
+            active_init=observe_native_program_active_init(program,normal,handoff,effect,*seal,closed,closures,u.lexical_locals);
         }
+        if(!write_report(output,",\"activeInitializationOwnership\":{\"scopedActiveInitObserved\":",
+            active_init.scopedInitializationOwnershipObserved()?"true":"false",",\"failure\":"))return false;
+        if(active_init.error){if(!quote(output,active_init.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"graphNodes\":",active_init.graph_nodes,",\"graphEdges\":",active_init.graph_edges,
+            ",\"owners\":",active_init.owners,",\"initializedRegions\":",active_init.initialized_regions,
+            ",\"tagReads\":",active_init.tag_reads,",\"guardEdges\":",active_init.guard_edges,
+            ",\"payloadReads\":",active_init.payload_reads,",\"normalReturns\":",active_init.normal_returns,
+            ",\"returnLiveOwners\":",active_init.return_live_owners,
+            ",\"exceptionalLifetimePending\":true,\"finalAdmission\":false}"))return false;
         if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
         if(effect.error){if(!quote(output,effect.error))return false;}
         else if(!write_report(output,"null"))return false;
@@ -1460,7 +1473,41 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
         ",\"decodedBytes\":",elf.decoded_bytes,",\"decodedAlignment\":",elf.decoded_alignment,
         ",\"roundtrips\":",elf.roundtrips,",\"elfBytes\":",elf.elf_bytes,",\"groupChecks\":",elf.group_checks,
         ",\"decodedFunctions\":",elf.decoded_functions,",\"imageReused\":",elf.image_reused?"true":"false",
-        ",\"finalAdmission\":false},\"formalProof\":{\"schema\":"))return false;
+        ",\"finalAdmission\":false},\"normalProgramEntryAbi\":{\"observed\":",physical.entry_abi.observed()?"true":"false",",\"failure\":"))return false;
+    const auto& entry=physical.entry_abi;
+    if(entry.error){if(!quote(sink,entry.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    if(!write_report(sink,",\"attempts\":",entry.attempts,",\"definitions\":",entry.definitions,
+        ",\"parameters\":",entry.parameters,",\"returns\":",entry.returns,",\"directCalls\":",entry.direct_calls,
+        ",\"mirInstructions\":",entry.mir_instructions,",\"placedDecoded\":",entry.placed_decoded,
+        ",\"hiddenResultEchoUnproved\":",entry.hidden_result_echo_unproved,
+        ",\"generalAbiPending\":true,\"finalAdmission\":false,\"rows\":["))return false;
+    for(unsigned i=0;i<entry.attempts&&i<entry.rows.size();++i) {
+        const auto& x=entry.rows[i];
+        const char* role=x.role==NativeProgramEntryRole::provider?"provider":x.role==NativeProgramEntryRole::tag?"tag":
+            x.role==NativeProgramEntryRole::caller?"caller":"none";
+        if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"symbol\":")||!id_or_null(sink,x.symbol)||
+           !write_report(sink,",\"signature\":")||!id_or_null(sink,x.signature)||
+           !write_report(sink,",\"role\":")||!quote(sink,role)||
+           !write_report(sink,",\"observed\":",x.observed()?"true":"false",",\"failure\":"))return false;
+        if(x.error){if(!quote(sink,x.error))return false;}
+        else if(!write_report(sink,"null"))return false;
+        if(!write_report(sink,",\"linkage\":",x.linkage,",\"binding\":",x.binding,",\"visibility\":",x.visibility,
+            ",\"unwind\":",x.unwind,",\"parameters\":["))return false;
+        for(unsigned j=0;j<x.parameters;++j) {
+            const auto& p=x.params[j];if(j&&!write_report(sink,','))return false;
+            if(!write_report(sink,"{\"type\":",p.type,",\"width\":",p.width,",\"reg\":",p.reg,
+                ",\"pass\":",p.pass,",\"alias\":",p.alias,",\"objectBytes\":",p.object_bytes,",\"stack\":",p.stack,'}'))return false;
+        }
+        if(!write_report(sink,"],\"returnType\":",x.return_type,",\"returnParts\":",x.return_parts,
+            ",\"returnRegister\":",x.return_register,",\"frameBytes\":",x.frame_bytes,",\"preserveMask\":",x.preserve_mask,
+            ",\"omitFramePointer\":",x.omit_frame_pointer?"true":"false",",\"returns\":",x.returns,
+            ",\"directCalls\":",x.direct_calls,",\"mirInstructions\":",x.mir_instructions,",\"placedSymbol\":")||
+           !id_or_null(sink,x.placed_symbol)||!write_report(sink,",\"decodedSymbol\":")||!id_or_null(sink,x.decoded_symbol)||
+           !write_report(sink,",\"section\":",x.section,",\"offset\":",x.offset,",\"size\":",x.size,'}'))return false;
+    }
+    if(!write_report(sink,"]},\"formalProof\":{\"schema\":"))return false;
     const auto proof=observe_native_formal_proof(seal,selected,physical);
     if(!quote(sink,std::string(native_formal_schema))||!write_report(sink,",\"scope\":")||!quote(sink,std::string(native_formal_scope))||
         !write_report(sink,",\"status\":")||!quote(sink,std::string(formal::name(proof.status)))||

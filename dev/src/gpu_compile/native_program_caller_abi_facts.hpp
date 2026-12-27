@@ -73,12 +73,16 @@ struct NativeProgramLayoutSeal {
     unsigned queries=0,items=0,bytes=0,alignment=0;
     bool observed()const{return error==nullptr;}
 };
+struct NativeProgramDecodedFunctionIdentity {
+    uint32_t symbol=UINT32_MAX,placed=UINT32_MAX,decoded=UINT32_MAX;
+};
 struct NativeProgramLayoutElfObservation {
     std::string error="no-provider-layout-source";
     uint32_t placed_object_symbol=UINT32_MAX,decoded_object_symbol=UINT32_MAX;
     unsigned placed_items=0,placed_bytes=0,placed_alignment=0,decoded_items=0,decoded_bytes=0,decoded_alignment=0,
         roundtrips=0,group_checks=0,decoded_functions=0;
     uint64_t elf_bytes=0;
+    std::array<NativeProgramDecodedFunctionIdentity,5> decoded_rows{};
     bool image_reused=false;
     bool observed()const{return error.empty();}
 };
@@ -106,6 +110,37 @@ struct NativeProgramPhysicalAbiOwner {
     uint64_t provider_call_offset=0,tag_call_offset=0;
     unsigned reads=0;
 };
+enum class NativeProgramEntryRole:uint8_t { none,provider,tag,caller };
+struct NativeProgramEntryParam {
+    unsigned type=0,width=0,reg=255,pass=0,alias=0;
+    uint64_t object_bytes=0;
+    int32_t stack=0;
+};
+struct NativeProgramEntryAbiRow {
+    const char* error="no-entry-abi";
+    NativeProgramEntryRole role=NativeProgramEntryRole::none;
+    lowir::SymbolId symbol=lowir::kNoId;
+    lowir::SignatureId signature=lowir::kNoId;
+    unsigned linkage=0,binding=0,visibility=0,unwind=0,parameters=0,return_type=0,return_parts=0,return_register=255;
+    std::array<NativeProgramEntryParam,2> params{};
+    unsigned frame_bytes=0,preserve_mask=0,returns=0,direct_calls=0,mir_instructions=0;
+    bool omit_frame_pointer=false;
+    uint32_t placed_symbol=UINT32_MAX,decoded_symbol=UINT32_MAX,section=0;
+    uint64_t offset=0,size=0;
+    bool observed()const{return error==nullptr;}
+};
+struct NativeProgramEntryAbiCollection {
+    const char* error="no-entry-abi";
+    unsigned attempts=0;
+    std::array<NativeProgramEntryAbiRow,5> rows{};
+};
+struct NativeProgramEntryAbiObservation {
+    const char* error="no-entry-abi";
+    unsigned attempts=0,definitions=0,parameters=0,returns=0,direct_calls=0,mir_instructions=0,
+        placed_decoded=0,hidden_result_echo_unproved=0;
+    std::array<NativeProgramEntryAbiRow,5> rows{};
+    bool observed()const{return error==nullptr;}
+};
 struct NativeProgramPhysicalAbiObservation {
     std::string error="no-selected-caller";
     unsigned generic_functions=0,generic_instructions=0,generic_bytes=0,generic_branches=0,generic_relocations=0;
@@ -115,6 +150,7 @@ struct NativeProgramPhysicalAbiObservation {
     NativeProgramCallerControlObservation control;
     NativeProgramProviderMachineObservation provider_machine;
     NativeProgramLayoutElfObservation layout_elf;
+    NativeProgramEntryAbiObservation entry_abi;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {
