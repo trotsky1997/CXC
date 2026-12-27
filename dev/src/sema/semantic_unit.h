@@ -210,7 +210,8 @@ private:
 };
 
 // Sparse diagnostic-only observation of the actual selected concrete
-// unexpected class's Boolean constraint. No demand or semantic mutation.
+// unexpected class's Boolean constraint; retain raw suffix and any exact
+// locally consumed selected member separately.
 struct UnexpectedConstraintObservation {
     const ClassEntity* owner=nullptr;
     const syntax::ClassSpecifier* pattern=nullptr;
@@ -221,18 +222,23 @@ struct UnexpectedConstraintObservation {
     const VariableEntity* selected=nullptr;
     const Type* argument=nullptr;
     const Type* result=nullptr;
-    uint64_t bits=0,new_demands=0,prior_demands=0;
+    uint64_t bits=0,new_demands=0,prior_demands=0,consumed=0;
+    const VariableEntity* consumed_member=nullptr;
     bool prior_storage_read=false;
     bool complete_suffix=false;
     // Obstruction observer only; preserve exact bounded suffix identities.
     std::vector<const VariableEntity*> suffix;
 };
 struct UnexpectedConstraintObservations {
+    bool has_site(const ClassEntity* owner) const{return sites.find(owner)!=PointerMap::kMissing;}
     void remember(UnexpectedConstraintObservation x) {
         if(!x.owner||!x.pattern||!x.copy||x.pattern==x.copy||!x.original||!x.concrete||
            x.original==x.concrete||!x.alternative||!x.selected||!x.argument||!x.result||
            !x.argument->canonical||!x.result->canonical||x.bits!=1||x.suffix.size()>4||
-           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4))return;
+           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4)||
+           x.consumed>1||bool(x.consumed_member)!=bool(x.consumed)||
+           (x.consumed&&(!x.complete_suffix||x.new_demands!=1||x.suffix[0]!=x.selected||
+                         x.consumed_member!=x.selected||x.prior_demands||x.prior_storage_read)))return;
         x.argument=x.argument->canonical;x.result=x.result->canonical;
         const auto i=sites.find(x.owner);
         if(i!=PointerMap::kMissing) {
@@ -241,6 +247,7 @@ struct UnexpectedConstraintObservations {
                old.original!=x.original||old.concrete!=x.concrete||old.alternative!=x.alternative||
                old.selected!=x.selected||old.argument!=x.argument||old.result!=x.result||
                old.bits!=x.bits||old.new_demands!=x.new_demands||old.prior_demands!=x.prior_demands||
+               old.consumed!=x.consumed||old.consumed_member!=x.consumed_member||
                old.prior_storage_read!=x.prior_storage_read||old.complete_suffix!=x.complete_suffix||
                old.suffix!=x.suffix)old={};
             return;

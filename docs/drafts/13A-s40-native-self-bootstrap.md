@@ -1052,3 +1052,32 @@ into exact verified source snapshot alongside char4 and API3; physical
 coherent producer still retains older number/identifier source versions,
 no further producer rebuild or replay; actual ordinary API proof bounded,
 not full lexical/preprocessor/Strict. No full Native generation.
+
+### CP53 — verified scoped constraint-value and positional insertion
+Exact22 coherent paths all differing, retained167 CXX+link84.213785192s/
+36,394,432B, stamps3 unchanged; matching install .666839004s/37,067,173B
+shared52. Both affected host observer/report units passed. Scoped actual
+constraint-value pure/prior/later Strict3 remain intentional refusals;
+actual new exact pure demand consumed, prior/later true address/ref
+storage retention. Actual ordinary pure compile/readelf/link accepted
+1504B/4096B, initial observer wrong JSON wrapper then exact missing-only
+continuation retained6 actions, new9 passed; all3 targets42, prior/later
+2016B obj/8195B image each actual1 named valid symbol+1 relocation, pure
+no valid symbol/relocation. No old actual actions replayed, no unexpected
+runtime Strict proof or causal cxrt.
+Selected positional inserter direct6/6 and installed positive target42,
+13 matched map/releases; actual original main3.946506682s rc1
+json.hpp5334:22 std::u8string_view missing, previous inserter crossed.
+Actual formatter joined-operator Native+host5/5; original cxfmt_cpp
+2.290204466s rc1 semantic297:34–36 std::count undeclared, previous267
+crossed; no original object/link/target. Original string_concatenation
+ordinary32528B2.290812430s, retained6 actual provider API3/3 target42
+19 groups+3x32 piece reuse, exact actual16obj image610416B, no original
+provider replay/whole lexical Strict claim. Stack epoch packed source
+exact4 incomplete: actual original provider rc1 2.661953555s source71:37
+map.at missing, prior vector<bool> crossed, no object/link/target.
+Actual configured cache maintains earlier source+unit4101/4625B equal
+precise preimages, canonical incomplete4394/6748B separated; no revert
+or hidden inclusion. Prior number/identifier still older in physical
+maintenance producer per CP52 actual API proof scope. No full Native
+generation.

@@ -75,6 +75,7 @@ struct NativeStrictScopeResult
     std::size_t expected_alternative_assert_consumed=0,expected_alternative_value_consumed=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
+    std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;

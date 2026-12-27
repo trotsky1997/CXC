@@ -28,4 +28,29 @@ public:
 template<class Container> front_insert_iterator<Container> front_inserter(Container& container) noexcept {
     return front_insert_iterator<Container>(container);
 }
+// Positional output adapter for actual insert(position,value) providers.
+// Position must be a live iterator into this container; the adapter never
+// validates arbitrary foreign/stale positions or external owner mutation.
+// Refresh the cursor only after the genuine insertion succeeds.
+template<class Container> class insert_iterator {
+    Container* container_;
+    typename Container::iterator position_;
+public:
+    using container_type=Container;
+    constexpr insert_iterator(Container& container,typename Container::iterator position)
+        : container_(__builtin_addressof(container)),position_(position) {}
+    constexpr insert_iterator& operator=(const typename Container::value_type& item) {
+        position_=container_->insert(position_,item);++position_;return *this;
+    }
+    constexpr insert_iterator& operator=(typename Container::value_type&& item) {
+        position_=container_->insert(position_,cx::rt::move(item));++position_;return *this;
+    }
+    constexpr insert_iterator& operator*() noexcept {return *this;}
+    constexpr insert_iterator& operator++() noexcept {return *this;}
+    constexpr insert_iterator& operator++(int) noexcept {return *this;}
+};
+template<class Container> constexpr insert_iterator<Container> inserter(
+    Container& container,typename Container::iterator position) {
+    return insert_iterator<Container>(container,position);
+}
 }

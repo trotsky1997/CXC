@@ -160,6 +160,11 @@ int main(int argc, char** argv) {
     report.unexpected_constraint_new_demands=0;report.unexpected_constraint_new_selected=0;assert(!report.accepted());
     report.unexpected_constraint_final_demands=0;report.unexpected_constraint_final_storage_reads=1;assert(!report.accepted());
     report.unexpected_constraint_final_storage_reads=0;report.unexpected_constraint_prior_demands=1;assert(!report.accepted());
+    report.unexpected_constraint_prior_demands=0;report.unexpected_constraint_new_demands=1;
+    report.unexpected_constraint_new_selected=1;report.unexpected_constraint_consumed=1;assert(report.accepted());
+    report.unexpected_constraint_remaining=1;assert(!report.accepted());report.unexpected_constraint_remaining=0;
+    report.unexpected_constraint_final_demands=1;assert(!report.accepted());report.unexpected_constraint_final_demands=0;
+    report.unexpected_constraint_new_demands=0;report.unexpected_constraint_new_selected=0;report.unexpected_constraint_consumed=0;
     report.unexpected_constraint_prior_demands=0;report.unexpected_constraint_observations=0;
     report.unexpected_constraint_complete_suffixes=0;assert(report.accepted());
     report.mixed_union_pattern_checks=1;report.mixed_union_concrete_checks=1;report.mixed_union_lifetime_checks=1;

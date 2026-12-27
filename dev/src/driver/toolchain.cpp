@@ -2475,6 +2475,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unexpected_constraint_prior_storage_reads+=result.unexpected_constraint_prior_storage_reads;
                 strict->unexpected_constraint_final_demands+=result.unexpected_constraint_final_demands;
                 strict->unexpected_constraint_final_storage_reads+=result.unexpected_constraint_final_storage_reads;
+                strict->unexpected_constraint_consumed+=result.unexpected_constraint_consumed;
+                strict->unexpected_constraint_remaining+=result.unexpected_constraint_remaining;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

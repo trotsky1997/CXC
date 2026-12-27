@@ -25,4 +25,11 @@ int main(){
     ob.complete_suffix=true;bad.remember(ob);assert(bad.rows().empty());
     ob.new_demands=1;ob.suffix={&v};ob.bits=0;bad.remember(ob);assert(bad.rows().empty());
     ob.bits=1;ob.original=&y;bad.remember(ob);assert(bad.rows().empty());
+    ob.original=&x;ob.owner=&other;ob.prior_demands=0;ob.prior_storage_read=false;
+    ob.consumed=1;ob.consumed_member=&v;
+    bad.remember(ob);assert(bad.rows().size()==1&&bad.rows()[0].consumed==1&&bad.rows()[0].suffix[0]==&v);
+    sema::UnexpectedConstraintObservations reject;
+    ob.prior_demands=1;reject.remember(ob);assert(reject.rows().empty());
+    ob.prior_demands=0;ob.prior_storage_read=true;reject.remember(ob);assert(reject.rows().empty());
+    ob.prior_storage_read=false;ob.consumed_member=&different;reject.remember(ob);assert(reject.rows().empty());
 }

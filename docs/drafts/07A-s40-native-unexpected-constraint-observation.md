@@ -112,3 +112,82 @@ or execution. This is causal observation only: no demand removed,
 no static-storage absence or unexpected runtime proof claimed.
 The CP51 first zero-counter refusal remains preserved, and neither
 the prior host units nor ordinary target was replayed.
+
+## CP53 exact selected pure value suffix consumption (unmeasured)
+
+The observed pure local case has exactly one newly appended selected
+valid demand and no prior demand/storage read; the actual earlier
+address case has prior demand and no suffix. The later reference starts
+with the same pure suffix but must establish its own later demand.
+Only after all existing observation predicates and the actual primary/
+concrete static constexpr Bool member's literal true initializer
+identity, actual concrete typed Bool PRValue and successful constraint,
+can the exact newly appended single selected member be consumed.
+Require no previous observation for that owner, no prior demand/storage,
+no explicit definition, actual templated demanded flag, matching last
+entry and exact suffix length. Reset only that one actual flag/pop the
+one suffix entry, never remove an earlier or unrelated entry.
+Record raw demand facts unmodified with exact separate consumed
+identity/count and remaining count. Any subsequent real demand is
+observed in the final set; its rejection is unchanged. This is a
+specific value-use correction, not an ODR/storage pruning pass.
+
+Actual selected Strict pure/prior/later diagnostics remain refused due
+unproved unexpected class/ctor/ref. Pure should no longer carry the
+static demand diagnostic; prior/later should still carry it. Independent
+ordinary physical gates use the same actual local shape, and real
+stored address before / stored reference defined after the local,
+each consumed by the actual target. Verify complete ELF symbols and
+actual relocations: only pure drops the valid member; prior/later must
+retain actual one-byte object and real named relocation. Preserve actual
+ctor/getter identities, ordinary link and target42. Existing actual raw
+CP50/51/52 retained. No runtime class, generic copy or expected/ABI
+proof claimed. Pending actual selected candidate.
+
+
+### CP53 actual selected value demand and ODR controls
+
+Actual coherent 167 CXX actions + link 84.213785192 s, compiler
+36,394,432B with all three configuration stamps unchanged; actual
+matching selected SDK .666839004 s / 37,067,173B. The affected sparse
+observation host unit compiled/linked .819473072 s 73,408B, actual
+rc0 .013861565 s. Affected report unit compiled/linked1.745640512 s
+159,048B, actual rc0 .072074522 s.
+
+The three actual selected Strict diagnostic controls from
+`native-unexpected-constraint-value` all remain deliberately refused:
+pure .211815486 s (7 findings), prior address .219325524 s (9),
+later reference .212990986 s (9). Each actual observation/complete
+1/1; raw new demands pure/prior/later 1/0/1, new selected 1/0/1,
+other0 all; consumed1/0/1, remaining0 all, prior0/1/0,
+final0/1/1. All prior/final read-through-storage flags remain zero.
+Pure no longer diagnoses the static demand, whereas both real ODR
+controls retain the diagnostic, and all three preserve underlying
+unsupported class/guide/ctor/getter findings. No Strict object,
+validatedLowIR or link/target.
+
+Actual ordinary pure compile .026388552 s accepted 1,504B object;
+ELF .049658061 s shows existing ctor and const getter definitions
+and three actual PLT relocations, but no weak valid symbol or
+relocation. Actual internal link .258567056 s accepted 2 objects,
+9 relocations, 29 archive members decoded / zero selected, 4,096B
+image. The first observer stopped on an actual Python KeyError because
+link facts are wrapped under proof. Corrected observer-only resume,
+`native-unexpected-constraint-value-resumed`, revalidated exact six
+retained raw action argv/rc/artifacts (three Strict, pure compile/ELF/
+link), actual proof accepted/validatedInputs/validatedImage/root/size,
+no replay. Retained pure actual target42 in .008035405 s.
+
+True earlier stored address ordinary compile .025499345 s, ELF
+.015058068 s; true later stored reference compile .029004573 s, ELF
+.009293183 s. Both actual objects 2,016B preserve one weak 1B OBJECT
+definition of the exact valid member and one actual R_X86_64_64
+relocation to it, addend0. Both preserve constructor/getter identities.
+Prior/later actual internal link .250098534/.261731055 s each 2 objects,
+11 relocations, 8,195B executable; actual target42 .006779009 and
+.007641544 s. Those target programs really consume their stored
+address/reference. All nine missing-only actions completed, six
+retained actions not repeated. This establishes the exact pure
+constraint-value storage correction and true ODR preservation only;
+not a runtime unexpected Strict proof, outer expected, copy/reference/
+aggregate ABI or original self-bootstrap.

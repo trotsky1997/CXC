@@ -1518,7 +1518,8 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&
        value.type->fundamental==FundamentalType::Bool&&!value.type->cv&&value.bits==1) {
         // Observe only the genuine cloned one-argument error-owner
-        // constraint. This never consumes a demand or changes semantics.
+        // constraint. The exact newly appended pure Bool value demand
+        // can be consumed only after all identities and initializer checks.
         const auto observe_unexpected=[&] {
             if(class_instantiations_.empty()||!scope||scope->kind!=ScopeKind::Class)return;
             const auto& fr=class_instantiations_.back();const auto* owner=fr.entity;
@@ -1612,6 +1613,41 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
             ob.complete_suffix=ob.new_demands<=4;
             if(ob.complete_suffix)for(size_t i=expected_demand_begin;i<demanded_variables_.size();++i)
                 ob.suffix.push_back(demanded_variables_[i]);
+            // The selected actual Bool constant has one explicitly
+            // written true initializer in both primary and concrete clone.
+            // This is a value read only, never an address or reference.
+            const auto true_member=[](const syntax::Decl* d,const Entity* selected,bool concrete) {
+                if(!d||d->kind!=syntax::DeclKind::Simple)return false;
+                const auto& s=static_cast<const syntax::SimpleDecl&>(*d);
+                if(s.attributes||s.decomposition||s.declarators.size!=1||s.specifiers.size!=3)return false;
+                const TokenKind spec[]={TokenKind::KW_STATIC,TokenKind::KW_CONSTEXPR,TokenKind::KW_BOOL};
+                for(uint32_t i=0;i<3;++i)
+                    if(s.specifiers[i].kind!=syntax::DeclSpecKind::Keyword||s.specifiers[i].keyword!=spec[i])return false;
+                const auto& x=s.declarators[0];const auto* q=x.declarator;const auto* init=x.initializer;
+                if(!q||q->abstract||q->nested||q->attributes||!q->pointers.empty()||!q->suffixes.empty()||
+                   q->pack!=syntax::PackPosition::None||!q->name||q->name->global||q->name->components.size!=1||
+                   q->name->last().has_arguments||q->name->last().identifier!=selected->name||
+                   !x.declared||x.declared->entity!=selected||!init||init->kind!=syntax::InitializerKind::Assign||
+                   !init->arguments.empty()||!init->expression||init->expression->kind!=syntax::ExprKind::KeywordLiteral||
+                   static_cast<const syntax::KeywordLiteralExpr*>(init->expression)->keyword!=TokenKind::KW_TRUE)return false;
+                const auto* facts=init->expression->facts;
+                return !concrete||(facts&&facts->type&&facts->type->kind==TypeKind::Fundamental&&
+                    facts->type->fundamental==FundamentalType::Bool&&!facts->type->cv&&
+                    facts->category==ValueCategory::PRValue&&facts->value==1);
+            };
+            // Only the wholly new one-entry suffix, after the actual
+            // successful constant evaluation. Never disturb earlier
+            // demands, other entities or later address/reference demand.
+            if(ob.complete_suffix&&ob.new_demands==1&&ob.suffix[0]==v&&!ob.prior_demands&&!ob.prior_storage_read&&
+               !graph_.unexpected_constraint_observations.has_site(owner)&&v->templ->demanded&&
+               !v->templ->explicit_definition&&demanded_variables_.size()==expected_demand_begin+1&&
+               demanded_variables_.back()==v&&
+               true_member(ac->pattern->members[5],v->templ->pattern,false)&&
+               true_member(ac->concrete->members[5],v,true)) {
+                v->templ->demanded=false;
+                demanded_variables_.pop_back();
+                ob.consumed=1;ob.consumed_member=v;
+            }
             graph_.unexpected_constraint_observations.remember(std::move(ob));
         };
         observe_unexpected();

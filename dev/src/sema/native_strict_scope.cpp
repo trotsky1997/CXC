@@ -2834,13 +2834,15 @@ public:
         :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
-        // Pure diagnosis. Existing declaration/body scope remains
-        // unchanged, and any still-demanded static member is refused.
+        // Exact observed value demand consumption is not a runtime
+        // declaration/body permission; any retained demand is refused.
         for(const auto& x:graph_.unexpected_constraint_observations.rows()) {
             if(!x.owner)continue;
             ++out_.unexpected_constraint_observations;
             out_.unexpected_constraint_complete_suffixes+=x.complete_suffix;
             out_.unexpected_constraint_new_demands+=x.new_demands;
+            out_.unexpected_constraint_consumed+=x.consumed;
+            out_.unexpected_constraint_remaining+=x.new_demands-x.consumed;
             out_.unexpected_constraint_prior_demands+=x.prior_demands;
             out_.unexpected_constraint_prior_storage_reads+=x.prior_storage_read;
             for(const auto* v:x.suffix) {
@@ -2851,7 +2853,7 @@ public:
             for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)final=true;
             out_.unexpected_constraint_final_demands+=final;
             out_.unexpected_constraint_final_storage_reads+=analyzer_.read_through_storage(x.selected);
-            if(!x.complete_suffix||x.new_demands||x.prior_demands||final||
+            if(!x.complete_suffix||x.new_demands!=x.consumed||x.prior_demands||final||
                analyzer_.read_through_storage(x.selected))
                 unknown(x.concrete->location,"unexpected constraint retains actual static storage demand");
         }
