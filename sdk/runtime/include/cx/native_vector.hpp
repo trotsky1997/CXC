@@ -14,17 +14,25 @@ template<class> struct array_type : false_type {};
 template<class T,std::size_t N> struct array_type<T[N]> : true_type {};
 template<class T> struct array_type<T[]> : true_type {};
 
-// Complete, unqualified non-array object, real nonthrowing relocation
-// and destruction. No bit-proxy vector<bool>, unsupported alignment,
-// throwing relocation or arbitrary custom allocator facade. Copy may
-// genuinely throw; publication is after staged construction succeeds.
-template<class T> struct supported : bool_constant<
+// The pointer/count/capacity layout itself does not contain a T.
+// Permit a declared incomplete object element ONLY while establishing
+// this inert shape. Do not query its layout or special members here.
+// The independent packed Boolean specialization is not admitted.
+template<class T> struct element_shape : bool_constant<
     is_same<T,remove_cv_t<T>>::value && !is_same<T,bool>::value &&
-    !is_reference<T>::value && !array_type<T>::value &&
+    !is_reference<T>::value && !array_type<T>::value && __is_object(T)> {};
+
+// Actual operation admission, never a declaration-only completeness
+// test. Every callable vector/owner body below demands these same
+// complete-type, alignment, nonthrowing move and destruction facts.
+// Copy may genuinely throw; existing publication/rollback is unchanged.
+template<class T> struct supported : bool_constant<
+    element_shape<T>::value &&
     alignof(T)<=16 && noexcept(T(cx::rt::declval<T&&>())) &&
     noexcept(cx::rt::declval<T&>().~T())> {};
 
 template<class T> constexpr std::size_t maximum_count() noexcept {
+    static_assert(supported<T>::value,"unsupported selected vector element lifetime");
     // Actual selected allocator has an additional PTRDIFF_MAX overhead
     // guard. First prove multiplication representability; no arbitrary
     // pointer/count or generic Strict proof is conferred by this guard.
@@ -32,6 +40,7 @@ template<class T> constexpr std::size_t maximum_count() noexcept {
 }
 
 template<class T> unsigned char* allocate_bytes(std::size_t count) noexcept {
+    static_assert(supported<T>::value,"unsupported selected vector element lifetime");
     if (!count || count > maximum_count<T>()) return nullptr;
     return static_cast<unsigned char*>(std::malloc(count*sizeof(T)));
 }
@@ -42,8 +51,7 @@ template<class T> unsigned char* allocate_bytes(std::size_t count) noexcept {
 // malloc provides suitably aligned array storage for these checked
 // complete types; no raw representation copy of a nontrivial string.
 template<class T> class owner {
-    static_assert(supported<T>::value, "unsupported selected vector element lifetime");
-    static_assert(alignof(T) <= 16);
+    static_assert(element_shape<T>::value,"unsupported selected vector element shape");
     unsigned char* bytes_ = nullptr;
     std::size_t size_ = 0;
     std::size_t cap_ = 0;
@@ -155,45 +163,45 @@ template<class T> class owner {
     }
 
 public:
-    owner() noexcept = default;
+    owner() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");}
     owner(const owner&) = delete;
     owner& operator=(const owner&) = delete;
-    ~owner() noexcept { release(); }
-    owner(owner&& other) noexcept : bytes_(other.bytes_),size_(other.size_),cap_(other.cap_) {
+    ~owner() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); release(); }
+    owner(owner&& other) noexcept : bytes_(other.bytes_),size_(other.size_),cap_(other.cap_) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         other.bytes_=nullptr; other.size_=other.cap_=0;
     }
-    owner& operator=(owner&& other) noexcept {
+    owner& operator=(owner&& other) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (this!=&other) {
             release(); bytes_=other.bytes_; size_=other.size_; cap_=other.cap_;
             other.bytes_=nullptr; other.size_=other.cap_=0;
         }
         return *this;
     }
-    void swap(owner& other) noexcept {
+    void swap(owner& other) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         owner temporary(cx::rt::move(*this));
         *this=cx::rt::move(other); other=cx::rt::move(temporary);
     }
-    void clear() noexcept {
+    void clear() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         while (size_) { --size_; destroy(slot(size_)); }
     }
-    void release() noexcept {
+    void release() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         clear();
         if (bytes_) std::free(bytes_);
         bytes_=nullptr; cap_=0;
     }
-    T* data() noexcept { return reinterpret_cast<T*>(bytes_); }
-    const T* data() const noexcept { return reinterpret_cast<const T*>(bytes_); }
-    std::size_t size() const noexcept { return size_; }
-    std::size_t capacity() const noexcept { return cap_; }
-    T& at(std::size_t i) noexcept { return *slot(i); }
-    const T& at(std::size_t i) const noexcept { return *slot(i); }
+    T* data() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return reinterpret_cast<T*>(bytes_); }
+    const T* data() const noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return reinterpret_cast<const T*>(bytes_); }
+    std::size_t size() const noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return size_; }
+    std::size_t capacity() const noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return cap_; }
+    T& at(std::size_t i) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return *slot(i); }
+    const T& at(std::size_t i) const noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime"); return *slot(i); }
 
     template<class Input>
-    static bool range_size(Input first,Input last,std::size_t& n) noexcept {
+    static bool range_size(Input first,Input last,std::size_t& n) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         return range_count(first,last,n);
     }
 
-    bool position(const T* value,std::size_t& index) const noexcept {
+    bool position(const T* value,std::size_t& index) const noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (value==data()) { index=0; return true; }
         if (!bytes_) return false;
         if (value==data()+size_) { index=size_; return true; }
@@ -203,7 +211,7 @@ public:
         return false;
     }
 
-    bool try_reserve(std::size_t requested) noexcept {
+    bool try_reserve(std::size_t requested) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (requested > maximum_count<T>()) return false;
         if (requested <= cap_) return true;
         unsigned char* fresh=allocate_bytes<T>(requested);
@@ -217,7 +225,7 @@ public:
         return true;
     }
 
-    bool try_push_back(const T& value) {
+    bool try_push_back(const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (size_==maximum_count<T>()) return false;
         if (size_<cap_) return copy_tail(value);
         // Single fresh storage allocation. Copy the possibly aliased
@@ -239,7 +247,7 @@ public:
         bytes_=fresh;cap_=requested;++size_;
         return true;
     }
-    bool try_push_back(T&& value) noexcept {
+    bool try_push_back(T&& value) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (size_==maximum_count<T>()) return false;
         std::size_t alias=size_;
         bool same=false;
@@ -254,7 +262,7 @@ public:
         ++size_; return true;
     }
 
-    bool try_resize(std::size_t n) {
+    bool try_resize(std::size_t n) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (n>maximum_count<T>()) return false;
         if (n<size_) {
             while (size_>n) { --size_; destroy(slot(size_)); }
@@ -279,7 +287,7 @@ public:
         }
         return true;
     }
-    bool try_resize(std::size_t n,const T& value) {
+    bool try_resize(std::size_t n,const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (n<=size_) return try_resize(n);
         if (n>maximum_count<T>()) return false;
         owner staged;
@@ -290,7 +298,7 @@ public:
         publish_insert(size_,staged); return true;
     }
 
-    bool try_copy_from(const owner& source) {
+    bool try_copy_from(const owner& source) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (this==&source) return true;
         owner staged;
         if (!staged.try_reserve(source.size_)) return false;
@@ -298,20 +306,20 @@ public:
             if (!staged.copy_tail(*source.slot(i))) return false;
         swap(staged); return true;
     }
-    bool try_assign(std::size_t n,const T& value) {
+    bool try_assign(std::size_t n,const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         owner staged;
         if (!staged.try_reserve(n)) return false;
         for (std::size_t i=0;i<n;++i) if (!staged.copy_tail(value)) return false;
         swap(staged); return true;
     }
     template<class Input>
-    bool try_assign(Input first,Input last) {
+    bool try_assign(Input first,Input last) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         owner staged;
         if (!staged.build_range(first,last)) return false;
         swap(staged); return true;
     }
 
-    bool try_insert(std::size_t at,const T& value) {
+    bool try_insert(std::size_t at,const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || size_==maximum_count<T>()) return false;
         if(at==size_)return try_push_back(value);
         if constexpr(is_same<T,std::string>::value) {
@@ -327,7 +335,7 @@ public:
         }
         ++size_; return true;
     }
-    bool try_insert(std::size_t at,T&& value) noexcept {
+    bool try_insert(std::size_t at,T&& value) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || size_==maximum_count<T>()) return false;
         std::size_t alias=0;
         bool same=false;
@@ -339,7 +347,7 @@ public:
         shift_right(at,1); move_at(address(bytes_,at),staged); ++size_; return true;
     }
     template<class Input>
-    bool try_insert(std::size_t at,Input first,Input last) {
+    bool try_insert(std::size_t at,Input first,Input last) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         std::size_t n=0;
         if (at>size_ || !range_count(first,last,n) || n>maximum_count<T>()-size_) return false;
         if (!n) return true;
@@ -362,7 +370,7 @@ public:
         if (!staged.build_range(first,last) || !ensure(size_+n)) return false;
         publish_insert(at,staged); return true;
     }
-    bool try_erase(std::size_t at,std::size_t n) noexcept {
+    bool try_erase(std::size_t at,std::size_t n) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || n>size_-at) return false;
         if (!n) return true;
         for (std::size_t i=at;i<at+n;++i) destroy(slot(i));
@@ -379,8 +387,8 @@ public:
 namespace std {
 template<class T,class Alloc=allocator<T>> class vector;
 template<class T> class vector<T,allocator<T>> {
-    static_assert(cx::rt::finite_vector_detail::supported<T>::value,
-                  "unsupported selected Native vector element lifetime");
+    static_assert(cx::rt::finite_vector_detail::element_shape<T>::value,
+                  "unsupported selected Native vector element shape");
     cx::rt::finite_vector_detail::owner<T> storage_;
     static void require(bool valid) { if (!valid) __builtin_trap(); }
     static void require_storage(bool accepted) { if(!accepted)throw bad_alloc(); }
@@ -401,79 +409,80 @@ public:
     using value_type=T; using allocator_type=allocator<T>; using size_type=size_t;
     using difference_type=ptrdiff_t; using reference=T&; using const_reference=const T&;
     using pointer=T*; using const_pointer=const T*; using iterator=T*; using const_iterator=const T*;
-    vector() noexcept = default;
-    explicit vector(size_type n) { resize(n); }
-    vector(size_type n,const T& value) { assign(n,value); }
-    vector(initializer_list<T> elements) { assign(elements); }
+    vector() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
+    ~vector() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
+    explicit vector(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); resize(n); }
+    vector(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(n,value); }
+    vector(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(elements); }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
-    vector(Input first,Input last) { assign(first,last); }
-    vector(const vector& source) { require_storage(storage_.try_copy_from(source.storage_)); }
-    vector(vector&& source) noexcept : storage_(cx::rt::move(source.storage_)) {}
-    vector& operator=(const vector& source) { require_storage(storage_.try_copy_from(source.storage_)); return *this; }
-    vector& operator=(vector&& source) noexcept { storage_=cx::rt::move(source.storage_); return *this; }
-    vector& operator=(initializer_list<T> elements) { assign(elements); return *this; }
+    vector(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(first,last); }
+    vector(const vector& source) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require_storage(storage_.try_copy_from(source.storage_)); }
+    vector(vector&& source) noexcept : storage_(cx::rt::move(source.storage_)) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
+    vector& operator=(const vector& source) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require_storage(storage_.try_copy_from(source.storage_)); return *this; }
+    vector& operator=(vector&& source) noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_=cx::rt::move(source.storage_); return *this; }
+    vector& operator=(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(elements); return *this; }
 
-    size_type size() const noexcept { return storage_.size(); }
-    size_type capacity() const noexcept { return storage_.capacity(); }
-    size_type max_size() const noexcept { return cx::rt::finite_vector_detail::maximum_count<T>(); }
-    bool empty() const noexcept { return size()==0; }
-    pointer data() noexcept { return storage_.data(); }
-    const_pointer data() const noexcept { return storage_.data(); }
-    iterator begin() noexcept { return data(); }
-    const_iterator begin() const noexcept { return data(); }
-    iterator end() noexcept { return at_position(size()); }
-    const_iterator end() const noexcept { return size() ? data()+size() : data(); }
-    const_iterator cbegin() const noexcept { return begin(); }
-    const_iterator cend() const noexcept { return end(); }
-    reference operator[](size_type i) { require(i<size()); return storage_.at(i); }
-    const_reference operator[](size_type i) const { require(i<size()); return storage_.at(i); }
-    reference at(size_type i) {
+    size_type size() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return storage_.size(); }
+    size_type capacity() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return storage_.capacity(); }
+    size_type max_size() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return cx::rt::finite_vector_detail::maximum_count<T>(); }
+    bool empty() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return size()==0; }
+    pointer data() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return storage_.data(); }
+    const_pointer data() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return storage_.data(); }
+    iterator begin() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return data(); }
+    const_iterator begin() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return data(); }
+    iterator end() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return at_position(size()); }
+    const_iterator end() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return size() ? data()+size() : data(); }
+    const_iterator cbegin() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return begin(); }
+    const_iterator cend() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return end(); }
+    reference operator[](size_type i) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(i<size()); return storage_.at(i); }
+    const_reference operator[](size_type i) const { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(i<size()); return storage_.at(i); }
+    reference at(size_type i) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         if(i>=size())throw out_of_range("selected vector index exceeds size");
         return storage_.at(i);
     }
-    const_reference at(size_type i) const {
+    const_reference at(size_type i) const { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         if(i>=size())throw out_of_range("selected vector index exceeds size");
         return storage_.at(i);
     }
-    reference front() { return (*this)[0]; }
-    const_reference front() const { return (*this)[0]; }
-    reference back() { require(!empty()); return storage_.at(size()-1); }
-    const_reference back() const { require(!empty()); return storage_.at(size()-1); }
-    void reserve(size_type n) { check_length(n);require_storage(storage_.try_reserve(n)); }
-    void resize(size_type n) { check_length(n);require_storage(storage_.try_resize(n)); }
-    void resize(size_type n,const T& value) { check_length(n);require_storage(storage_.try_resize(n,value)); }
-    void clear() noexcept { storage_.clear(); }
-    void push_back(const T& value) { check_append(1);require_storage(storage_.try_push_back(value)); }
-    void push_back(T&& value) { check_append(1);require_storage(storage_.try_push_back(cx::rt::move(value))); }
-    void pop_back() { require(!empty()); require(storage_.try_erase(size()-1,1)); }
-    void assign(size_type n,const T& value) { check_length(n);require_storage(storage_.try_assign(n,value)); }
+    reference front() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return (*this)[0]; }
+    const_reference front() const { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return (*this)[0]; }
+    reference back() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); return storage_.at(size()-1); }
+    const_reference back() const { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); return storage_.at(size()-1); }
+    void reserve(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_reserve(n)); }
+    void resize(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_resize(n)); }
+    void resize(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_resize(n,value)); }
+    void clear() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_.clear(); }
+    void push_back(const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(value)); }
+    void push_back(T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(cx::rt::move(value))); }
+    void pop_back() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); require(storage_.try_erase(size()-1,1)); }
+    void assign(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_assign(n,value)); }
     // The real compiler-created const backing array lives through this
     // call. Copy it transactionally through the same checked range owner;
     // never retain the descriptor or borrow its element storage.
-    void assign(initializer_list<T> elements) {
+    void assign(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         assign(elements.begin(),elements.end());
     }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
-    void assign(Input first,Input last) { check_length(checked_range(first,last));require_storage(storage_.try_assign(first,last)); }
-    iterator insert(const_iterator position,const T& value) {
+    void assign(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(checked_range(first,last));require_storage(storage_.try_assign(first,last)); }
+    iterator insert(const_iterator position,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type i=index(position); check_append(1);require_storage(storage_.try_insert(i,value)); return at_position(i);
     }
-    iterator insert(const_iterator position,T&& value) {
+    iterator insert(const_iterator position,T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type i=index(position); check_append(1);require_storage(storage_.try_insert(i,cx::rt::move(value))); return at_position(i);
     }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
-    iterator insert(const_iterator position,Input first,Input last) {
+    iterator insert(const_iterator position,Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type i=index(position); check_append(checked_range(first,last));require_storage(storage_.try_insert(i,first,last)); return at_position(i);
     }
-    iterator erase(const_iterator position) {
+    iterator erase(const_iterator position) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type i=index(position); require(storage_.try_erase(i,1)); return at_position(i);
     }
-    iterator erase(const_iterator first,const_iterator last) {
+    iterator erase(const_iterator first,const_iterator last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type a=index(first),b=index(last);
         require(b>=a && storage_.try_erase(a,b-a)); return at_position(a);
     }
-    void swap(vector& other) noexcept { storage_.swap(other.storage_); }
-    allocator_type get_allocator() const noexcept { return {}; }
+    void swap(vector& other) noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_.swap(other.storage_); }
+    allocator_type get_allocator() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return {}; }
 };
 
 } // namespace std

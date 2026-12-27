@@ -2286,7 +2286,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                 }
                 auto& facts=*invocation.typed_facts_result;
-                if(!facts.collect(unit,path,options.cxx_edition,invocation.native_strict,imports,origins)) {
+                if(!facts.collect(unit,path,options.cxx_edition,invocation.native_strict,imports,origins,&graph)) {
                     std::cerr<<"ERROR: "<<facts.error<<'\n';record_native_diagnostic(invocation,"semantic",facts.error);
                     return false;
                 }

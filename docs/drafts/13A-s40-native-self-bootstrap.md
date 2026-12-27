@@ -1680,3 +1680,45 @@ FUNC GLOBAL size7829 (matches earlier true retained layout import);
 or Strict/full formatter. Cumulative actual lexer source/observers/docs
 now compile-accepted/API-pending separate, prior layout retained.
 No full Native generation or old EH/cxrt replay.
+
+
+### CP72: actual typed return observation, incomplete vector owner guard split
+
+Actual coherent6 differing paths, initial actual maintenance rc2
+13.683985841s2 CXX/0 LINK incomplete ClassTemplateFacts at 108/156/299.
+Exact defining-header include native_typed_facts.cpp29137B, no semantic
+change; retained affected resume1 CXX+link7.895294789s/36614056B,
+three stamps unchanged; matching SDK .671083038s/37324682B.
+Actual new typed observation4 actions provider compile .837416809s
+/ELF .013555733s obj6648B three selected return rows; consumer
+.452473624s/ELF .009461312s obj4800B four actual caller rows.
+All six indirect signature rows pass1 alias2 ptr8 object24 void/exclusive,
+three physical definitions/three declarations, actual caller destination
+origins and relocs2+1+1, physical result24/8 and two 16/8. Both whole
+LowIR incomplete; prior ordinary CP71 target and negative proofs
+retained, no new link/target or external ABI/Strict admission.
+
+Actual vector owner guard split direct11/11 including exact77 source
+guards, selected installed3/3, actual incomplete shape-only contract,
+complete-owner lifetime5/5/10/20/live0 and8 matched maps/releases1210B,
+target42. Actual original main crossed incomplete vector alignof to
+selected type_traits27:73 Native parenthesized aggregate requires 1 to
+64 flat arithmetic fields (linked_container.hpp10/forward_list.hpp8/
+json.hpp173), rc1 3.837274625s/no object/link/target. No blanket
+constructible/aggregate claim.
+
+Actual retained effect-summary API3/3 prior real38456B provider,
+new consumer2.787185535s149336B/87IDs318237B, internal link
+1.387931125s18obj2572reloc78208B target0 .049442675s,
+8 matched maps/releases9442B, actual71 instruction records70 distinct
+placed, eight counts/atomic controls, no provider replay or decoder/full
+analyzer claim. Actual retained4 quoted API3/3, consumer2.318692551s
+89400B/51IDs166159B, link1.536869324s14obj3235 applied relocs82032B,
+target42 .085366327s17 groups/64 growth,49 matched maps6218B, no
+provider replay. Exact bounded source/fixtures/observers only;
+prior broader lexical tasks not generalized.
+
+Actual unchanged formatter core source17220B first original ordinary
+rc1 2.578650857s cxfmt.cpp13:2 missing <cctype>, no object/link/target.
+Separate observer/doc refusal; prior lexer/layout accepted compile-only
+remain pending. No old replay, full Native generation or later gate.
