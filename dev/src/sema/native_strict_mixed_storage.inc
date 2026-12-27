@@ -6,34 +6,34 @@
         const DataMember* kind;const DataMember* index;
     };
     std::unordered_map<const ClassEntity*,MixedUnionShape> mixed_union_shapes_;
-    bool type_only_mixed_union(const TemplateDecl& t) {
+    const ClassEntity* match_mixed_union_pattern(const TemplateDecl& t) {
         const auto* list=t.parameters;const auto* d=t.declaration;
-        if(!list||list->parameters.size!=2||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return false;
+        if(!list||list->parameters.size!=2||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return nullptr;
         const auto& decl=static_cast<const ClassDecl&>(*d);
         const auto* w=decl.specifier.kind==DeclSpecKind::Class?decl.specifier.class_specifier:nullptr;
         if(!w||w->key!=TokenKind::KW_UNION||w->final||w->has_base_clause||!w->bases.empty()||w->attributes||w->pack||
-           !plain_name(w->name)||w->name->global||w->name->components.size!=1||w->members.size!=2||!step(t.location))return false;
+           !plain_name(w->name)||w->name->global||w->name->components.size!=1||w->members.size!=2||!step(t.location))return nullptr;
         const ClassEntity* cls=nullptr;const DataMember* fields[2]={};
         for(uint32_t i=0;i<2;++i) {
             const auto* wp=list->parameters[i];const auto* item=w->members[i];
-            if(!wp||!item||item->kind!=DeclKind::Simple||!step(item->location))return false;
+            if(!wp||!item||item->kind!=DeclKind::Simple||!step(item->location))return nullptr;
             const auto& field=static_cast<const SimpleDecl&>(*item);
             if(field.attributes||field.decomposition||field.declarators.size!=1||field.specifiers.size!=1||
                field.specifiers[0].kind!=DeclSpecKind::Name||!plain_name(field.specifiers[0].name)||
                field.specifiers[0].name->global||field.specifiers[0].name->components.size!=1||
-               field.specifiers[0].name->last().identifier!=wp->name)return false;
+               field.specifiers[0].name->last().identifier!=wp->name)return nullptr;
             const auto& x=field.declarators[0];const auto* dec=x.declarator;const auto* b=x.declared;
             if(!dec||dec->abstract||dec->nested||dec->attributes||!dec->pointers.empty()||!dec->suffixes.empty()||
                dec->pack!=PackPosition::None||!plain_name(dec->name)||dec->name->global||dec->name->components.size!=1||x.initializer||
                !b||b->kind!=BindingKind::Variable||!b->entity||b->entity->kind!=EntityKind::Variable||
                !binding_identity(b)||!b->entity->owner||b->entity->owner->kind!=ScopeKind::Class||
-               !b->entity->owner->entity||b->entity->owner->entity->kind!=EntityKind::Class)return false;
+               !b->entity->owner->entity||b->entity->owner->entity->kind!=EntityKind::Class)return nullptr;
             const auto* v=static_cast<const VariableEntity*>(b->entity);
             const auto* c=static_cast<const ClassEntity*>(v->owner->entity);
             const auto* m=v->data_member;
             if((cls&&cls!=c)||!v->member||v->is_static||v->is_mutable||v->member_initializer||v->alignment_request||
                !v->name||v->name!=dec->name->last().identifier||b->declared_in!=v->owner||!m||m->variable!=v||
-               m->ordinal!=i||m->access!=Access::Public||m->bit_field||m->packed||m->overlapping)return false;
+               m->ordinal!=i||m->access!=Access::Public||m->bit_field||m->packed||m->overlapping)return nullptr;
             cls=c;fields[i]=m;
         }
         const auto* f=cls?cls->templ:nullptr;const auto* h=f?f->head:nullptr;
@@ -46,15 +46,64 @@
            cls->members_initialized||cls->dynamic||cls->polymorphic||cls->bases||cls->base_count||cls->dependent_bases||
            cls->has_conversion_functions||cls->packed||cls->may_alias||cls->pack||cls->alignment_request||
            cls->member_count!=2||cls->members!=fields[0]||fields[0]->next!=fields[1]||fields[1]->next||
-           cls->last_member!=fields[1]||h->count!=2||h->trailing_pack!=2||!h->parameters)return false;
+           cls->last_member!=fields[1]||h->count!=2||h->trailing_pack!=2||!h->parameters)return nullptr;
         for(uint32_t i=0;i<2;++i)
             if(!selector_type_head(list->parameters[i],h->parameters[i],f->definition_parameters,i,false,
                h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
-               !same_type(fields[i]->variable->type,h->parameters[i]->type))return false;
+               !same_type(fields[i]->variable->type,h->parameters[i]->type))return nullptr;
         const auto* e=graph_.names.find(cls->owner,cls->name);
-        if(!e||!e->tag||!IsClassTemplate(e->tag)||e->tag->entity!=cls||e->tag->declared_in!=cls->owner||
-           !mixed_union_patterns_.insert(cls).second||!type_only_patterns_.insert(cls).second)return false;
+        if(!e||!e->tag||!IsClassTemplate(e->tag)||e->tag->entity!=cls||e->tag->declared_in!=cls->owner)return nullptr;
+        return cls;
+    }
+    bool type_only_mixed_union(const TemplateDecl& t) {
+        const auto* cls=match_mixed_union_pattern(t);
+        if(!cls||!mixed_union_patterns_.insert(cls).second||!type_only_patterns_.insert(cls).second)return false;
         ++out_.mixed_union_pattern_checks;return true;
+    }
+    // Only the actual provider result's selected union primary. No
+    // mixed runtime map or generic union demand is enrolled.
+    bool grouped_expected_storage_template(const TemplateDecl& t,const Scope* lexical) {
+        if(!summaries_||!grouped_observation_||!grouped_expected_||!grouped_expected_->provider||
+           !expected_provider_primary_[0]||!expected_provider_primary_[1]||
+           grouped_observation_->provider_storage_declarations)return false;
+        const auto& rows=grouped_expected_->provider_plan.returns;
+        const auto* first=rows[0].storage;
+        const auto* selected=first?ClassOf(first->type):nullptr;
+        const auto* f=selected?selected->templ:nullptr;
+        const auto* primary=f?f->pattern:nullptr;
+        if(!primary||primary->owner!=lexical||!f||f->role!=TemplateRole::Specialization||
+           f->dependent||f->partial||f->explicit_specialization||f->explicit_instantiation||
+           f->extern_instantiation||f->alias_stand_in||f->argument_count!=2||!f->arguments||
+           !selected->complete||selected->key!=TokenKind::KW_UNION||selected->layout!=FactState::Done||
+           selected->size!=16||selected->alignment!=8||selected->member_count!=2||
+           selected->bases||selected->base_count||selected->dynamic||selected->contains_volatile||
+           selected->packed||selected->pack||selected->may_alias||selected->alignment_request||
+           !same_type(f->arguments[0],expected_provider_primary_[0]->argument)||
+           !same_type(f->arguments[1],expected_provider_primary_[1]->argument))return false;
+        const auto* value=selected->members;
+        const auto* error=value?value->next:nullptr;
+        if(!value||!error||error->next||selected->last_member!=error)return false;
+        const DataMember* concrete[2]={value,error};
+        for(unsigned i=0;i<2;++i) {
+            const auto* m=concrete[i];const auto* v=m->variable;
+            if(!v||v->kind!=EntityKind::Variable||v->owner!=selected->scope||m->ordinal!=i||m->offset||
+               m->access!=Access::Public||m->bit_field||m->packed||m->overlapping||
+               !same_type(v->type,f->arguments[i]))return false;
+            const auto* variable=static_cast<const VariableEntity*>(v);
+            if(!variable->member||variable->is_static||variable->is_mutable||variable->member_initializer||
+               variable->alignment_request||variable->data_member!=m)return false;
+        }
+        for(const auto& row:rows)
+            if(row.storage!=first||row.result!=expected_provider_primary_[0]->owner||
+               !row.active||row.active->data_member!=concrete[row.enumerator?1:0])return false;
+        const auto* match=match_mixed_union_pattern(t);
+        if(match!=primary)return false;
+        const auto* p=primary->members;
+        for(unsigned i=0;i<2;++i,p=p->next)
+            if(!p||!p->variable||p->variable->name!=concrete[i]->variable->name)return false;
+        ++grouped_observation_->provider_storage_declarations;
+        grouped_observation_->provider_storage_members+=2;
+        return true;
     }
     bool type_only_mixed_union_alias(const Binding* binding) {
         const auto* ty=binding?binding->type:nullptr;

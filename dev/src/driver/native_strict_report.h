@@ -134,6 +134,11 @@ struct NativeStrictReport {
         grouped_expected_record_declarations=0,grouped_expected_record_fields=0,grouped_expected_record_bytes=0,
         grouped_independent_record_declarations=0,grouped_independent_record_fields=0,grouped_independent_record_bytes=0,
         grouped_inert_template_declarations=0,grouped_inert_alias_declarations=0;
+    std::size_t grouped_expected_provider_storage_declarations=0,grouped_expected_provider_storage_members=0,grouped_expected_provider_unexpected_primaries=0,
+        grouped_expected_provider_unexpected_guides=0,grouped_expected_provider_unexpected_selections=0,grouped_expected_provider_primary_declarations=0,
+        grouped_expected_provider_primary_constraints=0,grouped_expected_provider_void_forward_observed=0,grouped_expected_provider_void_forward_declarations=0,
+        grouped_expected_provider_declaration_aliases=0,grouped_expected_provider_alias_prototypes=0,grouped_expected_provider_identity_assertions=0,
+        grouped_expected_provider_layout_objects=0,grouped_expected_provider_layout_queries=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
     std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
     std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
@@ -624,6 +629,20 @@ struct NativeStrictReport {
             << ",\"groupedIndependentRecordBytes\":" << grouped_independent_record_bytes
             << ",\"groupedInertTemplateDeclarations\":" << grouped_inert_template_declarations
             << ",\"groupedInertAliasDeclarations\":" << grouped_inert_alias_declarations
+            << ",\"groupedExpectedProviderStorageDeclarations\":" << grouped_expected_provider_storage_declarations
+            << ",\"groupedExpectedProviderStorageMembers\":" << grouped_expected_provider_storage_members
+            << ",\"groupedExpectedProviderUnexpectedPrimaries\":" << grouped_expected_provider_unexpected_primaries
+            << ",\"groupedExpectedProviderUnexpectedGuides\":" << grouped_expected_provider_unexpected_guides
+            << ",\"groupedExpectedProviderUnexpectedSelections\":" << grouped_expected_provider_unexpected_selections
+            << ",\"groupedExpectedProviderPrimaryDeclarations\":" << grouped_expected_provider_primary_declarations
+            << ",\"groupedExpectedProviderPrimaryConstraints\":" << grouped_expected_provider_primary_constraints
+            << ",\"groupedExpectedProviderVoidForwardObserved\":" << grouped_expected_provider_void_forward_observed
+            << ",\"groupedExpectedProviderVoidForwardDeclarations\":" << grouped_expected_provider_void_forward_declarations
+            << ",\"groupedExpectedProviderDeclarationAliases\":" << grouped_expected_provider_declaration_aliases
+            << ",\"groupedExpectedProviderAliasPrototypes\":" << grouped_expected_provider_alias_prototypes
+            << ",\"groupedExpectedProviderIdentityAssertions\":" << grouped_expected_provider_identity_assertions
+            << ",\"groupedExpectedProviderLayoutObjects\":" << grouped_expected_provider_layout_objects
+            << ",\"groupedExpectedProviderLayoutQueries\":" << grouped_expected_provider_layout_queries
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

@@ -2490,6 +2490,20 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->grouped_independent_record_bytes+=grouped_declarations.independent_bytes;
                 strict->grouped_inert_template_declarations+=grouped_declarations.inert_templates;
                 strict->grouped_inert_alias_declarations+=grouped_declarations.inert_aliases;
+                strict->grouped_expected_provider_storage_declarations+=grouped_declarations.provider_storage_declarations;
+                strict->grouped_expected_provider_storage_members+=grouped_declarations.provider_storage_members;
+                strict->grouped_expected_provider_unexpected_primaries+=grouped_declarations.provider_unexpected_primaries;
+                strict->grouped_expected_provider_unexpected_guides+=grouped_declarations.provider_unexpected_guides;
+                strict->grouped_expected_provider_unexpected_selections+=grouped_declarations.provider_unexpected_selections;
+                strict->grouped_expected_provider_primary_declarations+=grouped_declarations.provider_primary_declarations;
+                strict->grouped_expected_provider_primary_constraints+=grouped_declarations.provider_primary_constraints;
+                strict->grouped_expected_provider_void_forward_observed+=grouped_declarations.provider_void_forward_observed;
+                strict->grouped_expected_provider_void_forward_declarations+=grouped_declarations.provider_void_forward_declarations;
+                strict->grouped_expected_provider_declaration_aliases+=grouped_declarations.provider_declaration_aliases;
+                strict->grouped_expected_provider_alias_prototypes+=grouped_declarations.provider_alias_prototypes;
+                strict->grouped_expected_provider_identity_assertions+=grouped_declarations.provider_identity_assertions;
+                strict->grouped_expected_provider_layout_objects+=grouped_declarations.provider_layout_objects;
+                strict->grouped_expected_provider_layout_queries+=grouped_declarations.provider_layout_queries;
                 if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
                    !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&

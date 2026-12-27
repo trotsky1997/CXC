@@ -89,8 +89,11 @@
     // Actual whole-provider source plan, not a name-based declaration
     // permission. Observe the two selected guide arguments again directly
     // from the exact Return expressions. No lookup creates a specialization.
+    bool expected_provider_declaration_scope() const {
+        return !summaries_||(grouped_observation_&&grouped_expected_&&grouped_expected_->provider);
+    }
     void prepare_expected_provider_unexpected(const TranslationUnit& tree) {
-        if(summaries_||allocation_role_||unexpected_enrolled_)return;
+        if(!expected_provider_declaration_scope()||allocation_role_||unexpected_enrolled_)return;
         const auto& rows=graph_.unexpected_constraint_observations.rows();
         if(rows.size()!=1||graph_.unexpected_guide_observations.selection_count()!=2)return;
         const auto& x=rows[0];
@@ -100,7 +103,8 @@
            analyzer_.read_through_storage(x.selected))return;
         for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)return;
         NativeExpectedProviderPlan plan;
-        if(!BuildNativeExpectedProviderPlan(tree,graph_,builtin_begin_,builtin_end_,plan))return;
+        if(summaries_)plan=grouped_expected_->provider_plan;
+        else if(!BuildNativeExpectedProviderPlan(tree,graph_,builtin_begin_,builtin_end_,plan))return;
         const auto* primary=x.owner->templ->pattern;
         const UnexpectedGuideObservations::Written* written=nullptr;
         const UnexpectedGuideObservations::Selected* selections[2]={};
@@ -157,7 +161,7 @@
     bool expected_provider_unexpected_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* x=expected_provider_unexpected_;
         const auto* written=expected_provider_guide_;
-        if(!x||!written||summaries_||!t.parameters||t.parameters->parameters.size!=1||
+        if(!x||!written||!expected_provider_declaration_scope()||!t.parameters||t.parameters->parameters.size!=1||
            TemplateConstraint(t)||!t.declaration||!lexical||lexical->kind!=ScopeKind::Namespace)return false;
         const auto* wp=t.parameters->parameters[0];
         if(!wp||wp->kind!=TemplateParameterKind::Type||wp->pack||wp->default_type||!wp->name)return false;
@@ -205,7 +209,7 @@
     bool expected_provider_primary_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* a=expected_provider_primary_[0];
         const auto* b=expected_provider_primary_[1];
-        if(!a||!b||summaries_||out_.expected_provider_primary_declarations||
+        if(!a||!b||!expected_provider_declaration_scope()||out_.expected_provider_primary_declarations||
            !t.parameters||t.parameters->parameters.size!=2||TemplateConstraint(t)||
            !t.declaration||t.declaration->kind!=DeclKind::Class||!lexical||
            lexical->kind!=ScopeKind::Namespace)return false;
@@ -237,7 +241,7 @@
     }
     bool expected_provider_void_forward_template(const TemplateDecl& t,const Scope* lexical) {
         const auto* a=expected_provider_primary_[0];
-        if(!a||summaries_||out_.expected_provider_primary_declarations!=1||
+        if(!a||!expected_provider_declaration_scope()||out_.expected_provider_primary_declarations!=1||
            out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_declarations||
            !t.parameters||t.parameters->parameters.size!=1||TemplateConstraint(t)||
            !t.declaration||t.declaration->kind!=DeclKind::Class||!lexical||
@@ -276,7 +280,7 @@
     const Scope* expected_provider_alias_scope() const {
         const auto* q=expected_provider_primary_[1];
         const auto* record=q?ClassOf(q->argument):nullptr;
-        return !summaries_&&out_.expected_provider_void_forward_declarations==1&&record&&
+        return expected_provider_declaration_scope()&&out_.expected_provider_void_forward_declarations==1&&record&&
             record->owner&&record->owner->kind==ScopeKind::Namespace?record->owner:nullptr;
     }
     bool expected_provider_void_pointer(const Type* ty) {
@@ -384,7 +388,7 @@
     }
     bool expected_provider_identity_assertion(const StaticAssertDecl& d,const Scope* lexical) {
         const auto* q=expected_provider_primary_[0];const auto* b=expected_provider_result_alias_;
-        if(!q||!b||summaries_||out_.expected_provider_declaration_aliases!=2||
+        if(!q||!b||!expected_provider_declaration_scope()||out_.expected_provider_declaration_aliases!=2||
            out_.expected_provider_alias_prototypes!=2||out_.expected_provider_identity_assertions||
            !lexical||lexical!=graph_.global||d.has_message||!d.condition||
            d.condition->kind!=ExprKind::BuiltinTrait)return false;
@@ -435,7 +439,7 @@
     // Source-only identity and six exact class layout queries. No global
     // storage or physical authorization follows; mandatory pending finding.
     bool expected_provider_layout_declaration(const SimpleDecl& s,const InitDeclarator& i,const Scope* lexical) {
-        if(summaries_||out_.expected_provider_identity_assertions!=1||expected_provider_layout_object_)return false;
+        if(!expected_provider_declaration_scope()||out_.expected_provider_identity_assertions!=1||expected_provider_layout_object_)return false;
         const std::array<const ClassEntity*,3> actual{expected_provider_primary_[0]->owner,
             expected_provider_unexpected_->owner,ClassOf(expected_provider_primary_[1]->argument)};
         const auto site=ObserveNativeExpectedLayoutCore(graph_,s,i,lexical,actual,expected_provider_primary_[0]->argument,

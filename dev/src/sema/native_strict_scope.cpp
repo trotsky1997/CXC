@@ -96,6 +96,7 @@ struct GroupedExpectedDeclarationWitness {
     const VariableEntity* index=nullptr;
     uint32_t location=UINT32_MAX;
     bool provider=false;
+    NativeExpectedProviderPlan provider_plan{};
 };
 bool grouped_expected_error_fields(GroupedExpectedDeclarationWitness& out,
     const Entity* k,const Entity* i) {
@@ -139,7 +140,7 @@ GroupedExpectedDeclarationWitness grouped_expected_declaration_witness(const Tra
             if(out.location==UINT32_MAX)out.location=row.enumerator->location;
         }
         if(errors!=2||values!=1||enumerators!=3)return {};
-        out.provider=true;return out;
+        out.provider=true;out.provider_plan=plan;return out;
     }
     // Existing actual complete guarded source rows only, no layout
     // request, forced destructor or cross-unit provider inference.
@@ -2963,7 +2964,8 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
-                if(!unexpected_enrolled_template(td,item.lexical)&&
+                if(!grouped_expected_storage_template(td,item.lexical)&&
+                    !unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical))template_pattern(td);
@@ -2974,7 +2976,7 @@ class Check {
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
                     ++grouped_observation_->inert_aliases;
-                else type_alias(a.declared,d->location);
+                else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 break;}
             case DeclKind::StaticAssert:
                 if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
@@ -3157,7 +3159,7 @@ public:
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
-            if(out_.findings.empty()&&expected_provider_function_source(f,definition)) {
+            if(!summaries_&&out_.findings.empty()&&expected_provider_function_source(f,definition)) {
                 // Exact independent whole-body source checker covers this
                 // one actual Return. No runtime/ABI or machine permission:
                 // required source-pending and physical data findings below.
@@ -3330,6 +3332,18 @@ NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::Trans
     }
     auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation)
         .run(tree,builtin_begin,builtin_end);
+    observation.provider_unexpected_primaries=result.expected_provider_unexpected_primaries;result.expected_provider_unexpected_primaries=0;
+    observation.provider_unexpected_guides=result.expected_provider_unexpected_guides;result.expected_provider_unexpected_guides=0;
+    observation.provider_unexpected_selections=result.expected_provider_unexpected_selections;result.expected_provider_unexpected_selections=0;
+    observation.provider_primary_declarations=result.expected_provider_primary_declarations;result.expected_provider_primary_declarations=0;
+    observation.provider_primary_constraints=result.expected_provider_primary_constraints;result.expected_provider_primary_constraints=0;
+    observation.provider_void_forward_observed=result.expected_provider_void_forward_observed;result.expected_provider_void_forward_observed=0;
+    observation.provider_void_forward_declarations=result.expected_provider_void_forward_declarations;result.expected_provider_void_forward_declarations=0;
+    observation.provider_declaration_aliases=result.expected_provider_declaration_aliases;result.expected_provider_declaration_aliases=0;
+    observation.provider_alias_prototypes=result.expected_provider_alias_prototypes;result.expected_provider_alias_prototypes=0;
+    observation.provider_identity_assertions=result.expected_provider_identity_assertions;result.expected_provider_identity_assertions=0;
+    observation.provider_layout_objects=result.expected_provider_layout_objects;result.expected_provider_layout_objects=0;
+    observation.provider_layout_queries=result.expected_provider_layout_queries;result.expected_provider_layout_queries=0;
     if(expected)result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
         witness.location,true});
     if(observation.independent_records||observation.inert_templates||observation.inert_aliases)
