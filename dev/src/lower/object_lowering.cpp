@@ -1,4 +1,5 @@
 #include "lower/function_lowering.h"
+#include "sema/native_strict_scope.h"
 #include "sema/analyzer.h"
 
 #include "sema/aggregates.h"
@@ -1700,6 +1701,142 @@ void FunctionLowering::leave_scope(size_t depth)
 
 // ------------------------------------------------------- local class objects
 
+namespace {
+bool unexpected_same_value(lowir::Value a,lowir::Value b) {
+    return a.kind==b.kind&&a.index==b.index;
+}
+const lowir::Instruction* unexpected_def(const lowir::FunctionBody& body,lowir::Value v,lowir::Type t,lowir::Opcode op) {
+    if(!v.is(lowir::ValueKind::Temp)||v.index>=body.temps.size())return nullptr;
+    const auto& tmp=body.temps[v.index];
+    if(tmp.type!=t||tmp.def>=body.instructions.size())return nullptr;
+    const auto& ins=body.instructions[tmp.def];
+    return ins.op==op&&ins.result==v.index?&ins:nullptr;
+}
+bool unexpected_root(const lowir::FunctionBody& body,lowir::Value v,lowir::Value slot) {
+    const auto* ins=unexpected_def(body,v,body.pointer_type(),lowir::Opcode::Addr);
+    return ins&&slot.is(lowir::ValueKind::Slot)&&slot.index<body.slots.size()&&
+        body.slots[slot.index].type==lowir::Type::object(16,3)&&unexpected_same_value(ins->ops[0],slot)&&
+        !ins->flags&&!ins->extra_count&&ins->ops[1].kind==lowir::ValueKind::None&&ins->ops[2].kind==lowir::ValueKind::None;
+}
+const lowir::Instruction* unexpected_index(const lowir::FunctionBody& body,lowir::Value v,uint64_t offset) {
+    const auto* i=unexpected_def(body,v,body.pointer_type(),lowir::Opcode::Index);
+    if(!i||i->type!=lowir::Type::scalar(lowir::TypeKind::I8)||i->sub!=ir_model::IPK_FIELD||
+       i->index_bounds()!=lowir::IndexBounds::InBounds||i->flags||i->extra_count||
+       i->ops[2].kind!=lowir::ValueKind::None||!i->ops[1].is(lowir::ValueKind::Integer)||
+       i->ops[1].index>=body.literals.size())return nullptr;
+    const auto& lit=body.literals[i->ops[1].index];
+    return !lit.high&&lit.low==offset?i:nullptr;
+}
+bool unexpected_region(const lowir::FunctionBody& body,lowir::Value leaf,lowir::Value slot,uint64_t off,bool nested) {
+    const auto* i=unexpected_index(body,leaf,off);
+    if(!i)return false;
+    if(nested){i=unexpected_index(body,i->ops[0],0);if(!i)return false;}
+    return unexpected_root(body,i->ops[0],slot);
+}
+}
+
+// Exact source-enrolled ordinary local construction. Use the existing
+// lifetime/cleanup path around this call; only the actual pure member
+// value transfer replaces the selected local constructor call.
+void FunctionLowering::lower_unexpected_local_copy(const sema::NativeStrictUnexpectedPlan& p,
+        const sema::VariableEntity* variable,const Place& place,lowir::Value object,
+        const syntax::Initializer* init,uint32_t loc) {
+    const auto error=[&] {throw LoweringError(loc,"exact unexpected local fieldwise copy lacks recorded identity or width");};
+    if(function_!=p.function||variable!=p.destination||lowering_.unexpected_copy_consumed_||
+       !init||init->kind!=syntax::InitializerKind::Assign||!init->expression||
+       WithoutParentheses(init->expression)!=p.initializer||
+       !p.initializer||p.initializer->kind!=syntax::ExprKind::FunctionalCast||!p.initializer->facts||
+       !p.constructor||p.initializer->facts->entity!=p.constructor||!p.source||!p.copy||!p.copy->trivial||
+       p.copy->copy_kind!=sema::CopyKind::CopyConstructor||!p.parent||!p.parent->variable||
+       !p.fields[0]||!p.fields[1]||!p.fields[0]->variable||!p.fields[1]->variable||static_local_||variable==returned_local_)error();
+    const auto& cast=static_cast<const syntax::FunctionalCastExpr&>(*p.initializer);
+    if(cast.arguments.size!=1||!p.argument||cast.arguments[0]!=p.argument||!p.argument->facts||
+       p.argument->facts->entity!=p.source||cast.braced||cast.aggregate)error();
+    const auto* owner=sema::ClassOf(variable->type);const auto* record=sema::ClassOf(p.source->type);
+    if(!owner||!record||owner->layout!=sema::FactState::Done||record->layout!=sema::FactState::Done||
+       owner->size!=16||record->size!=16||owner->alignment!=8||record->alignment!=8||
+       owner->members!=p.parent||p.parent->next||p.parent->offset||
+       record->members!=p.fields[0]||p.fields[0]->next!=p.fields[1]||p.fields[1]->next||
+       p.fields[0]->offset||p.fields[1]->offset!=64)error();
+    const auto* parent=static_cast<const sema::VariableEntity*>(p.parent->variable);
+    const lowir::Type types[2]={lowir::Type::scalar(lowir::TypeKind::U8),lowir::Type::scalar(lowir::TypeKind::I64)};
+    auto source_place=variable_place(p.source,p.source->type,loc);
+    if(!source_place.storage.is(lowir::ValueKind::Slot)||!place.storage.is(lowir::ValueKind::Slot)||
+       source_place.storage.index==place.storage.index||!unexpected_root(builder_.body(),object,place.storage))error();
+    RValue values[2]={};
+    // All source reads happen before either destination store.
+    for(unsigned i=0;i<2;++i) {
+        const auto* field=static_cast<const sema::VariableEntity*>(p.fields[i]->variable);
+        if(!field||field->type->cv||lowering_.storage_type(field->type)!=types[i])error();
+        const auto from=member_place(address_of(source_place),record,field,field->type,loc);
+        if(from.is_atomic||from.is_volatile||from.bit_int_width||
+           !unexpected_region(builder_.body(),from.storage,source_place.storage,i*8,false))error();
+        values[i]=load(types[i],from);
+        const auto* ld=unexpected_def(builder_.body(),values[i].value,types[i],lowir::Opcode::Load);
+        if(!ld||ld->type!=types[i]||!unexpected_same_value(ld->ops[0],from.storage)||
+           (ld->flags&~lowir::IF_TYPED)||ld->extra_count)error();
+        ++lowering_.counters_.unexpected_fieldwise_loads;
+    }
+    for(unsigned i=0;i<2;++i) {
+        const auto* field=static_cast<const sema::VariableEntity*>(p.fields[i]->variable);
+        const auto root=i?address_of(place):object;
+        const auto outer=member_place(root,owner,parent,parent->type,loc);
+        const auto dest=member_place(address_of(outer),record,field,field->type,loc);
+        if(dest.is_atomic||dest.is_volatile||dest.bit_int_width||
+           !unexpected_region(builder_.body(),dest.storage,place.storage,i*8,true))error();
+        const auto before=builder_.body().instructions.size();
+        store_initializer(types[i],values[i],dest);
+        const auto& body=builder_.body();
+        if(body.instructions.size()!=before+1)error();
+        const auto& st=body.instructions[before];
+        if(st.op!=lowir::Opcode::Store||st.type!=types[i]||
+           !unexpected_same_value(st.ops[0],values[i].value)||!unexpected_same_value(st.ops[1],dest.storage)||
+           (st.flags&~lowir::IF_TYPED)||st.extra_count)error();
+        ++lowering_.counters_.unexpected_fieldwise_stores;
+    }
+    lowering_.unexpected_copy_consumed_=true;
+}
+
+// Only the actual enrolled immediate value read is expanded. No
+// glvalue/reference result is provided to any other lowering path.
+RValue FunctionLowering::lower_unexpected_local_read(const sema::NativeStrictUnexpectedPlan& p,
+        const syntax::Expr& e,unsigned i) {
+    const auto error=[&] {throw LoweringError(e.location,"exact unexpected readonly local projection lacks recorded identity or width");};
+    if(i>=2||function_!=p.function||!lowering_.unexpected_copy_consumed_||
+       (lowering_.unexpected_getter_mask_&(1u<<i))||p.leaves[i]!=&e||e.kind!=syntax::ExprKind::Member||
+       !e.facts||!p.getter||!p.destination||!p.parent||!p.parent->variable||!p.fields[i]||!p.fields[i]->variable||
+       e.facts->entity!=p.fields[i]->variable)error();
+    const auto& member=static_cast<const syntax::MemberExpr&>(e);
+    const auto* call=WithoutParentheses(member.base);
+    if(member.op!=TokenKind::OP_DOT||!call||call!=p.getter_calls[i]||call->kind!=syntax::ExprKind::Call||
+       !call->facts||call->facts->entity!=p.getter||!(call->facts->flags&sema::kDirectCall))error();
+    const auto& ce=static_cast<const syntax::CallExpr&>(*call);
+    const auto* callee=WithoutParentheses(ce.callee);
+    if(!ce.arguments.empty()||!callee||callee->kind!=syntax::ExprKind::Member)error();
+    const auto& access=static_cast<const syntax::MemberExpr&>(*callee);
+    const auto* actual_owner=WithoutParentheses(access.base);
+    if(access.op!=TokenKind::OP_DOT||!actual_owner||actual_owner->kind!=syntax::ExprKind::Id||
+       !actual_owner->facts||actual_owner->facts->entity!=p.destination)error();
+    const auto* owner=sema::ClassOf(p.destination->type);
+    const auto* parent=static_cast<const sema::VariableEntity*>(p.parent->variable);
+    const auto* field=static_cast<const sema::VariableEntity*>(p.fields[i]->variable);
+    const auto* record=sema::ClassOf(parent->type);
+    auto root=variable_place(p.destination,p.destination->type,e.location);
+    const auto* const_record=call->facts->type;
+    const auto outer=member_place(address_of(root),owner,parent,const_record,e.location);
+    const auto leaf=member_place(address_of(outer),record,field,e.facts->type,e.location);
+    const auto type=lowir::Type::scalar(i?lowir::TypeKind::I64:lowir::TypeKind::U8);
+    if(lowering_.storage_type(e.facts->type)!=type||leaf.is_atomic||leaf.is_volatile||leaf.bit_int_width||
+       !unexpected_region(builder_.body(),leaf.storage,root.storage,i*8,true))error();
+    auto value=load(type,leaf);
+    const auto* ld=unexpected_def(builder_.body(),value.value,type,lowir::Opcode::Load);
+    if(!ld||ld->type!=type||!unexpected_same_value(ld->ops[0],leaf.storage)||
+       (ld->flags&~lowir::IF_TYPED)||ld->extra_count)error();
+    lowering_.unexpected_getter_mask_|=uint8_t(1u<<i);
+    ++lowering_.counters_.unexpected_fieldwise_getter_reads;
+    return value;
+}
+
 void FunctionLowering::local_object(const sema::VariableEntity* variable, const Place& place,
 	const syntax::Initializer* initializer, uint32_t location, const sema::Type* object_type,
 	const StaticInitialization* initialization)
@@ -1879,7 +2016,10 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 	else
 	{
 		declaring_ = true;
-		construct(type, object, initializer, variable->constructor, EntryVariant::Complete, location);
+        if(lowering_.unexpected_plan_&&lowering_.unexpected_plan_->destination==variable)
+            lower_unexpected_local_copy(*lowering_.unexpected_plan_,variable,place,object,initializer,location);
+        else
+		    construct(type, object, initializer, variable->constructor, EntryVariant::Complete, location);
 		declaring_ = false;
 	}
 	aggregate_extension_ = saved_extension;

@@ -1612,6 +1612,10 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " abi_stack_bytes=" << stats.select.abi_stack_bytes << " abi_sret_results=" << stats.select.abi_sret_results
               << " abi_lowered_sret_results=" << stats.select.abi_lowered_sret_results
               << " abi_result_parts=" << stats.select.abi_result_parts
+              << " unexpected_fieldwise_plans=" << lowered.unexpected_fieldwise_plans
+              << " unexpected_fieldwise_loads=" << lowered.unexpected_fieldwise_loads
+              << " unexpected_fieldwise_stores=" << lowered.unexpected_fieldwise_stores
+              << " unexpected_fieldwise_getter_reads=" << lowered.unexpected_fieldwise_getter_reads
               << " function_symbol_requests=" << lowered.function_symbol_requests
               << " function_symbol_hits=" << lowered.function_symbol_hits << " function_symbol_misses=" << lowered.function_symbol_misses
               << " mangled_names=" << lowered.mangled_names
@@ -2303,6 +2307,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictIntegerCandidate> integer_candidates;
             std::unordered_set<const syntax::Expr*> selected_integer_candidates;
             std::vector<sema::NativeStrictCallEdge> ownership_edges;
+            std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
+            // A real ordinary Native optimization only for the exact
+            // observed local shape. No instrumentation-dependent codegen,
+            // no Strict scope bypass. Unrelated units skip this pass.
+            if(!strict&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               sema::MayObserveUnexpectedLocalSource(unit.tree(),graph)) {
+                auto local=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                    graph,options.cxx_edition,analyzer);
+                if(local.unexpected_source_enrollments==1&&local.unexpected_local_plans.size()==1)
+                    unexpected_plan=local.unexpected_local_plans[0];
+            }
             if (strict) {
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
@@ -2592,7 +2613,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr,
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
-                selected_integer_candidates.empty()?nullptr:&integer_operations);
+                selected_integer_candidates.empty()?nullptr:&integer_operations,
+                unexpected_plan?&*unexpected_plan:nullptr);
             if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }

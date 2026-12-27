@@ -8,6 +8,7 @@ using cx::rt::forward_iterator_tag;
 using cx::rt::bidirectional_iterator_tag;
 using cx::rt::random_access_iterator_tag;
 using cx::rt::iterator_traits;
+using cx::rt::advance;
 // Actual output adapter: every assignment inserts one owned value.
 // No inferred range traversal or separate buffer.
 template<class Container> class front_insert_iterator {

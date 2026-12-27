@@ -943,3 +943,35 @@ vs produced `sum: (in a: int, in b: int) ->int={return a+b;}`, observer
 rc0 diagnostic only, no role pass or source product changes. Prior role
 incomplete4 plus new diagnostic3 separately preserved. No full Native
 generation.
+
+
+### CP60: verified bounded ordinary fieldwise, reverse view search and iterator advance
+
+The previous CP59 fieldwise ordinary compilation produced no plan because
+the selected freestanding route also sets the hosted environment bit.
+Actual CP60 route correction plus the existing exact eleven-path plan
+compiled in .552034007s, object2184B, telemetry1/2/2/2; eight exact
+width1/8 memory ranges, main71B, no calls/padding/SIMD, true internal link
+.277342658s (2 objects/6 relocations/4096B), target42 .012581172s.
+Two actual fallback compile controls had zero counters. Whole facts remain
+false; this is scoped ordinary Native only, not a Strict runtime admission.
+
+Actual reverse char view search direct6/6 and installed3/3, zero allocation.
+Actual finite iterator advance direct7/7 and installed3/3, unsupported
+distance/category and Strict refusals, contained invalid input SIGILL;
+positive7 matched maps/releases473B. Actual original main crossed advance
+to json.hpp6926:44 no viable string input-adapter call, rc1 3.954154217s;
+actual original formatter crossed rfind to cxfmt_cpp.cpp355:28 no viable
+assignment operator, rc1 2.345360131s; no objects, links or targets.
+Configured maintenance source exact19 paths,10 changed/9 retained,
+1 CXX+link18.410301352s, compiler36460712B, three unchanged stamps,
+matching install .660427495s/37151085B, shared52/vector4 unchanged.
+
+Original TranslationReader ordinary compiled34888B in 2.327243340s, but
+no API link/target; original memory initialization copy compiled73368B in
+2.646191221s, two project imports remain, no API link/target. Both exact
+observer/doc2 partitions are compile-accepted/API-pending. Hosted formatter
+inline-function correction actual targeted compile/link passed but target-6
+next old separate-statements newline assertion; candidate and prior role
+scope remain incomplete. Actual layout diagnostic used that hosted-unverified
+source. No full Native generation or Strict-runtime claim.

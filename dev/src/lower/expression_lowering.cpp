@@ -1,4 +1,5 @@
 #include "lower/function_lowering.h"
+#include "sema/native_strict_scope.h"
 
 #include <limits>
 #include <string>
@@ -1406,6 +1407,11 @@ Place FunctionLowering::member_place(lowir::Value object, const sema::ClassEntit
 
 RValue FunctionLowering::load_glvalue(const syntax::Expr& expr)
 {
+    // The exact checked leaf is consumed as a value, never a returned
+    // generic member pointer/reference. All other glvalues are unchanged.
+    if(const auto* p=lowering_.unexpected_plan_)
+        for(unsigned i=0;i<2;++i)if(p->leaves[i]==WithoutParentheses(&expr))
+            return lower_unexpected_local_read(*p,*p->leaves[i],i);
 	const sema::ExprFacts* facts = WithoutParentheses(&expr)->facts;
 	Place place = glvalue(expr);
 	// An atomic object's assignment or read-modify-write has the value it

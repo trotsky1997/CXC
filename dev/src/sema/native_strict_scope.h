@@ -33,9 +33,26 @@ struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEnt
 struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
+// Actual same-unit source identities: no general semantic or ABI recipe.
+struct NativeStrictUnexpectedPlan {
+    const FunctionEntity* function=nullptr;
+    const VariableEntity* source=nullptr;
+    const VariableEntity* destination=nullptr;
+    const FunctionEntity* constructor=nullptr;
+    const FunctionEntity* copy=nullptr;
+    const FunctionEntity* getter=nullptr;
+    const DataMember* parent=nullptr;
+    const DataMember* fields[2]={};
+    const syntax::Expr* initializer=nullptr;
+    const syntax::Expr* argument=nullptr;
+    const syntax::Expr* getter_calls[2]={};
+    const syntax::Expr* leaves[2]={};
+    const syntax::Expr* comparisons[2]={};
+};
 struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
+    std::vector<NativeStrictUnexpectedPlan> unexpected_local_plans;
     NativeAllocationSourceIdentity provisional_allocation;
     std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
@@ -117,6 +134,8 @@ struct NativeStrictScopeResult
 // coverage is a separate required obligation; this pass does not infer it.
 // builtin_begin/end is the source manager's physical compiler-owned range,
 // not a presumed path or #line spelling. Zero denotes no generated prelude.
+// Cheap structural candidate check before any ordinary source enrollment work.
+bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit&,const SemanticGraph&);
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
                                                const NativeStrictSummarySet* summaries=nullptr,

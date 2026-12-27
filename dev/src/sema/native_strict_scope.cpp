@@ -2946,5 +2946,26 @@ public:
     }
 };
 }
+bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const SemanticGraph& graph) {
+    // Cheap same-site shape filter, based only on actual selected type
+    // identities. Unrelated ordinary units run no Strict source pass.
+    const auto& observations=graph.unexpected_constraint_observations.rows();
+    if(observations.size()!=1||!observations[0].owner||!observations[0].consumed)return false;
+    for(const auto* d:tree.declarations) {
+        if(!d||d->kind!=syntax::DeclKind::Function)continue;
+        const auto& f=static_cast<const syntax::FunctionDecl&>(*d);
+        if(!f.body.body||f.body.body->items.size!=5)continue;
+        const auto* stmt=f.body.body->items[1];
+        if(!stmt||stmt->kind!=syntax::StmtKind::Declaration)continue;
+        const auto* local=static_cast<const syntax::DeclarationStmt*>(stmt)->declaration;
+        if(!local||local->kind!=syntax::DeclKind::Simple)continue;
+        const auto& decl=static_cast<const syntax::SimpleDecl&>(*local);
+        if(decl.declarators.size!=1||!decl.declarators[0].declared)continue;
+        const auto* e=decl.declarators[0].declared->entity;
+        if(e&&e->kind==EntityKind::Variable&&e->type&&e->type->cv==kConst&&
+           ClassOf(e->type)==observations[0].owner)return true;
+    }
+    return false;
+}
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);}
 }

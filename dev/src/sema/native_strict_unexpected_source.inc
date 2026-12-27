@@ -162,6 +162,10 @@
                    !same_type(guide->selected->type->canonical->params[0],x.argument))continue;
                 ++out_.unexpected_source_guides;
                 ++out_.unexpected_source_destinations;
+                NativeStrictUnexpectedPlan plan;
+                plan.function=fn;plan.source=sv;plan.destination=dv;plan.constructor=ctor;plan.copy=copy;
+                plan.getter=getter;plan.parent=outer;plan.fields[0]=(*fields)[0];plan.fields[1]=(*fields)[1];
+                plan.initializer=di;plan.argument=arg;
                 bool valid=true;
                 for(uint32_t i=0;i<2;++i) {
                     const auto* b=body[2+i];if(!b||b->kind!=StmtKind::If){valid=false;break;}
@@ -191,6 +195,7 @@
                        !unexpected_const_ref(receiver,dv->type)||!unexpected_direct_ref(callee,receiver)) {valid=false;break;}
                     uint64_t status=0;
                     if(!literal_int32(static_cast<const ValueStmt*>(branch.then_branch)->value,status)) {valid=false;break;}
+                    plan.getter_calls[i]=ce;plan.leaves[i]=leaf;plan.comparisons[i]=cond;
                     ++out_.unexpected_source_reads;
                 }
                 const auto* last=body[4];uint64_t status=0;
@@ -220,6 +225,7 @@
                 if(other||!found_ctor||!found_getter)continue;
                 out_.unexpected_source_demands+=2;
                 ++out_.unexpected_source_enrollments;
+                out_.unexpected_local_plans.push_back(plan);
                 unknown(di->location,"unexpected local source enrolled; fieldwise lowering and ABI proof remain unsupported");
             }
         }

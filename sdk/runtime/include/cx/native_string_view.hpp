@@ -156,6 +156,10 @@ public:
     constexpr size_type find_last_of(char c,size_type pos=npos) const noexcept {
         return find_last_of(basic_string_view(&c,1),pos);
     }
+    // The reverse search for a single byte is the same one-member set.
+    constexpr size_type rfind(char c,size_type pos=npos) const noexcept {
+        return find_last_of(c,pos);
+    }
     constexpr size_type find_first_not_of(char c,size_type pos=0) const noexcept {
         return find_first_not_of(basic_string_view(&c,1),pos);
     }

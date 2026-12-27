@@ -29,4 +29,44 @@ template<class T> struct iterator_traits<T*> {
     using iterator_category = random_access_iterator_tag;
 };
 
+
+// Finite selected advance: the actual SDK categories are canonical and
+// all admitted iterators use the Linux x64 signed pointer difference.
+// Live owner/range/reachability remain caller preconditions; the
+// category and distance checks do not prove arbitrary iterator safety.
+template<class Iterator, class Distance>
+constexpr void advance(Iterator& position, Distance displacement) {
+    using Traits = iterator_traits<Iterator>;
+    using Difference = typename Traits::difference_type;
+    using Category = typename Traits::iterator_category;
+    using PointerDifference = decltype(static_cast<const char*>(nullptr)
+                                     - static_cast<const char*>(nullptr));
+    static_assert(is_same<Difference, PointerDifference>::value,
+                  "selected advance requires the native signed pointer difference");
+    static_assert(is_same<Distance,int>::value ||
+                  is_same<Distance,PointerDifference>::value,
+                  "selected advance requires a signed int or pointer difference");
+    static_assert(is_same<Category,input_iterator_tag>::value ||
+                  is_same<Category,forward_iterator_tag>::value ||
+                  is_same<Category,bidirectional_iterator_tag>::value ||
+                  is_same<Category,random_access_iterator_tag>::value,
+                  "selected advance requires a supported iterator category");
+    // Both admitted source types convert exactly to PointerDifference.
+    Difference n = static_cast<Difference>(displacement);
+    if (n == 0) return; // no operation, including a null pointer at zero
+    if constexpr (is_same<Category,random_access_iterator_tag>::value) {
+        position += n;
+    } else if constexpr (is_same<Category,bidirectional_iterator_tag>::value) {
+        // Never negate n: even the signed minimum has no overflow here.
+        while (n > 0) { ++position; --n; }
+        while (n < 0) { --position; ++n; }
+    } else {
+        // The standard requires nonnegative displacement for these
+        // categories. Deterministic native contract failure before any
+        // iterator operation, not a silently successful no-op.
+        if (n < 0) __builtin_trap();
+        while (n > 0) { ++position; --n; }
+    }
+}
+
 } // namespace cx::rt

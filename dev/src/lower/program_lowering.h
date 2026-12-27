@@ -25,6 +25,7 @@ struct CArrayConstant;
 struct CInitializer;
 class Analyzer;
 struct ConstValue;
+struct NativeStrictUnexpectedPlan;
 }
 
 // Procedural source-to-LowIR lowering: the analyzed translation units,
@@ -86,6 +87,7 @@ const sema::FunctionEntity* OutermostFunction(const sema::FunctionEntity* functi
 // Work counters (spec section 9): they observe the lowering, never drive it.
 struct LoweringCounters
 {
+    telemetry::Counter unexpected_fieldwise_plans=0,unexpected_fieldwise_loads=0,unexpected_fieldwise_stores=0,unexpected_fieldwise_getter_reads=0;
 	telemetry::Counter units = 0;
 	telemetry::Counter functions = 0;
 	telemetry::Counter declarations = 0;
@@ -465,7 +467,8 @@ public:
         std::vector<ObjectSlotIdentity>* object_slots = nullptr,
         const std::unordered_set<const sema::VariableEntity*>* loan_slots = nullptr,
         const std::unordered_set<const syntax::Expr*>* integer_candidates=nullptr,
-        std::vector<IntegerOperationIdentity>* integer_operations=nullptr);
+        std::vector<IntegerOperationIdentity>* integer_operations=nullptr,
+        const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1545,6 +1548,9 @@ private:
     std::vector<ObjectSlotIdentity>* object_slot_identities_ = nullptr;
     const std::unordered_set<const sema::VariableEntity*>* loan_slot_entities_=nullptr;
     const std::unordered_set<const syntax::Expr*>* integer_candidate_entities_=nullptr;
+    const sema::NativeStrictUnexpectedPlan* unexpected_plan_=nullptr;
+    bool unexpected_copy_consumed_=false;
+    uint8_t unexpected_getter_mask_=0;
     std::vector<IntegerOperationIdentity>* integer_operation_identities_=nullptr;
 	struct CConstantDefinition
 	{
