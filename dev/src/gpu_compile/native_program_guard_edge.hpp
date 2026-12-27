@@ -20,26 +20,29 @@ struct NativeProgramGuardEdge {
     unsigned blocks=0,edges=0;
     bool observed()const{return error==nullptr;}
 };
-inline NativeProgramGuardEdge observe_native_program_guard_edge(
-        const lowir::FunctionBody& b,const NativeProgramReadSite& site,
-        lowir::InstId provider,lowir::InstId tag,
-        const LowirCfg& cfg,const DominatorResult& dom,
-        const LowirUseDef& input,const UseDefIndex& uses) {
+// Graph context exists only within the const batch function below. Exposing
+// a reusable result outside that lexical scope would permit stale IR.
+namespace native_program_guard_detail {
+struct Graph {
+    const char* error="cfg";
+    std::array<unsigned,128> owner{},position{};
+    std::array<std::array<bool,64>,64> actual{};
+    unsigned edges=0;
+};
+inline Graph build(const lowir::FunctionBody& b,const LowirCfg& cfg,
+                   const DominatorResult& dom,const LowirUseDef& input) {
     using namespace lowir;
-    const auto fail=[](const char* why){NativeProgramGuardEdge out;out.error=why;return out;};
-    const auto read=site.field.instruction;
+    const auto fail=[](const char* why){Graph r;r.error=why;return r;};
     const unsigned n=b.instructions.size(),blocks=b.layout.size();
-    if(!n||n>128||!blocks||blocks>64||blocks!=b.blocks.size()||
-        provider>=n||tag>=n||read>=n||site.guard_bit>1||site.callee==kNoId||site.boolean_getter==kNoId)
-        return fail("identity");
+    if(!n||n>128||!blocks||blocks>64||blocks!=b.blocks.size())return fail("identity");
+    Graph out;
     if(cfg.entry!=0||cfg.block_ids!=b.layout||cfg.block_to_dense.size()!=blocks||
         cfg.predecessor_offsets.size()!=blocks+1||cfg.predecessor_offsets.front()!=0||
         cfg.predecessor_offsets.back()!=cfg.predecessors.size()||cfg.predecessors.size()>128||
         dom.dominators.size()!=blocks||dom.reachable.size()!=blocks||input.instruction_ids.size()!=n)
         return fail("cfg");
-    std::array<unsigned,128> owner{},position{};
+    auto& owner=out.owner;auto& position=out.position;auto& actual=out.actual;
     owner.fill(64);position.fill(128);
-    std::array<std::array<bool,64>,64> actual{};
     unsigned placed=0,edge_count=0;
     const auto edge=[&](unsigned source,Value dest) {
         if(!dest.is(ValueKind::Block)||dest.index>=blocks)return false;
@@ -76,6 +79,24 @@ inline NativeProgramGuardEdge observe_native_program_guard_edge(
         }
         for(unsigned from=0;from<blocks;++from)if(seen[from]!=actual[from][to])return fail("cfg");
     }
+    out.error=nullptr;out.edges=edge_count;return out;
+}
+inline NativeProgramGuardEdge observe_read(
+        const lowir::FunctionBody& b,const NativeProgramReadSite& site,
+        lowir::InstId provider,lowir::InstId tag,
+        const LowirCfg& cfg,const DominatorResult& dom,
+        const LowirUseDef& input,const UseDefIndex& uses,const Graph& graph,bool* used_graph=nullptr) {
+    using namespace lowir;
+    const auto fail=[](const char* why){NativeProgramGuardEdge out;out.error=why;return out;};
+    const auto read=site.field.instruction;
+    const unsigned n=b.instructions.size(),blocks=b.layout.size();
+    if(!n||n>128||!blocks||blocks>64||blocks!=b.blocks.size()||
+        provider>=n||tag>=n||read>=n||site.guard_bit>1||site.callee==kNoId||site.boolean_getter==kNoId)
+        return fail("identity");
+    if(graph.error)return fail(graph.error);
+    if(used_graph)*used_graph=true;
+    const auto& owner=graph.owner;const auto& position=graph.position;
+    const auto& actual=graph.actual;const auto edge_count=graph.edges;
     const auto& p=b.instructions[provider];const auto& t=b.instructions[tag];
     const auto& rd=b.instructions[read];
     if(p.op!=Opcode::Call||!(p.ops[0]==Value::symbol(site.callee))||
@@ -131,6 +152,53 @@ inline NativeProgramGuardEdge observe_native_program_guard_edge(
     out.from=b.layout[from];out.continuation=b.layout[next];out.read_block=b.layout[read_node];
     out.blocks=blocks;out.edges=edge_count;out.caller=site.caller;out.provider_call=provider;
     out.tag_call=tag;out.read=read;out.owner=site.destination;out.guard_bit=site.guard_bit;return out;
+}
+
+} // namespace native_program_guard_detail
+
+// Scalar compatibility is the exact same independent predicate, with
+// one fresh graph. A batch never persists its private graph beyond
+// this call, and receives one immutable body and one actual facts set.
+inline NativeProgramGuardEdge observe_native_program_guard_edge(
+        const lowir::FunctionBody& b,const NativeProgramReadSite& site,
+        lowir::InstId provider,lowir::InstId tag,
+        const LowirCfg& cfg,const DominatorResult& dom,
+        const LowirUseDef& input,const UseDefIndex& uses) {
+    const auto graph=native_program_guard_detail::build(b,cfg,dom,input);
+    return native_program_guard_detail::observe_read(b,site,provider,tag,cfg,dom,input,uses,graph);
+}
+struct NativeProgramGuardRequest {
+    NativeProgramReadSite site;
+    lowir::InstId provider=lowir::kNoId,tag=lowir::kNoId;
+};
+struct NativeProgramGuardBatch {
+    const char* error="identity";
+    std::array<NativeProgramGuardEdge,6> rows{};
+    unsigned graph_builds=0,guard_checks=0,reuses=0;
+};
+inline NativeProgramGuardBatch observe_native_program_guard_batch(
+        const lowir::FunctionBody& b,lowir::SymbolId caller,
+        const std::array<NativeProgramGuardRequest,6>& requests,
+        const LowirCfg& cfg,const DominatorResult& dom,
+        const LowirUseDef& input,const UseDefIndex& uses) {
+    NativeProgramGuardBatch out;
+    if(caller==lowir::kNoId)return out;
+    for(unsigned i=0;i<requests.size();++i) {
+        if(requests[i].site.caller!=caller)return out;
+        for(unsigned j=0;j<i;++j)
+            if(requests[i].site.field.instruction==requests[j].site.field.instruction)return out;
+    }
+    const auto graph=native_program_guard_detail::build(b,cfg,dom,input);
+    ++out.graph_builds;out.error=graph.error;
+    unsigned used=0;
+    for(unsigned i=0;i<requests.size();++i) {
+        const auto& r=requests[i];bool used_graph=false;
+        out.rows[i]=native_program_guard_detail::observe_read(b,r.site,r.provider,r.tag,cfg,dom,input,uses,graph,&used_graph);
+        // Count actual read-predicate invocations; reuse only a successfully
+        // validated graph, never the previous read's outcome.
+        ++out.guard_checks;if(used_graph&&used++)++out.reuses;
+    }
+    return out;
 }
 
 } }

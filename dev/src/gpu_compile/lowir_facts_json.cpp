@@ -295,8 +295,15 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         NativeProgramCallerMemoryInput memory_input{};
         std::array<NativeProgramNormalRegionContext,6> normal_context{};
         unsigned memory_rows=0;bool memory_prerequisites=true;
+        struct GuardReadObservation {
+            const lowir::Function* f;const LowirFunctionFacts* ff;
+            bool callee,read,accessor_observed,provider_guard,eligible;
+            unsigned calls,tag_calls;lowir::InstId call,tag_call;
+            const NativeProgramProviderWrites* selected_provider;
+            const NativeProgramTagRead* selected_tag;
+        };
+        std::vector<GuardReadObservation> observations;
         for(size_t n=0;n<u.reads.size();++n) {
-            if(n&&!write_report(output,','))return false;
             const auto& r=u.reads[n];const auto* f=group_definition(program,r.caller);
             const auto* callee=group_definition(program,r.callee);const auto* ff=group_facts(facts,r.caller);
             bool read=false;unsigned calls=0;lowir::InstId call=lowir::kNoId;
@@ -334,9 +341,42 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                     ++tag_calls;tag_call=arg.instruction;
                 }
             }
+            const bool eligible=f&&ff&&read&&calls==1&&tag_calls==1&&provider_guard&&accessor_observed&&
+                ff->cfg_stage.state==FactState::computed&&ff->cfg_stage.completed&&
+                ff->dominance_stage.state==FactState::computed&&ff->dominance_stage.completed&&
+                ff->use_def_stage.state==FactState::computed&&ff->use_def_stage.completed&&
+                ff->eh_regions.markers.empty()&&ff->exception_flow.paths.empty()&&ff->exception_flow.issues.empty()&&
+                ff->cleanup_exits.rows.empty()&&!ff->cleanup_exits.truncated;
+            observations.push_back({f,ff,callee!=nullptr,read,accessor_observed,provider_guard,eligible,
+                calls,tag_calls,call,tag_call,selected_provider,selected_tag});
+        }
+        NativeProgramGuardBatch guard_batch;
+        bool shared=observations.size()==6;
+        std::array<NativeProgramGuardRequest,6> requests{};
+        for(unsigned i=0;shared&&i<6;++i) {
+            const auto& row=observations[i];const auto& base=observations.front();
+            if(!row.eligible||row.f!=base.f||row.ff!=base.ff||u.reads[i].caller!=u.reads.front().caller)shared=false;
+            else requests[i]={u.reads[i],row.call,row.tag_call};
+        }
+        if(shared) {
+            const auto& base=observations.front();const auto& ff=*base.ff;
+            guard_batch=observe_native_program_guard_batch(*base.f->body,u.reads.front().caller,requests,
+                ff.cfg,ff.dominance,ff.use_def_input,ff.use_def);
+            // A refused identity batch has no graph; retain independent scalar
+            // diagnostics rather than claim shared context or skip checks.
+            if(!guard_batch.graph_builds)shared=false;
+        }
+        unsigned guard_builds=guard_batch.graph_builds,guard_checks=guard_batch.guard_checks,
+            guard_reuses=guard_batch.reuses;
+        for(size_t n=0;n<u.reads.size();++n) {
+            if(n&&!write_report(output,','))return false;
+            const auto& r=u.reads[n];const auto& row=observations[n];
+            const auto read=row.read,provider_guard=row.provider_guard,accessor_observed=row.accessor_observed;
+            const auto calls=row.calls,tag_calls=row.tag_calls;const auto call=row.call,tag_call=row.tag_call;
+            const auto* selected_provider=row.selected_provider;const auto* selected_tag=row.selected_tag;
             if(!write_report(output,"{\"caller\":",r.caller,",\"callee\":",r.callee,
                 ",\"line\":",r.location.line,",\"column\":",r.location.column,
-                ",\"destinationSlot\":",r.destination,",\"calleeDefinition\":",callee?"true":"false",
+                ",\"destinationSlot\":",r.destination,",\"calleeDefinition\":",row.callee?"true":"false",
                 ",\"fixedFrameReadObserved\":",read?"true":"false",
                 ",\"matchingDirectDestinationCalls\":",calls,",\"call\":"))return false;
             if(!id_or_null(output,calls==1?call:lowir::kNoId)||!write_report(output,",\"field\":")||
@@ -347,14 +387,11 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                     ",\"matchingOwnerCalls\":",tag_calls,",\"call\":")||
                 !id_or_null(output,tag_calls==1?tag_call:lowir::kNoId)||!write_report(output,"}"))return false;
             NativeProgramGuardEdge guard;
-            if(f&&ff&&read&&calls==1&&tag_calls==1&&provider_guard&&accessor_observed&&
-                ff->cfg_stage.state==FactState::computed&&ff->cfg_stage.completed&&
-                ff->dominance_stage.state==FactState::computed&&ff->dominance_stage.completed&&
-                ff->use_def_stage.state==FactState::computed&&ff->use_def_stage.completed&&
-                ff->eh_regions.markers.empty()&&ff->exception_flow.paths.empty()&&ff->exception_flow.issues.empty()&&
-                ff->cleanup_exits.rows.empty()&&!ff->cleanup_exits.truncated)
-                guard=observe_native_program_guard_edge(*f->body,r,call,tag_call,ff->cfg,ff->dominance,ff->use_def_input,ff->use_def);
-            else guard.error="unavailable-prerequisite";
+            if(shared)guard=guard_batch.rows[n];
+            else if(row.eligible) {
+                ++guard_builds;++guard_checks;const auto& ff=*row.ff;
+                guard=observe_native_program_guard_edge(*row.f->body,r,call,tag_call,ff.cfg,ff.dominance,ff.use_def_input,ff.use_def);
+            }else guard.error="unavailable-prerequisite";
             if(memory_rows<memory_input.size()&&guard.observed()&&selected_provider&&selected_tag) {
                 memory_input[memory_rows]={r,call,tag_call};
                 normal_context[memory_rows]={*selected_provider,*selected_tag,guard};
@@ -370,7 +407,8 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 !write_report(output,",\"readBlock\":")||!id_or_null(output,guard.read_block)||
                 !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
         }
-        if(!write_report(output,"]"))return false;
+        if(!write_report(output,"],\"guardGraphReuse\":{\"graphBuilds\":",guard_builds,
+            ",\"guardChecks\":",guard_checks,",\"reuse\":",guard_reuses,'}'))return false;
         NativeProgramNormalRegions normal;
         NativeProgramCallerMemory memory;
         if(!u.reads.empty()) {
