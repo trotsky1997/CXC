@@ -160,6 +160,12 @@ struct NativeStrictReport {
         grouped_expected_candidate_caller_captured=false,grouped_expected_candidate_bridge_observed=false,
         grouped_expected_candidate_preopt_observed=false;
     std::string grouped_expected_candidate_failure="no-candidate";
+    bool grouped_expected_candidate_machine_attempted=false,grouped_expected_candidate_machine_completed=false;
+    std::string grouped_expected_candidate_machine_failure="no-candidate-machine";
+    std::size_t grouped_expected_candidate_machine_abi_functions=0,grouped_expected_candidate_machine_abi_calls=0,grouped_expected_candidate_machine_abi_parameters=0,
+        grouped_expected_candidate_machine_abi_returns=0,grouped_expected_candidate_machine_register_arguments=0,grouped_expected_candidate_machine_stack_arguments=0,
+        grouped_expected_candidate_machine_stack_argument_bytes=0,grouped_expected_candidate_machine_provider_own_entries=0,grouped_expected_candidate_machine_mir_instructions=0,
+        grouped_expected_candidate_machine_retained=0,grouped_expected_candidate_machine_pruned=0;
     std::size_t grouped_expected_candidate_provider_definitions=0,grouped_expected_candidate_caller_definitions=0,
         grouped_expected_candidate_owners=0,grouped_expected_candidate_reads=0,grouped_expected_candidate_calls=0;
     std::size_t grouped_expected_caller_source_definitions=0,grouped_expected_caller_source_roles=0,grouped_expected_caller_source_external_providers=0,
@@ -738,6 +744,23 @@ struct NativeStrictReport {
             << ",\"groupedExpectedCandidateOwners\":" << grouped_expected_candidate_owners
             << ",\"groupedExpectedCandidateReads\":" << grouped_expected_candidate_reads
             << ",\"groupedExpectedCandidateCalls\":" << grouped_expected_candidate_calls
+            << ",\"groupedExpectedCandidateMachineAttempted\":" << (grouped_expected_candidate_machine_attempted?"true":"false")
+            << ",\"groupedExpectedCandidateMachineCompleted\":" << (grouped_expected_candidate_machine_completed?"true":"false")
+            << ",\"groupedExpectedCandidateMachineFailure\":";
+        if(grouped_expected_candidate_machine_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_machine_failure);
+        out
+            << ",\"groupedExpectedCandidateMachineAbiFunctions\":" << grouped_expected_candidate_machine_abi_functions
+            << ",\"groupedExpectedCandidateMachineAbiCalls\":" << grouped_expected_candidate_machine_abi_calls
+            << ",\"groupedExpectedCandidateMachineAbiParameters\":" << grouped_expected_candidate_machine_abi_parameters
+            << ",\"groupedExpectedCandidateMachineAbiReturns\":" << grouped_expected_candidate_machine_abi_returns
+            << ",\"groupedExpectedCandidateMachineRegisterArguments\":" << grouped_expected_candidate_machine_register_arguments
+            << ",\"groupedExpectedCandidateMachineStackArguments\":" << grouped_expected_candidate_machine_stack_arguments
+            << ",\"groupedExpectedCandidateMachineStackArgumentBytes\":" << grouped_expected_candidate_machine_stack_argument_bytes
+            << ",\"groupedExpectedCandidateMachineProviderOwnEntries\":" << grouped_expected_candidate_machine_provider_own_entries
+            << ",\"groupedExpectedCandidateMachineMirInstructions\":" << grouped_expected_candidate_machine_mir_instructions
+            << ",\"groupedExpectedCandidateMachineRetained\":" << grouped_expected_candidate_machine_retained
+            << ",\"groupedExpectedCandidateMachinePruned\":" << grouped_expected_candidate_machine_pruned
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

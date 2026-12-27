@@ -332,6 +332,11 @@ int main(int argc, char** argv) {
     declarations.grouped_expected_candidate_caller_definitions=2;
     declarations.grouped_expected_candidate_reads=6;
     declarations.grouped_expected_candidate_calls=8;
+    declarations.grouped_expected_candidate_machine_attempted=true;
+    declarations.grouped_expected_candidate_machine_completed=true;
+    declarations.grouped_expected_candidate_machine_failure.clear();
+    declarations.grouped_expected_candidate_machine_abi_functions=5;
+    assert(!declarations.accepted());
     assert(!declarations.accepted());
     std::ostringstream declaration_output;
     assert(declarations.write(declaration_output));
@@ -374,6 +379,10 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedCandidatePreoptObserved\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidateFailure\":null")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidateCalls\":8")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateMachineAttempted\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateMachineCompleted\":true")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateMachineFailure\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedCandidateMachineAbiFunctions\":5")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));

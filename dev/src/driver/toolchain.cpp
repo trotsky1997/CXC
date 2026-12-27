@@ -4408,6 +4408,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 "grouped expected local Program preopt observed; machine, ELF, ABI and final admission remain unsupported";
             strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
         }
+        if(strict.grouped_expected_candidate_machine_attempted) {
+            const auto message=strict.grouped_expected_candidate_machine_completed?
+                std::string("grouped expected private machine selection completed; physical ELF, ABI and final admission remain unsupported"):
+                "grouped expected private Strict backend refusal: "+strict.grouped_expected_candidate_machine_failure;
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
         if(!expected_collection.caller_source_checked)
             strict.findings.push_back({"CXN0001","grouped expected caller source collection incomplete",input->name,0,0,true});
         // Still a rejected source-only transaction, not verified lowering.
@@ -4473,6 +4479,39 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                     expected_collection.candidate_failure=cxc::gpu_compile::native_program_source_bridge_preopt(program,bridge,seal);
                                     strict.grouped_expected_candidate_preopt_observed=expected_collection.candidate_failure==nullptr;
                                     strict.grouped_expected_candidate_calls=seal.count;
+                                    if(strict.grouped_expected_candidate_preopt_observed&&builder&&stats.strict_machine&&
+                                       invocation.optimizer.level==0&&!streaming&&eh_model==native::EhModel::Course) {
+                                        // O0 optimize_unit is an actual no-op. The same joined
+                                        // live Program and already-verified provider own-entry
+                                        // identities feed the existing Strict backend unchanged.
+                                        // No ordinary caller-ABI observation flag, no fallback.
+                                        optimize_unit(program,invocation,eh_model,options.language);
+                                        for(unsigned i=0;i<bridge.providers.size();++i)
+                                            stats.expected_provider_abi[i].function=bridge.providers[i];
+                                        strict.grouped_expected_candidate_machine_attempted=true;
+                                        native::object::ObjectFile staged;
+                                        staged.path=input->name;staged.assembly_text=false;
+                                        try {
+                                            builder->finish(staged);
+                                            strict.grouped_expected_candidate_machine_completed=true;
+                                            strict.grouped_expected_candidate_machine_failure.clear();
+                                        }catch(const native::BackendError& e) {
+                                            strict.grouped_expected_candidate_machine_failure=e.what();
+                                        }
+                                        strict.grouped_expected_candidate_machine_abi_functions=stats.abi_functions;
+                                        strict.grouped_expected_candidate_machine_abi_calls=stats.abi_calls;
+                                        strict.grouped_expected_candidate_machine_abi_parameters=stats.abi_parameter_checks;
+                                        strict.grouped_expected_candidate_machine_abi_returns=stats.abi_return_checks;
+                                        strict.grouped_expected_candidate_machine_register_arguments=stats.abi_register_arguments;
+                                        strict.grouped_expected_candidate_machine_stack_arguments=stats.abi_stack_arguments;
+                                        strict.grouped_expected_candidate_machine_stack_argument_bytes=stats.abi_stack_argument_bytes;
+                                        strict.grouped_expected_candidate_machine_provider_own_entries=stats.expected_provider_abi_entries;
+                                        strict.grouped_expected_candidate_machine_mir_instructions=stats.select.mir_instructions;
+                                        strict.grouped_expected_candidate_machine_retained=stats.retained_machine_ranges.size();
+                                        strict.grouped_expected_candidate_machine_pruned=stats.pruned_machine_symbols.size();
+                                        // staged is discarded regardless of the actual backend
+                                        // result. No writer, physical proof, or final admission.
+                                    }
                                 }else expected_collection.candidate_failure="candidate-preopt-evaluation-unavailable";
                             }
                         }
