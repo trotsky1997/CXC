@@ -70,4 +70,16 @@ constexpr void advance(Iterator& position, Distance displacement) {
     }
 }
 
+
+// Return the displaced iterator value using the already selected
+// signed/category-aware advance. The caller supplies a live reachable
+// range and a representable difference; copying an input iterator
+// does not establish independent single-pass traversal or lifetime.
+template<class Iterator>
+constexpr Iterator next(Iterator position,
+                        typename iterator_traits<Iterator>::difference_type count=1) {
+    cx::rt::advance(position,count);
+    return position;
+}
+
 } // namespace cx::rt

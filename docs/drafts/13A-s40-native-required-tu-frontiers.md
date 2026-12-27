@@ -1095,3 +1095,38 @@ to std::move(gap) source395:23 undeclared (no direct utility include),
 rc1 2.334491893s; one actual original main crossed is_base_of to
 json.hpp14228:25 std::next undeclared, rc1 4.139297790s. Both no
 objects/link/target. No new Strict runtime proof or full Native generation.
+
+
+### CP65: bounded retained8 composition and iterator next; machine emission pending
+
+Actual coherent19 paths all changed,6 CXX+link22.036031633s compiler
+36530416B/stamps3 unchanged; selected install .664219186s/37224893B,
+shared52/vector4. Physical producer explicitly includes incomplete
+machine8 witness. Actual host machine20/report target0, compile-link
+1.328535559s132080B and 1.665378551s163144B. Actual Strict first
+positive rc1 1.366743065s, no object/typed/deps/facts emitted.
+In-memory validatedLowIR/Machine/Object/ABI true, machine71B20instr,
+4 regions/2loads/4stores/2compares/4branches/3returns, staged2184B,
+errors0/accepted false. Exact legacy checked_body_and_object predicate
+!unexpected_source_enrollments still conflicts with observed enrollment1.
+No physical emitted object, link/target, negative control runs or
+runtime admission; exact incomplete8 source and raw separate. No retry.
+
+Independent actual retained8 composition3/3, consumer3.217942628s
+276712B/94 IDs346995B; internal link2.369002731s/25obj8482 relocs
+10629 checked/233856B; target42 .289033190s,74 matched map/releases
+47786B. Actual ten project edges,270 scoped matching weak material,
+three literal references, selected additive headers/TLS,8 copy rows,
+3 init/1 local/1 stack and range/invalid/uncertain/unplaced cases.
+Prior pending copy-lifetime/init/local-decoder two paths each now
+bounded real proof, no provider replay, no full analyzer/blanket ABI.
+
+Actual iterator next direct6/6 installed3/3 target42, six matched
+maps/releases390B, original and returned iterator counts verified.
+One original main advanced to json.hpp14334:38 std::reverse_iterator<Base>
+undeclared, rc1 4.081387893s, no object/link/target. Exact utility
+include boundary20906→20925B and one actual original layout causal
+compile11.888061992s rc1 source397:9 advance(out.gaps[i]) no viable
+function; no object/link/target, no new formatter proof.
+Original line splice ordinary40200B accepted2.295841400s, separate
+compile-accepted/API pending2, no link/target. No full Native generation.
