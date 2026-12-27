@@ -1987,6 +1987,7 @@ bool FunctionLowering::lower_expected_provider_return(const syntax::ValueStmt& s
         observed.symbol=symbol;observed.parameter=source.storage.index;
         observed.source_temp=scalar.value.index;
         observed.location=lowering_.debug_location(stmt.location);observed.error=is_error;
+        if(is_error)observed.enum_bits=p.enumerator->facts->value;
     }
     const auto put=[&](const Place& place,const RValue& value,lowir::Type t,uint64_t off,unsigned depth,bool tag) {
         if(value.type!=t||place.is_atomic||place.is_volatile||place.bit_int_width)error();

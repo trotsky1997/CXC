@@ -1,3 +1,4 @@
+#include "gpu_compile/native_program_provider_writes.hpp"
 // SPDX-License-Identifier: Apache-2.0
 #include "gpu_compile/lowir_facts.hpp"
 #include "gpu_compile/native_strict_lifetime_policy.hpp"
@@ -200,7 +201,19 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 if(j&&!write_report(output,','))return false;
                 if(!group_field_json(output,r.stores[j]))return false;
             }
-            if(!write_report(output,"]}"))return false;
+            if(!write_report(output,"]"))return false;
+            NativeProgramProviderWrites summary;
+            if(facts_row&&facts_row->use_def_stage.state==FactState::computed&&facts_row->use_def_stage.completed&&
+                facts_row->cfg_stage.state==FactState::computed&&facts_row->cfg_stage.completed)
+                summary=observe_native_program_provider_writes(program,r,facts_row->use_def_input,facts_row->use_def);
+            else summary.error="unavailable-analysis";
+            if(!write_report(output,",\"normalCompletion\":{\"observed\":",summary.observed()?"true":"false",
+                ",\"failure\":"))return false;
+            if(summary.error) {if(!quote(output,summary.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"return\":")||!id_or_null(output,summary.returned)||
+                !write_report(output,",\"coveredInstructions\":",summary.covered_instructions,
+                 ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
         }
         if(!write_report(output,"],\"reads\":["))return false;
         for(size_t n=0;n<u.reads.size();++n) {

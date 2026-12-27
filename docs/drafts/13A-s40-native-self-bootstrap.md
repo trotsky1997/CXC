@@ -2116,3 +2116,27 @@ promotion or legacy shim. Pointer-origins causal seed emplace crossed,
 next pair comparator functional_core.hpp12:16–19 rc1 2.603527876s no
 obj/link/target. Separate exact3 incomplete, no solver or GPU.
 No whole Native generation.
+
+
+### CP86: actual normal-completion provider writes observation
+
+New exact host unit compile/link2.877500653s image1305440B, target0
+.022708900s, actual stdout two positive shapes and 14 mutation refusals
+PASS. Seven exact source/test/doc changes, matching 7 CXX+link
+21.303145233s compiler36957904B stamps3 unchanged; SDK37676658B
+.680597569s. One new group metadata compile .902211435s combined
+4584B report140445B, actual three provider rows symbol1/2/3 slot0
+sourceTemp2 sig0/1/2 indirect exclusive ptr8 object24 void. Actual
+eight scalar stores unchanged; normalCompletion observed true and
+failure null all: return10/coveredInstructions11/coveredUses10/regions3
+twice, value return7/instructions8/uses7/regions2. This is normal
+completion write observation only: no caller initialization or general
+lifetime/Strict/ABI; no new physical/link/target or old preflight replay.
+
+Actual source_input original35736B7.082395098s on immutable CP85,
+53 inputs175093B, genuine six selected FILE functions and no project
+UND; file/pipe/actual API/caller migration13 still unverified, provider
+compile-only2 separate. Corrected original pointer_origins
+197312B2.522505165s86 IDs361548B,35 UND and solve_flow project import,
+strong T; exact3 compile-only pending actual solver/API. No full solver,
+whole analyzer, GPU or Native generation.

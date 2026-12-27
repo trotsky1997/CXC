@@ -19,6 +19,7 @@ struct NativeProgramProviderSite {
     lowir::TempId source_temp=lowir::kNoId;
     lowir::DebugLocation location{};
     bool error=false;
+    uint64_t enum_bits=0; // Actual selected typed enumerator, only for error.
     unsigned count=0;
     std::array<NativeProgramFieldSite,3> stores{};
 };
