@@ -346,6 +346,73 @@
         expected_provider_alias_prototypes_[i]=f;
         ++out_.expected_provider_alias_prototypes;
     }
+    const Scope* expected_provider_assertion_namespace(const Name* n) {
+        if(!n||n->global||n->dependent_qualifier||n->typename_keyword||n->components.size!=2)return nullptr;
+        const auto& first=n->components[0];const auto& last=n->components[1];
+        if(first.kind!=NameComponentKind::Identifier||first.template_keyword||first.has_arguments||
+           last.kind!=NameComponentKind::Identifier||last.template_keyword)return nullptr;
+        const auto* entry=graph_.names.find(graph_.global,first.identifier);
+        const auto* b=entry?entry->type:nullptr;
+        if(!b||b->kind!=BindingKind::Namespace||!b->entity||b->entity->kind!=EntityKind::Namespace||
+           b->declared_in!=graph_.global||b->entity->owner!=graph_.global||b->entity->name!=first.identifier)return nullptr;
+        const auto* ns=static_cast<const NamespaceEntity*>(b->entity);
+        return ns->scope&&ns->scope->entity==ns&&ns->scope->parent==graph_.global?ns->scope:nullptr;
+    }
+    bool expected_provider_assertion_arg(const TemplateArgument& arg,const Type* actual) {
+        if(arg.pack)return false;
+        const Name* n=nullptr;
+        if(arg.type&&!arg.expression)n=transform_name(arg.type);
+        else if(!arg.type&&arg.expression&&arg.expression->kind==ExprKind::Id)n=static_cast<const IdExpr*>(arg.expression)->name;
+        const auto* ns=expected_provider_assertion_namespace(n);
+        if(!ns||n->last().has_arguments)return false;
+        const auto* entry=graph_.names.find(ns,n->last().identifier);
+        const auto* b=entry?entry->type:nullptr;
+        if(!b||b->declared_in!=ns||!b->entity||
+           (b->kind!=BindingKind::TypeAlias&&b->kind!=BindingKind::Type)||
+           !binding_identity(b)||!same_type(b->type,actual))return false;
+        if(b->entity->owner==ns&&!b->introduced_by_using)return true;
+        // The actual selected cstdint exposes its global U64 typedef
+        // through a namespace using-declaration. Check that same binding
+        // identity, not a coincidentally equal written integer type.
+        if(!b->introduced_by_using||b->kind!=BindingKind::TypeAlias||
+           b->entity->owner!=graph_.global||!wide_unsigned(actual))return false;
+        const auto* origin=graph_.names.find(graph_.global,n->last().identifier);
+        const auto* ob=origin?origin->type:nullptr;
+        return ob&&ob->kind==BindingKind::TypeAlias&&ob->declared_in==graph_.global&&
+            ob->entity==b->entity&&binding_identity(ob)&&same_type(ob->type,b->type);
+    }
+    bool expected_provider_identity_assertion(const StaticAssertDecl& d,const Scope* lexical) {
+        const auto* q=expected_provider_primary_[0];const auto* b=expected_provider_result_alias_;
+        if(!q||!b||summaries_||out_.expected_provider_declaration_aliases!=2||
+           out_.expected_provider_alias_prototypes!=2||out_.expected_provider_identity_assertions||
+           !lexical||lexical!=graph_.global||d.has_message||!d.condition||
+           d.condition->kind!=ExprKind::BuiltinTrait)return false;
+        const auto& trait=static_cast<const BuiltinTraitExpr&>(*d.condition);
+        const auto* f=trait.facts;
+        const auto* observation=graph_.class_identity_assertion_observations.find(&trait);
+        const auto* result=q->owner;
+        if(trait.trait!=GnuTrait::IsSame||trait.types.size!=2||trait.operand||!f||
+           f->category!=ValueCategory::PRValue||!(f->flags&kFolded)||f->value!=1||!f->type||
+           f->type->kind!=TypeKind::Fundamental||f->type->fundamental!=FundamentalType::Bool||f->type->cv||
+           !observation||observation->assertion!=&d||observation->scope!=lexical||observation->bits!=1||
+           !same_type(observation->result,f->type)||!same_type(observation->first,result->type)||
+           !same_type(observation->second,result->type)||!same_type(observation->first,b->type))return false;
+        const auto* alias=transform_name(trait.types[0]);
+        const auto* written=transform_name(trait.types[1]);
+        const auto* ns=expected_provider_assertion_namespace(alias);
+        const auto* primary=result->templ?result->templ->pattern:nullptr;
+        const auto* primary_ns=expected_provider_assertion_namespace(written);
+        if(!ns||ns!=b->declared_in||alias->last().has_arguments||alias->last().identifier!=b->name||
+           !primary||primary_ns!=primary->owner||!written->last().has_arguments||
+           written->last().identifier!=primary->name||written->last().arguments.size!=2)return false;
+        const auto* alias_entry=graph_.names.find(ns,alias->last().identifier);
+        const auto* primary_entry=graph_.names.find(primary_ns,written->last().identifier);
+        if(!alias_entry||alias_entry->type!=b||!primary_entry||!primary_entry->tag||
+           !IsClassTemplate(primary_entry->tag)||primary_entry->tag->entity!=primary||
+           !expected_provider_assertion_arg(written->last().arguments[0],expected_provider_primary_[0]->argument)||
+           !expected_provider_assertion_arg(written->last().arguments[1],expected_provider_primary_[1]->argument))return false;
+        ++out_.expected_provider_identity_assertions;return true;
+    }
     bool unexpected_enrolled_alias(const Binding* b) {
         const auto* p=unexpected_enrolled_;
         if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||

@@ -54,6 +54,48 @@ private:
     std::vector<const Type*> types;
 };
 
+// Exact actual concrete class IsSame fold and successful namespace
+// static_assert observation; no forced type/body evaluation.
+struct ClassIdentityAssertionObservation {
+    const Type* first=nullptr;
+    const Type* second=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0;
+    const syntax::Decl* assertion=nullptr;
+    const Scope* scope=nullptr;
+};
+struct ClassIdentityAssertionObservations {
+    const ClassIdentityAssertionObservation* find(const void* site)const {
+        if(!site)return nullptr;
+        const auto i=sites.find(site);
+        return i==PointerMap::kMissing||!rows[i].first?nullptr:&rows[i];
+    }
+    void remember_fold(const void* site,const Type* first,const Type* second,const Type* result,uint64_t bits) {
+        if(!site||!first||!second||!result||!first->canonical||!second->canonical||!result->canonical||bits>1)return;
+        first=first->canonical;second=second->canonical;result=result->canonical;
+        const auto i=sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            auto& old=rows[i];if(old.first!=first||old.second!=second||old.result!=result||old.bits!=bits)old={};
+            return;
+        }
+        if(rows.size()>=PointerMap::kMissing)return;
+        sites.set(site,static_cast<uint32_t>(rows.size()));
+        rows.push_back({first,second,result,bits});
+    }
+    void remember_assertion(const void* site,const syntax::Decl* assertion,const Scope* scope,const Type* result,uint64_t bits) {
+        const auto i=sites.find(site);
+        if(i==PointerMap::kMissing)return;
+        auto& old=rows[i];
+        if(!old.first)return;
+        if(!assertion||!scope||!result||old.result!=result->canonical||old.bits!=bits||
+           (old.assertion&&(old.assertion!=assertion||old.scope!=scope))) {old={};return;}
+        old.assertion=assertion;old.scope=scope;
+    }
+private:
+    PointerMap sites;
+    std::vector<ClassIdentityAssertionObservation> rows;
+};
+
 // Exact actual trivial-copy fold and selected base observations only.
 // A reused site with differing semantic identity is permanently unusable.
 struct TrivialCopyFold {
@@ -396,6 +438,7 @@ struct SemanticGraph
 	LogicalOrBaseObservations logical_or_bases;
     const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
     TrivialCopyObservations trivial_copy_observations;
+    ClassIdentityAssertionObservations class_identity_assertion_observations;
     ExpectedAlternativeObservations expected_alternative_observations;
     ExpectedPrimaryConstraintObservations expected_primary_constraint_observations;
     UnexpectedConstraintObservations unexpected_constraint_observations;

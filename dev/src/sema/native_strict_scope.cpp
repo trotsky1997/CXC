@@ -2808,6 +2808,10 @@ class Check {
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                     !expected_provider_declaration_alias(a,item.lexical)))type_alias(a.declared,d->location);break;}
+            case DeclKind::StaticAssert:
+                if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
+                    unknown(d->location,"declaration outside native scalar scope");
+                break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
             case DeclKind::Empty:break;

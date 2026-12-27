@@ -395,6 +395,15 @@ ExprFacts* Analyzer::builtin_trait(const syntax::BuiltinTraitExpr& expr, Scope* 
 	ExprFacts* facts = new_facts(expr, trait_result_type(expr.trait), ValueCategory::PRValue);
 	facts->value = value;
 	facts->flags |= kFolded;
+    if(semantic()&&expr.trait==GnuTrait::IsSame&&types.size()==2&&
+       types[0]->kind==TypeKind::Class&&types[1]->kind==TypeKind::Class&&
+       !types[0]->cv&&!types[1]->cv) {
+        const auto* a=ClassType(types[0]);const auto* b=ClassType(types[1]);
+        if(a&&b&&a->templ&&b->templ&&a->templ->role==TemplateRole::Specialization&&
+           b->templ->role==TemplateRole::Specialization&&!a->templ->dependent&&!b->templ->dependent&&
+           a->templ->pattern&&a->templ->pattern==b->templ->pattern)
+            graph_.class_identity_assertion_observations.remember_fold(&expr,types[0],types[1],facts->type,value);
+    }
     if(semantic()&&expr.trait==GnuTrait::IsTriviallyCopyable&&types.size()==1&&!dependent_type(types[0]))
         graph_.trivial_copy_observations.remember_fold(&expr,types[0],facts->type,value);
 	return facts;
@@ -594,6 +603,15 @@ bool Analyzer::trait_constant(const syntax::BuiltinTraitExpr& expr, Scope* scope
 	if (!trait_value(expr.trait, types.data(), static_cast<uint32_t>(types.size()), expr.location, scope, result))
 		return false;
 	value = Constant{ result, trait_result_type(expr.trait) };
+    if(semantic()&&expr.trait==GnuTrait::IsSame&&types.size()==2&&
+       types[0]->kind==TypeKind::Class&&types[1]->kind==TypeKind::Class&&
+       !types[0]->cv&&!types[1]->cv) {
+        const auto* a=ClassType(types[0]);const auto* b=ClassType(types[1]);
+        if(a&&b&&a->templ&&b->templ&&a->templ->role==TemplateRole::Specialization&&
+           b->templ->role==TemplateRole::Specialization&&!a->templ->dependent&&!b->templ->dependent&&
+           a->templ->pattern&&a->templ->pattern==b->templ->pattern)
+            graph_.class_identity_assertion_observations.remember_fold(&expr,types[0],types[1],value.type,result);
+    }
     if(semantic()&&expr.trait==GnuTrait::IsTriviallyCopyable&&types.size()==1)
         graph_.trivial_copy_observations.remember_fold(&expr,types[0],value.type,result);
 	return true;

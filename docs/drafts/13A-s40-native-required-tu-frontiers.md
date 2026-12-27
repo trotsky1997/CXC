@@ -2142,3 +2142,33 @@ write_json; actual preprocessor6416B compiled79032B2.556269829s strong
 layout and retained lex_cpp import; no link/target, both API pending.
 Actual init facts unchanged11103B refused88:5 zeroarg emplace,
 4.649063430s no object. No full product, Strict or Native generation.
+
+
+### CP99: provider identity assertion, bounded dependency report API and path-field controls
+
+Actual independent prior CP98 source-set32750B, exact12 rule paths
+including isolated actual401389B (canonical combined401536B untouched),
+actual12/12 differing, maintenance167 CXX/link1 93.673161266s due
+actual semantic_unit dependencies, compiler37119128B stamps3 unchanged;
+SDK37844874B .685834521s. Seven actual refusals: provider .261032475s,
+duplicate assertion .271976977s, duplicate alias .237099105s identity1
+aliases/prototypes2/2 void1/1 pending3 first provider.cpp4:12 global.
+Actual void demand .269575661s identity0 alias0 void1/0 pending3 first
+primary50; wrong-tag .255714011s and extra-body .263322968s all0 first
+unexpected11; contradictory .282469306s genuine semantic static assert
+failed fixture3:1, no report or object. No full Strict admission.
+Actual retained dependency core110928B and serializer49176B same
+CP91 with genuine consumer71504B, link106872B target42, actual JSON785B
+65 paired maps10982B, provider62 and consumer78/48 weak identities
+exact, actual3/3 in4.8782s. Archive bounded core/serializer/source/test
+identities separately; production source-set/driver and SourceFiles
+migration remains pending, no split product stage or broken tests.
+Actual descriptor path fields standalone ordinary4/4 on immutable CP98,
+compile4.528480006s ELF399104B,111 inputs1373693B/2905 probes, link
+1.521084465s17obj4535reloc115088B, target42 .270415132s, Strict
+refusal3.447383937s,175 paired maps12140B, typed requested0/work0
+no sidecar. Original Strict main crossed104 then actual obligation
+129:12 ambiguous comparison rc1 4.835283657s no object/safety/
+link/target. Production obligation pending. Includes original comparison
+refusal, init facts corrected11112B accepted148864B but solver pending.
+No full product, Strict or Native generation.

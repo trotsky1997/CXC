@@ -1587,6 +1587,12 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
         }
 		error(decl.location, "static assertion failed");
     }
+    if(semantic()&&!c_source_&&!failed()&&scope&&scope->kind==ScopeKind::Namespace&&
+       decl.condition&&decl.condition->kind==syntax::ExprKind::BuiltinTrait&&
+       static_cast<const syntax::BuiltinTraitExpr*>(decl.condition)->trait==GnuTrait::IsSame&&
+       value.type&&value.type->kind==TypeKind::Fundamental&&value.type->fundamental==FundamentalType::Bool&&
+       !value.type->cv&&value.bits==1&&demanded_variables_.size()==expected_demand_begin)
+        graph_.class_identity_assertion_observations.remember_assertion(decl.condition,&decl,scope,value.type,value.bits);
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&
        value.type->fundamental==FundamentalType::Bool&&!value.type->cv&&value.bits==1) {
             // The selected actual Bool constant has one explicitly
