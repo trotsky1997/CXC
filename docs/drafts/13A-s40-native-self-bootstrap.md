@@ -1218,3 +1218,30 @@ make_instruction undeclared, retained actual provider untouched,
 no object/link/target; exact2 incomplete separate. Prior copy_lifetime
 and post_tokenizer API pending remain separate. No runtime Strict
 admission, no cxrt or full Native generation.
+
+### CP59 — verified retained memory-copy unit, fieldwise ordinary pending
+Actual CP57 unchanged memory-copy provider51240B retained, precise
+CP59 test-only real Instruction construction correction; actual unit
+3/3 PASS, consumer99416B2.596013647s, exactly one named project UND
+provider, actual internal link18obj2201reloc65920B target0 .020631746s,
+2 matched map/releases494B. Old genuine unit compile refusal retained.
+Exact prior observer/doc2 plus corrected unit/observer/doc3 verified;
+no production source change, no provider replay.
+Physical coherent16 paths all differing includes incomplete ordinary
+unexpected fieldwise plan11; 72 CXX+link54.615937747s/36,460,712B,
+stamps3 unchanged; selected install .685906094s/37,148,631B. Actual
+ordinary positive fixture compile accepted3776B .657704337s, but
+actual plan/load/store/getter telemetry all0 vs expected1/2/2/2.
+Stopped before physical/link/target/no-plan controls. Exact11 source
+separate incomplete; physical producer/cache labeled incomplete.
+No runtime/Strict acceptance, no old Strict or source/main/cxrt replay.
+Actual original PPLexer punctuators ordinary accepted34520B2.674900273s
+61 deps194869B, five strong definitions,36 physical EH TPOFF32 refs,
+remaining real project imports not closed, exact2 observer/doc
+compile-accepted/API pending. No link/target. Actual formatter hosted
+fixture-only diagnostic compile accepted109912B, same21 retained actual
+objects, link1112216B, target-6 exact expected `sum: (in a: int, in b: int) -> int = {`
+vs produced `sum: (in a: int, in b: int) ->int={return a+b;}`, observer
+rc0 diagnostic only, no role pass or source product changes. Prior role
+incomplete4 plus new diagnostic3 separately preserved. No full Native
+generation.
