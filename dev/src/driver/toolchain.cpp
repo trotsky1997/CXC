@@ -19,6 +19,7 @@
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
+#include "native/object/native_strict_unexpected_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -3028,6 +3029,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             strict->unexpected_lowir_regions+=proof.regions;
                             strict->unexpected_lowir_loads+=proof.loads;strict->unexpected_lowir_stores+=proof.stores;
                             strict->unexpected_lowir_getter_reads+=proof.getter_reads;strict->unexpected_lowir_compares+=proof.compares;
+                            const auto symbol=emitted_symbols.find(p.function);
+                            if(symbol==emitted_symbols.end()||symbol->second>=program.symbols.size()||
+                               unexpected_input.predicates[0]!=lowir::ComparePredicate::Ne||
+                               unexpected_input.predicates[1]!=lowir::ComparePredicate::Ne)
+                                unexpected_error("unexpected local machine contract lacks exact selected symbol/Ne identity");
+                            else {
+                                strict->unexpected_machine_symbol=symbol->second;
+                                for(unsigned j=0;j<2;++j) {
+                                    strict->unexpected_machine_initial[j]=unexpected_input.initial_bits[j];
+                                    strict->unexpected_machine_compare[j]=unexpected_input.compare_bits[j];
+                                }
+                                for(unsigned j=0;j<3;++j)strict->unexpected_machine_returns[j]=p.return_bits[j];
+                            }
                         }
                     }
                 }
@@ -3986,18 +4000,22 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             if(strict.unexpected_lowir_pending) {
-                // Deliberately stop before machine/ABI/object publication
-                // even after the existing CFG/initialization/integer rules.
+                // Only after the exact earlier preoptimization proof may
+                // this one O0 function enter ordinary machine selection.
+                // Pending remains true until independent bytes + generic
+                // machine/ABI and exact ELF roundtrip have all passed.
                 const bool complete=strict.unexpected_lowir_plans==1&&strict.unexpected_lowir_regions==4&&
                     strict.unexpected_lowir_loads==2&&strict.unexpected_lowir_stores==2&&
                     strict.unexpected_lowir_getter_reads==2&&strict.unexpected_lowir_compares==2&&
                     strict.object_memory_regions==4&&strict.object_field_reads==4&&strict.object_field_writes==4&&
                     strict.integer_rule_checks==2&&strict.integer_rule_proved==2&&
-                    strict.enum_lowir_comparisons==1&&strict.wide_lowir_comparisons==1;
-                strict.findings.push_back({"CXN0001",complete?
-                    "unexpected local LowIR and CFG witness checked; machine and ABI proof remain unsupported":
-                    "unexpected local LowIR and CFG witness reconciliation failed",input->name,0,0,true});
-                return strict_result(invocation,strict);
+                    strict.enum_lowir_comparisons==1&&strict.wide_lowir_comparisons==1&&
+                    strict.unexpected_machine_symbol<program.symbols.size()&&strict.functions==1&&
+                    invocation.optimizer.level==0;
+                if(!complete) {
+                    strict.findings.push_back({"CXN0001","unexpected local exact LowIR/CFG/O0 machine prerequisites differ",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
             }
             if(invocation.provisional_runtime) {
                 const auto& ids=strict.provisional_allocation;
@@ -4198,6 +4216,30 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.unexpected_lowir_pending) {
+                if(invocation.provisional_runtime||stats.retained_machine_ranges.size()!=1||
+                   !stats.pruned_machine_symbols.empty()||strict.abi_functions!=1||!strict.validated_abi||
+                   strict.machine_functions!=1||!strict.machine_mir_instructions||
+                   stats.retained_machine_ranges[0].lowir_symbol!=strict.unexpected_machine_symbol)
+                    return fail("unexpected local physical witness lacks one exact retained scalar function");
+                native::NativeUnexpectedLocalMachineIdentity identity;
+                identity.range=stats.retained_machine_ranges[0];
+                for(unsigned j=0;j<2;++j) {
+                    identity.initial[j]=strict.unexpected_machine_initial[j];
+                    identity.comparison[j]=strict.unexpected_machine_compare[j];
+                }
+                for(unsigned j=0;j<3;++j)identity.returns[j]=strict.unexpected_machine_returns[j];
+                const auto p=native::check_unexpected_local_machine(object,identity);
+                if(!p.covered()||p.instructions!=machine.instructions||p.bytes!=machine.code_bytes||
+                   p.branches!=machine.branch_checks)
+                    return fail("unexpected local physical machine proof: "+(p.unsupported.empty()?
+                        std::string("generic and exact witness totals differ"):p.unsupported));
+                ++strict.unexpected_machine_functions;
+                strict.unexpected_machine_regions=p.regions;strict.unexpected_machine_loads=p.loads;
+                strict.unexpected_machine_stores=p.stores;strict.unexpected_machine_compares=p.compares;
+                strict.unexpected_machine_branches=p.branches;strict.unexpected_machine_returns_checked=p.returns;
+                strict.unexpected_machine_bytes=p.bytes;strict.unexpected_machine_instructions=p.instructions;
+            }
             strict.validated_machine=true;
             std::vector<uint8_t> image;
             std::string error;
@@ -4210,6 +4252,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 return fail("native ELF verification failed: "+error);
             strict.object_bytes=image.size();
             strict.validated_object=true;
+            if(strict.unexpected_lowir_pending) {
+                if(strict.unexpected_machine_functions!=1||!strict.validated_machine||
+                   !strict.validated_abi||!strict.validated_lowir||image.empty())
+                    return fail("unexpected local machine/ABI/ELF proof incomplete");
+                strict.unexpected_machine_verified=true;
+                strict.unexpected_lowir_pending=false;
+            }
             if(invocation.provisional_runtime) {
                 native::object::ObjectFile decoded;
                 if(!native::object::decode_elf_object(image,decoded,error))return fail(error);

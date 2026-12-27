@@ -324,12 +324,13 @@
                        !unexpected_const_ref(receiver,dv->type)||!unexpected_direct_ref(callee,receiver)) {valid=false;break;}
                     uint64_t status=0;
                     if(!literal_int32(static_cast<const ValueStmt*>(branch.then_branch)->value,status)) {valid=false;break;}
-                    plan.getter_calls[i]=ce;plan.leaves[i]=leaf;plan.comparisons[i]=cond;
+                    plan.getter_calls[i]=ce;plan.leaves[i]=leaf;plan.comparisons[i]=cond;plan.return_bits[i]=static_cast<uint32_t>(status);
                     ++out_.unexpected_source_reads;
                 }
                 const auto* last=body[4];uint64_t status=0;
                 if(!valid||!last||last->kind!=StmtKind::Return||
                    !literal_int32(static_cast<const ValueStmt*>(last)->value,status))continue;
+                plan.return_bits[2]=static_cast<uint32_t>(status);
                 // The current focused scope has one executable source
                 // body, and only these two selected local member demands.
                 // This does not prove call-site demand elimination.

@@ -49,6 +49,7 @@ struct NativeStrictUnexpectedPlan {
     const syntax::Expr* getter_calls[2]={};
     const syntax::Expr* leaves[2]={};
     const syntax::Expr* comparisons[2]={};
+    uint32_t return_bits[3]={};
     const syntax::ClassSpecifier* primary_pattern=nullptr;
     const syntax::DeductionGuideDecl* guide_written=nullptr;
     const FunctionEntity* guide_declaration=nullptr;

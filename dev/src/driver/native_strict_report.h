@@ -67,6 +67,15 @@ struct NativeStrictReport {
     bool unexpected_lowir_pending=false;
     std::size_t unexpected_lowir_plans=0,unexpected_lowir_regions=0,unexpected_lowir_loads=0,unexpected_lowir_stores=0;
     std::size_t unexpected_lowir_getter_reads=0,unexpected_lowir_compares=0;
+    // Internal exact emitted symbol and bit contract from the verified
+    // same-unit source/LowIR witness. No semantic pointer survives here.
+    uint32_t unexpected_machine_symbol=UINT32_MAX;
+    uint64_t unexpected_machine_initial[2]={},unexpected_machine_compare[2]={};
+    uint32_t unexpected_machine_returns[3]={};
+    bool unexpected_machine_verified=false;
+    std::size_t unexpected_machine_functions=0,unexpected_machine_regions=0,unexpected_machine_loads=0,
+        unexpected_machine_stores=0,unexpected_machine_compares=0,unexpected_machine_branches=0,
+        unexpected_machine_returns_checked=0,unexpected_machine_bytes=0,unexpected_machine_instructions=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -158,7 +167,15 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return !unexpected_lowir_pending && source_accepted() &&
+    bool checked_body_and_object() const { return !unexpected_lowir_pending &&
+        ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
+         (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
+          unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
+          unexpected_machine_functions==1&&unexpected_machine_regions==4&&unexpected_machine_loads==2&&
+          unexpected_machine_stores==4&&unexpected_machine_compares==2&&unexpected_machine_branches==4&&
+          unexpected_machine_returns_checked==3&&unexpected_machine_bytes==machine_code_bytes&&
+          unexpected_machine_instructions==machine_instructions&&validated_lowir&&validated_machine&&validated_abi&&validated_object&&
+          abi_functions==1&&machine_functions==1&&functions==1)) && source_accepted() &&
         array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
         array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
         array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
@@ -207,7 +224,36 @@ struct NativeStrictReport {
         !unexpected_constraint_new_other&&!unexpected_constraint_remaining&&
         !unexpected_constraint_prior_demands&&!unexpected_constraint_prior_storage_reads&&
         !unexpected_constraint_final_demands&&!unexpected_constraint_final_storage_reads&&
-        !unexpected_source_enrollments&&
+        // The former diagnostic-only enrollment remained forbidden even
+        // after exact preopt and physical witness verification. Only that
+        // complete one-owner source/LowIR/machine/ABI/ELF path can now
+        // reconcile a nonzero enrollment. The zero case and every other
+        // final acceptance conjunct remain unchanged.
+        (!unexpected_source_enrollments||
+         (unexpected_source_enrollments==1&&unexpected_constraint_observations==1&&
+          unexpected_constraint_consumed==1&&unexpected_source_layouts==1&&
+          unexpected_source_constructors==1&&unexpected_source_getters==1&&unexpected_source_initialized==1&&
+          unexpected_source_guides==1&&unexpected_source_destinations==1&&unexpected_source_reads==2&&
+          unexpected_source_guide_declarations==1&&unexpected_source_guide_selections==1&&unexpected_source_demands==2&&
+          unexpected_source_rule_primaries==1&&unexpected_source_rule_guides==1&&unexpected_source_rule_aliases==2&&
+          unexpected_source_rule_owners==1&&unexpected_source_rule_reads==2&&
+          !unexpected_lowir_pending&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
+          unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
+          source_functions_checked==1&&functions==1&&initialized_functions==1&&!constant_only_functions&&
+          object_memory_regions==4&&object_field_reads==4&&object_field_writes==4&&
+          wide_record_layout_checks==1&&wide_record_lifetime_checks==1&&wide_record_enum_fields==1&&
+          wide_record_u64_fields==1&&wide_record_enum_regions==1&&wide_record_u64_regions==1&&mixed_union_nested_projections==4&&
+          cfg_blocks==7&&cfg_instructions==38&&cfg_nodes==39&&cfg_edges==38&&
+          cfg_work_steps>=cfg_nodes&&cfg_edge_work_steps>=cfg_edges&&
+          integer_rule_functions==1&&integer_rule_checks==2&&integer_rule_proved==2&&
+          enum_comparison_checks==1&&enum_lowir_comparisons==1&&wide_comparisons==1&&wide_lowir_comparisons==1&&
+          unexpected_machine_verified&&unexpected_machine_symbol!=UINT32_MAX&&
+          unexpected_machine_functions==1&&unexpected_machine_regions==4&&unexpected_machine_loads==2&&
+          unexpected_machine_stores==4&&unexpected_machine_compares==2&&unexpected_machine_branches==4&&
+          unexpected_machine_returns_checked==3&&unexpected_machine_bytes==machine_code_bytes&&
+          unexpected_machine_instructions==machine_instructions&&machine_functions==1&&machine_branch_checks==4&&
+          abi_functions==1&&abi_symbol_checks==1&&!abi_calls&&!abi_parameter_checks&&
+          validated_lowir&&validated_machine&&validated_abi&&validated_object))&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -401,6 +447,16 @@ struct NativeStrictReport {
             << ",\"unexpectedLowirStores\":" << unexpected_lowir_stores
             << ",\"unexpectedLowirGetterReads\":" << unexpected_lowir_getter_reads
             << ",\"unexpectedLowirCompares\":" << unexpected_lowir_compares
+            << ",\"unexpectedMachineVerified\":" << (unexpected_machine_verified?"true":"false")
+            << ",\"unexpectedMachineFunctions\":" << unexpected_machine_functions
+            << ",\"unexpectedMachineRegions\":" << unexpected_machine_regions
+            << ",\"unexpectedMachineLoads\":" << unexpected_machine_loads
+            << ",\"unexpectedMachineStores\":" << unexpected_machine_stores
+            << ",\"unexpectedMachineCompares\":" << unexpected_machine_compares
+            << ",\"unexpectedMachineBranches\":" << unexpected_machine_branches
+            << ",\"unexpectedMachineReturns\":" << unexpected_machine_returns_checked
+            << ",\"unexpectedMachineBytes\":" << unexpected_machine_bytes
+            << ",\"unexpectedMachineInstructions\":" << unexpected_machine_instructions
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

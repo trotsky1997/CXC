@@ -34,6 +34,56 @@ constexpr T* begin(T (&owner)[N]) noexcept { return owner; }
 template<class T, decltype(sizeof(0)) N>
 constexpr T* end(T (&owner)[N]) noexcept { return owner+N; }
 
+// Finite same-base reverse adapter. A real base points one past the
+// referred element; the owner/range must be live and reachable. Only
+// selected bidirectional/random categories with actual lvalue reference
+// are admitted. Arithmetic uses the underlying expressions on demand;
+// a bidirectional owner without those operations cannot use arithmetic.
+template<class Iterator> class reverse_iterator {
+    using Traits=iterator_traits<Iterator>;
+public:
+    using iterator_type=Iterator;
+    using iterator_category=typename Traits::iterator_category;
+    using iterator_concept=iterator_category;
+    using value_type=typename Traits::value_type;
+    using difference_type=typename Traits::difference_type;
+    using pointer=typename Traits::pointer;
+    using reference=typename Traits::reference;
+    static_assert(cx::rt::is_same<iterator_category,bidirectional_iterator_tag>::value ||
+                  cx::rt::is_same<iterator_category,random_access_iterator_tag>::value,
+                  "selected reverse_iterator requires bidirectional or random access");
+    static_assert(cx::rt::is_lvalue_reference<reference>::value,
+                  "selected reverse_iterator requires genuine lvalue dereference");
+    static_assert(cx::rt::is_same<difference_type,typename iterator_traits<char*>::difference_type>::value,
+                  "selected reverse_iterator requires native signed pointer difference");
+protected:
+    Iterator current{};
+public:
+    constexpr reverse_iterator()=default;
+    constexpr explicit reverse_iterator(Iterator base) : current(base) {}
+    constexpr Iterator base() const {return current;}
+    constexpr reference operator*() const {
+        Iterator previous=current;--previous;return *previous;
+    }
+    constexpr pointer operator->() const {
+        Iterator previous=current;--previous;
+        if constexpr(cx::rt::is_pointer<Iterator>::value)return previous;
+        else return previous.operator->();
+    }
+    constexpr reverse_iterator& operator++(){--current;return *this;}
+    constexpr reverse_iterator operator++(int){reverse_iterator old=*this;--current;return old;}
+    constexpr reverse_iterator& operator--(){++current;return *this;}
+    constexpr reverse_iterator operator--(int){reverse_iterator old=*this;++current;return old;}
+    constexpr reverse_iterator& operator+=(difference_type n){current-=n;return *this;}
+    constexpr reverse_iterator& operator-=(difference_type n){current+=n;return *this;}
+    constexpr reverse_iterator operator+(difference_type n) const {return reverse_iterator(current-n);}
+    constexpr reverse_iterator operator-(difference_type n) const {return reverse_iterator(current+n);}
+    constexpr difference_type operator-(const reverse_iterator& other) const {return other.current-current;}
+    constexpr reference operator[](difference_type n) const {return *(*this+n);}
+    friend constexpr bool operator==(const reverse_iterator& a,const reverse_iterator& b){return a.current==b.current;}
+    friend constexpr bool operator!=(const reverse_iterator& a,const reverse_iterator& b){return !(a==b);}
+};
+
 // Actual append adapter borrows one live lvalue owner. It owns no
 // separate storage or cursor position: assignment is one push_back,
 // dereference and increment do not mutate the container.

@@ -1432,3 +1432,43 @@ compile11.888061992s rc1 source397:9 advance(out.gaps[i]) no viable
 function; no object/link/target, no new formatter proof.
 Original line splice ordinary40200B accepted2.295841400s, separate
 compile-accepted/API pending2, no link/target. No full Native generation.
+
+
+### CP66: actual bounded local unexpected Strict end-to-end proof
+
+Coherent exact10 paths,4 physical changes/6 retained; one CXX+link
+19.754061847s compiler36534512B,3 stamps unchanged, matching SDK
+.835054628s/37232083B shared52/vector4 unchanged. Actual affected
+host report unit compile-link1.772529861s/167424B target0 .072962587s;
+prior machine20 unit genuine retained, never replayed.
+
+Reconciliation removes legacy zero-enrollment conflict only for exact
+source/LowIR/machine/ABI witness. Actual strict-fieldwise rc0
+1.676920266s, emitted object2184B/typed41303B/dependency19723B/
+compile42060B; accepted true errors0, actual machine71B20 instructions
+and 20 MIR, 4 regions/2 loads/4 stores/2 compares/4 branches/3 returns,
+CFG7 blocks39 nodes38 edges. All LowIR/Machine/Object/ABI validated.
+Four physical inspectors actual rc0 (main-only, no undefined or text
+relocations), internal link .284827800s 2 objects/6 relocations/image
+4096B actual validated inputs+image; target42 .006711458s. Six genuine
+source controls all rc1 .242218269/.224980597/.242378181/.208249856/
+.224450046/.227722180s, zero new witness and no objects. Whole advisory
+complete=false retained; no broad strict, general expected class or
+whole self-bootstrap admission. Prior actual failed CP65 emission retained.
+
+Selected reverse_iterator direct7/7 and installed3/3; authentic pointer,
+vector/map and counter identities, forward/packed/map arithmetic and
+Strict actual refusals,4 matched maps/releases292B, target42. One actual
+original main crossed reverse_iterator to json.hpp17524:28 missing
+std::is_trivial<CharType>::value, rc1 3.778928039s, no object/link/target.
+No original cxrt replay this checkpoint.
+
+Original lexical state columns ordinary58448B/2.227432068s and prior
+line splice columns ordinary40200B/2.295841400s accepted; cumulative
+4-path compile-accepted/API-pending evidence. Original LowIR overlap
+ordinary83992B/2.696962341s, two project imports, separate pending2.
+Actual formatter borrow boundary exactly one call and one original
+layout ordinary accepted201696B/2.578848340s,59 dependency inputs,
+23 physical imports including project indentation/lex_cpp; no link/target
+or Strict. Separate actual CX layout3 compile-accepted/API-pending
+source/runner/doc; no full product/generation.
