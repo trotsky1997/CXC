@@ -23,6 +23,9 @@ template<class T,class... Args> struct is_constructible : bool_constant<__is_con
 template<class T> struct is_default_constructible : is_constructible<T> {};
 using cx::rt::remove_reference;
 using cx::rt::remove_reference_t;
+// Genuine Native reference transformation: collapse reference types and
+// preserve non-referenceable types rather than forming invalid references.
+template<class T> struct add_lvalue_reference { using type=__add_lvalue_reference(T); };
 using cx::rt::remove_const;
 using cx::rt::remove_volatile;
 using cx::rt::remove_cv;

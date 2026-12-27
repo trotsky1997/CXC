@@ -51,6 +51,9 @@ struct NativeStrictReport {
     std::size_t remove_pointer_pattern_checks=0,remove_pointer_forward_checks=0,remove_pointer_concrete_checks=0,remove_pointer_cv_checks=0,remove_pointer_predicate_checks=0,remove_pointer_impl_checks=0,remove_pointer_selector_checks=0,remove_pointer_result_checks=0;
     std::size_t trivial_copy_pattern_checks=0,trivial_copy_concrete_checks=0,trivial_copy_fold_checks=0,trivial_copy_value_checks=0;
     std::size_t trivial_copy_forward_pattern_checks=0,trivial_copy_forward_value_checks=0,trivial_copy_forward_fold_checks=0,trivial_copy_forward_member_checks=0;
+    std::size_t expected_alternative_pattern_checks=0,expected_alternative_concrete_checks=0,expected_alternative_assert_checks=0,expected_alternative_value_checks=0;
+    std::size_t expected_alternative_assert_demands=0,expected_alternative_value_demands=0;
+    std::size_t expected_alternative_assert_consumed=0,expected_alternative_value_consumed=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -168,6 +171,12 @@ struct NativeStrictReport {
         (!trivial_copy_concrete_checks||trivial_copy_pattern_checks)&&
         trivial_copy_forward_value_checks==trivial_copy_forward_fold_checks&&trivial_copy_forward_value_checks==trivial_copy_forward_member_checks&&
         (!trivial_copy_forward_value_checks||trivial_copy_forward_pattern_checks)&&
+        expected_alternative_assert_checks/5==expected_alternative_concrete_checks&&expected_alternative_assert_checks%5==0&&
+        expected_alternative_value_checks==expected_alternative_concrete_checks&&
+        (!expected_alternative_concrete_checks||expected_alternative_pattern_checks)&&
+        expected_alternative_assert_consumed/2+expected_alternative_assert_consumed%2<=expected_alternative_concrete_checks&&
+        expected_alternative_value_consumed<=expected_alternative_concrete_checks&&
+        !expected_alternative_assert_demands&&!expected_alternative_value_demands&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -319,6 +328,14 @@ struct NativeStrictReport {
             << ",\"trivialCopyForwardValueChecks\":" << trivial_copy_forward_value_checks
             << ",\"trivialCopyForwardFoldChecks\":" << trivial_copy_forward_fold_checks
             << ",\"trivialCopyForwardMemberChecks\":" << trivial_copy_forward_member_checks
+            << ",\"expectedAlternativePatternChecks\":" << expected_alternative_pattern_checks
+            << ",\"expectedAlternativeConcreteChecks\":" << expected_alternative_concrete_checks
+            << ",\"expectedAlternativeAssertChecks\":" << expected_alternative_assert_checks
+            << ",\"expectedAlternativeValueChecks\":" << expected_alternative_value_checks
+            << ",\"expectedAlternativeAssertDemands\":" << expected_alternative_assert_demands
+            << ",\"expectedAlternativeValueDemands\":" << expected_alternative_value_demands
+            << ",\"expectedAlternativeAssertConsumed\":" << expected_alternative_assert_consumed
+            << ",\"expectedAlternativeValueConsumed\":" << expected_alternative_value_consumed
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

@@ -234,6 +234,7 @@ public:
     // Read only an existing canonical one-type-argument class instance; no
     // substitution, demand, instantiation or request counter increment.
     const ClassEntity* existing_unary_class_specialization(const ClassEntity* primary,const Type* argument);
+    const ClassEntity* existing_binary_class_specialization(const ClassEntity* primary,const Type* first,const Type* second);
     const ClassEntity* existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no);
 	// The member functions explicit instantiation definitions name (14.7.2),
 	// which the lowering emits as object roots.
@@ -2995,6 +2996,13 @@ private:
 		uint32_t linked;
 	};
 	std::vector<ClassInstantiation> class_instantiations_;
+    // Narrow observation only for the actual five-assert/one-member
+    // concrete clone currently being analyzed; no semantic demand.
+    const ClassInstantiation* expected_alternative_frame() const;
+    const VariableEntity* expected_bool_read(const syntax::Expr* e,bool expected,bool promotion);
+    bool expected_direct_bool_constant(const VariableEntity* v,bool expected);
+    uint32_t consume_expected_assert_demands(const ClassInstantiation& frame,const syntax::StaticAssertDecl& decl,size_t begin);
+    bool consume_expected_valid_demand(const VariableEntity* v,const syntax::Expr& bound,size_t begin);
 	// Partial ordering's unique types, by index (see synthesized_type).
 	std::vector<const Type*> synthesized_;
 	std::vector<Candidate> candidates_;

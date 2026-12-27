@@ -3543,6 +3543,9 @@ ExprFacts* Analyzer::size_of(const syntax::SizeofExpr& expr, Scope* scope)
 	facts->value = size;
 	if (specialization_type(type))
 		facts->flags |= kSpecializationQuery;
+    if(const auto* frame=expected_alternative_frame();frame&&scope&&scope->kind==ScopeKind::Class&&
+       scope->entity==frame->entity&&!expression_operand&&!c_source_)
+        graph_.expected_alternative_observations.remember_layout(&expr,frame->entity,type,facts->type,size);
 	return facts;
 }
 

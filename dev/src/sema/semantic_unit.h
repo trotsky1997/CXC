@@ -11,6 +11,8 @@
 #include "support/pointer_map.h"
 #include "support/telemetry.h"
 
+namespace syntax { struct Decl; struct ClassSpecifier; }
+
 namespace sema {
 
 struct CoroutineFacts;
@@ -99,6 +101,114 @@ private:
     std::vector<TrivialCopyBase> bases;
 };
 
+// Sparse witnessed actual clone/assertion and layout-query observations.
+// No semantic creation or re-evaluation. Conflicting identities tombstone.
+struct ExpectedAlternativeAssertObservation {
+    const ClassEntity* owner=nullptr;
+    const syntax::Decl* original=nullptr;
+    const syntax::Decl* concrete=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0;
+    uint64_t new_demands=0;
+    const VariableEntity* first=nullptr;
+    const VariableEntity* second=nullptr;
+    uint64_t consumed=0;
+    const VariableEntity* consumed_first=nullptr;
+    const VariableEntity* consumed_second=nullptr;
+};
+struct ExpectedAlternativeValueObservation {
+    const syntax::Expr* expression=nullptr;
+    const syntax::Expr* id=nullptr;
+    const VariableEntity* variable=nullptr;
+    uint64_t bits=0,new_demands=0;
+    const VariableEntity* first=nullptr;
+    const VariableEntity* last=nullptr;
+    uint64_t consumed=0;
+    const VariableEntity* consumed_member=nullptr;
+};
+struct ExpectedAlternativeLayoutObservation {
+    const ClassEntity* owner=nullptr;
+    const Type* operand=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0;
+};
+struct ExpectedAlternativeObservations {
+    const ExpectedAlternativeAssertObservation* assertion(const void* site) const {
+        const auto i=assert_sites.find(site);
+        return i==PointerMap::kMissing||!assertions[i].owner?nullptr:&assertions[i];
+    }
+    const ExpectedAlternativeLayoutObservation* layout(const void* site) const {
+        const auto i=layout_sites.find(site);
+        return i==PointerMap::kMissing||!layouts[i].owner?nullptr:&layouts[i];
+    }
+    void remember_assert(const void* site,const ClassEntity* owner,const syntax::Decl* original,
+        const syntax::Decl* concrete,const Type* result,uint64_t bits,uint64_t new_demands,const VariableEntity* first,const VariableEntity* second,
+        uint64_t consumed=0,const VariableEntity* consumed_first=nullptr,const VariableEntity* consumed_second=nullptr) {
+        if(!site||!owner||!original||!concrete||original==concrete||!result||!result->canonical||bits!=1||
+           consumed>2||bool(consumed_first)!=bool(consumed)||bool(consumed_second)!=(consumed==2)||
+           (consumed==2&&consumed_first==consumed_second))return;
+        result=result->canonical;
+        const auto i=assert_sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            auto& x=assertions[i];
+            if(x.owner!=owner||x.original!=original||x.concrete!=concrete||x.result!=result||x.bits!=bits||x.new_demands!=new_demands||x.first!=first||x.second!=second||
+               x.consumed!=consumed||x.consumed_first!=consumed_first||x.consumed_second!=consumed_second)x={};
+            return;
+        }
+        if(assertions.size()>=PointerMap::kMissing)return;
+        assert_sites.set(site,static_cast<uint32_t>(assertions.size()));assertions.push_back({owner,original,concrete,result,bits,new_demands,first,second,consumed,consumed_first,consumed_second});
+    }
+    void remember_layout(const void* site,const ClassEntity* owner,const Type* operand,const Type* result,uint64_t bits) {
+        if(!site||!owner||!operand||!operand->canonical||!result||!result->canonical||!bits)return;
+        operand=operand->canonical;result=result->canonical;
+        const auto i=layout_sites.find(site);
+        if(i!=PointerMap::kMissing) {
+            auto& x=layouts[i];
+            if(x.owner!=owner||x.operand!=operand||x.result!=result||x.bits!=bits)x={};
+            return;
+        }
+        if(layouts.size()>=PointerMap::kMissing)return;
+        layout_sites.set(site,static_cast<uint32_t>(layouts.size()));layouts.push_back({owner,operand,result,bits});
+    }
+    void remember_value(const VariableEntity* variable,const syntax::Expr* expression,const syntax::Expr* id,
+        uint64_t bits,uint64_t new_demands,const VariableEntity* first,const VariableEntity* last,
+        uint64_t consumed=0,const VariableEntity* consumed_member=nullptr) {
+        if(!variable||!expression||!id||bits!=2||consumed>1||bool(consumed_member)!=bool(consumed)||
+           (consumed&&consumed_member!=variable))return;
+        const auto i=value_sites.find(variable);
+        if(i!=PointerMap::kMissing) {
+            auto& x=values[i];
+            if(x.expression!=expression||x.id!=id||x.variable!=variable||x.bits!=bits||
+               x.new_demands!=new_demands||x.first!=first||x.last!=last||x.consumed!=consumed||x.consumed_member!=consumed_member)x={};
+            return;
+        }
+        if(values.size()>=PointerMap::kMissing)return;
+        value_sites.set(variable,static_cast<uint32_t>(values.size()));values.push_back({expression,id,variable,bits,new_demands,first,last,consumed,consumed_member});
+    }
+    const ExpectedAlternativeValueObservation* value(const VariableEntity* variable) const {
+        const auto i=value_sites.find(variable);return i==PointerMap::kMissing||!values[i].variable?nullptr:&values[i];
+    }
+    void remember_copy(const ClassEntity* owner,const syntax::ClassSpecifier* pattern,const syntax::ClassSpecifier* concrete) {
+        if(!owner||!pattern||!concrete||pattern==concrete)return;
+        const auto i=copy_sites.find(owner);
+        if(i!=PointerMap::kMissing) {
+            auto& x=copies[i];if(x.pattern!=pattern||x.concrete!=concrete)x={};return;
+        }
+        if(copies.size()>=PointerMap::kMissing)return;
+        copy_sites.set(owner,static_cast<uint32_t>(copies.size()));copies.push_back({pattern,concrete});
+    }
+    struct Copy {const syntax::ClassSpecifier* pattern=nullptr;const syntax::ClassSpecifier* concrete=nullptr;};
+    const Copy* copy(const ClassEntity* owner) const {
+        const auto i=copy_sites.find(owner);return i==PointerMap::kMissing||!copies[i].pattern?nullptr:&copies[i];
+    }
+private:
+    PointerMap assert_sites,layout_sites,copy_sites,value_sites;
+    std::vector<ExpectedAlternativeValueObservation> values;
+    std::vector<ExpectedAlternativeAssertObservation> assertions;
+    std::vector<ExpectedAlternativeLayoutObservation> layouts;
+    std::vector<Copy> copies;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -129,6 +239,7 @@ struct SemanticGraph
 	LogicalOrBaseObservations logical_or_bases;
     const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
     TrivialCopyObservations trivial_copy_observations;
+    ExpectedAlternativeObservations expected_alternative_observations;
 	PointerMap runtime_bound_sites;
 	std::vector<const RuntimeTypeEvaluation*> runtime_bound_plans;
 	const FunctionEntity* scope_cleanup(const VariableEntity* variable) const

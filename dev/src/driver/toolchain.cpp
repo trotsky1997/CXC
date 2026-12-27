@@ -2448,6 +2448,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->trivial_copy_forward_value_checks+=result.trivial_copy_forward_value_checks;
                 strict->trivial_copy_forward_fold_checks+=result.trivial_copy_forward_fold_checks;
                 strict->trivial_copy_forward_member_checks+=result.trivial_copy_forward_member_checks;
+                strict->expected_alternative_pattern_checks+=result.expected_alternative_pattern_checks;
+                strict->expected_alternative_concrete_checks+=result.expected_alternative_concrete_checks;
+                strict->expected_alternative_assert_checks+=result.expected_alternative_assert_checks;
+                strict->expected_alternative_value_checks+=result.expected_alternative_value_checks;
+                strict->expected_alternative_assert_demands+=result.expected_alternative_assert_demands;
+                strict->expected_alternative_value_demands+=result.expected_alternative_value_demands;
+                strict->expected_alternative_assert_consumed+=result.expected_alternative_assert_consumed;
+                strict->expected_alternative_value_consumed+=result.expected_alternative_value_consumed;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

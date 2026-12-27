@@ -2190,6 +2190,54 @@ void Analyzer::default_template_argument_names(const syntax::TypeId& type, Scope
 		unbound_defaults_.insert(key, bound);
 }
 
+// Exact actual valid+1 pure constant bound of the five-assert clone.
+// Only the last newly appended static member can be consumed; actual
+// nested assertion demands were handled separately at their own scope.
+bool Analyzer::consume_expected_valid_demand(const VariableEntity* v,const syntax::Expr& bound,size_t begin) {
+    if(host_objects_||types_.target()!=target_model::Target::Linux||demanded_variables_.size()!=begin+1||
+       !v||demanded_variables_.back()!=v||!v->templ||!v->templ->demanded||v->templ->explicit_definition||
+       read_through_storage(v)||bound.kind!=syntax::ExprKind::Binary||!bound.facts||(bound.facts->flags&kOperatorCall))return false;
+    const auto& op=static_cast<const syntax::BinaryExpr&>(bound);
+    const auto* lit=op.right;
+    if(op.op!=TokenKind::OP_PLUS||expected_bool_read(op.left,true,true)!=v||!lit||lit->kind!=syntax::ExprKind::Literal||
+       !lit->facts||!lit->facts->type||lit->facts->type->kind!=TypeKind::Fundamental||
+       lit->facts->type->fundamental!=FundamentalType::Int||lit->facts->value!=1)return false;
+    for(size_t i=0;i<begin;++i)if(demanded_variables_[i]==v)return false;
+    const auto* cls=v->owner&&v->owner->kind==ScopeKind::Class&&v->owner->entity&&v->owner->entity->kind==EntityKind::Class?
+        static_cast<const ClassEntity*>(v->owner->entity):nullptr;
+    const auto* f=cls?cls->templ:nullptr;const auto* primary=f?f->pattern:nullptr;
+    const auto* p=primary?primary->templ:nullptr;const auto* copy=graph_.expected_alternative_observations.copy(cls);
+    if(!f||f->role!=TemplateRole::Specialization||f->dependent||f->partial||f->explicit_specialization||
+       f->explicit_instantiation||f->extern_instantiation||f->argument_count!=1||!p||p->role!=TemplateRole::Template||
+       p->partials||p->partial_positions||!copy||copy->pattern!=p->definition||!copy->concrete||
+       copy->pattern->members.size!=6||copy->concrete->members.size!=6)return false;
+    for(uint32_t i=0;i<5;++i) {
+        const auto* row=graph_.expected_alternative_observations.assertion(copy->concrete->members[i]);
+        if(!row||row->owner!=cls||row->original!=copy->pattern->members[i]||row->concrete!=copy->concrete->members[i]||
+           row->bits!=1||!row->result||row->result->kind!=TypeKind::Fundamental||row->result->fundamental!=FundamentalType::Bool||
+           row->result->cv||row->new_demands)return false;
+    }
+    const auto member=[&](const syntax::ClassSpecifier* w,const ClassEntity* owner)->const VariableEntity* {
+        if(!w->members[5]||w->members[5]->kind!=syntax::DeclKind::Simple)return nullptr;
+        const auto& d=static_cast<const syntax::SimpleDecl&>(*w->members[5]);if(d.declarators.size!=1||d.specifiers.size!=3||
+           d.attributes||d.decomposition)return nullptr;
+        const TokenKind keys[]={TokenKind::KW_STATIC,TokenKind::KW_CONSTEXPR,TokenKind::KW_BOOL};
+        for(uint32_t i=0;i<3;++i)if(d.specifiers[i].kind!=syntax::DeclSpecKind::Keyword||d.specifiers[i].keyword!=keys[i])return nullptr;
+        const auto& x=d.declarators[0];const auto* b=x.declared;
+        const auto* m=b&&b->kind==BindingKind::Variable&&b->entity&&b->entity->kind==EntityKind::Variable?
+            static_cast<const VariableEntity*>(b->entity):nullptr;
+        const auto* init=x.initializer;
+        if(!m||m->owner!=owner->scope||b->declared_in!=owner->scope||!m->is_static||!m->is_constexpr||
+           m->member||m->is_thread_local||m->is_extern||!init||init->kind!=syntax::InitializerKind::Assign||
+           !init->arguments.empty()||!init->expression||init->expression->kind!=syntax::ExprKind::KeywordLiteral||
+           static_cast<const syntax::KeywordLiteralExpr*>(init->expression)->keyword!=TokenKind::KW_TRUE)return nullptr;
+        const auto* e=names_.find(owner->scope,m->name);return e&&e->value==b?m:nullptr;
+    };
+    const auto* member_pattern=member(copy->pattern,primary);
+    if(!member_pattern||member(copy->concrete,cls)!=v||v->templ->pattern!=member_pattern)return false;
+    demanded_variables_.back()->templ->demanded=false;demanded_variables_.pop_back();return true;
+}
+
 uint64_t Analyzer::array_bound(const syntax::Expr& bound, Scope* scope, bool* runtime, bool* zero_length)
 {
 	// 8.3.4p1: an integral constant expression converted to std::size_t,
@@ -2252,6 +2300,26 @@ uint64_t Analyzer::array_bound(const syntax::Expr& bound, Scope* scope, bool* ru
 		substitution_error(bound.location, failure);
 		return 1;
 	}
+    // Exact actual expected alternative value-bound observation and
+    // separately witnessed consumption of this pure value-only demand.
+    if(semantic()&&!c_source_&&!host_objects_&&template_depth_==0&&value.bits==2&&
+       bound.kind==syntax::ExprKind::Binary&&bound.facts) {
+        const auto& op=static_cast<const syntax::BinaryExpr&>(bound);
+        const auto* id=op.left;const auto* lit=op.right;
+        const auto* v=id&&id->kind==syntax::ExprKind::Id&&id->facts&&(id->facts->flags&kStaticConstant)&&
+            id->facts->entity&&id->facts->entity->kind==EntityKind::Variable?
+            static_cast<const VariableEntity*>(id->facts->entity):nullptr;
+        const auto* owner=v&&v->owner&&v->owner->kind==ScopeKind::Class&&v->owner->entity&&
+            v->owner->entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(v->owner->entity):nullptr;
+        if(op.op==TokenKind::OP_PLUS&&lit&&lit->kind==syntax::ExprKind::Literal&&lit->facts&&lit->facts->value==1&&
+           owner&&graph_.expected_alternative_observations.copy(owner)&&v->is_static&&v->is_constexpr) {
+            const bool consumed=consume_expected_valid_demand(v,bound,demand_begin);
+            graph_.expected_alternative_observations.remember_value(v,&bound,id,value.bits,
+                demanded_variables_.size()>=demand_begin?demanded_variables_.size()-demand_begin:UINT64_MAX,
+                demanded_variables_.size()>demand_begin?demanded_variables_[demand_begin]:nullptr,
+                demanded_variables_.size()>demand_begin?demanded_variables_.back():nullptr,consumed?1:0,consumed?v:nullptr);
+        }
+    }
     // The Course static_constant path eagerly requests a template's static
     // data member even when a type-only bound reads its published value.
     // Consume only the new provisional demand of the precisely checked

@@ -557,3 +557,29 @@ Selected declval installed6/6 and finite ordinary
 array9/aggregate10/constructor4 gates true; two causal original
 CX frontiers progress to expected class and add_lvalue_reference,
 no objects. No full Native generation.
+
+## CP45 actual independent preprocessor and writer frontiers
+
+Actual unchanged controlling_expression.cpp15857 B flags[],
+matching CP44 ordinary Native compile-only accepted70224 B
+4.389547202 s. Actual direct provider token_kind.cpp13685 B,
+ordinary accepted30496 B .828094875 s,9 physical identities;
+next number_literal.cpp21955 B actual1.833733669 s rc1 source4:2
+cfloat missing, no object, text_literal unattempted. No link/target/
+Strict/GPU. Actual formatter original ordinary no object
+find_first_of refusal independently retained.
+Actual writer role split and multiple causal compile refinements:
+optional guard physical88B record/8 alignment and scalar optional16 B;
+tagged lifecycle actual3/3,target42 six exact map/releases1008 B.
+Writer retained ordinary538584 B,166 IDs573424 B4.696066665 s,
+type-columns50032 B and initial lifetime106240 B,
+next stack-epochs vector382:5 static assertion refusal. Actual
+corrected policy/adapter role split compile-only2/2 policy101544 B,
+adapter36520 B with genuine detector+projection imports.
+Rich actual consumer1074320 B compiled4.520584741 s,internal20
+objects16106 reloc430464 B linked1.396441322 s,targetSIGILL
+.119718084 s,UD2 at0x41c921,no acceptance. All writer drafts/raw
+archived separately incomplete,not verified producer/source
+scope. No link replay or claim of complete writer/Strict.
+Selected expected type-only scope crossed to runtime class
+declaration, actual original cxrt no object. No full Native generation.

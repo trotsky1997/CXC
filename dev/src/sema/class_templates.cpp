@@ -1462,6 +1462,19 @@ const ClassEntity* Analyzer::existing_unary_class_specialization(const ClassEnti
     return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
 }
 
+const ClassEntity* Analyzer::existing_binary_class_specialization(const ClassEntity* primary,const Type* first,const Type* second)
+{
+    const auto* head=primary&&primary->templ?primary->templ->head:nullptr;
+    if(!head||head->count!=2||!head->parameters||head->trailing_pack!=2||
+       !head->parameters[0]||!head->parameters[1]||head->parameters[0]->non_type||head->parameters[1]->non_type||
+       head->parameters[0]->template_template||head->parameters[1]->template_template||
+       !first||!first->canonical||!second||!second->canonical)return nullptr;
+    const Type* canonical[2]={first->canonical,second->canonical};
+    const SpecializationKey key{primary,canonical,2};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
+}
+
 const ClassEntity* Analyzer::existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no)
 {
     if(!primary||!primary->templ||!primary->templ->head||primary->templ->head->count!=3||

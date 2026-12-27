@@ -246,6 +246,9 @@ ExprFacts* Analyzer::alignof_expression(const syntax::TypeTraitExpr& expr, Scope
 	facts->value = declared != 0 ? declared : alignment;
 	if (expr.type != nullptr && specialization_type(type))
 		facts->flags |= kSpecializationQuery;
+    if(const auto* frame=expected_alternative_frame();frame&&scope&&scope->kind==ScopeKind::Class&&
+       scope->entity==frame->entity&&expr.type&&!c_source_&&!declared)
+        graph_.expected_alternative_observations.remember_layout(&expr,frame->entity,type,facts->type,facts->value);
 	return facts;
 }
 

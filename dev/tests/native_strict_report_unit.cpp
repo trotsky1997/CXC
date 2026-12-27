@@ -145,6 +145,15 @@ int main(int argc, char** argv) {
     assert(!report.accepted());report.trivial_copy_forward_pattern_checks=1;assert(report.accepted());
     report.trivial_copy_forward_fold_checks=7;assert(!report.accepted());report.trivial_copy_forward_fold_checks=8;
     report.trivial_copy_forward_member_checks=9;assert(!report.accepted());report.trivial_copy_forward_member_checks=8;assert(report.accepted());
+    report.expected_alternative_concrete_checks=2;report.expected_alternative_assert_checks=10;report.expected_alternative_value_checks=2;
+    assert(!report.accepted());report.expected_alternative_pattern_checks=1;assert(report.accepted());
+    report.expected_alternative_assert_checks=9;assert(!report.accepted());report.expected_alternative_assert_checks=10;
+    report.expected_alternative_value_checks=1;assert(!report.accepted());report.expected_alternative_value_checks=2;
+    report.expected_alternative_assert_demands=1;assert(!report.accepted());report.expected_alternative_assert_demands=0;
+    report.expected_alternative_value_demands=1;assert(!report.accepted());report.expected_alternative_value_demands=0;assert(report.accepted());
+    report.expected_alternative_assert_consumed=4;report.expected_alternative_value_consumed=2;assert(report.accepted());
+    report.expected_alternative_assert_consumed=5;assert(!report.accepted());report.expected_alternative_assert_consumed=4;
+    report.expected_alternative_value_consumed=3;assert(!report.accepted());report.expected_alternative_value_consumed=2;assert(report.accepted());
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

@@ -827,3 +827,45 @@ consumer10112 B .638098080 s/internal3 objects174 reloc16384 B
 binary actual controls with retained production. No Strict pp claim.
 All three actual producer/SDK identities retained,no earlier
 successful gates replayed. No full Native generation.
+
+## CP45 expected alternative constraints and independent frontiers
+
+Actual ordinary expected alternative semantics7/7, physical six
+non-main symbols (four weak and two local constant array images).
+Initial observer exact25 differing paths,169 CXX+link82.306873624 s/
+36124640 B,three stamps unchanged,matching SDK .639043516 s/
+36777419 B,shared48→49. New observer and report actual host units
+passed. Strict actual refusal1.879737119 s expected alternative13:5
+twice retains actual static storage demand, no object. Isolated
+host precise actual graph: first observer-only escaping refusal,
+retained current712 engine-object diagnostic compile1.819900815 s/
+link23.395267147 s/target .051993630 s, four exact global demands
+(inherited Bool false/true plus U64 and DispatchError valid),
+assert4 and value2 exact consumed occurrences, actual prior global
+identity overlap, no demand flags mutated. Exact narrow correction
+11 differing paths,167 CXX+link92.813940356 s/36133752 B,3 stamps
+unchanged,matching selected SDK .648466460 s/36786531 B.
+Affected host units pass; actual matching Strict positive3/3,
+only main,no UND,obj2168/image4096,target42,all validations and
+2 missing precise Strict controls actual refused; ordinary corrected
+positive3/3,obj1016 vs1904,two legitimate local constant array images,
+no weak/UND; genuine cross-TU ordinary ODR4/4 with four weak1B
+member identities per TU and 16 actual edges,target42. No runtime
+expected/object or returned aggregate ABI admission.
+Actual installed add_lvalue_reference positive3/3,source5/5 and
+50 assertions; original main crosses json.hpp3860→3929:16
+is_move_assignable,3.952156590 s rc1/no object. Causal original
+cxrt3.707206777 s rc1 first native_expected.hpp15:1 empty struct
+value_tag outside checked fixed fields,64 complete0 omitted,8
+native_expected findings vs9,no object/link/target. Distinct original
+controlling_expression.cpp15857 B ordinary Native compile4.389547202 s
+70224 B. Actual matching provider token_kind compiled30496 B,
+number_literal actual missing cfloat, text_literal unattempted.
+Actual independent cxfmt_module_imports original ordinary
+2.223288463 s rc1 find_first_of missing, no object/link/target.
+Writer scope incomplete: actual writer538584 B and providers
+compiled and rich consumer1074320 B/internal20objects16106reloc
+430464 B linked,actual target SIGILL UD2 at0x41c921,no acceptance.
+Source/drafts and actual raw preserved separately as incomplete;
+not in this verified source snapshot or maintenance producer.
+No full Native generation.
