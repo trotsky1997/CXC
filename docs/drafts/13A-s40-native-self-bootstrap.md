@@ -1511,3 +1511,44 @@ lexical columns/siblings compile-only separate6. Actual original
 formatter lexer unchanged12032B rc1 2.231707408s source135:16 std::move
 undeclared, no output/link/target, separate refusal2. Prior actual layout
 compile-only remains pending. No full Native generation.
+
+
+### CP68: exact expected-primary constraint origin diagnostics, selected prev
+
+Actual matching coherent14/14 differing, actual167 CXX+link86.262202400s
+(semantic unit graph header fanout), compiler36562112B/stamps3 unchanged,
+selected SDK .645241113s/37261287B shared52/vector4 unchanged. Host
+origin unit compile-link .897010423s/88240B target0 .006825118s; report
+unit1.714453030s/171520B target0 .077827305s.
+
+Actual focused origin/prior-address/later-reference all rc1
+.924696490/.646020167/.666453771s and genuine observed counters.
+Origin/later observations2 complete2 value1/error1 new2 selected2
+other0 prior0 final2, linked unexpected prior1/error1. Prior-address
+new1 selected1 other0 prior1 final2, value selected1/error0 linked0.
+All unexpected prior1/final1/new0/consumed0; no removal or runtime.
+
+Actual original cxrt causal rc1 5.475910571s64 complete0 omitted same
+first retained static demand. Observations2 value1/error1 complete2,
+new4 selected2 other2 prior0 final2 each selected1/final1, linked
+unexpected prior1/error1. Unexpected prior1/final1/new0/consumed0.
+Distinct other demands retained. No object/link/target or demand mutation,
+no general admission/physical proof. Verified diagnostic observation only.
+
+Actual selected prev direct7/7 installed3/3,12 actual const-key pair
+append/duplicate position shape,7 matched maps/releases633B, target42.
+Forward/packed/output categories and Strict actual refusals.
+Actual original main crossed to json.hpp19837:40 std::distance(first,last)
+undeclared, rc1 3.959882869s no object/link/target.
+
+Original unchanged lowir_dead_values ordinary45288B/2.606664041s,20
+runtime-only imports and physical global, unit not linked, exact2
+compile-accepted/API pending. Actual corrected physical_decimal_runs
+ordinary43496B/2.157264002s, one project gpu_backend_built import;
+exact3 source/observer/doc remains API pending (focused fixture unrun/
+uncanonical). Prior siblings6 pending; no unverified source entered
+coherent producer. Actual formatter explicit utility boundary12032→12051B
+and actual original lexer advanced to source201:34 find("*/",p+2)
+no viable function, rc1 2.226120431s, no object/link/target.
+Cumulative lexer incomplete source/evidence separate. No full Native
+generation.

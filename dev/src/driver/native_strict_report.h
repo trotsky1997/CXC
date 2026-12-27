@@ -57,6 +57,12 @@ struct NativeStrictReport {
     std::size_t expected_alternative_pattern_checks=0,expected_alternative_concrete_checks=0,expected_alternative_assert_checks=0,expected_alternative_value_checks=0;
     std::size_t expected_alternative_assert_demands=0,expected_alternative_value_demands=0;
     std::size_t expected_alternative_assert_consumed=0,expected_alternative_value_consumed=0;
+    std::size_t expected_primary_constraint_observations=0,expected_primary_constraint_value_sites=0,expected_primary_constraint_error_sites=0;
+    std::size_t expected_primary_constraint_complete_suffixes=0,expected_primary_constraint_new_demands=0,expected_primary_constraint_new_selected=0,expected_primary_constraint_new_other=0;
+    std::size_t expected_primary_constraint_prior_demands=0,expected_primary_constraint_prior_storage_reads=0,expected_primary_constraint_final_demands=0,expected_primary_constraint_final_storage_reads=0;
+    std::size_t expected_primary_constraint_value_new_selected=0,expected_primary_constraint_error_new_selected=0;
+    std::size_t expected_primary_constraint_value_final_demands=0,expected_primary_constraint_error_final_demands=0;
+    std::size_t expected_primary_constraint_linked_unexpected_prior=0,expected_primary_constraint_linked_unexpected_error=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -413,6 +419,23 @@ struct NativeStrictReport {
             << ",\"expectedAlternativeValueDemands\":" << expected_alternative_value_demands
             << ",\"expectedAlternativeAssertConsumed\":" << expected_alternative_assert_consumed
             << ",\"expectedAlternativeValueConsumed\":" << expected_alternative_value_consumed
+            << ",\"expectedPrimaryConstraintObservations\":" << expected_primary_constraint_observations
+            << ",\"expectedPrimaryConstraintValueSites\":" << expected_primary_constraint_value_sites
+            << ",\"expectedPrimaryConstraintErrorSites\":" << expected_primary_constraint_error_sites
+            << ",\"expectedPrimaryConstraintCompleteSuffixes\":" << expected_primary_constraint_complete_suffixes
+            << ",\"expectedPrimaryConstraintNewDemands\":" << expected_primary_constraint_new_demands
+            << ",\"expectedPrimaryConstraintNewSelected\":" << expected_primary_constraint_new_selected
+            << ",\"expectedPrimaryConstraintNewOther\":" << expected_primary_constraint_new_other
+            << ",\"expectedPrimaryConstraintPriorDemands\":" << expected_primary_constraint_prior_demands
+            << ",\"expectedPrimaryConstraintPriorStorageReads\":" << expected_primary_constraint_prior_storage_reads
+            << ",\"expectedPrimaryConstraintFinalDemands\":" << expected_primary_constraint_final_demands
+            << ",\"expectedPrimaryConstraintFinalStorageReads\":" << expected_primary_constraint_final_storage_reads
+            << ",\"expectedPrimaryConstraintValueNewSelected\":" << expected_primary_constraint_value_new_selected
+            << ",\"expectedPrimaryConstraintErrorNewSelected\":" << expected_primary_constraint_error_new_selected
+            << ",\"expectedPrimaryConstraintValueFinalDemands\":" << expected_primary_constraint_value_final_demands
+            << ",\"expectedPrimaryConstraintErrorFinalDemands\":" << expected_primary_constraint_error_final_demands
+            << ",\"expectedPrimaryConstraintLinkedUnexpectedPrior\":" << expected_primary_constraint_linked_unexpected_prior
+            << ",\"expectedPrimaryConstraintLinkedUnexpectedError\":" << expected_primary_constraint_linked_unexpected_error
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands

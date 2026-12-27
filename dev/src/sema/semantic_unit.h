@@ -209,6 +209,48 @@ private:
     std::vector<Copy> copies;
 };
 
+// Sparse read-only origin observation of the two actual expected-primary
+// constraints. No demand flags or storage requests are changed. The
+// actual before-index is recorded to correlate a later prior identity.
+struct ExpectedPrimaryConstraintObservation {
+    const ClassEntity* owner=nullptr;
+    const syntax::ClassSpecifier* pattern=nullptr;
+    const syntax::ClassSpecifier* copy=nullptr;
+    const syntax::Decl* original=nullptr;
+    const syntax::Decl* concrete=nullptr;
+    const ClassEntity* alternative=nullptr;
+    const VariableEntity* selected=nullptr;
+    const Type* argument=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0,new_demands=0,prior_demands=0,demand_begin=0;
+    uint8_t ordinal=0;
+    bool prior_storage_read=false,complete_suffix=false;
+    std::vector<const VariableEntity*> suffix;
+    bool operator==(const ExpectedPrimaryConstraintObservation&)const=default;
+};
+struct ExpectedPrimaryConstraintObservations {
+    void remember(ExpectedPrimaryConstraintObservation x) {
+        if(!x.owner||!x.pattern||!x.copy||x.pattern==x.copy||!x.original||!x.concrete||
+           x.original==x.concrete||!x.alternative||!x.selected||!x.argument||!x.result||
+           !x.argument->canonical||!x.result->canonical||x.bits!=1||x.ordinal>1||x.suffix.size()>4||
+           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4))return;
+        x.argument=x.argument->canonical;x.result=x.result->canonical;
+        const auto i=sites.find(x.concrete);
+        if(i!=PointerMap::kMissing) {
+            auto& old=observed[i];if(!(old==x))old={};return;
+        }
+        if(observed.size()>=PointerMap::kMissing)return;
+        sites.set(x.concrete,static_cast<uint32_t>(observed.size()));observed.push_back(std::move(x));
+    }
+    const ExpectedPrimaryConstraintObservation* find(const syntax::Decl* site)const {
+        const auto i=sites.find(site);return i==PointerMap::kMissing||!observed[i].owner?nullptr:&observed[i];
+    }
+    const std::vector<ExpectedPrimaryConstraintObservation>& rows()const{return observed;}
+private:
+    PointerMap sites;
+    std::vector<ExpectedPrimaryConstraintObservation> observed;
+};
+
 // Sparse diagnostic-only observation of the actual selected concrete
 // unexpected class's Boolean constraint; retain raw suffix and any exact
 // locally consumed selected member separately.
@@ -224,6 +266,7 @@ struct UnexpectedConstraintObservation {
     const Type* result=nullptr;
     uint64_t bits=0,new_demands=0,prior_demands=0,consumed=0;
     const VariableEntity* consumed_member=nullptr;
+    const syntax::Decl* prior_expected_primary=nullptr;
     bool prior_storage_read=false;
     bool complete_suffix=false;
     // Obstruction observer only; preserve exact bounded suffix identities.
@@ -237,6 +280,7 @@ struct UnexpectedConstraintObservations {
            !x.argument->canonical||!x.result->canonical||x.bits!=1||x.suffix.size()>4||
            (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4)||
            x.consumed>1||bool(x.consumed_member)!=bool(x.consumed)||
+           (x.prior_expected_primary&&(x.prior_demands!=1||x.new_demands||x.prior_storage_read))||
            (x.consumed&&(!x.complete_suffix||x.new_demands!=1||x.suffix[0]!=x.selected||
                          x.consumed_member!=x.selected||x.prior_demands||x.prior_storage_read)))return;
         x.argument=x.argument->canonical;x.result=x.result->canonical;
@@ -248,6 +292,7 @@ struct UnexpectedConstraintObservations {
                old.selected!=x.selected||old.argument!=x.argument||old.result!=x.result||
                old.bits!=x.bits||old.new_demands!=x.new_demands||old.prior_demands!=x.prior_demands||
                old.consumed!=x.consumed||old.consumed_member!=x.consumed_member||
+               old.prior_expected_primary!=x.prior_expected_primary||
                old.prior_storage_read!=x.prior_storage_read||old.complete_suffix!=x.complete_suffix||
                old.suffix!=x.suffix)old={};
             return;
@@ -336,6 +381,7 @@ struct SemanticGraph
     const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
     TrivialCopyObservations trivial_copy_observations;
     ExpectedAlternativeObservations expected_alternative_observations;
+    ExpectedPrimaryConstraintObservations expected_primary_constraint_observations;
     UnexpectedConstraintObservations unexpected_constraint_observations;
     UnexpectedGuideObservations unexpected_guide_observations;
 	PointerMap runtime_bound_sites;

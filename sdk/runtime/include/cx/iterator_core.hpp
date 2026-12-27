@@ -82,4 +82,30 @@ constexpr Iterator next(Iterator position,
     return position;
 }
 
+
+// Genuine inverse movement on a copied iterator. Do not form -count:
+// the signed minimum is not representable when negated. The underlying
+// owner/range must remain live and the requested movement reachable.
+template<class Iterator>
+constexpr Iterator prev(Iterator position,
+                        typename iterator_traits<Iterator>::difference_type count=1) {
+    using Traits=iterator_traits<Iterator>;
+    using Difference=typename Traits::difference_type;
+    using Category=typename Traits::iterator_category;
+    using PointerDifference=typename iterator_traits<char*>::difference_type;
+    static_assert(is_same<Difference,PointerDifference>::value,
+                  "selected prev requires native signed pointer difference");
+    static_assert(is_same<Category,bidirectional_iterator_tag>::value ||
+                  is_same<Category,random_access_iterator_tag>::value,
+                  "selected prev requires bidirectional or random access");
+    if(count==0)return position;
+    if constexpr(is_same<Category,random_access_iterator_tag>::value) {
+        position-=count;
+    } else if constexpr(is_same<Category,bidirectional_iterator_tag>::value) {
+        while(count>0){--position;--count;}
+        while(count<0){++position;++count;}
+    }
+    return position;
+}
+
 } // namespace cx::rt

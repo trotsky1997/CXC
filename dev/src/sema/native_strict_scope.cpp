@@ -2855,6 +2855,30 @@ public:
          unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
+        // Independent read-only primary origin evidence. No source or
+        // storage admission follows from any observed row.
+        for(const auto& x:graph_.expected_primary_constraint_observations.rows()) {
+            if(!x.owner)continue;
+            ++out_.expected_primary_constraint_observations;
+            if(x.ordinal)++out_.expected_primary_constraint_error_sites;
+            else ++out_.expected_primary_constraint_value_sites;
+            out_.expected_primary_constraint_complete_suffixes+=x.complete_suffix;
+            out_.expected_primary_constraint_new_demands+=x.new_demands;
+            out_.expected_primary_constraint_prior_demands+=x.prior_demands;
+            out_.expected_primary_constraint_prior_storage_reads+=x.prior_storage_read;
+            for(const auto* v:x.suffix) {
+                if(v==x.selected) {
+                    ++out_.expected_primary_constraint_new_selected;
+                    if(x.ordinal)++out_.expected_primary_constraint_error_new_selected;
+                    else ++out_.expected_primary_constraint_value_new_selected;
+                }else ++out_.expected_primary_constraint_new_other;
+            }
+            bool final=false;for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)final=true;
+            out_.expected_primary_constraint_final_demands+=final;
+            out_.expected_primary_constraint_final_storage_reads+=analyzer_.read_through_storage(x.selected);
+            if(x.ordinal)out_.expected_primary_constraint_error_final_demands+=final;
+            else out_.expected_primary_constraint_value_final_demands+=final;
+        }
         // Exact observed value demand consumption is not a runtime
         // declaration/body permission; any retained demand is refused.
         for(const auto& x:graph_.unexpected_constraint_observations.rows()) {
@@ -2874,6 +2898,13 @@ public:
             for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)final=true;
             out_.unexpected_constraint_final_demands+=final;
             out_.unexpected_constraint_final_storage_reads+=analyzer_.read_through_storage(x.selected);
+            if(x.prior_expected_primary) {
+                const auto* prior=graph_.expected_primary_constraint_observations.find(x.prior_expected_primary);
+                if(prior&&prior->selected==x.selected&&prior->alternative==x.alternative&&prior->argument==x.argument) {
+                    ++out_.expected_primary_constraint_linked_unexpected_prior;
+                    if(prior->ordinal)++out_.expected_primary_constraint_linked_unexpected_error;
+                }
+            }
             if(!x.complete_suffix||x.new_demands!=x.consumed||x.prior_demands||final||
                analyzer_.read_through_storage(x.selected))
                 unknown(x.concrete->location,"unexpected constraint retains actual static storage demand");
