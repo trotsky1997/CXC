@@ -1613,3 +1613,26 @@ CPU wrapper42B/actual .cu8862B ordinary63440B2.304126316s,
 53 IDs178861B/490 probes,162 EH TLS, genuine routed and CPU strong
 exports, no CUDA deps or imports; separate compile-accepted/API
 pending2, no link/target. No new GPU or Strict proof.
+
+
+### CP78: actual retained identifier producer/lookup; projection lifetime still pending
+
+Real retained two providers (original CPU wrapper and lookup) with new
+76384B consumer, actual compile2.215865430s. First observer refused a
+changed selected header extent; exact observed non-demand continuation
+only, actual missing internal link1.273184826s/12 objects/2009 applied
+relocations/918 TLS/53360B, target42 .064737095s, 12 groups/64 generated
+ordered runs and 20 matched maps/releases4927B. No provider or consumer
+replay; bounded API only. Actual corrected block_schedule original
+ordinary106856B/2.859533526s, 85 IDs350564B, 34 runtime-only undefined,
+remains compile-accepted/API-pending, not linked or executed.
+
+Matching actual CP78 maintenance producer 72 CXX+link52.678657809s,
+36791152B, SDK37507575B is explicitly incomplete projection candidate.
+Actual required owner layout request/success1/1, plan1/read6 observed,
+provider plan0, consumer3504B/LowIR76/MIR66/code222. First actual gate
+refused advisory stack lifetime unsupported unknown/derived address6/6;
+no physical readelf validation, internal link, target or no-plan controls
+executed. Cumulative CP76–78 source and physical candidate separate;
+no verified projection promotion, general ABI/lifetime, or Strict claim.
+No successful whole Native generation.
