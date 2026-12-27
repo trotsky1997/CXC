@@ -2292,3 +2292,37 @@ lexer12114B same CP101 producer/consumer route ordinary ELF116112B
 CX Strict main immutable CP102 one rc1 12.688401170s crossed prior129
 to obligation156:20 row.file ambiguous, no object/safety/link/target.
 No full Native generation or combined migration admission.
+
+
+### CP104: actual provider preopt normal returns and bounded counted/status helpers
+
+Actual independent CP103 source-set32750B retained, exact6 source/
+tests/doc including actual isolated409724B (canonical combined409871B
+untouched). Host actual association1+13 mutations pass compile-link
+1.763466291s ELF65056B target0 .013602214s. Actual6/6 differing,
+maintenance1 CXX/link1 20.360193686s compiler37156824B stamps3,
+SDK37883319B .728548314s. Three real diagnostic-only controls:
+provider rc1 .257331457s preopt true, data1/6/48/16, exact return
+functions3/regions8/instructions30/uses27/CFG3/error2/value1, pending3,
+one explicit machine/ELF/ABI/lifetime/runtime unsupported. Extra
+statement .265280939s and wrong-layout .278249940s rc1 preopt false/
+all0 pending3 prior original diagnostics, no output or physical admission.
+Actual counted I/O CP103 9/9 plus status CP104 4/4 (known exit helper
+addition only), byte_output3796B exact prior CP26, IPPTokenStream1424B
+unchanged actual configured, direct dependency receipts exclude pending
+SourceInput/SourceBuffer. Exact independent helpers+tests8 verified.
+Original pptoken1869B actual ordinary accepted main83960B3.027104074s,
+four actual remaining project imports, whole migration/production
+source-set pending; original observer and full group10 separate.
+Actual descriptor typed-row standalone ordinary4/4: compile
+5.254177706s ELF604448B/111 deps1377241B, link1.579689451s
+17obj6837reloc168336B, target42 1.080982760s, Strict refusal
+3.388515473s;965 paired maps79274B explicit typed requested0/work0.
+Actual original Strict main crossed row boundary to SDK discovery
+35:8 comparison const vector<string> lvalue vs prvalue rc1 4.357481850s;
+no object/safety/link/target. Fixture does not include obligation,
+production header pending. Actual same CP101 core15174B ordinary
+accepted190912B3.682148274s71 deps, strong diagnostic/indentation,
+12 actual project imports, pending link. Actual slot partition45159B
+refused std::make_pair at276:24,2.929078094s no output. No full
+Native generation or generic Strict admission.

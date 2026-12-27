@@ -21,6 +21,7 @@
 #include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
 #include "gpu_compile/native_strict_expected_provider_data.hpp"
+#include "gpu_compile/native_strict_expected_provider_returns.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
@@ -2352,6 +2353,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
             std::optional<sema::NativeExpectedProviderPlan> expected_provider;
             std::optional<sema::NativeStrictExpectedProviderSource> expected_provider_probe;
+            cxc::gpu_compile::NativeProgramUnitSites expected_provider_probe_sites;
             // A real ordinary Native optimization only for the exact
             // observed local shape. No instrumentation-dependent codegen,
             // no Strict scope bypass. Unrelated units skip this pass.
@@ -2816,7 +2818,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_integer_candidates.empty()?nullptr:&integer_operations,
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
-                expected_provider?&*expected_provider:nullptr,program_sites);
+                expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:program_sites);
             if(strict&&expected_provider_probe) {
                 // Consume actual same-graph lowering identities now, before
                 // generic runtime/ABI validation or any object transaction.
@@ -2850,8 +2852,36 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt data observation: ")+data.error,path,0,0,true});
                 if(strict->expected_provider_preopt_functions!=3)
                     strict->findings.push_back({"CXN0001","expected provider preopt emitted identities differ",path,0,0,true});
-                strict->findings.push_back({"CXN0001",data.observed()&&strict->expected_provider_preopt_functions==3?
-                    "expected provider preopt layout data observed; physical ELF/ABI and return lifetime/runtime proof remain unsupported":
+                cxc::gpu_compile::NativeStrictExpectedProviderReturns returns;
+                if(data.observed()&&strict->expected_provider_preopt_functions==3) {
+                    std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
+                    bool source_identity=true;
+                    for(unsigned i=0;i<identities.size();++i) {
+                        const auto& src=exact.plan.returns[i];auto& id=identities[i];
+                        id.symbol=lowering.existing_function_symbol(src.function);
+                        id.error=src.enumerator!=nullptr;
+                        if(id.error) {
+                            if(!src.enumerator->facts||!src.enumerator->facts->entity||
+                               src.enumerator->facts->entity->kind!=sema::EntityKind::Enumerator||
+                               src.enumerator->facts->value>255)source_identity=false;
+                            else id.enum_bits=src.enumerator->facts->value;
+                        }
+                    }
+                    if(source_identity)
+                        returns=cxc::gpu_compile::observe_strict_expected_provider_returns(p,identities,expected_provider_probe_sites);
+                    else returns.error="source identity";
+                }
+                if(returns.observed()) {
+                    strict->expected_provider_preopt_return_functions=returns.functions;
+                    strict->expected_provider_preopt_return_regions=returns.regions;
+                    strict->expected_provider_preopt_return_instructions=returns.instructions;
+                    strict->expected_provider_preopt_return_uses=returns.uses;
+                    strict->expected_provider_preopt_return_cfg_blocks=returns.cfg_blocks;
+                    strict->expected_provider_preopt_return_errors=returns.errors;
+                    strict->expected_provider_preopt_return_values=returns.values;
+                }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt return observation: ")+returns.error,path,0,0,true});
+                strict->findings.push_back({"CXN0001",returns.observed()?
+                    "expected provider preopt normal return regions observed; physical machine/ELF/ABI and return lifetime/runtime proof remain unsupported":
                     "expected provider preopt observation incomplete; physical ELF/ABI and return lifetime/runtime proof remain unsupported",path,0,0,true});
                 return strict_result(invocation,*strict);
             }

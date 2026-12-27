@@ -77,6 +77,9 @@ struct NativeStrictReport {
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
+    std::size_t expected_provider_preopt_return_functions=0,expected_provider_preopt_return_regions=0,
+        expected_provider_preopt_return_instructions=0,expected_provider_preopt_return_uses=0,
+        expected_provider_preopt_return_cfg_blocks=0,expected_provider_preopt_return_errors=0,expected_provider_preopt_return_values=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -484,6 +487,13 @@ struct NativeStrictReport {
             << ",\"expectedProviderPreoptDataItems\":" << expected_provider_preopt_data_items
             << ",\"expectedProviderPreoptDataBytes\":" << expected_provider_preopt_data_bytes
             << ",\"expectedProviderPreoptDataAlignment\":" << expected_provider_preopt_data_alignment
+            << ",\"expectedProviderPreoptReturnFunctions\":" << expected_provider_preopt_return_functions
+            << ",\"expectedProviderPreoptReturnRegions\":" << expected_provider_preopt_return_regions
+            << ",\"expectedProviderPreoptReturnInstructions\":" << expected_provider_preopt_return_instructions
+            << ",\"expectedProviderPreoptReturnUses\":" << expected_provider_preopt_return_uses
+            << ",\"expectedProviderPreoptReturnCfgBlocks\":" << expected_provider_preopt_return_cfg_blocks
+            << ",\"expectedProviderPreoptReturnErrors\":" << expected_provider_preopt_return_errors
+            << ",\"expectedProviderPreoptReturnValues\":" << expected_provider_preopt_return_values
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands
