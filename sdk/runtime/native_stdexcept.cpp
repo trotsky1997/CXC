@@ -88,4 +88,12 @@ CX_NATIVE_LOGIC_DERIVED(length_error)
 CX_NATIVE_LOGIC_DERIVED(invalid_argument)
 CX_NATIVE_LOGIC_DERIVED(out_of_range)
 #undef CX_NATIVE_LOGIC_DERIVED
+
+overflow_error::overflow_error(const char* text):runtime_error(text) {}
+overflow_error::overflow_error(const overflow_error& other)noexcept:runtime_error(other) {}
+overflow_error& overflow_error::operator=(const overflow_error& other)noexcept {
+    runtime_error::operator=(other);
+    return *this;
+}
+overflow_error::~overflow_error()noexcept=default;
 }

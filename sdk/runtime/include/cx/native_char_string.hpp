@@ -111,6 +111,11 @@ public:
     size_type capacity() const noexcept { return storage_.capacity(); }
     size_type max_size() const noexcept { return storage_.limit(); }
     bool empty() const noexcept { return storage_.empty(); }
+    // The first byte is readable only for a nonempty owner. This
+    // single-character predicate is counted and does not scan or borrow.
+    bool starts_with(char prefix) const noexcept {
+        return !empty() && data()[0] == prefix;
+    }
 
     iterator begin() noexcept { return data(); }
     const_iterator begin() const noexcept { return data(); }

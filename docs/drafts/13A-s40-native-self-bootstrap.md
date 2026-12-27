@@ -1873,3 +1873,45 @@ Actual original identifier CPU wrapper31B/real .cu5835B compile
 45168B2.353718530s,50 inputs169154B/493 probes,132 EH TLS, only runtime
 imports and routed/CPU strong exports, no CUDA imports/actual GPU.
 Separate compile-accepted/API-pending2. No full Native generation.
+
+
+### CP77: selected overflow class and char starts; incomplete projection reason
+
+Actual coherent21/21 differing paths,73 CXX+link68.488774321s compiler
+36777088B/stamps3 unchanged; matching SDK .653557550s/37493511B,
+stdexcept archive44952B one member. Physical producer explicitly
+contains prior incomplete projection; no promotion.
+
+Actual selected overflow_error provider41488B1.222969417s, actual two
+consumer/thrower TUs and direct internal target42,18 matched maps/releases
+1310B. Exact actual provider-based archive validator8/8: unselected
+default rc0 .047526795s; six focused malformed names/base/what/callable
+target/extent rc2 .164304432/.168106540/.180760846/.180051797/
+.162304761/.175975416s; restored rc0 .194863015s, original unchanged,
+wall1.421928173s. Actual installed runtime4/4 thrower1.666648032s
+17624B/consumer1.755461514s38712B/link1.171002827s14obj2431reloc
+57496B selected stdexcept1/1, target42 .030961596s,18 matched maps/
+releases. One original fmt-core crossed overflow_error to source133:5
+no viable assignment operator,2.632042864s rc1 no object/link/target.
+
+Actual selected char starts_with direct6/6 installed3/3 compile
+2.123101080/link1.576099920/target42 .037556455s, one exact map/release
+56B and 256-byte cases, C-string/view unsupported and Strict refusals.
+One actual original main crossed starts_with to selected native_optional
+.hpp39:5 static assertion and exact instantiation std::optional<
+cx::NativeCxcIdentity>,4.063805915s rc1 no object/link/target.
+
+Actual projection diagnostic consumer-only .755004967s4800B compile
+rc0, plans0/reads0, attempt1 reason7 OwnerLayout, rows4 verified4,
+first row1 layout present/complete1 state0 NotStarted/known0, extent
+and alignment0. Six status0 reads and lifetime unsupported6,
+whole complete=false preserved. No provider/link/target/replay.
+Prior CP76 projection10 and current diagnostic additions remain
+explicitly incomplete cumulative12, no runtime or full generation.
+
+Original actual block_schedule rc1 2.692839420s source37:78 std::max
+undeclared, separate refusal2, no object/link/target. Original comment
+CPU wrapper42B/actual .cu8862B ordinary63440B2.304126316s,
+53 IDs178861B/490 probes,162 EH TLS, genuine routed and CPU strong
+exports, no CUDA deps or imports; separate compile-accepted/API
+pending2, no link/target. No new GPU or Strict proof.

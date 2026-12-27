@@ -26,6 +26,105 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         {0x28,native::object::R_X86_64_PC32,"_ZTISt12out_of_range"},
         {0x2f,native::object::R_X86_64_PC32,"_ZNSt12out_of_rangeD1Ev"},
         {0x37,native::object::R_X86_64_PLT32,"__cxa_throw"}};
+    // CP77 actual provider: eight new ungrouped callable definitions and
+    // exactly the observed relocation tuples within their appended region.
+    struct OverflowCallable {uint64_t offset,size;};
+    const std::map<std::string_view,OverflowCallable> overflow_callables={
+        {"_ZNSt14overflow_errorC2EPKc",{0x2870,159}},
+        {"_ZNSt14overflow_errorC1EPKc",{0x2910,159}},
+        {"_ZNSt14overflow_errorC2ERKS_",{0x29b0,159}},
+        {"_ZNSt14overflow_errorC1ERKS_",{0x2a50,159}},
+        {"_ZNSt14overflow_erroraSERKS_",{0x2af0,26}},
+        {"_ZNSt14overflow_errorD2Ev",{0x2b10,155}},
+        {"_ZNSt14overflow_errorD0Ev",{0x2bb0,305}},
+        {"_ZNSt14overflow_errorD1Ev",{0x2cf0,155}},
+    };
+    struct OverflowRelocation {uint64_t offset;uint32_t type;std::string_view target;int64_t addend;};
+    constexpr OverflowRelocation overflow_relocations[]={
+        {0x287d,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorC2EPKc",-4},
+        {0x288a,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x28c1,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x28c8,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x28d8,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x28e4,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x28ef,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x28f8,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2904,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2909,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x291d,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorC2EPKc",-4},
+        {0x292a,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2961,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2968,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2978,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2984,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x298f,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2998,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x29a4,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x29a9,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x29bd,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorC2ERKS_",-4},
+        {0x29ca,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a01,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a08,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2a18,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a24,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a2f,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2a38,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a44,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2a49,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x2a5d,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorC2ERKS_",-4},
+        {0x2a6a,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2aa1,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2aa8,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2ab8,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ac4,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2acf,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2ad8,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ae4,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ae9,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x2b00,native::object::R_X86_64_PLT32,"_ZNSt13runtime_erroraSERKS_",-4},
+        {0x2b25,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2b5c,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2b63,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2b6f,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2b7b,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2b80,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2b8b,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2b94,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ba0,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ba5,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x2bc8,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2bff,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c06,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2c12,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c1e,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c2e,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c65,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c6a,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2c73,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c7f,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c8a,native::object::R_X86_64_PLT32,"cppgm_builtin_operator_delete",-4},
+        {0x2c93,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2c9f,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2ca4,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x2cad,native::object::R_X86_64_PLT32,"cppgm_builtin_operator_delete",-4},
+        {0x2cb8,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2cc1,native::object::R_X86_64_PLT32,"cppgm_builtin_operator_delete",-4},
+        {0x2cca,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2cd6,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2cdb,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+        {0x2d05,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d3c,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d43,native::object::R_X86_64_PC32,"_ZTVSt14overflow_error",12},
+        {0x2d4f,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d5b,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d60,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2d6b,native::object::R_X86_64_PLT32,"_ZNSt13runtime_errorD2Ev",-4},
+        {0x2d74,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d80,native::object::R_X86_64_TPOFF32,"__cppgm_eh_top",0},
+        {0x2d85,native::object::R_X86_64_PLT32,"__cppgm_eh_dispatch",-4},
+    };
+    constexpr uint64_t overflow_begin=0x2870,overflow_end=0x2d90;
+    std::set<uint64_t> overflow_relocations_seen;
     const std::set<std::string_view> functions={
         substr_helper,
         "_ZN2cx2rt23native_exception_detail13message_ownerC2EPKc",
@@ -84,6 +183,14 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         "_ZNSt12out_of_rangeD2Ev",
         "_ZNSt12out_of_rangeD0Ev",
         "_ZNSt12out_of_rangeD1Ev",
+        "_ZNSt14overflow_errorC2EPKc",
+        "_ZNSt14overflow_errorC1EPKc",
+        "_ZNSt14overflow_errorC2ERKS_",
+        "_ZNSt14overflow_errorC1ERKS_",
+        "_ZNSt14overflow_erroraSERKS_",
+        "_ZNSt14overflow_errorD2Ev",
+        "_ZNSt14overflow_errorD0Ev",
+        "_ZNSt14overflow_errorD1Ev",
     };
     const std::set<std::string_view> local_functions={
         "_ZN2cx2rt23native_exception_detail12_GLOBAL__N_17payloadEPNS1_13message_blockE",
@@ -112,7 +219,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         "_ZTVN10__cxxabiv120__si_class_type_infoE",
     };
     const std::set<std::string_view> tables={
-        "_ZTVSt11logic_error","_ZTVSt13runtime_error","_ZTVSt12length_error","_ZTVSt16invalid_argument","_ZTVSt12out_of_range"};
+        "_ZTVSt11logic_error","_ZTVSt13runtime_error","_ZTVSt12length_error","_ZTVSt16invalid_argument","_ZTVSt12out_of_range","_ZTVSt14overflow_error"};
     // Three actual paired constructor groups, and four exact single
     // callable groups. Signatures and member definitions are separate facts.
     constexpr std::string_view alloc_pair="__cppgm_comdat_exports.19:_ZNSt9bad_allocC1Ev19:_ZNSt9bad_allocC2Ev";
@@ -130,14 +237,15 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         {"_ZNSt9exceptionC2Ev",{"_ZNSt9exceptionC2Ev",16}},
         {"_ZN2cx2rt20native_shared_detail12strong_countC1Em",{count_pair,28}},
         {"_ZN2cx2rt20native_shared_detail12strong_countC2Em",{count_pair,28}}};
-    // Exact RTTI for five newly owned classes and the already selected
+    // Exact RTTI for six newly owned classes and the already selected
     // base class identity; no other RTTI material may be admitted.
     const std::map<std::string_view,uint64_t> rtti={
         {"_ZTSSt11logic_error",16},{"_ZTSSt9exception",13},{"_ZTISt9exception",16},
         {"_ZTISt11logic_error",24},{"_ZTSSt13runtime_error",18},{"_ZTISt13runtime_error",24},
         {"_ZTSSt12length_error",17},{"_ZTISt12length_error",24},
         {"_ZTSSt16invalid_argument",21},{"_ZTISt16invalid_argument",24},
-        {"_ZTSSt12out_of_range",17},{"_ZTISt12out_of_range",24}};
+        {"_ZTSSt12out_of_range",17},{"_ZTISt12out_of_range",24},
+        {"_ZTSSt14overflow_error",19},{"_ZTISt14overflow_error",24}};
     std::map<std::string_view,uint64_t> group_text;
     for(const auto& [name,fn]:weak_functions) {
         const auto [i,added]=group_text.emplace(fn.signature,fn.size);
@@ -190,11 +298,11 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         if(section.kind==SectionKind::Text) {
             ++text_sections;
             if(section.group==native::object::kNoGroup) {
-                if(section.size!=0x2879)return reject("unexpected stdexcept ungrouped text extent");
+                if(section.size!=0x2d99)return reject("unexpected stdexcept ungrouped text extent");
                 if(section.bytes.size()<substr_offset+sizeof(substr_code)||
                    !std::equal(substr_code,substr_code+sizeof(substr_code),section.bytes.begin()+substr_offset))
                     return reject("unexpected stdexcept substr helper code bytes");
-                expected_eh=336;
+                expected_eh=384;
             } else {
                 if(section.group>=object.groups.size())return reject("unexpected stdexcept text group");
                 if(object.symbol_name(object.groups[section.group].signature)==alloc_pair)expected_eh=6;
@@ -202,7 +310,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         } else if(section.kind==SectionKind::Rodata) {
             ++rodata_sections;
             if(section.group==native::object::kNoGroup) {
-                if(section.size!=248)return reject("unexpected stdexcept vtable section extent");
+                if(section.size!=288)return reject("unexpected stdexcept vtable section extent");
                 if(section.bytes.size()<48||
                    !std::equal(substr_message,substr_message+sizeof(substr_message),section.bytes.begin())||
                    std::any_of(section.bytes.begin()+sizeof(substr_message),section.bytes.begin()+48,[](uint8_t b){return b!=0;}))
@@ -222,6 +330,14 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
                     return reject("unexpected stdexcept substr helper relocation");
                 substr_relocations_seen|=1u<<i;
             }
+            if(section.kind==SectionKind::Text&&section.group==native::object::kNoGroup&&
+               rel.offset>=overflow_begin&&rel.offset<overflow_end) {
+                const auto found=std::find_if(overflow_relocations,overflow_relocations+sizeof(overflow_relocations)/sizeof(overflow_relocations[0]),
+                    [&](const auto& expected){return expected.offset==rel.offset;});
+                if(found==overflow_relocations+sizeof(overflow_relocations)/sizeof(overflow_relocations[0])||!overflow_relocations_seen.insert(rel.offset).second||
+                   rel.type!=found->type||name!=found->target||rel.addend!=found->addend)
+                    return reject("unexpected stdexcept overflow_error callable relocation");
+            }
             if(section.kind==SectionKind::Rodata&&section.group==native::object::kNoGroup&&rel.offset<48)
                 return reject("unexpected stdexcept substr diagnostic relocation");
             if(expected_imports.count(name))used_imports.insert(name);
@@ -240,7 +356,9 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         if(section_eh!=expected_eh)return reject("unexpected stdexcept EH TLS section count");
     }
     if(substr_relocations_seen!=63)return reject("missing exact stdexcept substr helper relocation closure");
-    if(text_sections!=8||rodata_sections!=13||pc32_relocations!=44||plt32_relocations!=216||rodata_relocations!=37||eh_sites!=342)
+    if(overflow_relocations_seen.size()!=sizeof(overflow_relocations)/sizeof(overflow_relocations[0]))
+        return reject("missing exact stdexcept overflow_error relocation closure");
+    if(text_sections!=8||rodata_sections!=15||pc32_relocations!=51||plt32_relocations!=242||rodata_relocations!=44||eh_sites!=390)
         return reject("unexpected stdexcept text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
@@ -253,7 +371,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
                    object.groups[section.group].signature!=n)return reject("unexpected paired stdexcept constructor identity");
             } else if(name==substr_literal) {
                 if(sym.type!=SymbolType::Object||sym.value||sym.size!=sizeof(substr_message)||
-                   section.kind!=SectionKind::Rodata||section.group!=native::object::kNoGroup||section.size!=248)
+                   section.kind!=SectionKind::Rodata||section.group!=native::object::kNoGroup||section.size!=288)
                     return reject("unexpected stdexcept substr diagnostic identity");
             } else if(!local_functions.count(name)||sym.type!=SymbolType::Function||!sym.size||
                       sym.value>section.size||sym.size>section.size-sym.value||
@@ -277,11 +395,15 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         if(functions.count(name)) {
             if(sym.binding!=Binding::Global||sym.type!=SymbolType::Function||section.kind!=SectionKind::Text||
                section.group!=native::object::kNoGroup)return reject("unexpected strong stdexcept callable");
+            if(const auto overflow=overflow_callables.find(name);overflow!=overflow_callables.end()&&
+               (sym.value!=overflow->second.offset||sym.size!=overflow->second.size))
+                return reject("unexpected stdexcept overflow_error callable extent");
             if(name==substr_helper&&(sym.value!=substr_offset||sym.size!=sizeof(substr_code)))
                 return reject("unexpected stdexcept substr helper extent");
         } else if(tables.count(name)) {
             if(sym.binding!=Binding::Global||sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata||
                section.group!=native::object::kNoGroup||sym.size!=40)return reject("unexpected stdexcept vtable");
+            if(name=="_ZTVSt14overflow_error"&&sym.value!=248)return reject("unexpected stdexcept overflow_error vtable extent");
             object_symbols.emplace(name,n);
         } else if(const auto f=weak_functions.find(name);f!=weak_functions.end()) {
             if(sym.binding!=Binding::Weak||sym.type!=SymbolType::Function||section.kind!=SectionKind::Text||sym.value||
@@ -298,7 +420,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
        definitions.size()!=functions.size()+tables.size()+weak_functions.size()+rtti.size()||
        locals.size()!=local_functions.size()+paired.size()+1||!locals.count(substr_literal)||
        object_symbols.size()!=tables.size()+rtti.size())return reject("missing exact stdexcept ABI identity closure");
-    // Independent exact vtable and RTTI relocation slot identities. Five
+    // Independent exact vtable and RTTI relocation slot identities. Six
     // vtables each have a zero offset-to-top word, actual destructor
     // C++ variants, and the real inherited or overriding what().
     using Slot=std::pair<std::string_view,int64_t>;
@@ -321,12 +443,15 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
        !slots("_ZTVSt12length_error",{{"_ZTISt12length_error",0},{"_ZNSt12length_errorD1Ev",0},{"_ZNSt12length_errorD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
        !slots("_ZTVSt16invalid_argument",{{"_ZTISt16invalid_argument",0},{"_ZNSt16invalid_argumentD1Ev",0},{"_ZNSt16invalid_argumentD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
        !slots("_ZTVSt12out_of_range",{{"_ZTISt12out_of_range",0},{"_ZNSt12out_of_rangeD1Ev",0},{"_ZNSt12out_of_rangeD0Ev",0},{"_ZNKSt11logic_error4whatEv",0}},8)||
+       !slots("_ZTVSt14overflow_error",{{"_ZTISt14overflow_error",0},{"_ZNSt14overflow_errorD1Ev",0},{"_ZNSt14overflow_errorD0Ev",0},{"_ZNKSt13runtime_error4whatEv",0}},8)||
        !slots("_ZTISt9exception",{{"_ZTVN10__cxxabiv117__class_type_infoE",16},{"_ZTSSt9exception",0}},0)||
        !slots("_ZTISt11logic_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt11logic_error",0},{"_ZTISt9exception",0}},0)||
        !slots("_ZTISt13runtime_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt13runtime_error",0},{"_ZTISt9exception",0}},0)||
        !slots("_ZTISt12length_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt12length_error",0},{"_ZTISt11logic_error",0}},0)||
        !slots("_ZTISt16invalid_argument",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt16invalid_argument",0},{"_ZTISt11logic_error",0}},0)||
        !slots("_ZTISt12out_of_range",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt12out_of_range",0},{"_ZTISt11logic_error",0}},0)||
+       !slots("_ZTISt14overflow_error",{{"_ZTVN10__cxxabiv120__si_class_type_infoE",16},{"_ZTSSt14overflow_error",0},{"_ZTISt13runtime_error",0}},0)||
+       !slots("_ZTSSt14overflow_error",{},0)||
        !slots("_ZTSSt12out_of_range",{},0)||
        !slots("_ZTSSt9exception",{},0)||!slots("_ZTSSt11logic_error",{},0)||!slots("_ZTSSt13runtime_error",{},0)||
        !slots("_ZTSSt12length_error",{},0)||!slots("_ZTSSt16invalid_argument",{},0))

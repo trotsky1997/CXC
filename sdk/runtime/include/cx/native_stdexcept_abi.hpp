@@ -73,4 +73,12 @@ public:
     out_of_range& operator=(const out_of_range&) noexcept;
     ~out_of_range() noexcept override;
 };
+class overflow_error : public runtime_error {
+public:
+    explicit overflow_error(const char*);
+    inline explicit overflow_error(const string&);
+    overflow_error(const overflow_error&) noexcept;
+    overflow_error& operator=(const overflow_error&) noexcept;
+    ~overflow_error() noexcept override;
+};
 }
