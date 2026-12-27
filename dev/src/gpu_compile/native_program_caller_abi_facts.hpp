@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "lowir/program.h"
+#include "gpu_compile/native_program_caller_control_facts.hpp"
 #include <array>
 namespace cxc { namespace gpu_compile {
 // Exact observed first parameter metadata, not a generic pointer rule.
@@ -50,6 +51,7 @@ struct NativeProgramCallerAbiSeal {
     unsigned count=0;
     std::array<NativeProgramCallerAbiSite,8> sites{};
     NativeProgramCallerAbiSite failed_first_parameter;
+    NativeProgramCallerControlSeal control;
     bool observed()const{return error==nullptr;}
 };
 struct NativeProgramSelectedAbiRow {
@@ -69,6 +71,7 @@ struct NativeProgramPhysicalAbiObservation {
     unsigned frame_bytes=0,owners=0,calls=0,register_arguments=0,stack_arguments=0,reads=0,tag_tests=0;
     unsigned caller_bytes=0,caller_instructions=0,tag_bytes=0,tag_instructions=0,call_relocations=0;
     std::array<NativeProgramPhysicalAbiOwner,4> slots{};
+    NativeProgramCallerControlObservation control;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {

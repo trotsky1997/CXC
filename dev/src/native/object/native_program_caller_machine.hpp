@@ -8,8 +8,8 @@
 namespace native {
 // Actual placed caller frame, outgoing ABI and read footprint only. The
 // unchanged generic machine validator separately validates instruction/
-// branch boundaries. Compare immediates/branch/return semantics are not
-// a source equivalence proof here.
+// branch boundaries. An optional independent scalar-control observation
+// consumes the actual preopt numeric seal; no source/ABI/exception claim.
 inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_program_caller_machine(
         const object::ObjectFile& o,const std::vector<MachineFunctionRange>& ranges,
         const cxc::gpu_compile::NativeProgramCallerAbiSeal& seal,
@@ -44,6 +44,20 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
     const auto& sec=o.sections[caller->section];const auto& b=sec.bytes;
     uint64_t at=caller->offset,end=at+caller->size;
     NativeProgramPhysicalAbiObservation out;
+    const bool wants_control=seal.control.observed();
+    CallerControlGraph control;bool control_ok=wants_control;
+    unsigned branch_start=0,branch_target=0,branch_fallthrough=0;
+    bool branch_eq=false;uint64_t compare_literal=0;uint32_t return_bits=0;
+    std::array<unsigned,4> return_jumps{};
+    const auto offset=[&]{return unsigned(at-caller->offset);};
+    const auto node=[&](unsigned start,CallerControlNode value) {
+        if(wants_control&&!control.add(start,value))control_ok=false;
+    };
+    const auto conditional=[&](unsigned bit) {
+        node(branch_start,{CallerControlKind::branch,
+             branch_eq?branch_target:branch_fallthrough,
+             branch_eq?branch_fallthrough:branch_target,kControlAbsent,bit});
+    };
     const auto take=[&](uint8_t& x){if(at==end)return false;x=b[at++];return true;};
     const auto exact=[&](std::initializer_list<uint8_t> bytes) {
         for(auto expected:bytes){uint8_t x=0;if(!take(x)||x!=expected)return false;}return true;
@@ -65,7 +79,7 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
         ++out.caller_instructions;return actual==expected;
     };
     const auto branch=[&](bool conditional) {
-        uint8_t op=0;if(!take(op))return false;
+        branch_start=offset();uint8_t op=0;if(!take(op))return false;
         unsigned width=0;
         if(conditional&&(op==0x74||op==0x75))width=1;
         if(!conditional&&(op==0xe9||op==0xeb))width=op==0xe9?4:1;
@@ -74,6 +88,8 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
         const auto delta=(relative&sign)?int64_t(relative)-int64_t(sign*2):int64_t(relative);
         const auto target=int64_t(at)+delta;
         if(target<int64_t(caller->offset)||target>=int64_t(end))return false;
+        branch_target=unsigned(target-int64_t(caller->offset));
+        branch_fallthrough=offset();branch_eq=op==0x74;
         ++out.caller_instructions;return true;
     };
     const auto compare_read=[&](const NativeProgramCallerAbiSite::ReadFootprint& f,int base) {
@@ -84,12 +100,15 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
             if(at+1<end&&b[at]==0x49&&b[at+1]==0xbb) {
                 if(!exact({0x49,0xbb})||!u(8,literal)||!exact({0x4c,0x39,0x5d})||!disp(off))return false;
                 ++out.caller_instructions;
-            }else if(!exact({0x48,0x83,0x7d})||!disp(off)||!u(1,literal))return false;
+            }else {
+                if(!exact({0x48,0x83,0x7d})||!disp(off)||!u(1,literal))return false;
+                if(literal&128)literal|=UINT64_MAX-255;
+            }
         }else return false;
         if(f.offset>24||f.width>24-f.offset||off!=base+int(f.offset))return false;
-        ++out.caller_instructions;++out.reads;return true;
+        compare_literal=literal;++out.caller_instructions;++out.reads;return true;
     };
-    const auto eax=[&]{uint64_t ignored=0;if(!exact({0xb8})||!u(4,ignored))return false;++out.caller_instructions;return true;};
+    const auto eax=[&]{uint64_t bits=0;if(!exact({0xb8})||!u(4,bits))return false;return_bits=uint32_t(bits);++out.caller_instructions;return true;};
     const auto call=[&](const NativeProgramCallerAbiSite& site,uint64_t& offset) {
         const auto* target=find(site.callee);if(!target||target==caller)return false;
         offset=at-caller->offset;
@@ -107,7 +126,7 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
     if(!exact({0x55})||!exact({0x48,0x89,0xe5})||!exact({0x48,0x83,0xec}))
         return fail("caller physical frame prologue");
     uint8_t frame=0;if(!take(frame)||frame!=4*24)return fail("caller actual frame extent");
-    out.frame_bytes=frame;out.caller_instructions=3;
+    out.frame_bytes=frame;out.caller_instructions=3;control.entry=offset();
     unsigned slots=0,used=0;
     uint32_t tag_symbol=UINT32_MAX;
     for(unsigned i=0;i<4;++i) {
@@ -131,27 +150,57 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
                     return fail("physical seal footprint");
             used|=1u<<match;
         }
-        int first=0,second=0;
+        const auto provider_start=offset();int first=0,second=0;
         if(!lea(first)||first< -int(frame)||first> -24||first%8)return fail("physical destination frame slot");
         for(unsigned j=0;j<out.owners;++j) {
             const auto prior=out.slots[j].frame_offset;
             if(first<prior+24&&prior<first+24)return fail("physical owner overlap");
         }
         auto& owner=out.slots[out.owners];owner.slot=a.slot;owner.frame_offset=first;
-        if(!scalar_argument(a.value)||!call(a,owner.provider_call_offset)||
-           !lea(second)||second!=first||!call(tag,owner.tag_call_offset))
+        if(!scalar_argument(a.value)||!call(a,owner.provider_call_offset))
             return fail("physical call argument or relocation");
+        const auto tag_start=offset();
+        node(provider_start,{CallerControlKind::event,tag_start,kControlAbsent,a.call});
+        if(!lea(second)||second!=first||!call(tag,owner.tag_call_offset))
+            return fail("physical call argument or relocation");
+        const auto tag_test=offset();
         if(!exact({0x84,0xc0}))return fail("physical tag payload test");
+        node(tag_start,{CallerControlKind::event,tag_test,kControlAbsent,tag.call});
+        node(tag_test,{CallerControlKind::next,offset()});
         ++out.caller_instructions;++out.tag_tests;
         if(!branch(true))return fail("physical tag branch encoding");
+        conditional(a.slot);
         for(unsigned j=0;j<a.read_count;++j) {
+            const auto start=offset();
             if(!compare_read(a.reads[j],first)||!branch(true))return fail("physical read footprint or branch encoding");
+            if(wants_control) {
+                unsigned match=6;
+                for(unsigned k=0;k<6;++k) {
+                    const auto& read=seal.control.reads[k];
+                    if(read.slot==a.slot&&read.offset==a.reads[j].offset&&read.width==a.reads[j].width) {
+                        if(match!=6)control_ok=false;match=k;
+                    }
+                }
+                if(match==6||seal.control.reads[match].literal!=compare_literal)control_ok=false;
+                else {
+                    node(start,{CallerControlKind::event,branch_start,kControlAbsent,seal.control.reads[match].inst});
+                    conditional(4+match);
+                }
+            }
             ++owner.reads;
         }
+        const auto failed_return=offset();
         if(!eax()||!branch(false))return fail("physical return branch encoding");
+        CallerControlNode ret;ret.kind=CallerControlKind::returned;ret.returned=return_bits;
+        node(failed_return,ret);return_jumps[i]=branch_target;
         ++out.owners;
     }
-    if(!eax()||!exact({0xc9})||!exact({0xc3})||at!=end)return fail("caller physical epilogue/trailing bytes");
+    const auto success_return=offset();
+    if(!eax())return fail("caller physical epilogue/trailing bytes");
+    CallerControlNode ret;ret.kind=CallerControlKind::returned;ret.returned=return_bits;
+    node(success_return,ret);
+    for(auto jump:return_jumps)if(jump!=offset())control_ok=false;
+    if(!exact({0xc9})||!exact({0xc3})||at!=end)return fail("caller physical epilogue/trailing bytes");
     out.caller_instructions+=2;out.caller_bytes=at-caller->offset;
     // Eight text relocations in the caller's range, no extra executable
     // relocation. Other section (debug) relocations are generic evidence.
@@ -166,6 +215,10 @@ inline cxc::gpu_compile::NativeProgramPhysicalAbiObservation observe_native_prog
     out.tag_bytes=tag->size;out.tag_instructions=5;
     if(slots!=15||used!=255||out.owners!=4||out.calls!=8||out.call_relocations!=8||
        out.register_arguments!=12||out.reads!=6||out.tag_tests!=4)return fail("physical ABI coverage");
-    out.error.clear();return out;
+    out.error.clear();
+    if(!wants_control)out.control.error=seal.control.error;
+    else if(!control_ok)out.control.error="physical scalar literal/return target";
+    else out.control=reconcile_native_program_caller_control(seal.control,control);
+    return out;
 }
 }

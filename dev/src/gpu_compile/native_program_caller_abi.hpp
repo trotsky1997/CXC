@@ -2,6 +2,7 @@
 #pragma once
 #include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "gpu_compile/native_program_call_effects.hpp"
+#include "gpu_compile/native_program_caller_control.hpp"
 namespace cxc { namespace gpu_compile {
 inline NativeProgramCallerAbiSeal seal_native_program_caller_abi(const lowir::Program& p,
         const NativeProgramNormalRegions& normal,const NativeProgramCallEffectReconciliation& effects,
@@ -84,6 +85,10 @@ inline NativeProgramCallerAbiSeal seal_native_program_caller_abi(const lowir::Pr
         out.sites[out.count++]=site;
     }
     if(out.count!=8)return fail("call coverage");
-    out.error=nullptr;return out;
+    out.error=nullptr;
+    for(const auto& f:facts.functions)if(f.symbol==out.caller) {
+        out.control=seal_native_program_caller_control(b,normal,out,f);break;
+    }
+    return out;
 }
 } }

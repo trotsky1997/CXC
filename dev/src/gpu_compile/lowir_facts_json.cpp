@@ -1341,7 +1341,18 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
             ",\"providerCallOffset\":",x.provider_call_offset,",\"tagCallOffset\":",x.tag_call_offset,
             ",\"reads\":",x.reads,'}'))return false;
     }
-    return write_report(sink,"]}}\n")&&sink.good();
+    if(!write_report(sink,"]},\"normalCallerScalarControl\":{\"sealed\":",seal.control.observed()?"true":"false",
+        ",\"sealFailure\":"))return false;
+    if(seal.control.error){if(!quote(sink,seal.control.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    const auto& control=physical.control;
+    if(!write_report(sink,",\"observed\":",control.observed()?"true":"false",",\"failure\":"))return false;
+    if(control.error){if(!quote(sink,control.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    if(!write_report(sink,",\"hypotheses\":",control.hypotheses,",\"lowirNodes\":",control.lowir_nodes,
+        ",\"machineNodes\":",control.machine_nodes,",\"predicates\":",control.predicates,
+        ",\"events\":",control.events,",\"returns\":",control.returns,"}}\n"))return false;
+    return sink.good();
 }
 bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
                            const LowirFacts& facts,const std::string& input_name) {
