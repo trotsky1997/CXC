@@ -254,8 +254,10 @@ FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesyste
                   ("runtime/include/cx/native_filesystem.hpp","cx/native_filesystem.hpp"),
                   ("runtime/include/cx/native_filesystem_path.hpp","cx/native_filesystem_path.hpp"),
                   ("runtime/include/cx/native_shared_ptr.hpp","cx/native_shared_ptr.hpp"),
-                  ("runtime/include/cx/native_shared_count.hpp","cx/native_shared_count.hpp"))
-FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"))
+                  ("runtime/include/cx/native_shared_count.hpp","cx/native_shared_count.hpp"),
+                  ("runtime/include/cx/native_pinned_regular_read_linux.hpp","cx/native_pinned_regular_read_linux.hpp"))
+FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"),
+                  ("native_pinned_regular_read_linux.cpp","pinnedread.obj"))
 
 def component_selection(values):
     if len(values)>1 or any(x not in ("core","modules","core-headers","core-module","system","network","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-runtime") for x in values):
@@ -328,7 +330,7 @@ def main():
         raise ValueError("compiler lacks exact Native freestanding worker scope")
     if freestanding_system_error and version.get("freestandingSystemErrorScope")!="native-selected-system-error-v1":
         raise ValueError("compiler lacks exact Native freestanding system_error scope")
-    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v1":
+    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v2":
         raise ValueError("compiler lacks exact Native freestanding fs_paths scope")
     if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
         raise ValueError("compiler lacks exact Native freestanding platform scope")

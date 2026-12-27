@@ -83,7 +83,7 @@ inline constexpr const char* kNativeSdkWorkerHeaderNames[]={"cx/native_worker.hp
 inline constexpr std::size_t kNativeSdkWorkerHeaderCount=sizeof(kNativeSdkWorkerHeaderNames)/sizeof(kNativeSdkWorkerHeaderNames[0]);
 inline constexpr const char* kNativeSdkSystemErrorHeaderNames[]={"system_error","cx/native_system_error.hpp"};
 inline constexpr std::size_t kNativeSdkSystemErrorHeaderCount=sizeof(kNativeSdkSystemErrorHeaderNames)/sizeof(kNativeSdkSystemErrorHeaderNames[0]);
-inline constexpr const char* kNativeSdkFsPathsHeaderNames[]={"cx/filesystem_path_native.hpp","filesystem","cx/native_filesystem.hpp","cx/native_filesystem_path.hpp","cx/native_shared_ptr.hpp","cx/native_shared_count.hpp"};
+inline constexpr const char* kNativeSdkFsPathsHeaderNames[]={"cx/filesystem_path_native.hpp","filesystem","cx/native_filesystem.hpp","cx/native_filesystem_path.hpp","cx/native_shared_ptr.hpp","cx/native_shared_count.hpp","cx/native_pinned_regular_read_linux.hpp"};
 inline constexpr std::size_t kNativeSdkFsPathsHeaderCount=sizeof(kNativeSdkFsPathsHeaderNames)/sizeof(kNativeSdkFsPathsHeaderNames[0]);
 
 struct NativeSdkHeaderInput
@@ -178,7 +178,7 @@ struct NativeSdkDiscovery
           !system_error_header_extent_bytes && !system_error_archive_bytes && !system_error_archive_members)) &&
         (fs_paths_selected ? (fs_paths_installed && stdio_selected && errno_selected &&
           fs_paths_header_files==kNativeSdkFsPathsHeaderCount && fs_paths_header_extent_bytes && !fs_paths_include_dir.empty() &&
-          !fs_paths_archive.empty() && fs_paths_archive_bytes && fs_paths_archive_members==2) :
+          !fs_paths_archive.empty() && fs_paths_archive_bytes && fs_paths_archive_members==3) :
          (fs_paths_include_dir.empty() && fs_paths_archive.empty() && !fs_paths_header_files && !fs_paths_header_bytes &&
           !fs_paths_header_extent_bytes && !fs_paths_archive_bytes && !fs_paths_archive_members)) &&
         (platform_selected ? (platform_installed && vector_selected && functional_selected && string_selected &&
