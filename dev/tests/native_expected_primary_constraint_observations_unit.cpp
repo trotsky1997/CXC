@@ -29,6 +29,20 @@ int main() {
     row.new_demands=1;row.complete_suffix=false;invalid.remember(row);assert(invalid.rows().empty());
     row.new_demands=0;row.complete_suffix=true;row.suffix.clear();row.prior_demands=1;row.prior_storage_read=true;
     invalid.remember(row);assert(invalid.find(&v1)&&invalid.find(&v1)->prior_demands==1);
+    // Consumption records raw suffix and the exact selected identity.
+    sema::ExpectedPrimaryConstraintObservations consumed;
+    row.prior_demands=0;row.prior_storage_read=false;row.new_demands=2;row.suffix={&other,&v};
+    assert(row.selected_index()==1);
+    row.suffix={&v,&other};assert(row.selected_index()==0);
+    row.suffix={&v,&v};assert(row.selected_index()==2);
+    row.suffix={&other,&v};row.prior_demands=1;assert(row.selected_index()==2);
+    row.prior_demands=0;row.prior_storage_read=true;assert(row.selected_index()==2);
+    row.prior_storage_read=false;row.consumed=1;row.consumed_member=&other;
+    consumed.remember(row);assert(!consumed.has_site(&v1));
+    row.consumed_member=&v;consumed.remember(row);
+    assert(consumed.has_site(&v1)&&consumed.find(&v1)->suffix[0]==&other&&consumed.find(&v1)->consumed==1);
+    row.consumed=0;row.consumed_member=nullptr;consumed.remember(row);
+    assert(consumed.has_site(&v1)&&!consumed.find(&v1)); // conflict tombstone
     // An actual later prior observation links the concrete origin site;
     // a conflicting link in a duplicate row is a tombstone, not a choice.
     sema::UnexpectedConstraintObservations later;

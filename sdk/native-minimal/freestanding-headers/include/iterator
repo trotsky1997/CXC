@@ -12,6 +12,7 @@ using cx::rt::iterator_traits;
 using cx::rt::advance;
 using cx::rt::next;
 using cx::rt::prev;
+using cx::rt::distance;
 
 // Finite member range access. The trailing expression is an actual
 // substitution requirement, preserving mutable/const member selection.

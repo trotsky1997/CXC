@@ -1542,9 +1542,30 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
     }
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&
        value.type->fundamental==FundamentalType::Bool&&!value.type->cv&&value.bits==1) {
-        // Observe actual new/prior demand provenance at the two pure
-        // constraints of the concrete expected primary. This changes
-        // neither the demand set nor any runtime source rule.
+            // The selected actual Bool constant has one explicitly
+            // written true initializer in both primary and concrete clone.
+            // This is a value read only, never an address or reference.
+            const auto true_member=[](const syntax::Decl* d,const Entity* selected,bool concrete) {
+                if(!d||d->kind!=syntax::DeclKind::Simple)return false;
+                const auto& s=static_cast<const syntax::SimpleDecl&>(*d);
+                if(s.attributes||s.decomposition||s.declarators.size!=1||s.specifiers.size!=3)return false;
+                const TokenKind spec[]={TokenKind::KW_STATIC,TokenKind::KW_CONSTEXPR,TokenKind::KW_BOOL};
+                for(uint32_t i=0;i<3;++i)
+                    if(s.specifiers[i].kind!=syntax::DeclSpecKind::Keyword||s.specifiers[i].keyword!=spec[i])return false;
+                const auto& x=s.declarators[0];const auto* q=x.declarator;const auto* init=x.initializer;
+                if(!q||q->abstract||q->nested||q->attributes||!q->pointers.empty()||!q->suffixes.empty()||
+                   q->pack!=syntax::PackPosition::None||!q->name||q->name->global||q->name->components.size!=1||
+                   q->name->last().has_arguments||q->name->last().identifier!=selected->name||
+                   !x.declared||x.declared->entity!=selected||!init||init->kind!=syntax::InitializerKind::Assign||
+                   !init->arguments.empty()||!init->expression||init->expression->kind!=syntax::ExprKind::KeywordLiteral||
+                   static_cast<const syntax::KeywordLiteralExpr*>(init->expression)->keyword!=TokenKind::KW_TRUE)return false;
+                const auto* facts=init->expression->facts;
+                return !concrete||(facts&&facts->type&&facts->type->kind==TypeKind::Fundamental&&
+                    facts->type->fundamental==FundamentalType::Bool&&!facts->type->cv&&
+                    facts->category==ValueCategory::PRValue&&facts->value==1);
+            };
+        // Observe exact origin first, then consume only the selected
+        // newly added pure value demand; unrelated suffix entries remain.
         const auto observe_expected_primary=[&] {
             if(class_instantiations_.empty()||!scope||scope->kind!=ScopeKind::Class)return;
             const auto& fr=class_instantiations_.back();const auto* owner=fr.entity;
@@ -1679,6 +1700,23 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
             ob.prior_storage_read=read_through_storage(v);ob.complete_suffix=ob.new_demands<=4;
             if(ob.complete_suffix)for(size_t i=expected_demand_begin;i<demanded_variables_.size();++i)
                 ob.suffix.push_back(demanded_variables_[i]);
+            const auto index=ob.selected_index();
+            if(!host_objects_&&types_.target()==target_model::Target::Linux&&
+               index<ob.suffix.size()&&
+               !graph_.expected_primary_constraint_observations.has_site(&decl)&&
+               v->templ->demanded&&!v->templ->explicit_definition&&
+               demanded_variables_.size()==expected_demand_begin+ob.suffix.size()&&
+               demanded_variables_[expected_demand_begin+index]==v&&
+               true_member(ac->pattern->members[5],v->templ->pattern,false)&&
+               true_member(ac->concrete->members[5],v,true)) {
+                // Whole suffix was captured above. The selected pointer
+                // is unique in it and absent from the earlier prefix.
+                // Erasing at this new index preserves every other actual
+                // request, in original order, and all earlier indices.
+                demanded_variables_.erase(demanded_variables_.begin()+expected_demand_begin+index);
+                v->templ->demanded=false;
+                ob.consumed=1;ob.consumed_member=v;
+            }
             graph_.expected_primary_constraint_observations.remember(std::move(ob));
         };
         observe_expected_primary();
@@ -1782,7 +1820,7 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
                 const syntax::Decl* origin=nullptr;bool ambiguous=false;
                 for(const auto& prior:graph_.expected_primary_constraint_observations.rows()) {
                     if(!prior.owner||prior.selected!=v||prior.alternative!=alt||!prior.argument||
-                       prior.argument->canonical!=arg->canonical||prior.prior_demands||prior.prior_storage_read||
+                       prior.argument->canonical!=arg->canonical||prior.prior_demands||prior.prior_storage_read||prior.consumed||
                        !prior.complete_suffix||prior.new_demands!=1||prior.suffix.size()!=1||prior.suffix[0]!=v||
                        prior.demand_begin>=expected_demand_begin||demanded_variables_[prior.demand_begin]!=v)continue;
                     if(origin)ambiguous=true;else origin=prior.concrete;
@@ -1792,28 +1830,6 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
             ob.complete_suffix=ob.new_demands<=4;
             if(ob.complete_suffix)for(size_t i=expected_demand_begin;i<demanded_variables_.size();++i)
                 ob.suffix.push_back(demanded_variables_[i]);
-            // The selected actual Bool constant has one explicitly
-            // written true initializer in both primary and concrete clone.
-            // This is a value read only, never an address or reference.
-            const auto true_member=[](const syntax::Decl* d,const Entity* selected,bool concrete) {
-                if(!d||d->kind!=syntax::DeclKind::Simple)return false;
-                const auto& s=static_cast<const syntax::SimpleDecl&>(*d);
-                if(s.attributes||s.decomposition||s.declarators.size!=1||s.specifiers.size!=3)return false;
-                const TokenKind spec[]={TokenKind::KW_STATIC,TokenKind::KW_CONSTEXPR,TokenKind::KW_BOOL};
-                for(uint32_t i=0;i<3;++i)
-                    if(s.specifiers[i].kind!=syntax::DeclSpecKind::Keyword||s.specifiers[i].keyword!=spec[i])return false;
-                const auto& x=s.declarators[0];const auto* q=x.declarator;const auto* init=x.initializer;
-                if(!q||q->abstract||q->nested||q->attributes||!q->pointers.empty()||!q->suffixes.empty()||
-                   q->pack!=syntax::PackPosition::None||!q->name||q->name->global||q->name->components.size!=1||
-                   q->name->last().has_arguments||q->name->last().identifier!=selected->name||
-                   !x.declared||x.declared->entity!=selected||!init||init->kind!=syntax::InitializerKind::Assign||
-                   !init->arguments.empty()||!init->expression||init->expression->kind!=syntax::ExprKind::KeywordLiteral||
-                   static_cast<const syntax::KeywordLiteralExpr*>(init->expression)->keyword!=TokenKind::KW_TRUE)return false;
-                const auto* facts=init->expression->facts;
-                return !concrete||(facts&&facts->type&&facts->type->kind==TypeKind::Fundamental&&
-                    facts->type->fundamental==FundamentalType::Bool&&!facts->type->cv&&
-                    facts->category==ValueCategory::PRValue&&facts->value==1);
-            };
             // Only the wholly new one-entry suffix, after the actual
             // successful constant evaluation. Never disturb earlier
             // demands, other entities or later address/reference demand.

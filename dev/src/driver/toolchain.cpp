@@ -2531,6 +2531,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->expected_primary_constraint_error_final_demands+=result.expected_primary_constraint_error_final_demands;
                 strict->expected_primary_constraint_linked_unexpected_prior+=result.expected_primary_constraint_linked_unexpected_prior;
                 strict->expected_primary_constraint_linked_unexpected_error+=result.expected_primary_constraint_linked_unexpected_error;
+                strict->expected_primary_constraint_consumed+=result.expected_primary_constraint_consumed;
+                strict->expected_primary_constraint_remaining+=result.expected_primary_constraint_remaining;
+                strict->expected_primary_constraint_value_consumed+=result.expected_primary_constraint_value_consumed;
+                strict->expected_primary_constraint_error_consumed+=result.expected_primary_constraint_error_consumed;
                 strict->unexpected_constraint_observations+=result.unexpected_constraint_observations;
                 strict->unexpected_constraint_complete_suffixes+=result.unexpected_constraint_complete_suffixes;
                 strict->unexpected_constraint_new_demands+=result.unexpected_constraint_new_demands;

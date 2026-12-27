@@ -209,9 +209,9 @@ private:
     std::vector<Copy> copies;
 };
 
-// Sparse read-only origin observation of the two actual expected-primary
-// constraints. No demand flags or storage requests are changed. The
-// actual before-index is recorded to correlate a later prior identity.
+// Sparse origin observation retains the actual raw suffix independently
+// from any exactly consumed selected member. The before-index correlates
+// only a still-retained, unconsumed prior identity.
 struct ExpectedPrimaryConstraintObservation {
     const ClassEntity* owner=nullptr;
     const syntax::ClassSpecifier* pattern=nullptr;
@@ -222,18 +222,34 @@ struct ExpectedPrimaryConstraintObservation {
     const VariableEntity* selected=nullptr;
     const Type* argument=nullptr;
     const Type* result=nullptr;
-    uint64_t bits=0,new_demands=0,prior_demands=0,demand_begin=0;
+    uint64_t bits=0,new_demands=0,prior_demands=0,demand_begin=0,consumed=0;
+    const VariableEntity* consumed_member=nullptr;
     uint8_t ordinal=0;
     bool prior_storage_read=false,complete_suffix=false;
     std::vector<const VariableEntity*> suffix;
+    // Return the exact relative index only when the raw bounded suffix
+    // has precisely one selected identity and no earlier storage demand.
+    size_t selected_index() const {
+        if(!selected||!complete_suffix||new_demands!=suffix.size()||suffix.size()>4||
+           prior_demands||prior_storage_read)return suffix.size();
+        size_t index=suffix.size();
+        for(size_t i=0;i<suffix.size();++i)if(suffix[i]==selected) {
+            if(index!=suffix.size())return suffix.size();
+            index=i;
+        }
+        return index;
+    }
     bool operator==(const ExpectedPrimaryConstraintObservation&)const=default;
 };
 struct ExpectedPrimaryConstraintObservations {
+    bool has_site(const syntax::Decl* site)const{return sites.find(site)!=PointerMap::kMissing;}
     void remember(ExpectedPrimaryConstraintObservation x) {
         if(!x.owner||!x.pattern||!x.copy||x.pattern==x.copy||!x.original||!x.concrete||
            x.original==x.concrete||!x.alternative||!x.selected||!x.argument||!x.result||
            !x.argument->canonical||!x.result->canonical||x.bits!=1||x.ordinal>1||x.suffix.size()>4||
-           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4))return;
+           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4)||
+           x.consumed>1||(x.consumed?(x.consumed_member!=x.selected||x.selected_index()==x.suffix.size()):
+               x.consumed_member!=nullptr))return;
         x.argument=x.argument->canonical;x.result=x.result->canonical;
         const auto i=sites.find(x.concrete);
         if(i!=PointerMap::kMissing) {

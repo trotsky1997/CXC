@@ -2855,8 +2855,8 @@ public:
          unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
-        // Independent read-only primary origin evidence. No source or
-        // storage admission follows from any observed row.
+        // Independent origin and exact selected consumption evidence.
+        // No runtime declaration admission follows from any row.
         for(const auto& x:graph_.expected_primary_constraint_observations.rows()) {
             if(!x.owner)continue;
             ++out_.expected_primary_constraint_observations;
@@ -2864,6 +2864,10 @@ public:
             else ++out_.expected_primary_constraint_value_sites;
             out_.expected_primary_constraint_complete_suffixes+=x.complete_suffix;
             out_.expected_primary_constraint_new_demands+=x.new_demands;
+            out_.expected_primary_constraint_consumed+=x.consumed;
+            out_.expected_primary_constraint_remaining+=x.new_demands-x.consumed;
+            if(x.ordinal)out_.expected_primary_constraint_error_consumed+=x.consumed;
+            else out_.expected_primary_constraint_value_consumed+=x.consumed;
             out_.expected_primary_constraint_prior_demands+=x.prior_demands;
             out_.expected_primary_constraint_prior_storage_reads+=x.prior_storage_read;
             for(const auto* v:x.suffix) {

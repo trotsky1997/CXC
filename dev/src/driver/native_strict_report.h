@@ -63,6 +63,8 @@ struct NativeStrictReport {
     std::size_t expected_primary_constraint_value_new_selected=0,expected_primary_constraint_error_new_selected=0;
     std::size_t expected_primary_constraint_value_final_demands=0,expected_primary_constraint_error_final_demands=0;
     std::size_t expected_primary_constraint_linked_unexpected_prior=0,expected_primary_constraint_linked_unexpected_error=0;
+    std::size_t expected_primary_constraint_consumed=0,expected_primary_constraint_remaining=0;
+    std::size_t expected_primary_constraint_value_consumed=0,expected_primary_constraint_error_consumed=0;
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
@@ -436,6 +438,10 @@ struct NativeStrictReport {
             << ",\"expectedPrimaryConstraintErrorFinalDemands\":" << expected_primary_constraint_error_final_demands
             << ",\"expectedPrimaryConstraintLinkedUnexpectedPrior\":" << expected_primary_constraint_linked_unexpected_prior
             << ",\"expectedPrimaryConstraintLinkedUnexpectedError\":" << expected_primary_constraint_linked_unexpected_error
+            << ",\"expectedPrimaryConstraintConsumed\":" << expected_primary_constraint_consumed
+            << ",\"expectedPrimaryConstraintRemaining\":" << expected_primary_constraint_remaining
+            << ",\"expectedPrimaryConstraintValueConsumed\":" << expected_primary_constraint_value_consumed
+            << ",\"expectedPrimaryConstraintErrorConsumed\":" << expected_primary_constraint_error_consumed
             << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
             << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
             << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands

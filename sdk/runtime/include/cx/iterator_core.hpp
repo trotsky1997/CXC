@@ -108,4 +108,35 @@ constexpr Iterator prev(Iterator position,
     return position;
 }
 
+
+// Signed selected distance. Non-random iterators must have a live
+// forward-reachable end; random endpoints must share a valid range
+// with representable difference. No reverse guess or lifetime proof.
+template<class Iterator>
+constexpr typename iterator_traits<Iterator>::difference_type
+distance(Iterator first,Iterator last) {
+    using Traits=iterator_traits<Iterator>;
+    using Difference=typename Traits::difference_type;
+    using Category=typename Traits::iterator_category;
+    using PointerDifference=typename iterator_traits<char*>::difference_type;
+    static_assert(is_same<Difference,PointerDifference>::value,
+                  "selected distance requires native signed pointer difference");
+    static_assert(is_same<Category,input_iterator_tag>::value ||
+                  is_same<Category,forward_iterator_tag>::value ||
+                  is_same<Category,bidirectional_iterator_tag>::value ||
+                  is_same<Category,random_access_iterator_tag>::value,
+                  "selected distance requires a supported iterator category");
+    if constexpr(is_same<Category,random_access_iterator_tag>::value) {
+        if(first==last)return 0; // includes two null pointer endpoints
+        return last-first;
+    } else {
+        Difference count=0;
+        while(first!=last) {
+            if(count==static_cast<Difference>(__PTRDIFF_MAX__))__builtin_trap();
+            ++first;++count;
+        }
+        return count;
+    }
+}
+
 } // namespace cx::rt

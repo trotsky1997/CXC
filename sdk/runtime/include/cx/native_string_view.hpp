@@ -173,6 +173,24 @@ public:
     constexpr size_type find(char c,size_type pos=0) const noexcept {
         return find_first_of(c,pos);
     }
+    // Counted substring search: check the remaining extent before
+    // subtraction and before accessing either pointer. No owning copy.
+    constexpr size_type find(basic_string_view needle,size_type pos=0) const noexcept {
+        if(pos>count_)return npos;
+        if(needle.count_==0)return pos;
+        if(needle.count_>count_-pos)return npos;
+        if(needle.count_==1)return find(needle.pointer_[0],pos);
+        const size_type last=count_-needle.count_;
+        for(size_type i=pos;i<=last;++i) {
+            size_type j=0;
+            while(j<needle.count_&&traits_type::eq(pointer_[i+j],needle.pointer_[j]))++j;
+            if(j==needle.count_)return i;
+        }
+        return npos;
+    }
+    constexpr size_type find(const char* needle,size_type pos=0) const noexcept {
+        return find(basic_string_view(needle),pos);
+    }
     constexpr size_type find_last_of(char c,size_type pos=npos) const noexcept {
         return find_last_of(basic_string_view(&c,1),pos);
     }

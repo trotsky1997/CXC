@@ -1552,3 +1552,47 @@ and actual original lexer advanced to source201:34 find("*/",p+2)
 no viable function, rc1 2.226120431s, no object/link/target.
 Cumulative lexer incomplete source/evidence separate. No full Native
 generation.
+
+
+### CP69: focused expected-primary demand consumption, selected substring/distance
+
+Actual coherent19 differing paths,167 CXX+link170.562491891s, compiler
+36567272B, stamps3 unchanged, SDK .966857565s/37268776B shared52/vector4.
+Actual host observer1.406714746s88504B target0 .014106066s; report
+2.021170229s171520B target0 .096683909s.
+
+Actual focused15 actions: Strict origin/prior/later actual rc1
+1.236427220/.693448181/.755376513s; exact expected consumed2/1/2
+remaining0, value/error1/1,1/0,1/1; unexpected consumed1/0/1,
+prior/final retain where genuine prior/later ODR use. All Strict
+runtime expected still refused. Ordinary origin/prior/later actual
+compile .033767639/.073228345/.032682604s objects2240/2776/2776B;
+actual physical ELF origin no selected valid symbol, prior/later
+preserve real symbol/relocations; link .367510255/.373581422/
+.286877521s each2 objects11/13/13 relocs image4096/8195/8195B,
+targets42 .021245551/.012016592/.009120300s. Actual original cxrt
+rc1 3.714301577s64 complete0 omitted, same first native_unexpected
+retained storage demand. Observations new4 selected2 other2,
+consumed0 remaining4, unexpected prior/final1 and consumed0.
+Distinct unrelated original demands correctly remain. No broader
+runtime expected or ABI/Strict admission.
+
+Actual selected counted substring find direct6/6 installed3/3,
+22 assertions and zero allocation, updated old unsupported three-arg
+control and Strict refuse. Actual original lexer crossed comment find
+to source234:53 std::string(source.substr(...)) constructor no viable,
+rc1 2.242231549s no obj/link/target. Actual distance direct7/7
+installed3/3, linear/random counts, ordered map extent5/offset3 and
+10 maps/releases809B target42; actual unknown/output/unsigned-difference
+and Strict refuse. Actual original main crossed to json.hpp22164:33
+std::decay<ValueType>::type undeclared nested-name, rc1 4.089288882s
+no object/link/target.
+
+Original cleanup exit paths ordinary45280B2.765432675s accepted,
+26 runtime-only UND, retained unit not yet linked, separate pending2.
+Actual retained decimal consumer63240B2.410948480s compile accepted,
+historical preflight correction passed; subsequent observer rejects
+unclassified current iterator_core extent5300B vs previous3490/4011,
+no link/target and no provider replay. Separate pending new3 plus
+previous lexical9. Current formatter cumulative lexer still incomplete.
+No full Native generation.
