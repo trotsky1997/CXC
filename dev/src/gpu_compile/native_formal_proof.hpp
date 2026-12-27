@@ -21,7 +21,7 @@ struct NativeFormalProofObservation {
         {formal::rule_id(formal::RuleId::same_program_provider_machine),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::same_program_layout_elf),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::exceptional_control_lifetime),formal::State::not_run,"prior-obligation"},
-        {formal::rule_id(formal::RuleId::general_abi),formal::State::pending,"outside-bounded-observation"},
+        {formal::rule_id(formal::RuleId::general_abi),formal::State::not_run,"prior-obligation"},
         {formal::rule_id(formal::RuleId::final_strict_admission),formal::State::pending,"ordinary-observation-only"}
     }};
 };
@@ -43,7 +43,7 @@ inline NativeFormalProofObservation observe_native_formal_proof(
         if(seal.observed()||selected.observed()||physical.observed()||
            seal.control.observed()||physical.control.observed()||
            seal.provider_machine.observed()||physical.provider_machine.observed()||
-           seal.layout.observed()||physical.layout_elf.observed()||seal.scoped_lifetime.observed())
+           seal.layout.observed()||physical.layout_elf.observed()||seal.scoped_lifetime.observed()||physical.target_abi.observed())
             refuse(0,"inconsistent-unselected-predicate");
         return out;
     }
@@ -69,6 +69,10 @@ inline NativeFormalProofObservation observe_native_formal_proof(
     if(seal.scoped_lifetime.error){refuse(7,seal.scoped_lifetime.error);return out;}
     if(seal.scoped_lifetime.caller!=seal.caller){refuse(7,"scoped-lifetime-caller-identity");return out;}
     if(!seal.scoped_lifetime.observed()){refuse(7,"missing-scoped-lifetime-predicate");return out;}
-    pass(7);out.status=formal::Status::observed;return out;
+    pass(7);
+    if(physical.target_abi.error){refuse(8,physical.target_abi.error);return out;}
+    if(physical.target_abi.caller!=seal.caller){refuse(8,"target-abi-caller-identity");return out;}
+    if(!physical.target_abi.observed()){refuse(8,"missing-target-abi-predicate");return out;}
+    pass(8);out.status=formal::Status::observed;return out;
 }
 } }

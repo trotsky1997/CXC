@@ -143,6 +143,26 @@ struct NativeProgramEntryAbiObservation {
     std::array<NativeProgramEntryAbiRow,5> rows{};
     bool observed()const{return error==nullptr;}
 };
+// Joined actual target ABI for the fixed closed Program, not a generic
+// SysV classifier or an external receipt authority.
+struct NativeProgramTargetAbiCall {
+    lowir::InstId call=lowir::kNoId;
+    lowir::SymbolId callee=lowir::kNoId;
+    lowir::SignatureId signature=lowir::kNoId;
+    lowir::SlotId slot=lowir::kNoId;
+    uint32_t mir_instruction=UINT32_MAX,placed=UINT32_MAX,decoded=UINT32_MAX;
+    uint64_t offset=0;
+    unsigned argument_mask=0,stack_bytes=0,physical_return_register=255;
+    bool provider=false,stack_aligned=false;
+};
+struct NativeProgramTargetAbiObservation {
+    const char* error="no-target-abi";
+    lowir::SymbolId caller=lowir::kNoId;
+    unsigned definitions=0,parameters=0,returns=0,calls=0,register_arguments=0,
+        aligned_calls=0,preserved_frames=0,echoes=0,symbol_identities=0,decoded_identities=0;
+    std::array<NativeProgramTargetAbiCall,8> rows{};
+    bool observed()const{return error==nullptr&&caller!=lowir::kNoId;}
+};
 struct NativeProgramPhysicalAbiObservation {
     std::string error="no-selected-caller";
     unsigned generic_functions=0,generic_instructions=0,generic_bytes=0,generic_branches=0,generic_relocations=0;
@@ -153,6 +173,7 @@ struct NativeProgramPhysicalAbiObservation {
     NativeProgramProviderMachineObservation provider_machine;
     NativeProgramLayoutElfObservation layout_elf;
     NativeProgramEntryAbiObservation entry_abi;
+    NativeProgramTargetAbiObservation target_abi;
     bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {

@@ -1493,7 +1493,8 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
         ",\"mirInstructions\":",entry.mir_instructions,",\"placedDecoded\":",entry.placed_decoded,
         ",\"hiddenResultEchoUnproved\":",entry.hidden_result_echo_unproved,
         ",\"hiddenResultEchoObserved\":",entry.hidden_result_echo_observed,
-        ",\"generalAbiPending\":true,\"finalAdmission\":false,\"rows\":["))return false;
+        ",\"generalAbiPending\":",physical.target_abi.observed()?"false":"true",
+        ",\"outsideScopeGeneralAbiPending\":true,\"finalAdmission\":false,\"rows\":["))return false;
     for(unsigned i=0;i<entry.attempts&&i<entry.rows.size();++i) {
         const auto& x=entry.rows[i];
         const char* role=x.role==NativeProgramEntryRole::provider?"provider":x.role==NativeProgramEntryRole::tag?"tag":
@@ -1518,6 +1519,26 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
             ",\"directCalls\":",x.direct_calls,",\"mirInstructions\":",x.mir_instructions,",\"placedSymbol\":")||
            !id_or_null(sink,x.placed_symbol)||!write_report(sink,",\"decodedSymbol\":")||!id_or_null(sink,x.decoded_symbol)||
            !write_report(sink,",\"section\":",x.section,",\"offset\":",x.offset,",\"size\":",x.size,'}'))return false;
+    }
+    const auto& target_abi=physical.target_abi;
+    if(!write_report(sink,"]},\"normalProgramTargetAbi\":{\"observed\":",target_abi.observed()?"true":"false",
+        ",\"failure\":"))return false;
+    if(target_abi.error){if(!quote(sink,target_abi.error))return false;}
+    else if(!write_report(sink,"null"))return false;
+    if(!write_report(sink,",\"caller\":")||!id_or_null(sink,target_abi.caller)||
+       !write_report(sink,",\"definitions\":",target_abi.definitions,",\"parameters\":",target_abi.parameters,
+        ",\"returns\":",target_abi.returns,",\"calls\":",target_abi.calls,",\"registerArguments\":",target_abi.register_arguments,
+        ",\"alignedCalls\":",target_abi.aligned_calls,",\"preservedFrames\":",target_abi.preserved_frames,
+        ",\"hiddenResultEchoes\":",target_abi.echoes,",\"symbolIdentities\":",target_abi.symbol_identities,
+        ",\"decodedIdentities\":",target_abi.decoded_identities,
+        ",\"outsideScopeGeneralAbiPending\":true,\"finalAdmission\":false,\"rows\":["))return false;
+    for(unsigned i=0;i<target_abi.calls;++i) {
+        const auto& x=target_abi.rows[i];if(i&&!write_report(sink,','))return false;
+        if(!write_report(sink,"{\"call\":",x.call,",\"callee\":",x.callee,",\"signature\":",x.signature,
+            ",\"slot\":",x.slot,",\"mirInstruction\":",x.mir_instruction,",\"placedSymbol\":",x.placed,
+            ",\"decodedSymbol\":",x.decoded,",\"offset\":",x.offset,",\"argumentMask\":",x.argument_mask,
+            ",\"stackBytes\":",x.stack_bytes,",\"physicalReturnRegister\":",x.physical_return_register,
+            ",\"provider\":",x.provider?"true":"false",",\"stackAligned\":",x.stack_aligned?"true":"false",'}'))return false;
     }
     if(!write_report(sink,"]},\"formalProof\":{\"schema\":"))return false;
     const auto proof=observe_native_formal_proof(seal,selected,physical);
