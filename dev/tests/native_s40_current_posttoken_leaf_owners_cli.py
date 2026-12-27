@@ -9,11 +9,13 @@ for k in ("compiler","source-root","prior-identifier","prior-remaining","directo
 p.add_argument("--prior-leaves",type=Path)
 p.add_argument("--current-char",type=Path)
 p.add_argument("--prior-consumers",type=Path)
+p.add_argument("--prior-source-owners",type=Path)
 for k in ("historical-entry","historical-tokenizer","historical-writer"):
     p.add_argument("--"+k,type=Path)
 p.add_argument("--owners",nargs="+",choices=("utf8","ud_suffix","unicode_identifier","interchange_float",
     "fundamental_type","token_kind","arena","char_classes","post_tokenizer","post_token_writer","posttoken",
-    "source_input","source_buffer","pp_lexer"),required=True)
+    "source_input","source_buffer","pp_lexer","translation_reader","pp_lexer_literals","pp_lexer_punctuators",
+    "native_lexical_hints","gpu_compile_stages"),required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
 root=a.source_root.resolve(strict=True)
 assert sdk.name=="installed-g1-cp144-grouped-final-admission-runtime" and driver.stat().st_size==37768272
@@ -23,29 +25,36 @@ consumer_names={"post_tokenizer","post_token_writer","posttoken"}
 consumer_gate=bool(consumer_names&set(a.owners))
 source_names={"source_input","source_buffer","pp_lexer"}
 source_gate=bool(source_names&set(a.owners))
+lexer_names={"translation_reader","pp_lexer_literals","pp_lexer_punctuators","native_lexical_hints","gpu_compile_stages"}
+lexer_gate=bool(lexer_names&set(a.owners))
 history_args=(a.historical_entry,a.historical_tokenizer,a.historical_writer)
 assert (
-    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not a.prior_consumers and not any(history_args)) or
-    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and not a.prior_consumers and all(history_args)) or
-    (source_gate and set(a.owners)<=source_names and a.prior_leaves and a.current_char and a.prior_consumers and not any(history_args)) or
-    (not char_gate and not consumer_gate and not source_gate and a.prior_leaves is None and not a.current_char and not a.prior_consumers and not any(history_args))
+    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not any(history_args)) or
+    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and not a.prior_consumers and not a.prior_source_owners and all(history_args)) or
+    (source_gate and set(a.owners)<=source_names and a.prior_leaves and a.current_char and a.prior_consumers and not a.prior_source_owners and not any(history_args)) or
+    (lexer_gate and set(a.owners)<=lexer_names and a.prior_leaves and a.current_char and a.prior_consumers and a.prior_source_owners and not any(history_args)) or
+    (not char_gate and not consumer_gate and not source_gate and not lexer_gate and a.prior_leaves is None and not a.current_char and not a.prior_consumers and not a.prior_source_owners and not any(history_args))
 )
 def load(p):return json.loads(p.read_text())
 prior=a.prior_remaining.resolve(strict=True)
 actual=[a.prior_identifier.resolve(strict=True)]+[prior/x/"receipts"/x for x in
     ("text_literal","string_concatenation","number_literal")]
 expected=[("identifier_table",56256),("text_literal",24016),("string_concatenation",33504),("number_literal",35160)]
-if char_gate or consumer_gate or source_gate:
+if char_gate or consumer_gate or source_gate or lexer_gate:
     leaves=a.prior_leaves.resolve(strict=True)
     leaf_sizes=(("token_kind",30496),("arena",4520),("utf8",16112),("ud_suffix",27048),
         ("unicode_identifier",591296),("interchange_float",59584),("fundamental_type",6696))
     actual.extend(leaves/x/"receipts"/x for x,_ in leaf_sizes);expected.extend(leaf_sizes)
-if consumer_gate or source_gate:
+if consumer_gate or source_gate or lexer_gate:
     actual.append(a.current_char.resolve(strict=True));expected.append(("char_classes",6896))
-if source_gate:
+if source_gate or lexer_gate:
     consumers=a.prior_consumers.resolve(strict=True)
     consumer_sizes=(("post_tokenizer",38512),("post_token_writer",31368),("posttoken",76152))
     actual.extend(consumers/x/"receipts"/x for x,_ in consumer_sizes);expected.extend(consumer_sizes)
+if lexer_gate:
+    source_owners=a.prior_source_owners.resolve(strict=True)
+    source_sizes=(("source_input",35816),("source_buffer",39080),("pp_lexer",121768))
+    actual.extend(source_owners/x/"receipts"/x for x,_ in source_sizes);expected.extend(source_sizes)
 imports={};definitions=set();weak_definitions=set()
 for q,(owner,size) in zip(actual,expected):
     assert q.name==owner
@@ -59,7 +68,7 @@ for q,(owner,size) in zip(actual,expected):
     definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+GLOBAL\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
     weak_definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+WEAK\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
 all_und=set.union(*imports.values())
-assert (len(all_und),len(all_und&definitions))==((102,40) if source_gate else (69,22) if consumer_gate else (69,19) if char_gate else (60,3))
+assert (len(all_und),len(all_und&definitions))==((120,46) if lexer_gate else (102,40) if source_gate else (69,22) if consumer_gate else (69,19) if char_gate else (60,3))
 # Named current source demands, not maintenance or historical UND; map
 # exact original definitions and verify real fresh strong ELF exports.
 all_spec={
@@ -121,6 +130,23 @@ if source_gate:
     # be observed from the actual destination object, not guessed.
     new_demand=set.union(*(x[2]|x[3] for x in all_spec.values()))
     assert len(new_demand)==5 and new_demand<=imports["posttoken"]-definitions-weak_definitions
+lexer_headers={}
+if lexer_gate:
+    all_spec={
+        "translation_reader":("preprocess/source/translation_reader",4013,{"_ZNK17TranslationReader12logical_slowEjb","_ZNK17TranslationReader16spliced_new_lineEjjb"},set()),
+        "pp_lexer_literals":("preprocess/lexer/pp_lexer_literals",9472,{"_ZN7PPLexer18lex_quoted_literalE11PPTokenKindS0_",
+            "_ZN7PPLexer19try_lex_header_nameEv","_ZN7PPLexer22lex_raw_string_literalEv"},set()),
+        "pp_lexer_punctuators":("preprocess/lexer/pp_lexer_punctuators",13794,{"_ZN7PPLexer18try_lex_punctuatorEv",
+            "_ZNK7PPLexer18is_encoding_prefixEv","_ZNK7PPLexer19is_character_prefixEv",
+            "_ZNK7PPLexer20is_raw_string_prefixEv","_ZNK7PPLexer24identifier_like_operatorEv"},set()),
+        "native_lexical_hints":("gpu_compile/native_lexical_hints",4832,{"_ZN3cxc11gpu_compile20native_lexical_hintsERKSsRKSt6vectorINS0_9ByteClassESaIS4_EENS0_6DeviceEb"},set()),
+        "gpu_compile_stages":("gpu_compile/stages",3143,{"_ZN3cxc11gpu_compile8classifyERKSsNS0_6DeviceE"},set()),
+    }
+    lexer_headers={"translation_reader":"preprocess/source/translation_reader.h",
+        "pp_lexer_literals":"preprocess/lexer/pp_lexer.h","pp_lexer_punctuators":"preprocess/lexer/pp_lexer.h",
+        "native_lexical_hints":"gpu_compile/native_lexical_hints.hpp","gpu_compile_stages":"gpu_compile/stages.hpp"}
+    demand=set.union(*(x[2] for x in all_spec.values()))
+    assert len(demand)==12 and demand<=(imports["pp_lexer"]|imports["source_buffer"])-definitions-weak_definitions
 spec=[];rows={}
 for name in a.owners:
     role,n,funcs,objects=all_spec[name]
@@ -134,9 +160,11 @@ for name in a.owners:
     if consumer_gate:
         rows[role]["historicalRole"]=history[name]
         del rows[role]["actualDemand"];del rows[role]["actualDemandOwners"]
+    if lexer_gate:rows[role]["header"]=str(root/"dev/src"/lexer_headers[name])
     spec.append((name,role,n,funcs,objects))
 out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start_all=time.monotonic_ns()
-summary={"scope":"ordinary-native-current-posttoken-source-owners" if source_gate else
+summary={"scope":"ordinary-native-current-posttoken-lexer-support-owners" if lexer_gate else
+         "ordinary-native-current-posttoken-source-owners" if source_gate else
          "ordinary-native-current-posttoken-consumers" if consumer_gate else "ordinary-native-current-posttoken-leaf-owners",
          "currentDemandReceipts":[str(x) for x in actual],"historicalObjectsUsed":False,"historicalConsumerRoles":history,
          "selectedSdk":str(sdk),"compilerBytes":driver.stat().st_size,"actions":{},
@@ -180,7 +208,7 @@ for name,role,n,funcs,objects in spec:
     for x in d["inputs"]:
         path=Path(x["path"]);st=path.stat();assert (st.st_dev,st.st_ino,st.st_size)==(x["device"],x["inode"],x["bytes"])
         physical.add(path.resolve(strict=True))
-    header=src.with_suffix(".h")
+    header=Path(row["header"]) if "header" in row else src.with_suffix(".h")
     assert src in physical and (name=="posttoken" or header in physical)
     assert all(x==src or x.is_relative_to(root/"dev/src") or x.is_relative_to(sdk/"sysroot") for x in physical)
     raw=subprocess.run(["/usr/bin/readelf","-Ws","-rW","-SW",obj],check=True,capture_output=True,text=True).stdout
