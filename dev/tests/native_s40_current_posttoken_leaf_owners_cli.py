@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual current Native posttoken leaf owners and matched consumer sources."""
+"""Actual current Native posttoken leaf/source owners and matched consumer sources."""
 import argparse,json,os,re,struct,subprocess,time
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
@@ -8,10 +8,12 @@ for k in ("compiler","source-root","prior-identifier","prior-remaining","directo
     p.add_argument("--"+k,type=Path,required=True)
 p.add_argument("--prior-leaves",type=Path)
 p.add_argument("--current-char",type=Path)
+p.add_argument("--prior-consumers",type=Path)
 for k in ("historical-entry","historical-tokenizer","historical-writer"):
     p.add_argument("--"+k,type=Path)
 p.add_argument("--owners",nargs="+",choices=("utf8","ud_suffix","unicode_identifier","interchange_float",
-    "fundamental_type","token_kind","arena","char_classes","post_tokenizer","post_token_writer","posttoken"),required=True)
+    "fundamental_type","token_kind","arena","char_classes","post_tokenizer","post_token_writer","posttoken",
+    "source_input","source_buffer","pp_lexer"),required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
 root=a.source_root.resolve(strict=True)
 assert sdk.name=="installed-g1-cp144-grouped-final-admission-runtime" and driver.stat().st_size==37768272
@@ -19,25 +21,32 @@ assert len(set(a.owners))==len(a.owners)
 char_gate="char_classes" in a.owners
 consumer_names={"post_tokenizer","post_token_writer","posttoken"}
 consumer_gate=bool(consumer_names&set(a.owners))
+source_names={"source_input","source_buffer","pp_lexer"}
+source_gate=bool(source_names&set(a.owners))
 history_args=(a.historical_entry,a.historical_tokenizer,a.historical_writer)
 assert (
-    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not any(history_args)) or
-    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and all(history_args)) or
-    (not char_gate and not consumer_gate and a.prior_leaves is None and not a.current_char and not any(history_args))
+    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not a.prior_consumers and not any(history_args)) or
+    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and not a.prior_consumers and all(history_args)) or
+    (source_gate and set(a.owners)<=source_names and a.prior_leaves and a.current_char and a.prior_consumers and not any(history_args)) or
+    (not char_gate and not consumer_gate and not source_gate and a.prior_leaves is None and not a.current_char and not a.prior_consumers and not any(history_args))
 )
 def load(p):return json.loads(p.read_text())
 prior=a.prior_remaining.resolve(strict=True)
 actual=[a.prior_identifier.resolve(strict=True)]+[prior/x/"receipts"/x for x in
     ("text_literal","string_concatenation","number_literal")]
 expected=[("identifier_table",56256),("text_literal",24016),("string_concatenation",33504),("number_literal",35160)]
-if char_gate or consumer_gate:
+if char_gate or consumer_gate or source_gate:
     leaves=a.prior_leaves.resolve(strict=True)
     leaf_sizes=(("token_kind",30496),("arena",4520),("utf8",16112),("ud_suffix",27048),
         ("unicode_identifier",591296),("interchange_float",59584),("fundamental_type",6696))
     actual.extend(leaves/x/"receipts"/x for x,_ in leaf_sizes);expected.extend(leaf_sizes)
-if consumer_gate:
+if consumer_gate or source_gate:
     actual.append(a.current_char.resolve(strict=True));expected.append(("char_classes",6896))
-imports={};definitions=set()
+if source_gate:
+    consumers=a.prior_consumers.resolve(strict=True)
+    consumer_sizes=(("post_tokenizer",38512),("post_token_writer",31368),("posttoken",76152))
+    actual.extend(consumers/x/"receipts"/x for x,_ in consumer_sizes);expected.extend(consumer_sizes)
+imports={};definitions=set();weak_definitions=set()
 for q,(owner,size) in zip(actual,expected):
     assert q.name==owner
     ob=load(q/"observation.json");raw=(q/"physical-symbols.txt").read_text()
@@ -48,8 +57,9 @@ for q,(owner,size) in zip(actual,expected):
     for sym in named:assert re.search(r"\bUND[ \t]+"+re.escape(sym)+r"[ \t]*$",raw,re.M)
     imports[q.name]=named
     definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+GLOBAL\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
+    weak_definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+WEAK\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
 all_und=set.union(*imports.values())
-assert (len(all_und),len(all_und&definitions))==((69,22) if consumer_gate else (69,19) if char_gate else (60,3))
+assert (len(all_und),len(all_und&definitions))==((102,40) if source_gate else (69,22) if consumer_gate else (69,19) if char_gate else (60,3))
 # Named current source demands, not maintenance or historical UND; map
 # exact original definitions and verify real fresh strong ELF exports.
 all_spec={
@@ -99,6 +109,18 @@ if consumer_gate:
     old_entry=load(a.historical_entry.resolve(strict=True)/"observation.json")
     assert {c1,"_ZN13PostTokenizer4nextEv","_ZN15PostTokenWriter5flushEv","_ZN15PostTokenWriter5writeERK9PostToken",
         "_ZN15PostTokenWriterC1ERN2cx6native12OutputStreamE","_ZN15PostTokenWriterD1Ev"}<=set(old_entry["namedPhysicalImports"])
+if source_gate:
+    all_spec={
+        "source_input":("preprocess/source/source_input",1873,{"_Z15ReadSourceBytesP7cx_FILE15SourceInputMode"},set()),
+        "source_buffer":("preprocess/source/source_buffer",3102,{"_Z17FormatSourceErrorRK12SourceBufferRK11SourceError",
+            "_ZN12SourceBufferC1ESs17SourceTranslation"},set()),
+        "pp_lexer":("preprocess/lexer/pp_lexer",28642,{"_ZN7PPLexerC1ERK12SourceBufferRK14PPLexerOptions"},{"_ZTV7PPLexer"}),
+    }
+    # All five demanded symbols are actual current entry imports, with
+    # no prior current strong or weak definition. Vtable binding must
+    # be observed from the actual destination object, not guessed.
+    new_demand=set.union(*(x[2]|x[3] for x in all_spec.values()))
+    assert len(new_demand)==5 and new_demand<=imports["posttoken"]-definitions-weak_definitions
 spec=[];rows={}
 for name in a.owners:
     role,n,funcs,objects=all_spec[name]
@@ -114,7 +136,8 @@ for name in a.owners:
         del rows[role]["actualDemand"];del rows[role]["actualDemandOwners"]
     spec.append((name,role,n,funcs,objects))
 out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start_all=time.monotonic_ns()
-summary={"scope":"ordinary-native-current-posttoken-consumers" if consumer_gate else "ordinary-native-current-posttoken-leaf-owners",
+summary={"scope":"ordinary-native-current-posttoken-source-owners" if source_gate else
+         "ordinary-native-current-posttoken-consumers" if consumer_gate else "ordinary-native-current-posttoken-leaf-owners",
          "currentDemandReceipts":[str(x) for x in actual],"historicalObjectsUsed":False,"historicalConsumerRoles":history,
          "selectedSdk":str(sdk),"compilerBytes":driver.stat().st_size,"actions":{},
          "requestedOwners":a.owners,"stopOnFirstRefusal":True,
@@ -163,10 +186,17 @@ for name,role,n,funcs,objects in spec:
     raw=subprocess.run(["/usr/bin/readelf","-Ws","-rW","-SW",obj],check=True,capture_output=True,text=True).stdout
     (folder/"physical-symbols.txt").write_text(raw)
     for sym in funcs:assert re.search(r"\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+"+re.escape(sym)+r"$",raw,re.M)
-    for sym in objects:assert re.search(r"\bOBJECT\s+GLOBAL\s+DEFAULT\s+\d+\s+"+re.escape(sym)+r"$",raw,re.M)
+    object_roles={}
+    for sym in objects:
+        found=re.findall(r"^\s*\d+:\s+\w+\s+(\d+)\s+OBJECT\s+(GLOBAL|WEAK)\s+DEFAULT\s+(\d+)\s+"+re.escape(sym)+r"$",raw,re.M)
+        assert len(found)==1 and int(found[0][0])>0 and int(found[0][2])>0
+        size,binding,section=found[0]
+        assert binding=="GLOBAL" or (source_gate and name=="pp_lexer" and sym=="_ZTV7PPLexer")
+        object_roles[sym]={"bytes":int(size),"binding":binding,"section":int(section)}
+
     tls=re.findall(r"\b(R_X86_64_\w+)\s+\S+\s+__cppgm_eh_top\b",raw)
     assert not tls or (set(tls)=={"R_X86_64_TPOFF32"} and re.search(r"\bTLS\s+GLOBAL\s+DEFAULT\s+UND\s+__cppgm_eh_top$",raw,re.M))
-    ob.update({"objectBytes":obj.stat().st_size,"actualStrongFunctions":sorted(funcs),"actualStrongObjects":sorted(objects),
+    ob.update({"objectBytes":obj.stat().st_size,"actualStrongFunctions":sorted(funcs),"actualStrongObjects":sorted(sym for sym,row in object_roles.items() if row["binding"]=="GLOBAL"),"actualObjectRoles":object_roles,
                "actualEhTpoff32":len(tls),"namedPhysicalImports":sorted(set(re.findall(r"\bUND[ \t]+(\S+)[ \t]*$",raw,re.M))),
                "typedWork":t["work"],"lowering":t["lowering"],
                "dependencyWork":{k:d[k] for k in ("probeAttempts","inputBytes","inputIdentities")}})
