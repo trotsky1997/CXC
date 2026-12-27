@@ -63,6 +63,15 @@ public:
         if(index>=count_)__builtin_trap();
         return pointer_[index];
     }
+    // Nonempty view precondition. Keep the existing Native checked
+    // indexing fail-stop; back checks emptiness before subtraction.
+    constexpr const_reference front() const noexcept {
+        return (*this)[0];
+    }
+    constexpr const_reference back() const noexcept {
+        if(empty())__builtin_trap();
+        return (*this)[count_-1];
+    }
     constexpr bool try_read(size_t index,char& output) const noexcept {
         if(index>=count_)return false;
         output=pointer_[index];

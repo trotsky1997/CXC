@@ -1065,3 +1065,33 @@ retained19 objects/audit3734 dependencies and two fresh product objects.
 Prior actual failed assertions preserved as separate historical receipts.
 This is bounded Hosted maintenance only, no full Native formatter or
 full Native generation.
+
+
+### CP64: bounded lexical pair and retained Program/NameTable, selected APIs
+
+Actual coherent19 exact differing paths, one CXX+link6.407171234s,
+compiler36515320B, three unchanged configuration stamps; selected install
+.862016792s/37209287B, shared52/vector4 unchanged. Actual owned lexical
+run boundary3/3 all six groups, seven push sites, 64 growth per field,
+18 matched physical maps/releases6750B. Actual corrected original hints
+compiled137288B in 2.581808705s,64 IDs199423B/673 probes,512 EH TLS,
+nine actual project imports remain; tested owned pair verified, no whole
+lexer/API closure or Strict claim.
+
+Actual retained Arena/Program/NameTable three originals, no provider
+replay: direct consumer2.602648278s/50776B/81 IDs306030B, actual
+internal link1.420087639s/20 objects/4799 final relocations (5168
+checked), image135552B, target42 .038413840s,17 exact maps/releases
+77951B. Actual 700 names stable IDs/growth/counted NUL and eight
+call_boundary cases, ten project imports physically resolved. Bounded
+retained API closure only, no general mixed-ABI or analyzer admission.
+
+Actual selected front/back direct8/8 including two contained runtime
+SIGILL and empty constexpr refusals, Strict refusal; matching installed
+3/3 target42, zero allocation. Actual is_base_of direct5/5 and installed
+3/3,29 assertions/true canonical classes, incomplete derived and Strict
+refuse, target42 zero maps. Actual original layout crossed front/back
+to std::move(gap) source395:23 undeclared (no direct utility include),
+rc1 2.334491893s; one actual original main crossed is_base_of to
+json.hpp14228:25 std::next undeclared, rc1 4.139297790s. Both no
+objects/link/target. No new Strict runtime proof or full Native generation.
