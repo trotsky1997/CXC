@@ -9,6 +9,29 @@ using cx::rt::bidirectional_iterator_tag;
 using cx::rt::random_access_iterator_tag;
 using cx::rt::iterator_traits;
 using cx::rt::advance;
+
+// Finite member range access. The trailing expression is an actual
+// substitution requirement, preserving mutable/const member selection.
+// A temporary owner may bind the const overload in an unevaluated
+// expression; this does not extend its lifetime or validate a range.
+template<class C> constexpr auto begin(C& owner) -> decltype(owner.begin()) {
+    return owner.begin();
+}
+template<class C> constexpr auto begin(const C& owner) -> decltype(owner.begin()) {
+    return owner.begin();
+}
+template<class C> constexpr auto end(C& owner) -> decltype(owner.end()) {
+    return owner.end();
+}
+template<class C> constexpr auto end(const C& owner) -> decltype(owner.end()) {
+    return owner.end();
+}
+// Actual built-in array extent, no pointer-only or inferred bounds.
+template<class T, decltype(sizeof(0)) N>
+constexpr T* begin(T (&owner)[N]) noexcept { return owner; }
+template<class T, decltype(sizeof(0)) N>
+constexpr T* end(T (&owner)[N]) noexcept { return owner+N; }
+
 // Actual output adapter: every assignment inserts one owned value.
 // No inferred range traversal or separate buffer.
 template<class Container> class front_insert_iterator {

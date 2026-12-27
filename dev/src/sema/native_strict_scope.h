@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include "sema/native_strict_allocation_source.h"
-namespace syntax { struct TranslationUnit; struct Expr; }
+namespace syntax { struct TranslationUnit; struct Expr; struct ClassSpecifier; struct DeductionGuideDecl; }
 namespace sema {
 struct SemanticGraph;
 struct Entity;
@@ -48,6 +48,11 @@ struct NativeStrictUnexpectedPlan {
     const syntax::Expr* getter_calls[2]={};
     const syntax::Expr* leaves[2]={};
     const syntax::Expr* comparisons[2]={};
+    const syntax::ClassSpecifier* primary_pattern=nullptr;
+    const syntax::DeductionGuideDecl* guide_written=nullptr;
+    const FunctionEntity* guide_declaration=nullptr;
+    const FunctionEntity* guide_selected=nullptr;
+    bool operator==(const NativeStrictUnexpectedPlan&)const=default;
 };
 struct NativeStrictScopeResult
 {
@@ -96,6 +101,7 @@ struct NativeStrictScopeResult
     std::size_t unexpected_source_layouts=0,unexpected_source_constructors=0,unexpected_source_getters=0,unexpected_source_initialized=0;
     std::size_t unexpected_source_guides=0,unexpected_source_destinations=0,unexpected_source_reads=0,unexpected_source_enrollments=0;
     std::size_t unexpected_source_guide_declarations=0,unexpected_source_guide_selections=0,unexpected_source_demands=0;
+    std::size_t unexpected_source_rule_primaries=0,unexpected_source_rule_guides=0,unexpected_source_rule_aliases=0,unexpected_source_rule_owners=0,unexpected_source_rule_reads=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -140,4 +146,7 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
                                                const NativeStrictSummarySet* summaries=nullptr,
                                                const NativeAllocationRoleSource* allocation_role=nullptr);
+NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
+    const NativeStrictUnexpectedPlan& exact);
 }

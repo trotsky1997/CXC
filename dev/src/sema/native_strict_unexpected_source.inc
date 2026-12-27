@@ -37,6 +37,133 @@
             c->target&&c->target->canonical==target->canonical&&c->result&&target->element&&
             c->result->canonical==target->element->canonical;
     }
+
+    // Only a fresh diagnostic source pass may use the prior exact
+    // enrollment of this actual semantic graph. All other declarations
+    // continue through the unchanged source checker.
+    bool unexpected_enrolled_template(const TemplateDecl& t,const Scope* lexical) {
+        const auto* p=unexpected_enrolled_;
+        if(!p||summaries_||!p->destination||!p->destination->type||
+           !t.parameters||t.parameters->parameters.size!=1||TemplateConstraint(t)||
+           !t.declaration||!lexical||lexical->kind!=ScopeKind::Namespace)return false;
+        const auto* wp=t.parameters->parameters[0];
+        if(!wp||wp->kind!=TemplateParameterKind::Type||wp->pack||wp->default_type||!wp->name)return false;
+        const auto* cls=ClassOf(p->destination->type);
+        const auto* primary=cls&&cls->templ?cls->templ->pattern:nullptr;
+        const auto* cf=primary?primary->templ:nullptr;
+        if(!primary||primary->owner!=lexical||!cf||!cf->head||!cf->definition_parameters||
+           cf->definition!=p->primary_pattern||!primary->scope||primary->scope->entity!=primary||
+           cf->role!=TemplateRole::Template||cf->partials||cf->partial_positions||
+           cf->explicit_specialization||cf->explicit_instantiation||cf->extern_instantiation||cf->alias_stand_in||
+           !primary->name)return false;
+        const auto* tag=graph_.names.find(lexical,primary->name);
+        if(!tag||!tag->tag||!IsClassTemplate(tag->tag)||tag->tag->entity!=primary)return false;
+        if(t.declaration->kind==DeclKind::Class) {
+            const auto& decl=static_cast<const ClassDecl&>(*t.declaration);
+            if(out_.unexpected_source_rule_primaries||decl.specifier.kind!=DeclSpecKind::Class||
+               decl.specifier.class_specifier!=p->primary_pattern||
+               cf->head->count!=1||cf->head->trailing_pack!=1||!cf->head->parameters||
+               !selector_type_head(wp,cf->head->parameters[0],cf->definition_parameters,0,false,
+                  cf->head->defaults?cf->head->defaults[0]:nullptr,
+                  cf->head->default_values?cf->head->default_values[0]:nullptr))return false;
+            ++out_.unexpected_source_rule_primaries;return true;
+        }
+        if(t.declaration->kind!=DeclKind::DeductionGuide||t.declaration!=p->guide_written||
+           out_.unexpected_source_rule_guides||!p->guide_declaration||!p->guide_selected||!p->argument)return false;
+        const auto* w=graph_.unexpected_guide_observations.declaration(p->guide_declaration);
+        const auto* selected=graph_.unexpected_guide_observations.selection(p->argument);
+        const auto* h=HeadOf(p->guide_declaration);
+        const auto* ft=p->guide_declaration->type?p->guide_declaration->type->canonical:nullptr;
+        const auto* st=p->guide_selected->type?p->guide_selected->type->canonical:nullptr;
+        if(!w||!selected||w->declaration!=p->guide_written||w->function!=p->guide_declaration||
+           w->owner!=primary||selected->owner!=primary||selected->declared!=w->function||
+           selected->selected!=p->guide_selected||selected->argument!=p->argument||
+           !p->initializer||!p->initializer->facts||
+           selected->location!=p->initializer->location||!same_type(selected->result,p->initializer->facts->type)||
+           !h||h->count!=1||h->trailing_pack!=1||!h->parameters||!h->parameters[0]||
+           h->parameters[0]->name!=wp->name||!ft||ft->param_count!=1||ft->variadic||
+           !same_type(ft->params[0],h->parameters[0]->type)||
+           !st||st->param_count!=1||st->variadic||!p->source||!same_type(st->params[0],p->source->type))return false;
+        ++out_.unexpected_source_rule_guides;return true;
+    }
+    bool unexpected_enrolled_alias(const Binding* b) {
+        const auto* p=unexpected_enrolled_;
+        if(!p||!b||!b->entity||!b->declared_in||b->declared_in->kind!=ScopeKind::Namespace||
+           b->entity->owner!=b->declared_in||!b->type||b->type->cv||!p->source||!p->fields[0]||
+           !p->fields[0]->variable||!binding_identity(b))return false;
+        uint8_t bit=0;
+        if(same_type(b->type,p->source->type)&&checked_class(b->type)&&
+           wide_record_classes_.contains(ClassOf(b->type)))bit=1;
+        else if(same_type(b->type,p->fields[0]->variable->type)&&enum_type(b->type))bit=2;
+        if(!bit||(unexpected_alias_mask_&bit))return false;
+        unexpected_alias_mask_|=bit;++out_.unexpected_source_rule_aliases;return true;
+    }
+    bool unexpected_enrolled_owner(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        const auto* p=unexpected_enrolled_;
+        if(!p||out_.unexpected_source_rule_owners||function_!=p->function||object!=p->destination||
+           !p->source||!p->constructor||!p->copy||!p->argument||!p->initializer||
+           !init||init->kind!=InitializerKind::Assign||bare(init->expression)!=p->initializer||
+           !p->initializer->facts||p->initializer->facts->entity!=p->constructor||
+           object->owner!=p->source->owner||!object->type||object->type->cv!=kConst||
+           !loops_.empty()||scopes_.empty()||locals_.contains(object)||!checked_class(p->source->type)||
+           !wide_record_classes_.contains(ClassOf(p->source->type))||owner_loans_.contains(p->source))return false;
+        const auto own=locals_.find(p->source);
+        bool checked_source=false;
+        for(const auto& o:out_.checked_objects)
+            if(o.function==function_&&o.variable==p->source&&o.wide_record)checked_source=true;
+        if(own==locals_.end()||!own->second.admitted||own->second.origin!=Origin::automatic||own->second.owner||
+           !checked_source||
+           named(p->argument)!=p->source||!p->argument->facts||
+           p->argument->facts->category!=ValueCategory::LValue||
+           !unexpected_direct_ref(p->argument,p->constructor->type->canonical->params[0]))return false;
+        remember(object,{Origin::automatic,true,nullptr},loc);
+        if(!locals_.contains(object)||!locals_.at(object).admitted)return false;
+        ++out_.unexpected_source_rule_owners;return true;
+    }
+    unsigned unexpected_enrolled_leaf(const Expr* e) const {
+        const auto* p=unexpected_enrolled_;e=bare(e);
+        if(!p||!e||function_!=p->function||!p->destination)return 2;
+        const auto own=locals_.find(p->destination);
+        if(own==locals_.end()||!own->second.admitted||own->second.origin!=Origin::automatic||
+           own->second.owner||!loops_.empty())return 2;
+        for(unsigned i=0;i<2;++i)if(e==p->leaves[i])return i;
+        return 2;
+    }
+    bool unexpected_enrolled_read(const Expr* e) {
+        const auto* p=unexpected_enrolled_;e=bare(e);
+        const unsigned i=unexpected_enrolled_leaf(e);
+        if(i>=2||(unexpected_read_mask_&(1u<<i))||!wide_record_read_operands_.contains(e)||
+           !p->fields[i]||!p->fields[i]->variable||!p->getter||!e->facts||
+           e->kind!=ExprKind::Member||e->facts->entity!=p->fields[i]->variable||
+           e->facts->category!=ValueCategory::LValue||(e->facts->flags&kOperatorCall)||
+           !e->facts->type||e->facts->type->cv!=kConst||
+           !same_type(e->facts->type->unqualified,p->fields[i]->variable->type))return false;
+        const auto& m=static_cast<const MemberExpr&>(*e);
+        const auto* ce=bare(m.base);
+        if(m.op!=TokenKind::OP_DOT||ce!=p->getter_calls[i]||!ce||ce->kind!=ExprKind::Call||
+           !ce->facts||ce->facts->entity!=p->getter||!(ce->facts->flags&kDirectCall)||
+           ce->facts->category!=ValueCategory::LValue)return false;
+        const auto& call=static_cast<const CallExpr&>(*ce);const auto* callee=bare(call.callee);
+        if(!callee||callee->kind!=ExprKind::Member||!callee->facts||callee->facts->entity!=p->getter||
+           !call.arguments.empty())return false;
+        const auto& acc=static_cast<const MemberExpr&>(*callee);
+        const auto* receiver=callee->facts->conversion?callee->facts->conversion->target:nullptr;
+        if(acc.op!=TokenKind::OP_DOT||named(acc.base)!=p->destination||
+           !unexpected_const_ref(receiver,p->destination->type)||!unexpected_direct_ref(callee,receiver))return false;
+        // Actual const enum/U64 lvalue becomes the identical unqualified
+        // scalar value. Do not generalize enum_type to const/reference.
+        const auto* cv=e->facts->conversion;const auto* field=p->fields[i]->variable->type;
+        if(!cv||cv->form!=ConversionForm::Standard||cv->rank!=ConversionRank::Exact||
+           cv->constructor||cv->argument||cv->after||cv->ambiguous||cv->qualification||
+           cv->temporary||cv->rvalue_reference||cv->function_lvalue||cv->implicit_object||
+           cv->initializer_list||cv->array_list||cv->c_array_extension!=CArrayPointerExtension::None||
+           cv->first!=LvalueTransform::LvalueToRvalue||cv->second!=ValueConversion::None||
+           !same_type(cv->target,field)||!same_type(cv->result,field)||
+           !(i==0?enum_type(field):wide_unsigned(field)))return false;
+        ++out_.conversion_checks;++out_.member_access_checks;
+        unexpected_read_mask_|=uint8_t(1u<<i);++out_.unexpected_source_rule_reads;
+        return true;
+    }
     void observe_unexpected_local_source() {
         if(summaries_)return;
         out_.unexpected_source_guide_declarations=graph_.unexpected_guide_observations.declaration_count();
@@ -166,6 +293,8 @@
                 plan.function=fn;plan.source=sv;plan.destination=dv;plan.constructor=ctor;plan.copy=copy;
                 plan.getter=getter;plan.parent=outer;plan.fields[0]=(*fields)[0];plan.fields[1]=(*fields)[1];
                 plan.initializer=di;plan.argument=arg;
+                plan.primary_pattern=x.pattern;plan.guide_written=declared->declaration;
+                plan.guide_declaration=guide->declared;plan.guide_selected=guide->selected;
                 bool valid=true;
                 for(uint32_t i=0;i<2;++i) {
                     const auto* b=body[2+i];if(!b||b->kind!=StmtKind::If){valid=false;break;}
@@ -226,7 +355,8 @@
                 out_.unexpected_source_demands+=2;
                 ++out_.unexpected_source_enrollments;
                 out_.unexpected_local_plans.push_back(plan);
-                unknown(di->location,"unexpected local source enrolled; fieldwise lowering and ABI proof remain unsupported");
+                if(!unexpected_enrolled_)
+                    unknown(di->location,"unexpected local source enrolled; fieldwise lowering and ABI proof remain unsupported");
             }
         }
     }

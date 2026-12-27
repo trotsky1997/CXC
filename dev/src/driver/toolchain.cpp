@@ -2343,6 +2343,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
                     invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
+                   !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
+                   options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                   invocation.c_environment==CEnvironment::Freestanding&&
+                   !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+                   options.target==target_model::Target::Linux&&
+                   target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+                   sema::MayObserveUnexpectedLocalSource(unit.tree(),graph)&&
+                   result.unexpected_source_enrollments==1&&result.unexpected_local_plans.size()==1) {
+                    // The first pass only observes; the fresh second pass
+                    // independently checks every declaration and body.
+                    const auto exact=result.unexpected_local_plans[0];
+                    result=sema::CheckNativeStrictUnexpectedSourceRules(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                        graph,options.cxx_edition,analyzer,exact);
+                }
                 if(invocation.provisional_runtime) {
                     provisional_source=result.provisional_allocation;
                     strict->provisional_role_declarations=result.provisional_allocation_role_declarations;
@@ -2509,6 +2524,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unexpected_source_guide_declarations+=result.unexpected_source_guide_declarations;
                 strict->unexpected_source_guide_selections+=result.unexpected_source_guide_selections;
                 strict->unexpected_source_demands+=result.unexpected_source_demands;
+                strict->unexpected_source_rule_primaries+=result.unexpected_source_rule_primaries;
+                strict->unexpected_source_rule_guides+=result.unexpected_source_rule_guides;
+                strict->unexpected_source_rule_aliases+=result.unexpected_source_rule_aliases;
+                strict->unexpected_source_rule_owners+=result.unexpected_source_rule_owners;
+                strict->unexpected_source_rule_reads+=result.unexpected_source_rule_reads;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

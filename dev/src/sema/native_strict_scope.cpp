@@ -108,6 +108,8 @@ class Check {
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
     const NativeAllocationRoleSource* allocation_role_;
+    const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
+    uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
     const FunctionEntity* allocation_provider_=nullptr;
     const FunctionEntity* release_provider_=nullptr;
     std::size_t allocation_declarations_=0,release_declarations_=0;
@@ -1010,6 +1012,7 @@ class Check {
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
             if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||type_only_mixed_union_alias(binding)||type_only_cv_concrete_alias(binding))){}
+            else if(unexpected_enrolled_alias(binding)){}
             else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
@@ -1433,7 +1436,7 @@ class Check {
     }
     bool wide_record_member(const Expr* e) const {
         const auto* owner=member_owner(e);
-        return (owner&&wide_record_classes_.contains(ClassOf(owner->type)))||mixed_union_field(e).owner;
+        return (owner&&wide_record_classes_.contains(ClassOf(owner->type)))||mixed_union_field(e).owner||unexpected_enrolled_leaf(e)<2;
     }
     bool wide_record_input(const Expr* e,const Type* type) {
         const auto* v=bare(e);
@@ -1812,6 +1815,13 @@ class Check {
                 static_cast<const TypeTraitExpr&>(*e).keyword==TokenKind::KW_TYPEID) ||
                (e->kind==ExprKind::Cast && static_cast<const CastExpr&>(*e).cast==TokenKind::KW_DYNAMIC_CAST)) {
                 unknown(e->location,"RTTI operation lacks checked Native dynamic type and lifetime coverage");continue;
+            }
+            // The exact enrolled immutable projection is a scalar value
+            // consumption of the local owner, not a generic reference/call.
+            if(unexpected_enrolled_leaf(e)<2) {
+                if(!unexpected_enrolled_read(e))
+                    unknown(e->location,"unexpected local projection lacks exact live scalar value identity");
+                continue;
             }
             const auto* base=bare(e);
             const bool byte_operand=e->facts && byte_type(e->facts->type) && base &&
@@ -2204,6 +2214,11 @@ class Check {
         ++out_.array_lifetime_checks;
     }
     void local_object(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        if(unexpected_enrolled_&&object==unexpected_enrolled_->destination) {
+            if(!unexpected_enrolled_owner(object,init,loc))
+                unknown(loc,"unexpected local destination lacks exact initialized source owner");
+            return;
+        }
         const auto mixed=mixed_union_shapes_.find(ClassOf(object->type));
         if(mixed!=mixed_union_shapes_.end()){mixed_union_local(object,init,loc,mixed->second);return;}
         const auto* shape=checked_class(object->type);
@@ -2769,7 +2784,10 @@ class Check {
                 }
                 break;
             }
-            case DeclKind::Template:case DeclKind::ConstrainedTemplate:template_pattern(static_cast<const TemplateDecl&>(*d));break;
+            case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
+                const auto& td=static_cast<const TemplateDecl&>(*d);
+                if(!unexpected_enrolled_template(td,item.lexical))template_pattern(td);
+                break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)))type_alias(a.declared,d->location);break;}
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
@@ -2831,8 +2849,9 @@ class Check {
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
-        const NativeAllocationRoleSource* allocation_role)
-        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role){}
+        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr)
+        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role),
+         unexpected_enrolled_(unexpected){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         // Exact observed value demand consumption is not a runtime
@@ -2939,6 +2958,18 @@ public:
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
         deny_cycles();
+        if(unexpected_enrolled_) {
+            if(out_.unexpected_local_plans.size()!=1||
+               !(out_.unexpected_local_plans[0]==*unexpected_enrolled_)||
+               out_.unexpected_source_rule_primaries!=1||out_.unexpected_source_rule_guides!=1||
+               out_.unexpected_source_rule_aliases!=2||unexpected_alias_mask_!=3||
+               out_.unexpected_source_rule_owners!=1||out_.unexpected_source_rule_reads!=2||unexpected_read_mask_!=3)
+                unknown(UINT32_MAX,"unexpected local source rule reconciliation failed");
+            // Deliberately still refuses, even when all source identities
+            // match. Driver regions/CFG/physical/ABI are not yet integrated.
+            unknown(unexpected_enrolled_->initializer->location,
+                "unexpected local source rules checked; physical and ABI proof remain unsupported");
+        }
         if(allocation_role_&&!out_.provisional_allocation.function)
             unknown(UINT32_MAX,"no complete provisional allocation source transaction");
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
@@ -2967,5 +2998,12 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
     }
     return false;
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {
+    return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+}
+NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictUnexpectedPlan& exact) {
+    return Check(graph,edition,analyzer,nullptr,nullptr,&exact).run(tree,builtin_begin,builtin_end);
+}
 }

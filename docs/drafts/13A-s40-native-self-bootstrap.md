@@ -1277,3 +1277,32 @@ inline-function correction actual targeted compile/link passed but target-6
 next old separate-statements newline assertion; candidate and prior role
 scope remain incomplete. Actual layout diagnostic used that hosted-unverified
 source. No full Native generation or Strict-runtime claim.
+
+
+### CP61: exact Strict source rules only and ordinary selected iterator range
+
+Actual coherent eight distinct changed source paths, six CXX+link
+21.571037595s, compiler36486528B, three unchanged configuration stamps.
+Matching selected install .655593314s/37177877B; header count52/vector4
+unchanged. New source rule diagnostic seven actual controls: positive
+.217989889s rc1 sole CXN0001 pending physical/ABI, source1/1/2/1/2,
+enum1/wide1 and all physical flags false; six genuine refused controls
+zero new source-rule counters, no objects, no link/target. Source-only
+scope accepted; no Strict runtime/physical/ABI proof.
+
+Actual selected begin/end ordinary direct6/6, real dependent rvalue
+adapter and runtime container/array identities, missing begin/end and
+Strict refusals, actual6 matched maps/releases385B. Matching installed
+3/3: compile8.979371202s/link3.762371601s/target42 .089775219s,
+object87248B/image45168B,10 objects/1565 retained relocations.
+One actual original main crossed prior string_input_adapter_type to
+json.hpp8250:9 undeclared errno (errno = 0), rc1 4.333399932s, one
+complete diagnostic/zero omitted, no object/link/target.
+
+Original literals compiled43512B ordinary2.909248637s, three strong
+exports; unchanged local decoder provider compiled115336B ordinary
+2.766026511s, one project call_boundary import remains. Both separated
+compile-accepted/API-pending2 scopes, no link/target/replay. Hosted
+formatter targeted flat-object candidate actual compile/link but target-6
+layout is not stable; current and prior role/inline/diagnostic scope
+incomplete, no new original layout attempt. No full Native generation.
