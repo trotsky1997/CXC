@@ -154,6 +154,14 @@ int main(int argc, char** argv) {
     report.expected_alternative_assert_consumed=4;report.expected_alternative_value_consumed=2;assert(report.accepted());
     report.expected_alternative_assert_consumed=5;assert(!report.accepted());report.expected_alternative_assert_consumed=4;
     report.expected_alternative_value_consumed=3;assert(!report.accepted());report.expected_alternative_value_consumed=2;assert(report.accepted());
+    report.unexpected_constraint_observations=1;assert(!report.accepted());
+    report.unexpected_constraint_complete_suffixes=1;report.unexpected_constraint_new_demands=1;assert(!report.accepted());
+    report.unexpected_constraint_new_selected=1;report.unexpected_constraint_final_demands=1;assert(!report.accepted());
+    report.unexpected_constraint_new_demands=0;report.unexpected_constraint_new_selected=0;assert(!report.accepted());
+    report.unexpected_constraint_final_demands=0;report.unexpected_constraint_final_storage_reads=1;assert(!report.accepted());
+    report.unexpected_constraint_final_storage_reads=0;report.unexpected_constraint_prior_demands=1;assert(!report.accepted());
+    report.unexpected_constraint_prior_demands=0;report.unexpected_constraint_observations=0;
+    report.unexpected_constraint_complete_suffixes=0;assert(report.accepted());
     report.mixed_union_pattern_checks=1;report.mixed_union_concrete_checks=1;report.mixed_union_lifetime_checks=1;
     report.mixed_union_error_lifetimes=1;report.mixed_union_error_enum_regions=1;report.mixed_union_error_u64_regions=1;
     report.mixed_union_reads=1;report.mixed_union_nested_projections=2;assert(report.accepted());

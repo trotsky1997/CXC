@@ -478,13 +478,12 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program,Device requested,st
                     facts.reaching_definitions=LowirReachingDefinitions{};
                     break;
                 }
-                facts.reaching_definitions.rounds=std::max(facts.reaching_definitions.rounds,reached.value.rounds);
+                if(reached.value.rounds>facts.reaching_definitions.rounds)
+                    facts.reaching_definitions.rounds=reached.value.rounds;
                 for(auto& row:reached.value.loads) facts.reaching_definitions.loads.push_back(std::move(row));
             }
             if(success) {
-                std::sort(facts.reaching_definitions.loads.begin(),facts.reaching_definitions.loads.end(),
-                    [](const ReachingDefinitionUse& a,const ReachingDefinitionUse& b){
-                        return a.instruction<b.instruction || (a.instruction==b.instruction && a.slot<b.slot);});
+                detail::order_reaching_definition_uses(facts.reaching_definitions.loads);
                 completed(facts.reaching_definition_stage,Device::cpu);
             }
         } else facts.reaching_definition_stage.message="Direct local slot graph unavailable";

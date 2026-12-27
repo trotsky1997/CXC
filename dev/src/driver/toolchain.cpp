@@ -2466,6 +2466,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->expected_alternative_value_demands+=result.expected_alternative_value_demands;
                 strict->expected_alternative_assert_consumed+=result.expected_alternative_assert_consumed;
                 strict->expected_alternative_value_consumed+=result.expected_alternative_value_consumed;
+                strict->unexpected_constraint_observations+=result.unexpected_constraint_observations;
+                strict->unexpected_constraint_complete_suffixes+=result.unexpected_constraint_complete_suffixes;
+                strict->unexpected_constraint_new_demands+=result.unexpected_constraint_new_demands;
+                strict->unexpected_constraint_new_selected+=result.unexpected_constraint_new_selected;
+                strict->unexpected_constraint_new_other+=result.unexpected_constraint_new_other;
+                strict->unexpected_constraint_prior_demands+=result.unexpected_constraint_prior_demands;
+                strict->unexpected_constraint_prior_storage_reads+=result.unexpected_constraint_prior_storage_reads;
+                strict->unexpected_constraint_final_demands+=result.unexpected_constraint_final_demands;
+                strict->unexpected_constraint_final_storage_reads+=result.unexpected_constraint_final_storage_reads;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

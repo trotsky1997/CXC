@@ -46,8 +46,8 @@ void Decompose(char32_t code_point, std::vector<Unit>& units)
 	}
 	if (code_point >= 0x80)
 	{
-		const auto end = std::end(kDecompositions);
-		const auto found = std::lower_bound(std::begin(kDecompositions), end, code_point,
+		const auto end = kDecompositions + sizeof(kDecompositions) / sizeof(kDecompositions[0]);
+		const auto found = std::lower_bound(kDecompositions, end, code_point,
 			[](uint64_t record, char32_t point) { return (record >> 42) < point; });
 		if (found != end && (*found >> 42) == code_point)
 		{
@@ -73,9 +73,9 @@ char32_t Compose(char32_t first, char32_t second)
 		return first + second - kTrailingJamo;
 	}
 	const uint64_t key = (static_cast<uint64_t>(first) << 21) | second;
-	const auto end = std::end(kCompositions);
+	const auto end = kCompositions + sizeof(kCompositions) / sizeof(kCompositions[0]);
 	const auto found = std::lower_bound(
-		std::begin(kCompositions), end, key, [](uint64_t record, uint64_t key) { return (record >> 21) < key; });
+		kCompositions, end, key, [](uint64_t record, uint64_t key) { return (record >> 21) < key; });
 	return found != end && (*found >> 21) == key ? static_cast<char32_t>(*found & kCodePointMask) : 0;
 }
 

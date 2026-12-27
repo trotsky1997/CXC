@@ -721,3 +721,32 @@ explicitly incomplete separate, no semantic suppression or verified
 proof claim. Actual physically matching maintenance artifact/cache
 retained with incomplete observer label; independent actual ordinary
 gates verified. No full Native generation.
+
+### CP52 — verified diagnostic observation, row order and retained lexical API
+Physical coherent candidate30 paths,19 differing/11 retained,8 CXX+link
+15.821346083s/36,394,184B, stamps3 unchanged; matching selected install
+.780026638s/37,065,540B, shared52 unchanged. Corrected unexpected access
+observer13-path source union actual3 intentional Strict refusal gates
+verified observation only, errors8/9/9, prior first zero counters retained;
+no demand removed, no physical/runtime proof. Both CP51 host units retained.
+Actual reaching row-order local3/3 target42,132 row identities396 payload
+135 maps/releases, no maps during sort; exact7 source/observer/doc union.
+Original analyzer38440B optional typed export actual identity budget
+refusal5.964574151s retained; actual ordinary compile without optional
+export PASS1751472B5.257728571s/169 inputs562295B,110 undefined rows/73
+project symbols remain, no analyzer Strict/link/target/GPU.
+Selected enum direct and installed true target42,59 assertions; original
+CX main3.969475100s rc1 json.hpp5084:20 std::inserter undeclared, enum
+frontier crossed. Actual original cxfmt_cpp cctype include only reduction
+proved exact source boundary; ordinary compile2.156183325s rc1 semantic
+267:12–17 no viable function, no object/link/target.
+Actual original char_classes preinclude refusal then exact cstddef
+8123B actual PASS6896B1.282219391s,22 inputs; char-only3/3 target42,
+actual retained combined8 original objects762864B+consumer40976B
+20 objects/2701 relocations internal link639104B target42,39 groups,
+24 physical APIs/84 typed matches,31 named runtime-only imports.
+Prior validated number_literal3 and identifier4 scopes now admitted
+into exact verified source snapshot alongside char4 and API3; physical
+coherent producer still retains older number/identifier source versions,
+no further producer rebuild or replay; actual ordinary API proof bounded,
+not full lexical/preprocessor/Strict. No full Native generation.

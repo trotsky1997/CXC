@@ -1,7 +1,6 @@
 #include "lex/number_literal.h"
 #include "target_model.h"
 
-#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -12,8 +11,8 @@
 
 // The host's long double can differ from the target's extended format.
 static_assert(sizeof(float) == 4 && sizeof(double) == 8, "IEEE single and double");
-static_assert((LDBL_MANT_DIG == 53 && sizeof(long double) == 8) ||
-		((LDBL_MANT_DIG == 64 || LDBL_MANT_DIG == 113) && sizeof(long double) == 16),
+static_assert((__LDBL_MANT_DIG__ == 53 && sizeof(long double) == 8) ||
+		((__LDBL_MANT_DIG__ == 64 || __LDBL_MANT_DIG__ == 113) && sizeof(long double) == 16),
 	"supported host long double representation");
 
 namespace {

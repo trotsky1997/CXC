@@ -57,6 +57,8 @@ struct NativeStrictReport {
     std::size_t expected_alternative_pattern_checks=0,expected_alternative_concrete_checks=0,expected_alternative_assert_checks=0,expected_alternative_value_checks=0;
     std::size_t expected_alternative_assert_demands=0,expected_alternative_value_demands=0;
     std::size_t expected_alternative_assert_consumed=0,expected_alternative_value_consumed=0;
+    std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
+    std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -190,6 +192,10 @@ struct NativeStrictReport {
         expected_alternative_assert_consumed/2+expected_alternative_assert_consumed%2<=expected_alternative_concrete_checks&&
         expected_alternative_value_consumed<=expected_alternative_concrete_checks&&
         !expected_alternative_assert_demands&&!expected_alternative_value_demands&&
+        unexpected_constraint_complete_suffixes==unexpected_constraint_observations&&
+        !unexpected_constraint_new_demands&&!unexpected_constraint_new_selected&&!unexpected_constraint_new_other&&
+        !unexpected_constraint_prior_demands&&!unexpected_constraint_prior_storage_reads&&
+        !unexpected_constraint_final_demands&&!unexpected_constraint_final_storage_reads&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -349,6 +355,15 @@ struct NativeStrictReport {
             << ",\"expectedAlternativeValueDemands\":" << expected_alternative_value_demands
             << ",\"expectedAlternativeAssertConsumed\":" << expected_alternative_assert_consumed
             << ",\"expectedAlternativeValueConsumed\":" << expected_alternative_value_consumed
+            << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
+            << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
+            << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands
+            << ",\"unexpectedConstraintNewSelected\":" << unexpected_constraint_new_selected
+            << ",\"unexpectedConstraintNewOther\":" << unexpected_constraint_new_other
+            << ",\"unexpectedConstraintPriorDemands\":" << unexpected_constraint_prior_demands
+            << ",\"unexpectedConstraintPriorStorageReads\":" << unexpected_constraint_prior_storage_reads
+            << ",\"unexpectedConstraintFinalDemands\":" << unexpected_constraint_final_demands
+            << ",\"unexpectedConstraintFinalStorageReads\":" << unexpected_constraint_final_storage_reads
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

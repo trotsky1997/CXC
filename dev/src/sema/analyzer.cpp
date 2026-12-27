@@ -1517,6 +1517,104 @@ void Analyzer::static_assertion(const syntax::StaticAssertDecl& decl, Scope* sco
 		error(decl.location, "static assertion failed");
     if(semantic()&&!c_source_&&!failed()&&value.type&&value.type->kind==TypeKind::Fundamental&&
        value.type->fundamental==FundamentalType::Bool&&!value.type->cv&&value.bits==1) {
+        // Observe only the genuine cloned one-argument error-owner
+        // constraint. This never consumes a demand or changes semantics.
+        const auto observe_unexpected=[&] {
+            if(class_instantiations_.empty()||!scope||scope->kind!=ScopeKind::Class)return;
+            const auto& fr=class_instantiations_.back();const auto* owner=fr.entity;
+            const auto* f=owner?owner->templ:nullptr;const auto* primary=f?f->pattern:nullptr;
+            const auto* pf=primary?primary->templ:nullptr;const auto* h=pf?pf->head:nullptr;
+            if(!owner||scope->entity!=owner||!f||f->role!=TemplateRole::Specialization||f->dependent||
+               f->partial||f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||
+               f->argument_count!=1||!f->arguments||!pf||pf->role!=TemplateRole::Template||
+               !h||h->count!=1||!h->parameters||!pf->definition_parameters||
+               !fr.pattern||!fr.copy||fr.pattern==fr.copy||pf->definition!=fr.pattern||
+               fr.pattern->key!=TokenKind::KW_CLASS||fr.copy->key!=TokenKind::KW_CLASS||
+               fr.pattern->members.size!=6||fr.copy->members.size!=6||fr.copy->members[0]!=&decl)return;
+            const syntax::DeclKind kinds[]={syntax::DeclKind::StaticAssert,syntax::DeclKind::Simple,
+                syntax::DeclKind::Access,syntax::DeclKind::SpecialMember,syntax::DeclKind::Function,syntax::DeclKind::Function};
+            for(uint32_t i=0;i<6;++i) {
+                const auto* original=fr.pattern->members[i];const auto* cloned=fr.copy->members[i];
+                if(!original||!cloned||original->kind!=kinds[i]||cloned->kind!=kinds[i])return;
+                // SyntaxCloner intentionally shares immutable Access
+                // declarations. Only this exact public access node at
+                // ordinal 2 is shared; typed member nodes must be cloned.
+                if(i==2) {
+                    if(original!=cloned||static_cast<const syntax::AccessDecl*>(original)->access!=TokenKind::KW_PUBLIC)return;
+                } else if(original==cloned)return;
+            }
+            const auto* written=static_cast<const syntax::StaticAssertDecl*>(fr.pattern->members[0]);
+            const auto* e=written->condition;
+            if(written->has_message||decl.has_message||!e||e->kind!=syntax::ExprKind::Id)return;
+            const auto* n=static_cast<const syntax::IdExpr*>(e)->name;
+            if(!n||n->global||n->typename_keyword||n->components.size!=5)return;
+            for(uint32_t i=0;i<5;++i) {
+                const auto& q=n->components[i];
+                if(q.kind!=syntax::NameComponentKind::Identifier||q.template_keyword||!q.identifier||
+                   q.has_arguments!=(i==3))return;
+            }
+            const auto& q=n->components[3];
+            if(q.arguments.size!=1||q.arguments[0].pack)return;
+            const auto& a=q.arguments[0];const syntax::Name* tn=nullptr;
+            if(a.type&&a.type->specifiers.size==1&&a.type->specifiers[0].kind==syntax::DeclSpecKind::Name) {
+                const auto* d=a.type->declarator;
+                if(d&&(!d->abstract||d->name||d->nested||!d->pointers.empty()||!d->suffixes.empty()||d->attributes||
+                    d->pack!=syntax::PackPosition::None||d->c_prototype_star||d->c_nested_type_attributes))return;
+                tn=a.type->specifiers[0].name;
+            } else if(a.expression&&a.expression->kind==syntax::ExprKind::Id)
+                tn=static_cast<const syntax::IdExpr*>(a.expression)->name;
+            if(!tn||tn->global||tn->components.size!=1||tn->last().has_arguments||
+               tn->last().identifier!=h->parameters[0]->name)return;
+            const auto* v=expected_bool_read(decl.condition,true,false);
+            const auto* alt=v&&v->owner&&v->owner->kind==ScopeKind::Class&&v->owner->entity&&
+                v->owner->entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(v->owner->entity):nullptr;
+            const auto* af=alt?alt->templ:nullptr;const auto* ap=af?af->pattern:nullptr;
+            const auto* apf=ap?ap->templ:nullptr;const auto* arg=f->arguments[0];
+            if(!v||!alt||!af||!ap||!apf||af->role!=TemplateRole::Specialization||af->dependent||af->partial||
+               af->explicit_specialization||af->explicit_instantiation||af->extern_instantiation||af->argument_count!=1||
+               !af->arguments||!arg||!arg->canonical||!af->arguments[0]||
+               af->arguments[0]->canonical!=arg->canonical||v->name!=n->last().identifier||
+               !v->templ||!v->templ->pattern||v->templ->pattern->owner!=ap->scope||
+               !alt->complete||!alt->empty||alt->members||alt->member_count||alt->bases||alt->base_count)return;
+            const Scope* ns=graph_.global;
+            for(uint32_t i=0;i<3;++i) {
+                const auto* entry=names_.find(ns,n->components[i].identifier);
+                const auto* b=entry?entry->type:nullptr;
+                if(!b||b->kind!=BindingKind::Namespace||b->declared_in!=ns||!b->entity||
+                   b->entity->kind!=EntityKind::Namespace||b->entity->owner!=ns)return;
+                const auto* ne=static_cast<const NamespaceEntity*>(b->entity);
+                if(!ne->scope||ne->scope->entity!=ne||ne->scope->parent!=ns)return;
+                ns=ne->scope;
+            }
+            const auto* tag_entry=names_.find(ns,q.identifier);const auto* tag=tag_entry?tag_entry->tag:nullptr;
+            if(!tag||!IsClassTemplate(tag)||tag->entity!=ap||tag->declared_in!=ns||ap->owner!=ns)return;
+            const auto* ac=graph_.expected_alternative_observations.copy(alt);
+            if(!ac||ac->pattern!=apf->definition||!ac->concrete||ac->concrete->members.size!=6)return;
+            for(uint32_t i=0;i<5;++i) {
+                const auto* ob=graph_.expected_alternative_observations.assertion(ac->concrete->members[i]);
+                if(!ob||ob->owner!=alt||ob->original!=ac->pattern->members[i]||
+                   ob->concrete!=ac->concrete->members[i]||ob->bits!=1)return;
+            }
+            const auto member=[](const syntax::Decl* d)->const Entity* {
+                if(!d||d->kind!=syntax::DeclKind::Simple)return nullptr;
+                const auto& s=static_cast<const syntax::SimpleDecl&>(*d);
+                if(s.declarators.size!=1||!s.declarators[0].declared)return nullptr;
+                return s.declarators[0].declared->entity;
+            };
+            if(member(ac->pattern->members[5])!=v->templ->pattern||member(ac->concrete->members[5])!=v||
+               expected_demand_begin>demanded_variables_.size())return;
+            UnexpectedConstraintObservation ob;
+            ob.owner=owner;ob.pattern=fr.pattern;ob.copy=fr.copy;ob.original=written;ob.concrete=&decl;
+            ob.alternative=alt;ob.selected=v;ob.argument=arg;ob.result=value.type;ob.bits=value.bits;
+            ob.new_demands=demanded_variables_.size()-expected_demand_begin;
+            for(size_t i=0;i<expected_demand_begin;++i)if(demanded_variables_[i]==v)++ob.prior_demands;
+            ob.prior_storage_read=read_through_storage(v);
+            ob.complete_suffix=ob.new_demands<=4;
+            if(ob.complete_suffix)for(size_t i=expected_demand_begin;i<demanded_variables_.size();++i)
+                ob.suffix.push_back(demanded_variables_[i]);
+            graph_.unexpected_constraint_observations.remember(std::move(ob));
+        };
+        observe_unexpected();
         const auto* frame=expected_alternative_frame();
         if(frame&&scope&&scope->kind==ScopeKind::Class&&scope->entity==frame->entity) {
             for(uint32_t i=0;i<5;++i)if(frame->copy->members[i]==&decl) {

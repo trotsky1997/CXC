@@ -209,6 +209,51 @@ private:
     std::vector<Copy> copies;
 };
 
+// Sparse diagnostic-only observation of the actual selected concrete
+// unexpected class's Boolean constraint. No demand or semantic mutation.
+struct UnexpectedConstraintObservation {
+    const ClassEntity* owner=nullptr;
+    const syntax::ClassSpecifier* pattern=nullptr;
+    const syntax::ClassSpecifier* copy=nullptr;
+    const syntax::Decl* original=nullptr;
+    const syntax::Decl* concrete=nullptr;
+    const ClassEntity* alternative=nullptr;
+    const VariableEntity* selected=nullptr;
+    const Type* argument=nullptr;
+    const Type* result=nullptr;
+    uint64_t bits=0,new_demands=0,prior_demands=0;
+    bool prior_storage_read=false;
+    bool complete_suffix=false;
+    // Obstruction observer only; preserve exact bounded suffix identities.
+    std::vector<const VariableEntity*> suffix;
+};
+struct UnexpectedConstraintObservations {
+    void remember(UnexpectedConstraintObservation x) {
+        if(!x.owner||!x.pattern||!x.copy||x.pattern==x.copy||!x.original||!x.concrete||
+           x.original==x.concrete||!x.alternative||!x.selected||!x.argument||!x.result||
+           !x.argument->canonical||!x.result->canonical||x.bits!=1||x.suffix.size()>4||
+           (x.complete_suffix?x.new_demands!=x.suffix.size():x.new_demands<=4))return;
+        x.argument=x.argument->canonical;x.result=x.result->canonical;
+        const auto i=sites.find(x.owner);
+        if(i!=PointerMap::kMissing) {
+            auto& old=observed[i];
+            if(old.owner!=x.owner||old.pattern!=x.pattern||old.copy!=x.copy||
+               old.original!=x.original||old.concrete!=x.concrete||old.alternative!=x.alternative||
+               old.selected!=x.selected||old.argument!=x.argument||old.result!=x.result||
+               old.bits!=x.bits||old.new_demands!=x.new_demands||old.prior_demands!=x.prior_demands||
+               old.prior_storage_read!=x.prior_storage_read||old.complete_suffix!=x.complete_suffix||
+               old.suffix!=x.suffix)old={};
+            return;
+        }
+        if(observed.size()>=PointerMap::kMissing)return;
+        sites.set(x.owner,static_cast<uint32_t>(observed.size()));observed.push_back(std::move(x));
+    }
+    const std::vector<UnexpectedConstraintObservation>& rows()const{return observed;}
+private:
+    PointerMap sites;
+    std::vector<UnexpectedConstraintObservation> observed;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -240,6 +285,7 @@ struct SemanticGraph
     const Type* logical_or_base_type(const void* site) const {return logical_or_bases.find(site);}
     TrivialCopyObservations trivial_copy_observations;
     ExpectedAlternativeObservations expected_alternative_observations;
+    UnexpectedConstraintObservations unexpected_constraint_observations;
 	PointerMap runtime_bound_sites;
 	std::vector<const RuntimeTypeEvaluation*> runtime_bound_plans;
 	const FunctionEntity* scope_cleanup(const VariableEntity* variable) const
