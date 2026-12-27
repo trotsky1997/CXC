@@ -270,6 +270,7 @@ class Check {
 #include "sema/native_strict_trivial_copy_forward.inc"
 #include "sema/native_strict_expected_alternative.inc"
 #include "sema/native_strict_mixed_storage.inc"
+#include "sema/native_strict_unexpected_source.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -2858,6 +2859,7 @@ public:
                 unknown(x.concrete->location,"unexpected constraint retains actual static storage demand");
         }
         collect(tree);
+        observe_unexpected_local_source();
         if(allocation_role_) {
             if(summaries_||allocation_declarations_!=1||release_declarations_!=1||
                !allocation_provider_||!release_provider_)

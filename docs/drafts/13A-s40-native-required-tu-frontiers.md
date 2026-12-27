@@ -861,3 +861,29 @@ consumer ordinary accepted131592B2.762318111s,92 identities334526B,
 31 undefined including four true project symbols, no link/target/Strict;
 exact2 compile-accepted/API pending separately. Prior post_tokenizer
 CP54 pending separate. No full Native generation.
+
+### CP57 — verified exact source enrollment diagnostic
+Exact12 source union carries prior enrollment with local Block correction2,
+actual2 differing/10 retained. Initial orchestration binary-size assertion
+token typo refused before source overlay/Make (no actual build actions);
+exact corrected preflight then sole retained1 CXX+link27.248932490s/
+36,432,440B stable extent, stamps3 unchanged. Matching install
+1.142612205s/37,106,039B. Actual exact source enrollment diagnostic all7
+intended refusals pass: positive source shape layout/ctor/getter/init/
+guide/destination1, reads2, enrolled1, demands2, explicit fieldwise
+physical/ABI lowering unsupported main8:23, no object/physical validation
+link/target. All six real CX negative controls execute and refused,
+zero admission; previous CP55/56 counter refusals preserved. Exact
+CXC enrollment source/observer12 including actual full integrated
+toolchain now verified diagnostic-only, previous independent context
+selective note source remains true. No runtime unexpected proof, no
+causal cxrt or original main replay. Actual formatter empty layout
+boundary20236→20208B, one exact existing helper call, other bytes unchanged;
+causal original layout2.132473135s rc1 selected native_optional.hpp42:28
+deleted assignment, prior337 crossed, no object/link/target. Original
+pp_lexer ordinary2.560981596s rc1 source255:13–15 std::upper_bound
+undeclared, no object/link/target; exact observer/doc2 incomplete
+separately. Real unchanged lowir_memory_copy_facts ordinary provider
+PASS51240B2.369850427s/82 identities310830B, zero project UND, 27 runtime
+undefined; no API/target/link, exact2 pending separately. No full
+Native generation.

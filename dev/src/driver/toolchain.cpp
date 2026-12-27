@@ -2477,6 +2477,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unexpected_constraint_final_storage_reads+=result.unexpected_constraint_final_storage_reads;
                 strict->unexpected_constraint_consumed+=result.unexpected_constraint_consumed;
                 strict->unexpected_constraint_remaining+=result.unexpected_constraint_remaining;
+                strict->unexpected_source_layouts+=result.unexpected_source_layouts;
+                strict->unexpected_source_constructors+=result.unexpected_source_constructors;
+                strict->unexpected_source_getters+=result.unexpected_source_getters;
+                strict->unexpected_source_initialized+=result.unexpected_source_initialized;
+                strict->unexpected_source_guides+=result.unexpected_source_guides;
+                strict->unexpected_source_destinations+=result.unexpected_source_destinations;
+                strict->unexpected_source_reads+=result.unexpected_source_reads;
+                strict->unexpected_source_enrollments+=result.unexpected_source_enrollments;
+                strict->unexpected_source_guide_declarations+=result.unexpected_source_guide_declarations;
+                strict->unexpected_source_guide_selections+=result.unexpected_source_guide_selections;
+                strict->unexpected_source_demands+=result.unexpected_source_demands;
                 strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
                 strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
                 strict->reference_or_operand_checks+=result.reference_or_operand_checks;

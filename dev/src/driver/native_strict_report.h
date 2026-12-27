@@ -60,6 +60,9 @@ struct NativeStrictReport {
     std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
     std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
     std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
+    std::size_t unexpected_source_layouts=0,unexpected_source_constructors=0,unexpected_source_getters=0,unexpected_source_initialized=0;
+    std::size_t unexpected_source_guides=0,unexpected_source_destinations=0,unexpected_source_reads=0,unexpected_source_enrollments=0;
+    std::size_t unexpected_source_guide_declarations=0,unexpected_source_guide_selections=0,unexpected_source_demands=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -200,6 +203,7 @@ struct NativeStrictReport {
         !unexpected_constraint_new_other&&!unexpected_constraint_remaining&&
         !unexpected_constraint_prior_demands&&!unexpected_constraint_prior_storage_reads&&
         !unexpected_constraint_final_demands&&!unexpected_constraint_final_storage_reads&&
+        !unexpected_source_enrollments&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
         enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
@@ -370,6 +374,17 @@ struct NativeStrictReport {
             << ",\"unexpectedConstraintFinalStorageReads\":" << unexpected_constraint_final_storage_reads
             << ",\"unexpectedConstraintConsumed\":" << unexpected_constraint_consumed
             << ",\"unexpectedConstraintRemaining\":" << unexpected_constraint_remaining
+            << ",\"unexpectedSourceLayouts\":" << unexpected_source_layouts
+            << ",\"unexpectedSourceConstructors\":" << unexpected_source_constructors
+            << ",\"unexpectedSourceGetters\":" << unexpected_source_getters
+            << ",\"unexpectedSourceInitialized\":" << unexpected_source_initialized
+            << ",\"unexpectedSourceGuides\":" << unexpected_source_guides
+            << ",\"unexpectedSourceDestinations\":" << unexpected_source_destinations
+            << ",\"unexpectedSourceReads\":" << unexpected_source_reads
+            << ",\"unexpectedSourceEnrollments\":" << unexpected_source_enrollments
+            << ",\"unexpectedSourceGuideDeclarations\":" << unexpected_source_guide_declarations
+            << ",\"unexpectedSourceGuideSelections\":" << unexpected_source_guide_selections
+            << ",\"unexpectedSourceDemands\":" << unexpected_source_demands
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

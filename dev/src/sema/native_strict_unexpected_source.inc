@@ -1,0 +1,226 @@
+// Exact diagnostic-only source enrollment. No lower/ABI/member admission.
+// Keep the old source scope unchanged; an observed plan always refuses.
+    static const FunctionEntity* unexpected_member_function(const Decl* d) {
+        const Binding* b=nullptr;
+        if(d&&d->kind==DeclKind::SpecialMember)b=static_cast<const SpecialMemberDecl*>(d)->declared;
+        else if(d&&d->kind==DeclKind::Function)b=static_cast<const FunctionDecl*>(d)->declared;
+        return b&&b->kind==BindingKind::Function&&b->entity&&b->entity->kind==EntityKind::Function?
+            static_cast<const FunctionEntity*>(b->entity):nullptr;
+    }
+    static const InitDeclarator* unexpected_local_decl(const Stmt* stmt) {
+        if(!stmt||stmt->kind!=StmtKind::Declaration)return nullptr;
+        const auto* d=static_cast<const DeclarationStmt*>(stmt)->declaration;
+        if(!d||d->kind!=DeclKind::Simple)return nullptr;
+        const auto& s=static_cast<const SimpleDecl&>(*d);
+        return !s.attributes&&!s.decomposition&&s.declarators.size==1?&s.declarators[0]:nullptr;
+    }
+    static const VariableEntity* unexpected_local_variable(const InitDeclarator* d,const FunctionEntity* f) {
+        const auto* v=d&&d->declared&&d->declared->entity&&d->declared->entity->kind==EntityKind::Variable?
+            static_cast<const VariableEntity*>(d->declared->entity):nullptr;
+        // The analyzed function's root compound has its own exact
+        // immediate guarded lexical Block, not Function ownership.
+        const auto* owner=v?v->owner:nullptr;
+        return v&&owner&&owner->kind==ScopeKind::Block&&owner->parent==f->scope&&owner->guarded&&
+            !owner->selection_init&&!owner->entity&&d->declared->declared_in==owner&&!v->member&&!v->is_static&&
+            !v->is_extern&&!v->is_thread_local&&!v->is_constexpr&&!v->alignment_request?v:nullptr;
+    }
+    static bool unexpected_const_ref(const Type* t,const Type* target) {
+        return t&&t->kind==TypeKind::LValueReference&&!t->cv&&t->element&&t->element->cv==kConst&&
+            target&&target->unqualified&&t->element->unqualified&&
+            t->element->unqualified->canonical==target->unqualified->canonical;
+    }
+    static bool unexpected_direct_ref(const Expr* e,const Type* target) {
+        const auto* c=e&&e->facts?e->facts->conversion:nullptr;
+        return target&&target->element&&c&&c->form==ConversionForm::Reference&&c->rank==ConversionRank::Exact&&
+            !c->temporary&&!c->constructor&&!c->argument&&!c->after&&!c->ambiguous&&!c->rvalue_reference&&
+            c->first==LvalueTransform::None&&c->second==ValueConversion::None&&
+            c->target&&c->target->canonical==target->canonical&&c->result&&target->element&&
+            c->result->canonical==target->element->canonical;
+    }
+    void observe_unexpected_local_source() {
+        if(summaries_)return;
+        out_.unexpected_source_guide_declarations=graph_.unexpected_guide_observations.declaration_count();
+        out_.unexpected_source_guide_selections=graph_.unexpected_guide_observations.selection_count();
+        for(const auto& x:graph_.unexpected_constraint_observations.rows()) {
+            if(!step(UINT32_MAX))return;
+            if(!x.owner||!x.pattern||!x.copy||!x.selected||!x.complete_suffix||!x.consumed||
+               x.consumed_member!=x.selected||x.new_demands!=x.consumed||x.prior_demands||x.prior_storage_read||
+               analyzer_.read_through_storage(x.selected))continue;
+            bool demanded=false;for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)demanded=true;
+            if(demanded)continue;
+            const auto* owner=x.owner;const auto* record=ClassOf(x.argument);const auto* fields=checked_class(x.argument);
+            if(!record||!fields||fields->size()!=2||!wide_record_classes_.contains(record)||
+               !enum_type((*fields)[0]->variable->type)||!wide_unsigned((*fields)[1]->variable->type)||
+               !owner->complete||owner->key!=TokenKind::KW_CLASS||owner->anonymous||owner->bases||owner->base_count||
+               owner->dynamic||owner->polymorphic||!owner->user_declared_constructor||!owner->not_aggregate||
+               owner->members_initialized||owner->has_conversion_functions||owner->packed||owner->pack||
+               owner->alignment_request||owner->member_count!=1||
+               (owner->destructor&&(!owner->destructor->trivial||owner->destructor->deleted)))continue;
+            const auto* outer=owner->members;
+            if(!outer||outer->next||owner->last_member!=outer||outer->ordinal||outer->access!=Access::Private||
+               outer->bit_field||outer->packed||outer->overlapping||!outer->variable||
+               outer->variable->kind!=EntityKind::Variable||outer->variable->owner!=owner->scope||
+               !same_type(outer->variable->type,x.argument))continue;
+            const auto* field=static_cast<const VariableEntity*>(outer->variable);
+            const auto* primary=owner->templ?owner->templ->pattern:nullptr;
+            const auto* head=primary&&primary->templ?primary->templ->head:nullptr;
+            const auto bound_field=[](const Decl* d)->const Entity* {
+                if(!d||d->kind!=DeclKind::Simple)return nullptr;
+                const auto& s=static_cast<const SimpleDecl&>(*d);
+                return s.declarators.size==1&&s.declarators[0].declared?s.declarators[0].declared->entity:nullptr;
+            };
+            const auto* original=bound_field(x.pattern->members[1]);
+            if(!primary||!head||head->count!=1||!head->parameters||!original||
+               original->kind!=EntityKind::Variable||original->owner!=primary->scope||
+               !same_type(original->type,head->parameters[0]->type)||original->name!=field->name||
+               bound_field(x.copy->members[1])!=field)continue;
+            if(!field->member||field->is_static||field->is_mutable||field->member_initializer||
+               field->data_member!=outer)continue;
+            uint64_t bytes=0,alignment=0;
+            if(!analyzer_.object_layout(owner->type,bytes,alignment)||owner->layout!=FactState::Done||
+               bytes!=16||alignment!=8||outer->offset||record->layout!=FactState::Done||
+               record->size!=16||record->alignment!=8||(*fields)[0]->offset||(*fields)[1]->offset!=64)continue;
+            ++out_.unexpected_source_layouts;
+            const auto* ctor=unexpected_member_function(x.copy->members[3]);
+            const auto* getter=unexpected_member_function(x.copy->members[4]);
+            const auto* old_ctor=unexpected_member_function(x.pattern->members[3]);
+            const auto* old_getter=unexpected_member_function(x.pattern->members[4]);
+            const auto* mutable_getter=unexpected_member_function(x.copy->members[5]);
+            if(!ctor||!getter||!old_ctor||!old_getter||!mutable_getter||ctor==getter||getter==mutable_getter||
+               ctor->owner!=owner->scope||getter->owner!=owner->scope||mutable_getter->owner!=owner->scope||
+               PatternOf(ctor)!=old_ctor||PatternOf(getter)!=old_getter||
+               !ctor->defined||!ctor->instantiated||!ctor->constructor||!ctor->is_explicit||
+               !ctor->is_constexpr||!ctor->nothrow||!ctor->inline_member||ctor->is_virtual||ctor->deleted||
+               ctor->delegation||!ctor->scope||!ctor->body||!ctor->body->body||
+               !ctor->body->body->items.empty()||ctor->body->try_block||!ctor->body->ctor_initializer||
+               ctor->body->ctor_initializer->initializers.size!=1||ctor->init_count!=1||!ctor->inits)continue;
+            const auto* ct=ctor->type?ctor->type->canonical:nullptr;
+            if(!ct||ct->kind!=TypeKind::Function||ct->variadic||ct->param_count!=1||
+               !unexpected_const_ref(ct->params[0],x.argument))continue;
+            const auto& sub=ctor->inits[0];const auto* mi=sub.mem_initializer;
+            const auto* copy=sub.constructor;
+            // The analyzed plan marks an explicit direct member
+            // mem-initializer designated, even for ordinary parentheses.
+            if(sub.member!=outer||sub.base||sub.default_initializer||sub.forwards||!sub.designated||sub.inner_count||
+               !mi||mi!=&ctor->body->ctor_initializer->initializers[0]||mi->braced||mi->pack||
+               mi->arguments.size!=1||!copy||copy->owner!=record->scope||!copy->constructor||
+               copy->copy_kind!=CopyKind::CopyConstructor||!copy->trivial||copy->deleted||
+               !copy->type||copy->type->canonical->param_count!=1||
+               !unexpected_const_ref(copy->type->canonical->params[0],x.argument))continue;
+            const auto* param=mi->arguments[0];const auto* parameter=named(param);
+            if(!parameter||parameter->kind!=EntityKind::Parameter||parameter->owner!=ctor->scope||
+               !same_type(parameter->type,ct->params[0])||!param->facts||
+               param->facts->category!=ValueCategory::LValue||
+               !unexpected_direct_ref(param,copy->type->canonical->params[0]))continue;
+            ++out_.unexpected_source_constructors;
+            const auto* gt=getter->type?getter->type->canonical:nullptr;
+            if(!getter->defined||!getter->instantiated||getter->constructor||getter->is_static||getter->is_virtual||
+               getter->deleted||!getter->is_constexpr||!getter->nothrow||!getter->inline_member||
+               !gt||gt->kind!=TypeKind::Function||gt->variadic||gt->param_count||gt->function_cv!=kConst||
+               gt->ref!=RefQualifier::LValue||!unexpected_const_ref(gt->element,x.argument)||
+               !getter->scope||!getter->body||!getter->body->body||getter->body->try_block||
+               getter->body->ctor_initializer||getter->body->body->items.size!=1)continue;
+            const auto* ret=getter->body->body->items[0];
+            if(!ret||ret->kind!=StmtKind::Return)continue;
+            const auto* re=static_cast<const ValueStmt*>(ret)->value;
+            if(named(re)!=field||!re->facts||re->facts->category!=ValueCategory::LValue||
+               !unexpected_direct_ref(re,gt->element))continue;
+            ++out_.unexpected_source_getters;
+            for(const auto& [fn,definition]:definitions_) {
+                if(!step(definition.loc))return;
+                if(!fn||fn->member||!fn->scope||!fn->type||fn->type->canonical->param_count||
+                   !int32(fn->type->canonical->element)||!definition.body||!definition.body->body)continue;
+                const auto& body=definition.body->body->items;
+                if(body.size!=5)continue;
+                const auto* src=unexpected_local_decl(body[0]);const auto* dst=unexpected_local_decl(body[1]);
+                const auto* sv=unexpected_local_variable(src,fn);const auto* dv=unexpected_local_variable(dst,fn);
+                if(!sv||!dv||sv==dv||sv->owner!=dv->owner||!same_type(sv->type,x.argument)||sv->constructor||dv->type->cv!=kConst||
+                   ClassOf(dv->type)!=owner||!src->initializer||src->initializer->kind!=InitializerKind::Braced||
+                   !dst->initializer||dst->initializer->kind!=InitializerKind::Assign)continue;
+                const auto* si=src->initializer->expression;
+                if(!si||si->kind!=ExprKind::BracedInit||!si->facts||!same_type(si->facts->type,x.argument))continue;
+                const auto& list=static_cast<const BracedInitList&>(*si);
+                if(list.designators||list.has_c_designators||list.union_member||list.result_source||
+                   list.facts->single_class_element||list.elements.size!=2||
+                   !wide_record_input(list.elements[0],(*fields)[0]->variable->type)||
+                   !wide_record_input(list.elements[1],(*fields)[1]->variable->type))continue;
+                ++out_.unexpected_source_initialized;
+                const auto* di=bare(dst->initializer->expression);
+                if(!di||di->kind!=ExprKind::FunctionalCast||!di->facts||di->facts->entity!=ctor||
+                   di->facts->category!=ValueCategory::PRValue||ClassOf(di->facts->type)!=owner)continue;
+                const auto& cast=static_cast<const FunctionalCastExpr&>(*di);
+                if(cast.braced||cast.aggregate||cast.arguments.size!=1)continue;
+                const auto* arg=cast.arguments[0];
+                if(named(arg)!=sv||!arg->facts||arg->facts->category!=ValueCategory::LValue||
+                   !unexpected_direct_ref(arg,ct->params[0]))continue;
+                const auto* guide=graph_.unexpected_guide_observations.selection(arg);
+                const auto* declared=guide?graph_.unexpected_guide_observations.declaration(guide->declared):nullptr;
+                if(!guide||!declared||guide->owner!=owner->templ->pattern||declared->owner!=guide->owner||
+                   guide->location!=di->location||guide->argument!=arg||
+                   !guide->result||guide->result->canonical!=di->facts->type->canonical||
+                   !guide->selected||!guide->selected->type||guide->selected->type->canonical->param_count!=1||
+                   !same_type(guide->selected->type->canonical->params[0],x.argument))continue;
+                ++out_.unexpected_source_guides;
+                ++out_.unexpected_source_destinations;
+                bool valid=true;
+                for(uint32_t i=0;i<2;++i) {
+                    const auto* b=body[2+i];if(!b||b->kind!=StmtKind::If){valid=false;break;}
+                    const auto& branch=static_cast<const IfStmt&>(*b);
+                    if(branch.condition.declaration||branch.is_constexpr||branch.consteval_kind!=IfStmt::Consteval::None||
+                       branch.else_branch||!branch.then_branch||branch.then_branch->kind!=StmtKind::Return) {valid=false;break;}
+                    const auto* cond=expected_binary(branch.condition.expression,TokenKind::OP_NE);
+                    if(!cond||!cond->facts||!cond->facts->type||
+                       cond->facts->type->fundamental!=FundamentalType::Bool||
+                       !wide_record_input(cond->right,(*fields)[i]->variable->type)) {valid=false;break;}
+                    const auto* leaf=bare(cond->left);
+                    if(!leaf||leaf->kind!=ExprKind::Member||!leaf->facts||
+                       leaf->facts->entity!=(*fields)[i]->variable||leaf->facts->category!=ValueCategory::LValue||
+                       !leaf->facts->type||leaf->facts->type->cv!=kConst||
+                       !same_type(leaf->facts->type->unqualified,(*fields)[i]->variable->type)) {valid=false;break;}
+                    const auto& member=static_cast<const MemberExpr&>(*leaf);
+                    const auto* ce=bare(member.base);
+                    if(member.op!=TokenKind::OP_DOT||!ce||ce->kind!=ExprKind::Call||!ce->facts||
+                       ce->facts->entity!=getter||!(ce->facts->flags&kDirectCall)||
+                       ce->facts->category!=ValueCategory::LValue||!same_type(ce->facts->type,gt->element->element)) {valid=false;break;}
+                    const auto& call=static_cast<const CallExpr&>(*ce);const auto* callee=bare(call.callee);
+                    if(!call.arguments.empty()||!callee||callee->kind!=ExprKind::Member||!callee->facts||
+                       callee->facts->entity!=getter) {valid=false;break;}
+                    const auto& access=static_cast<const MemberExpr&>(*callee);
+                    const auto* receiver=callee->facts->conversion?callee->facts->conversion->target:nullptr;
+                    if(access.op!=TokenKind::OP_DOT||named(access.base)!=dv||
+                       !unexpected_const_ref(receiver,dv->type)||!unexpected_direct_ref(callee,receiver)) {valid=false;break;}
+                    uint64_t status=0;
+                    if(!literal_int32(static_cast<const ValueStmt*>(branch.then_branch)->value,status)) {valid=false;break;}
+                    ++out_.unexpected_source_reads;
+                }
+                const auto* last=body[4];uint64_t status=0;
+                if(!valid||!last||last->kind!=StmtKind::Return||
+                   !literal_int32(static_cast<const ValueStmt*>(last)->value,status))continue;
+                // The current focused scope has one executable source
+                // body, and only these two selected local member demands.
+                // This does not prove call-site demand elimination.
+                if(definitions_.size()!=1)continue;
+                bool found_ctor=false,found_getter=false,other=false;
+                const auto demands=[&](const DemandList* node) {
+                    for(;node;node=node->next) {
+                        if(!step(UINT32_MAX)){other=true;return;}
+                        const auto* f=node->function;
+                        if(!f){other=true;return;}
+                        if(f->owner!=owner->scope)continue;
+                        if(!node->call){other=true;return;}
+                        if(f==ctor)found_ctor=true;
+                        else if(f==getter)found_getter=true;
+                        else {other=true;return;}
+                    }
+                };
+                demands(graph_.root_demands);demands(fn->demands);
+                for(const auto* f:analyzer_.explicit_instantiations())
+                    if(f&&f->owner==owner->scope)other=true;
+                for(const auto* c:analyzer_.explicit_class_instantiations())if(c==owner)other=true;
+                if(other||!found_ctor||!found_getter)continue;
+                out_.unexpected_source_demands+=2;
+                ++out_.unexpected_source_enrollments;
+                unknown(di->location,"unexpected local source enrolled; fieldwise lowering and ABI proof remain unsupported");
+            }
+        }
+    }

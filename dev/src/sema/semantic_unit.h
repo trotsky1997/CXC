@@ -11,7 +11,7 @@
 #include "support/pointer_map.h"
 #include "support/telemetry.h"
 
-namespace syntax { struct Decl; struct ClassSpecifier; }
+namespace syntax { struct Decl; struct ClassSpecifier; struct DeductionGuideDecl; }
 
 namespace sema {
 
@@ -261,6 +261,50 @@ private:
     std::vector<UnexpectedConstraintObservation> observed;
 };
 
+// Read-only exact one-argument declared-guide observations for the
+// error-owner source-enrollment diagnostic. No new resolution request.
+struct UnexpectedGuideObservations {
+    struct Written {const ClassEntity* owner;const FunctionEntity* function;const syntax::DeductionGuideDecl* declaration;};
+    struct Selected {const ClassEntity* owner;const FunctionEntity* declared;const FunctionEntity* selected;
+        const syntax::Expr* argument;const Type* result;uint32_t location;};
+    void remember_written(const ClassEntity* owner,const FunctionEntity* f,const syntax::DeductionGuideDecl* decl) {
+        if(!owner||!f||!decl)return;
+        const auto i=written_sites.find(f);
+        if(i!=PointerMap::kMissing) {
+            auto& old=written[i];if(old.owner!=owner||old.declaration!=decl)old={};return;
+        }
+        if(written.size()>=PointerMap::kMissing)return;
+        written_sites.set(f,static_cast<uint32_t>(written.size()));written.push_back({owner,f,decl});
+    }
+    const Written* declaration(const FunctionEntity* f)const {
+        const auto i=written_sites.find(f);return i==PointerMap::kMissing||!written[i].owner?nullptr:&written[i];
+    }
+    void remember_selected(const ClassEntity* owner,const FunctionEntity* declared,const FunctionEntity* selected,
+        const syntax::Expr* arg,const Type* result,uint32_t location) {
+        const auto* w=declaration(declared);
+        if(!w||w->owner!=owner||!selected||!arg||!result||!result->canonical)return;
+        result=result->canonical;const auto i=selected_sites.find(arg);
+        if(i!=PointerMap::kMissing) {
+            auto& old=selections[i];
+            if(old.owner!=owner||old.declared!=declared||old.selected!=selected||
+               old.argument!=arg||old.result!=result||old.location!=location)old={};
+            return;
+        }
+        if(selections.size()>=PointerMap::kMissing)return;
+        selected_sites.set(arg,static_cast<uint32_t>(selections.size()));
+        selections.push_back({owner,declared,selected,arg,result,location});
+    }
+    uint64_t declaration_count()const {uint64_t n=0;for(const auto& x:written)if(x.owner)++n;return n;}
+    uint64_t selection_count()const {uint64_t n=0;for(const auto& x:selections)if(x.owner)++n;return n;}
+    const Selected* selection(const syntax::Expr* arg)const {
+        const auto i=selected_sites.find(arg);return i==PointerMap::kMissing||!selections[i].owner?nullptr:&selections[i];
+    }
+private:
+    PointerMap written_sites,selected_sites;
+    std::vector<Written> written;
+    std::vector<Selected> selections;
+};
+
 // The semantic graph of one translation unit and the storage it lives in:
 // records in the arena, types interned in `types`, names indexed by
 // `names`. Everything is released with the graph.
@@ -293,6 +337,7 @@ struct SemanticGraph
     TrivialCopyObservations trivial_copy_observations;
     ExpectedAlternativeObservations expected_alternative_observations;
     UnexpectedConstraintObservations unexpected_constraint_observations;
+    UnexpectedGuideObservations unexpected_guide_observations;
 	PointerMap runtime_bound_sites;
 	std::vector<const RuntimeTypeEvaluation*> runtime_bound_plans;
 	const FunctionEntity* scope_cleanup(const VariableEntity* variable) const

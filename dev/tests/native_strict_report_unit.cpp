@@ -167,6 +167,8 @@ int main(int argc, char** argv) {
     report.unexpected_constraint_new_demands=0;report.unexpected_constraint_new_selected=0;report.unexpected_constraint_consumed=0;
     report.unexpected_constraint_prior_demands=0;report.unexpected_constraint_observations=0;
     report.unexpected_constraint_complete_suffixes=0;assert(report.accepted());
+    report.unexpected_source_enrollments=1;assert(!report.accepted());
+    report.unexpected_source_enrollments=0;assert(report.accepted());
     report.mixed_union_pattern_checks=1;report.mixed_union_concrete_checks=1;report.mixed_union_lifetime_checks=1;
     report.mixed_union_error_lifetimes=1;report.mixed_union_error_enum_regions=1;report.mixed_union_error_u64_regions=1;
     report.mixed_union_reads=1;report.mixed_union_nested_projections=2;assert(report.accepted());

@@ -79,6 +79,23 @@ void Analyzer::deduction_guide_declaration(const syntax::DeductionGuideDecl& dec
 	// Guides are kept with the class deduction facts, never entered into
 	// the ordinary function/name table or emitted by lowering.
 	set.declared.push_back(guide);
+    // Observe only the actual declared one-type by-value guide for
+    // the exact six-member class shape under investigation.
+    const auto* cf=cls->templ;const auto* w=cf?cf->definition:nullptr;
+    const auto* h=guide->templ?guide->templ->head:nullptr;
+    const auto* ft=guide->type?guide->type->canonical:nullptr;
+    if(w&&w->key==TokenKind::KW_CLASS&&w->members.size==6&&w->members[0]&&
+       w->members[0]->kind==syntax::DeclKind::StaticAssert&&w->members[1]&&
+       w->members[1]->kind==syntax::DeclKind::Simple&&w->members[2]&&
+       w->members[2]->kind==syntax::DeclKind::Access&&w->members[3]&&
+       w->members[3]->kind==syntax::DeclKind::SpecialMember&&w->members[4]&&w->members[5]&&
+       w->members[4]->kind==syntax::DeclKind::Function&&w->members[5]->kind==syntax::DeclKind::Function&&
+       !decl.is_explicit&&!decl.explicit_condition&&h&&h->count==1&&h->trailing_pack==1&&h->parameters&&
+       h->parameters[0]&&h->parameters[0]->type&&ft&&ft->param_count==1&&!ft->variadic&&
+       ft->params[0]->kind==TypeKind::TemplateParameter&&
+       ft->params[0]->canonical==h->parameters[0]->type->canonical)
+        graph_.unexpected_guide_observations.remember_written(cls,guide,&decl);
+
 }
 
 } // namespace sema
