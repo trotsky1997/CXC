@@ -1,0 +1,7 @@
+# S40 CP167 Native original text_lexer current provider
+
+Actual CP166 one current Native text_parser accepted ELF481888 B dev35 inode7100313; actual physical undefined roles: "_ZN5lowir5Lexer4scanERNS_5TokenE", "_ZN5lowir5LexerC1ERNS_9NameTableEPKcS4_". Current original owner dev/src/lowir/text_lexer.cpp7877 B inventory lowir/text_lexer flags[], unchanged, actual Lexer::scan and exact constructor C1 at lines114/87; original counted source lexical role. Prior parser object is actual routing evidence only, not a complete link graph. Same CP144 selected compiler as retained reader and full CP163 default consumer; no broad validation or speculative other provider/source change.
+
+One unchanged original current ordinary Native Linux x64 CPU C++23 selected runtime compile-only, inspect actual exact dependencies/diagnostics/ELF and strong demanded physical symbols (C1 if applicable), all actual imports or first real refusal. Other independent owners may compile once under separate shared wave approval only. No unit/link/target/replay, no fake parser/Strict/GPU or whole compiler claim. Full retained consumer remains pending genuine closure. Actual provider result below.
+
+Actual CP167 unchanged7877 B accepted current CP144 ordinary Native rc0 4.482156494 s, ELF25264 B,56 physical identities197577 B, demanded strong Lexer::scan0x590 and C1 0x4d0. Actual15 total U, sole project U NameTable::intern actual current retained CP149. Raw work/cp167-text-lexer-current-provider/receipts. No link/target/unit or replay, no complete parser or Strict claim.
