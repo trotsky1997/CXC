@@ -1,30 +1,42 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual current Native leaf owners demanded by CP145/146 posttoken objects."""
+"""Actual current Native posttoken leaf owners and matched consumer sources."""
 import argparse,json,os,re,struct,subprocess,time
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 for k in ("compiler","source-root","prior-identifier","prior-remaining","directory"):
     p.add_argument("--"+k,type=Path,required=True)
 p.add_argument("--prior-leaves",type=Path)
+p.add_argument("--current-char",type=Path)
+for k in ("historical-entry","historical-tokenizer","historical-writer"):
+    p.add_argument("--"+k,type=Path)
 p.add_argument("--owners",nargs="+",choices=("utf8","ud_suffix","unicode_identifier","interchange_float",
-    "fundamental_type","token_kind","arena","char_classes"),required=True)
+    "fundamental_type","token_kind","arena","char_classes","post_tokenizer","post_token_writer","posttoken"),required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent
 root=a.source_root.resolve(strict=True)
 assert sdk.name=="installed-g1-cp144-grouped-final-admission-runtime" and driver.stat().st_size==37768272
 assert len(set(a.owners))==len(a.owners)
 char_gate="char_classes" in a.owners
-assert (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None) or (not char_gate and a.prior_leaves is None)
+consumer_names={"post_tokenizer","post_token_writer","posttoken"}
+consumer_gate=bool(consumer_names&set(a.owners))
+history_args=(a.historical_entry,a.historical_tokenizer,a.historical_writer)
+assert (
+    (char_gate and a.owners==["char_classes"] and a.prior_leaves is not None and not a.current_char and not any(history_args)) or
+    (consumer_gate and set(a.owners)<=consumer_names and a.prior_leaves and a.current_char and all(history_args)) or
+    (not char_gate and not consumer_gate and a.prior_leaves is None and not a.current_char and not any(history_args))
+)
 def load(p):return json.loads(p.read_text())
 prior=a.prior_remaining.resolve(strict=True)
 actual=[a.prior_identifier.resolve(strict=True)]+[prior/x/"receipts"/x for x in
     ("text_literal","string_concatenation","number_literal")]
 expected=[("identifier_table",56256),("text_literal",24016),("string_concatenation",33504),("number_literal",35160)]
-if char_gate:
+if char_gate or consumer_gate:
     leaves=a.prior_leaves.resolve(strict=True)
     leaf_sizes=(("token_kind",30496),("arena",4520),("utf8",16112),("ud_suffix",27048),
         ("unicode_identifier",591296),("interchange_float",59584),("fundamental_type",6696))
     actual.extend(leaves/x/"receipts"/x for x,_ in leaf_sizes);expected.extend(leaf_sizes)
+if consumer_gate:
+    actual.append(a.current_char.resolve(strict=True));expected.append(("char_classes",6896))
 imports={};definitions=set()
 for q,(owner,size) in zip(actual,expected):
     assert q.name==owner
@@ -37,7 +49,7 @@ for q,(owner,size) in zip(actual,expected):
     imports[q.name]=named
     definitions.update(re.findall(r"^\s*\d+:\s+\w+\s+\d+\s+(?:FUNC|OBJECT|NOTYPE)\s+GLOBAL\s+\w+\s+\d+\s+(\S+)\s*$",raw,re.M))
 all_und=set.union(*imports.values())
-assert (len(all_und),len(all_und&definitions))==((69,19) if char_gate else (60,3))
+assert (len(all_und),len(all_und&definitions))==((69,22) if consumer_gate else (69,19) if char_gate else (60,3))
 # Named current source demands, not maintenance or historical UND; map
 # exact original definitions and verify real fresh strong ELF exports.
 all_spec={
@@ -54,20 +66,56 @@ if char_gate:
     char_demands={"_Z16IsAnnexE1Allowedi","_Z24IsC99IdentifierCharacterib","_Z28IsAnnexE2DisallowedInitiallyi"}
     assert char_demands<=imports["ud_suffix"]-definitions
     all_spec={"char_classes":("preprocess/lexer/char_classes",8123,char_demands,set())}
+history={}
+if consumer_gate:
+    c1="_ZN13PostTokenizerC1ER13PPTokenCursorP15IdentifierTable13NumberDialectN12target_model6TargetEbh"
+    c2="_ZN13PostTokenizerC2ER13PPTokenCursorP15IdentifierTable13NumberDialectN12target_model6TargetEbh"
+    tokenizer={c1,c2,"_ZN13PostTokenizer4nextEv"}
+    writer={"_ZN15PostTokenWriter5flushEv","_ZN15PostTokenWriter5writeERK9PostToken",
+        "_ZN15PostTokenWriterC1ERN2cx6native12OutputStreamE","_ZN15PostTokenWriterC2ERN2cx6native12OutputStreamE",
+        "_ZN15PostTokenWriterD1Ev","_ZN15PostTokenWriterD2Ev"}
+    all_spec={
+        "post_tokenizer":("lex/post_tokenizer",12049,tokenizer,set()),
+        "post_token_writer":("lex/post_token_writer",4076,writer,set()),
+        "posttoken":("posttoken",2427,{"main"},set()),
+    }
+    old_rows=[
+        ("post_tokenizer",a.historical_tokenizer,"ordinary-native-posttoken-matching-tokenizer",38512),
+        ("post_token_writer",a.historical_writer,"ordinary-native-original-posttoken-counted-writer",31336),
+        ("posttoken",a.historical_entry,"ordinary-native-original-posttoken-counted-io",76136),
+    ]
+    for name,folder,scope,size in old_rows:
+        q=folder.resolve(strict=True);ob=load(q/"observation.json");role,n,funcs,_=all_spec[name]
+        assert ob["scope"]==scope and ob["rc"]==0 and ob["sourceBytes"]==n
+        assert ob["objectBytes"]==(q/"actual.obj").stat().st_size==size
+        assert Path(ob["argv"][0]).parent.parent.name=="installed-g1-cp103-provider-preopt-data-runtime"
+        assert ob["argv"][0]!=str(driver) and ob.get("inventoryFlags",ob.get("flags"))==[]
+        assert ob["linkActions"]==ob["targetActions"]==0 and not ob["strictClaim"]
+        src=root/"dev/posttoken.cpp" if name=="posttoken" else root/"dev/src"/(role+".cpp")
+        assert ob["source"]==str(src)
+        raw=(q/"physical-symbols.txt").read_text()
+        for sym in funcs:assert re.search(r"\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+"+re.escape(sym)+r"$",raw,re.M)
+        history[name]={"receipt":str(q),"source":str(src),"priorObjectBytes":size,"priorDriver":ob["argv"][0]}
+    old_entry=load(a.historical_entry.resolve(strict=True)/"observation.json")
+    assert {c1,"_ZN13PostTokenizer4nextEv","_ZN15PostTokenWriter5flushEv","_ZN15PostTokenWriter5writeERK9PostToken",
+        "_ZN15PostTokenWriterC1ERN2cx6native12OutputStreamE","_ZN15PostTokenWriterD1Ev"}<=set(old_entry["namedPhysicalImports"])
 spec=[];rows={}
 for name in a.owners:
     role,n,funcs,objects=all_spec[name]
     demand=funcs|objects
-    assert demand<=all_und-definitions
-    src=root/"dev/src"/(role+".cpp")
+    if not consumer_gate:assert demand<=all_und-definitions
+    src=root/"dev/posttoken.cpp" if consumer_gate and name=="posttoken" else root/"dev/src"/(role+".cpp")
     assert src.is_file() and src.stat().st_size==n
     rows[role]={"source":str(src),"relative":str(src.relative_to(root)),"flags":[],
                 "sourceBytes":n,"actualDemand":sorted(demand),
                 "actualDemandOwners":{x:sorted(k for k,v in imports.items() if x in v) for x in sorted(demand)}}
+    if consumer_gate:
+        rows[role]["historicalRole"]=history[name]
+        del rows[role]["actualDemand"];del rows[role]["actualDemandOwners"]
     spec.append((name,role,n,funcs,objects))
 out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start_all=time.monotonic_ns()
-summary={"scope":"ordinary-native-current-posttoken-leaf-owners",
-         "currentDemandReceipts":[str(x) for x in actual],"historicalObjectsUsed":False,
+summary={"scope":"ordinary-native-current-posttoken-consumers" if consumer_gate else "ordinary-native-current-posttoken-leaf-owners",
+         "currentDemandReceipts":[str(x) for x in actual],"historicalObjectsUsed":False,"historicalConsumerRoles":history,
          "selectedSdk":str(sdk),"compilerBytes":driver.stat().st_size,"actions":{},
          "requestedOwners":a.owners,"stopOnFirstRefusal":True,
          "linkActions":0,"targetActions":0,"strictClaim":False,"wholeToolVerified":False}
@@ -110,8 +158,8 @@ for name,role,n,funcs,objects in spec:
         path=Path(x["path"]);st=path.stat();assert (st.st_dev,st.st_ino,st.st_size)==(x["device"],x["inode"],x["bytes"])
         physical.add(path.resolve(strict=True))
     header=src.with_suffix(".h")
-    assert {src,header}<=physical
-    assert all(x.is_relative_to(root/"dev/src") or x.is_relative_to(sdk/"sysroot") for x in physical)
+    assert src in physical and (name=="posttoken" or header in physical)
+    assert all(x==src or x.is_relative_to(root/"dev/src") or x.is_relative_to(sdk/"sysroot") for x in physical)
     raw=subprocess.run(["/usr/bin/readelf","-Ws","-rW","-SW",obj],check=True,capture_output=True,text=True).stdout
     (folder/"physical-symbols.txt").write_text(raw)
     for sym in funcs:assert re.search(r"\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+"+re.escape(sym)+r"$",raw,re.M)
