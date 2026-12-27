@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <map>
-#include <tuple>
+#include <utility>
 
 namespace cxc { namespace gpu_compile {
 namespace {
@@ -25,6 +25,44 @@ bool has_null_origin(const LowirPointerOriginRow& row)
         if (origin.kind == PointerOriginKind::nullable && origin.id == lowir::kNoId)
             return true;
     return false;
+}
+
+bool dereference_before(const LowirPointerDereference& a, const LowirPointerDereference& b)
+{
+    if (a.instruction != b.instruction) return a.instruction < b.instruction;
+    if (a.address_temp != b.address_temp) return a.address_temp < b.address_temp;
+    if (a.access != b.access)
+        return static_cast<std::uint8_t>(a.access) < static_cast<std::uint8_t>(b.access);
+    return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
+}
+
+void exchange_dereference(LowirPointerDereference& a, LowirPointerDereference& b)
+{
+    LowirPointerDereference saved=std::move(a);
+    a=std::move(b);b=std::move(saved);
+}
+
+void sift_dereferences(std::vector<LowirPointerDereference>& rows, std::size_t root, std::size_t end)
+{
+    // root<end/2 bounds child arithmetic and accesses. Move whole owners.
+    while (root < end / 2) {
+        std::size_t child = root * 2 + 1;
+        if (child + 1 < end && dereference_before(rows[child], rows[child + 1])) ++child;
+        if (!dereference_before(rows[root], rows[child])) break;
+        exchange_dereference(rows[root], rows[child]);
+        root = child;
+    }
+}
+
+void order_dereferences(std::vector<LowirPointerDereference>& rows)
+{
+    const std::size_t n = rows.size();
+    for (std::size_t root = n / 2; root != 0;) sift_dereferences(rows, --root, n);
+    for (std::size_t end = n; end > 1;) {
+        --end;
+        exchange_dereference(rows[0], rows[end]);
+        sift_dereferences(rows, 0, end);
+    }
 }
 } // namespace
 
@@ -63,11 +101,7 @@ std::vector<LowirPointerDereference> lowir_pointer_dereferences(
             id = inst.next;
         }
     }
-    std::sort(result.begin(), result.end(), [](const LowirPointerDereference& a,
-                                               const LowirPointerDereference& b) {
-        return std::tie(a.instruction, a.address_temp, a.access, a.kind) <
-               std::tie(b.instruction, b.address_temp, b.access, b.kind);
-    });
+    order_dereferences(result);
     return result;
 }
 

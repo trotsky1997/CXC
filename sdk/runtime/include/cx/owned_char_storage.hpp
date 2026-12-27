@@ -127,6 +127,40 @@ public:
         return true;
     }
 
+    // Exactly a whole live backing owner as replacement. Clamp removal,
+    // validate limit before addition, and retain old storage on refusal.
+    bool try_replace_from(std::size_t position,std::size_t count,
+                          const owned_char_storage& replacement) noexcept {
+        if (!valid_ || !replacement.valid_ || position>size_) return false;
+        const std::size_t available=size_-position;
+        const std::size_t removed=count<available?count:available;
+        const std::size_t retained=size_-removed;
+        const std::size_t inserted=replacement.size_;
+        if (inserted>limit_-retained) return false;
+        if (!removed && !inserted) return true;
+        if(this==&replacement && removed==size_) return true;
+        const std::size_t next=retained+inserted;
+        const std::size_t tail=available-removed;
+        if(next<=capacity_) {
+            // If replacement is self, tail starts at position+size_
+            // (at or beyond the original end). The old payload is
+            // intact until the overlap-safe whole-source transfer.
+            if(tail) char_traits_core::move(data()+position+inserted,
+                                            data()+position+removed,tail);
+            if(inserted) char_traits_core::move(data()+position,replacement.data(),inserted);
+            size_=next;data()[size_]='\0';return true;
+        }
+        const std::size_t cap=growth(next);
+        char* fresh=allocate(cap);
+        if(!fresh)return false;
+        // Read all ranges of the old owner before the single publish.
+        char_traits_core::copy(fresh,data(),position);
+        char_traits_core::copy(fresh+position,replacement.data(),inserted);
+        char_traits_core::copy(fresh+position+inserted,
+                              data()+position+removed,tail);
+        fresh[next]='\0';publish(fresh,next,cap);return true;
+    }
+
     bool try_resize(std::size_t requested,char fill = '\0') noexcept {
         if (!valid_ || requested > limit_) return false;
         if (requested > capacity_ && !try_reserve(growth(requested))) return false;

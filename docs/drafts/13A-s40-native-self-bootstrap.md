@@ -2271,3 +2271,26 @@ Actual corrected pointer_derefs source4385B ordinary65576B
 exact3 compile-only pending real API, no solver/link/target. Actual
 contract formatter original11780B ordinary91072B accepted but no
 full API/link or target. Replace deferred entirely; no Native generation.
+
+
+### CP92: actual owned string replace and bounded retained deref API
+
+Two exact selected SDK header changes, actual maintenance Make0 CXX/
+1 relink5.927957220s same compiler extent37078104B stamps3 unchanged;
+SDK37801289B .682892620s. Actual selected replace direct7/7 including
+genuine bounded RLIMIT_AS failure typed bad_alloc transaction target42,
+old4194305B preserved, invalid-position SIGILL no map/core file, genuine
+negative and Strict refusal. Matching installed3/3 compile2.206374816s,
+link1.563375346s,target42 .068706314s. Actual vendor descriptor crossed
+replace to json.hpp9483:53 no member4.506182679s rc1 no output/target/main.
+
+Actual retained corrected deref provider and new unit3/3,
+consumer171816B,18obj2970reloc90496B, target0,32 matched maps35337B.
+Exact CP91 source and observer/doc+CP92 fixture/runner/doc verified
+bounded API only, prior CP90 refusal separate; no broad pointer safety,
+solver or Strict admission. Actual SourceFiles original6360B
+3.942999500s ordinary accepted ELF203216B,85 deps316489B/942 probes,
+616 typed calls/588TLS, real source/content dependency raw2/2 each,
+remaining actual project NativeTuDependencyFacts input/content; full
+production caller/dependency integration pending, actual fixture
+unrun. Exact4 separate. Lane1 deferred entirely. No Native generation.

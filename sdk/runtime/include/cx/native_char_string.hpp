@@ -187,6 +187,16 @@ public:
     basic_string& operator+=(const char* text) { return append(text); }
     basic_string& operator+=(char value) { push_back(value); return *this; }
 
+    // Finite selected owner contract: invalid position/length traps
+    // as for the existing counted owner operations, not full standard
+    // out_of_range/length_error. A real allocation refusal throws.
+    basic_string& replace(size_type position,size_type count,const basic_string& replacement) {
+        const size_type removed=slice(position,count);
+        require(replacement.size()<=max_size()-(size()-removed));
+        if(!storage_.try_replace_from(position,removed,replacement.storage_))throw bad_alloc();
+        return *this;
+    }
+
     basic_string substr(size_type position=0,size_type count=npos) const {
         const size_type n = slice(position,count);
         return basic_string(data()+position,n);
