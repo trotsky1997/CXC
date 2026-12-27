@@ -1913,6 +1913,12 @@ bool FunctionLowering::lower_expected_projection_read(const syntax::Expr& e,RVal
             lowering_.debug_location(e.location),
             {static_cast<lowir::InstId>(ld-body.instructions.data()),off,
              unsigned(p.nested&&!off?1:8),unsigned(p.nested?3:2)}});
+        // Only actual selected metadata; missing evidence remains missing.
+        if(p.boolean_getter&&p.tag&&p.tag->data_member&&p.tag->data_member->offset==128&&
+            p.guard_bit<=1&&lowering_.storage_type(p.tag->type)==lowir::Type::scalar(lowir::TypeKind::U8)) {
+            rows.back().boolean_getter=lowering_.existing_function_symbol(p.boolean_getter);
+            rows.back().guard_bit=p.guard_bit;
+        }
     }
     lowering_.expected_projection_mask_|=uint8_t(1u<<i);
     ++lowering_.counters_.expected_projection_reads;

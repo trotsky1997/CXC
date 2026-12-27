@@ -34,6 +34,25 @@ constexpr void swap(T& left,T& right) noexcept
     right=saved;
 }
 
+// Finite selected 8-byte, 8-aligned union exchange. Use only actual
+// trivial, nothrow language move operations; no manual object bytes or
+// arbitrary active-member/ownership inference. Caller keeps tag/owner
+// correlation and live union lifetimes. No general class swap.
+template<class T>
+constexpr void swap(T& left,T& right) noexcept
+    requires (__is_union(T) && is_same<T,remove_cv_t<T>>::value &&
+              sizeof(T)==8 && alignof(T)==8 &&
+              __is_trivially_copyable(T) &&
+              __is_trivially_constructible(T,T&&) &&
+              __is_trivially_assignable(T&,T&&) &&
+              __is_trivially_destructible(T) &&
+              __is_nothrow_constructible(T,T&&) &&
+              __is_nothrow_assignable(T&,T&&)) {
+    T saved=cx::rt::move(left);
+    left=cx::rt::move(right);
+    right=cx::rt::move(saved);
+}
+
 namespace pair_detail {
 // The default form is implicit only if both elements accept an empty
 // initializer list in a copy-initialization context. Never define or

@@ -28,6 +28,8 @@ struct NativeProgramReadSite {
     lowir::SlotId destination=lowir::kNoId;
     lowir::DebugLocation location{};
     NativeProgramFieldSite field;
+    lowir::SymbolId boolean_getter=lowir::kNoId;
+    unsigned guard_bit=2;
 };
 struct NativeProgramUnitSites {
     std::string source;

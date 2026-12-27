@@ -19,6 +19,9 @@ struct NativeExpectedProjectionRead {
     const VariableEntity* storage=nullptr;
     const VariableEntity* active=nullptr;
     const VariableEntity* nested=nullptr;
+    const FunctionEntity* boolean_getter=nullptr;
+    const VariableEntity* tag=nullptr;
+    unsigned guard_bit=2;
 };
 // Sparse observational result for the actual plan builder. No semantic
 // request or permission depends on diagnostics, and absent layout is not

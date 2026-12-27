@@ -864,7 +864,11 @@ bool BuildNativeExpectedProjectionPlan(const syntax::TranslationUnit& tree,const
             if(!e||!e->facts||n>=plan.reads.size()||
                !NativeExpectedSourceObserver<NativeExpectedPointerVisitor,const Entity*,const Type*,uint32_t>::scalar_read(e->facts,nested?nested->type:active->type))return reject(Reason::ReadIdentity);
             for(unsigned j=0;j<n;++j)if(plan.reads[j].leaf==e)return reject(Reason::DuplicateRead);
-            plan.reads[n++]={e,fn,dest,callee,getter,storage,active,nested};
+            // Retain the existing verified contextual conversion identity
+            // for optional Program observations, not a new lowering guard.
+            const auto* boolean=row.boolean_getter&&row.boolean_getter->kind==EntityKind::Function?
+                static_cast<const FunctionEntity*>(row.boolean_getter):nullptr;
+            plan.reads[n++]={e,fn,dest,callee,getter,storage,active,nested,boolean,tag,row.guard_bit};
         }
     }
     if(n!=plan.reads.size()||values!=2||errors!=2)return reject(Reason::TotalCount);

@@ -2140,3 +2140,31 @@ compile-only2 separate. Corrected original pointer_origins
 197312B2.522505165s86 IDs361548B,35 UND and solve_flow project import,
 strong T; exact3 compile-only pending actual solver/API. No full solver,
 whole analyzer, GPU or Native generation.
+
+
+### CP87: actual tag-read observation and selected union swap
+
+Exact host tag accessor/owner call unit compile/link3.294553800s
+image1318384B, target0 .022336749s, actual two positives plus14
+mutations refused. Matching10/10 changed,10 CXX+link23.468008678s,
+compiler37000392B unchanged stamps3; SDK37719993B .714465161s.
+Actual one new group .938493920s ELF4592B/report141359B. Selected
+symbol5 observed true failure null, load3 return4 instructions5/uses4;
+exact owner slots0/1/2/3 calls3/17/31/52 expected truth1/1/0/0.
+No generic effect rewrite, caller initialization/lifetime, full report
+admission or Strict/ABI; no old group target/physical/preflight replay.
+
+Selected union swap direct12/12 and matching installed3/3;
+real vendor descriptor compile crossed union swap21185 to
+json_pointer::split reference_string.find_first_of('/',1) at
+json.hpp15158:33–48 rc1 5.355680408s, no object/link/target/main.
+Actual retained SourceInput API8/8 wall4.268143700s, consumer36224B,
+link1.232776370s17obj2073 applied945TLS61792B, six target42; three
+real positive65540B each, regular seek reserve65637B vs pipe196744B,
+required-regular pipe/write-only/null genuine errors,18 balanced
+maps/releases328856B. Bounded SourceInput proof separate from actual
+production callers and migration, no full integration admission.
+Original unchanged stages.cpp47784B1.678023155s/50 IDs171605B, real
+solve_flow export and flow_cpu/classify_cpu imports, compile-only,
+no solver or target. Actual formatter JSON layout accepted118120B
+but no retained API/current full product. No Native generation.
