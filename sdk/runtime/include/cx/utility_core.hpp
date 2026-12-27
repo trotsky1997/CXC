@@ -23,6 +23,17 @@ constexpr T&& forward(remove_reference_t<T>&& value) noexcept {
     return static_cast<T&&>(value);
 }
 
+// Finite selected same-enum exchange. Actual type category and top-level
+// qualifiers are checked; mutable lvalues are required. No class, union,
+// array, pointer or generic ownership/relocation contract is inferred.
+template<class T>
+constexpr void swap(T& left,T& right) noexcept
+    requires (__is_enum(T) && is_same<T,remove_cv_t<T>>::value) {
+    T saved=left;
+    left=right;
+    right=saved;
+}
+
 namespace pair_detail {
 // The default form is implicit only if both elements accept an empty
 // initializer list in a copy-initialization context. Never define or

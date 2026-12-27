@@ -107,10 +107,145 @@ const char* effect_call_kind(LowirCallTargetKind kind) {
     return "unresolved";
 }
 
-bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::string& input_name) {
-    { if(!write_report(output, "{\"schema\":\"cxc.gpu-stage.v1\",\"stage\":\"lowir-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":", (facts.ok?"true":"false"), ",\"complete\":", (facts.complete?"true":"false"), ",\"optimizationChanged\":false,\"loweringDevice\":\"cpu\",\"requested\":")) return false; }
+const lowir::Function* group_definition(const lowir::Program& program,lowir::SymbolId s) {
+    if(s>=program.symbols.size())return nullptr;
+    const auto& sym=program.symbols[s];
+    if(sym.kind!=lowir::SymbolKind::FunctionDefinition||sym.detail>=program.functions.size())return nullptr;
+    const auto& f=program.functions[sym.detail];
+    return f.body?&f:nullptr;
+}
+const LowirFunctionFacts* group_facts(const LowirFacts& facts,lowir::SymbolId s) {
+    for(const auto& f:facts.functions)if(f.symbol==s)return &f;
+    return nullptr;
+}
+bool group_field_json(FactJsonSink& output,const NativeProgramFieldSite& r) {
+    return write_report(output,"{\"instruction\":",r.instruction,",\"offset\":",r.offset,
+        ",\"width\":",r.width,",\"depth\":",r.depth,'}');
+}
+bool group_use(const LowirFunctionFacts& f,lowir::InstId i) {
+    for(auto x:f.use_def_input.instruction_ids)if(x==i)return true;
+    return false;
+}
+bool group_store_address(const lowir::FunctionBody& body,lowir::Value v,const NativeProgramFieldSite& site) {
+    for(unsigned depth=0;depth<site.depth;++depth) {
+        if(!v.is(lowir::ValueKind::Temp)||v.index>=body.temps.size())return false;
+        const auto def=body.temps[v.index].def;
+        if(def>=body.instructions.size())return false;
+        const auto& i=body.instructions[def];
+        if(i.result!=v.index||i.op!=lowir::Opcode::Index||i.type!=lowir::Type::scalar(lowir::TypeKind::I8)||
+            i.sub!=ir_model::IPK_FIELD||i.index_bounds()!=lowir::IndexBounds::InBounds||
+            i.flags||i.extra_count||!i.ops[1].is(lowir::ValueKind::Integer)||i.ops[1].index>=body.literals.size())return false;
+        const auto& lit=body.literals[i.ops[1].index];
+        if(lit.high||lit.low!=(depth?0:site.offset))return false;
+        v=i.ops[0];
+    }
+    return v.is(lowir::ValueKind::Temp)&&v.index==0;
+}
+bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
+        const LowirFacts& facts,const NativeProgramSites& sites) {
+    if(!write_report(output,",\"sources\":["))return false;
+    for(unsigned unit=0;unit<sites.size();++unit) {
+        if(unit&&!write_report(output,','))return false;
+        if(!quote(output,sites[unit].source))return false;
+    }
+    if(!write_report(output,"],\"siteObservations\":["))return false;
+    for(unsigned unit=0;unit<sites.size();++unit) {
+        if(unit&&!write_report(output,','))return false;
+        if(!write_report(output,"{\"unit\":",unit,",\"providers\":["))return false;
+        const auto& u=sites[unit];
+        for(size_t n=0;n<u.providers.size();++n) {
+            if(n&&!write_report(output,','))return false;
+            const auto& r=u.providers[n];const auto* f=group_definition(program,r.symbol);
+            const auto* facts_row=group_facts(facts,r.symbol);
+            const auto* sig=f&&f->signature<program.signatures.size()?&program.signatures[f->signature]:nullptr;
+            const auto* args=sig&&sig->parameter_count==2&&sig->first_parameter<program.parameters.size()&&
+                sig->parameter_count<=program.parameters.size()-sig->first_parameter?program.parameters_of(*sig):nullptr;
+            bool signature=args&&sig->result.is_void()&&args[0].pass==ir_model::PPM_INDIRECT_RESULT&&
+                args[0].alias==ir_model::PALM_EXCLUSIVE_RESULT&&args[0].type==program.pointer_type()&&
+                args[0].type.pointer_bytes()==8&&args[0].object_bytes==24&&args[1].pass==ir_model::PPM_DIRECT&&
+                args[1].type==lowir::Type::scalar(lowir::TypeKind::I64);
+            bool stores=f&&facts_row&&r.count==(r.error?3:2)&&r.parameter<f->body->slots.size()&&
+                r.source_temp<f->body->temps.size()&&f->body->slots[r.parameter].type==lowir::Type::scalar(lowir::TypeKind::I64);
+            if(stores) {
+                const auto def=f->body->temps[r.source_temp].def;
+                stores=def<f->body->instructions.size()&&group_use(*facts_row,def)&&
+                    f->body->instructions[def].op==lowir::Opcode::Load&&
+                    f->body->instructions[def].ops[0].is(lowir::ValueKind::Slot)&&
+                    f->body->instructions[def].ops[0].index==r.parameter;
+            }
+            if(stores)for(unsigned j=0;j<r.count;++j) {
+                const auto& a=r.stores[j];
+                if(a.instruction>=f->body->instructions.size()||!group_use(*facts_row,a.instruction)) {stores=false;break;}
+                const auto& inst=f->body->instructions[a.instruction];
+                if(inst.op!=lowir::Opcode::Store||(a.width!=1&&a.width!=8)||
+                    inst.type!=lowir::Type::scalar(a.width==1?lowir::TypeKind::U8:lowir::TypeKind::I64)||
+                    !group_store_address(*f->body,inst.ops[1],a)||
+                    (a.width==8&&(!inst.ops[0].is(lowir::ValueKind::Temp)||inst.ops[0].index!=r.source_temp))) {stores=false;break;}
+            }
+            if(!write_report(output,"{\"symbol\":",r.symbol,",\"line\":",r.location.line,
+                ",\"column\":",r.location.column,",\"parameterSlot\":",r.parameter,",\"sourceTemp\":",r.source_temp,
+                ",\"error\":",r.error?"true":"false",",\"definition\":",f?"true":"false",
+                ",\"signature\":"))return false;
+            if(!id_or_null(output,f?f->signature:lowir::kNoId))return false;
+            if(args) {
+                if(!write_report(output,",\"abi\":{\"voidResult\":",sig->result.is_void()?"true":"false",
+                    ",\"parameters\":",sig->parameter_count,",\"resultPass\":",unsigned(args[0].pass),
+                    ",\"resultAlias\":",unsigned(args[0].alias),",\"resultPointerBytes\":",
+                    args[0].type==program.pointer_type()?args[0].type.pointer_bytes():0,
+                    ",\"resultObjectBytes\":",args[0].object_bytes,",\"valuePass\":",unsigned(args[1].pass),'}'))return false;
+            }else if(!write_report(output,",\"abi\":null"))return false;
+            if(!write_report(output,",\"exclusiveResultSignature\":",signature?"true":"false",
+                ",\"storeInstructionsObserved\":",stores?"true":"false",",\"stores\":["))return false;
+            for(unsigned j=0;j<r.count;++j) {
+                if(j&&!write_report(output,','))return false;
+                if(!group_field_json(output,r.stores[j]))return false;
+            }
+            if(!write_report(output,"]}"))return false;
+        }
+        if(!write_report(output,"],\"reads\":["))return false;
+        for(size_t n=0;n<u.reads.size();++n) {
+            if(n&&!write_report(output,','))return false;
+            const auto& r=u.reads[n];const auto* f=group_definition(program,r.caller);
+            const auto* callee=group_definition(program,r.callee);const auto* ff=group_facts(facts,r.caller);
+            bool read=false;unsigned calls=0;lowir::InstId call=lowir::kNoId;
+            if(f&&ff&&r.field.instruction<f->body->instructions.size()&&group_use(*ff,r.field.instruction)) {
+                const auto& inst=f->body->instructions[r.field.instruction];
+                if(inst.op==lowir::Opcode::Load)for(const auto& fixed:ff->stack_lifetime.fixed_frame_reads)
+                    if(fixed.instruction==r.field.instruction&&fixed.slot==r.destination&&
+                        fixed.offset==r.field.offset&&fixed.width==r.field.width&&fixed.depth==r.field.depth)read=true;
+                for(const auto& arg:facts.call_argument_origins.arguments) {
+                    if(arg.caller!=r.caller||arg.callee!=r.callee||arg.ordinal||
+                        arg.target_kind!=LowirCallTargetKind::defined_function||arg.unknown||
+                        arg.origins.size()!=1||arg.origins[0].kind!=PointerOriginKind::slot||
+                        arg.origins[0].id!=r.destination||arg.temp>=f->body->temps.size()||
+                        arg.instruction>=f->body->instructions.size())continue;
+                    const auto def=f->body->temps[arg.temp].def;
+                    if(def>=f->body->instructions.size()||!group_use(*ff,def)||!group_use(*ff,arg.instruction))continue;
+                    const auto& addr=f->body->instructions[def];
+                    if(addr.op!=lowir::Opcode::Addr||!addr.ops[0].is(lowir::ValueKind::Slot)||
+                        addr.ops[0].index!=r.destination||f->body->instructions[arg.instruction].op!=lowir::Opcode::Call)continue;
+                    ++calls;call=arg.instruction;
+                }
+            }
+            if(!write_report(output,"{\"caller\":",r.caller,",\"callee\":",r.callee,
+                ",\"line\":",r.location.line,",\"column\":",r.location.column,
+                ",\"destinationSlot\":",r.destination,",\"calleeDefinition\":",callee?"true":"false",
+                ",\"fixedFrameReadObserved\":",read?"true":"false",
+                ",\"matchingDirectDestinationCalls\":",calls,",\"call\":"))return false;
+            if(!id_or_null(output,calls==1?call:lowir::kNoId)||!write_report(output,",\"field\":")||
+                !group_field_json(output,r.field)||!write_report(output,'}'))return false;
+        }
+        if(!write_report(output,"]}"))return false;
+    }
+    return write_report(output,']');
+}
+bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::string& input_name,
+    const lowir::Program* program=nullptr,const NativeProgramSites* sites=nullptr) {
+    { if(!write_report(output, sites?"{\"schema\":\"cxc.lowir-program-facts.v1\",\"stage\":\"preopt-program-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":":"{\"schema\":\"cxc.gpu-stage.v1\",\"stage\":\"lowir-facts\",\"factsSchema\":\"cxc.lowir-facts.v1\",\"ok\":", (facts.ok?"true":"false"), ",\"complete\":", (facts.complete?"true":"false"), ",\"optimizationChanged\":false,\"loweringDevice\":\"cpu\",\"requested\":")) return false; }
     { if(!quote(output,device_name(facts.requested))) return false; } { if(!write_report(output, ",\"target\":")) return false; } { if(!quote(output,target_model::spelling(facts.target))) return false; }
-    { if(!write_report(output, ",\"input\":")) return false; } { if(!quote(output,input_name)) return false; }
+    if(sites) {
+        if(!program||!group_sites_json(output,*program,facts,*sites))return false;
+    }else { if(!write_report(output, ",\"input\":")||!quote(output,input_name))return false; }
     { if(!write_report(output, ",\"callGraph\":{\"functions\":")) return false; }{ if(!numbers(output,facts.call_graph.functions)) return false; }
     { if(!write_report(output, ",\"edges\":[")) return false; }
     for(std::size_t i=0;i<facts.call_graph.edges.size();++i){
@@ -876,6 +1011,11 @@ bool write_lowir_facts_json(cxc::support::DumpOutput& output,const LowirFacts& f
                            const std::string& input_name) {
     FactJsonSink sink(output);
     return render_facts_json(sink,facts,input_name);
+}
+bool write_native_program_facts_json(cxc::support::DumpOutput& output,const lowir::Program& program,
+    const LowirFacts& facts,const NativeProgramSites& sites) {
+    FactJsonSink sink(output);
+    return render_facts_json(sink,facts,{},&program,&sites);
 }
 bool write_lowir_facts_json(std::string& output,std::size_t maximum_bytes,
                            const LowirFacts& facts,const std::string& input_name) {

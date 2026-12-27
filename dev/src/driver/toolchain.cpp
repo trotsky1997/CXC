@@ -60,6 +60,7 @@
 #include "lowir/text_writer.h"
 #include "lowir/validator.h"
 #include "gpu_compile/native_compile_facts.hpp"
+#include "gpu_compile/lowir_facts.hpp"
 #include "native/link/link_facts_json.h"
 #include "native/backend_error.h"
 #include "native/link/linker.h"
@@ -367,6 +368,7 @@ struct Invocation
 	// -S -emit-llvm).
 	bool emit_lowir = false;
 	std::string compile_facts_output;
+    std::string program_facts_output;
 	bool native_strict = false;
     bool strict_program=false;
     bool provisional_runtime=false;
@@ -1185,6 +1187,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if (file.empty() || file == "-" || !invocation.compile_facts_output.empty())
                 throw InvocationError("--emit-compile-facts requires one explicit output file");
             invocation.compile_facts_output = file;
+        }
+        else if (starts_with(arg, "--emit-program-facts=")) {
+            const auto file=arg.substr(sizeof("--emit-program-facts=")-1);
+            if(file.empty()||file=="-"||!invocation.program_facts_output.empty())
+                throw InvocationError("--emit-program-facts requires one explicit output file");
+            invocation.program_facts_output=file;
         }
 		else if (arg == "-flowir-passes" || arg == "-fno-lowir-passes")
 			invocation.lowir_passes = arg == "-flowir-passes";
@@ -2123,7 +2131,8 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
-    StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr)
+    StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -2203,6 +2212,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         const bool importer=module_import_result!=nullptr;
         const bool parsed=provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
+        if(!invocation.program_facts_output.empty()) {
+            for(const auto& header:unit.dependency_headers(true))
+                if(cxc::gpu_compile::same_compile_facts_path(header,invocation.output)||
+                   cxc::gpu_compile::same_compile_facts_path(header,invocation.program_facts_output)) {
+                    std::cerr<<"ERROR: program facts output aliases a selected header\n";return false;
+                }
+        }
         if(!invocation.report_original_outputs.empty()) {
             for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
                 if(!output.empty()&&cxc::gpu_compile::same_compile_facts_path(header,output)) {
@@ -2757,7 +2773,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_integer_candidates.empty()?nullptr:&integer_operations,
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
-                expected_provider?&*expected_provider:nullptr);
+                expected_provider?&*expected_provider:nullptr,program_sites);
             if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }
@@ -3979,7 +3995,7 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
 	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
-    std::vector<uint8_t>* strict_elf = nullptr)
+    std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr)
 {
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	lowir::Program program;
@@ -4005,13 +4021,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = !proof_audit && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !proof_audit && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.program_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
-	lowering.set_debug_locations(proof_audit || invocation.debug_info || !invocation.compile_facts_output.empty());
+	lowering.set_debug_locations(proof_audit || invocation.debug_info || !invocation.compile_facts_output.empty() || !invocation.program_facts_output.empty());
 	lowering.set_debug_types(invocation.debug_types);
 	lowering.set_host_objects(eh_model == native::EhModel::Host);
 	lowering.set_macho_objects(target_model::is_darwin(invocation.target));
@@ -4032,12 +4048,19 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
+        cxc::gpu_compile::NativeProgramSites group_sites;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
+            cxc::gpu_compile::NativeProgramUnitSites* group_unit=nullptr;
+            if(!invocation.program_facts_output.empty()) {
+                const auto index=static_cast<size_t>(source-sources.begin);
+                if(index>=group_sites.size())return false;
+                group_unit=&group_sites[index];group_unit->source=source->name;
+            }
 			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
                 proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
-                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr))
+                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit))
 				return false;
 			if (source + 1 != sources.end)
 				unit_start = std::chrono::steady_clock::now();
@@ -4166,6 +4189,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if (!write_compile_facts(invocation,program,sources.begin->name,options.source_lex.compile_device))
                 return false;
             if (invocation.syntax_only) return true;
+        }
+        if(!invocation.program_facts_output.empty()) {
+            if(!program_facts_stage)return false;
+            std::ofstream file(*program_facts_stage,std::ios::binary);
+            if(!file)return false;
+            const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
+            if(!cxc::gpu_compile::write_native_program_facts_json(file,program,facts,group_sites))return false;
+            file.flush();if(!file)return false;
         }
         optimize_unit(program, invocation, eh_model, options.language);
         if(proof_audit) {
@@ -4661,6 +4692,21 @@ int compile_lto_object(const Invocation& invocation)
 		sources.end != invocation.inputs.data() + invocation.inputs.size())
 		throw InvocationError("-flto=full -c requires source inputs and an explicit -o");
 	check_output(invocation, output);
+    if(!invocation.program_facts_output.empty()) {
+        NativeLinkTransactionFile obj_stage,facts_stage;
+        std::string error;
+        if(!obj_stage.prepare(output,error)||!facts_stage.prepare(invocation.program_facts_output,error)) {
+            std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+        }
+        native::object::ObjectFile obj;
+        const auto group_stage=facts_stage.stage();
+        if(!compile_native_sources(sources,invocation,object_eh_model(invocation,output),obj,nullptr,nullptr,&group_stage)||
+            !write_native_output(obj,obj_stage.stage(),invocation))return EXIT_FAILURE;
+        if(!obj_stage.publish(error)||!facts_stage.publish(error)) {
+            std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+        }
+        obj_stage.commit();facts_stage.commit();return EXIT_SUCCESS;
+    }
 	native::object::ObjectFile object;
 	if (!compile_native_sources(sources, invocation,
 			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(invocation,output)), object))
@@ -6115,6 +6161,39 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
 
     Invocation invocation = parse(args, base);
+    if(!invocation.program_facts_output.empty()) {
+        if(!invocation.whole_source_lto||!invocation.compile_only||invocation.inputs.size()!=2||
+            invocation.output.empty()||invocation.output=="-"||invocation.native_strict||invocation.strict_program||
+            invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+            invocation.optimizer.level!=0||invocation.target!=native::Target::Linux||
+            invocation.c_environment!=CEnvironment::Freestanding||!invocation.host_link.internal||
+            invocation.native_sdk.root.empty()||!invocation.native_sdk.freestanding_headers_selected||
+            invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+            invocation.dependencies.mode!=MakeDependencies::Mode::None||
+            !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+            !invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty()||
+            !invocation.dependency_facts_output.empty()||!invocation.safety_report_output.empty()||
+            !invocation.ownership_facts.empty()||!invocation.cpp2_facts_output.empty()||
+            !invocation.strict_module_manifest.empty()||!invocation.module_provider.empty()||
+            !invocation.module_bmi.empty()||!invocation.module_facts.empty()||!invocation.module_imports.empty()||
+            !invocation.module_import_facts.empty()||!invocation.module_batch.empty()||!invocation.module_batch_facts.empty()||
+            !invocation.module_file.empty()||!invocation.module_format.empty()||!invocation.module_target.empty())
+            throw InvocationError("--emit-program-facts requires ordinary selected Linux x64 CPU C++ -O0 full-LTO -c, exactly two explicit sources and distinct outputs");
+        const auto same=cxc::gpu_compile::same_compile_facts_path;
+        for(const auto& input:invocation.inputs) {
+            const auto& options=invocation.source_preprocessor(input);
+            if(input.kind!=Input::Kind::Source||input.name=="-"||ends_with(input.name,".cpp2")||
+                options.language!=SourceLanguage::Cxx||!options.cxx_freestanding)
+                throw InvocationError("--emit-program-facts requires two explicit freestanding C++ sources");
+            if(same(input.name,invocation.output)||same(input.name,invocation.program_facts_output))
+                throw InvocationError("program facts output aliases a source input");
+        }
+        if(same(invocation.inputs[0].name,invocation.inputs[1].name)||
+            same(invocation.output,invocation.program_facts_output))
+            throw InvocationError("program facts sources and outputs must be distinct");
+        check_output(invocation,invocation.output);
+        check_output(invocation,invocation.program_facts_output);
+    }
     NativeStrictModuleProgram module_program;
     if(!invocation.strict_module_manifest.empty()) {
         if(!invocation.native_strict||!invocation.compile_only||!invocation.inputs.empty()||

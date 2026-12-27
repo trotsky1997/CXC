@@ -38,6 +38,7 @@ struct NativeExpectedProviderPlan;
 // semantic graph and layouts and releases nothing it does not own, so the
 // caller may discard the unit afterwards. FunctionLowering
 // (lower/function_lowering.h) lowers one body.
+namespace cxc { namespace gpu_compile { struct NativeProgramUnitSites; } }
 namespace lower {
 
 // A scalar member a small class's copy moves (ProgramLowering::moved_fields).
@@ -480,7 +481,8 @@ public:
         std::vector<IntegerOperationIdentity>* integer_operations=nullptr,
         const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr,
         const sema::NativeExpectedProjectionPlan* expected_projection=nullptr,
-        const sema::NativeExpectedProviderPlan* expected_provider=nullptr);
+        const sema::NativeExpectedProviderPlan* expected_provider=nullptr,
+        cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1563,6 +1565,7 @@ private:
     const sema::NativeStrictUnexpectedPlan* unexpected_plan_=nullptr;
     const sema::NativeExpectedProjectionPlan* expected_projection_=nullptr;
     const sema::NativeExpectedProviderPlan* expected_provider_=nullptr;
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites_=nullptr;
     uint8_t expected_provider_mask_=0;
     uint8_t expected_projection_mask_=0;
     bool unexpected_copy_consumed_=false;

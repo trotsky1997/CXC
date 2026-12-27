@@ -7,6 +7,7 @@ using cx::rt::move;
 using cx::rt::forward;
 using cx::rt::declval;
 using cx::rt::pair;
+using cx::rt::swap;
 // Actual finite integer-pack materialization, not a generated list or
 // unbounded recursive template request. Current tuple pack arity <=8.
 template<class T,T... I> struct integer_sequence {

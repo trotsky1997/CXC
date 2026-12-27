@@ -1,4 +1,5 @@
 #pragma once
+#include "gpu_compile/native_program_facts.hpp"
 #include "lowir_cfg.hpp"
 #include "lowir_use_def.hpp"
 #include "lowir_fold.hpp"
@@ -187,6 +188,9 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program, Device requested,
                               std::uint32_t maximum_rounds = 4096);
 bool write_lowir_facts_json(cxc::support::DumpOutput& output, const LowirFacts& facts,
                             const std::string& input_name = {});
+// Distinct ordinary multi-source observation; never a Strict proof.
+bool write_native_program_facts_json(cxc::support::DumpOutput& output,
+    const lowir::Program& program,const LowirFacts& facts,const NativeProgramSites& sites);
 // Complete bounded owned report; refusal preserves the prior output.
 bool write_lowir_facts_json(std::string& output, std::size_t maximum_bytes,
                             const LowirFacts& facts, const std::string& input_name = {});

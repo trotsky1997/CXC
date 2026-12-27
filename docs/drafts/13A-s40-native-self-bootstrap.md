@@ -2086,3 +2086,33 @@ emplace_back, no object/link/target/solver. Actual original formatter
 core ordinary accepted190912B but no retained real link, target or
 whole formatter. All product scopes separate pending; verified global
 documentation only this checkpoint. No whole Native generation.
+
+
+### CP85: actual ordered Program report and selected enum swap
+
+Actual CP84 Program9 plus exact route4 dedup11 and selected headers2,
+13 physical paths,6 differing,2 CXX+link10.045764432s compiler36939768B,
+three unchanged stamps. Matching SDK37658522B .683703186s. Actual new
+ordered two-source report .929269349s140164B/ELF4600B, source units0/1,
+three provider definitions symbols1/2/3, parameterSlot0/sourceTemp2
+and signatures0/1/2 resultPass1 alias2 pointer8 object24 void,
+exclusive. Eight scalar stores actual offsets/widths0/1,8/8,16/1 twice
+and0/8,16/1, depths3/3/1 twice and2/1. Six fixed reads actual caller4,
+callee3/3/1/1/2/2 slots0/1/2/2/3/3 and call IDs1/15/29/50.
+Five functions eight nonrecursive calls, complete=false,
+optimizationChanged=false. Physical readelf .045823215s. Five actual
+preflight controls O1 rc1 .010771568s, path conflict rc1 .029949077s,
+single compile facts rc1 .010686033s, interpret rc2 .002939035s,
+primary AST rc2 .002602494s. No link/target or Strict/ABI admission.
+
+Actual CPU enum direct8/8 and matching installed3/3. Real vendor
+fixture crossed scalar swap to union swap at json.hpp21185:9,
+4.636939196s rc1, no object/link/target/Strict/main. Actual retained
+SourceBuffer memory target-only42 .056317168s same verified53360B
+image, all16 groups/26 mappings and releases2885B, no repeat. Bounded
+memory role proof separate from pending whole production migration13
+because old callers require removed ReadFrom; no automatic source
+promotion or legacy shim. Pointer-origins causal seed emplace crossed,
+next pair comparator functional_core.hpp12:16–19 rc1 2.603527876s no
+obj/link/target. Separate exact3 incomplete, no solver or GPU.
+No whole Native generation.

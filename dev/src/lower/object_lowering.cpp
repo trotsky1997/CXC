@@ -1,3 +1,4 @@
+#include "gpu_compile/native_program_facts.hpp"
 #include "lower/function_lowering.h"
 #include "sema/native_strict_scope.h"
 #include "sema/native_expected_projection_plan.h"
@@ -1904,6 +1905,15 @@ bool FunctionLowering::lower_expected_projection_read(const syntax::Expr& e,RVal
     const auto* ld=unexpected_def(body,value.value,type,lowir::Opcode::Load);
     // Union projection stays untyped; never manufacture an aliasing fact.
     if(!ld||ld->type!=type||!unexpected_same_value(ld->ops[0],place.storage)||ld->flags||ld->extra_count)error();
+    if(lowering_.program_sites_) {
+        auto& rows=lowering_.program_sites_->reads;
+        if(rows.size()>=6)error();
+        rows.push_back({lowering_.existing_function_symbol(function_),
+            lowering_.existing_function_symbol(p.callee),root.storage.index,
+            lowering_.debug_location(e.location),
+            {static_cast<lowir::InstId>(ld-body.instructions.data()),off,
+             unsigned(p.nested&&!off?1:8),unsigned(p.nested?3:2)}});
+    }
     lowering_.expected_projection_mask_|=uint8_t(1u<<i);
     ++lowering_.counters_.expected_projection_reads;
     return true;
@@ -1972,6 +1982,12 @@ bool FunctionLowering::lower_expected_provider_return(const syntax::ValueStmt& s
     const auto active=member_place(address_of(outer),uc,p.active,p.active->type,stmt.location);
     // Independently recheck the exact actually emitted field address and
     // Store width/operand/flags. No generic pointer arithmetic/byte copy.
+    cxc::gpu_compile::NativeProgramProviderSite observed;
+    if(lowering_.program_sites_) {
+        observed.symbol=symbol;observed.parameter=source.storage.index;
+        observed.source_temp=scalar.value.index;
+        observed.location=lowering_.debug_location(stmt.location);observed.error=is_error;
+    }
     const auto put=[&](const Place& place,const RValue& value,lowir::Type t,uint64_t off,unsigned depth,bool tag) {
         if(value.type!=t||place.is_atomic||place.is_volatile||place.bit_int_width)error();
         const auto* i=unexpected_index(body,place.storage,off);
@@ -1983,6 +1999,11 @@ bool FunctionLowering::lower_expected_provider_return(const syntax::ValueStmt& s
            (ins.flags&~(tag?lowir::IF_TYPED:0))||
            !unexpected_same_value(ins.ops[0],value.value)||!unexpected_same_value(ins.ops[1],place.storage)||
            ins.ops[2].kind!=lowir::ValueKind::None)error();
+        if(lowering_.program_sites_) {
+            if(observed.count>=observed.stores.size())error();
+            observed.stores[observed.count++]={static_cast<lowir::InstId>(body.instructions.size()-1),
+                off,unsigned(t==u8?1:8),depth};
+        }
         ++lowering_.counters_.expected_provider_stores;
     };
     if(is_error) {
@@ -2003,6 +2024,11 @@ bool FunctionLowering::lower_expected_provider_return(const syntax::ValueStmt& s
     put(tag,integer(p.tag->type,is_error?0:1),u8,16,1,true);
     for(std::size_t i=first;i<body.instructions.size();++i)
         if(body.instructions[i].op==lowir::Opcode::Call||body.instructions[i].op==lowir::Opcode::CopyObject)error();
+    if(lowering_.program_sites_) {
+        auto& rows=lowering_.program_sites_->providers;
+        if(rows.size()>=3)error();
+        rows.push_back(observed);
+    }
     lowering_.expected_provider_mask_|=uint8_t(1u<<n);
     ++lowering_.counters_.expected_provider_returns;
     return true;

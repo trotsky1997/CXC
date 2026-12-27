@@ -78,7 +78,7 @@ struct Request
 	bool custom_entry = false;
 	bool interpret = false, execution_mode_explicit = false;
 	size_t primary_emits = 0;
-	bool compile_facts = false, link_facts = false;
+	bool compile_facts = false, link_facts = false, program_facts = false;
 	bool primary_stage_flag = false;
 	Strings interpreter_arguments;
 };
@@ -232,6 +232,11 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				request.rest.push_back(std::string(compile ? "--emit-compile-facts=" : "--emit-link-facts=") + value);
 			}
 		}
+        else if (begins(arg, "--emit-program-facts="))
+        {
+            request.program_facts = request.native = true;
+            request.rest.push_back(arg);
+        }
 		else if (begins(arg, "--backend="))
 			request.engine = arg.substr(10);
 		else if (arg == "--backend" && i + 1 < args.size())
@@ -409,6 +414,8 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 		request.error = "link facts require a native ELF executable link";
 	if (request.primary_emits && (request.compile_facts || request.link_facts))
 		request.error = "compile/link facts are sidecars of compilation/linking, not a primary emit view";
+    if (request.program_facts && (request.interpret || request.primary_emits))
+        request.error = "program facts require native compilation mode, not interpretation or a primary emit view";
     // A PCH is a compiler output. Link flags such as -static-libstdc++
 	// can otherwise give the GNU driver a spurious linker input.
 	if (header && !other)
@@ -1153,6 +1160,7 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --linker=cxclinker              native in-process link (also --internal-link)\n"
 					  "  --emit-ast|--emit-types|--emit-semantics|--emit-editor-facts|--emit-lowir  native compiler views\n"
 					  "  --compile-facts FILE            native LowIR analysis sidecar (legacy --emit-compile-facts=FILE)\n"
+					  "  --emit-program-facts=FILE       ordinary selected two-source full-LTO preopt Program sidecar\n"
 					  "  --link-facts FILE               native ELF linker facts sidecar (legacy --emit-link-facts=FILE)\n"
 #endif
 					  "  -std=c++23|c++26|c++29          select a dialect (default c++23, 29 is a working draft)\n"
