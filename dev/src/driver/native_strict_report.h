@@ -127,6 +127,11 @@ struct NativeStrictReport {
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
     std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
+    // Separate report-only source declaration identity evidence. Never
+    // contributes to runtime enum/record admission or accepted().
+    std::size_t grouped_expected_provider_declaration_witnesses=0,grouped_expected_caller_declaration_witnesses=0,
+        grouped_expected_enum_declarations=0,grouped_expected_enum_enumerators=0,
+        grouped_expected_record_declarations=0,grouped_expected_record_fields=0,grouped_expected_record_bytes=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
     std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
     std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
@@ -605,6 +610,13 @@ struct NativeStrictReport {
             << ",\"referenceOrValueChecks\":" << reference_or_value_checks
             << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
             << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
+            << ",\"groupedExpectedProviderDeclarationWitnesses\":" << grouped_expected_provider_declaration_witnesses
+            << ",\"groupedExpectedCallerDeclarationWitnesses\":" << grouped_expected_caller_declaration_witnesses
+            << ",\"groupedExpectedEnumDeclarations\":" << grouped_expected_enum_declarations
+            << ",\"groupedExpectedEnumEnumerators\":" << grouped_expected_enum_enumerators
+            << ",\"groupedExpectedRecordDeclarations\":" << grouped_expected_record_declarations
+            << ",\"groupedExpectedRecordFields\":" << grouped_expected_record_fields
+            << ",\"groupedExpectedRecordBytes\":" << grouped_expected_record_bytes
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

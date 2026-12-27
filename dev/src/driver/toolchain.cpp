@@ -16,6 +16,7 @@
 #include "driver/native_cpp2.h"
 #include <filesystem>
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_expected_source_observer.h"
 #include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
@@ -2464,8 +2465,27 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
-                    invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                sema::NativeStrictGroupedDeclarationObservation grouped_declarations;
+                const bool grouped_declaration_scope=invocation.strict_program&&invocation.ownership&&
+                    !invocation.module_program&&invocation.inputs.size()==2&&!invocation.provisional_runtime&&
+                    !importer&&!program_unit&&!invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
+                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                    invocation.c_environment==CEnvironment::Freestanding&&!invocation.native_sdk.root.empty()&&
+                    invocation.native_sdk.freestanding_headers_selected&&options.target==target_model::Target::Linux&&
+                    target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+                    !graph.expected_primary_constraint_observations.rows().empty();
+                auto result = grouped_declaration_scope?
+                    sema::CheckNativeStrictGroupedExpectedDeclarations(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                        graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations):
+                    sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
+                        invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                strict->grouped_expected_provider_declaration_witnesses+=grouped_declarations.provider_witnesses;
+                strict->grouped_expected_caller_declaration_witnesses+=grouped_declarations.caller_witnesses;
+                strict->grouped_expected_enum_declarations+=grouped_declarations.enum_declarations;
+                strict->grouped_expected_enum_enumerators+=grouped_declarations.enumerators;
+                strict->grouped_expected_record_declarations+=grouped_declarations.record_declarations;
+                strict->grouped_expected_record_fields+=grouped_declarations.record_fields;
+                strict->grouped_expected_record_bytes+=grouped_declarations.record_bytes;
                 if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
                    !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&

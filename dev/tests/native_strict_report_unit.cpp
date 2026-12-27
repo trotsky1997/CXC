@@ -234,6 +234,21 @@ int main(int argc, char** argv) {
     report.mixed_union_pattern_checks=0;report.mixed_union_concrete_checks=0;report.mixed_union_lifetime_checks=0;
     report.mixed_union_error_lifetimes=0;report.mixed_union_error_enum_regions=0;report.mixed_union_error_u64_regions=0;
     report.mixed_union_reads=0;report.mixed_union_nested_projections=0;assert(report.accepted());
+    // Declaration-only observations are never runtime admission or an
+    // independent safety certificate, even with all witness counters.
+    driver::NativeStrictReport declarations;
+    declarations.grouped_expected_provider_declaration_witnesses=1;
+    declarations.grouped_expected_enum_declarations=1;
+    declarations.grouped_expected_enum_enumerators=2;
+    declarations.grouped_expected_record_declarations=1;
+    declarations.grouped_expected_record_fields=2;
+    declarations.grouped_expected_record_bytes=16;
+    assert(!declarations.accepted()&&!declarations.enum_declaration_checks&&!declarations.wide_record_layout_checks);
+    std::ostringstream declaration_output;
+    assert(declarations.write(declaration_output));
+    assert(declaration_output.str().find("\"groupedExpectedEnumDeclarations\":1")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedRecordBytes\":16")!=std::string::npos);
+    assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));
     assert(out.str().find("\"typeOnlySelectorEmptyPrimaryChecks\":1")!=std::string::npos);

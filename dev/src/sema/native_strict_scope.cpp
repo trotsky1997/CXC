@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_expected_source_observer.h"
 #include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
@@ -86,6 +87,87 @@ const Expr* initializer(const Initializer* init) {
     return init->kind==InitializerKind::Assign ? e : nullptr;
 }
 
+// Only actual selected same-graph source roles. Neither this witness
+// nor the enum/record identities escape the source checker.
+struct GroupedExpectedDeclarationWitness {
+    const EnumEntity* enumeration=nullptr;
+    const ClassEntity* record=nullptr;
+    const VariableEntity* kind=nullptr;
+    const VariableEntity* index=nullptr;
+    uint32_t location=UINT32_MAX;
+    bool provider=false;
+};
+bool grouped_expected_error_fields(GroupedExpectedDeclarationWitness& out,
+    const Entity* k,const Entity* i) {
+    if(!k||!i||k->kind!=EntityKind::Variable||i->kind!=EntityKind::Variable||
+       !k->owner||k->owner!=i->owner||k->owner->kind!=ScopeKind::Class||
+       !k->owner->entity||k->owner->entity->kind!=EntityKind::Class||
+       !k->type||!k->type->canonical||k->type->cv||k->type->kind!=TypeKind::Enum||
+       !k->type->entity||k->type->entity->kind!=EntityKind::Enum||!wide_unsigned(i->type)||i->type->cv)
+        return false;
+    const auto* en=static_cast<const EnumEntity*>(k->type->entity);
+    const auto* cls=static_cast<const ClassEntity*>(k->owner->entity);
+    const auto* kind=static_cast<const VariableEntity*>(k);
+    const auto* index=static_cast<const VariableEntity*>(i);
+    if(!en->type||en->type->canonical!=k->type->canonical||!cls->complete||cls->scope!=k->owner||
+       !kind->data_member||!index->data_member||cls->members!=kind->data_member||
+       kind->data_member->next!=index->data_member||index->data_member->next||
+       kind->data_member->ordinal||index->data_member->ordinal!=1||
+       (out.enumeration&&(out.enumeration!=en||out.record!=cls||out.kind!=kind||out.index!=index)))
+        return false;
+    out.enumeration=en;out.record=cls;out.kind=kind;out.index=index;return true;
+}
+GroupedExpectedDeclarationWitness grouped_expected_declaration_witness(const TranslationUnit& tree,
+    const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end) {
+    GroupedExpectedDeclarationWitness out;
+    if(graph.expected_primary_constraint_observations.rows().empty())return {};
+    // Existing exact provider plan needs completed actual layout; no
+    // additional analyzer request or selected lowering here.
+    NativeExpectedProviderPlan plan;
+    if(graph.unexpected_guide_observations.selection_count()&&
+       BuildNativeExpectedProviderPlan(tree,graph,builtin_begin,builtin_end,plan)) {
+        unsigned errors=0,values=0,enumerators=0;
+        for(const auto& row:plan.returns) {
+            if(!row.enumerator){++values;continue;}
+            if(!grouped_expected_error_fields(out,row.kind,row.index)||!row.enumerator->facts||
+               !row.enumerator->facts->entity||row.enumerator->facts->entity->kind!=EntityKind::Enumerator)return {};
+            const auto* e=static_cast<const EnumeratorEntity*>(row.enumerator->facts->entity);
+            if(e->enumeration!=out.enumeration||e->value_dependent||e->extended_value||e->value.bits>1||
+               !e->type||e->type->canonical!=out.enumeration->type->canonical||
+               (enumerators&(1u<<e->value.bits)))return {};
+            enumerators|=1u<<e->value.bits;++errors;
+            if(out.location==UINT32_MAX)out.location=row.enumerator->location;
+        }
+        if(errors!=2||values!=1||enumerators!=3)return {};
+        out.provider=true;return out;
+    }
+    // Existing actual complete guarded source rows only, no layout
+    // request, forced destructor or cross-unit provider inference.
+    NativeExpectedPointerVisitor visitor(graph,builtin_begin,builtin_end,true);
+    const auto walked=WalkEditorFacts(tree,visitor,{131072});const auto& rows=visitor.callers();
+    if(!walked.complete||visitor.truncated()||rows.size()!=4)return {};
+    unsigned values=0,errors=0,ordinals=0;
+    for(unsigned i=0;i<rows.size();++i) {
+        const auto& row=rows[i];
+        if(!row.verified||!row.caller||!row.expected_class||!row.destination||!row.callee||
+           row.caller!=rows[0].caller||row.expected_class!=rows[0].expected_class||
+           !row.lexical_initializer||!row.lexical_scope||row.lexical_scope!=rows[0].lexical_scope||
+           !row.lexical_dtors[0]||!row.lexical_dtors[1]||!row.lexical_dtors[2]||
+           row.lexical_ordinal>=4||(ordinals&(1u<<row.lexical_ordinal))||row.guard_bit>1)return {};
+        for(unsigned j=0;j<i;++j)if(row.destination==rows[j].destination)return {};
+        ordinals|=1u<<row.lexical_ordinal;
+        if(row.guard_bit==1) {
+            if(row.read_count!=1||row.leaf0||row.leaf1)return {};
+            ++values;
+        } else {
+            if(row.read_count!=2||!grouped_expected_error_fields(out,row.leaf0,row.leaf1))return {};
+            ++errors;if(out.location==UINT32_MAX)out.location=row.point;
+        }
+    }
+    if(values!=2||errors!=2||ordinals!=15)return {};
+    return out;
+}
+
 struct Local {
     Origin origin = Origin::unknown;
     bool admitted = false;
@@ -109,6 +191,8 @@ class Check {
     const unsigned edition_;
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
+    const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
+    NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
     bool unexpected_observe_lowir_=false;
@@ -587,10 +671,16 @@ class Check {
             enum_shapes_.contains(static_cast<const EnumEntity*>(t->entity))&&
             same_type(t,t->entity->type);
     }
+    // Declaration-only exact group identity; never a runtime enum.
+    bool grouped_declaration_enum_type(const Type* t) {
+        return summaries_&&grouped_expected_&&grouped_observation_&&grouped_observation_->enum_declarations==1&&
+            t&&t->kind==TypeKind::Enum&&!t->cv&&t->dependence!=2&&t->entity==grouped_expected_->enumeration&&
+            same_type(t,grouped_expected_->enumeration->type);
+    }
     void enum_declaration(const EnumDecl& declaration) {
         const auto* spec=declaration.enum_specifier;
         const auto reject=[&](){unknown(declaration.location,"enumeration outside checked named scoped fixed unsigned-byte declaration");};
-        if(summaries_||!spec||!spec->has_body||!spec->scoped||!spec->underlying||!spec->name||
+        if((summaries_&&(!grouped_expected_||!grouped_observation_))||!spec||!spec->has_body||!spec->scoped||!spec->underlying||!spec->name||
            spec->name->qualified()||spec->attributes||!spec->enumerators.size||spec->enumerators.size>256) {reject();return;}
         if(!enum_indexed_) {
             enum_indexed_=true;
@@ -613,6 +703,8 @@ class Check {
         const auto it=enum_definitions_.find(spec);
         if(it==enum_definitions_.end()){reject();return;}
         const auto* en=it->second;
+        if(summaries_&&(en!=grouped_expected_->enumeration||spec->enumerators.size!=2||
+           grouped_observation_->enum_declarations)){reject();return;}
         uint64_t size=0,align=0;
         if(!en->defined||!en->scoped||!en->fixed||en->negative||en->definition_active||en->templ||
            !en->name||en->name!=spec->name->last().identifier||!en->owner||en->owner->kind!=ScopeKind::Namespace||
@@ -641,7 +733,12 @@ class Check {
                !same_type(v->type,en->type)||!same_type(v->value.type,en->type)) {reject();return;}
             checked.push_back(v);actual=actual->next;
         }
-        if(actual||!enum_shapes_.insert(en).second){reject();return;}
+        if(actual){reject();return;}
+        if(summaries_) {
+            ++grouped_observation_->enum_declarations;grouped_observation_->enumerators+=checked.size();
+            return; // no enum_shapes_, enum_values_, or runtime counters
+        }
+        if(!enum_shapes_.insert(en).second){reject();return;}
         for(const auto* v:checked)enum_values_.insert(v);
         ++out_.enum_declaration_checks;out_.enum_enumerator_checks+=checked.size();
     }
@@ -781,7 +878,7 @@ class Check {
         // typed field bindings, owner scope and DataMember identity recover
         // the one complete class without a second name lookup.
         const bool is_union=written->key==TokenKind::KW_UNION;
-        bool wide_record=false;
+        bool wide_record=false,grouped_record=false;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
         for(const auto* d:written->members) {
@@ -795,10 +892,14 @@ class Check {
                 const auto* binding=entry.declared;
                 const auto* field=binding ? binding->entity : nullptr;
                 const auto* scope=field ? field->owner : nullptr;
+                const bool group_field=summaries_&&grouped_expected_&&grouped_observation_&&field&&scope&&
+                    scope->entity==grouped_expected_->record&&fields.size()<2&&
+                    field==(fields.empty()?grouped_expected_->kind:grouped_expected_->index)&&
+                    (fields.empty()?grouped_declaration_enum_type(field->type):wide_unsigned(field->type));
                 if(fields.size()>=1024 || !field || field->kind!=EntityKind::Variable ||
                    !scope || scope->kind!=ScopeKind::Class || !scope->entity ||
                    scope->entity->kind!=EntityKind::Class || binding->declared_in!=scope ||
-                   !binding_identity(binding) || (!scalar(field->type)&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
+                   !binding_identity(binding) || (!scalar(field->type)&&!group_field&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
                    entry.initializer) {reject();return;}
                 const auto* owner=static_cast<const ClassEntity*>(scope->entity);
                 const auto* variable=static_cast<const VariableEntity*>(field);
@@ -810,6 +911,7 @@ class Check {
                     reject();return;
                 }
                 if(!scalar(field->type))wide_record=true;
+                grouped_record|=group_field;
                 cls=owner;fields.push_back(member);
             }
         }
@@ -834,7 +936,17 @@ class Check {
         // Exact useful structural shapes, not named classes or arbitrary
         // aggregates: scoped fixed U8 enum + U64, or four U64 fields.
         if(wide_record) {
-            const bool pair=fields.size()==2&&enum_type(fields[0]->variable->type)&&wide_unsigned(fields[1]->variable->type);
+            const bool pair=fields.size()==2&&(enum_type(fields[0]->variable->type)||
+                (grouped_record&&grouped_declaration_enum_type(fields[0]->variable->type)))&&wide_unsigned(fields[1]->variable->type);
+            if(grouped_record&&(cls!=grouped_expected_->record||!pair||
+               fields[0]->variable!=grouped_expected_->kind||fields[1]->variable!=grouped_expected_->index||
+               grouped_observation_->record_declarations)){reject();return;}
+            if(grouped_record) {
+                const auto* name=cls->owner&&cls->name?graph_.names.find(cls->owner,cls->name):nullptr;
+                const auto* b=name?name->tag:nullptr;
+                if(!b||b->kind!=BindingKind::Type||b->entity!=cls||b->name!=cls->name||
+                   b->declared_in!=cls->owner||!binding_identity(b)){reject();return;}
+            }
             bool four=fields.size()==4;
             if(four)for(auto* field:fields)four=four&&wide_unsigned(field->variable->type);
             if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four)) {reject();return;}
@@ -849,7 +961,7 @@ class Check {
         }
         for(auto* field:fields) {
             const auto* type=field->variable->type;
-            const uint64_t width=wide_record&&enum_type(type)?1:FundamentalTypeSize(type->fundamental,type->target);
+            const uint64_t width=wide_record&&(enum_type(type)||(grouped_record&&grouped_declaration_enum_type(type)))?1:FundamentalTypeSize(type->fundamental,type->target);
             const uint64_t offset=field->offset/8;
             // One exact equal-typed, full-width physical scalar memory
             // region, not overlapping independent initialized field facts.
@@ -863,6 +975,11 @@ class Check {
         if(wide_record) {
             if(alignment!=8||size!=8*fields.size()) {reject();return;}
             for(std::size_t i=0;i<fields.size();++i)if(fields[i]->offset!=64*i) {reject();return;}
+            if(grouped_record) {
+                ++grouped_observation_->record_declarations;grouped_observation_->record_fields+=fields.size();
+                grouped_observation_->record_bytes+=size;
+                return; // no runtime class map or counters
+            }
             wide_record_classes_.insert(cls);++out_.wide_record_layout_checks;
             out_.wide_record_enum_fields+=fields.size()==2?1:0;
             out_.wide_record_u64_fields+=fields.size()==2?1:4;
@@ -2882,8 +2999,11 @@ class Check {
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
         const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false,
-        const NativeStrictExpectedProviderSource* expected_provider_witness=nullptr)
-        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role),
+        const NativeStrictExpectedProviderSource* expected_provider_witness=nullptr,
+        const GroupedExpectedDeclarationWitness* grouped_expected=nullptr,
+        NativeStrictGroupedDeclarationObservation* grouped_observation=nullptr)
+        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),
+         grouped_expected_(grouped_expected),grouped_observation_(grouped_observation),allocation_role_(allocation_role),
          unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir),
          expected_provider_witness_(expected_provider_witness){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
@@ -3157,6 +3277,19 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
 }
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {
     return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+}
+NativeStrictScopeResult CheckNativeStrictGroupedExpectedDeclarations(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation) {
+    observation={};
+    const auto witness=grouped_expected_declaration_witness(tree,graph,builtin_begin,builtin_end);
+    if(!witness.enumeration||!witness.record)return CheckNativeStrictScope(tree,builtin_begin,builtin_end,graph,edition,analyzer,&summaries);
+    if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
+    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,&witness,&observation)
+        .run(tree,builtin_begin,builtin_end);
+    result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
+        witness.location,true});
+    return result;
 }
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
