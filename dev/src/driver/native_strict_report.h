@@ -94,6 +94,10 @@ struct NativeStrictReport {
     std::size_t expected_provider_decoded_layout_objects=0,expected_provider_decoded_layout_items=0,
         expected_provider_decoded_layout_bytes=0,expected_provider_decoded_layout_alignment=0;
     std::size_t expected_provider_diagnostic_elf_roundtrips=0,expected_provider_diagnostic_elf_bytes=0;
+    // Diagnostic provider-local normal full-expression/cleanup observation.
+    std::size_t expected_provider_lifetime_closures=0,expected_provider_lifetime_destructors=0,
+        expected_provider_lifetime_returns=0,expected_provider_lifetime_regions=0,
+        expected_provider_lifetime_materialized=0,expected_provider_lifetime_cleanup_entries=0;
     bool expected_provider_preopt_pending=false;
     std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
         expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
@@ -532,6 +536,12 @@ struct NativeStrictReport {
             << ",\"expectedProviderDecodedLayoutAlignment\":" << expected_provider_decoded_layout_alignment
             << ",\"expectedProviderDiagnosticElfRoundtrips\":" << expected_provider_diagnostic_elf_roundtrips
             << ",\"expectedProviderDiagnosticElfBytes\":" << expected_provider_diagnostic_elf_bytes
+            << ",\"expectedProviderLifetimeClosures\":" << expected_provider_lifetime_closures
+            << ",\"expectedProviderLifetimeDestructors\":" << expected_provider_lifetime_destructors
+            << ",\"expectedProviderLifetimeReturns\":" << expected_provider_lifetime_returns
+            << ",\"expectedProviderLifetimeRegions\":" << expected_provider_lifetime_regions
+            << ",\"expectedProviderLifetimeMaterialized\":" << expected_provider_lifetime_materialized
+            << ",\"expectedProviderLifetimeCleanupEntries\":" << expected_provider_lifetime_cleanup_entries
             << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
             << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
             << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects

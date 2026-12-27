@@ -1,4 +1,6 @@
 #include "lower/function_lowering.h"
+#include "gpu_compile/native_program_facts.hpp"
+#include "sema/native_expected_projection_plan.h"
 #include "sema/c_initializer.h"
 
 #include <cstring>
@@ -1793,9 +1795,22 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 	// course's form.)
 	const bool shared = result_destination_.kind == lowir::ValueKind::None && shared_return();
 	const size_t first = cleanups_.size();
+    cxc::gpu_compile::NativeProgramProviderLifetime event;
+    const bool observe_provider=lowering_.program_sites_&&lowering_.expected_provider_;
+    if(observe_provider) {
+        event.first=builder_.body().instructions.size();
+        event.cleanup_first=first;event.temporaries_first=temporaries_made_;
+        event.active_before=full_expression_;event.shared=shared;
+        event.returned_local=returned_local_!=nullptr;event.exceptions=lowering_.exceptions();
+    }
+    bool selected_provider=false;
 	hidden_context_ = true;
 	result_root_ = sema::ClassOf(result);
 	const bool region = begin_full_expression(stmt.value);
+    if(observe_provider) {
+        event.after_begin=builder_.body().instructions.size();
+        event.region=region;event.active_begin=full_expression_;
+    }
 	result_root_ = nullptr;
 	const uint32_t temporaries = temporaries_made_;
 	// With a local whose destructor may throw (the result is kept against
@@ -1834,7 +1849,7 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 		if (returned_local_ == nullptr || e->kind != syntax::ExprKind::Id || e->facts->entity != returned_local_)
 		{
 			made.storage = result_destination_;
-			if(!lowering_.expected_provider_||!lower_expected_provider_return(stmt,returned,result_destination_))
+			if(!lowering_.expected_provider_||!(selected_provider=lower_expected_provider_return(stmt,returned,result_destination_)))
                     initialize_result(*stmt.value, conversion, returned, result_destination_, stmt.location);
 		}
 	}
@@ -1848,6 +1863,12 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 		made.storage = inst.ops[0];
 		initialize_result(*stmt.value, conversion, returned, address_of(place), stmt.location);
 	}
+    if(observe_provider&&selected_provider) {
+        event.after_fields=builder_.body().instructions.size();
+        event.cleanup_fields=cleanups_.size();
+        event.throwing_local=throwing_local;
+        if(made.storage.is(lowir::ValueKind::Temp))event.destination=made.storage.index;
+    }
 	passing_empty_ = saved_empty;
 	destroy_temporaries(first);
 	// So kept, the landing of the region constructing the result (not a
@@ -1861,7 +1882,14 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 	defer_landings_ = saved_defer;
 	result_here_ = saved_here;
 	const bool saved_returning = returning_result_;
-	if (made.storage.kind != lowir::ValueKind::None && needs_destruction(result))
+    const bool result_destruction=made.storage.kind!=lowir::ValueKind::None&&needs_destruction(result);
+    if(observe_provider&&selected_provider) {
+        event.after_cleanup=builder_.body().instructions.size();
+        event.cleanup_closed=cleanups_.size();event.active_closed=full_expression_;
+        event.result_destruction=result_destruction;
+        event.other_cleanup=saved_returning||!chain_blocks_.empty()||!lexical_pending_.empty();
+    }
+	if (result_destruction)
 	{
 		returned_result_ = made;
 		returning_result_ = true;
@@ -1884,6 +1912,45 @@ void FunctionLowering::class_return(const syntax::ValueStmt& stmt, const sema::T
 		}
 	}
 	returning_result_ = saved_returning;
+    if(observe_provider&&selected_provider) {
+        // Read actual selected dtor/owner facts while the same graph is
+        // live. No new lookup/demand or change to ordinary cleanup.
+        const sema::NativeExpectedProviderReturn* source=nullptr;
+        for(const auto& p:lowering_.expected_provider_->returns)
+            if(p.function==function_&&p.statement==&stmt)source=&p;
+        event.symbol=lowering_.existing_function_symbol(function_);
+        event.source_identity=source&&source->result==returned;
+        if(event.source_identity) {
+            const auto* u=source->storage?sema::ClassOf(source->storage->type):nullptr;
+            const auto* rec=u&&u->members&&u->members->next&&u->members->next->variable?
+                sema::ClassOf(u->members->next->variable->type):nullptr;
+            const auto* owner=source->inner&&source->inner->owner?source->inner->owner->entity:nullptr;
+            const auto* unexpected=owner&&owner->kind==sema::EntityKind::Class?
+                static_cast<const sema::ClassEntity*>(owner):nullptr;
+            const sema::ClassEntity* classes[]={returned,u,rec,unexpected};
+            const unsigned n=source->enumerator?4:3;
+            for(unsigned i=0;i<n;++i) {
+                const auto* cls=classes[i];const auto* d=source->dtors[i];
+                if(!cls||!cls->complete||!d||cls->destructor!=d||d->owner!=cls->scope||
+                   !d->destructor||!d->defined||!d->trivial||d->deleted||d->is_virtual||!d->nothrow) {
+                    event.source_identity=false;break;
+                }
+                event.destructor_symbols[i]=lowering_.existing_function_symbol(d);
+                ++event.destructor_checks;
+            }
+            if(!source->enumerator&&(unexpected||source->dtors[3]))event.source_identity=false;
+        }
+        event.cleanup_returned=cleanups_.size();event.temporaries_returned=temporaries_made_;
+        event.other_cleanup=event.other_cleanup||!chain_blocks_.empty()||!lexical_pending_.empty();
+        event.terminated=terminated_;
+        const auto& body=builder_.body();
+        if(!body.instructions.empty()&&body.instructions.back().op==lowir::Opcode::Return)
+            event.returned=static_cast<lowir::InstId>(body.instructions.size()-1);
+        auto& rows=lowering_.program_sites_->providers;
+        if(!rows.empty()&&rows.back().symbol==event.symbol&&!rows.back().lifetime.observed) {
+            event.observed=true;rows.back().lifetime=event;
+        }
+    }
 }
 
 void FunctionLowering::initialize_result(const syntax::Expr& expr, const sema::Conversion* conversion,

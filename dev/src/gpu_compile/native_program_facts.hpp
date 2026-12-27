@@ -13,6 +13,22 @@ struct NativeProgramFieldSite {
     uint64_t offset=0;
     unsigned width=0, depth=0;
 };
+// Actual normal provider full-expression event. No graph pointer or
+// caller/exceptional lifetime contract. The diagnostic proof consumes
+// this only alongside the independently checked complete provider body.
+struct NativeProgramProviderLifetime {
+    lowir::SymbolId symbol=lowir::kNoId;
+    lowir::TempId destination=lowir::kNoId;
+    lowir::InstId first=lowir::kNoId,after_begin=lowir::kNoId,
+        after_fields=lowir::kNoId,after_cleanup=lowir::kNoId,returned=lowir::kNoId;
+    size_t cleanup_first=0,cleanup_fields=0,cleanup_closed=0,cleanup_returned=0;
+    uint32_t temporaries_first=0,temporaries_returned=0;
+    unsigned destructor_checks=0;
+    std::array<lowir::SymbolId,4> destructor_symbols{lowir::kNoId,lowir::kNoId,lowir::kNoId,lowir::kNoId};
+    bool observed=false,source_identity=false,active_before=false,region=false,active_begin=false,
+        active_closed=false,shared=false,returned_local=false,throwing_local=false,result_destruction=false,
+        other_cleanup=false,terminated=false,exceptions=false;
+};
 struct NativeProgramProviderSite {
     lowir::SymbolId symbol=lowir::kNoId;
     lowir::SlotId parameter=lowir::kNoId;
@@ -22,6 +38,7 @@ struct NativeProgramProviderSite {
     uint64_t enum_bits=0; // Actual selected typed enumerator, only for error.
     unsigned count=0;
     std::array<NativeProgramFieldSite,3> stores{};
+    NativeProgramProviderLifetime lifetime;
 };
 struct NativeProgramReadSite {
     lowir::SymbolId caller=lowir::kNoId,callee=lowir::kNoId;

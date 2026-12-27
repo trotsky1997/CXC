@@ -2464,3 +2464,42 @@ original15663B rc1 source344:25 no member3.043032239s. SDK report
 path fixture actual first ordinary rc1 4.164662652s native_functional24:9
 static assertion, no object/link/target/Strict/main; pending full.
 No complete Native generation or generic final proof.
+
+
+### CP109: actual provider-local full-expression lifetime witness
+
+Actual independent prior CP108 source-set32750B, exact8 differing,
+actual isolated422615B (canonical combined422762B untouched);
+maintenance8 CXX/link1 21.021539474s compiler37224960B stamps3,
+SDK37952082B .655292610s. Host actual2 shapes+27 mutations PASS
+compile-link1.583679058s31944B target0 .014463827s. Three real
+diagnostic controls: provider rc1 .280786959s pending3, lifetime
+closures3/destructors11/returns3, regions0/materialized0/cleanup0,
+all validatedLowIR/Machine/Object/ABI false. Explicit local lifetime
+and physical observations/no final proof, physical machine/ELF/ABI
+and return lifetime/runtime proof remain unsupported. Extra
+.257815144s/wrong layout .261605777s rc1 pending3 lifetime all0,
+prior diagnostics. No emitted object, caller/exceptional/runtime
+or final ABI/lifetime admission.
+Actual standalone default partition append3/3 same CP98,
+fixture90928B/83 IDs332001B, internal17obj2011reloc61824B target42,
+16 defaults32 distinct payloads,33 paired maps4743B zero append
+window maps, exact19 existing canonical dependencies byte equal
+configured. Helper/fixture/direct observer/doc verified. Actual
+production45275B crossed all three default append sites then
+source815 std::sort undeclared rc1 2.876378871s no artifact,
+production/causal observer pending. Actual same CP103 four CPU/
+splice/state/whitespace originals accepted116688/41160/59392/
+40680B11.022398239s total, pending link. Actual Cpp2 guarded
+resize boundary passed original15664B source366:33 no viable
+call rc1 2.535595241s, no output/full formatter.
+Corrected standalone SDK report paths real ordinary4/4 on immutable
+CP108: compile4.545967721s ELF437560B111 deps1375790B/2921 probes,
+link1.581976507s17obj5200reloc131472B target42 .621360533s,
+actual2/36 all38,487 matched maps32731B, typed requested0/work0,
+Strict refusal3.375021749s. Fixture includes existing descriptor
+text/filesystem only, production SDK discovery absent. Actual
+original Strict entry crossed134 then native_sdk_discovery.hpp144
+invalid comparison both const vector<string> lvalue rc1
+4.295756670s no artifact/safety/link/target. Production pending.
+No complete Native generation.

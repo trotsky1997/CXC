@@ -22,6 +22,7 @@
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
 #include "gpu_compile/native_strict_expected_provider_data.hpp"
 #include "gpu_compile/native_strict_expected_provider_returns.hpp"
+#include "gpu_compile/native_strict_expected_provider_lifetime.hpp"
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "native/object/native_strict_expected_provider_machine.hpp"
 #include "native/object/native_strict_expected_provider_layout.hpp"
@@ -4236,6 +4237,15 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!lowir::validate_constructed_program(program,invalid))
                 return fail("invalid LowIR before machine selection: "+lowir::describe(program,invalid));
             ++strict.expected_provider_selection_structural;
+            const auto lifetime=cxc::gpu_compile::observe_strict_expected_provider_lifetime(program,witness.identities,witness.sites);
+            if(!lifetime.observed())
+                return fail("expected provider diagnostic local lifetime refusal: "+std::string(lifetime.error));
+            strict.expected_provider_lifetime_closures=lifetime.closures;
+            strict.expected_provider_lifetime_destructors=lifetime.destructors;
+            strict.expected_provider_lifetime_returns=lifetime.returns;
+            strict.expected_provider_lifetime_regions=lifetime.regions;
+            strict.expected_provider_lifetime_materialized=lifetime.materialized;
+            strict.expected_provider_lifetime_cleanup_entries=lifetime.cleanup_entries;
             // Exactly the three source-backed numeric own definitions.
             // This local stats instance is not an ordinary or final Strict
             // ABI grant, and no call contract is created.
@@ -4344,7 +4354,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.expected_provider_decoded_layout_items=reread.items;
             strict.expected_provider_decoded_layout_bytes=reread.bytes;
             strict.expected_provider_decoded_layout_alignment=reread.alignment;
-            return fail("expected provider diagnostic readonly data and ELF roundtrip observed; no final proof");
+            return fail("expected provider diagnostic local lifetime and physical observations; no final proof");
         }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {
