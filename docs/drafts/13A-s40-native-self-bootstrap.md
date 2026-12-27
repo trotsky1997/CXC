@@ -1333,3 +1333,37 @@ no object/link/target. Diagnostic and boundary observers/docs are
 evidence only of the current Hosted-incomplete source, not independently
 verified product; exact full actual source/fixture held separately.
 No new physical/ABI proof, no full Native generation.
+
+
+### CP63: exact pre-optimization witness only, selected string view and back inserter
+
+Actual 17 distinct changed source paths, six CXX+link22.288298814s,
+compiler36515320B, three unchanged stamps; matching selected install
+.690925525s/37208615B shared52/vector4 unchanged. Actual maintenance
+host mutation14 target0 compile-link2.687071667s/image1207240B,
+target .008478310s; report unit1.623635373s/163144B target0 .070192689s.
+Actual exact source positive .230575439s rc1 sole pending machine/ABI,
+validatedLowIR true, plan1/regions4/loads2/stores2/read2/compare2,
+fields4/4/int2/2 enum1+wide1, CFG7blocks38instr39nodes38edges.
+Six genuine negative diagnostics zero new pending and no LowIR; no
+objects, machine/ABI proof or Strict runtime admission.
+
+Actual starts_with direct6/6 and installed3/3,16 assertions, zero
+allocation, actual target42; back_inserter direct5/5 and installed3/3,
+counted7 attempts4copy2move1 exception,13 matched maps/releases919B,
+actual target42. Actual one original layout advanced to prev.back()
+line392:38 missing member, rc1 2.373157533s; actual one original main
+advanced to json.hpp13588:24 std::is_base_of undeclared nested-name,
+rc1 4.162238821s. No objects/link/target.
+Original lexical hints actual2.588228406s rc1 vector emplace_back
+missing source33, separate incomplete2. Original NameTable compiled
+51184B in 1.635596147s, two genuine constructor exports, one project
+Arena::allocate_slow import, separate compile-accepted/API-pending2.
+
+Cumulative actual Hosted formatter role/inline/flat/gap/compact contract
+corrections now pass all four targeted real tests (cpp2-contract-layout,
+cpp2-function-contracts, cpp-contract-layout and cpp2-layout) target0;
+retained19 objects/audit3734 dependencies and two fresh product objects.
+Prior actual failed assertions preserved as separate historical receipts.
+This is bounded Hosted maintenance only, no full Native formatter or
+full Native generation.

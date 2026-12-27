@@ -64,6 +64,9 @@ struct NativeStrictReport {
     std::size_t unexpected_source_guides=0,unexpected_source_destinations=0,unexpected_source_reads=0,unexpected_source_enrollments=0;
     std::size_t unexpected_source_guide_declarations=0,unexpected_source_guide_selections=0,unexpected_source_demands=0;
     std::size_t unexpected_source_rule_primaries=0,unexpected_source_rule_guides=0,unexpected_source_rule_aliases=0,unexpected_source_rule_owners=0,unexpected_source_rule_reads=0;
+    bool unexpected_lowir_pending=false;
+    std::size_t unexpected_lowir_plans=0,unexpected_lowir_regions=0,unexpected_lowir_loads=0,unexpected_lowir_stores=0;
+    std::size_t unexpected_lowir_getter_reads=0,unexpected_lowir_compares=0;
     std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
     std::size_t type_only_forward_alias_checks=0;
     std::size_t type_only_void_pack_alias_checks=0;
@@ -155,7 +158,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return source_accepted() &&
+    bool checked_body_and_object() const { return !unexpected_lowir_pending && source_accepted() &&
         array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
         array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
         array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
@@ -391,6 +394,13 @@ struct NativeStrictReport {
             << ",\"unexpectedSourceRuleAliases\":" << unexpected_source_rule_aliases
             << ",\"unexpectedSourceRuleOwners\":" << unexpected_source_rule_owners
             << ",\"unexpectedSourceRuleReads\":" << unexpected_source_rule_reads
+            << ",\"unexpectedLowirPending\":" << (unexpected_lowir_pending?"true":"false")
+            << ",\"unexpectedLowirPlans\":" << unexpected_lowir_plans
+            << ",\"unexpectedLowirRegions\":" << unexpected_lowir_regions
+            << ",\"unexpectedLowirLoads\":" << unexpected_lowir_loads
+            << ",\"unexpectedLowirStores\":" << unexpected_lowir_stores
+            << ",\"unexpectedLowirGetterReads\":" << unexpected_lowir_getter_reads
+            << ",\"unexpectedLowirCompares\":" << unexpected_lowir_compares
             << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
             << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
             << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks

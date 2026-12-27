@@ -109,6 +109,7 @@ class Check {
     const NativeStrictSummarySet* summaries_;
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
+    bool unexpected_observe_lowir_=false;
     uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
     const FunctionEntity* allocation_provider_=nullptr;
     const FunctionEntity* release_provider_=nullptr;
@@ -2849,9 +2850,9 @@ class Check {
     }
 public:
     explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
-        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr)
+        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false)
         :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),allocation_role_(allocation_role),
-         unexpected_enrolled_(unexpected){}
+         unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         // Exact observed value demand consumption is not a runtime
@@ -2965,9 +2966,11 @@ public:
                out_.unexpected_source_rule_aliases!=2||unexpected_alias_mask_!=3||
                out_.unexpected_source_rule_owners!=1||out_.unexpected_source_rule_reads!=2||unexpected_read_mask_!=3)
                 unknown(UINT32_MAX,"unexpected local source rule reconciliation failed");
-            // Deliberately still refuses, even when all source identities
-            // match. Driver regions/CFG/physical/ABI are not yet integrated.
-            unknown(unexpected_enrolled_->initializer->location,
+            // Only the explicitly selected internal driver witness may
+            // advance a fully reconciled source without findings. This is
+            // never final admission; the driver must stop before machine.
+            if(unexpected_observe_lowir_&&out_.findings.empty())out_.unexpected_lowir_pending=true;
+            else unknown(unexpected_enrolled_->initializer->location,
                 "unexpected local source rules checked; physical and ABI proof remain unsupported");
         }
         if(allocation_role_&&!out_.provisional_allocation.function)
@@ -3003,7 +3006,7 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tr
 }
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
-    const NativeStrictUnexpectedPlan& exact) {
-    return Check(graph,edition,analyzer,nullptr,nullptr,&exact).run(tree,builtin_begin,builtin_end);
+    const NativeStrictUnexpectedPlan& exact,bool observe_lowir) {
+    return Check(graph,edition,analyzer,nullptr,nullptr,&exact,observe_lowir).run(tree,builtin_begin,builtin_end);
 }
 }

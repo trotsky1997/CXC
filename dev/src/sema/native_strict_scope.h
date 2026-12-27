@@ -43,6 +43,7 @@ struct NativeStrictUnexpectedPlan {
     const FunctionEntity* getter=nullptr;
     const DataMember* parent=nullptr;
     const DataMember* fields[2]={};
+    const syntax::Expr* source_initializer=nullptr;
     const syntax::Expr* initializer=nullptr;
     const syntax::Expr* argument=nullptr;
     const syntax::Expr* getter_calls[2]={};
@@ -58,6 +59,7 @@ struct NativeStrictScopeResult
 {
     std::vector<NativeStrictScopeFinding> findings;
     std::vector<NativeStrictUnexpectedPlan> unexpected_local_plans;
+    bool unexpected_lowir_pending=false;
     NativeAllocationSourceIdentity provisional_allocation;
     std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
@@ -148,5 +150,5 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                const NativeAllocationRoleSource* allocation_role=nullptr);
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
-    const NativeStrictUnexpectedPlan& exact);
+    const NativeStrictUnexpectedPlan& exact,bool observe_lowir=false);
 }

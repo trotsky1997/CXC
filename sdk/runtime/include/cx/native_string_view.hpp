@@ -104,6 +104,17 @@ public:
         }
         return count_<other.count_?-1:count_>other.count_?1:0;
     }
+    constexpr bool starts_with(basic_string_view prefix) const noexcept {
+        if(prefix.count_>count_)return false;
+        // Empty prefix succeeds without dereferencing either extent.
+        for(size_t i=0;i<prefix.count_;++i)
+            if(!traits_type::eq(pointer_[i],prefix.pointer_[i]))return false;
+        return true;
+    }
+    constexpr bool starts_with(const char* prefix) const noexcept {
+        // Reuse the actual checked NUL-terminated constructor.
+        return starts_with(basic_string_view(prefix));
+    }
     constexpr bool ends_with(basic_string_view suffix) const noexcept {
         if(suffix.count_>count_)return false;
         // The empty suffix succeeds even for the null/default view.

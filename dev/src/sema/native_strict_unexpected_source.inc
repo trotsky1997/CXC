@@ -292,7 +292,7 @@
                 NativeStrictUnexpectedPlan plan;
                 plan.function=fn;plan.source=sv;plan.destination=dv;plan.constructor=ctor;plan.copy=copy;
                 plan.getter=getter;plan.parent=outer;plan.fields[0]=(*fields)[0];plan.fields[1]=(*fields)[1];
-                plan.initializer=di;plan.argument=arg;
+                plan.source_initializer=si;plan.initializer=di;plan.argument=arg;
                 plan.primary_pattern=x.pattern;plan.guide_written=declared->declaration;
                 plan.guide_declaration=guide->declared;plan.guide_selected=guide->selected;
                 bool valid=true;

@@ -3,6 +3,7 @@
 #include <cx/iterator_core.hpp>
 #include <cx/utility_core.hpp>
 namespace std {
+using cx::rt::output_iterator_tag;
 using cx::rt::input_iterator_tag;
 using cx::rt::forward_iterator_tag;
 using cx::rt::bidirectional_iterator_tag;
@@ -31,6 +32,35 @@ template<class T, decltype(sizeof(0)) N>
 constexpr T* begin(T (&owner)[N]) noexcept { return owner; }
 template<class T, decltype(sizeof(0)) N>
 constexpr T* end(T (&owner)[N]) noexcept { return owner+N; }
+
+// Actual append adapter borrows one live lvalue owner. It owns no
+// separate storage or cursor position: assignment is one push_back,
+// dereference and increment do not mutate the container.
+template<class Container> class back_insert_iterator {
+protected:
+    Container* container;
+public:
+    using iterator_category=output_iterator_tag;
+    using value_type=void;
+    using difference_type=typename iterator_traits<char*>::difference_type;
+    using pointer=void;
+    using reference=void;
+    using container_type=Container;
+    constexpr explicit back_insert_iterator(Container& owner) noexcept
+        : container(__builtin_addressof(owner)) {}
+    constexpr back_insert_iterator& operator=(const typename Container::value_type& item) {
+        container->push_back(item);return *this;
+    }
+    constexpr back_insert_iterator& operator=(typename Container::value_type&& item) {
+        container->push_back(cx::rt::move(item));return *this;
+    }
+    constexpr back_insert_iterator& operator*() noexcept {return *this;}
+    constexpr back_insert_iterator& operator++() noexcept {return *this;}
+    constexpr back_insert_iterator operator++(int) noexcept {return *this;}
+};
+template<class Container> constexpr back_insert_iterator<Container> back_inserter(Container& owner) noexcept {
+    return back_insert_iterator<Container>(owner);
+}
 
 // Actual output adapter: every assignment inserts one owned value.
 // No inferred range traversal or separate buffer.

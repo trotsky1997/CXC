@@ -18,6 +18,7 @@
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
+#include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -2356,7 +2357,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     // independently checks every declaration and body.
                     const auto exact=result.unexpected_local_plans[0];
                     result=sema::CheckNativeStrictUnexpectedSourceRules(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
-                        graph,options.cxx_edition,analyzer,exact);
+                        graph,options.cxx_edition,analyzer,exact,true);
+                    if(result.unexpected_lowir_pending) {
+                        if(strict->unexpected_lowir_pending||!result.findings.empty()||
+                           result.unexpected_local_plans.size()!=1||!(result.unexpected_local_plans[0]==exact))
+                            throw InvocationError("unexpected local witness lacks unique reconciled source plan");
+                        strict->unexpected_lowir_pending=true;
+                        unexpected_plan=exact;
+                        // This owner is not a generic wide record: only
+                        // its actual private-parent leaves will be mapped.
+                        result.checked_objects.push_back({exact.function,exact.destination});
+                    }
                 }
                 if(invocation.provisional_runtime) {
                     provisional_source=result.provisional_allocation;
@@ -2920,6 +2931,106 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if(it->second.slot)strict->findings.push_back({"CXN0001","duplicate lowered mixed union owner slot",path,0,0,true});
                     else it->second.slot=&o;
                 }
+
+                // The pending witness joins the source plan to actual
+                // emitted function, object slots, typed comparisons and
+                // the independent preoptimization transfer checker.
+                cxc::gpu_compile::UnexpectedLocalLowirInput unexpected_input;
+                const lower::ProgramLowering::ObjectSlotIdentity* unexpected_source_slot=nullptr;
+                const lower::ProgramLowering::ObjectSlotIdentity* unexpected_destination_slot=nullptr;
+                const auto unexpected_error=[&](const std::string& message) {
+                    strict->findings.push_back({"CXN0001",message,path,0,0,true});
+                };
+                if(unexpected_plan) {
+                    const auto& p=*unexpected_plan;
+                    const auto fn=emitted_entities.find(p.function);
+                    const auto& program=lowering.program();
+                    bool ok=emitted.size()==1&&checked_functions.size()==1&&checked_functions[0]==p.function&&
+                        fn!=emitted_entities.end()&&fn->second<program.functions.size()&&
+                        program.functions[fn->second].body&&object_slots.size()==2&&
+                        integer_operations.size()==2&&integer_candidates.size()==2&&
+                        p.source&&p.destination&&p.source_initializer&&p.source_initializer->kind==syntax::ExprKind::BracedInit&&
+                        p.parent&&p.parent->variable&&p.fields[0]&&p.fields[1]&&
+                        p.fields[0]->variable&&p.fields[1]->variable;
+                    if(ok)for(const auto& slot:object_slots) {
+                        if(slot.body!=program.functions[fn->second].body.get()||slot.slot>=slot.body->slots.size()||
+                           slot.body->slots[slot.slot].type!=lowir::Type::object(16,3)){ok=false;break;}
+                        if(slot.variable==p.source&&!unexpected_source_slot)unexpected_source_slot=&slot;
+                        else if(slot.variable==p.destination&&!unexpected_destination_slot)unexpected_destination_slot=&slot;
+                        else {ok=false;break;}
+                    }
+                    ok=ok&&unexpected_source_slot&&unexpected_destination_slot&&
+                       unexpected_source_slot->slot!=unexpected_destination_slot->slot;
+                    if(ok) {
+                        unexpected_input.source=unexpected_source_slot->slot;
+                        unexpected_input.destination=unexpected_destination_slot->slot;
+                        const auto& init=static_cast<const syntax::BracedInitList&>(*p.source_initializer);
+                        const auto* record=sema::ClassOf(p.source->type);
+                        const auto* owner=sema::ClassOf(p.destination->type);
+                        const auto* en=p.fields[0]->variable->type&&
+                            p.fields[0]->variable->type->kind==sema::TypeKind::Enum?
+                            static_cast<const sema::EnumEntity*>(p.fields[0]->variable->type->entity):nullptr;
+                        const auto* u=p.fields[1]->variable->type;
+                        ok=init.elements.size==2&&record&&owner&&record->key==TokenKind::KW_STRUCT&&owner->key==TokenKind::KW_CLASS&&
+                            record->layout==sema::FactState::Done&&owner->layout==sema::FactState::Done&&
+                            record->size==16&&owner->size==16&&record->alignment==8&&owner->alignment==8&&
+                            record->member_count==2&&owner->member_count==1&&owner->members==p.parent&&!p.parent->next&&
+                            !p.parent->ordinal&&!p.parent->offset&&p.parent->access==sema::Access::Private&&
+                            p.parent->variable->owner==owner->scope&&p.parent->variable->type->canonical==p.source->type->canonical&&
+                            record->members==p.fields[0]&&p.fields[0]->next==p.fields[1]&&!p.fields[1]->next&&
+                            !p.fields[0]->ordinal&&p.fields[1]->ordinal==1&&!p.fields[0]->offset&&p.fields[1]->offset==64&&
+                            p.fields[0]->access==sema::Access::Public&&p.fields[1]->access==sema::Access::Public&&
+                            en&&en->defined&&en->scoped&&en->fixed&&en->underlying&&
+                            en->underlying->kind==sema::TypeKind::Fundamental&&
+                            en->underlying->fundamental==FundamentalType::UnsignedChar&&
+                            en->underlying->target==target_model::Target::Linux&&
+                            u&&!u->cv&&u->kind==sema::TypeKind::Fundamental&&u->target==target_model::Target::Linux&&
+                            u->fundamental==FundamentalType::UnsignedLongInt&&FundamentalTypeSize(u->fundamental,u->target)==8&&
+                            lowering.storage_type(p.fields[0]->variable->type)==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                            lowering.storage_type(u)==lowir::Type::scalar(lowir::TypeKind::I64);
+                        for(unsigned j=0;ok&&j<2;++j) {
+                            const auto* initial=init.elements[j];
+                            const auto* cmp=p.comparisons[j];
+                            if(!initial||!initial->facts||!initial->facts->type||!cmp||cmp->kind!=syntax::ExprKind::Binary) {ok=false;break;}
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*cmp);
+                            const auto* rhs=b.right;
+                            const auto* field=p.fields[j]->variable->type;
+                            if(b.left!=p.leaves[j]||!rhs||!rhs->facts||!rhs->facts->type||
+                               initial->facts->type->canonical!=field->canonical||rhs->facts->type->canonical!=field->canonical||
+                               (b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)) {ok=false;break;}
+                            const auto literal_bits=[&](const syntax::Expr* x,uint64_t& bits) {
+                                if(!x->facts||x->facts->category!=sema::ValueCategory::PRValue)return false;
+                                if(j==0) {
+                                    const auto* e=x->facts->entity;
+                                    if(!e||e->kind!=sema::EntityKind::Enumerator||e->type->canonical!=field->canonical)return false;
+                                    bits=static_cast<const sema::EnumeratorEntity*>(e)->value.bits;return bits<=UINT8_MAX;
+                                }
+                                if(x->kind!=syntax::ExprKind::Literal||x->facts->entity)return false;
+                                const auto& literal=static_cast<const syntax::LiteralExpr&>(*x);
+                                if(literal.floating||literal.imaginary||literal.bit_int||literal.has_string_value)return false;
+                                bits=x->facts->value;return true;
+                            };
+                            if(!literal_bits(initial,unexpected_input.initial_bits[j])||
+                               !literal_bits(rhs,unexpected_input.compare_bits[j])){ok=false;break;}
+                            unexpected_input.predicates[j]=b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne;
+                            for(const auto& op:integer_operations)if(op.expression==cmp) {
+                                if(unexpected_input.comparisons[j]!=lowir::kNoId||op.body!=unexpected_source_slot->body)ok=false;
+                                else unexpected_input.comparisons[j]=op.instruction;
+                            }
+                        }
+                    }
+                    if(!ok)unexpected_error("unexpected local LowIR witness lacks exact typed owner/field/literal/slot identity");
+                    else {
+                        const auto proof=cxc::gpu_compile::check_unexpected_local_lowir(*unexpected_source_slot->body,unexpected_input);
+                        if(!proof.accepted())unexpected_error(proof.error.empty()?"unexpected local LowIR transfer incomplete":proof.error);
+                        else {
+                            ++strict->unexpected_lowir_plans;
+                            strict->unexpected_lowir_regions+=proof.regions;
+                            strict->unexpected_lowir_loads+=proof.loads;strict->unexpected_lowir_stores+=proof.stores;
+                            strict->unexpected_lowir_getter_reads+=proof.getter_reads;strict->unexpected_lowir_compares+=proof.compares;
+                        }
+                    }
+                }
                 std::unordered_map<uint32_t,std::unordered_set<lowir::InstId>> unique_integer;
                 for(const auto& actual:integer_operations) {
                     const auto e=pending_integer.find(actual.expression);
@@ -3078,6 +3189,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             // enum member and its observed slot/field/load chain.
                             const bool param_lhs=param&&param->kind==sema::EntityKind::Parameter&&param->owner==e->second->scope;
                             const auto record_lhs=[&]() -> bool {
+                                if(unexpected_plan&&actual.expression==unexpected_plan->comparisons[0]) {
+                                    if(strict->unexpected_lowir_plans!=1||!unexpected_destination_slot||
+                                       actual.instruction!=unexpected_input.comparisons[0])return false;
+                                    enum_record_slot=unexpected_destination_slot->slot;mixed_nested_enum=true;return true;
+                                }
                                 if(mixed_origin.applies) {
                                     if(!mixed_origin.valid||!mixed_origin.nested)return false;
                                     enum_record_slot=mixed_origin.slot;mixed_nested_enum=true;return true;
@@ -3160,7 +3276,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
                             const bool signed_cmp=signed_wide(lhs)&&signed_wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
                             valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags&&
-                                (!mixed_origin.applies||mixed_origin.valid);
+                                (!mixed_origin.applies||mixed_origin.valid)&&
+                                (!unexpected_plan||actual.expression!=unexpected_plan->comparisons[1]||
+                                 (strict->unexpected_lowir_plans==1&&actual.instruction==unexpected_input.comparisons[1]));
                             if(signed_cmp) {
                                 using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
                                 switch(b.op) {case TokenKind::OP_LT:expected=C::Lt;break;case TokenKind::OP_LE:expected=C::Le;break;
@@ -3317,6 +3435,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
                     auto& dest=(*strict_objects)[e->second];
+                    if(unexpected_plan&&o.variable==unexpected_plan->destination) {
+                        const auto& p=*unexpected_plan;
+                        if(strict->unexpected_lowir_plans!=1||!unexpected_destination_slot||
+                           unexpected_destination_slot!=&o||physical!=lowir::Type::object(16,3)||
+                           cls->members!=p.parent||!p.fields[0]||!p.fields[1]) {
+                            object_error("unexpected local physical owner lacks exact transfer witness");continue;
+                        }
+                        // Only the independently witnessed nested scalar
+                        // cells, never the full private record/padding.
+                        dest.push_back({o.slot,0,lowir::Type::scalar(lowir::TypeKind::U8),
+                            p.fields[0]->variable->name->spelling,false,true});
+                        dest.push_back({o.slot,8,lowir::Type::scalar(lowir::TypeKind::I64),
+                            p.fields[1]->variable->name->spelling,false,true});
+                        objects.erase(it);continue;
+                    }
                     const auto mixed=mixed_owners.find(o.variable);
                     if(mixed!=mixed_owners.end()) {
                         // Re-establish actual active-alternative layout from
@@ -3852,6 +3985,20 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
+            if(strict.unexpected_lowir_pending) {
+                // Deliberately stop before machine/ABI/object publication
+                // even after the existing CFG/initialization/integer rules.
+                const bool complete=strict.unexpected_lowir_plans==1&&strict.unexpected_lowir_regions==4&&
+                    strict.unexpected_lowir_loads==2&&strict.unexpected_lowir_stores==2&&
+                    strict.unexpected_lowir_getter_reads==2&&strict.unexpected_lowir_compares==2&&
+                    strict.object_memory_regions==4&&strict.object_field_reads==4&&strict.object_field_writes==4&&
+                    strict.integer_rule_checks==2&&strict.integer_rule_proved==2&&
+                    strict.enum_lowir_comparisons==1&&strict.wide_lowir_comparisons==1;
+                strict.findings.push_back({"CXN0001",complete?
+                    "unexpected local LowIR and CFG witness checked; machine and ABI proof remain unsupported":
+                    "unexpected local LowIR and CFG witness reconciliation failed",input->name,0,0,true});
+                return strict_result(invocation,strict);
+            }
             if(invocation.provisional_runtime) {
                 const auto& ids=strict.provisional_allocation;
                 if(!strict.provisional_lowir.covered()) {
