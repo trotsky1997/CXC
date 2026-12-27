@@ -1,4 +1,5 @@
 #include "target/target.h"
+#include <initializer_list>
 
 namespace target {
 

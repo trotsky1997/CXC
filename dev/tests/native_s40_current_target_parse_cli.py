@@ -13,7 +13,7 @@ prior=a.prior_target.resolve(strict=True);old=load(prior/"observation.json")
 demand="_ZN6target5parseERKSsRN12target_model6TargetE"
 assert old["argv"][0]==str(driver) and old["rc"]==0 and old["objectBytes"]==(prior/"actual.obj").stat().st_size==12536
 assert demand in old["namedPhysicalImports"] and re.search(r"\bUND[ \t]+"+re.escape(demand)+r"$",(prior/"physical-symbols.txt").read_text(),re.M)
-src=root/"dev/src/target/target.cpp";assert src.stat().st_size==1875
+src=root/"dev/src/target/target.cpp";assert src.stat().st_size==1904
 hist=[x for x in load(a.historical_receipt)["sourceInventory"] if x["relative"]=="dev/src/target/target.cpp"]
 assert len(hist)==1 and hist[0]["flags"]==[]
 out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -25,7 +25,7 @@ argv=[str(driver),"--backend=native","--target=linux","--compile-device=cpu","-s
 env={**os.environ,"LC_ALL":"C","NO_COLOR":"1","PATH":str(driver.parent)}
 for k in ("CX_CXX","CX_SCANNER","GCC_EXEC_PREFIX","COMPILER_PATH","CPATH","C_INCLUDE_PATH","CPLUS_INCLUDE_PATH","LIBRARY_PATH","LD_LIBRARY_PATH"):env.pop(k,None)
 ob={"scope":"ordinary-native-current-target-parse-owner","selectedSdk":str(sdk),"compilerBytes":driver.stat().st_size,
-    "source":str(src),"sourceBytes":1875,"sourceRole":hist[0]["id"],"priorTarget":str(prior),"demand":demand,"argv":argv,
+    "source":str(src),"sourceBytes":1904,"sourceRole":hist[0]["id"],"priorTarget":str(prior),"demand":demand,"argv":argv,
     "attempted":1,"linkActions":0,"targetActions":0,"strictClaim":False}
 def save():(out/"observation.json").write_text(json.dumps(ob,indent=2)+"\n")
 save();trace=out/"compile.trace";start=time.monotonic_ns()
@@ -47,6 +47,8 @@ physical=set()
 for x in d["inputs"]:
     p=Path(x["path"]);st=p.stat();assert (st.st_dev,st.st_ino,st.st_size)==(x["device"],x["inode"],x["bytes"]);physical.add(p.resolve(strict=True))
 assert src in physical and src.with_suffix(".h") in physical
+initializer=sdk/"sysroot/usr/lib/cxc/freestanding-headers/include/initializer_list"
+assert initializer in physical and initializer.stat().st_size==1252
 assert all(x.is_relative_to(root/"dev") or x.is_relative_to(sdk/"sysroot") for x in physical)
 raw=subprocess.run(["/usr/bin/readelf","-Ws","-rW","-SW",obj],check=True,capture_output=True,text=True).stdout
 (out/"physical-symbols.txt").write_text(raw)

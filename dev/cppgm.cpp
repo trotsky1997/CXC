@@ -33,7 +33,7 @@
 #if CPPGM_TELEMETRY_ENABLED
 #include "support/peak_rss.h"
 #endif
-#include <iostream>
+#include "support/cppgm_counted_io.h"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -160,13 +160,7 @@ bool consume_joined_or_separate_option(
 
 int run_not_implemented_batch_mode()
 {
-	string line;
-	while (getline(cin, line))
-	{
-		(void)line;
-		cout << "EXIT_NOT_IMPLEMENTED" << endl;
-	}
-	return EXIT_SUCCESS;
+	return dump_bytes::not_implemented_batch(stdin,dump_bytes::stdout_sink()) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 void consume_emit_flag(vector<string>& args, const string& flag, EmitMode value, EmitMode& out)
@@ -939,17 +933,18 @@ void report_ast_stats(const string& path, const syntax::SyntaxUnit& unit, double
 	const syntax::ParserCounters parser = unit.counters();
 	const PreprocessorCounters preprocessor = unit.preprocessor_counters();
 	const auto peak_rss=cxc::support::peak_rss_kib();
-	cerr << "cppgm stats " << path << ": source_bytes=" << preprocessor.source_bytes
-		 << " pp_tokens=" << preprocessor.source_tokens << " invocations=" << preprocessor.expansion.invocations
-		 << " tokens=" << parser.tokens << " peak_window=" << parser.peak_window
-		 << " checkpoints=" << parser.checkpoints << " rewinds=" << parser.rewinds
-		 << " deferred_bodies=" << parser.deferred_bodies << " deferred_tokens=" << parser.deferred_tokens
-		 << " deferred_lambdas=" << parser.deferred_lambdas << " peak_run_bytes=" << parser.peak_run_bytes
-		 << " lookups=" << parser.lookups << " bindings=" << parser.bindings
-		 << " kept_searches=" << parser.kept_searches << " peak_nesting=" << parser.peak_nesting
-		 << " syntax_arena_bytes=" << parser.arena_bytes << " spelling_bytes=" << unit.spelling_bytes()
-		 << " pp_arena_bytes=" << preprocessor.arena_bytes << " parse_ms=" << parse_ms << " print_ms=" << print_ms
-		 << " peak_rss_kb=" << peak_rss << endl;
+	dump_bytes::write_report_line(dump_bytes::stderr_sink(),
+		"cppgm stats ", path, ": source_bytes=", preprocessor.source_bytes,
+		" pp_tokens=", preprocessor.source_tokens, " invocations=", preprocessor.expansion.invocations,
+		" tokens=", parser.tokens, " peak_window=", parser.peak_window,
+		" checkpoints=", parser.checkpoints, " rewinds=", parser.rewinds,
+		" deferred_bodies=", parser.deferred_bodies, " deferred_tokens=", parser.deferred_tokens,
+		" deferred_lambdas=", parser.deferred_lambdas, " peak_run_bytes=", parser.peak_run_bytes,
+		" lookups=", parser.lookups, " bindings=", parser.bindings,
+		" kept_searches=", parser.kept_searches, " peak_nesting=", parser.peak_nesting,
+		" syntax_arena_bytes=", parser.arena_bytes, " spelling_bytes=", unit.spelling_bytes(),
+		" pp_arena_bytes=", preprocessor.arena_bytes, " parse_ms=", dump_bytes::PhaseMilliseconds{parse_ms},
+		" print_ms=", dump_bytes::PhaseMilliseconds{print_ms}, " peak_rss_kb=", peak_rss);
 #endif
 }
 
@@ -976,13 +971,13 @@ int run_emit_ast_mode(vector<string> args)
 	for (const auto& path : invocation.inputs)
 		if (aliases_output(path))
 		{
-			cerr << "ERROR: AST output aliases source input: " << path << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: AST output aliases source input: ", path);
 			return EXIT_FAILURE;
 		}
 	driver::NativeOutputTransaction transaction(invocation.outfile);
 	if (!transaction.open())
 	{
-		cerr << "ERROR: cannot stage AST output: " << invocation.outfile << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage AST output: ", invocation.outfile);
 		return EXIT_FAILURE;
 	}
 	auto& out = transaction.output();
@@ -1002,7 +997,7 @@ int run_emit_ast_mode(vector<string> args)
 			{
 				if (unit->unsupported_module() == nullptr)
 				{
-					cerr << "ERROR: " << unit->error() << endl;
+					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit->error());
 					if (stats)
 						report_ast_stats(path, *unit, milliseconds_since(start), 0);
 					return EXIT_FAILURE;
@@ -1010,7 +1005,7 @@ int run_emit_ast_mode(vector<string> args)
 				unit.reset(new syntax::SyntaxUnit(preprocessors.for_input(path), path, true));
 				if (!unit->inspect_module_source(document, false))
 				{
-					cerr << "ERROR: " << unit->error() << endl;
+					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit->error());
 					return EXIT_FAILURE;
 				}
 				module_view = true;
@@ -1018,7 +1013,7 @@ int run_emit_ast_mode(vector<string> args)
 			for (const auto& header : unit->dependency_headers(true))
 				if (aliases_output(header))
 				{
-					cerr << "ERROR: AST output aliases included header: " << header << endl;
+					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: AST output aliases included header: ", header);
 					return EXIT_FAILURE;
 				}
 			const auto parse_ms = milliseconds_since(start);
@@ -1027,7 +1022,7 @@ int run_emit_ast_mode(vector<string> args)
 			    !(module_view?syntax::PrintModuleIntentDocument(document,out):syntax::PrintTranslationUnit(unit->tree(),out))||
 			    !dump_bytes::write_report(out,"end translation unit\n"))
 			{
-				cerr << "ERROR: cannot write staged AST output" << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot write staged AST output");
 				return EXIT_FAILURE;
 			}
 			if (stats)
@@ -1035,13 +1030,13 @@ int run_emit_ast_mode(vector<string> args)
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << path << ": " << e.what() << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", path, ": ", e.what());
 			return EXIT_FAILURE;
 		}
 	}
 	if (!transaction.commit())
 	{
-		cerr << "ERROR: cannot publish AST output: " << invocation.outfile << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot publish AST output: ", invocation.outfile);
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
@@ -1067,26 +1062,22 @@ void report_types_stats(const string& path, const syntax::SyntaxUnit& unit, cons
 {
 #if CPPGM_TELEMETRY_ENABLED
 	const auto peak_rss=cxc::support::peak_rss_kib();
-	cerr << "cppgm stats " << path << ": tokens=" << unit.counters().tokens << " scopes=" << graph.scopes
-		 << " bindings=" << graph.bindings << " entities=" << graph.entities << " types=" << graph.types.size()
-		 << " names=" << graph.names.names() << " lookups=" << graph.names.lookups()
-         << " type_intern_requests=" << graph.types.intern_requests()
-         << " type_intern_hits=" << graph.types.intern_hits()
-         << " type_intern_probes=" << graph.types.intern_probes()
-         << " name_find_calls=" << graph.names.name_find_calls()
-         << " name_find_fast_misses=" << graph.names.name_find_fast_misses()
-         << " name_find_probes=" << graph.names.name_find_probes()
-         << " namespace_visits=" << graph.names.namespace_visits()
-		 << " member_cache=" << graph.names.cached_member_lookups()
-		 << " parser_kept_searches=" << unit.counters().kept_searches
-		 << " constant_evaluations=" << graph.constant_evaluations << " constant_steps=" << graph.constant_steps
-		 << " constant_call_builds=" << graph.constant_call_builds
-		 << " constant_call_reuses=" << graph.constant_call_reuses
-		 << " function_order_builds=" << graph.function_order_builds
-		 << " function_order_reuses=" << graph.function_order_reuses
-		 << " syntax_arena_bytes=" << unit.counters().arena_bytes
-		 << " semantic_arena_bytes=" << graph.arena.bytes_reserved() << " parse_ms=" << parse_ms
-		 << " analyze_ms=" << analyze_ms << " print_ms=" << print_ms << " peak_rss_kb=" << peak_rss << endl;
+	dump_bytes::write_report_line(dump_bytes::stderr_sink(),
+		"cppgm stats ", path, ": tokens=", unit.counters().tokens,
+		" scopes=", graph.scopes, " bindings=", graph.bindings,
+		" entities=", graph.entities, " types=", graph.types.size(),
+		" names=", graph.names.names(), " lookups=", graph.names.lookups(),
+		" type_intern_requests=", graph.types.intern_requests(), " type_intern_hits=", graph.types.intern_hits(),
+		" type_intern_probes=", graph.types.intern_probes(), " name_find_calls=", graph.names.name_find_calls(),
+		" name_find_fast_misses=", graph.names.name_find_fast_misses(), " name_find_probes=", graph.names.name_find_probes(),
+		" namespace_visits=", graph.names.namespace_visits(), " member_cache=", graph.names.cached_member_lookups(),
+		" parser_kept_searches=", unit.counters().kept_searches, " constant_evaluations=", graph.constant_evaluations,
+		" constant_steps=", graph.constant_steps, " constant_call_builds=", graph.constant_call_builds,
+		" constant_call_reuses=", graph.constant_call_reuses, " function_order_builds=", graph.function_order_builds,
+		" function_order_reuses=", graph.function_order_reuses, " syntax_arena_bytes=", unit.counters().arena_bytes,
+		" semantic_arena_bytes=", graph.arena.bytes_reserved(), " parse_ms=", dump_bytes::PhaseMilliseconds{parse_ms},
+		" analyze_ms=", dump_bytes::PhaseMilliseconds{analyze_ms}, " print_ms=", dump_bytes::PhaseMilliseconds{print_ms},
+		" peak_rss_kb=", peak_rss);
 #endif
 }
 
@@ -1103,12 +1094,12 @@ int run_emit_types_mode(vector<string> args)
     };
     for(const auto& path:invocation.inputs)
         if(aliases_output(path)) {
-            cerr << "ERROR: type output aliases source input: " << path << endl;
+            dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: type output aliases source input: ", path);
             return EXIT_FAILURE;
         }
     driver::NativeOutputTransaction transaction(invocation.outfile);
     if(!transaction.open()) {
-        cerr << "ERROR: cannot stage type output: " << invocation.outfile << endl;
+        dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage type output: ", invocation.outfile);
         return EXIT_FAILURE;
     }
     auto& out=transaction.output();
@@ -1122,12 +1113,12 @@ int run_emit_types_mode(vector<string> args)
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
 			{
-				cerr << "ERROR: " << unit.error() << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
 				return EXIT_FAILURE;
 			}
             for(const auto& header:unit.dependency_headers(true))
                 if(aliases_output(header)) {
-                    cerr << "ERROR: type output aliases included header: " << header << endl;
+                    dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: type output aliases included header: ", header);
                     return EXIT_FAILURE;
                 }
 			const double parse_ms = milliseconds_since(parse_start);
@@ -1150,7 +1141,7 @@ int run_emit_types_mode(vector<string> args)
 			}
 			catch (const sema::SemanticError& e)
 			{
-				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
 				return EXIT_FAILURE;
 			}
 			catch (const InternalError& e)
@@ -1168,12 +1159,12 @@ int run_emit_types_mode(vector<string> args)
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
 			return EXIT_FAILURE;
 		}
 	}
     if(!transaction.commit()) {
-        cerr << "ERROR: cannot publish type output: " << invocation.outfile << endl;
+        dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot publish type output: ", invocation.outfile);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
@@ -1183,99 +1174,58 @@ int run_emit_types_mode(vector<string> args)
 void report_semantics_stats(const string& path, const sema::SemanticGraph& graph)
 {
 #if CPPGM_TELEMETRY_ENABLED
-	cerr << "cppgm semantics " << path << ": expressions=" << graph.expressions << " conversions=" << graph.conversions
-		 << " constant_evaluations=" << graph.constant_evaluations
-		 << " constant_steps=" << graph.constant_steps
-		 << " constant_call_builds=" << graph.constant_call_builds
-		 << " constant_call_reuses=" << graph.constant_call_reuses
-		 << " constant_interpreter_runs=" << graph.constant_interpreter_runs
-		 << " constant_steps_executed=" << graph.constant_steps_executed
-		 << " constant_steps_reused=" << graph.constant_steps_reused
-		 << " constant_steps_forced=" << graph.constant_steps_forced
-		 << " constant_call_body_requests=" << graph.constant_call_body_requests
-		 << " constant_call_body_executions=" << graph.constant_call_body_executions
-		 << " constant_memo_requests=" << graph.constant_memo_requests
-		 << " constant_memo_hits=" << graph.constant_memo_hits
-		 << " constant_memo_misses=" << graph.constant_memo_misses
-		 << " constant_memo_saturated=" << graph.constant_memo_saturated
-		 << " constant_call_depth_peak=" << graph.constant_call_depth_peak
-		 << " constant_step_rejections=" << graph.constant_step_rejections
-		 << " constant_depth_rejections=" << graph.constant_depth_rejections
-		 << " constant_call_proof_sites=" << graph.constant_call_proof_sites
-		 << " constant_call_proof_observations=" << graph.constant_call_proof_observations
-		 << " named_jump_requests=" << graph.named_jump_requests
-		 << " named_jump_label_probes=" << graph.named_jump_label_probes
-		 << " named_jump_matches=" << graph.named_jump_matches
-		 << " named_jump_rejections=" << graph.named_jump_rejections
-		 << " named_jump_depth_peak=" << graph.named_jump_depth_peak
-		 << " named_jump_cache_hits=" << graph.named_jump_cache_hits
-		 << " named_jump_cache_misses=" << graph.named_jump_cache_misses
-		 << " deleted_reason_declarations=" << graph.deleted_reason_declarations
-		 << " deleted_reason_uses=" << graph.deleted_reason_uses
-		 << " resolutions=" << graph.resolutions << " candidates=" << graph.candidates
-		 << " overload_candidates=" << graph.overload_candidates << " overload_viable=" << graph.overload_viable
-		 << " conversion_sequences=" << graph.conversion_sequences
-		 << " overload_comparisons=" << graph.overload_comparisons
-		 << " conversion_rank_comparisons=" << graph.conversion_rank_comparisons
-		 << " conversion_intern_requests=" << graph.conversion_intern_requests
-		 << " conversion_intern_hits=" << graph.conversion_intern_hits
-		 << " conversion_intern_probes=" << graph.conversion_intern_probes
-		 << " conversion_intern_records=" << graph.conversion_intern_records
-		 << " conversion_rehash_probes=" << graph.conversion_rehash_probes
-		 << " specializations=" << graph.specializations << " demands=" << graph.demands
-		 << " override_steps=" << graph.override_steps << " virtual_slots=" << graph.virtual_slots
-		 << " class_layout_requests=" << graph.class_layout_requests
-		 << " class_layout_hits=" << graph.class_layout_hits
-		 << " class_layout_misses=" << graph.class_layout_misses
-		 << " class_layout_builds=" << graph.class_layout_builds
-		 << " class_layout_dependency_visits=" << graph.class_layout_dependency_visits
-		 << " class_layout_fields=" << graph.class_layout_fields
-		 << " class_layout_bases=" << graph.class_layout_bases
-		 << " layout_work_steps=" << graph.layout_work_steps
-		 << " empty_layout_conflict_checks=" << graph.empty_layout_conflict_checks
-		 << " empty_layout_probes=" << graph.empty_layout_probes
-		 << " virtual_slot_requests=" << graph.virtual_slot_requests
-		 << " virtual_slot_hits=" << graph.virtual_slot_hits
-		 << " virtual_slot_builds=" << graph.virtual_slot_builds
-		 << " instantiated_classes=" << graph.instantiated_classes
-		 << " instantiated_functions=" << graph.instantiated_functions
-		 << " function_template_requests=" << graph.function_template_requests
-		 << " function_template_hits=" << graph.function_template_hits
-		 << " function_template_entities=" << graph.function_template_entities
-		 << " class_template_requests=" << graph.class_template_requests
-		 << " class_template_hits=" << graph.class_template_hits
-		 << " class_template_entities=" << graph.class_template_entities
-		 << " function_body_requests=" << graph.function_body_requests
-		 << " function_body_reuses=" << graph.function_body_reuses
-		 << " function_body_in_progress=" << graph.function_body_in_progress
-		 << " class_body_requests=" << graph.class_body_requests
-		 << " class_body_reuses=" << graph.class_body_reuses
-		 << " class_body_in_progress=" << graph.class_body_in_progress
-		 << " template_depth_peak=" << graph.template_depth_peak
-		 << " constraint_predicate_requests=" << graph.constraint_predicate_requests
-		 << " constraint_predicate_hits=" << graph.constraint_predicate_hits
-		 << " constraint_predicate_evaluations=" << graph.constraint_predicate_evaluations
-		 << " constraint_predicate_dependent=" << graph.constraint_predicate_dependent
-		 << " constraint_atomic_checks=" << graph.constraint_atomic_checks
-		 << " constraint_normalization_requests=" << graph.constraint_normalization_requests
-		 << " constraint_normalization_hits=" << graph.constraint_normalization_hits
-		 << " constraint_normalization_builds=" << graph.constraint_normalization_builds
-		 << " constraint_atom_requests=" << graph.constraint_atom_requests
-		 << " constraint_atom_hits=" << graph.constraint_atom_hits
-		 << " constraint_subsumption_requests=" << graph.constraint_subsumption_requests
-		 << " constraint_subsumption_hits=" << graph.constraint_subsumption_hits
-		 << " constraint_subsumption_evaluations=" << graph.constraint_subsumption_evaluations
-		 << " constraint_subsumption_steps=" << graph.constraint_subsumption_steps
-		 << " partial_order_requests=" << graph.partial_order_requests
-		 << " partial_order_hits=" << graph.partial_order_hits
-		 << " partial_order_evaluations=" << graph.partial_order_evaluations
-		 << " partial_matches=" << graph.partial_matches
-		 << " partial_selections=" << graph.partial_selections
-		 << " instantiated_arguments=" << graph.instantiated_arguments
-		 << " instantiated_variables=" << graph.instantiated_variables
-		 << " value_substitutions=" << graph.value_substitutions << " partial_candidates=" << graph.partial_candidates
-		 << " substitution_failures=" << graph.substitution_failures
-		 << " limited_lookups=" << graph.names.limited_lookups() << " base_steps=" << graph.base_steps << endl;
+	dump_bytes::write_report_line(dump_bytes::stderr_sink(),
+		"cppgm semantics ", path, ": expressions=", graph.expressions,
+		" conversions=", graph.conversions, " constant_evaluations=", graph.constant_evaluations,
+		" constant_steps=", graph.constant_steps, " constant_call_builds=", graph.constant_call_builds,
+		" constant_call_reuses=", graph.constant_call_reuses, " constant_interpreter_runs=", graph.constant_interpreter_runs,
+		" constant_steps_executed=", graph.constant_steps_executed, " constant_steps_reused=", graph.constant_steps_reused,
+		" constant_steps_forced=", graph.constant_steps_forced, " constant_call_body_requests=", graph.constant_call_body_requests,
+		" constant_call_body_executions=", graph.constant_call_body_executions, " constant_memo_requests=", graph.constant_memo_requests,
+		" constant_memo_hits=", graph.constant_memo_hits, " constant_memo_misses=", graph.constant_memo_misses,
+		" constant_memo_saturated=", graph.constant_memo_saturated, " constant_call_depth_peak=", graph.constant_call_depth_peak,
+		" constant_step_rejections=", graph.constant_step_rejections, " constant_depth_rejections=", graph.constant_depth_rejections,
+		" constant_call_proof_sites=", graph.constant_call_proof_sites, " constant_call_proof_observations=", graph.constant_call_proof_observations,
+		" named_jump_requests=", graph.named_jump_requests, " named_jump_label_probes=", graph.named_jump_label_probes,
+		" named_jump_matches=", graph.named_jump_matches, " named_jump_rejections=", graph.named_jump_rejections,
+		" named_jump_depth_peak=", graph.named_jump_depth_peak, " named_jump_cache_hits=", graph.named_jump_cache_hits,
+		" named_jump_cache_misses=", graph.named_jump_cache_misses, " deleted_reason_declarations=", graph.deleted_reason_declarations,
+		" deleted_reason_uses=", graph.deleted_reason_uses, " resolutions=", graph.resolutions,
+		" candidates=", graph.candidates, " overload_candidates=", graph.overload_candidates,
+		" overload_viable=", graph.overload_viable, " conversion_sequences=", graph.conversion_sequences,
+		" overload_comparisons=", graph.overload_comparisons, " conversion_rank_comparisons=", graph.conversion_rank_comparisons,
+		" conversion_intern_requests=", graph.conversion_intern_requests, " conversion_intern_hits=", graph.conversion_intern_hits,
+		" conversion_intern_probes=", graph.conversion_intern_probes, " conversion_intern_records=", graph.conversion_intern_records,
+		" conversion_rehash_probes=", graph.conversion_rehash_probes, " specializations=", graph.specializations,
+		" demands=", graph.demands, " override_steps=", graph.override_steps,
+		" virtual_slots=", graph.virtual_slots, " class_layout_requests=", graph.class_layout_requests,
+		" class_layout_hits=", graph.class_layout_hits, " class_layout_misses=", graph.class_layout_misses,
+		" class_layout_builds=", graph.class_layout_builds, " class_layout_dependency_visits=", graph.class_layout_dependency_visits,
+		" class_layout_fields=", graph.class_layout_fields, " class_layout_bases=", graph.class_layout_bases,
+		" layout_work_steps=", graph.layout_work_steps, " empty_layout_conflict_checks=", graph.empty_layout_conflict_checks,
+		" empty_layout_probes=", graph.empty_layout_probes, " virtual_slot_requests=", graph.virtual_slot_requests,
+		" virtual_slot_hits=", graph.virtual_slot_hits, " virtual_slot_builds=", graph.virtual_slot_builds,
+		" instantiated_classes=", graph.instantiated_classes, " instantiated_functions=", graph.instantiated_functions,
+		" function_template_requests=", graph.function_template_requests, " function_template_hits=", graph.function_template_hits,
+		" function_template_entities=", graph.function_template_entities, " class_template_requests=", graph.class_template_requests,
+		" class_template_hits=", graph.class_template_hits, " class_template_entities=", graph.class_template_entities,
+		" function_body_requests=", graph.function_body_requests, " function_body_reuses=", graph.function_body_reuses,
+		" function_body_in_progress=", graph.function_body_in_progress, " class_body_requests=", graph.class_body_requests,
+		" class_body_reuses=", graph.class_body_reuses, " class_body_in_progress=", graph.class_body_in_progress,
+		" template_depth_peak=", graph.template_depth_peak, " constraint_predicate_requests=", graph.constraint_predicate_requests,
+		" constraint_predicate_hits=", graph.constraint_predicate_hits, " constraint_predicate_evaluations=", graph.constraint_predicate_evaluations,
+		" constraint_predicate_dependent=", graph.constraint_predicate_dependent, " constraint_atomic_checks=", graph.constraint_atomic_checks,
+		" constraint_normalization_requests=", graph.constraint_normalization_requests, " constraint_normalization_hits=", graph.constraint_normalization_hits,
+		" constraint_normalization_builds=", graph.constraint_normalization_builds, " constraint_atom_requests=", graph.constraint_atom_requests,
+		" constraint_atom_hits=", graph.constraint_atom_hits, " constraint_subsumption_requests=", graph.constraint_subsumption_requests,
+		" constraint_subsumption_hits=", graph.constraint_subsumption_hits, " constraint_subsumption_evaluations=", graph.constraint_subsumption_evaluations,
+		" constraint_subsumption_steps=", graph.constraint_subsumption_steps, " partial_order_requests=", graph.partial_order_requests,
+		" partial_order_hits=", graph.partial_order_hits, " partial_order_evaluations=", graph.partial_order_evaluations,
+		" partial_matches=", graph.partial_matches, " partial_selections=", graph.partial_selections,
+		" instantiated_arguments=", graph.instantiated_arguments, " instantiated_variables=", graph.instantiated_variables,
+		" value_substitutions=", graph.value_substitutions, " partial_candidates=", graph.partial_candidates,
+		" substitution_failures=", graph.substitution_failures, " limited_lookups=", graph.names.limited_lookups(),
+		" base_steps=", graph.base_steps);
 #endif
 }
 
@@ -1291,7 +1241,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 	const bool stats = consume_stats_flag(args);
 	const SourceOutputInvocation invocation = parse_source_output_invocation(args, editor_facts, editor_facts, true);
 	if (editor_facts && invocation.inputs.size() != 1) {
-		cerr << "ERROR: --emit-editor-facts requires exactly one translation unit" << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: --emit-editor-facts requires exactly one translation unit");
 		return EXIT_FAILURE;
 	}
 	SourcePreprocessors preprocessors(invocation);
@@ -1304,11 +1254,11 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 	if(artifact.file_destination())
 		for(const auto& path:invocation.inputs)
 			if(aliases_output(path)) {
-				cerr << "ERROR: semantic output aliases source input: " << path << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: semantic output aliases source input: ", path);
 				return EXIT_FAILURE;
 			}
 	if(!artifact.open()) {
-		cerr << "ERROR: cannot stage semantic output: " << invocation.outfile << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot stage semantic output: ", invocation.outfile);
 		return EXIT_FAILURE;
 	}
 	if(!editor_facts&&!dump_bytes::write_report(artifact.output(),invocation.inputs.size()," translation units\n"))return EXIT_FAILURE;
@@ -1321,13 +1271,13 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
 			{
-				cerr << "ERROR: " << unit.error() << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
 				return EXIT_FAILURE;
 			}
 			if (artifact.file_destination())
 				for (const auto& header : unit.dependency_headers(true))
 					if (aliases_output(header)) {
-						cerr << "ERROR: semantic output aliases included header: " << header << endl;
+						dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: semantic output aliases included header: ", header);
 						return EXIT_FAILURE;
 					}
 			const double parse_ms = milliseconds_since(parse_start);
@@ -1350,7 +1300,7 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 			}
 			catch (const sema::SemanticError& e)
 			{
-				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
 				// The work was performed even when no semantic artifact
 				// can be published. This is telemetry, never an acceptance.
 				if (stats)
@@ -1384,12 +1334,12 @@ int run_emit_semantics_mode(vector<string> args, bool editor_facts = false)
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
 			return EXIT_FAILURE;
 		}
 	}
 	if(!artifact.finish()) {
-		cerr << "ERROR: cannot finish semantic output: " << invocation.outfile << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot finish semantic output: ", invocation.outfile);
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
@@ -1415,40 +1365,31 @@ void report_lowir_stats(const lower::LoweringCounters& counters, const lowir::Pr
 {
 #if CPPGM_TELEMETRY_ENABLED
 	const auto peak_rss=cxc::support::peak_rss_kib();
-	cerr << "cppgm lowir stats: units=" << counters.units << " functions=" << counters.functions
-		 << " declarations=" << counters.declarations << " globals=" << counters.globals
-		 << " instructions=" << counters.instructions << " blocks=" << counters.blocks << " slots=" << counters.slots
-		 << " mangled_names=" << counters.mangled_names << " vtables=" << counters.vtables
-		 << " virtual_slots=" << counters.virtual_slots << " override_steps=" << counters.override_steps
-		 << " class_layout_requests=" << counters.class_layout_requests
-		 << " class_layout_hits=" << counters.class_layout_hits
-		 << " class_layout_misses=" << counters.class_layout_misses
-		 << " class_layout_builds=" << counters.class_layout_builds
-		 << " class_layout_dependency_visits=" << counters.class_layout_dependency_visits
-		 << " class_layout_fields=" << counters.class_layout_fields
-		 << " class_layout_bases=" << counters.class_layout_bases
-		 << " layout_work_steps=" << counters.layout_work_steps
-		 << " empty_layout_conflict_checks=" << counters.empty_layout_conflict_checks
-		 << " empty_layout_probes=" << counters.empty_layout_probes
-		 << " virtual_slot_requests=" << counters.virtual_slot_requests
-		 << " virtual_slot_hits=" << counters.virtual_slot_hits
-		 << " virtual_slot_builds=" << counters.virtual_slot_builds
-		 << " specializations=" << counters.specializations << " instantiated_classes=" << counters.instantiated_classes
-		 << " instantiated_functions=" << counters.instantiated_functions
-		 << " instantiated_arguments=" << counters.instantiated_arguments
-		 << " instantiated_variables=" << counters.instantiated_variables
-		 << " value_substitutions=" << counters.value_substitutions
-		 << " partial_candidates=" << counters.partial_candidates
-		 << " substitution_failures=" << counters.substitution_failures
-		 << " limited_lookups=" << counters.limited_lookups << " constant_evaluations=" << counters.constant_evaluations
-		 << " constant_steps=" << counters.constant_steps << " base_steps=" << counters.base_steps
-		 << " constant_call_builds=" << counters.constant_call_builds
-		 << " constant_call_reuses=" << counters.constant_call_reuses
-		 << " function_order_builds=" << counters.function_order_builds
-		 << " function_order_reuses=" << counters.function_order_reuses << " symbols=" << program.symbols.size()
-		 << " names=" << program.names.size() << " lowir_arena_bytes=" << program.arena.bytes_reserved()
-		 << " front_ms=" << front_ms << " lower_ms=" << lower_ms << " write_ms=" << write_ms
-		 << " peak_rss_kb=" << peak_rss << endl;
+	dump_bytes::write_report_line(dump_bytes::stderr_sink(),
+		"cppgm lowir stats: units=", counters.units, " functions=", counters.functions,
+		" declarations=", counters.declarations, " globals=", counters.globals,
+		" instructions=", counters.instructions, " blocks=", counters.blocks,
+		" slots=", counters.slots, " mangled_names=", counters.mangled_names,
+		" vtables=", counters.vtables, " virtual_slots=", counters.virtual_slots,
+		" override_steps=", counters.override_steps, " class_layout_requests=", counters.class_layout_requests,
+		" class_layout_hits=", counters.class_layout_hits, " class_layout_misses=", counters.class_layout_misses,
+		" class_layout_builds=", counters.class_layout_builds, " class_layout_dependency_visits=", counters.class_layout_dependency_visits,
+		" class_layout_fields=", counters.class_layout_fields, " class_layout_bases=", counters.class_layout_bases,
+		" layout_work_steps=", counters.layout_work_steps, " empty_layout_conflict_checks=", counters.empty_layout_conflict_checks,
+		" empty_layout_probes=", counters.empty_layout_probes, " virtual_slot_requests=", counters.virtual_slot_requests,
+		" virtual_slot_hits=", counters.virtual_slot_hits, " virtual_slot_builds=", counters.virtual_slot_builds,
+		" specializations=", counters.specializations, " instantiated_classes=", counters.instantiated_classes,
+		" instantiated_functions=", counters.instantiated_functions, " instantiated_arguments=", counters.instantiated_arguments,
+		" instantiated_variables=", counters.instantiated_variables, " value_substitutions=", counters.value_substitutions,
+		" partial_candidates=", counters.partial_candidates, " substitution_failures=", counters.substitution_failures,
+		" limited_lookups=", counters.limited_lookups, " constant_evaluations=", counters.constant_evaluations,
+		" constant_steps=", counters.constant_steps, " base_steps=", counters.base_steps,
+		" constant_call_builds=", counters.constant_call_builds, " constant_call_reuses=", counters.constant_call_reuses,
+		" function_order_builds=", counters.function_order_builds, " function_order_reuses=", counters.function_order_reuses,
+		" symbols=", program.symbols.size(), " names=", program.names.size(),
+		" lowir_arena_bytes=", program.arena.bytes_reserved(), " front_ms=", dump_bytes::PhaseMilliseconds{front_ms},
+		" lower_ms=", dump_bytes::PhaseMilliseconds{lower_ms}, " write_ms=", dump_bytes::PhaseMilliseconds{write_ms},
+		" peak_rss_kb=", peak_rss);
 #endif
 }
 
@@ -1501,7 +1442,7 @@ int run_emit_lowir_mode(vector<string> args)
 	};
 	for (const auto& path : invocation.inputs)
 		if (aliases_output(path)) {
-			cerr << "ERROR: LowIR output aliases source input: " << path << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: LowIR output aliases source input: ", path);
 			return EXIT_FAILURE;
 		}
 	lowir::Program program;
@@ -1532,12 +1473,12 @@ int run_emit_lowir_mode(vector<string> args)
 			syntax::SyntaxUnit unit(options, invocation.inputs[i]);
 			if (!unit.parse())
 			{
-				cerr << "ERROR: " << unit.error() << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.error());
 				return EXIT_FAILURE;
 			}
 			for (const auto& header : unit.dependency_headers(true))
 				if (aliases_output(header)) {
-					cerr << "ERROR: LowIR output aliases included header: " << header << endl;
+					dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: LowIR output aliases included header: ", header);
 					return EXIT_FAILURE;
 				}
 			sema::SemanticGraph graph(options.plain_char_unsigned, options.target);
@@ -1558,7 +1499,7 @@ int run_emit_lowir_mode(vector<string> args)
 			}
 			catch (const sema::SemanticError& e)
 			{
-				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
 				return EXIT_FAILURE;
 			}
 			catch (const InternalError& e)
@@ -1573,12 +1514,12 @@ int run_emit_lowir_mode(vector<string> args)
 			}
 			catch (const lower::LoweringError& e)
 			{
-				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
 				return EXIT_FAILURE;
 			}
 			catch (const sema::SemanticError& e)
 			{
-				cerr << "ERROR: " << unit.describe(e.location(), e.what()) << endl;
+				dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", unit.describe(e.location(), e.what()));
 				return EXIT_FAILURE;
 			}
 			catch (const InternalError& e)
@@ -1620,7 +1561,7 @@ int run_emit_lowir_mode(vector<string> args)
 		}
 		catch (const PreprocessError& e)
 		{
-			cerr << "ERROR: " << invocation.inputs[i] << ": " << e.what() << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", invocation.inputs[i], ": ", e.what());
 			return EXIT_FAILURE;
 		}
 	}
@@ -1648,14 +1589,14 @@ int run_emit_lowir_mode(vector<string> args)
 		transaction.commit_external();
 	if (!written)
 	{
-		cerr << "ERROR: cannot write " << invocation.outfile << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: cannot write ", invocation.outfile);
 		return EXIT_FAILURE;
 	}
 	if (stats)
 	{
 		report_lowir_stats(lowering.counters(), program, front_ms, lower_ms, milliseconds_since(write_start));
 		if (optimizing)
-			cerr << opt::describe_stats(optimizer_stats) << endl;
+			dump_bytes::write_report_line(dump_bytes::stderr_sink(), opt::describe_stats(optimizer_stats));
 	}
 	return EXIT_SUCCESS;
 }
@@ -1689,8 +1630,7 @@ int run_cppgm(const vector<string>& raw_args)
 	{
 		// The course's flags, then this compiler's (the header: a tool may
 		// list more).
-		cout << cppgm_help_text() << "\n"
-			 << "this compiler's flags:\n"
+		dump_bytes::write_report(dump_bytes::stdout_sink(), cppgm_help_text(), "\n", "this compiler's flags:\n"
 				"  -E -P              write preprocessed source without line markers\n"
 				"  -S -emit-lowir      write the LowIR that -c compiles, after the LowIR optimizer\n"
 				"                      (default output: <input>.lowir)\n"
@@ -1699,7 +1639,7 @@ int run_cppgm(const vector<string>& raw_args)
 				"  -Oz                optimize for smaller code\n"
 				"  -flto              fold identical Wasm functions; on AArch64, use full source LTO\n"
 				"  -flto=full         optimize consecutive sources together on Wasm, Linux x86-64 and AArch64\n"
-				"                      on supported native targets, -c with -o writes one combined object\n";
+				"                      on supported native targets, -c with -o writes one combined object\n");
 		return EXIT_SUCCESS;
 	}
 
@@ -1735,12 +1675,12 @@ int main(int argc, char** argv)
 	}
 	catch (const InternalError& e)
 	{
-		cerr << "internal compiler error: " << e.what() << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "internal compiler error: ", e.what());
 		return CPPGM_EXIT_INTERNAL_ERROR;
 	}
 	catch (const exception& e)
 	{
-		cerr << "ERROR: " << e.what() << endl;
+		dump_bytes::write_report_line(dump_bytes::stderr_sink(), "ERROR: ", e.what());
 		return EXIT_FAILURE;
 	}
 }
