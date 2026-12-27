@@ -4,9 +4,9 @@
 #include "lex/post_token_writer.h"
 
 #include <cstring>
-#include <ostream>
 
 namespace {
+namespace bytes = cxc::support::byte_output;
 
 const std::size_t kFlushThreshold = 1 << 16;
 
@@ -31,16 +31,18 @@ const char* UserDefinedFormName(LiteralForm form)
 
 } // namespace
 
-PostTokenWriter::PostTokenWriter(std::ostream& out) : out_(out)
+PostTokenWriter::PostTokenWriter(Sink& out) : out_(out)
 {}
 
 PostTokenWriter::~PostTokenWriter()
 {
-	flush();
+	(void)flush();
 }
 
-void PostTokenWriter::write(const PostToken& token)
+bool PostTokenWriter::write(const PostToken& token)
 {
+	if (!good_)
+		return false;
 	switch (token.kind)
 	{
 	case PostTokenKind::Simple:
@@ -87,23 +89,27 @@ void PostTokenWriter::write(const PostToken& token)
 		break;
 	}
 	buffer_.push_back('\n');
-	if (buffer_.size() >= kFlushThreshold)
-		flush();
+	return buffer_.size() < kFlushThreshold || flush();
 }
 
-void PostTokenWriter::write_line(const std::string& text)
+bool PostTokenWriter::write_line(const std::string& text)
 {
+	if (!good_)
+		return false;
 	buffer_.append(text);
 	buffer_.push_back('\n');
-	if (buffer_.size() >= kFlushThreshold)
-		flush();
+	return buffer_.size() < kFlushThreshold || flush();
 }
 
-void PostTokenWriter::flush()
+bool PostTokenWriter::flush()
 {
-	out_.write(buffer_.data(), static_cast<std::streamsize>(buffer_.size()));
-	out_.flush();
+	if (!good_)
+		return false;
+	// Keep the existing batched owner and actual counted byte write.
+	// Failure is sticky: no subsequent token serialization or retry.
+	good_ = bytes::write_data(out_, buffer_.data(), buffer_.size()) && bytes::flush(out_);
 	buffer_.clear();
+	return good_;
 }
 
 void PostTokenWriter::append(const char* text)

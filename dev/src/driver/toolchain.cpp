@@ -26,6 +26,7 @@
 #include "native/object/native_strict_unexpected_machine.hpp"
 #include "native/object/native_strict_expected_provider_machine.hpp"
 #include "native/object/native_strict_expected_provider_layout.hpp"
+#include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
@@ -4523,8 +4524,39 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 			builder->finish(object);
         if(!invocation.program_facts_output.empty()) {
             if(!program_facts_stage||proof_audit)return false;
+            cxc::gpu_compile::NativeProgramPhysicalAbiObservation physical;
+            if(stats.selected_caller_abi.observed()) {
+                // Ordinary requested observation only: never set strict_machine
+                // or a final validation flag. Actual real placed ranges.
+                bool identity=stats.pruned_machine_symbols.empty();
+                uint64_t actual_bytes=0;
+                for(const auto& range:stats.retained_machine_ranges) {
+                    if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=object.symbols.size()) {
+                        identity=false;break;
+                    }
+                    const auto& sym=program.symbols[range.lowir_symbol];
+                    const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+                    if(!name||name>=program.names.size()||object.symbols[range.object_symbol].name>=object.strings.size()||
+                       std::strcmp(program.spelling(name),object.symbol_name(range.object_symbol))) {
+                        identity=false;break;
+                    }
+                    actual_bytes+=range.size;
+                }
+                if(!identity)physical.error="actual physical Program symbol identity";
+                else {
+                    const auto generic=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
+                    if(!generic.supported())physical.error="generic machine observation: "+generic.unsupported;
+                    else if(generic.functions!=5||generic.code_bytes!=actual_bytes)
+                        physical.error="generic physical range coverage differs";
+                    else physical=native::observe_native_program_caller_machine(object,stats.retained_machine_ranges,
+                        stats.program_caller_abi,stats.selected_caller_abi);
+                    physical.generic_functions=generic.functions;physical.generic_instructions=generic.instructions;
+                    physical.generic_bytes=generic.code_bytes;physical.generic_branches=generic.branch_checks;
+                    physical.generic_relocations=generic.relocation_checks;
+                }
+            }
             std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
-            if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi))
+            if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi,physical))
                 return false;
             file.flush();if(!file)return false;
         }

@@ -1700,11 +1700,11 @@ void ObjectCompiler::finish(ObjectFile& out)
 	place_inline_modules();
     for(const auto& range:ranges_) {
         if(range.dropped) {
-            if(stats_.strict_machine) stats_.pruned_machine_symbols.push_back(range.symbol);
+            if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
         }
         ++stats_.retained_functions;
-        if(stats_.strict_machine)
+        if(stats_.strict_machine||stats_.selected_caller_abi.observed())
             stats_.retained_machine_ranges.push_back({range.symbol,object_symbol(range.symbol),
                 range.section,range.base,range.end-range.start});
     }

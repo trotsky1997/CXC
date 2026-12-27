@@ -1287,7 +1287,8 @@ bool write_native_program_facts_json(cxc::support::DumpOutput& output,const lowi
     return render_facts_json(sink,facts,{},&program,&sites,seal);
 }
 bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
-        const NativeProgramCallerAbiSeal& seal,const NativeProgramSelectedAbiObservation& selected) {
+        const NativeProgramCallerAbiSeal& seal,const NativeProgramSelectedAbiObservation& selected,
+        const NativeProgramPhysicalAbiObservation& physical) {
     FactJsonSink sink(output);
     if(!write_report(sink,",\"selectedCallerAbi\":{\"sealed\":",seal.observed()?"true":"false",",\"sealFailure\":"))return false;
     if(seal.error){if(!quote(sink,seal.error))return false;}
@@ -1321,6 +1322,24 @@ bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
             ",\"stackBytes\":",r.stack_bytes,",\"returnType\":",r.return_type,
             ",\"returnRegister\":",r.return_register,",\"returnParts\":",r.return_parts,
             ",\"firstParameter\":")||!first_parameter(x.first_parameter)||!write_report(sink,'}'))return false;
+    }
+    if(!write_report(sink,"]},\"physicalCallerAbi\":{\"observed\":",physical.observed()?"true":"false",",\"failure\":"))return false;
+    if(physical.observed()){if(!write_report(sink,"null"))return false;}
+    else if(!quote(sink,physical.error))return false;
+    if(!write_report(sink,",\"genericFunctions\":",physical.generic_functions,",\"genericInstructions\":",physical.generic_instructions,
+        ",\"genericBytes\":",physical.generic_bytes,",\"genericBranches\":",physical.generic_branches,
+        ",\"genericRelocations\":",physical.generic_relocations,",\"frameBytes\":",physical.frame_bytes,
+        ",\"owners\":",physical.owners,",\"calls\":",physical.calls,",\"registerArguments\":",physical.register_arguments,
+        ",\"stackArguments\":",physical.stack_arguments,",\"reads\":",physical.reads,",\"tagTests\":",physical.tag_tests,
+        ",\"callerBytes\":",physical.caller_bytes,",\"callerInstructions\":",physical.caller_instructions,
+        ",\"tagBytes\":",physical.tag_bytes,",\"tagInstructions\":",physical.tag_instructions,
+        ",\"callRelocations\":",physical.call_relocations,",\"slots\":["))return false;
+    for(unsigned i=0;i<physical.owners;++i) {
+        if(i&&!write_report(sink,','))return false;
+        const auto& x=physical.slots[i];
+        if(!write_report(sink,"{\"slot\":",x.slot,",\"frameOffset\":",x.frame_offset,
+            ",\"providerCallOffset\":",x.provider_call_offset,",\"tagCallOffset\":",x.tag_call_offset,
+            ",\"reads\":",x.reads,'}'))return false;
     }
     return write_report(sink,"]}}\n")&&sink.good();
 }

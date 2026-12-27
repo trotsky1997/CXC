@@ -40,6 +40,9 @@ struct NativeProgramCallerAbiSite {
     bool provider=false;
     uint64_t value=0;
     NativeProgramCallerAbiFirstParameter first_parameter;
+    struct ReadFootprint {uint64_t offset=0;unsigned width=0;};
+    unsigned read_count=0;
+    std::array<ReadFootprint,2> reads{};
 };
 struct NativeProgramCallerAbiSeal {
     const char* error="prerequisite";
@@ -53,6 +56,20 @@ struct NativeProgramSelectedAbiRow {
     NativeProgramCallerAbiSite site;
     uint32_t mir_instruction=UINT32_MAX,argument_mask=0,stack_bytes=0;
     unsigned return_type=0,return_register=0,return_parts=0;
+};
+struct NativeProgramPhysicalAbiOwner {
+    lowir::SlotId slot=lowir::kNoId;
+    int32_t frame_offset=0;
+    uint64_t provider_call_offset=0,tag_call_offset=0;
+    unsigned reads=0;
+};
+struct NativeProgramPhysicalAbiObservation {
+    std::string error="no-selected-caller";
+    unsigned generic_functions=0,generic_instructions=0,generic_bytes=0,generic_branches=0,generic_relocations=0;
+    unsigned frame_bytes=0,owners=0,calls=0,register_arguments=0,stack_arguments=0,reads=0,tag_tests=0;
+    unsigned caller_bytes=0,caller_instructions=0,tag_bytes=0,tag_instructions=0,call_relocations=0;
+    std::array<NativeProgramPhysicalAbiOwner,4> slots{};
+    bool observed()const{return error.empty();}
 };
 struct NativeProgramSelectedAbiObservation {
     const char* error="no-sealed-caller";

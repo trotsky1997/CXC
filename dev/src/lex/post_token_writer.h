@@ -4,10 +4,10 @@
 #pragma once
 
 #include <cstdint>
-#include <iosfwd>
 #include <string>
 
 #include "lex/post_token.h"
+#include "support/byte_output.h"
 
 // Writes tokens in the PA2 posttoken text format, one line per token. This
 // is a tool view: the compiler consumes PostToken directly. Output collects
@@ -16,13 +16,20 @@
 class PostTokenWriter
 {
 public:
-	explicit PostTokenWriter(std::ostream& out);
+	// The selected sink is an actual Native OutputStream. Hosted
+	// maintenance keeps its real ostream; no Native stream facade.
+#if __STDC_HOSTED__
+	using Sink = std::ostream;
+#else
+	using Sink = cx::native::OutputStream;
+#endif
+	explicit PostTokenWriter(Sink& out);
 	~PostTokenWriter();
 
-	void write(const PostToken& token);
+	bool write(const PostToken& token);
 	// Appends a line of other text, such as a dump's header records.
-	void write_line(const std::string& text);
-	void flush();
+	bool write_line(const std::string& text);
+	bool flush();
 
 private:
 	void append(const char* text);
@@ -31,6 +38,7 @@ private:
 	void append_type_and_value(const PostToken& token);
 	void append_ud_prefix(const PostToken& token);
 
-	std::ostream& out_;
+	Sink& out_;
 	std::string buffer_;
+	bool good_ = true;
 };

@@ -191,12 +191,14 @@ bool write_lowir_facts_json(cxc::support::DumpOutput& output, const LowirFacts& 
 // Distinct ordinary multi-source observation; never a Strict proof.
 struct NativeProgramCallerAbiSeal;
 struct NativeProgramSelectedAbiObservation;
+struct NativeProgramPhysicalAbiObservation;
 bool write_native_program_facts_json(cxc::support::DumpOutput& output,
     const lowir::Program& program,const LowirFacts& facts,const NativeProgramSites& sites,
     NativeProgramCallerAbiSeal* selected=nullptr);
 // Finish only a requested staged Program report, after actual selection.
 bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
-    const NativeProgramCallerAbiSeal&,const NativeProgramSelectedAbiObservation&);
+    const NativeProgramCallerAbiSeal&,const NativeProgramSelectedAbiObservation&,
+    const NativeProgramPhysicalAbiObservation&);
 // Complete bounded owned report; refusal preserves the prior output.
 bool write_lowir_facts_json(std::string& output, std::size_t maximum_bytes,
                             const LowirFacts& facts, const std::string& input_name = {});

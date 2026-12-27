@@ -76,6 +76,11 @@ inline NativeProgramCallerAbiSeal seal_native_program_caller_abi(const lowir::Pr
             if(matches!=1)return fail("actual constant value");
         }else if(inst.result>=b.temps.size()||b.temps[inst.result].type!=Type::scalar(TypeKind::U8)||
                  b.temps[inst.result].def!=row.call)return fail("actual tag result");
+        for(const auto& read:normal.reads)if(read.slot==site.slot) {
+            if(site.read_count>=site.reads.size())return fail("actual caller read footprint");
+            site.reads[site.read_count++]={read.offset,read.width};
+        }
+        if(site.read_count!=(owner.tag_bit?1u:2u))return fail("actual caller read footprint");
         out.sites[out.count++]=site;
     }
     if(out.count!=8)return fail("call coverage");
