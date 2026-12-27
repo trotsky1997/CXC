@@ -1596,3 +1596,53 @@ unclassified current iterator_core extent5300B vs previous3490/4011,
 no link/target and no provider replay. Separate pending new3 plus
 previous lexical9. Current formatter cumulative lexer still incomplete.
 No full Native generation.
+
+
+### CP70: selected Linux runtime object ABI routing; bounded retained APIs
+
+Actual coherent six differing source paths, one CXX+link19.220730692s,
+compiler36567296B/stamps3 unchanged, SDK .677055720s/37269125B.
+Initial actual ordinary fixture rc1 .013628434s missing noninstalled
+private header; exact fixture-only correction to actual selected cstdint
+293B, no new compiler build/package/provider. Original refusal retained.
+
+Corrected same producer actual13 ABI route actions: ordinary .o,
+report .obj and LTO .o compile .024044912/.113441865/.035737853s,
+objects2424B each; actual ELF all rc0 and TPOFF32 top14/payload1/
+selector1/marker4. Internal links .267522928/.268824661/.273923286s
+each3obj144reloc/12416B,61 TLS relocations/2 EH members/10 thread-state
+symbols, validated inputs/images, targets42 .006580345/.006796773/
+.011349233s. Foreign selected target rc1 .002939590s. Actual changed
+Strict .o suffix-controls orig/prior/later all rc1
+1.034473018/.711537899/.665917655s, exact CP69 narrow demand behavior,
+no old ordinary or .obj replay. Actual original cxrt now advances
+past retained demand: rc1 3.774583991s64 complete0 omitted first
+native_unexpected.hpp11:1 template outside checked scope, expected
+consumed2 remaining0, unexpected consumed1 prior0 final0, no emitted
+object/link/target or broader template/runtime proof.
+
+Actual retained cleanup original unchanged unit3/3 consumer
+3.626408962s/185872B/90 IDs321164B, genuine retained45280B provider,
+internal1.191172306s18obj2797reloc2943 checked/image82304B, target0
+.023737112s,7 exact maps/releases1481B. Actual Resume/Return/Jump
+omission/limit truncation asserts. Prior compile-only cleanup now
+bounded API closure, no provider replay.
+
+Actual previously accepted retained decimal consumer63240B continued
+without any repeat. Missing internal link1.449486132s image69744B/
+13obj3305 checked2701 applied1153 TLS, target42 .081401521s, 12
+groups/64 growth,26 exact map/releases3578B, actual typed API calls
+5/1/6/3. End-summary-only TypeError (marker timer shadow) after
+all genuine actions/checks; raw retained, read-only reconciled
+observation-reconciled.json62617B, wall null, missing real action
+durations sum1.530887653s. Exact corrected observer, prior decimal
+source/observer and fixtures/docs, no full lexical or backend proof.
+
+Selected decay actual direct6/6 installed3/3,23 identities and
+actual array/function pointer behavior, one map/release56B, target42;
+two contradictory negatives and Strict refuse. Actual original main
+advanced to json.hpp23749:23 std::is_scalar<ScalarType>::value undeclared,
+rc1 4.069926042s no object/link/target. Actual lexer raw delimiter
+boundary12109B and sole original advanced to algorithm_primitives.hpp24:13
+invalid operands ==,rc1 2.464607536s no object/link/target; cumulative
+lexer remains incomplete. No whole analyzer/formatter/Native generation.

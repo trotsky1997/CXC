@@ -71,6 +71,11 @@ template<class T> struct underlying_type : selected_underlying_type_detail::sele
 // signed, non-arithmetic types are neither).
 template<class T> struct is_signed : bool_constant<__is_signed(T)> {};
 template<class T> struct is_unsigned : bool_constant<__is_unsigned(T)> {};
+// Actual CXCfronted decay type transformation (not an object copy).
+// Remove reference, decay arrays/functions as applicable, otherwise
+// remove top-level cv while preserving pointee/element qualification.
+template<class T> struct decay { using type=__decay(T); };
+template<class T> using decay_t=typename decay<T>::type;
 // Selected two-integral common type: actual decay and the compiler's
 // conditional expression type. Do not model arbitrary class conversions,
 // wider arity or the standard trait's generic substitution protocol here.

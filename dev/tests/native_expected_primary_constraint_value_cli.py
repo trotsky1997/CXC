@@ -3,7 +3,7 @@
 """Exact origin-local value demand controls; no runtime expected admission."""
 import argparse,json,re,subprocess,time
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--cx-root',type=Path,required=True);p.add_argument('--directory',type=Path,required=True)
+p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--cx-root',type=Path,required=True);p.add_argument('--directory',type=Path,required=True);p.add_argument('--object-suffix',choices=('.obj','.o'),default='.obj');p.add_argument('--strict-only',action='store_true')
 a=p.parse_args();root=a.root.resolve(strict=True);cx=a.cx_root.resolve(strict=True);d=a.directory.resolve();d.mkdir(parents=True,exist_ok=False)
 fixture=Path(__file__).resolve().parent/'fixtures/native_expected_primary_constraint'
 base=[root/'bin/cxc','--backend=native','--target=linux','--compile-device=cpu','-std=c++23',
@@ -18,7 +18,7 @@ def run(name,args,rc):
     assert v.returncode==rc,(name,v.returncode,v.stderr)
     return v.stdout.decode(errors='replace')
 for name in ('origin','prior-address','later-reference'):
-    obj=d/(name+'.strict.obj');safety=d/(name+'.safety.jsonl');diag=d/(name+'.diagnostic.json')
+    obj=d/(name+'.strict'+a.object_suffix);safety=d/(name+'.safety.jsonl');diag=d/(name+'.diagnostic.json')
     tag='strict-'+name
     run(tag,[*base,'--strict','--safety-report='+str(safety),'--diagnostic-facts='+str(diag),'-c',fixture/(name+'.cpp'),'-o',obj],1)
     assert not obj.exists()
@@ -40,11 +40,14 @@ for name in ('origin','prior-address','later-reference'):
     for k,x in expected.items():assert q[k]==x,(name,k,q[k],x)
     assert any(x.get('message')=='unexpected constraint retains actual static storage demand' for x in rows)==retained,rows
     assert any(x.get('message')=='template declaration outside native basic concrete function proof' for x in rows),rows
+if a.strict_only:
+    print('Actual exact expected-primary Strict value controls refused with selected output suffix '+a.object_suffix)
+    raise SystemExit(0)
 # Exact actual physical static member identity, not blanket object pruning.
 error='_ZN2cx2rt22native_expected_detail11alternativeIN4cxrt13DispatchErrorEE5validE'
 value='_ZN2cx2rt22native_expected_detail11alternativeImE5validE'
 for name in ('origin','prior-physical','later-physical'):
-    obj=d/(name+'.obj');app=d/(name+'.app');proof=d/(name+'.link.json')
+    obj=d/(name+a.object_suffix);app=d/(name+'.app');proof=d/(name+'.link.json')
     run('ordinary-'+name,[*base,'-c',fixture/(name+'.cpp'),'-o',obj],0)
     elf=run('elf-'+name,['readelf','-Wrs',obj],0)
     assert value not in elf,elf

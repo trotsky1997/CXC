@@ -4533,11 +4533,19 @@ std::string default_output_name(const Invocation& invocation, const Input& input
 	return output_name(input.name, compile_output_suffix(invocation));
 }
 
-// The exception model of a -c object: a course object (`.obj`, PA25's
-// encoding for link mode) keeps the course's runtime ABI; any other
-// object is a host object the host toolchain links, with host EH tables.
-native::EhModel object_eh_model(const std::string& output)
+// An explicitly selected installed Linux freestanding SDK already
+// supplies its own runtime and requires the internal static linker.
+// Native objects in that invocation must use its Course EH/runtime ABI
+// independently of output spelling, including CX's canonical .o paths.
+// The distinct nonselected Host/educational PA object policy remains
+// outside this installed freestanding contract.
+native::EhModel object_eh_model(const Invocation& invocation,const std::string& output)
 {
+    if(invocation.target==native::Target::Linux&&invocation.c_environment==CEnvironment::Freestanding&&
+       invocation.host_link.internal&&!invocation.native_sdk.root.empty()&&
+       (invocation.native_sdk.errno_selected||invocation.native_sdk.stdio_selected||
+        invocation.native_sdk.freestanding_headers_selected))
+        return native::EhModel::Course;
 	return ends_with(output, ".obj") ? native::EhModel::Course : native::EhModel::Host;
 }
 
@@ -4565,7 +4573,7 @@ int compile_lto_object(const Invocation& invocation)
 	check_output(invocation, output);
 	native::object::ObjectFile object;
 	if (!compile_native_sources(sources, invocation,
-			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
+			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(invocation,output)), object))
 		return EXIT_FAILURE;
 	return write_native_output(object, output, invocation) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
@@ -4605,7 +4613,7 @@ int compile_module_provider(Invocation& invocation)
     std::vector<uint8_t> elf;
     const auto& original_object=invocation.report_original_object.empty()?paths[0]:invocation.report_original_object;
     const auto& original_bmi=invocation.module_original_bmi.empty()?paths[1]:invocation.module_original_bmi;
-    if(!compile_input(input,invocation,object_eh_model(original_object),object,nullptr,&elf))return EXIT_FAILURE;
+    if(!compile_input(input,invocation,object_eh_model(invocation,original_object),object,nullptr,&elf))return EXIT_FAILURE;
     if(elf.empty())return fail("missing verified native module provider object");
     std::unordered_set<std::string> exports;
     for(const auto& record:typed.exports)exports.insert(record.symbol);
@@ -4690,7 +4698,7 @@ int compile_module_importer(Invocation& invocation)
     if(!object_stage.prepare(output,error)||!facts_stage.prepare(facts,error))return fail(error);
     NativeModuleImportPlan plan;invocation.module_import_result=&plan;
     native::object::ObjectFile object;
-    if(!compile_input(input,invocation,object_eh_model(original),object))return EXIT_FAILURE;
+    if(!compile_input(input,invocation,object_eh_model(invocation,original),object))return EXIT_FAILURE;
     if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records)return fail("missing typed module import proof");
     // Confirm every retained imported object reference uses a real decoded
     // C symbol from the actually selected expression identities. Optimizer
@@ -4709,7 +4717,7 @@ int compile_module_importer(Invocation& invocation)
         // as STT_NOTYPE. This does not establish a function type: require its
         // independently checked actual typed LowIR declaration and exact ABI
         // representation. Course .obj keeps STT_FUNC.
-        const auto expected=object_eh_model(original)==native::EhModel::Host?
+        const auto expected=object_eh_model(invocation,original)==native::EhModel::Host?
             SymbolType::None:SymbolType::Function;
         if(!lowered.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
            sym.visibility!=Visibility::Default||sym.type!=expected||sym.value!=0||sym.size!=0)
@@ -4889,7 +4897,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
             ok=compile_module_importer(invocation)==EXIT_SUCCESS;
         } else {
             native::object::ObjectFile obj;std::vector<uint8_t> verified;
-            ok=compile_input(input,invocation,object_eh_model(original),obj,nullptr,
+            ok=compile_input(input,invocation,object_eh_model(invocation,original),obj,nullptr,
                              (invocation.native_strict||invocation.provisional_runtime)?&verified:nullptr);
             if(ok) {
                 if(invocation.native_strict||invocation.provisional_runtime) {
@@ -4983,7 +4991,7 @@ int compile_strict_program(Invocation& invocation)
     invocation.report_strict_rejected=&rejected;invocation.report_alias_invalid=&alias_invalid;
     native::object::ObjectFile obj;std::vector<uint8_t> verified;
     bool ok=compile_native_sources({invocation.inputs.data(),invocation.inputs.data()+invocation.inputs.size()},
-                                  invocation,object_eh_model(outputs[0]),obj,nullptr,&verified);
+                                  invocation,object_eh_model(invocation,outputs[0]),obj,nullptr,&verified);
     if(!ok) {
         if(rejected&&!alias_invalid) {
             if(!safety.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
@@ -5085,7 +5093,7 @@ int compile_mode(const Invocation& invocation)
 		}
         std::vector<uint8_t> strict_elf;
         if (!compile_input(input, invocation,
-                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object,
+                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(invocation,output)), object,
                 nullptr, invocation.native_strict ? &strict_elf : nullptr))
             return EXIT_FAILURE;
 
