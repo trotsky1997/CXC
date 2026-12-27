@@ -1715,3 +1715,27 @@ facts original provider and true unit3/3 consumer182968B/18obj3191
 reloc90496B/target0,21 matched maps5075B. Original SourceBuffer3998B
 rc1 2.716070294s source_buffer.cpp5:2 missing istream, separate refusal.
 No whole Native generation.
+
+
+### CP82: ordinary same-Program full-LTO existing route and selected pair
+
+Actual existing full-LTO grouped provider+consumer on immutable CP81
+.043819327s combined1704B,5 functions/106 LowIR/77 MIR/269 codeB,
+provider1/3/8 and caller1/6/layout1/1. Actual four same-object PLT32
+calls offsets66/98/c6/f7 hex, provider symbols17/17/13B and main212B,
+six physical scalar reads. Actual ELF .008853455s and disassembly
+.013385374s, internal link .258931680s2 objects14reloc8192B, target42
+.006227635s. Genuine multiple-source compile facts refusal .011800704s
+rc1 no artifact. All6 actual actions, no compiler change or unsafe
+admission, no separate provider/consumer replay.
+
+Selected nonaggregate pair direct8/8; exact header-only refresh one
+difference, actual maintenance Make0 CXX and one relink6.207895384s
+same compiler extent36888592B (three stamps unchanged), install
+.654363025s/37606667B. Matching installed actual3/3. No full Native
+generation. SourceBuffer clean input role migration13 explicitly pending:
+actual memory original39064B2.252820398s, 53 inputs177071B/524 probes,
+sole project import TranslationReader::spliced_new_line; memory compile
+only, file/pipe/whole input closure unverified, not in physical producer.
+Original local_alias_pairs ordinary47472B2.640353099s83 IDs332162B,
+28 runtime-only undefined, no API/link/target. Separate pending2.
