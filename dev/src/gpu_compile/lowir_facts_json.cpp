@@ -146,6 +146,38 @@ bool group_store_address(const lowir::FunctionBody& body,lowir::Value v,const Na
     }
     return v.is(lowir::ValueKind::Temp)&&v.index==0;
 }
+// Actual interval in the retained normal caller body, bound to the same
+// owner/provider/tag as the separately verified normal-region association.
+bool group_lexical_local(const lowir::Program& program,const NativeProgramLexicalLocal& l,
+        const NativeProgramNormalRegions& normal) {
+    using namespace lowir;
+    if(!normal.observed()||l.caller!=normal.caller||l.slot>=normal.owners.size()||
+        l.ordinal>=4||!l.source_identity||l.destructor_checks!=3||l.destroyed||l.returned_local||
+        l.static_or_reference||l.cleanup_first||l.cleanup_before||l.cleanup_after||
+        l.start_block!=l.end_block)return false;
+    const auto& owner=normal.owners[l.slot];const auto* f=group_definition(program,l.caller);
+    if(!f||owner.slot!=l.slot||owner.provider!=l.callee||owner.provider_call!=l.last)return false;
+    const auto& b=*f->body;
+    if(l.start_block>=b.blocks.size()||l.last>=b.instructions.size()||owner.tag_call>=b.instructions.size())return false;
+    const auto& block=b.blocks[l.start_block];auto first=block.first;
+    if(l.start_after!=kNoId) {
+        unsigned work=0;
+        while(first!=l.start_after&&first!=block.last&&first<b.instructions.size()&&work++<b.instructions.size())
+            first=b.instructions[first].next;
+        if(first!=l.start_after||first>=b.instructions.size())return false;
+        first=b.instructions[first].next;
+    }
+    if(first>=b.instructions.size()||first==l.last)return false;
+    const auto& addr=b.instructions[first];const auto& call=b.instructions[l.last];
+    if(addr.op!=Opcode::Addr||addr.type!=b.pointer_type()||!(addr.ops[0]==Value::slot(l.slot))||
+        addr.result>=b.temps.size()||addr.next!=l.last||call.op!=Opcode::Call||
+        !(call.ops[0]==Value::symbol(l.callee))||call.extra_count!=2||call.extra_first>=b.operands.size()||
+        !(b.operands[call.extra_first]==Value::temp(addr.result)))return false;
+    auto at=call.next;unsigned work=0;
+    while(at!=owner.tag_call&&at!=block.last&&at<b.instructions.size()&&work++<b.instructions.size())
+        at=b.instructions[at].next;
+    return at==owner.tag_call;
+}
 bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
         const LowirFacts& facts,const NativeProgramSites& sites) {
     // At most the actually consumed bounded provider/read rows. Summaries
@@ -335,6 +367,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
         }
         if(!write_report(output,"]"))return false;
+        NativeProgramNormalRegions normal;
         if(!u.reads.empty()) {
             NativeProgramCallerMemory memory;
             const auto* f=group_definition(program,u.reads.front().caller);
@@ -353,7 +386,7 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             if(!write_report(output,",\"owners\":",memory.owners,",\"calls\":",memory.calls,",\"reads\":",memory.reads,
                 ",\"pointerTemps\":",memory.pointer_temps,",\"addressRoots\":",memory.address_roots,
                 ",\"indices\":",memory.indices,'}'))return false;
-            const auto normal=observe_native_program_normal_regions(memory,normal_context);
+            normal=observe_native_program_normal_regions(memory,normal_context);
             if(!write_report(output,",\"normalRegions\":{\"observed\":",normal.observed()?"true":"false",",\"failure\":"))return false;
             if(normal.error){if(!quote(output,normal.error))return false;}
             else if(!write_report(output,"null"))return false;
@@ -382,7 +415,34 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             }
             if(!write_report(output,"]}"))return false;
         }
-        if(!write_report(output,'}'))return false;
+        unsigned lexical_observed=0;
+        std::array<bool,4> ordinals{},slots{};
+        if(!write_report(output,",\"lexicalLocals\":["))return false;
+        for(size_t i=0;i<u.lexical_locals.size();++i) {
+            if(i&&!write_report(output,','))return false;
+            const auto& l=u.lexical_locals[i];
+            const bool observed=group_lexical_local(program,l,normal)&&!ordinals[l.ordinal]&&!slots[l.slot];
+            if(observed){++lexical_observed;ordinals[l.ordinal]=true;slots[l.slot]=true;}
+            if(!write_report(output,"{\"caller\":",l.caller,",\"callee\":",l.callee,",\"slot\":",l.slot,
+                ",\"ordinal\":",l.ordinal,",\"line\":",l.location.line,",\"column\":",l.location.column,
+                ",\"sourceIdentity\":",l.source_identity?"true":"false",",\"destructorChecks\":",l.destructor_checks,
+                ",\"destructorSymbols\":["))return false;
+            for(unsigned j=0;j<3;++j) {
+                if(j&&!write_report(output,','))return false;
+                if(!id_or_null(output,l.destructor_symbols[j]))return false;
+            }
+            if(!write_report(output,"],\"startBlock\":")||!id_or_null(output,l.start_block)||
+                !write_report(output,",\"startAfter\":")||!id_or_null(output,l.start_after)||
+                !write_report(output,",\"endBlock\":")||!id_or_null(output,l.end_block)||
+                !write_report(output,",\"last\":")||!id_or_null(output,l.last)||
+                !write_report(output,",\"cleanupFirst\":",l.cleanup_first,",\"cleanupBefore\":",l.cleanup_before,
+                    ",\"cleanupAfter\":",l.cleanup_after,",\"fullExpressionRegion\":",l.full_expression_region?"true":"false",
+                    ",\"inert\":",l.inert?"true":"false",",\"destroyed\":",l.destroyed?"true":"false",
+                    ",\"returnedLocal\":",l.returned_local?"true":"false",",\"staticOrReference\":",l.static_or_reference?"true":"false",
+                    ",\"observed\":",observed?"true":"false",'}'))return false;
+        }
+        if(!write_report(output,"],\"lexicalObserved\":",lexical_observed,
+            ",\"lexicalComplete\":",lexical_observed==4&&u.lexical_locals.size()==4?"true":"false",'}'))return false;
     }
     return write_report(output,']');
 }

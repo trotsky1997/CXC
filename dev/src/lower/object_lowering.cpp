@@ -2137,6 +2137,9 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 		? (initializer->arguments.size == 1 ? initializer->arguments[0] : nullptr)
 		: initializer->expression;
 	size_t first = cleanups_.size();
+    const sema::NativeExpectedProjectionRead* lexical_site=nullptr;
+    if(lowering_.program_sites_&&lowering_.expected_projection_)
+        for(const auto& row:lowering_.expected_projection_->reads)if(row.owner==variable){lexical_site=&row;break;}
 	bool region = false;
 	// An object its constructor or a prvalue initializes: its address is
 	// taken before its initializer's full-expression begins (the course's
@@ -2265,6 +2268,7 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 	}
 	if (initialization != nullptr)
 		complete_static_initialization(*initialization, first);
+    const size_t observed_before=cleanups_.size();
 	destroy_temporaries(first, true, destroyed ? &completed : nullptr);
 	completed_landing_ = false;
 	if (region)
@@ -2283,6 +2287,44 @@ void FunctionLowering::local_object(const sema::VariableEntity* variable, const 
 		cleanups_.push_back(made);
 		cleanups_.back().result = result;
 	}
+    if(lexical_site) {
+        // No actual cleanup or construction path is modified. Record only
+        // the normal completion of this exact already-planned lexical local.
+        const auto& p=*lexical_site;
+        cxc::gpu_compile::NativeProgramLexicalLocal observed;
+        observed.caller=lowering_.existing_function_symbol(function_);
+        observed.callee=lowering_.existing_function_symbol(p.callee);
+        observed.location=lowering_.debug_location(location);
+        if(place.storage.is(lowir::ValueKind::Slot))observed.slot=place.storage.index;
+        observed.start_block=start_block;observed.start_after=start_after;
+        observed.end_block=builder_.insertion_block();observed.last=builder_.last_instruction(observed.end_block);
+        observed.ordinal=p.lexical_ordinal;
+        observed.cleanup_first=first;observed.cleanup_before=observed_before;observed.cleanup_after=cleanups_.size();
+        observed.full_expression_region=region;observed.inert=inert;observed.destroyed=destroyed;observed.returned_local=result;
+        observed.static_or_reference=static_local_||!sema::ClassOf(type);
+        const auto* cls=sema::ClassOf(type);const auto* storage=p.storage?sema::ClassOf(p.storage->type):nullptr;
+        const auto* record=storage&&storage->members&&storage->members->next&&storage->members->next->variable?
+            sema::ClassOf(storage->members->next->variable->type):nullptr;
+        const sema::ClassEntity* classes[]={cls,storage,record};
+        for(unsigned i=0;i<3;++i) {
+            const auto* c=classes[i];const auto* d=p.lexical_dtors[i];
+            if(c&&c->complete&&d&&c->destructor==d&&d->owner==c->scope&&d->destructor&&d->defined&&d->trivial&&
+                !d->deleted&&!d->is_virtual&&d->nothrow) {
+                ++observed.destructor_checks;observed.destructor_symbols[i]=lowering_.existing_function_symbol(d);
+            }
+        }
+        observed.source_identity=p.function==function_&&p.owner==variable&&p.lexical_scope&&
+            variable->owner==p.lexical_scope&&p.lexical_scope->kind==sema::ScopeKind::Block&&
+            p.lexical_scope->parent==function_->scope&&p.lexical_scope->guarded&&!p.lexical_scope->entity&&
+            !p.lexical_scope->selection_init&&p.lexical_initializer&&single==p.lexical_initializer&&
+            initializer&&initializer->kind==syntax::InitializerKind::Assign&&!variable->constructor&&
+            single&&single->facts&&single->facts->entity==p.callee&&single->facts->category==sema::ValueCategory::PRValue&&
+            constructed&&!aggregate&&!moved&&observed.destructor_checks==3;
+        auto& rows=lowering_.program_sites_->lexical_locals;
+        // More than the exact four rows is retained as a failure by the
+        // observer, without changing the actual object lowering.
+        if(rows.size()<5)rows.push_back(observed);
+    }
 }
 
 void FunctionLowering::construct_array(const sema::Type* type, const Place& place, const syntax::Initializer* init,

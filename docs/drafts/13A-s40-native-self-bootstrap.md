@@ -2246,3 +2246,28 @@ no viable string-to-view dependency content3.347338288s rc1 no object.
 First observer preflight preserved; no integration admission.
 Actual unchanged pointer_derefs rc1 2.585036472s source66:5–7
 std::sort undeclared no object/link/target/solver. No whole generation.
+
+
+### CP91: actual bounded lexical-local source observations
+
+Actual matching7/7 changed,10 CXX+link24.650532124s compiler37078104B,
+three unchanged stamps, SDK37798852B .661880169s. One actual group
+.883582115s ELF4584B/report146026B. Four owner rows caller4 callee3/3/1/2,
+slots/ordinals0/1/2/3, actual source4:16,6:16,8:16,11:16,
+sourceIdentity true, three existing destructor checks each all
+symbols null (no materialized destructor). Actual start/end blocks
+0/4/8/13, startAfter null, last1/15/29/50, cleanupFirst/before/after
+all0, fullExpressionRegion/inert/destroyed/returnedLocal/staticOrReference
+false. Two genuine no-plan grouped compile-only controls rc0 observed0:
+unguarded .528065494s ELF4248/report80120; wrong guard .521259623s
+ELF4792/report95008. No initialization/effect/lifetime/ABI/Strict or
+forced destructor admission, no host or target/replay.
+
+Actual counted SourceFiles source original crossed raw view to
+source_files.cpp92:12–23 emplace_back missing3.617021346s rc1 no
+object/link/target; exact4 incomplete incl unrun content fixture.
+Actual corrected pointer_derefs source4385B ordinary65576B
+2.668219723s87 IDs360924B,22 runtime-only undefined strong export;
+exact3 compile-only pending real API, no solver/link/target. Actual
+contract formatter original11780B ordinary91072B accepted but no
+full API/link or target. Replace deferred entirely; no Native generation.

@@ -50,6 +50,10 @@ template<class E,class T,class P> struct NativeExpectedCallerSite {
     uint32_t read_count=0,guard_bit=0;
     bool verified=false,boolean_receiver_ref=false;
     const syntax::Expr* read_expressions[2]={}; // actual graph-local, not JSON
+    const syntax::Expr* lexical_initializer=nullptr;
+    const Scope* lexical_scope=nullptr;
+    E lexical_dtors[3]={};
+    unsigned lexical_ordinal=0;
     const char* failure=nullptr;
 };
 
@@ -582,6 +586,19 @@ public:
             row.caller=entity(fn);row.destination=entity(site.owner);row.callee=entity(site.callee);
             row.expected_class=entity(site.cls);row.result_type=type(site.call->facts->type);
             observe_caller_guard(row,site.owner,site.cls,site.pair,site.next);
+            // Optional lexical prerequisite only: use actual already
+            // completed destructor identities without requesting lookup.
+            if(row.verified&&site.owner->owner==sites[0].owner->owner) {
+                const auto* storage=actual_member(site.cls->members,site.cls,0,Access::Private);
+                const auto* ed=trivial_destructor(site.cls);
+                const auto* sd=trivial_destructor(storage?ClassOf(storage->type):nullptr);
+                const auto* rd=trivial_destructor(ClassOf(site.pair[1]->argument));
+                if(ed&&sd&&rd) {
+                    row.lexical_initializer=site.call;row.lexical_scope=site.owner->owner;
+                    row.lexical_dtors[0]=entity(ed);row.lexical_dtors[1]=entity(sd);row.lexical_dtors[2]=entity(rd);
+                    row.lexical_ordinal=i;
+                }
+            }
             caller_sites_.push_back(std::move(row));
         }
     }
@@ -869,6 +886,14 @@ bool BuildNativeExpectedProjectionPlan(const syntax::TranslationUnit& tree,const
             const auto* boolean=row.boolean_getter&&row.boolean_getter->kind==EntityKind::Function?
                 static_cast<const FunctionEntity*>(row.boolean_getter):nullptr;
             plan.reads[n++]={e,fn,dest,callee,getter,storage,active,nested,boolean,tag,row.guard_bit};
+            auto& planned=plan.reads[n-1];
+            if(row.lexical_initializer&&row.lexical_scope&&row.lexical_dtors[0]&&row.lexical_dtors[1]&&row.lexical_dtors[2]&&
+                row.lexical_dtors[0]->kind==EntityKind::Function&&row.lexical_dtors[1]->kind==EntityKind::Function&&
+                row.lexical_dtors[2]->kind==EntityKind::Function) {
+                planned.lexical_initializer=row.lexical_initializer;planned.lexical_scope=row.lexical_scope;
+                for(unsigned k=0;k<3;++k)planned.lexical_dtors[k]=static_cast<const FunctionEntity*>(row.lexical_dtors[k]);
+                planned.lexical_ordinal=row.lexical_ordinal;
+            }
         }
     }
     if(n!=plan.reads.size()||values!=2||errors!=2)return reject(Reason::TotalCount);

@@ -31,10 +31,26 @@ struct NativeProgramReadSite {
     lowir::SymbolId boolean_getter=lowir::kNoId;
     unsigned guard_bit=2;
 };
+// Actual local normal-construction/cleanup event, numeric only. Trivial
+// destructor identities are rechecked in the live graph; existing emitted
+// symbols are optional because trivial destruction may be non-material.
+struct NativeProgramLexicalLocal {
+    lowir::SymbolId caller=lowir::kNoId,callee=lowir::kNoId;
+    lowir::SlotId slot=lowir::kNoId;
+    lowir::BlockId start_block=lowir::kNoId,end_block=lowir::kNoId;
+    lowir::InstId start_after=lowir::kNoId,last=lowir::kNoId;
+    lowir::DebugLocation location{};
+    unsigned ordinal=0,destructor_checks=0;
+    std::array<lowir::SymbolId,3> destructor_symbols{lowir::kNoId,lowir::kNoId,lowir::kNoId};
+    size_t cleanup_first=0,cleanup_before=0,cleanup_after=0;
+    bool source_identity=false,full_expression_region=false,inert=false,destroyed=false,
+        returned_local=false,static_or_reference=false;
+};
 struct NativeProgramUnitSites {
     std::string source;
     std::vector<NativeProgramProviderSite> providers;
     std::vector<NativeProgramReadSite> reads;
+    std::vector<NativeProgramLexicalLocal> lexical_locals;
 };
 using NativeProgramSites=std::array<NativeProgramUnitSites,2>;
 

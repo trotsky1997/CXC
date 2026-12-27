@@ -8,6 +8,7 @@ struct FunctionEntity;
 struct VariableEntity;
 struct ClassEntity;
 struct Entity;
+struct Scope;
 // Unit-local actual semantic identities. Never serialized, never reused
 // across semantic graphs, never a Strict or result-ABI certificate.
 struct NativeExpectedProjectionRead {
@@ -22,6 +23,10 @@ struct NativeExpectedProjectionRead {
     const FunctionEntity* boolean_getter=nullptr;
     const VariableEntity* tag=nullptr;
     unsigned guard_bit=2;
+    const syntax::Expr* lexical_initializer=nullptr;
+    const Scope* lexical_scope=nullptr;
+    std::array<const FunctionEntity*,3> lexical_dtors{};
+    unsigned lexical_ordinal=0;
 };
 // Sparse observational result for the actual plan builder. No semantic
 // request or permission depends on diagnostics, and absent layout is not
