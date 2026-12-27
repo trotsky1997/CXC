@@ -10,6 +10,11 @@
 // Pointer construction requires a caller-owned live readable extent or
 // a valid NUL-terminated character sequence. No owning range conversion,
 // allocation, wide character support or generic Traits implementation.
+// The combined Native runtime, not the header-only component, supplies
+// the real typed exception provider for a non-constant substr failure.
+namespace cx::rt::native_exception_detail {
+[[noreturn]] void throw_view_substr_out_of_range();
+}
 namespace std {
 template<class Char,class Traits=char_traits<Char>> class basic_string_view;
 template<> class basic_string_view<char,char_traits<char>> {
@@ -167,8 +172,15 @@ public:
     constexpr size_type find_first_not_of(const char* text,size_type pos,size_type n) const noexcept {
         return find_first_not_of(basic_string_view(text,n),pos);
     }
-    // Throwing at()/substr() deliberately absent until typed
-    // out_of_range is supported by the selected runtime.
+    // Reuse the checked same-owner slice. For a runtime call whose
+    // failure branch remains, select the combined stdexcept runtime.
+    constexpr basic_string_view substr(size_type pos=0,size_type count=npos) const {
+        basic_string_view result;
+        if(!try_substr(pos,count,result))
+            cx::rt::native_exception_detail::throw_view_substr_out_of_range();
+        return result;
+    }
+    // Throwing at() is not part of this selected dependency yet.
 };
 using string_view=basic_string_view<char,char_traits<char>>;
 constexpr bool operator==(string_view lhs,string_view rhs) noexcept {return lhs.compare(rhs)==0;}

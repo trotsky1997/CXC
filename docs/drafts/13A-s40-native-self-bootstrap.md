@@ -904,3 +904,21 @@ rc1 2.392388634 s next written526:6 std::memchr undeclared,
 no object, text_literal unattempted, source/runner/doc separate
 incomplete scope not included in this producer/source snapshot.
 No full Native generation.
+
+### CP47 — verified ordinary maintenance scope
+Exact ordinary candidate31 paths, retained10 CXX+link17.784783290s,
+36,193,872B, three config stamps unchanged; selected install .613969493s/
+36,851,582B with shared49→50 only native_expected_storage.hpp.
+Actual memchr512 exhaustive+9 boundary, integral60 assertions, physical
+substr selected exception provider with all six archive controls (two
+retained/four resumed), retained phi7 cases target42, storage ordinary24
+controls and physical layout; independent installed positives passed.
+Storage whole LowIR completeness remains false; no Strict admission or
+new cxrt probe. Actual separated analyzer Strict6.099655569s rc1 at408:33
+lowir_phi_constants unresolved,prior267 crossed. Actual original
+number_literal ordinary2.336104981s rc1 at571:29 strtold undeclared,
+memchr crossed; no object, text_literal unattempted; incomplete3 separate.
+Original CX main ordinary3.992663843s rc1 json.hpp4197:32 is_signed
+undeclared; original formatter ordinary2.220918973s rc1 at42:12–14
+std::string(tail) no viable call,substr crossed. No originals linked or
+run. No full Native generation.

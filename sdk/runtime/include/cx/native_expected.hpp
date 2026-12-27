@@ -4,6 +4,7 @@
 #error "selected Native expected requires -ffreestanding"
 #endif
 #include <cx/native_expected_alternative.hpp>
+#include <cx/native_expected_storage.hpp>
 
 // Explicit finite Native expected storage. Only bounded, cv-unqualified,
 // trivially copyable alternatives with nonthrowing copy operations are
@@ -12,25 +13,9 @@
 // member's lifetime, including a value/error state transition. No generic
 // nontrivial ownership, monadic functions or typed bad_expected_access.
 namespace cx::rt::native_expected_detail {
-enum class value_tag : unsigned char { select };
-enum class error_tag : unsigned char { select };
-
-template<class T,class E> union storage {
-    T value;
-    E error;
-    constexpr storage(value_tag) noexcept(noexcept(T{})) : value{} {}
-    constexpr storage(value_tag,const T& input) noexcept : value(input) {}
-    constexpr storage(error_tag,const E& input) noexcept : error(input) {}
-    constexpr storage(const storage&) noexcept=default;
-    constexpr storage& operator=(const storage&) noexcept=default;
-};
 template<class E> union void_storage {
     unsigned char empty;
     E error;
-    constexpr void_storage() noexcept : empty(0) {}
-    constexpr explicit void_storage(const E& input) noexcept : error(input) {}
-    constexpr void_storage(const void_storage&) noexcept=default;
-    constexpr void_storage& operator=(const void_storage&) noexcept=default;
 };
 }
 
@@ -55,11 +40,11 @@ public:
     using error_type=E;
     using unexpected_type=unexpected<E>;
     constexpr expected() noexcept requires (noexcept(T{}))
-        : storage_(cx::rt::native_expected_detail::value_tag::select),has_(true) {}
+        : storage_{.value={}},has_(true) {}
     constexpr expected(const T& value) noexcept
-        : storage_(cx::rt::native_expected_detail::value_tag::select,value),has_(true) {}
+        : storage_{.value=value},has_(true) {}
     constexpr expected(const unexpected<E>& error) noexcept
-        : storage_(cx::rt::native_expected_detail::error_tag::select,error.error()),has_(false) {}
+        : storage_{.error=error.error()},has_(false) {}
     constexpr expected(const expected&) noexcept=default;
     constexpr expected& operator=(const expected&) noexcept=default;
     constexpr bool has_value() const noexcept { return has_; }
@@ -84,8 +69,8 @@ public:
     using value_type=void;
     using error_type=E;
     using unexpected_type=unexpected<E>;
-    constexpr expected() noexcept : storage_(),has_(true) {}
-    constexpr expected(const unexpected<E>& error) noexcept : storage_(error.error()),has_(false) {}
+    constexpr expected() noexcept : storage_{.empty=0},has_(true) {}
+    constexpr expected(const unexpected<E>& error) noexcept : storage_{.error=error.error()},has_(false) {}
     constexpr expected(const expected&) noexcept=default;
     constexpr expected& operator=(const expected&) noexcept=default;
     constexpr bool has_value() const noexcept { return has_; }

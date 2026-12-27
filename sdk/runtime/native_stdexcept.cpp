@@ -62,6 +62,9 @@ message_owner::~message_owner() noexcept { release(block_); }
 const char* message_owner::what()const noexcept {
     return reinterpret_cast<const char*>(payload(block_));
 }
+[[noreturn]] void throw_view_substr_out_of_range() {
+    throw std::out_of_range("string_view::substr position out of range");
+}
 }
 
 namespace std {

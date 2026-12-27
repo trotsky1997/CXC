@@ -264,11 +264,7 @@ LowirFacts analyze_lowir_facts(const lowir::Program& program,Device requested,st
             if(!location.present() || !location.file || location.file>=program.names.size())continue;
             facts.instruction_sources.push_back({id,location,program.spelling(location.file)});
         }
-        if(facts.phi_edges) facts.phi_copies=plan_phi_parallel_copies(facts.phi_edges,
-            [](const lowir::Value& value)->std::optional<lowir::TempId>{
-                if(value.is(lowir::ValueKind::Temp))return value.index;
-                return std::nullopt;
-            });
+        if(facts.phi_edges) facts.phi_copies=plan_phi_parallel_copies(facts.phi_edges);
         if (body.slots.empty()) completed(facts.init_stage, Device::cpu, false);
         else {
             facts.init_partitions=lower_slot_init_partitions(body);

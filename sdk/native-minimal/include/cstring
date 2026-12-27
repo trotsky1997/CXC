@@ -8,6 +8,7 @@ using ::memcpy;
 using ::memmove;
 using ::memset;
 using ::memcmp;
+using ::memchr;
 using ::strlen;
 using ::strcmp;
 using ::strncmp;

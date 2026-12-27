@@ -17,7 +17,23 @@ int memcmp(const void*, const void*, size_t) CXC_MINIMAL_NOTHROW;
 size_t strlen(const char*) CXC_MINIMAL_NOTHROW;
 int strcmp(const char*, const char*) CXC_MINIMAL_NOTHROW;
 int strncmp(const char*, const char*, size_t) CXC_MINIMAL_NOTHROW;
+#ifndef __cplusplus
+void* memchr(const void*, int, size_t) CXC_MINIMAL_NOTHROW;
+#endif
 #ifdef __cplusplus
+}
+
+// The installed string provider owns the single unmangled C symbol.
+// C++ exposes its const-correct overloads without declaring a second
+// provider or casting away const at either call site.
+namespace cxc_minimal_string_detail {
+extern "C" void* memchr(const void*, int, size_t) noexcept;
+}
+inline void* memchr(void* data, int value, size_t count) noexcept {
+    return cxc_minimal_string_detail::memchr(data, value, count);
+}
+inline const void* memchr(const void* data, int value, size_t count) noexcept {
+    return cxc_minimal_string_detail::memchr(data, value, count);
 }
 #endif
 #undef CXC_MINIMAL_NOTHROW

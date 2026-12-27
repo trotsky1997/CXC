@@ -92,8 +92,7 @@ PhiCopyPlan order_phi_copies(const std::vector<PhiCopyDependency>& dependencies)
 }
 
 PhiParallelCopyResult plan_phi_parallel_copies(
-    const CriticalEdgeResult& critical_edges,
-    const PhiSourceTemporary& source_temporary)
+    const CriticalEdgeResult& critical_edges)
 {
     PhiParallelCopyResult result;
     if (!critical_edges) {
@@ -101,17 +100,15 @@ PhiParallelCopyResult plan_phi_parallel_copies(
         result.diagnostic = critical_edges.diagnostic;
         return result;
     }
-    if (!source_temporary) {
-        result.error = PhiCopyError::InvalidCriticalEdges;
-        result.diagnostic = "A LowIR source temporary projection is required";
-        return result;
-    }
     result.edges.reserve(critical_edges.edges.size());
     for (const auto& edge : critical_edges.edges) {
         std::vector<PhiCopyDependency> dependencies;
         dependencies.reserve(edge.transfers.size());
         for (const auto& transfer : edge.transfers) {
-            dependencies.push_back({transfer.destination, source_temporary(transfer.source)});
+            std::optional<lowir::TempId> source;
+            if (transfer.source.is(lowir::ValueKind::Temp))
+                source = std::optional<lowir::TempId>{transfer.source.index};
+            dependencies.push_back({transfer.destination, source});
         }
         EdgePhiCopyPlan edge_plan;
         edge_plan.predecessor = edge.predecessor;

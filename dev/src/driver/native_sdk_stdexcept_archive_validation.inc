@@ -8,7 +8,26 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
     member_count=0;error.clear();
     const auto reject=[&](std::string why){error="native freestanding stdexcept archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
+    constexpr std::string_view substr_helper="_ZN2cx2rt23native_exception_detail30throw_view_substr_out_of_rangeEv";
+    constexpr std::string_view substr_literal="@__strlit__1";
+    constexpr uint64_t substr_offset=0x3f0;
+    constexpr uint8_t substr_code[]={
+        0x55,0x48,0x89,0xe5,0x48,0x83,0xec,0x08,0x53,0xbf,0x10,0,0,0,
+        0xe8,0,0,0,0,0x48,0x8b,0xd8,0x48,0x8d,0x35,0,0,0,0,
+        0x48,0x8b,0xfb,0xe8,0,0,0,0,0x48,0x8d,0x35,0,0,0,0,
+        0x48,0x8d,0x15,0,0,0,0,0x48,0x8b,0xfb,0xe8,0,0,0,0,0x5b,0xc9,0xc3};
+    constexpr char substr_message[]="string_view::substr position out of range";
+    static_assert(sizeof(substr_code)==62&&sizeof(substr_message)==42);
+    struct SubstrRelocation {uint64_t offset;uint32_t type;std::string_view name;};
+    constexpr SubstrRelocation substr_relocations[]={
+        {0x0f,native::object::R_X86_64_PLT32,"__cxa_allocate_exception"},
+        {0x19,native::object::R_X86_64_PC32,substr_literal},
+        {0x21,native::object::R_X86_64_PLT32,"_ZNSt12out_of_rangeC1EPKc"},
+        {0x28,native::object::R_X86_64_PC32,"_ZTISt12out_of_range"},
+        {0x2f,native::object::R_X86_64_PC32,"_ZNSt12out_of_rangeD1Ev"},
+        {0x37,native::object::R_X86_64_PLT32,"__cxa_throw"}};
     const std::set<std::string_view> functions={
+        substr_helper,
         "_ZN2cx2rt23native_exception_detail13message_ownerC2EPKc",
         "_ZN2cx2rt23native_exception_detail13message_ownerC1EPKc",
         "_ZN2cx2rt23native_exception_detail13message_ownerC2EPKcm",
@@ -165,12 +184,16 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
     std::set<std::string_view> imports,used_imports,definitions,locals;
     std::map<std::string_view,uint32_t> object_symbols;
     size_t text_sections=0,rodata_sections=0,pc32_relocations=0,plt32_relocations=0,rodata_relocations=0,eh_sites=0;
+    unsigned substr_relocations_seen=0;
     for(uint32_t i=1;i<object.sections.size();++i) {
         const auto& section=object.sections[i];size_t expected_eh=0,section_eh=0;
         if(section.kind==SectionKind::Text) {
             ++text_sections;
             if(section.group==native::object::kNoGroup) {
-                if(section.size!=0x2839)return reject("unexpected stdexcept ungrouped text extent");
+                if(section.size!=0x2879)return reject("unexpected stdexcept ungrouped text extent");
+                if(section.bytes.size()<substr_offset+sizeof(substr_code)||
+                   !std::equal(substr_code,substr_code+sizeof(substr_code),section.bytes.begin()+substr_offset))
+                    return reject("unexpected stdexcept substr helper code bytes");
                 expected_eh=336;
             } else {
                 if(section.group>=object.groups.size())return reject("unexpected stdexcept text group");
@@ -178,13 +201,29 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
             }
         } else if(section.kind==SectionKind::Rodata) {
             ++rodata_sections;
-            if(section.group==native::object::kNoGroup&&section.size!=200)
-                return reject("unexpected stdexcept vtable section extent");
+            if(section.group==native::object::kNoGroup) {
+                if(section.size!=248)return reject("unexpected stdexcept vtable section extent");
+                if(section.bytes.size()<48||
+                   !std::equal(substr_message,substr_message+sizeof(substr_message),section.bytes.begin())||
+                   std::any_of(section.bytes.begin()+sizeof(substr_message),section.bytes.begin()+48,[](uint8_t b){return b!=0;}))
+                    return reject("unexpected stdexcept substr diagnostic bytes");
+            }
         } else if(section.size&&(section.kind!=SectionKind::Metadata&&section.kind!=SectionKind::MetadataStrings))
             return reject("unexpected stdexcept writable, TLS, lifecycle or other loaded material");
         for(const auto& rel:section.relocations) {
             if(rel.symbol>=object.symbols.size())return reject("invalid stdexcept relocation symbol");
             const std::string_view name=object.symbol_name(rel.symbol);
+            if(section.kind==SectionKind::Text&&section.group==native::object::kNoGroup&&
+               rel.offset>=substr_offset&&rel.offset-substr_offset<sizeof(substr_code)) {
+                unsigned i=0;
+                for(;i<6&&substr_relocations[i].offset!=rel.offset-substr_offset;++i){}
+                if(i==6||(substr_relocations_seen&(1u<<i))||rel.type!=substr_relocations[i].type||
+                   name!=substr_relocations[i].name||rel.addend!=-4)
+                    return reject("unexpected stdexcept substr helper relocation");
+                substr_relocations_seen|=1u<<i;
+            }
+            if(section.kind==SectionKind::Rodata&&section.group==native::object::kNoGroup&&rel.offset<48)
+                return reject("unexpected stdexcept substr diagnostic relocation");
             if(expected_imports.count(name))used_imports.insert(name);
             if(rel.type==native::object::R_X86_64_TPOFF32||name==kSelectedEhTop) {
                 if(!selected_eh_top_site(object,section,rel))return reject("unexpected stdexcept EH TLS relocation");
@@ -200,7 +239,8 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         }
         if(section_eh!=expected_eh)return reject("unexpected stdexcept EH TLS section count");
     }
-    if(text_sections!=8||rodata_sections!=13||pc32_relocations!=41||plt32_relocations!=213||rodata_relocations!=37||eh_sites!=342)
+    if(substr_relocations_seen!=63)return reject("missing exact stdexcept substr helper relocation closure");
+    if(text_sections!=8||rodata_sections!=13||pc32_relocations!=44||plt32_relocations!=216||rodata_relocations!=37||eh_sites!=342)
         return reject("unexpected stdexcept text/rodata relocation closure");
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
@@ -211,6 +251,10 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
             if(paired.count(name)) {
                 if(sym.type!=SymbolType::None||sym.size||sym.value||section.group!=group_indices.at(name)||
                    object.groups[section.group].signature!=n)return reject("unexpected paired stdexcept constructor identity");
+            } else if(name==substr_literal) {
+                if(sym.type!=SymbolType::Object||sym.value||sym.size!=sizeof(substr_message)||
+                   section.kind!=SectionKind::Rodata||section.group!=native::object::kNoGroup||section.size!=248)
+                    return reject("unexpected stdexcept substr diagnostic identity");
             } else if(!local_functions.count(name)||sym.type!=SymbolType::Function||!sym.size||
                       sym.value>section.size||sym.size>section.size-sym.value||
                       section.kind!=SectionKind::Text||section.group!=native::object::kNoGroup)
@@ -233,6 +277,8 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
         if(functions.count(name)) {
             if(sym.binding!=Binding::Global||sym.type!=SymbolType::Function||section.kind!=SectionKind::Text||
                section.group!=native::object::kNoGroup)return reject("unexpected strong stdexcept callable");
+            if(name==substr_helper&&(sym.value!=substr_offset||sym.size!=sizeof(substr_code)))
+                return reject("unexpected stdexcept substr helper extent");
         } else if(tables.count(name)) {
             if(sym.binding!=Binding::Global||sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata||
                section.group!=native::object::kNoGroup||sym.size!=40)return reject("unexpected stdexcept vtable");
@@ -250,7 +296,7 @@ bool validate_native_sdk_stdexcept_archive(const std::vector<uint8_t>& bytes,
     }
     if(imports!=expected_imports||used_imports!=expected_imports||
        definitions.size()!=functions.size()+tables.size()+weak_functions.size()+rtti.size()||
-       locals.size()!=local_functions.size()+paired.size()||
+       locals.size()!=local_functions.size()+paired.size()+1||!locals.count(substr_literal)||
        object_symbols.size()!=tables.size()+rtti.size())return reject("missing exact stdexcept ABI identity closure");
     // Independent exact vtable and RTTI relocation slot identities. Five
     // vtables each have a zero offset-to-top word, actual destructor
