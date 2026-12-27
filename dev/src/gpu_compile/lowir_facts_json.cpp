@@ -1,3 +1,4 @@
+#include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
 #include "gpu_compile/native_program_provider_writes.hpp"
@@ -254,6 +255,8 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                  ",\"coveredUses\":",summary.covered_uses,",\"regions\":",summary.regions,"}}"))return false;
         }
         if(!write_report(output,"],\"reads\":["))return false;
+        NativeProgramCallerMemoryInput memory_input{};
+        unsigned memory_rows=0;bool memory_prerequisites=true;
         for(size_t n=0;n<u.reads.size();++n) {
             if(n&&!write_report(output,','))return false;
             const auto& r=u.reads[n];const auto* f=group_definition(program,r.caller);
@@ -309,6 +312,9 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 ff->cleanup_exits.rows.empty()&&!ff->cleanup_exits.truncated)
                 guard=observe_native_program_guard_edge(*f->body,r,call,tag_call,ff->cfg,ff->dominance,ff->use_def_input,ff->use_def);
             else guard.error="unavailable-prerequisite";
+            if(memory_rows<memory_input.size()&&guard.observed())
+                memory_input[memory_rows++]={r,call,tag_call};
+            else memory_prerequisites=false;
             if(!write_report(output,",\"normalGuardEdge\":{\"observed\":",guard.observed()?"true":"false",",\"failure\":"))return false;
             if(guard.error) {if(!quote(output,guard.error))return false;}
             else if(!write_report(output,"null"))return false;
@@ -319,7 +325,27 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
                 !write_report(output,",\"readBlock\":")||!id_or_null(output,guard.read_block)||
                 !write_report(output,",\"blocks\":",guard.blocks,",\"edges\":",guard.edges,"}}"))return false;
         }
-        if(!write_report(output,"]}"))return false;
+        if(!write_report(output,"]"))return false;
+        if(!u.reads.empty()) {
+            NativeProgramCallerMemory memory;
+            const auto* f=group_definition(program,u.reads.front().caller);
+            const auto* ff=group_facts(facts,u.reads.front().caller);
+            if(memory_prerequisites&&memory_rows==memory_input.size()&&f&&ff&&
+                ff->pointer_origin_stage.state==FactState::computed&&ff->pointer_origin_stage.completed&&
+                ff->stack_lifetime_stage.state==FactState::computed&&ff->stack_lifetime_stage.completed&&
+                ff->stack_lifetime.unsupported.empty()&&ff->stack_lifetime.observations.empty()&&
+                ff->stack_address_stores.empty()&&ff->memory_copies.empty())
+                memory=observe_native_program_caller_memory(program,*f->body,memory_input,ff->cfg,
+                    ff->use_def_input,ff->use_def,ff->pointer_origins);
+            else memory.error="unavailable-prerequisite";
+            if(!write_report(output,",\"callerMemory\":{\"observed\":",memory.observed()?"true":"false",",\"failure\":"))return false;
+            if(memory.error){if(!quote(output,memory.error))return false;}
+            else if(!write_report(output,"null"))return false;
+            if(!write_report(output,",\"owners\":",memory.owners,",\"calls\":",memory.calls,",\"reads\":",memory.reads,
+                ",\"pointerTemps\":",memory.pointer_temps,",\"addressRoots\":",memory.address_roots,
+                ",\"indices\":",memory.indices,'}'))return false;
+        }
+        if(!write_report(output,'}'))return false;
     }
     return write_report(output,']');
 }

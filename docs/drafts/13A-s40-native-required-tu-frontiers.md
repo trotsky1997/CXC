@@ -1891,3 +1891,28 @@ pending. Actual matching stages_cpu ordinary116688B1.773339991s
 49 IDs171737B, strong classify_cpu/flow_cpu and sole project valid_graph.
 Three actual CP85 retained objects now named, no solver/target yet.
 No complete Native generation.
+
+
+### CP89: actual caller memory closure report and retained pointer-origins API
+
+Actual host caller-memory1 positive+15 mutation refusals PASS,
+compile/link4.037230703s image1438904B target0 .024522950s. Matching
+6/6 changed,1 CXX+link8.244950229s compiler37039192B stamps3 unchanged,
+SDK37759346B .665215008s. Actual single new metadata group .890266843s
+ELF4600B/report142367B. Scoped callerMemory observed true, failure null,
+four owners, eight calls, six reads,30 pointer temporaries,14 address
+roots and16 indices, generic initialization unsupported and mayUnwind4
+unchanged. No initialized region, general effect/ABI/Strict admission,
+no prior group target/physical/preflight replay.
+
+Actual same CP85 retained pointer-origins/stages/stages_cpu three
+objects genuine API3/3 consumer154984B,20obj4681reloc131456B target0,
+70 balanced maps/releases7147B. Corrected CP86 product source and
+CP86/87/88 provider observations now verified for bounded API, not
+general pointer safety or solver/product coverage. Prior CP84/85
+refusals retained separately. Selected add_pointer direct6/6 and
+installed3/3 actual. Vendor descriptor crossed add_pointer to
+json.hpp20498:21 no viable call5.004254780s rc1 no output/target/main.
+Migrated SourceFiles direct forward declaration crossed to
+source_files.cpp5:2 missing sys/stat.h,2.731577786s rc1 no object.
+Exact3 remains pending and source migration separate. No Native generation.

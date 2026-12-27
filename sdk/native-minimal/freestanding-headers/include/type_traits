@@ -45,6 +45,10 @@ using cx::rt::remove_reference_t;
 // Genuine Native reference transformation: collapse reference types and
 // preserve non-referenceable types rather than forming invalid references.
 template<class T> struct add_lvalue_reference { using type=__add_lvalue_reference(T); };
+// Actual compiler type-only pointer transformation: remove reference,
+// preserve pointee qualifiers and array extent; a nonreferenceable
+// cv/ref-qualified function type is unchanged. No runtime pointer proof.
+template<class T> struct add_pointer { using type=__add_pointer(T); };
 using cx::rt::remove_const;
 using cx::rt::remove_volatile;
 using cx::rt::remove_cv;
