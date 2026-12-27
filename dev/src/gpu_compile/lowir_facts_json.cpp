@@ -1,5 +1,6 @@
 #include "gpu_compile/native_program_normal_regions.hpp"
 #include "gpu_compile/native_program_return_handoff.hpp"
+#include "gpu_compile/native_program_call_effects.hpp"
 #include "gpu_compile/native_program_caller_memory.hpp"
 #include "gpu_compile/native_program_guard_edge.hpp"
 #include "gpu_compile/native_program_tag_read.hpp"
@@ -478,6 +479,24 @@ bool group_sites_json(FactJsonSink& output,const lowir::Program& program,
             if(!write_report(output,"{\"slot\":",x.slot,",\"ordinal\":",x.ordinal,",\"provider\":",x.provider,
                 ",\"providerCall\":",x.call,",\"providerReturn\":",x.returned,",\"lastStore\":",x.last_store,
                 ",\"regions\":",x.regions,",\"reads\":",x.reads,'}'))return false;
+        }
+        if(!write_report(output,"]}"))return false;
+        const auto effect=observe_native_program_call_effects(handoff,normal,facts);
+        if(!write_report(output,",\"normalCallEffectReconciliation\":{\"observed\":",effect.observed()?"true":"false",",\"failure\":"))return false;
+        if(effect.error){if(!quote(output,effect.error))return false;}
+        else if(!write_report(output,"null"))return false;
+        if(!write_report(output,",\"definitions\":",effect.definitions,",\"leafDefinitions\":",effect.leaf_definitions,
+            ",\"calls\":",effect.calls,",\"localMayUnwind\":",effect.local_may_unwind,
+            ",\"localExceptionSites\":",effect.local_exception_sites,",\"projectedNoUnwind\":",effect.projected_no_unwind,
+            ",\"unknownDeclarations\":",effect.unknown_declarations,",\"withoutLocalHandlers\":",effect.without_local_handlers,
+            ",\"rows\":["))return false;
+        for(unsigned i=0;i<effect.calls;++i) {
+            if(i&&!write_report(output,','))return false;
+            const auto& x=effect.rows[i];
+            if(!write_report(output,"{\"slot\":",x.slot,",\"callee\":",x.callee,",\"call\":",x.call,
+                ",\"provider\":",x.provider?"true":"false",",\"localMayUnwind\":",x.local_may_unwind?"true":"false",
+                ",\"projectedMayUnwind\":",x.projected_may_unwind?"true":"false",
+                ",\"unknownDeclaration\":",x.unknown_declaration?"true":"false",'}'))return false;
         }
         if(!write_report(output,"]}}"))return false;
     }
