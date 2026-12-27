@@ -1775,6 +1775,7 @@ private:
     void lower_unexpected_local_copy(const sema::NativeStrictUnexpectedPlan&,const sema::VariableEntity*,
         const Place&,lowir::Value,const syntax::Initializer*,uint32_t);
     RValue lower_unexpected_local_read(const sema::NativeStrictUnexpectedPlan&,const syntax::Expr&,unsigned);
+    bool lower_expected_projection_read(const syntax::Expr&,RValue&);
 	Place member_place(lowir::Value object, const sema::ClassEntity* from, const sema::VariableEntity* member,
 		const sema::Type* type, uint32_t location, BaseAccess access = BaseAccess::Table);
 	// The object of class `from` moved to the object of class `to` when

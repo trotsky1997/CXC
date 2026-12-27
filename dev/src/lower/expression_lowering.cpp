@@ -1412,6 +1412,9 @@ RValue FunctionLowering::load_glvalue(const syntax::Expr& expr)
     if(const auto* p=lowering_.unexpected_plan_)
         for(unsigned i=0;i<2;++i)if(p->leaves[i]==WithoutParentheses(&expr))
             return lower_unexpected_local_read(*p,*p->leaves[i],i);
+    RValue projected;
+    if(lowering_.expected_projection_&&lower_expected_projection_read(*WithoutParentheses(&expr),projected))
+        return projected;
 	const sema::ExprFacts* facts = WithoutParentheses(&expr)->facts;
 	Place place = glvalue(expr);
 	// An atomic object's assignment or read-modify-write has the value it

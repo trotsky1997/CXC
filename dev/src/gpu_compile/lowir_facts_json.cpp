@@ -665,6 +665,14 @@ bool render_facts_json(FactJsonSink& output,const LowirFacts& facts,const std::s
             if(j){ if(!write_report(output, ',')) return false; }const auto& row=f.stack_lifetime.observations[j];
             { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"temporary\":", row.address_temp, ",\"allocation\":", row.allocation, ",\"restore\":", row.restore, ",\"block\":", row.block, ",\"line\":", row.location.line, ",\"column\":", row.location.column, ",\"columnUnit\":\"byte\",\"source\":")) return false; }{ if(!quote(output,row.source_file)) return false; }{ if(!write_report(output, '}')) return false; }
         }
+        { if(!write_report(output, "],\"fixedFrameReads\":[")) return false; }
+        for(std::size_t j=0;j<f.stack_lifetime.fixed_frame_reads.size();++j) {
+            if(j){ if(!write_report(output, ',')) return false; }
+            const auto& row=f.stack_lifetime.fixed_frame_reads[j];
+            { if(!write_report(output, "{\"instruction\":", row.instruction, ",\"temporary\":", row.address_temp,
+                ",\"slot\":", row.slot, ",\"offset\":", row.offset, ",\"width\":", row.width,
+                ",\"depth\":", row.depth, '}')) return false; }
+        }
         { if(!write_report(output, "],\"unsupported\":", f.stack_lifetime.unsupported.size(), "},\"liveAliases\":{")) return false; }
         { if(!stage_fields(output,f.live_borrow_stage)) return false; }{ if(!write_report(output, ",\"advisory\":true,\"rows\":[")) return false; }
         for(std::size_t j=0;j<f.live_borrows.rows.size();++j){

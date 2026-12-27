@@ -6,6 +6,7 @@
 #include "sema/function_records.h"
 #include "sema/template_records.h"
 #include "sema/editor_walk.h"
+#include "sema/native_expected_projection_plan.h"
 #include <vector>
 #include <unordered_set>
 #include <utility>
@@ -37,6 +38,7 @@ template<class E,class T,class P> struct NativeExpectedCallerSite {
     T result_type=0;
     uint32_t read_count=0,guard_bit=0;
     bool verified=false,boolean_receiver_ref=false;
+    const syntax::Expr* read_expressions[2]={}; // actual graph-local, not JSON
     const char* failure=nullptr;
 };
 
@@ -478,6 +480,7 @@ public:
         if(!active||!same(active->type,pair[success?0:1]->argument))return;
         row.failure="active-access";
         const FunctionEntity* selected=nullptr;const VariableEntity* leaves[2]={};
+        const syntax::Expr* reads[2]={};
         if(success) {
             if(count!=2)return;
             const auto* cmp=compare(terms[1]);const auto* e=cmp?cmp->left:nullptr;
@@ -487,7 +490,7 @@ public:
             if(deref.op!=TokenKind::OP_STAR||!deref.operand||deref.operand->kind!=syntax::ExprKind::Id||
                !caller_ref(deref.operand->facts,owner)||!cmp->right||cmp->right->kind!=syntax::ExprKind::Literal||
                !cmp->right->facts||!same(cmp->right->facts->type,active->type))return;
-            selected=static_cast<const FunctionEntity*>(e->facts->entity);
+            selected=static_cast<const FunctionEntity*>(e->facts->entity);reads[0]=e;
         }else {
             if(count!=3)return;
             const auto* rec=ClassOf(active->type);if(!rec||!rec->members||!rec->members->next)return;
@@ -512,7 +515,7 @@ public:
                 if(member.op!=TokenKind::OP_DOT||!re||re->kind!=syntax::ExprKind::Id||!re->facts||
                    re->facts->entity!=owner||!rc||!lexical_ref(rc,rc->target,re->facts->type))return;
                 const auto* method=static_cast<const FunctionEntity*>(ce->facts->entity);
-                if(selected&&selected!=method)return;selected=method;leaves[i]=field;
+                if(selected&&selected!=method)return;selected=method;leaves[i]=field;reads[i]=e;
             }
         }
         row.failure="accessor-body";
@@ -520,6 +523,7 @@ public:
         row.failure=nullptr;row.verified=true;row.guard_bit=success?1:0;row.read_count=success?1:2;
         row.tag=entity(tag);row.storage=entity(storage);row.boolean_getter=entity(getter);
         row.active_getter=entity(selected);row.active_member=entity(active);row.leaf0=entity(leaves[0]);row.leaf1=entity(leaves[1]);
+        row.read_expressions[0]=reads[0];row.read_expressions[1]=reads[1];
     }
     RefObservation ref(const Conversion* c) {
         return {type(c->target),type(c->result),static_cast<uint32_t>(c->form),static_cast<uint32_t>(c->rank),
@@ -543,8 +547,8 @@ private:
 // No new lookup, specialization, mutation, or type/layout request.
 class NativeExpectedPointerVisitor final : public EditorWalkVisitor {
 public:
-    NativeExpectedPointerVisitor(const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end)
-        :observer_(*this,&graph),builtin_begin_(builtin_begin),builtin_end_(builtin_end){}
+    NativeExpectedPointerVisitor(const SemanticGraph& graph,uint32_t builtin_begin,uint32_t builtin_end,bool caller_only=false)
+        :observer_(*this,&graph),builtin_begin_(builtin_begin),builtin_end_(builtin_end),caller_only_(caller_only){}
     const Entity* entity(const Entity* e){return e;}
     const Type* type(const Type* t){return t?t->canonical:nullptr;}
     bool failed()const{return false;}
@@ -552,7 +556,7 @@ public:
         if(at==UINT32_MAX||(builtin_begin_!=builtin_end_&&at>=builtin_begin_&&at<builtin_end_))return false;
         p=at;return true;
     }
-    void return_statement(const syntax::ValueStmt& s)override{observer_.observe_return(s);}
+    void return_statement(const syntax::ValueStmt& s)override{if(!caller_only_)observer_.observe_return(s);}
     void binding(const Binding& b,uint32_t)override{
         if(b.entity&&b.entity->kind==EntityKind::Function)
             observer_.observe_expected_caller(static_cast<const FunctionEntity*>(b.entity));
@@ -563,5 +567,158 @@ public:
 private:
     NativeExpectedSourceObserver<NativeExpectedPointerVisitor,const Entity*,const Type*,uint32_t> observer_;
     uint32_t builtin_begin_,builtin_end_;
+    bool caller_only_;
 };
+
+// Ordinary-only whole bounded local caller plan. All guard/body facts
+// were verified by the same actual source kernel. Advance the normal
+// object layout request only for the one complete verified owner graph;
+// all actual offsets and storage checks still depend on completed layout.
+template<class LayoutRequest>
+bool BuildNativeExpectedProjectionPlan(const syntax::TranslationUnit& tree,const SemanticGraph& graph,
+        uint32_t builtin_begin,uint32_t builtin_end,NativeExpectedProjectionPlan& out,
+        NativeExpectedProjectionDiagnostic& diagnostic,LayoutRequest&& request_layout) {
+    using Reason=NativeExpectedProjectionRejection;
+    const auto reject=[&](Reason r){diagnostic.reason=r;return false;};
+    const auto layout_reject=[&](Reason r,const ClassEntity* p){
+        if(p) {
+            diagnostic.layout_present=1;diagnostic.layout_complete=uint32_t(p->complete);
+            diagnostic.layout_state=uint32_t(p->layout);
+            diagnostic.layout_known=uint32_t(p->layout==FactState::Done);
+            if(diagnostic.layout_known){diagnostic.size=p->size;diagnostic.align=p->alignment;}
+        }
+        return reject(r);
+    };
+    const auto field_reject=[&](Reason r,const Entity* e,const ClassEntity* p){
+        if(e&&e->kind==EntityKind::Variable&&p&&p->layout==FactState::Done) {
+            const auto* f=static_cast<const VariableEntity*>(e)->data_member;
+            if(f){diagnostic.field_known=1;diagnostic.field_ordinal=f->ordinal;diagnostic.field_offset_bits=f->offset;}
+        }
+        return reject(r);
+    };
+    if(graph.expected_primary_constraint_observations.rows().empty())return reject(Reason::NoConstraints);
+    NativeExpectedPointerVisitor observer(graph,builtin_begin,builtin_end,true);
+    const auto walked=WalkEditorFacts(tree,observer,{131072});
+    const auto& rows=observer.callers();
+    diagnostic.rows=static_cast<uint32_t>(rows.size());
+    for(const auto& row:rows)if(row.verified)++diagnostic.verified;
+    if(!walked.complete)return reject(Reason::WalkIncomplete);
+    if(observer.truncated())return reject(Reason::Truncated);
+    if(rows.size()!=4)return reject(Reason::RowCount);
+    const auto class_layout=[](const ClassEntity* p,uint64_t size,bool is_union) {
+        return p&&p->complete&&p->layout==FactState::Done&&p->size==size&&p->alignment==8&&
+            (p->key==TokenKind::KW_UNION)==is_union&&!p->bases&&!p->base_count&&!p->dynamic&&
+            !p->packed&&!p->pack&&!p->may_alias&&!p->contains_volatile;
+    };
+    const auto field=[](const Entity* e,const ClassEntity* owner,uint32_t ordinal,uint64_t offset)->const VariableEntity* {
+        if(!e||e->kind!=EntityKind::Variable||!owner||e->owner!=owner->scope)return nullptr;
+        const auto* v=static_cast<const VariableEntity*>(e);const auto* f=v->data_member;
+        return v->member&&!v->is_static&&!v->is_mutable&&!v->alignment_request&&v->type&&!v->type->cv&&
+            !v->type->is_reference()&&f&&f->variable==v&&f->ordinal==ordinal&&f->offset==offset*8&&
+            !f->bit_field&&!f->packed&&!f->overlapping?v:nullptr;
+    };
+    const Entity* caller=rows[0].caller;unsigned n=0,values=0,errors=0;
+    // Preflight the already materialized complete bounded object graph
+    // before making any normal layout demand. The full post-layout check
+    // below is unchanged, including every exact field offset and read.
+    const auto* first=rows[0].expected_class;
+    const auto* candidate=first&&first->kind==EntityKind::Class?static_cast<const ClassEntity*>(first):nullptr;
+    if(candidate&&candidate->layout==FactState::NotStarted) {
+        const auto shape=[](const ClassEntity* p,bool is_union) {
+            return p&&p->complete&&p->layout!=FactState::InProgress&&p->type&&ClassOf(p->type)==p&&
+                (p->key==TokenKind::KW_UNION)==is_union&&!p->anonymous&&!p->bases&&!p->base_count&&!p->dynamic&&
+                !p->packed&&!p->pack&&!p->may_alias&&!p->alignment_request&&p->member_count==2&&
+                p->members&&p->members->next&&p->last_member==p->members->next&&!p->last_member->next;
+        };
+        // All fields must already exist and be exactly those two concrete
+        // field bindings. No offsets are read while layout is NotStarted.
+        const auto member=[](const Entity* e,const ClassEntity* p,unsigned i)->const VariableEntity* {
+            if(!e||e->kind!=EntityKind::Variable||!p||!p->scope||e->owner!=p->scope||i>1)return nullptr;
+            const auto* v=static_cast<const VariableEntity*>(e);const auto* f=v->data_member;
+            const auto* declared=i?p->members->next:p->members;
+            return v->member&&!v->is_static&&!v->is_mutable&&!v->alignment_request&&v->type&&!v->type->cv&&
+                !v->type->is_reference()&&f&&f==declared&&f->variable==v&&f->ordinal==i&&
+                !f->bit_field&&!f->packed&&!f->overlapping?v:nullptr;
+        };
+        using Observer=NativeExpectedSourceObserver<NativeExpectedPointerVisitor,const Entity*,const Type*,uint32_t>;
+        if(!shape(candidate,false)||!caller||caller->kind!=EntityKind::Function)
+            return reject(Reason::LayoutPrerequisite);
+        const auto* storage=member(rows[0].storage,candidate,0);const auto* tag=member(rows[0].tag,candidate,1);
+        const auto* u=storage?ClassOf(storage->type):nullptr;
+        if(!tag||!Observer::bool_type(tag->type)||!shape(u,true)||u==candidate)
+            return reject(Reason::LayoutPrerequisite);
+        const auto* value=member(u->members->variable,u,0);const auto* er=member(u->members->next->variable,u,1);
+        const auto* rec=er?ClassOf(er->type):nullptr;
+        if(!value||!Observer::u64(value->type)||!shape(rec,false)||rec==candidate||rec==u)
+            return reject(Reason::LayoutPrerequisite);
+        const auto* leaf0=member(rec->members->variable,rec,0);
+        const auto* leaf1=member(rec->members->next->variable,rec,1);
+        const auto* en=leaf0&&leaf0->type->kind==TypeKind::Enum&&leaf0->type->entity&&leaf0->type->entity->kind==EntityKind::Enum?
+            static_cast<const EnumEntity*>(leaf0->type->entity):nullptr;
+        if(!en||!en->defined||!en->scoped||!en->fixed||!en->underlying||
+           en->underlying->kind!=TypeKind::Fundamental||en->underlying->cv||
+           en->underlying->fundamental!=FundamentalType::UnsignedChar||!leaf1||!Observer::u64(leaf1->type))
+            return reject(Reason::LayoutPrerequisite);
+        const VariableEntity* owner=nullptr;unsigned value_rows=0,error_rows=0;
+        for(const auto& row:rows) {
+            if(!row.verified||row.caller!=caller||row.expected_class!=candidate||row.storage!=storage||row.tag!=tag||
+               !row.destination||row.destination->kind!=EntityKind::Variable||
+               !row.callee||row.callee->kind!=EntityKind::Function||static_cast<const FunctionEntity*>(row.callee)->defined||
+               !row.active_getter||row.active_getter->kind!=EntityKind::Function)
+                return reject(Reason::LayoutPrerequisite);
+            const auto* v=static_cast<const VariableEntity*>(row.destination);
+            if(!v->type||v->type->cv!=kConst||ClassOf(v->type)!=candidate)return reject(Reason::LayoutPrerequisite);
+            if(!owner)owner=v;
+            if(row.guard_bit==1&&row.active_member==value&&row.read_count==1&&!row.leaf0&&!row.leaf1&&
+               row.read_expressions[0]&&!row.read_expressions[1])++value_rows;
+            else if(row.guard_bit==0&&row.active_member==er&&row.read_count==2&&row.leaf0==leaf0&&row.leaf1==leaf1&&
+                    row.read_expressions[0]&&row.read_expressions[1])++error_rows;
+            else return reject(Reason::LayoutPrerequisite);
+        }
+        if(!owner||value_rows!=2||error_rows!=2)return reject(Reason::LayoutPrerequisite);
+        uint64_t size=0,alignment=0;
+        if(!request_layout(owner->type,size,alignment)||candidate->layout!=FactState::Done||size!=24||alignment!=8)
+            return layout_reject(Reason::LayoutRequest,candidate);
+    }
+    NativeExpectedProjectionPlan plan;
+    for(const auto& row:rows) {
+        ++diagnostic.row;
+        if(!row.verified||!caller||row.caller!=caller||caller->kind!=EntityKind::Function||
+           !row.destination||row.destination->kind!=EntityKind::Variable||
+           !row.callee||row.callee->kind!=EntityKind::Function||
+           !row.active_getter||row.active_getter->kind!=EntityKind::Function||
+           !row.expected_class||row.expected_class->kind!=EntityKind::Class)return reject(Reason::RowIdentity);
+        const auto* fn=static_cast<const FunctionEntity*>(caller);
+        const auto* callee=static_cast<const FunctionEntity*>(row.callee);
+        const auto* getter=static_cast<const FunctionEntity*>(row.active_getter);
+        const auto* dest=static_cast<const VariableEntity*>(row.destination);
+        const auto* cls=static_cast<const ClassEntity*>(row.expected_class);
+        if(callee->defined||!dest->type||dest->type->cv!=kConst||ClassOf(dest->type)!=cls)
+            return reject(Reason::DestinationIdentity);
+        if(!class_layout(cls,24,false))return layout_reject(Reason::OwnerLayout,cls);
+        const auto* storage=field(row.storage,cls,0,0);
+        const auto* tag=field(row.tag,cls,1,16);
+        const auto* u=storage?ClassOf(storage->type):nullptr;
+        if(!tag)return field_reject(Reason::TagField,row.tag,cls);
+        if(!storage)return field_reject(Reason::StorageField,row.storage,cls);
+        if(!class_layout(u,16,true))return layout_reject(Reason::UnionLayout,u);
+        const auto* active=field(row.active_member,u,row.guard_bit?0:1,0);
+        if(!active)return field_reject(Reason::ActiveField,row.active_member,u);
+        if(row.guard_bit>1||row.read_count!=(row.guard_bit?1u:2u))return reject(Reason::GuardShape);
+        const auto* rec=row.guard_bit?nullptr:ClassOf(active->type);
+        if(row.guard_bit){++values;if(row.leaf0||row.leaf1||row.read_expressions[1])return reject(Reason::UnexpectedValueLeaves);}
+        else {++errors;if(!class_layout(rec,16,false))return layout_reject(Reason::ErrorLayout,rec);}
+        for(unsigned i=0;i<row.read_count;++i) {
+            const auto* nested=row.guard_bit?nullptr:field(i?row.leaf1:row.leaf0,rec,i,i*8);
+            const auto* e=row.read_expressions[i];
+            if(!row.guard_bit&&!nested)return field_reject(Reason::NestedField,i?row.leaf1:row.leaf0,rec);
+            if(!e||!e->facts||n>=plan.reads.size()||
+               !NativeExpectedSourceObserver<NativeExpectedPointerVisitor,const Entity*,const Type*,uint32_t>::scalar_read(e->facts,nested?nested->type:active->type))return reject(Reason::ReadIdentity);
+            for(unsigned j=0;j<n;++j)if(plan.reads[j].leaf==e)return reject(Reason::DuplicateRead);
+            plan.reads[n++]={e,fn,dest,callee,getter,storage,active,nested};
+        }
+    }
+    if(n!=plan.reads.size()||values!=2||errors!=2)return reject(Reason::TotalCount);
+    out=plan;return true;
+}
 } // namespace sema

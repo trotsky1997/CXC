@@ -16,6 +16,7 @@
 #include "driver/native_cpp2.h"
 #include <filesystem>
 #include "sema/native_strict_scope.h"
+#include "sema/native_expected_source_observer.h"
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
 #include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
@@ -1618,6 +1619,24 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " unexpected_fieldwise_loads=" << lowered.unexpected_fieldwise_loads
               << " unexpected_fieldwise_stores=" << lowered.unexpected_fieldwise_stores
               << " unexpected_fieldwise_getter_reads=" << lowered.unexpected_fieldwise_getter_reads
+              << " expected_projection_plans=" << lowered.expected_projection_plans
+              << " expected_projection_reads=" << lowered.expected_projection_reads
+              << " expected_projection_layout_requests=" << lowered.expected_projection_layout_requests
+              << " expected_projection_layout_successes=" << lowered.expected_projection_layout_successes
+              << " expected_projection_attempts=" << lowered.expected_projection_attempts
+              << " expected_projection_reason=" << lowered.expected_projection_reason
+              << " expected_projection_rows=" << lowered.expected_projection_rows
+              << " expected_projection_verified=" << lowered.expected_projection_verified
+              << " expected_projection_row=" << lowered.expected_projection_row
+              << " expected_projection_layout_present=" << lowered.expected_projection_layout_present
+              << " expected_projection_layout_complete=" << lowered.expected_projection_layout_complete
+              << " expected_projection_layout_state=" << lowered.expected_projection_layout_state
+              << " expected_projection_layout_known=" << lowered.expected_projection_layout_known
+              << " expected_projection_size=" << lowered.expected_projection_size
+              << " expected_projection_align=" << lowered.expected_projection_align
+              << " expected_projection_field_known=" << lowered.expected_projection_field_known
+              << " expected_projection_field_ordinal=" << lowered.expected_projection_field_ordinal
+              << " expected_projection_field_offset_bits=" << lowered.expected_projection_field_offset_bits
               << " function_symbol_requests=" << lowered.function_symbol_requests
               << " function_symbol_hits=" << lowered.function_symbol_hits << " function_symbol_misses=" << lowered.function_symbol_misses
               << " mangled_names=" << lowered.mangled_names
@@ -2310,6 +2329,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::unordered_set<const syntax::Expr*> selected_integer_candidates;
             std::vector<sema::NativeStrictCallEdge> ownership_edges;
             std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
+            std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
             // A real ordinary Native optimization only for the exact
             // observed local shape. No instrumentation-dependent codegen,
             // no Strict scope bypass. Unrelated units skip this pass.
@@ -2325,6 +2345,47 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     graph,options.cxx_edition,analyzer);
                 if(local.unexpected_source_enrollments==1&&local.unexpected_local_plans.size()==1)
                     unexpected_plan=local.unexpected_local_plans[0];
+            }
+            // Ordinary selected route only. No Strict enrollment claim or
+            // instrumentation-dependent behavior; still use actual calls
+            // and normal cleanup, including the external result provider.
+            if(!strict&&!unexpected_plan&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               !graph.expected_primary_constraint_observations.rows().empty()) {
+                sema::NativeExpectedProjectionPlan exact;
+                sema::NativeExpectedProjectionDiagnostic diagnostic;
+                auto& observed=lowering.counters();
+                const auto actual_layout=[&](const sema::Type* type,uint64_t& size,uint64_t& alignment) {
+                    ++observed.expected_projection_layout_requests;
+                    const bool ok=analyzer.object_layout(type,size,alignment);
+                    if(ok)++observed.expected_projection_layout_successes;
+                    return ok;
+                };
+                const bool planned=sema::BuildNativeExpectedProjectionPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact,diagnostic,actual_layout);
+                if(planned)expected_projection=exact;
+                ++observed.expected_projection_attempts;
+                // The first actual rejected plan alone is a sparse diagnostic,
+                // not a sum of unrelated graph identities or layout values.
+                if(!planned&&!observed.expected_projection_reason) {
+                    observed.expected_projection_reason=uint32_t(diagnostic.reason);
+                    observed.expected_projection_rows=diagnostic.rows;
+                    observed.expected_projection_verified=diagnostic.verified;
+                    observed.expected_projection_row=diagnostic.row;
+                    observed.expected_projection_layout_present=diagnostic.layout_present;
+                    observed.expected_projection_layout_complete=diagnostic.layout_complete;
+                    observed.expected_projection_layout_state=diagnostic.layout_state;
+                    observed.expected_projection_layout_known=diagnostic.layout_known;
+                    observed.expected_projection_size=diagnostic.size;
+                    observed.expected_projection_align=diagnostic.align;
+                    observed.expected_projection_field_known=diagnostic.field_known;
+                    observed.expected_projection_field_ordinal=diagnostic.field_ordinal;
+                    observed.expected_projection_field_offset_bits=diagnostic.field_offset_bits;
+                }
             }
             if (strict) {
                 // Check all physically selected headers, even if their
@@ -2675,7 +2736,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
                 selected_integer_candidates.empty()?nullptr:&integer_operations,
-                unexpected_plan?&*unexpected_plan:nullptr);
+                unexpected_plan?&*unexpected_plan:nullptr,
+                expected_projection?&*expected_projection:nullptr);
             if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }

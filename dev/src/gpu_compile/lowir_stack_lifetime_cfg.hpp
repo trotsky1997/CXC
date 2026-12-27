@@ -39,8 +39,17 @@ struct LowirStackLifetimeUnsupported {
     StackLifetimeUnsupportedKind kind = StackLifetimeUnsupportedKind::unknown_or_derived_address;
 };
 
+// A separately established fixed-frame read, outside dynamic stack
+// checkpoint invalidation. Not lexical initialization/alias/ABI proof.
+struct LowirFixedFrameRead {
+    lowir::InstId instruction=lowir::kNoId;
+    lowir::TempId address_temp=lowir::kNoId;
+    lowir::SlotId slot=lowir::kNoId;
+    std::uint32_t offset=0,width=0,depth=0;
+};
 struct LowirStackLifetimeResult {
     std::vector<LowirStackLifetimeObservation> observations;
+    std::vector<LowirFixedFrameRead> fixed_frame_reads;
     std::vector<LowirStackLifetimeUnsupported> unsupported;
     Device used = Device::cpu;
     std::uint32_t rounds = 0;
@@ -49,8 +58,10 @@ struct LowirStackLifetimeResult {
 // Advisory, CFG-aware stack epoch analysis. It recognizes StackSave results,
 // StackAlloc results, StackRestore checkpoints, and direct Load/Store address
 // operands. Pointer-origin rows are consumed to identify unrecognized/derived
-// addresses; they do not turn those addresses into proof. This is not a
-// general C++ lifetime, alias, escape, or memory-safety analysis.
+// addresses; only the independent exact bounded fixed-frame chain witness
+// establishes a read outside dynamic checkpoint invalidation. Origin alone
+// cannot do so. This is not C++ lexical lifetime, initialization, alias,
+// escape, or memory-safety analysis.
 Outcome<LowirStackLifetimeResult> analyze_lowir_stack_lifetimes(
     const lowir::FunctionBody& body,
     const LowirPointerOrigins& pointer_origins,

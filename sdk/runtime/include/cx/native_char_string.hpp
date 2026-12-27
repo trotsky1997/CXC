@@ -116,6 +116,19 @@ public:
     bool starts_with(char prefix) const noexcept {
         return !empty() && data()[0] == prefix;
     }
+    // The caller supplies a live NUL-terminated sequence. Compare
+    // only the needed bytes, never scan past a mismatch or NUL,
+    // and never read an owner byte outside its counted extent.
+    bool starts_with(const char* prefix) const {
+        require(prefix != nullptr);
+        const size_type count = size();
+        for(size_type i=0;i<count;++i) {
+            const char wanted=prefix[i];
+            if(wanted=='\0')return true;
+            if(data()[i]!=wanted)return false;
+        }
+        return prefix[count]=='\0';
+    }
 
     iterator begin() noexcept { return data(); }
     const_iterator begin() const noexcept { return data(); }

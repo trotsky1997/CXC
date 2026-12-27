@@ -1938,3 +1938,33 @@ no physical readelf validation, internal link, target or no-plan controls
 executed. Cumulative CP76–78 source and physical candidate separate;
 no verified projection promotion, general ABI/lifetime, or Strict claim.
 No successful whole Native generation.
+
+
+### CP79: bounded ordinary expected guarded projection and retained APIs
+
+Actual CP76–79 cumulative narrow projection completed as ordinary Native,
+not Strict or external ABI admission. Matching build7/7 changed,
+9 CXX+link11.224297564s, compiler36817528B; SDK37534494B .667907838s.
+New host compile/link1.365865636s, target0 .016592097s, six fixed-frame
+reads, 17 mutation refusals and unchanged dynamic epoch finding. Actual
+provider .730097605s6632B plan/read/request/success0 and consumer
+.435251581s3504B plan/read1/6 request/success1/1. Six independent fixed
+local ranges slots0,1,2,2,3,3, widths8,8,1,8,1,8 and offsets0,0,0,8,0,8;
+depths2,2,3,3,3,3; dynamic stack unsupported0 only for this genuine
+local-frame projection. Local initialization unsupported, unknown
+reads/writes8/8, both wholeComplete=false. Eight actual main calls and
+physical frame offsets24/48/72/96; readelf/objdump actual. Internal
+link .318738155s3 objects22 relocations8192B, target42 .006499950s.
+Two genuine no-plan controls ordinary compile-only .256337361s1064B and
+.294749287s1328B, all four counters0. Preserve CP76–78 failed raw;
+no generic lifetime, external SysV, broad ABI, or Strict/full admission.
+
+Retained actual block schedule unit3/3 with original CP78 provider,
+consumer166416B,18 objects3284 relocations94592B, target0,87 matched
+maps/releases9512B. Retained comment/state two real providers, actual
+consumer82056B4.550241893s; first physical shared weak observer refusal
+then precise immutable literal-target equality, resume missing2/2
+1.373477444s12 objects2331 applied1041 TLS61552B, target42 .150148369s,
+16 groups65 queries and47 matched maps/releases8856B, no replay.
+Only those bounded APIs (not whole lexical pipeline or analyzer).
+No successful whole Native generations.

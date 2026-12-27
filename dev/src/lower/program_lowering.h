@@ -26,6 +26,7 @@ struct CInitializer;
 class Analyzer;
 struct ConstValue;
 struct NativeStrictUnexpectedPlan;
+struct NativeExpectedProjectionPlan;
 }
 
 // Procedural source-to-LowIR lowering: the analyzed translation units,
@@ -88,6 +89,13 @@ const sema::FunctionEntity* OutermostFunction(const sema::FunctionEntity* functi
 struct LoweringCounters
 {
     telemetry::Counter unexpected_fieldwise_plans=0,unexpected_fieldwise_loads=0,unexpected_fieldwise_stores=0,unexpected_fieldwise_getter_reads=0;
+    telemetry::Counter expected_projection_plans=0,expected_projection_reads=0;
+    telemetry::Counter expected_projection_layout_requests=0,expected_projection_layout_successes=0;
+    telemetry::Counter expected_projection_attempts=0,expected_projection_reason=0,expected_projection_rows=0,
+        expected_projection_verified=0,expected_projection_row=0,expected_projection_layout_present=0,
+        expected_projection_layout_complete=0,expected_projection_layout_state=0,
+        expected_projection_layout_known=0,expected_projection_size=0,expected_projection_align=0,
+        expected_projection_field_known=0,expected_projection_field_ordinal=0,expected_projection_field_offset_bits=0;
 	telemetry::Counter units = 0;
 	telemetry::Counter functions = 0;
 	telemetry::Counter declarations = 0;
@@ -468,7 +476,8 @@ public:
         const std::unordered_set<const sema::VariableEntity*>* loan_slots = nullptr,
         const std::unordered_set<const syntax::Expr*>* integer_candidates=nullptr,
         std::vector<IntegerOperationIdentity>* integer_operations=nullptr,
-        const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr);
+        const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr,
+        const sema::NativeExpectedProjectionPlan* expected_projection=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -1549,6 +1558,8 @@ private:
     const std::unordered_set<const sema::VariableEntity*>* loan_slot_entities_=nullptr;
     const std::unordered_set<const syntax::Expr*>* integer_candidate_entities_=nullptr;
     const sema::NativeStrictUnexpectedPlan* unexpected_plan_=nullptr;
+    const sema::NativeExpectedProjectionPlan* expected_projection_=nullptr;
+    uint8_t expected_projection_mask_=0;
     bool unexpected_copy_consumed_=false;
     uint8_t unexpected_getter_mask_=0;
     std::vector<IntegerOperationIdentity>* integer_operation_identities_=nullptr;

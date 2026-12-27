@@ -1,5 +1,6 @@
 #include "lower/function_lowering.h"
 #include "sema/native_strict_scope.h"
+#include "sema/native_expected_projection_plan.h"
 #include "sema/analyzer.h"
 
 #include "sema/aggregates.h"
@@ -1835,6 +1836,77 @@ RValue FunctionLowering::lower_unexpected_local_read(const sema::NativeStrictUne
     lowering_.unexpected_getter_mask_|=uint8_t(1u<<i);
     ++lowering_.counters_.unexpected_fieldwise_getter_reads;
     return value;
+}
+
+// Exact guarded scalar value projection. Nothing here returns a reference,
+// discharges a caller ABI fact or infers initialization from a declaration.
+bool FunctionLowering::lower_expected_projection_read(const syntax::Expr& e,RValue& value) {
+    const auto& plan=*lowering_.expected_projection_;
+    unsigned i=0;while(i<plan.reads.size()&&plan.reads[i].leaf!=&e)++i;
+    if(i==plan.reads.size())return false;
+    const auto& p=plan.reads[i];
+    const auto error=[&]{throw LoweringError(e.location,"exact expected guarded projection lacks recorded identity or width");};
+    if(function_!=p.function||(lowering_.expected_projection_mask_&(1u<<i))||!p.owner||!p.storage||
+        !p.active||!p.getter||!p.callee||!e.facts||!e.facts->conversion)error();
+    const auto* leaf=p.nested?p.nested:p.active;const auto* conversion=e.facts->conversion;
+    if(e.facts->category!=sema::ValueCategory::LValue||!e.facts->type||!e.facts->type->unqualified||
+       !leaf->type||!conversion->target||!conversion->result||conversion->form!=sema::ConversionForm::Standard||
+       conversion->rank!=sema::ConversionRank::Exact||conversion->constructor||conversion->argument||
+       conversion->after||conversion->ambiguous||conversion->second!=sema::ValueConversion::None||
+       e.facts->type->unqualified->canonical!=leaf->type->canonical||
+       conversion->first!=sema::LvalueTransform::LvalueToRvalue||
+       conversion->target->canonical!=leaf->type->canonical||conversion->result->canonical!=leaf->type->canonical)error();
+    // Verify selected actual receiver/call and final scalar leaf again
+    // before the normal reference-return path would lower it.
+    if(p.nested) {
+        if(e.kind!=syntax::ExprKind::Member||e.facts->entity!=p.nested)error();
+        const auto& m=static_cast<const syntax::MemberExpr&>(e);
+        if(m.op!=TokenKind::OP_DOT||!m.base||m.base->kind!=syntax::ExprKind::Call||!m.base->facts||
+           m.base->facts->entity!=p.getter||!(m.base->facts->flags&sema::kDirectCall))error();
+        const auto& call=static_cast<const syntax::CallExpr&>(*m.base);
+        if(!call.arguments.empty()||!call.callee||call.callee->kind!=syntax::ExprKind::Member)error();
+        const auto& method=static_cast<const syntax::MemberExpr&>(*call.callee);
+        if(method.op!=TokenKind::OP_DOT||!method.base||!method.base->facts||
+           method.base->kind!=syntax::ExprKind::Id||method.base->facts->entity!=p.owner)error();
+    }else {
+        if(e.kind!=syntax::ExprKind::Unary||e.facts->entity!=p.getter||
+           !(e.facts->flags&sema::kOperatorCall)||!(e.facts->flags&sema::kDirectCall))error();
+        const auto& deref=static_cast<const syntax::UnaryExpr&>(e);
+        if(deref.op!=TokenKind::OP_STAR||!deref.operand||deref.operand->kind!=syntax::ExprKind::Id||
+           !deref.operand->facts||deref.operand->facts->entity!=p.owner)error();
+    }
+    const auto* owner=sema::ClassOf(p.owner->type);const auto* u=sema::ClassOf(p.storage->type);
+    if(!owner||!u||!p.storage->data_member||!p.active->data_member||
+       p.storage->data_member->offset||p.active->data_member->offset)error();
+    auto root=variable_place(p.owner,p.owner->type,e.location);
+    auto storage=member_place(address_of(root),owner,p.storage,p.storage->type,e.location);
+    auto active=member_place(address_of(storage),u,p.active,p.active->type,e.location);
+    auto place=active;uint64_t off=0;
+    if(p.nested) {
+        const auto* rec=sema::ClassOf(p.active->type);
+        if(!rec||!p.nested->data_member||p.nested->data_member->ordinal>1)error();
+        off=8*p.nested->data_member->ordinal;
+        if(p.nested->data_member->offset!=off*8)error();
+        place=member_place(address_of(active),rec,p.nested,e.facts->type,e.location);
+    }
+    const auto type=lowir::Type::scalar(p.nested&&!off?lowir::TypeKind::U8:lowir::TypeKind::I64);
+    if(lowering_.storage_type(e.facts->type)!=type||place.is_atomic||place.is_volatile||place.bit_int_width)error();
+    const auto& body=builder_.body();
+    const auto* idx=unexpected_index(body,place.storage,off);
+    if(p.nested&&idx)idx=unexpected_index(body,idx->ops[0],0);
+    if(idx)idx=unexpected_index(body,idx->ops[0],0);
+    const auto* addr=idx?unexpected_def(body,idx->ops[0],body.pointer_type(),lowir::Opcode::Addr):nullptr;
+    if(!addr||!root.storage.is(lowir::ValueKind::Slot)||root.storage.index>=body.slots.size()||
+       body.slots[root.storage.index].type!=lowir::Type::object(24,3)||
+       !unexpected_same_value(addr->ops[0],root.storage)||addr->flags||addr->extra_count||
+       addr->ops[1].kind!=lowir::ValueKind::None||addr->ops[2].kind!=lowir::ValueKind::None)error();
+    value=load(type,place);
+    const auto* ld=unexpected_def(body,value.value,type,lowir::Opcode::Load);
+    // Union projection stays untyped; never manufacture an aliasing fact.
+    if(!ld||ld->type!=type||!unexpected_same_value(ld->ops[0],place.storage)||ld->flags||ld->extra_count)error();
+    lowering_.expected_projection_mask_|=uint8_t(1u<<i);
+    ++lowering_.counters_.expected_projection_reads;
+    return true;
 }
 
 void FunctionLowering::local_object(const sema::VariableEntity* variable, const Place& place,
