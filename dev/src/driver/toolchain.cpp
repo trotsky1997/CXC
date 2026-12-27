@@ -2472,10 +2472,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
                     invocation.c_environment==CEnvironment::Freestanding&&!invocation.native_sdk.root.empty()&&
                     invocation.native_sdk.freestanding_headers_selected&&options.target==target_model::Target::Linux&&
-                    target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
-                    !graph.expected_primary_constraint_observations.rows().empty();
+                    target_model::describe(options.target).architecture==target_model::Architecture::X86_64;
                 auto result = grouped_declaration_scope?
-                    sema::CheckNativeStrictGroupedExpectedDeclarations(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                    sema::CheckNativeStrictGroupedDeclarations(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
                         graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations):
                     sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
                         invocation.provisional_runtime?&invocation.provisional_role:nullptr);
@@ -2486,6 +2485,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->grouped_expected_record_declarations+=grouped_declarations.record_declarations;
                 strict->grouped_expected_record_fields+=grouped_declarations.record_fields;
                 strict->grouped_expected_record_bytes+=grouped_declarations.record_bytes;
+                strict->grouped_independent_record_declarations+=grouped_declarations.independent_records;
+                strict->grouped_independent_record_fields+=grouped_declarations.independent_fields;
+                strict->grouped_independent_record_bytes+=grouped_declarations.independent_bytes;
+                strict->grouped_inert_template_declarations+=grouped_declarations.inert_templates;
+                strict->grouped_inert_alias_declarations+=grouped_declarations.inert_aliases;
                 if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
                    !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&

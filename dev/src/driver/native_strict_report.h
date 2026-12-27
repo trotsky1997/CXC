@@ -131,7 +131,9 @@ struct NativeStrictReport {
     // contributes to runtime enum/record admission or accepted().
     std::size_t grouped_expected_provider_declaration_witnesses=0,grouped_expected_caller_declaration_witnesses=0,
         grouped_expected_enum_declarations=0,grouped_expected_enum_enumerators=0,
-        grouped_expected_record_declarations=0,grouped_expected_record_fields=0,grouped_expected_record_bytes=0;
+        grouped_expected_record_declarations=0,grouped_expected_record_fields=0,grouped_expected_record_bytes=0,
+        grouped_independent_record_declarations=0,grouped_independent_record_fields=0,grouped_independent_record_bytes=0,
+        grouped_inert_template_declarations=0,grouped_inert_alias_declarations=0;
     std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
     std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
     std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
@@ -617,6 +619,11 @@ struct NativeStrictReport {
             << ",\"groupedExpectedRecordDeclarations\":" << grouped_expected_record_declarations
             << ",\"groupedExpectedRecordFields\":" << grouped_expected_record_fields
             << ",\"groupedExpectedRecordBytes\":" << grouped_expected_record_bytes
+            << ",\"groupedIndependentRecordDeclarations\":" << grouped_independent_record_declarations
+            << ",\"groupedIndependentRecordFields\":" << grouped_independent_record_fields
+            << ",\"groupedIndependentRecordBytes\":" << grouped_independent_record_bytes
+            << ",\"groupedInertTemplateDeclarations\":" << grouped_inert_template_declarations
+            << ",\"groupedInertAliasDeclarations\":" << grouped_inert_alias_declarations
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

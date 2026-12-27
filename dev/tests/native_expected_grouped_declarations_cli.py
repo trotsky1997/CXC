@@ -31,11 +31,14 @@ def run(name,first,second,expected):
     assert not q['accepted'] and q['objectBytes']==0 and not any(q[x] for x in ('validatedLowIR','validatedMachine','validatedObject','validatedABI')),q
     assert tuple(q[k] for k in keys)==expected,(name,{k:q[k] for k in keys})
     assert tuple(q[k] for k in runtime)==(0,)*len(runtime),(name,{k:q[k] for k in runtime})
+    assert tuple(q[k] for k in ('groupedIndependentRecordDeclarations','groupedIndependentRecordFields',
+        'groupedIndependentRecordBytes'))==(1,4,32),q
+    assert q['groupedInertTemplateDeclarations']>0,q
     diags=[x for x in rows if x['kind']=='diagnostic']
     assert diags and all(x['unsupported'] for x in diags if x['code']=='CXN0001')
     if expected[0] or expected[1]:
         assert not any(Path(x['file']).name=='dispatch_error.hpp' and x['line'] in (6,7) for x in diags),diags
-        assert Path(diags[0]['file']).name=='dispatch_limits.hpp' and diags[0]['line']==6,diags[0]
+        assert not any(Path(x['file']).name=='dispatch_limits.hpp' and x['line']==6 for x in diags),diags
         assert any(x['message']=='grouped expected declaration-only observation; runtime and full Program proof remain unsupported' for x in diags)
     else:
         assert Path(diags[0]['file']).name=='dispatch_error.hpp' and diags[0]['line']==6 and 'enumeration outside checked' in diags[0]['message'],diags[0]

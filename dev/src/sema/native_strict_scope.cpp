@@ -193,6 +193,7 @@ class Check {
     const NativeStrictSummarySet* summaries_;
     const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
     NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
+    std::unordered_set<const ClassEntity*> grouped_independent_records_;
     const NativeAllocationRoleSource* allocation_role_;
     const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
     bool unexpected_observe_lowir_=false;
@@ -532,11 +533,26 @@ class Check {
         audit(graph_.root_demands);
         for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands);
     }
+    // Reuse the same exact declaration predicates and actual dependent
+    // identity maps. Mixed-union storage is NOT an inert grouped rule.
+    // The existing actual demand audits remain mandatory.
+    bool type_only_declaration(const TemplateDecl& t,bool allow_mixed_storage) {
+        return type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||
+            type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||
+            type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||
+            type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||
+            type_only_trivial_copy_forward(t)||type_only_expected_alternative(t)||
+            (allow_mixed_storage&&type_only_mixed_union(t))||type_only_cv_composition(t)||
+            type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t);
+    }
     void template_pattern(const TemplateDecl& t) {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
-        if(!summaries_&&(type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||type_only_trivial_copy_forward(t)||type_only_expected_alternative(t)||type_only_mixed_union(t)||type_only_cv_composition(t)||type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t)))return;
+        if((!summaries_||grouped_observation_)&&type_only_declaration(t,!summaries_)) {
+            if(summaries_)++grouped_observation_->inert_templates;
+            return;
+        }
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -878,7 +894,9 @@ class Check {
         // typed field bindings, owner scope and DataMember identity recover
         // the one complete class without a second name lookup.
         const bool is_union=written->key==TokenKind::KW_UNION;
-        bool wide_record=false,grouped_record=false;
+        const bool independent_candidate=summaries_&&grouped_observation_&&!is_union&&
+            written->key==TokenKind::KW_STRUCT&&!written->final&&written->members.size==4;
+        bool wide_record=false,grouped_record=false,independent_record=false;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
         for(const auto* d:written->members) {
@@ -896,10 +914,12 @@ class Check {
                     scope->entity==grouped_expected_->record&&fields.size()<2&&
                     field==(fields.empty()?grouped_expected_->kind:grouped_expected_->index)&&
                     (fields.empty()?grouped_declaration_enum_type(field->type):wide_unsigned(field->type));
+                const bool independent_field=independent_candidate&&members.declarators.size==1&&
+                    fields.size()<4&&field&&field->type&&!field->type->cv&&wide_unsigned(field->type);
                 if(fields.size()>=1024 || !field || field->kind!=EntityKind::Variable ||
                    !scope || scope->kind!=ScopeKind::Class || !scope->entity ||
                    scope->entity->kind!=EntityKind::Class || binding->declared_in!=scope ||
-                   !binding_identity(binding) || (!scalar(field->type)&&!group_field&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
+                   !binding_identity(binding) || (!scalar(field->type)&&!group_field&&!independent_field&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
                    entry.initializer) {reject();return;}
                 const auto* owner=static_cast<const ClassEntity*>(scope->entity);
                 const auto* variable=static_cast<const VariableEntity*>(field);
@@ -911,7 +931,7 @@ class Check {
                     reject();return;
                 }
                 if(!scalar(field->type))wide_record=true;
-                grouped_record|=group_field;
+                grouped_record|=group_field;independent_record|=independent_field;
                 cls=owner;fields.push_back(member);
             }
         }
@@ -941,7 +961,7 @@ class Check {
             if(grouped_record&&(cls!=grouped_expected_->record||!pair||
                fields[0]->variable!=grouped_expected_->kind||fields[1]->variable!=grouped_expected_->index||
                grouped_observation_->record_declarations)){reject();return;}
-            if(grouped_record) {
+            if(grouped_record||independent_record) {
                 const auto* name=cls->owner&&cls->name?graph_.names.find(cls->owner,cls->name):nullptr;
                 const auto* b=name?name->tag:nullptr;
                 if(!b||b->kind!=BindingKind::Type||b->entity!=cls||b->name!=cls->name||
@@ -949,6 +969,7 @@ class Check {
             }
             bool four=fields.size()==4;
             if(four)for(auto* field:fields)four=four&&wide_unsigned(field->variable->type);
+            if(independent_record&&(!four||grouped_record)){reject();return;}
             if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four)) {reject();return;}
         }
         // Ask the existing analyzer once for the actual lazy layout, only
@@ -979,6 +1000,12 @@ class Check {
                 ++grouped_observation_->record_declarations;grouped_observation_->record_fields+=fields.size();
                 grouped_observation_->record_bytes+=size;
                 return; // no runtime class map or counters
+            }
+            if(independent_record) {
+                if(!grouped_independent_records_.insert(cls).second){reject();return;}
+                ++grouped_observation_->independent_records;grouped_observation_->independent_fields+=fields.size();
+                grouped_observation_->independent_bytes+=size;
+                return; // exact declaration layout only; no old runtime maps/counters
             }
             wide_record_classes_.insert(cls);++out_.wide_record_layout_checks;
             out_.wide_record_enum_fields+=fields.size()==2?1:0;
@@ -1129,6 +1156,13 @@ class Check {
         default:return false;
         }
     }
+    bool type_only_concrete_declaration(const Binding* binding,bool allow_mixed_storage) {
+        return inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||
+            type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||
+            type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||
+            type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||
+            (allow_mixed_storage&&type_only_mixed_union_alias(binding))||type_only_cv_concrete_alias(binding);
+    }
     bool type_alias(const Binding* binding,uint32_t loc) {
         // The actual alias/typedef binding must point to the same interned
         // type as its entity. No newly admitted runtime operand, reference,
@@ -1144,7 +1178,9 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!summaries_&&(inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||type_only_mixed_union_alias(binding)||type_only_cv_concrete_alias(binding))){}
+            if((!summaries_||grouped_observation_)&&type_only_concrete_declaration(binding,!summaries_)) {
+                if(summaries_)++grouped_observation_->inert_aliases;
+            }
             else if(unexpected_enrolled_alias(binding)){}
             else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
             else if(!inert_opaque_alias(binding)) {
@@ -2933,8 +2969,13 @@ class Check {
                     !expected_provider_void_forward_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
-                if(summaries_||(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
-                    !expected_provider_declaration_alias(a,item.lexical)))type_alias(a.declared,d->location);break;}
+                if(!summaries_) {
+                    if(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
+                       !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
+                } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
+                    ++grouped_observation_->inert_aliases;
+                else type_alias(a.declared,d->location);
+                break;}
             case DeclKind::StaticAssert:
                 if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
                     unknown(d->location,"declaration outside native scalar scope");
@@ -3278,17 +3319,22 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {
     return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
 }
-NativeStrictScopeResult CheckNativeStrictGroupedExpectedDeclarations(const syntax::TranslationUnit& tree,
+NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::TranslationUnit& tree,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
     const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation) {
     observation={};
     const auto witness=grouped_expected_declaration_witness(tree,graph,builtin_begin,builtin_end);
-    if(!witness.enumeration||!witness.record)return CheckNativeStrictScope(tree,builtin_begin,builtin_end,graph,edition,analyzer,&summaries);
-    if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
-    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,&witness,&observation)
+    const bool expected=witness.enumeration&&witness.record;
+    if(expected) {
+        if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
+    }
+    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation)
         .run(tree,builtin_begin,builtin_end);
-    result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
+    if(expected)result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
         witness.location,true});
+    if(observation.independent_records||observation.inert_templates||observation.inert_aliases)
+        result.findings.push_back({"CXN0001","grouped inert declaration-only observation; runtime and full Program proof remain unsupported",
+            UINT32_MAX,true});
     return result;
 }
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
