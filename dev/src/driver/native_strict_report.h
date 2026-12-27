@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "driver/native_output_transaction.h"
+#include "driver/native_grouped_expected_ownership.hpp"
 #include "support/json_string.h"
 #include "gpu_compile/native_strict_allocation_lifetime.hpp"
 #include "native/object/native_runtime_obligation_record.h"
@@ -249,6 +250,17 @@ struct NativeStrictReport {
     uint64_t integer_rule_functions=0,integer_rule_checks=0,integer_rule_proved=0,integer_rule_work_steps=0,integer_rule_state_cells=0;
     uint64_t shared_loan_checks=0,exclusive_loan_checks=0,lexical_loan_ends=0,mutable_alias_writes=0;
     std::vector<NativeStrictDiagnostic> findings;
+    // Distinct actual same-Program scoped authority, never scalar summaries.
+    NativeProgramGroupedOwnership grouped_expected_ownership;
+    std::vector<NativeStrictDiagnostic> grouped_expected_discharged;
+    bool grouped_expected_final_accepted() const {
+        return !provisional_runtime&&grouped_expected_ownership.observed()&&findings.empty()&&
+            grouped_expected_discharged.size()==7&&grouped_expected_candidate_preopt_observed&&
+            grouped_expected_candidate_machine_completed&&grouped_expected_candidate_physical_observed&&
+            grouped_expected_candidate_physical_exact_image_retained&&
+            validated_lowir&&validated_machine&&validated_object&&validated_abi&&
+            object_bytes==grouped_expected_ownership.bytes();
+    }
 
     bool source_accepted() const { return findings.empty() && functions != 0 &&
         initialized_functions == functions &&
@@ -382,7 +394,11 @@ struct NativeStrictReport {
         abi_stack_argument_bytes%8==0 && abi_stack_argument_bytes/8==abi_stack_arguments &&
         abi_symbol_checks>=abi_mangled_symbols && abi_symbol_checks-abi_mangled_symbols>=abi_c_linkage_symbols; }
 
-    bool accepted() const {return !provisional_runtime&&checked_body_and_object();}
+    bool accepted() const {
+        if(grouped_expected_ownership.observed()||grouped_expected_candidate_attempted)
+            return grouped_expected_final_accepted();
+        return !provisional_runtime&&checked_body_and_object();
+    }
     bool provisional_complete() const {
         return provisional_runtime&&checked_body_and_object()&&provisional_role_declarations==2&&
             provisional_function_index!=UINT32_MAX&&provisional_lowir.covered()&&
@@ -426,6 +442,13 @@ struct NativeStrictReport {
             out << ",\"line\":" << d.line << ",\"column\":" << d.column;
             out << ",\"message\":"; support::write_json_string(out,d.message);
             out << ",\"unsupported\":" << (d.unsupported ? "true" : "false") << "}\n";
+        }
+        for(const auto& d:grouped_expected_discharged) {
+            out << "{\"kind\":\"discharged\",\"code\":";support::write_json_string(out,d.code);
+            out << ",\"file\":";support::write_json_string(out,d.file);
+            out << ",\"line\":" << d.line << ",\"column\":" << d.column << ",\"message\":";
+            support::write_json_string(out,d.message);
+            out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions
             << ",\"sourceFunctionsChecked\":" << source_functions_checked
@@ -795,6 +818,15 @@ struct NativeStrictReport {
             << ",\"groupedExpectedCandidatePhysicalEntryDefinitions\":" << grouped_expected_candidate_physical_entry_definitions
             << ",\"groupedExpectedCandidatePhysicalTargetDefinitions\":" << grouped_expected_candidate_physical_target_definitions
             << ",\"groupedExpectedCandidatePhysicalTargetCalls\":" << grouped_expected_candidate_physical_target_calls
+            << ",\"groupedExpectedFinalAdmission\":" << (grouped_expected_final_accepted()?"true":"false")
+            << ",\"groupedExpectedFinalAdmissionScope\":";
+        if(grouped_expected_final_accepted())support::write_json_string(out,NativeProgramGroupedOwnership::scope);
+        else out << "null";
+        out << ",\"groupedExpectedDischargedSourceRows\":" << grouped_expected_discharged.size()
+            << ",\"groupedExpectedDischargedPendingRows\":" << (grouped_expected_final_accepted()?grouped_expected_discharged.size()+3:0)
+            << ",\"groupedExpectedDischargedStageClasses\":"
+            << (grouped_expected_final_accepted()?"[\"preopt\",\"machine\",\"physical\"]":"[]")
+        
             << ",\"enumDeclarationChecks\":" << enum_declaration_checks
             << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
             << ",\"enumParameterChecks\":" << enum_parameter_checks

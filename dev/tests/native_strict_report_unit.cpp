@@ -393,6 +393,13 @@ int main(int argc, char** argv) {
     assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalExactImageRetained\":true")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalFailure\":null")!=std::string::npos);
     assert(declaration_output.str().find("\"groupedExpectedCandidatePhysicalTargetDefinitions\":5")!=std::string::npos);
+    // Synthetic report fields cannot create a same-live scoped seal.
+    assert(!declarations.grouped_expected_final_accepted()&&!declarations.accepted());
+    assert(declaration_output.str().find("\"groupedExpectedFinalAdmission\":false")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedFinalAdmissionScope\":null")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDischargedSourceRows\":0")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDischargedPendingRows\":0")!=std::string::npos);
+    assert(declaration_output.str().find("\"groupedExpectedDischargedStageClasses\":[]")!=std::string::npos);
     assert(declaration_output.str().find("\"accepted\":false")!=std::string::npos);
     std::ostringstream out;
     assert(report.write(out));

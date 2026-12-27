@@ -33,6 +33,7 @@
 #include "native/object/native_program_layout_elf.hpp"
 #include "native/object/native_program_entry_abi.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
+#include "driver/native_grouped_expected_admission.hpp"
 #include "native/object/native_program_target_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
@@ -2158,6 +2159,7 @@ struct GroupedExpectedSourceCollection {
     bool candidate_eligible=false,candidate_attempted=false;
     const char* candidate_failure="no-candidate";
     std::array<cxc::gpu_compile::NativeProgramSourceUnitCapture,2> captures{};
+    std::array<NativeProgramGroupedPending,2> pending{};
 };
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
@@ -2974,6 +2976,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         auto& capture=expected_collection->captures[index];
                         capture=cxc::gpu_compile::capture_native_program_source_unit(lowering,*program_sites,
                             definitions,index,provider_plan,caller_plan,provider_ready?&layout:nullptr);
+                        if(capture.observed()) {
+                            const auto first=strict->findings.size()-result.findings.size();
+                            expected_collection->pending[index]=provider_ready?
+                                NativeProgramGroupedPending::provider(capture,provider_source,first,strict->findings.size()):
+                                NativeProgramGroupedPending::caller(capture,caller_source,first,strict->findings.size());
+                        }
                         expected_collection->candidate_failure=capture.observed()?
                             (caller?"candidate-preopt-pending":"candidate-caller-source-pending"):capture.error;
                         return false;
@@ -4332,7 +4340,8 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
 // regardless of whether the caller can publish them.
 cxc::gpu_compile::NativeProgramPhysicalAbiObservation evaluate_native_program_physical_scope(
     const lowir::Program& program,const native::object::ObjectFile& object,
-    const native::ObjectStats& stats,std::vector<uint8_t>* program_elf_image,bool ordinary_delivery) {
+    const native::ObjectStats& stats,std::vector<uint8_t>* program_elf_image,bool ordinary_delivery,
+    NativeProgramPhysicalScopeIdentity* origin=nullptr) {
     cxc::gpu_compile::NativeProgramPhysicalAbiObservation physical;
     if(stats.selected_caller_abi.observed()) {
         // Existing independent physical verifier on actual placed ranges.
@@ -4393,6 +4402,7 @@ cxc::gpu_compile::NativeProgramPhysicalAbiObservation evaluate_native_program_ph
                         // route supplies its existing atomic writer transaction.
                         *program_elf_image=std::move(image);elf.exact_image_retained=true;
                         elf.image_reused=ordinary_delivery;
+                        if(origin)*origin={&program,&object,program_elf_image,program_elf_image->data(),program_elf_image->size()};
                     }
                 }
             }
@@ -4410,7 +4420,7 @@ cxc::gpu_compile::NativeProgramPhysicalAbiObservation evaluate_native_program_ph
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
 	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
     std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr,
-    std::vector<uint8_t>* program_elf_image=nullptr)
+    std::vector<uint8_t>* program_elf_image=nullptr,NativeProgramGroupedOwnership* grouped_ownership=nullptr)
 {
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	lowir::Program program;
@@ -4468,7 +4478,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         invocation.c_environment==CEnvironment::Freestanding&&
         !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
         !lowir_output&&!program_facts_stage&&!invocation.syntax_only&&!invocation.x86_code.assembly_text;
-    const auto finish_expected_collection=[&]() {
+    const auto capture_expected_collection=[&]() {
         strict.grouped_expected_diagnostic_collection_provider_pending=expected_collection.provider_pending;
         strict.grouped_expected_diagnostic_collection_caller_attempted=expected_collection.caller_attempted;
         strict.grouped_expected_diagnostic_collection_caller_source_checked=expected_collection.caller_source_checked;
@@ -4481,6 +4491,9 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         strict.grouped_expected_candidate_failure=expected_collection.candidate_failure?expected_collection.candidate_failure:"";
         strict.grouped_expected_candidate_provider_definitions=expected_collection.captures[0].observed()?expected_collection.captures[0].definitions:0;
         strict.grouped_expected_candidate_caller_definitions=expected_collection.captures[1].observed()?expected_collection.captures[1].definitions:0;
+    };
+    const auto finish_expected_collection=[&]() {
+        capture_expected_collection();
         if(expected_collection.candidate_attempted) {
             const auto* message=expected_collection.candidate_failure?expected_collection.candidate_failure:
                 "grouped expected local Program preopt observed; machine, ELF, ABI and final admission remain unsupported";
@@ -4579,6 +4592,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                             strict.findings.push_back({"CXN0001",std::string("grouped expected private machine gate refusal: ")+gate.error(),input->name,0,0,true});
                                             return finish_expected_collection();
                                         }
+                                        const auto final_input=NativeProgramGroupedFinalInput::bind(program,expected_collection.captures,
+                                            bridge,gate,stats.program_caller_abi,expected_collection.pending,
+                                            strict.findings.size(),unsigned(options.cxx_edition));
+                                        if(!final_input.observed()) {
+                                            strict.findings.push_back({"CXN0001",std::string("grouped expected final prebind refusal: ")+final_input.error(),input->name,0,0,true});
+                                            return finish_expected_collection();
+                                        }
                                         stats.candidate_machine=&gate;
                                         for(unsigned i=0;i<bridge.providers.size();++i)
                                             stats.expected_provider_abi[i].function=bridge.providers[i];
@@ -4607,7 +4627,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                         if(strict.grouped_expected_candidate_machine_completed) {
                                             strict.grouped_expected_candidate_physical_attempted=true;
                                             std::vector<uint8_t> retained;
-                                            const auto physical=evaluate_native_program_physical_scope(program,staged,stats,&retained,false);
+                                            NativeProgramPhysicalScopeIdentity origin{};
+                                            const auto physical=evaluate_native_program_physical_scope(program,staged,stats,&retained,false,&origin);
                                             strict.grouped_expected_candidate_physical_exact_image_retained=physical.layout_elf.exact_image_retained;
                                             auto& failure=strict.grouped_expected_candidate_physical_failure;
                                             if(!physical.observed())failure=physical.error;
@@ -4634,7 +4655,30 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                                             strict.grouped_expected_candidate_physical_entry_definitions=physical.entry_abi.definitions;
                                             strict.grouped_expected_candidate_physical_target_definitions=physical.target_abi.definitions;
                                             strict.grouped_expected_candidate_physical_target_calls=physical.target_abi.calls;
-                                            // Only local bytes; no ordinary writer, ownership or final admission.
+                                            if(strict.grouped_expected_candidate_physical_observed) {
+                                                const auto ownership=NativeProgramGroupedOwnership::seal(final_input,program,staged,stats,physical,origin,retained);
+                                                if(!ownership.observed()||!grouped_ownership||!strict_elf||strict.findings.size()!=7) {
+                                                    strict.findings.push_back({"CXN0001",
+                                                        std::string("grouped expected final scoped refusal: ")+
+                                                        (ownership.observed()?"missing final transaction or exact pending rows":ownership.error()),input->name,0,0,true});
+                                                }else {
+                                                    // Prebind and seal prove only the exact typed
+                                                    // 4+3 source pending row intervals. Preserve their
+                                                    // actual diagnostic material as discharged, not errors.
+                                                    capture_expected_collection();
+                                                    for(auto& row:strict.findings)strict.grouped_expected_discharged.push_back(std::move(row));
+                                                    strict.findings.erase(strict.findings.begin(),strict.findings.begin()+7);
+                                                    strict.grouped_expected_ownership=ownership;
+                                                    strict.object_bytes=ownership.bytes();
+                                                    strict.validated_lowir=true;strict.validated_machine=true;
+                                                    strict.validated_object=true;strict.validated_abi=true;
+                                                    if(!strict_result(invocation,strict))return false;
+                                                    *grouped_ownership=ownership;
+                                                    *strict_elf=std::move(retained);
+                                                    return true;
+                                                }
+                                            }
+                                            // Any incomplete candidate remains local and refused.
                                         }
                                         // staged is discarded regardless of actual result.
                                     }
@@ -5878,8 +5922,9 @@ int compile_strict_program(Invocation& invocation)
     bool rejected=false,alias_invalid=false;
     invocation.report_strict_rejected=&rejected;invocation.report_alias_invalid=&alias_invalid;
     native::object::ObjectFile obj;std::vector<uint8_t> verified;
+    NativeProgramGroupedOwnership grouped;
     bool ok=compile_native_sources({invocation.inputs.data(),invocation.inputs.data()+invocation.inputs.size()},
-                                  invocation,object_eh_model(invocation,outputs[0]),obj,nullptr,&verified);
+                                  invocation,object_eh_model(invocation,outputs[0]),obj,nullptr,&verified,nullptr,nullptr,&grouped);
     if(!ok) {
         if(rejected&&!alias_invalid) {
             if(!safety.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
@@ -5887,7 +5932,12 @@ int compile_strict_program(Invocation& invocation)
         }
         return EXIT_FAILURE;
     }
-    if(verified.empty()||summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
+    if(verified.empty())return EXIT_FAILURE;
+    if(grouped.observed()) {
+        if(invocation.module_program||invocation.provisional_runtime||invocation.inputs.size()!=2||
+           invocation.exceptions!=SourceExceptions::Disabled||grouped.bytes()!=verified.size()||
+           summary.units||!summary.functions.empty())return EXIT_FAILURE;
+    }else if(summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
     if(invocation.module_program && (invocation.module_program->registry.reads()!=invocation.module_program->providers ||
        invocation.module_program->calls+invocation.module_program->support_calls!=summary.cross_edges ||
        invocation.module_program->used_support_units.size()!=invocation.module_program->support_units)) {
@@ -5898,6 +5948,11 @@ int compile_strict_program(Invocation& invocation)
     image.write(reinterpret_cast<const char*>(verified.data()),verified.size());image.close();
     if(!image)return EXIT_FAILURE;
     std::ofstream out(facts.stage(),std::ios::binary);
+    if(grouped.observed()) {
+        const std::array<std::string,2> ordered{invocation.inputs[0].name,invocation.inputs[1].name};
+        if(!grouped.write(out,ordered,unsigned(invocation.preprocessor.cxx_edition),outputs[0],verified.size()))
+            return EXIT_FAILURE;
+    }else {
     const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
     out<<"{\"schema\":\"cxc.native-ownership-facts.v1\",\"scope\":\"native-interprocedural-ownership-v1\",\"accepted\":true,"
         "\"target\":\"linux-x64\",\"cxxEdition\":"<<unsigned(invocation.preprocessor.cxx_edition)
@@ -5947,6 +6002,7 @@ int compile_strict_program(Invocation& invocation)
         out<<"]}";
     }
     out<<"}\n";
+    }
     out.close();if(!out)return EXIT_FAILURE;
     for(auto* f:files)if(!f->publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
     for(auto* f:files)f->commit();
