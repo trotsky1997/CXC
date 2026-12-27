@@ -52,6 +52,29 @@ constexpr bool none_of(Input first, Input last, Predicate pred) {
     return true;
 }
 
+// First-range equality; the caller supplies an accessible second range
+// of at least the first range's length. Empty returns true without
+// acquiring either value. Stop at the first false comparison, without
+// advancing either cursor past that mismatch. No allocation/category
+// requirements, second-range length discovery, or parallel overload.
+template<class Input1, class Input2>
+constexpr bool equal(Input1 first, Input1 last, Input2 second) {
+    for (; first != last; ++first) {
+        if (!(*first == *second)) return false;
+        ++second;
+    }
+    return true;
+}
+
+template<class Input1, class Input2, class Predicate>
+constexpr bool equal(Input1 first, Input1 last, Input2 second, Predicate pred) {
+    for (; first != last; ++first) {
+        if (!pred(*first, *second)) return false;
+        ++second;
+    }
+    return true;
+}
+
 // As for the ordinary copy algorithm, the destination must not begin
 // within the source range. The result is the end of the written output.
 template<class Input, class Output>

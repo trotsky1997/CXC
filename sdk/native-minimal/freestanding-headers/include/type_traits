@@ -51,6 +51,9 @@ template<class T> struct is_object : bool_constant<__is_object(T)> {};
 // Genuine compiler arithmetic type-category query, not convertibility.
 template<class T> struct is_integral : bool_constant<__is_integral(T)> {};
 template<class T> inline constexpr bool is_integral_v=is_integral<T>::value;
+// Actual arithmetic and floating type category queries, not conversion.
+template<class T> struct is_arithmetic : bool_constant<__is_arithmetic(T)> {};
+template<class T> struct is_floating_point : bool_constant<__is_floating_point(T)> {};
 // Actual target arithmetic signedness (bool is unsigned, floating is
 // signed, non-arithmetic types are neither).
 template<class T> struct is_signed : bool_constant<__is_signed(T)> {};

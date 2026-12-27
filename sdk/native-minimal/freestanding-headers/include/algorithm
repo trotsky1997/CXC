@@ -10,6 +10,7 @@ using cx::rt::algorithm::find_if;
 using cx::rt::algorithm::any_of;
 using cx::rt::algorithm::all_of;
 using cx::rt::algorithm::none_of;
+using cx::rt::algorithm::equal;
 using cx::rt::algorithm::copy;
 using cx::rt::algorithm::fill;
 using cx::rt::algorithm::transform;

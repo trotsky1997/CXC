@@ -694,3 +694,30 @@ or causal cxrt. Original identifier fixed table source9272B first
 source/runner/fixture/doc separately incomplete, not in producer.
 Previously compile-accepted number_literal3 API pending retained in prior
 CP49 separate archive. No full Native generation.
+
+### CP51 — verified ordinary selected equal and arithmetic
+Verified equal6/arithmetic6 exact paths, genuine direct equal5/5 and
+installed3/3 target42, seven written calls/eight groups/13+13 reads/
+11+11 increments/five predicate calls, zero maps. Genuine arithmetic
+direct6/6 and installed3/3 target42,62 constraints. Original CX main
+3.917125282s rc1 json.hpp4951:27 std::is_enum undeclared, arithmetic
+frontier crossed, no object/link/target. Actual distinct original
+cxfmt_cpp20424B ordinary compile2.077312871s rc1 source4:2 missing
+<cctype>, no object/link/target; prior module_imports not replayed.
+Original identifier9272B ordinary matching selected equal accepted
+590312B2.627171076s, real52 input identities1459726B/421 probes,
+actual character_name/identifier tables and only runtime/ABI imports.
+No API closure/link/target; exact source4 separate compile-accepted/API
+pending (prior CP50 failed). Original analyzer max correction actual
+ordinary6.668367867s rc1 source486:17–19 std::sort undeclared, no obj,
+exact3 source/observer/doc incomplete separate, not in actual producer.
+Physical maintenance candidate25 paths includes observer-only13 draft;
+167 CXX+link104.933405536s/36,402,888B, stamps3 unchanged, matching
+install .714995165s/37,073,762B shared52 unchanged. Both added/affected
+host units passed. Actual first pure unexpected constraint Strict
+refusal expected, but observer counter0 vs expected1 and seven findings,
+no object/physical proof; prior/later not run. Observer13 source/raw
+explicitly incomplete separate, no semantic suppression or verified
+proof claim. Actual physically matching maintenance artifact/cache
+retained with incomplete observer label; independent actual ordinary
+gates verified. No full Native generation.
