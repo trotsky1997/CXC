@@ -184,6 +184,24 @@ struct NativeStrictTemplateAudit {
     }
     // Read back the exact delayed exception specification without ever
     // instantiating it or treating it as evidence of runtime nothrow.
+    // Indexed class partials are absent from ClassTemplateFacts::partials.
+    // Match the table as well, including extra partials indexed by a
+    // different value at the very same Boolean position.
+    static bool indexed_class_partial(const Analyzer& a,const ClassEntity* primary,
+                                      const ClassEntity* wanted,const Type* argument,std::size_t& budget) {
+        const auto slots=a.partial_index_.capacity();
+        if(slots>budget||!wanted||!wanted->templ||wanted->templ->next_partial)return false;
+        budget-=slots;
+        bool found=false;
+        const bool complete=a.partial_index_.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& e) {
+            if(!e||!key.primary)return false;
+            if(key.primary!=primary)return true;
+            if(found||key.count!=2||!key.arguments||key.arguments[1]!=argument||e!=wanted)return false;
+            found=true;
+            return true;
+        });
+        return complete&&found;
+    }
     static const VariableEntity* indexed_partial(const Analyzer& a,const VariableEntity* primary,
                                                 std::size_t& budget) {
         const auto slots=a.partial_index_.capacity();
@@ -779,6 +797,7 @@ class Check {
 #include "sema/native_strict_record_elements.inc"
 #include "sema/native_strict_dispatch_tag.inc"
 #include "sema/native_strict_new_declarations.inc"
+#include "sema/native_strict_callback.inc"
 #include "sema/native_strict_inline_slot.inc"
 #include "sema/native_strict_dormant_allocator.inc"
 #include "sema/native_strict_dormant_optional.inc"
@@ -3689,6 +3708,7 @@ class Check {
                     !dormant_concept(td,item.lexical)&&
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
+                    !callback_declaration(td,item.lexical)&&
                     !slot_template(td,item.lexical)&&
                     !alloc_declaration(td,item.lexical)&&
                     !opt_declaration(td,item.lexical)&&

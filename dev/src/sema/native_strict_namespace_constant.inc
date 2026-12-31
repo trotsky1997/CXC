@@ -142,7 +142,7 @@
             const auto& l=static_cast<const LiteralExpr&>(*e);
             return !l.floating&&!l.imaginary&&!l.bit_int&&!l.has_string_value&&int32(e->facts->type)&&value<=2147483647u;
         }
-        if(!pair_records_.empty()&&wide_unsigned(e->facts->type)) {
+        if(wide_unsigned(e->facts->type)) {
             const TypeId* id=nullptr;
             const bool alignment=e->kind==ExprKind::TypeTrait;
             if(alignment) {
@@ -153,7 +153,8 @@
                 const auto& s=static_cast<const SizeofExpr&>(*e);
                 if(!s.operand)id=s.type;
             }
-            if(id&&!id->declarator&&id->specifiers.size==1&&id->specifiers[0].kind==DeclSpecKind::Name) {
+            if(id&&interfaces_.message_layout_term(owner,id,alignment,value))return true;
+            if(!pair_records_.empty()&&id&&!id->declarator&&id->specifiers.size==1&&id->specifiers[0].kind==DeclSpecKind::Name) {
                 const auto* n=id->specifiers[0].name;
                 if(!plain_name(n)||n->global||n->components.size!=1)return false;
                 const auto* slot=graph_.names.find(owner,n->last().identifier);

@@ -601,6 +601,7 @@
     }
     bool slot_related(const FunctionEntity* f) const {
         if(!f)return false;
+        if(callback_related(f))return true;
         if(slot_.methods.contains(f)||(f->primary&&slot_.methods.contains(f->primary)))return true;
         const auto* scope=f->owner;
         if(!scope||scope->kind!=ScopeKind::Class||!scope->entity||scope->entity->kind!=EntityKind::Class)
@@ -615,6 +616,10 @@
     // Reject any extra repeat, even from unevaluated syntax. In particular,
     // never intern a concrete guard in order to answer this question.
     bool slot_specialization(const SpecializationKey& key,const Entity* result) {
+        if(callback_.primary) {
+            if(!callback_instance(key,result))return true;
+            if(callback_.slot&&result==callback_.slot)return false;
+        }
         if(slot_.guard&&key.primary==slot_.guard) {
             if(slot_.dependent_formation||!slot_.owner||!result||result->kind!=EntityKind::Class||
                key.count!=1||!key.arguments||!key.arguments[0]||
@@ -635,6 +640,7 @@
             (result&&result->kind==EntityKind::Function&&slot_related(static_cast<const FunctionEntity*>(result))));
     }
     bool complete_slot() {
+        if(!callback_finish())return false;
         if(!slot_.address)return true;
         const auto* uses=analyzer_.native_function_uses();
         if(!uses||!slot_.dependent_formation||!slot_.place||!slot_.release||!slot_.guard||!slot_.store||!slot_.owner||

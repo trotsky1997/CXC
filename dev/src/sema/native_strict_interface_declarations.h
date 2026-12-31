@@ -419,23 +419,32 @@ class Declarations {
         base=&pos->second;
         return true;
     }
+#include "sema/native_strict_message_layout.inc"
     // With an alignment enum in scope, usual_deallocation queries
     // type_size for the implicit virtual destructor. Observe the cached
     // primary vptr layout on both endpoints; never initiate layout here.
-    // An isolated completed root or any other cached class still fails.
+    // The owning parent can also be cached by a checked ABI query.
+    // A completed root without a matching use still fails.
     bool deletion_layout(const ClassEntity* c,const Record* base,unsigned members) {
-        if(c->layout==FactState::NotStarted)return true;
-        if(c->layout!=FactState::Done||c->size!=8||c->alignment!=8||c->nvsize!=8||
-           c->contains_empty||c->contains_volatile||c->contains_volatile_or_union||
-           c->members||c->last_member||c->member_count)return false;
+        const bool leaf=base&&members==3&&base->sized;
+        if(c->layout==FactState::NotStarted)return !leaf||!s.observed_new_alignment();
+        if(members==8||members==9)return message_layout(c,base,members);
+        if(!cached_layout(c,leaf?16:8)||c->members||c->last_member||c->member_count)return false;
         if(!base) {
             if(members!=4||deletion_root_)return false;
             deletion_root_=c;
             return true;
         }
-        if(members>=4||deletion_root_!=base->type||!c->bases||c->bases->offset||
-           !delete_provider_||c->virtuals->deleting_deallocator!=delete_provider_||
+        if(members>=4||!c->bases||c->bases->offset||!delete_provider_||
+           c->virtuals->deleting_deallocator!=delete_provider_||
            !s.inert_new_providers_.contains(delete_provider_)||!s.observed_new_alignment())return false;
+        if(leaf) {
+            // adapter_leaf proved both constructors and the implicit
+            // destructor. Its checked primary parent must be cached too.
+            if(layouts_.leaf||!layouts_.count||layouts_.parents[0]!=base->type||
+               adapters_.functions[A::DomainDtor]!=c->destructor)return false;
+            layouts_.leaf=c;
+        }else if(deletion_root_!=base->type)return false;
         deletion_observed_=true;
         return true;
     }
@@ -475,10 +484,11 @@ public:
         // the current runtime root walk. A deferred demand is not a proof.
         if(delete_provider_&&!s.inert_new_providers_.contains(delete_provider_))
             s.unknown(UINT32_MAX,"unmatched exception deallocation provider");
-        if(deletion_root_&&!deletion_observed_)
-            s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
         if(!adapter_finish())s.unknown(later_?later_->definition_location-1:UINT32_MAX,
                                        "out-of-line constructor lacks an independent body proof");
+        if(!complete_message_layouts())s.unknown(UINT32_MAX,"unmatched message interface layout");
+        if(deletion_root_&&!deletion_observed_&&!layouts_.count)
+            s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
         for(const auto& entry:materialized_) {
             if(adapters_.closed&&adapter_member(entry.first))continue;
             if(entry.first!=accounted&&entry.first!=invalid&&entry.first!=range)

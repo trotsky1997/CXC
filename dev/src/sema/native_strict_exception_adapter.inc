@@ -159,7 +159,7 @@
         const auto& m=w.members;
         if(m.size!=3||!access(m[0])||m[1]->kind!=DeclKind::SpecialMember||m[2]->kind!=DeclKind::SpecialMember||
            adapters_.definitions!=3||!base||base!=adapter_record(A::Logic)||!base->destroy||!base->observe||
-           c->layout!=FactState::NotStarted||c->members||c->last_member||c->member_count||c->declared_copy_kinds||
+           c->members||c->last_member||c->member_count||c->declared_copy_kinds||
            c->copy_members!=FactState::NotStarted||c->implicit_default_constructor||c->default_constructor||
            c->copy_constructor||c->move_constructor||c->copy_assignment||c->move_assignment||
            !c->dynamic||!c->polymorphic||!v||v->vtable_size!=3||v->vtable||v->group||v->pure_count||
