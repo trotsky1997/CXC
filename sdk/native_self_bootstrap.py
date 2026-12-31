@@ -62,18 +62,25 @@ def inventory(root, output):
     ids=data.decode("ascii").splitlines()
     return build_inventory(root,ids),rec
 
+def safe_source_id(ident):
+    return (isinstance(ident,str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_/-]*",ident)
+            and all(x not in ("",".","..") for x in ident.split("/")))
+
+def source_relative(ident):
+    return {"entry/cxc":"dev/cxc.cpp","entry/cxc_native":"dev/cppgm.cpp"}.get(ident,"dev/src/"+ident+".cpp")
+
+def source_flags(ident):
+    return ["-Dmain=cxc_native_main"] if ident=="entry/cxc_native" else []
+
 def build_inventory(root, ids):
-    if not ids or len(ids)+2>MAX_UNITS or len(set(ids))!=len(ids):
+    keys=["entry/cxc","entry/cxc_native",*ids]
+    if not ids or len(keys)>MAX_UNITS or len(set(keys))!=len(keys):
         raise ValueError("invalid actual Native CXC source inventory")
-    names=[("entry/cxc","dev/cxc.cpp",[]),("entry/cxc_native","dev/cppgm.cpp",["-Dmain=cxc_native_main"])]
-    for ident in ids:
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_/-]*",ident) or any(x in ("",".","..") for x in ident.split("/")):
-            raise ValueError("invalid actual source id: "+ident)
-        names.append((ident,"dev/src/"+ident+".cpp",[]))
-    if len(set(x[0] for x in names))!=len(names):
-        raise ValueError("duplicate actual Native source identity")
     selected=[]
-    for ident,rel,flags in names:
+    for ident in keys:
+        if not safe_source_id(ident):
+            raise ValueError("invalid actual source id: "+ident)
+        rel,flags=source_relative(ident),source_flags(ident)
         candidate=root/rel
         actual=candidate.resolve(strict=True)
         if not actual.is_relative_to(root) or actual!=candidate or not actual.is_file():
@@ -137,20 +144,436 @@ def ordinary_object_accepted(action,diagnostic,dependency,object_path):
             any(v.get("path")==source and v.get("sha256")==action.get("sourceSha256")
                 and v.get("sha256")==sha256(source) for v in inputs))
 
-def strict_object_accepted(action, policy, summary, diagnostic, dependency, object_path):
-    return (action["rc"]==0 and elf_file(object_path) and isinstance(policy,dict) and
-            policy.get("schema")=="cxc.native.safety.v1" and policy.get("backend")=="native" and
-            policy.get("frontend")=="CXCfronted" and policy.get("scope")=="native-runtime-scope-v1" and policy.get("mode")==1 and
-            isinstance(summary,dict) and summary.get("accepted") is True and
-            all(summary.get(k) is True for k in ("validatedABI","validatedLowIR","validatedMachine","validatedObject")) and
-            summary.get("objectBytes")==object_path.stat().st_size and
-            isinstance(diagnostic,dict) and diagnostic.get("accepted") is True and diagnostic.get("complete") is True and
-            diagnostic.get("schema")=="cxc.native-diagnostic-facts.v1" and diagnostic.get("frontend")=="CXCfronted" and
-            diagnostic.get("source")==action["source"] and isinstance(dependency,dict) and
-            dependency.get("schema")=="cxc.native-tu-dependencies.v1" and dependency.get("accepted") is True and
-            dependency.get("complete") is True and dependency.get("source")==action["source"] and
-            dependency.get("object")==action["object"] and dependency.get("objectBytes")==object_path.stat().st_size and
-            dependency.get("safety")=="strict")
+# Strict receipts bind the published sidecars to this invocation. Their hashes
+# are evidence for replay, not an authorization to reuse another generation.
+STRICT_IDS=("stage","generation","producer","producerSha256","sysroot","sdkComponent","sdkSha256")
+INVALID=(OSError,KeyError,TypeError,ValueError,AttributeError,IndexError,RecursionError,struct.error)
+
+def record_digest(value):
+    wire=json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False)
+    return hashlib.sha256(wire.encode()).hexdigest()
+
+def action_digest(row):
+    return record_digest({k:v for k,v in row.items() if k not in ("accepted","actionSha256")})
+
+def unique_record(pairs):
+    data=dict(pairs)
+    if len(data)!=len(pairs):
+        raise ValueError("duplicate proof field")
+    return data
+
+def direct_file(path):
+    return path.is_file() and path.resolve(strict=True)==path and path.stat().st_nlink==1
+
+def strict_json(path, *, lines=False):
+    if not direct_file(path) or path.stat().st_size>MAX_REPORT:
+        raise ValueError("missing or oversized proof file")
+    raw=path.read_text(encoding="utf-8")
+    if lines:
+        return [json.loads(line,object_pairs_hook=unique_record) for line in raw.splitlines()]
+    return json.loads(raw,object_pairs_hook=unique_record)
+
+def strict_sdk_digest(sysroot):
+    sdk=sysroot.parent
+    manifest="share/cxc/sdk.json"
+    desc=strict_json(sdk/manifest)
+    files=desc["files"]
+    if (sysroot!=sdk/"sysroot" or desc["schema"]!="cxc.sdk.v1" or desc["frontend"]!="bin/cxc" or
+            desc["sysroot"]!="sysroot" or not isinstance(files,dict) or "bin/cxc" not in files or
+            manifest in files or len(files)>MAX_UNITS):
+        raise ValueError("invalid installed SDK identity")
+    images={manifest:sha256(sdk/manifest)}
+    for name in files:
+        path=sdk/name
+        if (not name or (name!="bin/cxc" and not name.startswith("sysroot/")) or
+                not path.is_relative_to(sdk) or not path.is_file() or path.resolve(strict=True)!=path):
+            raise ValueError("nonphysical installed SDK file: "+name)
+        images[name]=sha256(path)
+    return record_digest(images)
+
+def strict_identity(producer,sysroot,component,output):
+    if output.name not in ("generation1","generation2") or component not in ("freestanding-errno","freestanding-runtime"):
+        raise ValueError("missing Strict generation or SDK component")
+    if producer!=sysroot.parent/"bin/cxc" or producer.resolve(strict=True)!=producer:
+        raise ValueError("Strict producer and SDK do not match")
+    return dict(stage="S40strict",generation=int(output.name[-1]),producer=str(producer),
+                producerSha256=sha256(producer),sysroot=str(sysroot),sdkComponent=component,
+                sdkSha256=strict_sdk_digest(sysroot))
+
+def base_command(producer,sysroot,component):
+    cmd=[str(producer),"--backend=native","--target=linux","--compile-device=cpu",
+         "-std=c++29",f"--sysroot={sysroot}","-nostdinc","-nostdinc++"]
+    if component:
+        cmd.extend([f"--sdk-component={component}","-ffreestanding"])
+    return cmd
+
+def compile_command(base,root,item,directory,strict):
+    cmd=[*base,"-O0","-fno-strict-aliasing",f"-I{root/'dev/src'}",*item["flags"]]
+    if strict:
+        cmd.extend(["--strict",f"--safety-report={directory/'safety.jsonl'}"])
+    return [*cmd,f"--diagnostic-facts={directory/'diagnostics.json'}",
+            f"--dependency-facts={directory/'dependencies.json'}","-c",item["source"],"-o",str(directory/"unit.obj")]
+
+def process_matches(row,argv,cwd,prefix):
+    return (row["argv"]==list(map(str,argv)) and row["cwd"]==str(cwd) and
+            type(row["rc"]) is int and row["rc"]==0 and row["timedOut"] is False and
+            type(row["elapsedNs"]) is int and row["elapsedNs"]>0 and
+            all(row[k]==str(prefix.with_suffix("."+k)) and direct_file(Path(row[k])) for k in ("stdout","stderr")))
+
+def identity_matches(row,identity):
+    return (type(row["generation"]) is int and all(row[key]==identity[key] for key in STRICT_IDS) and
+            row["actionSha256"]==action_digest(row))
+
+def empty_elf(stream,header,size):
+    # An empty runtime image has no program segments, loadable sections,
+    # non-null symbols or relocations. Verify the writer's five canonical
+    # section records and payloads independently of the action digest.
+    offset=struct.unpack_from("<Q",header,40)[0]
+    if (size>4096 or header[24:40]!=bytes(16) or struct.unpack_from("<HHH",header,58)!=(64,5,3)
+            or offset+5*64!=size):
+        return False
+    stream.seek(0)
+    image=stream.read()
+    headers=[struct.unpack_from("<IIQQQQIIQQ",image,offset+i*64) for i in range(5)]
+    names=b"\0.symtab\0.strtab\0.shstrtab\0.note.GNU-stack\0"
+    cursor=64
+    expected=[(b".symtab",2,bytes(24),2,1,8,24),(b".strtab",3,b"\0",0,0,1,0),
+              (b".shstrtab",3,names,0,0,1,0),(b".note.GNU-stack",1,b"",0,0,1,0)]
+    if any(headers[0]):
+        return False
+    for h,(name,kind,data,link,info,align,stride) in zip(headers[1:],expected):
+        if (h!=(names.index(name+b"\0"),kind,0,0,cursor,len(data),link,info,align,stride) or
+                image[cursor:cursor+len(data)]!=data):
+            return False
+        cursor+=len(data)
+    return cursor<=offset and offset-cursor<8 and not any(image[cursor:offset])
+
+def physical_elf(path,proof,*,executable=False):
+    if not direct_file(path) or not elf_file(path,executable):
+        return False
+    size=path.stat().st_size
+    with path.open("rb") as stream:
+        h=stream.read(64)
+        if struct.unpack_from("<H",h,52)[0]!=64:
+            return False
+        if executable:
+            entry,offset=struct.unpack_from("<QQ",h,24)
+            count=struct.unpack_from("<H",h,56)[0]
+            if proof["entryAddress"]!=entry or not os.access(path,os.X_OK):
+                return False
+            stream.seek(offset)
+            executable_entry=False
+            for _ in range(count):
+                kind,flags,start,address,_,length,memory,_=struct.unpack("<IIQQQQQQ",stream.read(56))
+                if start+length>size or (kind==1 and length>memory):
+                    return False
+                if kind==1 and flags&1 and address<=entry<address+length:
+                    executable_entry=True
+            return executable_entry
+        if proof.get("emptyObject") is True:
+            return empty_elf(stream,h,size)
+        stream.seek(struct.unpack_from("<Q",h,40)[0])
+        text=0
+        symbols=False
+        for _ in range(struct.unpack_from("<H",h,60)[0]):
+            _,kind,flags,_,start,length,_,_,_,stride=struct.unpack("<IIQQQQIIQQ",stream.read(64))
+            if kind!=8 and start+length>size:
+                return False
+            if kind==1 and flags&4:
+                text+=length
+            if kind==2 and stride==24 and length>=24:
+                symbols=True
+        return symbols and 0<proof["machineCodeBytes"]<=text
+
+def strict_safety(path):
+    rows=strict_json(path,lines=True)
+    # Each production command has exactly one TU. Grouped discharge and
+    # provisional runtime-obligation modes require distinct command proofs.
+    if len(rows)!=2 or rows[0]["kind"]!="policy" or rows[1]["kind"]!="summary":
+        raise ValueError("expected one Strict policy and one summary")
+    return rows[0],rows[1]
+
+def checked_evidence(policy,s,diag,dep,source,obj):
+    if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or
+            policy["frontend"]!="CXCfronted" or policy["scope"]!="native-runtime-scope-v1" or
+            policy["rulesScope"]!="native-language-rules-v1" or type(policy["mode"]) is not int or
+            policy["mode"]!=1 or policy["cxxEdition"]!=29 or not isinstance(policy["fullStrict"],bool)):
+        return False
+    if not all(s[k] is True for k in ("accepted","validatedABI","validatedLowIR","validatedMachine","validatedObject")):
+        return False
+    # Mirror only the ungrouped aggregate invariants of NativeStrictReport.
+    # fullStrict describes language coverage, not this program's acceptance.
+    counters=("unsafe errors functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions "
+              "cfgNodes cfgWorkSteps abiFunctions abiSymbolChecks machineFunctions machinePrunedFunctions "
+              "machineMirInstructions machineInstructions machineCodeBytes objectBytes").split()
+    if (any(type(s[k]) is not int or s[k]<0 for k in counters) or s["unsafe"] or s["errors"] or
+            s["objectBytes"]!=obj.stat().st_size or not physical_elf(obj,s)):
+        return False
+    empty=("emptyTranslationUnit","emptyLowIR","emptyObject")
+    if any(k in s for k in empty):
+        zero=counters[:-1]+("statements expressions returns cfgBlocks cfgInstructions machineRelocationChecks "
+                            "machineBranchChecks abiCalls abiReturnChecks abiParameterChecks abiRegisterArguments "
+                            "abiStackArguments abiStackArgumentBytes").split()
+        if not all(s.get(k) is True for k in empty) or any(type(s[k]) is not int or s[k]!=0 for k in zero):
+            return False
+    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"] or
+            not s["cfgWorkSteps"]>=s["cfgNodes"]>=s["functions"]>=s["machineFunctions"]>0 or
+            s["abiFunctions"]!=s["machineFunctions"]+s["machinePrunedFunctions"] or
+            s["abiSymbolChecks"]!=s["machineFunctions"] or not s["machineMirInstructions"] or
+            not s["machineCodeBytes"]>=s["machineInstructions"]>=s["machineFunctions"]):
+        return False
+    for row in (diag,dep):
+        if (row["source"]!=source or row["target"]!="linux-x64" or
+                row["complete"] is not True or row["accepted"] is not True):
+            return False
+    return (diag["schema"]=="cxc.native-diagnostic-facts.v1" and diag["scope"]=="native-production-diagnostics-v1" and
+            diag["frontend"]=="CXCfronted" and type(diag["omittedDiagnostics"]) is int and
+            not diag["omittedDiagnostics"] and isinstance(diag["diagnostics"],list) and
+            type(diag["diagnosticCount"]) is int and diag["diagnosticCount"]==len(diag["diagnostics"]) and
+            all(d["severity"] in ("warning","note","remark") for d in diag["diagnostics"]) and
+            dep["schema"]=="cxc.native-tu-dependencies.v1" and dep["scope"]=="native-tu-dependencies-v1" and
+            dep["safety"]=="strict" and dep["cxxEdition"]==29 and dep["object"]==str(obj) and
+            dep["objectBytes"]==s["objectBytes"])
+
+def physical_inputs(dep,root,sysroot,source_sha,seen):
+    identifiers={}
+    paths=set()
+    found=False
+    for record in dep["inputs"]:
+        raw=record["path"]
+        if raw in paths:
+            return False
+        paths.add(raw)
+        path=Path(raw).resolve(strict=True)
+        if not (path.is_relative_to(root) or path.is_relative_to(sysroot)):
+            return False
+        if path not in seen:
+            st=path.stat()
+            seen[path]=(st.st_dev,st.st_ino,st.st_size,sha256(path))
+        key=(record["device"],record["inode"])
+        if seen[path]!=(*key,record["bytes"],record["sha256"]):
+            return False
+        identifiers[key]=record["bytes"]
+        if raw==dep["source"]:
+            found=source_sha==record["sha256"]
+    return found and dep["inputIdentities"]==len(identifiers) and dep["inputBytes"]==sum(identifiers.values())
+
+def strict_object_accepted(action,policy,summary,diagnostic,dependency,object_path,*,identity=None,seen=None):
+    return verify_strict_object(action,object_path,identity,seen,(policy,summary,diagnostic,dependency))
+
+def verify_strict_object(action,object_path,identity,seen,expected=None):
+    try:
+        if action.get("rc")!=0 or action.get("stage")!="S40strict" or not object_path.is_absolute():
+            return False
+        root=Path(action["cwd"]).parent
+        ident=action["id"]
+        if not safe_source_id(ident):
+            return False
+        item=dict(source=str(root/source_relative(ident)),flags=source_flags(ident))
+        directory=object_path.parent
+        output=directory.parents[len(Path(ident).parts)]
+        if (item["source"]!=action["source"] or directory!=output/"objects"/ident or
+                action["object"]!=str(object_path) or object_path!=directory/"unit.obj" or
+                action["objectBytes"]!=object_path.stat().st_size):
+            return False
+        sysroot=Path(action["sysroot"])
+        if identity is None:
+            identity=strict_identity(Path(action["producer"]),sysroot,action["sdkComponent"],output)
+        base=base_command(identity["producer"],sysroot,identity["sdkComponent"])
+        if (not identity_matches(action,identity) or output.name!="generation"+str(identity["generation"]) or
+                not process_matches(action,compile_command(base,root,item,directory,True),root/"dev",directory/"compile")):
+            return False
+        for key,sha,name in (("object","objectSha256","unit.obj"),("safetyReport","safetySha256","safety.jsonl"),
+                             ("diagnosticFacts","diagnosticSha256","diagnostics.json"),
+                             ("dependencyFacts","dependencySha256","dependencies.json")):
+            file=directory/name
+            if action[key]!=str(file) or not direct_file(file) or sha256(file)!=action[sha]:
+                return False
+        safety=strict_safety(directory/"safety.jsonl")
+        diag=strict_json(directory/"diagnostics.json")
+        dep=strict_json(directory/"dependencies.json")
+        if expected is not None and record_digest((*safety,diag,dep))!=record_digest(expected):
+            return False
+        for key,value in zip(("safetyPolicy","safetySummary"),safety):
+            if key in action and record_digest(action[key])!=record_digest(value):
+                return False
+        return (checked_evidence(*safety,diag,dep,action["source"],object_path) and
+                physical_inputs(dep,root,sysroot,action["sourceSha256"],{} if seen is None else seen))
+    except INVALID:
+        return False
+
+def strict_link_accepted(link,identity,actions,root,output):
+    try:
+        binary=output/"cxc"
+        facts=output/"link.json"
+        objects=[a["object"] for a in actions]
+        if (not objects or len(set(objects))!=len(objects) or
+                any(a["accepted"] is not True or not identity_matches(a,identity) or
+                    a["object"]!=str(output/"objects"/a["id"]/"unit.obj") or
+                    sha256(a["object"])!=a["objectSha256"] for a in actions)):
+            return False
+        base=base_command(identity["producer"],identity["sysroot"],identity["sdkComponent"])
+        argv=[*base,"--linker=cxclinker","--link-facts",facts,*objects,"-o",binary]
+        if (output.name!="generation"+str(identity["generation"]) or not identity_matches(link,identity) or
+                not process_matches(link,argv,root/"dev",output/"link") or link["exitCode"]!=0 or
+                link["facts"]!=str(facts) or link["linkFacts"]!=str(facts) or link["output"]!=str(binary) or
+                link["inputsSha256"]!=record_digest([a["actionSha256"] for a in actions]) or
+                sha256(facts)!=link["factsSha256"] or sha256(binary)!=link["outputSha256"] or
+                binary.samefile(identity["producer"])):
+            return False
+        report=strict_json(facts)
+        proof=report["proof"]
+        counts=("objects","archiveMembersSelected","runtimeCoreObjects","runtimeSupportObjects")
+        return (report["schema"]=="cxc.native-link-facts.v1" and report["requested"]=="cpu" and
+                record_digest(proof)==record_digest(link["proof"]) and proof["scope"]=="native-link-scope-v1" and
+                proof["linker"]=="cxclinker" and proof["target"]=="linux-x86_64" and
+                proof["runtimeScope"]=="native-runtime-scope-v1" and proof["sdkScope"]=="native-sdk-installed-v1" and
+                proof["sdkRoot"]==str(Path(identity["sysroot"]).parent) and proof["sdkSysroot"]==identity["sysroot"] and
+                all(proof[k] is True for k in ("accepted","validatedInputs","validatedImage")) and
+                all(type(proof[k]) is int and proof[k]>=0 for k in counts) and
+                report["archives"]["selectedMembers"]==proof["archiveMembersSelected"] and
+                proof["objects"]==len(objects)+sum(proof[k] for k in counts[1:]) and
+                proof["executableBytes"]==binary.stat().st_size and physical_elf(binary,proof,executable=True))
+    except INVALID:
+        return False
+
+def compile_native_unit(root,base,output,item,*,identity=None,seen=None):
+    directory=output/"objects"/item["id"]
+    directory.mkdir(parents=True)
+    obj=directory/"unit.obj"
+    safety=directory/"safety.jsonl"
+    diagnostic=directory/"diagnostics.json"
+    dependency=directory/"dependencies.json"
+    action,_=invoke(compile_command(base,root,item,directory,identity is not None),root/"dev",directory/"compile")
+    action.update(id=item["id"],source=item["source"],sourceSha256=item["sha256"],object=str(obj),
+                  diagnosticFacts=str(diagnostic),dependencyFacts=str(dependency),
+                  objectBytes=obj.stat().st_size if obj.is_file() and not obj.is_symlink() else 0)
+    if identity is not None:
+        # Keep the (large) policy and summary in one raw JSONL file. Digest
+        # the exact bytes, including whitespace, before accepting the row.
+        action.update(identity,safetyReport=str(safety),accepted=False)
+        if action["rc"]==0:
+            try:
+                action.update(objectSha256=sha256(obj),diagnosticSha256=sha256(diagnostic),
+                              dependencySha256=sha256(dependency),safetySha256=sha256(safety))
+                action["actionSha256"]=action_digest(action)
+                action["accepted"]=verify_strict_object(action,obj,identity,seen)
+            except INVALID:
+                pass
+    else:
+        action["accepted"]=ordinary_object_accepted(action,json_file(diagnostic),json_file(dependency),obj)
+        if action["accepted"]:
+            action.update(objectSha256=sha256(obj),diagnosticSha256=sha256(diagnostic),
+                          dependencySha256=sha256(dependency))
+    return action
+
+def link_native_units(root,base,output,actions,*,identity=None):
+    binary=output/"cxc"
+    facts=output/"link.json"
+    objects=[a["object"] for a in actions]
+    link,_=invoke([*base,"--linker=cxclinker","--link-facts",facts,*objects,"-o",binary],
+                  root/"dev",output/"link")
+    image=json_file(facts)
+    proof=image.get("proof") if isinstance(image,dict) else None
+    link.update(proof=proof,linkFacts=str(facts),facts=str(facts),output=str(binary),exitCode=link["rc"])
+    if identity is not None:
+        link.update(identity,accepted=False)
+        if link["rc"]==0:
+            try:
+                link.update(factsSha256=sha256(facts),outputSha256=sha256(binary),
+                            inputsSha256=record_digest([a["actionSha256"] for a in actions]))
+                link["actionSha256"]=action_digest(link)
+                link["accepted"]=strict_link_accepted(link,identity,actions,root,output)
+            except INVALID:
+                pass
+    else:
+        link["accepted"]=(link["rc"]==0 and elf_file(binary,True) and isinstance(proof,dict) and
+                          proof.get("accepted") is True and proof.get("validatedInputs") is True and
+                          proof.get("validatedImage") is True and proof.get("linker")=="cxclinker" and
+                          proof.get("executableBytes")==binary.stat().st_size)
+    return link
+
+def checked_strict_actions(root,output,inventory,state,identity):
+    """Authenticate the ordered, complete observed set before linking and on replay."""
+    seen={}
+    if (not inventory or len(state["actions"])!=len(inventory) or
+            state["attempted"]!=len(inventory) or state["accepted"]!=len(inventory) or state["notAttempted"]!=0 or
+            any(state[k]!=identity[k] for k in STRICT_IDS)):
+        raise ValueError("Strict generation or action count differs")
+    for action,item in zip(state["actions"],inventory):
+        directory=output/"objects"/item["id"]
+        if (action["accepted"] is not True or action["id"]!=item["id"] or
+                action["source"]!=item["source"] or action["sourceSha256"]!=item["sha256"] or
+                action["cwd"]!=str(root/"dev") or action["object"]!=str(directory/"unit.obj") or
+                not verify_strict_object(action,directory/"unit.obj",identity,seen)):
+            raise ValueError("Strict object or report changed: "+item["id"])
+    return len(seen)
+
+def verify_strict_generations(receipt,root,output,inventory):
+    """Offline verification against the caller's independent ordered Make inventory."""
+    try:
+        if (receipt["schema"]!=SCHEMA or receipt["stage"]!="S40strict" or receipt["safety"]!="strict" or
+                receipt["status"]!="accepted" or receipt["blockedAt"] is not None or
+                receipt["sourceRoot"]!=str(root) or receipt["sourceCount"]!=len(inventory) or
+                receipt["sourceBytes"]!=sum(item["sourceBytes"] for item in inventory) or
+                receipt["sourceInventory"]!=inventory):
+            return False
+        producer=Path(receipt["seedCompiler"])
+        sysroot=Path(receipt["seedSysroot"])
+        dev=root/"dev"
+        manifest=receipt["manifestQuery"]
+        if (manifest["accepted"] is not True or not process_matches(manifest,
+                ["make","--no-print-directory","-f","-","s40-native-sources"],dev,output/"manifest")):
+            return False
+        names=Path(manifest["stdout"]).read_text(encoding="ascii").splitlines()
+        ordered=build_inventory(root,names)
+        for item in ordered:
+            item["sha256"]=sha256(item["source"])
+        if ordered!=inventory:
+            return False
+        installed_sha=None
+        for n in (1,2):
+            state=receipt["generation"+str(n)]
+            folder=output/("generation"+str(n))
+            identity=strict_identity(producer,sysroot,receipt["sdkComponent"],folder)
+            version=state["version"]
+            if ((installed_sha is not None and installed_sha!=identity["sdkSha256"]) or
+                    version["accepted"] is not True or not process_matches(version,
+                        [producer,"--backend=native","--version","--json"],dev,folder/"version") or
+                    version_accepted(version,Path(version["stdout"]).read_bytes(),producer)!=(True,version["report"]) or
+                    state["verifiedInputs"]!=checked_strict_actions(root,folder,inventory,state,identity) or
+                    state["link"]["accepted"] is not True or
+                    not strict_link_accepted(state["link"],identity,state["actions"],root,folder)):
+                return False
+            binary=folder/"cxc"
+            sdk=folder/"sdk"
+            driver=sdk/"bin/cxc"
+            install=state["install"]
+            report=strict_json(Path(install["stdout"]))
+            install_argv=[install["argv"][0],"-B",root/"sdk/install_native_minimal.py","--compiler",binary,
+                          "--root",sdk,"--target","linux-x64","--component","freestanding-runtime","--json"]
+            if (install["accepted"] is not True or not process_matches(install,install_argv,root,folder/"install") or
+                    report["schema"]!="cxc.native-sdk-install.v1" or report["accepted"] is not True or
+                    report["root"]!=str(sdk) or report["driver"]!=str(driver) or report["sysroot"]!=str(sdk/"sysroot") or
+                    state["binary"]!=str(binary) or state["binarySha256"]!=state["link"]["outputSha256"] or
+                    state["installedDriver"]!=str(driver) or state["installedSysroot"]!=str(sdk/"sysroot") or
+                    not direct_file(driver) or driver.samefile(producer) or driver.samefile(binary) or
+                    sha256(driver)!=state["binarySha256"]):
+                return False
+            installed_sha=strict_sdk_digest(sdk/"sysroot")
+            tests=state["productTests"]
+            product_argv=[tests["argv"][0],dev/"tests/native_s39_cpp2_scalar_cli.py","--compiler",driver,
+                          "--sysroot",sdk/"sysroot","--sdk-component","freestanding-runtime",
+                          "--directory",folder/"product-tests"]
+            if (installed_sha!=state["installedSdkSha256"] or state["test"]["accepted"] is not True or
+                    not process_matches(state["test"],[binary,"--version"],dev,folder/"execute") or
+                    tests["accepted"] is not True or not process_matches(tests,product_argv,dev,folder/"product-tests")):
+                return False
+            producer=driver
+            sysroot=sdk/"sysroot"
+        return True
+    except INVALID:
+        return False
 
 def version_accepted(rec, stdout, producer):
     try: version=json.loads(stdout)
@@ -162,52 +585,28 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
                    component="freestanding-runtime", *, stage="S40", jobs=1):
     output.mkdir()
     strict=stage=="S40strict"
-    state.update(producer=str(producer),producerSha256=sha256(producer),stage=stage)
+    identity=None
+    if strict:
+        try:
+            identity=strict_identity(producer,sysroot,component,output)
+        except INVALID:
+            return {"phase":"identity","message":"Strict producer or installed SDK identity rejected"}
+        state.update(identity)
+    else:
+        state.update(producer=str(producer),producerSha256=sha256(producer),stage=stage)
     query,raw=invoke([producer,"--backend=native","--version","--json"],root/"dev",output/"version")
     query["accepted"],query["report"]=version_accepted(query,raw,producer)
     state["version"]=query
     checkpoint()
     if not query["accepted"]:
         return {"phase":"version","message":"actual Native CXC producer identity query rejected"}
-    base=[str(producer),"--backend=native","--target=linux","--compile-device=cpu",
-          "-std=c++29",f"--sysroot={sysroot}","-nostdinc","-nostdinc++"]
-    if component:
-        base.extend([f"--sdk-component={component}","-ffreestanding"])
+    base=base_command(producer,sysroot,component)
+    observed={}
     def compile_unit(item):
-        ident=item["id"]
-        directory=output/"objects"/ident
-        directory.mkdir(parents=True)
-        obj=directory/"unit.obj"
-        safety=directory/"safety.jsonl"
-        diagnostic=directory/"diagnostics.json"
-        dependency=directory/"dependencies.json"
-        cmd=[*base,"-O0","-fno-strict-aliasing",f"-I{root/'dev/src'}",*item["flags"]]
-        if strict:
-            cmd.extend(["--strict",f"--safety-report={safety}"])
-        cmd.extend([f"--diagnostic-facts={diagnostic}",f"--dependency-facts={dependency}",
-                    "-c",item["source"],"-o",str(obj)])
-        action,_=invoke(cmd,root/"dev",directory/"compile")
-        action.update(id=ident,source=item["source"],sourceSha256=item["sha256"],object=str(obj),
-                      diagnosticFacts=str(diagnostic),dependencyFacts=str(dependency),
-                      objectBytes=obj.stat().st_size if obj.is_file() and not obj.is_symlink() else 0)
-        diag=json_file(diagnostic)
-        dep=json_file(dependency)
-        if strict:
-            rows=json_lines(safety)
-            policy=next((x for x in rows if x.get("kind")=="policy"),None)
-            summary=next((x for x in rows if x.get("kind")=="summary"),None)
-            action.update(safetyReport=str(safety),safetyPolicy=policy,safetySummary=summary)
-            action["accepted"]=strict_object_accepted(action,policy,summary,diag,dep,obj)
-        else:
-            action["accepted"]=ordinary_object_accepted(action,diag,dep,obj)
-        if action["accepted"]:
-            action.update(objectSha256=sha256(obj),diagnosticSha256=sha256(diagnostic),
-                          dependencySha256=sha256(dependency))
-        return action
+        return compile_native_unit(root,base,output,item,identity=identity,seen=observed)
 
     # Parallel compiles publish in authoritative Make order. Every failure
     # remains visible and prevents the link, even in the last worker.
-    objects=[]
     first_error=None
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         for action in pool.map(compile_unit,source_inventory):
@@ -220,38 +619,37 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
                              "rc":action["rc"],"message":f"required {stage} production object rejected"}
             if state["attempted"]%32==0:
                 checkpoint()
-            objects.append(action["object"])
     checkpoint()
     if first_error:
         return first_error
     if sha256(producer)!=state["producerSha256"]:
         return {"phase":"identity","message":"producer changed during compilation"}
-    # Verify the complete selected input set before internal linking. Reused
-    # headers share one physical read and must agree across all consumers.
-    seen={}
-    for action in state["actions"]:
-        if sha256(action["object"])!=action["objectSha256"] or sha256(action["dependencyFacts"])!=action["dependencySha256"]:
-            return {"phase":"identity","id":action["id"],"message":"object or dependency evidence changed"}
-        facts=json_file(Path(action["dependencyFacts"]))
-        for record in facts.get("inputs",[]):
-            path=Path(record["path"]).resolve(strict=True)
-            if not (path.is_relative_to(root) or path.is_relative_to(sysroot)):
-                return {"phase":"identity","id":action["id"],"message":f"outside source and SDK: {path}"}
-            if path not in seen:
-                seen[path]=(path.stat().st_size,sha256(path))
-            if seen[path]!=(record["bytes"],record["sha256"]):
-                return {"phase":"identity","id":action["id"],"message":f"producer input changed: {path}"}
-    state["verifiedInputs"]=len(seen)
+    if strict:
+        try:
+            if identity!=strict_identity(producer,sysroot,component,output):
+                raise ValueError("Strict SDK changed during compilation")
+            state["verifiedInputs"]=checked_strict_actions(root,output,source_inventory,state,identity)
+        except INVALID as ex:
+            return {"phase":"identity","message":"Strict input recheck failed: "+str(ex)}
+    else:
+        # Verify the complete selected input set before internal linking. Reused
+        # headers share one physical read and must agree across all consumers.
+        seen={}
+        for action in state["actions"]:
+            if sha256(action["object"])!=action["objectSha256"] or sha256(action["dependencyFacts"])!=action["dependencySha256"]:
+                return {"phase":"identity","id":action["id"],"message":"object or dependency evidence changed"}
+            facts=json_file(Path(action["dependencyFacts"]))
+            for record in facts.get("inputs",[]):
+                path=Path(record["path"]).resolve(strict=True)
+                if not (path.is_relative_to(root) or path.is_relative_to(sysroot)):
+                    return {"phase":"identity","id":action["id"],"message":f"outside source and SDK: {path}"}
+                if path not in seen:
+                    seen[path]=(path.stat().st_size,sha256(path))
+                if seen[path]!=(record["bytes"],record["sha256"]):
+                    return {"phase":"identity","id":action["id"],"message":f"producer input changed: {path}"}
+        state["verifiedInputs"]=len(seen)
     binary=output/"cxc"
-    facts=output/"link.json"
-    link,_=invoke([*base,"--linker=cxclinker","--link-facts",facts,*objects,"-o",binary],
-                  root/"dev",output/"link")
-    image=json_file(facts)
-    proof=image.get("proof") if isinstance(image,dict) else None
-    link.update(proof=proof,linkFacts=str(facts),facts=str(facts),output=str(binary),exitCode=link["rc"])
-    link["accepted"]=(link["rc"]==0 and elf_file(binary,True) and isinstance(proof,dict) and
-                      proof.get("accepted") is True and proof.get("validatedInputs") is True and proof.get("validatedImage") is True and
-                      proof.get("linker")=="cxclinker" and proof.get("executableBytes")==binary.stat().st_size)
+    link=link_native_units(root,base,output,state["actions"],identity=identity)
     state["link"]=link
     checkpoint()
     if not link["accepted"]:
@@ -278,6 +676,11 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
     if not install["accepted"]:
         return {"phase":"install","rc":install["rc"],"message":"new compiler did not build its SDK"}
     state.update(installedDriver=str(installed),installedSysroot=str(install_root/"sysroot"))
+    if strict:
+        try:
+            state["installedSdkSha256"]=strict_sdk_digest(install_root/"sysroot")
+        except INVALID:
+            return {"phase":"install","message":"fresh Strict SDK identity rejected"}
     test,_=invoke([binary,"--version"],root/"dev",output/"execute")
     test["exitCode"]=test["rc"]
     state["test"]=test
@@ -331,8 +734,13 @@ def main():
             parent=r["generation1"]
             generator=Path(parent["installedDriver"])
             sysroot=Path(parent["installedSysroot"])
-            if sha256(generator)!=parent["binarySha256"]:
-                r["blockedAt"]={"generation":2,"phase":"identity","message":"N1 driver differs from linked product"}
+            try:
+                changed=(sha256(generator)!=parent["binarySha256"] or
+                         a.stage=="S40strict" and strict_sdk_digest(sysroot)!=parent["installedSdkSha256"])
+            except INVALID:
+                changed=True
+            if changed:
+                r["blockedAt"]={"generation":2,"phase":"identity","message":"N1 driver or SDK differs from linked product"}
                 checkpoint()
                 return 1
         blocked=run_generation(root,generator,sysroot,out/f"generation{number}",selected,g,checkpoint,a.sdk_component,stage=a.stage,jobs=a.jobs)
@@ -340,7 +748,13 @@ def main():
             r["blockedAt"]={"generation":number,**blocked};checkpoint()
             print(json.dumps({"schema":SCHEMA,"stage":a.stage,"status":"blocked","sourceCount":count,"blockedAt":r["blockedAt"]}))
             return 1
-    r["status"]="accepted";checkpoint();print(json.dumps({"schema":SCHEMA,"stage":a.stage,"status":"accepted","sourceCount":count}))
+    r["status"]="accepted"
+    if a.stage=="S40strict" and not verify_strict_generations(r,root,out,selected):
+        r.update(status="blocked",blockedAt={"generation":2,"phase":"identity",
+                                          "message":"Strict generation replay failed"})
+        checkpoint()
+        return 1
+    checkpoint();print(json.dumps({"schema":SCHEMA,"stage":a.stage,"status":"accepted","sourceCount":count}))
     return 0
 
 if __name__=="__main__":
