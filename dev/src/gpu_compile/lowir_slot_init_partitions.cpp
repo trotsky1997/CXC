@@ -3,6 +3,7 @@
 #include "native_strict_integral_lowir.hpp"
 #include "native_strict_byte_lowir.hpp"
 #include "native_strict_string_lowir.hpp"
+#include "native_strict_parser_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -94,6 +95,7 @@ struct ClosedScalarAliases {
     std::vector<std::vector<SlotId>> call_reads;
     std::vector<bool> proved_calls;
     std::vector<bool> mutable_bool_store;
+    std::vector<bool> parser_output_store;
     std::vector<std::pair<uint32_t,SlotId>> mutable_bool_calls;
     std::size_t mutable_bool_reads=0,mutable_bool_writes=0;
     std::vector<std::pair<uint32_t,SlotId>> array_view_calls;
@@ -672,6 +674,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
             }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
             else if(aliases&&!aliases->mutable_bool_store.empty()&&aliases->mutable_bool_store[id])address_operand=1;
+            else if(aliases&&!aliases->parser_output_store.empty()&&aliases->parser_output_store[id])address_operand=1;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
                 if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
@@ -846,6 +849,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 #include "native_strict_integral_lowir.inc"
 #include "native_strict_byte_lowir.inc"
 #include "native_strict_string_lowir.inc"
+#include "native_strict_parser_lowir.inc"
 
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
