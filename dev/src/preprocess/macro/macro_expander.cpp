@@ -1474,7 +1474,7 @@ void MacroExpander::replace_has_include(bool next)
 		token = expand_probe_token(token);
 	if (!IsPunctuatorToken(token, TokenKind::OP_RPAREN))
 		throw PreprocessError(operator_token.begin, "expected `)` after the header name");
-	const bool found = environment_.can_include(name, angle, next);
+	const bool found = environment_.can_include(name, angle, next, operator_token.begin, expand);
 	current_ = operator_token;
 	set_number(found ? "1" : "0", 1);
 }

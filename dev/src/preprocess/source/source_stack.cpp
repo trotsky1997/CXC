@@ -151,6 +151,7 @@ void SourceStack::lex_text(PPToken& token)
 		if (resource_->next(token))
 		{
 			++tokens_read_;
+			trace.input(token.length);
 			return;
 		}
 		resource_.reset();
@@ -336,6 +337,7 @@ bool SourceStack::skip_to_directive()
 void SourceStack::stabilize(PPToken& token, const SourceFrame& frame)
 {
 	++tokens_read_;
+	trace.input(token.length);
 	token.hide_set = 0;
 	if (token.kind == PPTokenKind::Identifier)
 	{

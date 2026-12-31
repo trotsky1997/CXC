@@ -6,7 +6,8 @@
 
 namespace {
 constexpr uint64_t max_identities=4096,max_paths=4096,max_text=1024*1024,max_content=16*1024*1024,max_attempts=65536;
-bool valid_text(std::string_view s) {
+}
+bool NativeTuDependencyFacts::valid_text(std::string_view s) {
     if(s.empty()||s.size()>4096)return false;
     for(size_t i=0;i<s.size();) {
         unsigned char c=s[i++];
@@ -20,7 +21,7 @@ bool valid_text(std::string_view s) {
     }
     return true;
 }
-void quote(std::ostream& o,std::string_view s) {
+void NativeTuDependencyFacts::quote(std::ostream& o,std::string_view s) {
     constexpr char hex[]="0123456789abcdef";
     o.put('"');for(unsigned char c:s) {
         if(c=='"'||c=='\\'){o.put('\\');o.put(char(c));}
@@ -28,7 +29,6 @@ void quote(std::ostream& o,std::string_view s) {
         else o.put(char(c));
     }
     o.put('"');
-}
 }
 bool NativeTuDependencyFacts::add_path(const std::string& raw,std::string& path) {
     if(!complete)return false;
@@ -110,8 +110,18 @@ bool NativeTuDependencyFacts::write(std::ostream& o)const {
     quote(o,source);
     o<<",\"object\":";quote(o,object);
     o<<",\"objectBytes\":"<<object_bytes<<",\"safety\":\""<<(strict?"strict":"ordinary-native")<<"\""
-     <<",\"complete\":"<<(complete?"true":"false")<<",\"cacheable\":"<<(cacheable()?"true":"false")
-     <<",\"volatileTime\":"<<(volatile_time?"true":"false")<<",\"resourceEmbed\":"<<(resource_embed?"true":"false")
+     <<",\"complete\":"<<(complete?"true":"false")<<",\"cacheable\":"<<(cacheable()?"true":"false");
+    return write_inputs(o);
+}
+bool NativeTuDependencyFacts::write_analysis(std::ostream& o) const {
+    if(strict||!complete||!valid_text(source)||inputs_.empty()||!object.empty()||object_bytes)return false;
+    o<<"{\"schema\":\"cxc.native-analysis-inputs.v1\",\"complete\":true,\"cacheable\":false,"
+       "\"target\":\"linux-x64\",\"cxxEdition\":"<<edition<<",\"source\":";
+    quote(o,source);
+    return write_inputs(o);
+}
+bool NativeTuDependencyFacts::write_inputs(std::ostream& o) const {
+    o<<",\"volatileTime\":"<<(volatile_time?"true":"false")<<",\"resourceEmbed\":"<<(resource_embed?"true":"false")
      <<",\"probeAttempts\":"<<probe_attempts<<",\"inputBytes\":"<<input_bytes<<",\"inputIdentities\":"<<contents_.size()
      <<",\"inputs\":[";
     bool first=true;

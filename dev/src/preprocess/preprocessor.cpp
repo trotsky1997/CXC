@@ -416,24 +416,37 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string&
 	if (primary == nullptr)
 		throw PreprocessError(0, "cannot open the source file");
 	source_.enter(primary, path, 0);
+	if (dependency_facts_ && !dependency_facts_->strict)
+		include_trace_ = dependency_facts_->include_trace;
+	if (include_trace_)
+	{
+		source_.trace.unit = ++include_trace_->units_;
+		include_trace_->frame(*this, "start");
+	}
 	define_builtin_macros();
 	// The predefined definitions, then the command line's, are read as if
 	// included at the start of the primary source file.
 	if (!options.command_line.empty())
 	{
 		source_.enter(files_.add_text("<command-line>", options.command_line), "<command-line>", 0);
+		if (include_trace_)
+			include_trace_->frame(*this, "enter");
 		command_line_begin_ = source_.current_inclusion().base;
 		command_line_end_ = command_line_begin_ + source_.current_inclusion().file->buffer().size() + 1;
 	}
 	if (!options.builtin_declarations.empty())
 	{
 		source_.enter(files_.add_text("<built-in>", options.builtin_declarations), "<built-in>", 0);
+		if (include_trace_)
+			include_trace_->frame(*this, "enter");
 		builtin_begin_ = source_.current_inclusion().base;
 		builtin_end_ = builtin_begin_ + static_cast<uint32_t>(source_.current_inclusion().file->buffer().size()) + 1;
 	}
 	const std::string own = PredefinedText(options, modes_);
 	predefined_ = files_.add_text("<predefined>", own + options.host_predefines);
 	source_.enter(predefined_, "<predefined>", 0);
+	if (include_trace_)
+		include_trace_->frame(*this, "enter");
 	if (!options.host_predefines.empty())
 	{
 		host_predefines_begin_ = source_.current_inclusion().base + static_cast<uint32_t>(own.size());
@@ -575,6 +588,11 @@ const PPToken& Preprocessor::next()
 				report_spaced_splices(source_.current());
 				if (!conditionals_.empty())
 					throw PreprocessError(conditionals_.back().location, "unterminated conditional directive");
+				if (include_trace_)
+				{
+					++include_trace_->ended_;
+					include_trace_->frame(*this, "end");
+				}
 			}
 			return token;
 		}
@@ -594,6 +612,11 @@ const PPToken& Preprocessor::next()
 			auto inserted = written_identifier_ends_.emplace(token.begin, end);
 			if (!inserted.second)
 				inserted.first->second = 0;
+		}
+		if (source_.trace.unit)
+		{
+			++source_.trace.expanded;
+			source_.trace.expanded_bytes += token.length;
 		}
 		return token;
 	}
@@ -722,7 +745,11 @@ void Preprocessor::mark_once()
 {
 	const SourceFile& file = *source_.current().file;
 	if (file.has_identity())
+	{
 		once_files_.insert(file.identity());
+		if (include_trace_)
+			include_trace_->frame(*this, "pragma-once");
+	}
 }
 
 // ---- ExpansionEnvironment and SourceFrameObserver ---------------------------------------
@@ -1019,6 +1046,8 @@ void Preprocessor::leaving_file(const SourceFrame& frame)
 		throw PreprocessError(conditionals_.back().location, "unterminated conditional directive");
 	if (frame.guard_state == GuardState::Closed)
 		frame.file->set_guard(frame.guard);
+	if (include_trace_)
+		include_trace_->frame(*this, "leave");
 	if (frame.extension_warnings_on_entry != ignored_extension_groups_)
 	{
 		const uint32_t included_at = files_.inclusion(frame.inclusion).included_at;

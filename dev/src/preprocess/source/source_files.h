@@ -6,12 +6,11 @@
 #include <unordered_map>
 #include <vector>
 
+#include "preprocess/source/file_identity.h"
 #include "preprocess/source/source_buffer.h"
 #include "support/telemetry.h"
 
 struct Identifier;
-
-#include "preprocess/source/file_identity.h"
 
 // The identity of the regular file at `path`; false if there is none.
 bool GetFileIdentity(const std::string& path, FileIdentity& identity);
@@ -141,6 +140,7 @@ public:
 	SourceInclusion& inclusion_at(uint32_t location);
 	const SourceInclusion& inclusion_at(uint32_t location) const;
 
+	bool cached_path(const std::string& path) const { return by_path_.count(path) != 0; }
 	uint32_t file_count() const { return static_cast<uint32_t>(files_.size()); }
 	uint32_t inclusion_count() const { return static_cast<uint32_t>(inclusions_.size()); }
 	// Bytes of source images held (telemetry).

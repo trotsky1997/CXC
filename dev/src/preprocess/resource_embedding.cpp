@@ -312,35 +312,38 @@ Preprocessor::EmbedOperand Preprocessor::parse_embed(const std::vector<PPToken>&
 
 bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, uint64_t& size, std::string& snapshot)
 {
-    const auto available = [&](const std::string& candidate) {
+    const auto available = [&](const std::string& candidate, const char* group, int32_t index) {
         const bool found = ResourceSize(candidate, size);
         if (dependency_facts_ && dependency_facts_->complete) {
             dependency_facts_->probe(candidate, found);
             if (found && !ReadEmbedSnapshot(candidate, size, snapshot, *dependency_facts_))
                 dependency_facts_->complete = false;
         }
+        if (include_trace_)
+            include_trace_->candidate(*this, candidate, group, index, found, false, nullptr);
         return found;
     };
 	if (operand.name.find('\0') != std::string::npos)
 		return false;
 	if (operand.name.front() == '/')
-		return available(path = operand.name);
+		return available(path = operand.name, "absolute", -1);
 	if (!operand.angle)
 	{
 		const std::string& current = source_.current_inclusion().entry_name();
 		const std::size_t slash = current.rfind('/');
 		path.assign(current, 0, slash == std::string::npos ? 0 : slash + 1);
 		path += operand.name;
-		if (available(path))
+		if (available(path, "relative", -1))
 			return true;
 	}
+	int32_t index = 0;
 	for (const std::string& directory : embed_paths_)
 	{
 		path = directory;
 		if (!path.empty() && path.back() != '/')
 			path.push_back('/');
 		path += operand.name;
-		if (available(path))
+		if (available(path, "resource", index++))
 			return true;
 	}
 	return false;
@@ -350,13 +353,19 @@ unsigned Preprocessor::has_embed(const std::vector<PPToken>& tokens, uint32_t lo
 {
     if (dependency_facts_) dependency_facts_->resource_embed = true;
 	const EmbedOperand operand = parse_embed(tokens, location);
+	if (include_trace_)
+		include_trace_->request(*this, location, "has-embed", operand.name, operand.angle, false, -1);
 	std::string path, snapshot;
 	uint64_t size;
 	if (!operand.supported || !find_embed(operand, path, size, snapshot)) {
+        if (include_trace_)
+            include_trace_->result(*this, operand.supported ? "absent" : "unsupported", path, nullptr);
         // An unsupported operand or a failed search is not proof of absence.
         if (dependency_facts_) dependency_facts_->complete = false;
 		return 0;
     }
+	if (include_trace_)
+		include_trace_->resource(*this, operand.count(size) ? "present" : "empty", path, size, operand.offset, operand.count(size));
 	embed_dependencies_.emplace_back(std::move(path), in_system_header(location));
 	return operand.count(size) == 0 ? 2 : 1;
 }
@@ -381,12 +390,25 @@ void Preprocessor::run_embed(const PPToken& directive)
 		source_.end_line_input();
 	}
 	const EmbedOperand operand = parse_embed(line_tokens_, directive.begin);
+	if (include_trace_)
+		include_trace_->request(*this, directive.begin, "embed", operand.name, operand.angle, false,
+			first.kind != PPTokenKind::HeaderName);
 	if (!operand.supported)
+	{
+		if (include_trace_)
+			include_trace_->result(*this, "unsupported", {}, nullptr);
 		throw PreprocessError(directive.begin, "unsupported embed parameter");
+	}
 	std::string path, snapshot;
 	uint64_t size;
 	if (!find_embed(operand, path, size, snapshot))
+	{
+		if (include_trace_)
+			include_trace_->result(*this, "missing", path, nullptr);
 		throw PreprocessError(directive.begin, "embed resource not found");
+	}
+	if (include_trace_)
+		include_trace_->resource(*this, operand.count(size) ? "embedded" : "empty", path, size, operand.offset, operand.count(size));
 
 	size = operand.count(size);
 	std::vector<PPToken> prefix = CopyTokens(

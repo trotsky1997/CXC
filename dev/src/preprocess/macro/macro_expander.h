@@ -45,7 +45,7 @@ public:
 	virtual TokenSpelling base_file_literal() = 0;
 	// Whether `#include` (`#include_next` with `next`) of the name would
 	// find a file (the hosted __has_include operators).
-	virtual bool can_include(const std::string& name, bool angle, bool next) = 0;
+	virtual bool can_include(const std::string& name, bool angle, bool next, uint32_t at, bool expanded) = 0;
 	virtual unsigned has_embed(const std::vector<PPToken>& operand, uint32_t location) = 0;
 	virtual void check_variadic_omission(const PPToken& invocation, uint32_t definition) const = 0;
 	// Whether the language feature is provided (`__has_feature` and

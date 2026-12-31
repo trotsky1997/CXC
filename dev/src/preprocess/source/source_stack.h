@@ -147,6 +147,24 @@ public:
 	// directive in the current file; false at the file's end.
 	bool skip_to_directive();
 
+	// A driver-requested observation must also work in telemetry-off builds.
+	// No counters here run until the current cursor receives a nonzero ID.
+	struct TraceCounters
+	{
+		uint32_t unit = 0, images = 0;
+		uint64_t tokens = 0, token_bytes = 0, buffer_bytes = 0;
+		uint64_t expanded = 0, expanded_bytes = 0;
+		void input(uint32_t size)
+		{
+			if (unit)
+			{
+				++tokens;
+				token_bytes += size;
+			}
+		}
+	};
+	TraceCounters trace;
+
 	telemetry::Counter tokens_read() const { return tokens_read_; }
 
 private:

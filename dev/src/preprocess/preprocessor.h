@@ -29,6 +29,7 @@
 #include "target_model.h"
 
 namespace driver {class NativeCpp2SourceMap;}
+class NativeIncludeTrace;
 
 enum class ExtensionWarnings : uint8_t
 {
@@ -363,7 +364,7 @@ private:
 	uint64_t presumed_line(uint32_t location) override;
 	TokenSpelling presumed_file_literal(uint32_t location) override;
 	TokenSpelling base_file_literal() override;
-	bool can_include(const std::string& name, bool angle, bool next) override;
+	bool can_include(const std::string& name, bool angle, bool next, uint32_t at, bool expanded) override;
 	unsigned has_embed(const std::vector<PPToken>& operand, uint32_t location) override;
 	void check_variadic_omission(const PPToken& invocation, uint32_t definition) const override;
 	bool has_feature(const char* spelling, uint32_t length, bool extension) override;
@@ -406,7 +407,9 @@ private:
 	// The file an #include (#include_next with `next`) of the name finds,
 	// with its path and search directory index (-1 for none), or null.
 	SourceFile* find_include(const std::string& name, bool angle, bool next, std::string& path, int32_t& index);
-    SourceFile* open_include_candidate(const std::string& path);
+    SourceFile* open_include_candidate(const std::string& path, const char* group, int32_t index = -1);
+    friend class NativeIncludeTrace;
+    NativeIncludeTrace* include_trace_ = nullptr;
     NativeTuDependencyFacts* dependency_facts_=nullptr;
     const driver::NativeCpp2SourceMap* cpp2_map_=nullptr;
     const SourceFile* cpp2_primary_=nullptr;
