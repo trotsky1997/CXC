@@ -48,23 +48,81 @@ def installed_driver(path):
     return driver, products
 
 
+FACTS = {
+    ".deps.json": ("cxc.native-tu-dependencies.v1", "inputs"),
+    ".proof.json": ("cxc.native-link-facts.v1", "proof"),
+    ".diag.json": ("cxc.native-diagnostic-facts.v1", "diagnosticCount"),
+    ".diagnostics.json": ("cxc.native-diagnostic-facts.v1", "diagnosticCount"),
+    ".module.json": ("cxc.native-ordinary-module.v1", "module"),
+}
+CONTRACT_RUNS = {f"violation-{n}-run.json" for n in range(1, 5)}
+
+
+def read_record(path):
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), f"duplicate JSON key: {path}")
+        return fields
+
+    record = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    require(isinstance(record, dict), f"expected JSON object: {path}")
+    return record
+
+
+def record_kind(path, record):
+    # A sidecar has both a reserved filename and a typed payload. Never let
+    # action keys hide it from the subsequent input, image or diagnostic checks.
+    markers = {marker for _, marker in FACTS.values()} & record.keys()
+    for suffix, (schema, marker) in FACTS.items():
+        if path.name.endswith(suffix):
+            require(record.get("schema") == schema and markers == {marker} and
+                    not {"argv", "rc"}.intersection(record), f"invalid or ambiguous {suffix} facts: {path}")
+            return marker
+    require(not markers and "schema" not in record, f"misnamed facts: {path}")
+    if path.name == "comparison.json":
+        # The two differential suites also write a map of comparison results.
+        require(record and not {"argv", "rc"}.intersection(record) and
+                all(isinstance(item, dict) for item in record.values()), f"invalid comparison: {path}")
+        return "comparison"
+
+    require(type(record.get("rc")) is int, f"invalid action exit code: {path}")
+    if path.parts[-3:-1] == ("function_contracts", "26") and path.name in CONTRACT_RUNS:
+        # The contract signal runner records just the exit status and stderr.
+        require(record.keys() == {"rc", "stderr"} and isinstance(record["stderr"], str),
+                f"invalid contract action: {path}")
+    else:
+        argv = record.get("argv")
+        require(isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv) and argv[0],
+                f"invalid action argv: {path}")
+        if path.name.endswith("-host.json"):
+            require(record.keys() == {"argv", "rc", "runner"} and isinstance(record["runner"], list) and
+                    all(isinstance(arg, str) for arg in record["runner"]), f"invalid host action: {path}")
+        else:
+            require(record.keys() == {"argv", "rc", "stdout", "stderr"} and
+                    isinstance(record["stdout"], str) and isinstance(record["stderr"], str),
+                    f"invalid action: {path}")
+    return "action"
+
+
 def collect(folder):
     # The individual tests verify dependencies, diagnostics and linked images.
     # Index their exact action logs and sidecars in one machine-readable file.
     logs, objects, images, diagnostics = [], [], [], []
     for path in sorted(folder.rglob("*.json")):
-        record = json.loads(path.read_bytes())
-        if "argv" in record or "rc" in record:
-            logs.append({"result": str(path), "sha256": digest(path), "argv": record.get("argv"), "exitCode": record.get("rc")})
-        elif path.name.endswith(".deps.json"):
+        record = read_record(path)
+        kind = record_kind(path, record)
+        if kind == "action":
+            logs.append({"result": str(path), "sha256": digest(path),
+                         "argv": record.get("argv"), "exitCode": record["rc"]})
+        elif kind == "inputs":
             objects.append({"source": record["source"], "object": record["object"],
                             "inputs": str(path), "bytes": record["objectBytes"], "sha256": digest(record["object"])})
-        elif path.name.endswith(".proof.json"):
+        elif kind == "proof":
             image = path.with_name(path.name.removesuffix(".proof.json") + ".app")
             require(image.stat().st_size == record["proof"]["executableBytes"], f"image changed: {image}")
             images.append({"path": str(image), "linkFacts": str(path), "bytes": image.stat().st_size,
                            "sha256": digest(image)})
-        elif "diagnosticCount" in record:
+        elif kind == "diagnosticCount":
             diagnostics.append({"facts": str(path), "accepted": record["accepted"], "source": record["source"]})
     return {"actions": logs, "compiled": objects, "diagnostics": diagnostics, "images": images}
 
