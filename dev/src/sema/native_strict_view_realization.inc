@@ -223,8 +223,8 @@
         if(!d||d->kind!=DeclKind::SpecialMember)return nullptr;
         return function(static_cast<const SpecialMemberDecl&>(*d).declared);
     }
-    bool view_transfer(const FunctionEntity* f,bool assignment,bool copy=false) {
-        const auto* c=view_complete_;
+    bool trivial_transfer(const ClassEntity* c,const FunctionEntity* f,bool assignment,bool copy) {
+        if(!c)return false;
         if(!f||!f->odr_use_observations||f->odr_use_observations==UINT8_MAX||
            f->owner!=c->scope||!f->implicit||!f->defined||!f->trivial||!f->member||
            !f->is_inline||!f->inline_member||!f->nothrow||f->noexcept_pending||f->used||
@@ -238,7 +238,10 @@
            !same_type(t->params[0]->element->unqualified,c->type)||!checked_type(t->element))return false;
         if(assignment?(f->operator_token!=TokenKind::OP_ASS||t->element->kind!=TypeKind::LValueReference||
                        !same_type(t->element->element,c->type)):!IsVoid(t->element))return false;
-        return view_instances_.insert(f).second;
+        return true;
+    }
+    bool view_transfer(const FunctionEntity* f,bool assignment,bool copy=false) {
+        return trivial_transfer(view_complete_,f,assignment,copy)&&view_instances_.insert(f).second;
     }
     bool view_match(const ViewEdge& e,const FunctionEntity* target) const {
         switch(e.op) {

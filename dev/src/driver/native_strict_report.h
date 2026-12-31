@@ -275,6 +275,7 @@ struct NativeStrictReport {
     std::size_t borrowed_table_uses=0;
     std::size_t unused_terminators=0,absent_terminators=0;
     std::size_t dormant_view_methods=0,absent_view_methods=0,dormant_view_failure_calls=0;
+    std::size_t dormant_float_functions=0,dormant_float_edges=0,dormant_float_absent=0;
     std::size_t dormant_decimal_methods=0,absent_decimal_methods=0;
     std::size_t inline_owner_functions=0,inline_owner_absent=0,inline_owner_classes=0;
     std::size_t inline_owner_instances=0,inline_owner_calls=0;
@@ -469,6 +470,9 @@ struct NativeStrictReport {
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
         (borrowed_table_absent?(!empty_translation_unit&&borrowed_table_uses==2):!borrowed_table_uses)&&
         unused_terminators==absent_terminators&&(!empty_translation_unit||!unused_terminators)&&
+        ((!dormant_float_functions&&!dormant_float_edges&&!dormant_float_absent)||
+         (!empty_translation_unit&&dormant_float_functions==19&&dormant_float_edges==18&&
+          dormant_float_absent==19)) &&
         dormant_decimal_methods==absent_decimal_methods&&dormant_decimal_methods<=4096&&
         (!empty_translation_unit||!dormant_decimal_methods)&&
         dormant_view_methods==absent_view_methods&&dormant_view_methods<=4096&&
@@ -719,6 +723,10 @@ struct NativeStrictReport {
         if(unused_terminators)out
             << ",\"unusedNoreturnDeclarations\":" << unused_terminators
             << ",\"unusedNoreturnAbsent\":" << absent_terminators;
+        if(dormant_float_functions)out
+            << ",\"dormantFloatFunctions\":" << dormant_float_functions
+            << ",\"dormantFloatEdges\":" << dormant_float_edges
+            << ",\"dormantFloatAbsent\":" << dormant_float_absent;
         if(dormant_decimal_methods)out
             << ",\"dormantDecimalMethods\":" << dormant_decimal_methods
             << ",\"dormantDecimalAbsent\":" << absent_decimal_methods;

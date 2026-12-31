@@ -2731,6 +2731,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
+            std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
@@ -3337,6 +3338,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
+                dormant_floats=std::move(result.dormant_float_functions);
+                strict->dormant_float_functions+=dormant_floats.size();
+                strict->dormant_float_edges+=result.dormant_float_edges;
                 dormant_exceptions=std::move(result.dormant_exception_functions);
                 strict->dormant_exception_functions+=dormant_exceptions.size();
                 strict->dormant_exception_edges+=result.dormant_exception_edges;
@@ -3585,6 +3589,27 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_predicates_not_lowered+=isolated_predicates.size();
+            }
+            if(strict&&!dormant_floats.empty()) {
+                // Three readers, fifteen predicates and one implicit move.
+                // Two further calls go to the external byte-copy service.
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                bool closed=dormant_floats.size()==19&&strict->dormant_float_edges==18&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                unsigned incoming=0;
+                for(const auto* f:dormant_floats) {
+                    if(!f||!unique.insert(f).second||f->used||f->definition_demanded||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                    if(f)incoming+=f->odr_use_observations;
+                }
+                for(const auto& definition:emitted)if(unique.count(definition.entity))closed=false;
+                if(!closed||incoming+2!=strict->dormant_float_edges) {
+                    strict->findings.push_back({"CXN0001","floating classifier requires a closed non-emitted unit",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_float_absent+=unique.size();
             }
             if(strict&&!dormant_exceptions.empty()) {
                 // Reconcile the independent symbol index before these
