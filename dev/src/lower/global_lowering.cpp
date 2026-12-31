@@ -609,7 +609,7 @@ void ProgramLowering::define_global(lowir::SymbolId symbol, const sema::Variable
 		// The constructors of a constant-initialized class object are still
 		// emitted (the course's form).
 		if (variable->constructor != nullptr && !variable->constructor->trivial)
-			demand(variable->constructor);
+			demand_constant_constructor(variable->constructor);
 		demand_constructions(initializer);
 	}
 	else if (initializer == nullptr && variable->constructor != nullptr && !type->is_reference() && !table_only)
@@ -636,7 +636,7 @@ void ProgramLowering::define_global(lowir::SymbolId symbol, const sema::Variable
 	{
 		for (uint32_t index = graph_->initializer_constructor_heads.find(initializer); index != PointerMap::kMissing;
 			index = graph_->initializer_constructors[index].next)
-			demand(graph_->initializer_constructors[index].constructor);
+			demand_constant_constructor(graph_->initializer_constructors[index].constructor);
 	}
 	// A statically initialized object's destruction is registered at its
 	// position in the initialization order (as its dynamic initialization

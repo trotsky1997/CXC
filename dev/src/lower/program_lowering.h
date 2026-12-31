@@ -1543,6 +1543,7 @@ private:
 		const sema::VariableEntity* variable, const syntax::Initializer* initializer);
 	bool constant_item(const sema::Type* type, const sema::ConstValue& value, lowir::DataItem& item, uint32_t location);
 	uint32_t member_pointer_items(const sema::ConstValue& value, lowir::DataItem* items, uint32_t location);
+	void demand_constant_constructor(const sema::FunctionEntity* function);
 	void demand_constructions(const syntax::Expr* expr, uint32_t depth);
 	void demand_constructions(const syntax::Initializer* initializer);
 	void demand_initializer_calls(const syntax::Expr* expr, uint32_t depth);
