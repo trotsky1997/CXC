@@ -9,6 +9,14 @@
         const FunctionEntity* length=nullptr;
         const EnumEntity* style=nullptr;
         const Expr* pattern=nullptr;
+        struct Pair {
+            const FunctionEntity* compare=nullptr;
+            const FunctionEntity* shortest=nullptr;
+            const Expr* compare_calls[2]{};
+            const Expr* expand_calls[2]{};
+            const Expr* methods[2]{};
+            unsigned keys=0;
+        } selected[2];
     } rounding_;
     const ClassEntity* fp_binary() const {return rounding_.binary;}
     const FunctionEntity* fp_shortest() const {return rounding_.shortest;}
@@ -68,26 +76,82 @@
         ++out_.lookup_identity_checks;
         return true;
     }
+    bool rounding_edges(unsigned index,const std::vector<Analyzer::NativeFunctionUse>& uses) {
+        const auto& pair=rounding_.selected[index];
+        const auto* f=pair.shortest;
+        const auto* cmp=pair.compare;
+        if(!f)return !cmp&&!pair.keys;
+        const auto* expand=expansion_.instances[index];
+        if(!cmp||!expand||!rounding_.sample||!decimal_.aliases[index]||pair.keys!=3||
+           cmp->odr_use_observations!=2||cmp->demands||cmp->last_demand||!cmp->demand_node||
+           !f->odr_use_observations||f->odr_use_observations!=render_calls(f))return false;
+        const auto* exact=ClassOf(decimal_.aliases[index]->type);
+        if(!exact||!exact->default_constructor||!rounding_.sample->default_constructor)return false;
+        std::vector<Analyzer::NativeFunctionUse> pending;
+        ViewSet wanted;
+        for(unsigned j=0;j<2;++j) {
+            const auto* method=writer_selected(pair.methods[j]);
+            if(!pair.compare_calls[j]||!pair.expand_calls[j]||!method)return false;
+            pending.push_back({f,cmp,true,pair.compare_calls[j]});
+            pending.push_back({f,expand,true,pair.expand_calls[j]});
+            pending.push_back({f,method,true,pair.methods[j]});
+            pending.push_back({f,exact->default_constructor,true,nullptr});
+        }
+        pending.push_back({f,rounding_.sample->default_constructor,true,nullptr});
+        for(const auto& item:pending)wanted.insert(item.target);
+        if(wanted.size()!=6||!view_demand_list(f->demands,wanted,false))return false;
+        unsigned incoming=0;
+        for(const auto& edge:uses) {
+            if(!step(UINT32_MAX)||edge.caller==cmp)return false;
+            if(edge.target==f) {
+                if(!render_observed(edge))return false;
+                ++incoming;
+            }
+            if(edge.caller!=f) {
+                if(edge.target==cmp)return false;
+                continue;
+            }
+            bool hit=false;
+            for(auto& item:pending) {
+                if(!step(UINT32_MAX))return false;
+                if(!render_same(item,edge))continue;
+                item=pending.back();
+                pending.pop_back();
+                hit=true;
+                break;
+            }
+            if(!hit)return false;
+        }
+        if(!pending.empty()||incoming!=f->odr_use_observations)return false;
+        out_.dormant_decimal_methods.push_back(f);
+        out_.dormant_decimal_methods.push_back(cmp);
+        return true;
+    }
     bool rounding_finish() {
         const auto* f=rounding_.length;
-        if(!f)return true;
+        if(!f)return !rounding_.selected[0].shortest&&!rounding_.selected[1].shortest;
         const auto* uses=analyzer_.native_function_uses();
         if(!uses||uses->size()>budget_)return false;
         budget_-=uses->size();
+        for(unsigned i=0;i<2;++i)if(!rounding_edges(i,*uses))return false;
         const unsigned expected=unsigned(rounding_.pattern!=nullptr);
-        unsigned count=0,roots=0;
+        const unsigned selected=render_calls(f);
+        unsigned count=0,roots=0,extras=0;
         for(const auto& edge:*uses) {
             if(edge.caller==f)return false;
-            if(edge.target==f&&(!edge.call||edge.caller||edge.expression!=rounding_.pattern||
-                               ++count!=1))return false;
+            if(edge.target!=f)continue;
+            if(render_observed(edge)){++extras;continue;}
+            if(!edge.call||edge.caller||edge.expression!=rounding_.pattern||++count!=1)return false;
         }
         for(const auto* n=graph_.root_demands;n;n=n->next) {
             if(!budget_)return false;
             --budget_;
-            if(n->function==f&&(!n->call||n!=f->demand_node||++roots!=1))return false;
+            if(n->function==f&&(!n->call||(!selected&&n!=f->demand_node)||++roots!=1))return false;
+            for(const auto& pair:rounding_.selected)
+                if(pair.shortest&&(n->function==pair.shortest||n->function==pair.compare))return false;
         }
-        if(count!=expected||roots!=expected||f->odr_use_observations!=expected||
-           bool(f->demand_node)!=bool(expected))return false;
+        if(count!=expected||roots!=expected||selected!=extras||f->odr_use_observations!=expected+selected||
+           bool(f->demand_node)!=bool(expected+selected))return false;
         out_.dormant_decimal_methods.push_back(f);
         return true;
     }
@@ -174,7 +238,8 @@
                  !rounding_scalar(env,b,a,i)))return false;
             b=b->next;
         }
-        return !b&&(shortest?rounding_shortest(env):rounding_compare(env))&&rounding_bindings(env);
+        if(b||!(shortest?rounding_shortest(env):rounding_compare(env))||!rounding_bindings(env))return false;
+        return true;
     }
     bool rounding_template(const TemplateDecl& t,const Scope* owner) {
         if(!expansion_.primary||expansion_.primary->owner!=owner||rounding_.shortest||
@@ -198,9 +263,63 @@
         ++out_.lookup_identity_checks;
         return true;
     }
-    // Primary templates alone do not authorize a specialization.
-    bool rounding_instance(const SpecializationKey& key,const Entity*) {
-        return key.primary!=rounding_.compare&&key.primary!=rounding_.shortest;
+    // Find the two real converter instantiations from the pre-deduplication
+    // observer. This registers the bodies only. The selected callers and
+    // their demand lists must close independently at the end of the unit.
+    bool rounding_prepare() {
+        if(!rounding_.compare)return true;
+        const auto* uses=analyzer_.native_function_uses();
+        if(!uses||uses->size()>budget_)return false;
+        budget_-=uses->size();
+        for(const auto& edge:*uses) {
+            const auto* f=edge.target;
+            if(!f||!f->primary)continue;
+            const auto* p=f->primary;
+            if(p!=rounding_.compare&&p!=rounding_.shortest)continue;
+            const auto* args=ArgumentsOf(f);
+            if(!edge.call||!edge.caller||!edge.expression||!args||!args[0]||!checked_type(args[0])||
+               args[0]->kind!=TypeKind::Value||args[0]->entity||!same_type(args[0]->element,decimal_.size)||
+               (args[0]->bound!=792&&args[0]->bound!=11520)||f->member||f->templated||!f->instantiated||
+               f->instantiation!=FactState::Done||!f->definition_demanded||!f->demand_node||
+               !f->odr_use_observations||f->odr_use_observations==UINT8_MAX||f->owner!=p->owner||
+               f->name!=p->name||f->definition_location!=p->definition_location||
+               f->body==p->body||!f->body||!f->body->body||f->body->body==p->body->body||
+               f->scope==p->scope||f->constraint_predicate||PatternOf(f))return false;
+            auto& pair=rounding_.selected[unsigned(args[0]->bound==11520)];
+            auto& saved=p==rounding_.shortest?pair.shortest:pair.compare;
+            if(saved&&saved!=f)return false;
+            saved=f;
+        }
+        for(unsigned i=0;i<2;++i) {
+            const auto& pair=rounding_.selected[i];
+            if(!pair.compare&&!pair.shortest)continue;
+            if(!pair.compare||!pair.shortest||!expansion_.instances[i]||
+               !rounding_.sample||!decimal_.aliases[i])return false;
+            for(const auto* f:{pair.compare,pair.shortest}) {
+                ExpansionFrame frame{};
+                frame.f=f;
+                frame.index=i;
+                frame.capacity=HeadOf(f->primary)->parameters[0]->name;
+                frame.bound=i?11520:792;
+                if(ArgumentsOf(f)[0]!=ArgumentsOf(expansion_.instances[i])[0]||
+                   !rounding_body(frame,f==pair.shortest))return false;
+            }
+        }
+        return true;
+    }
+    bool rounding_instance(const SpecializationKey& key,const Entity* e) {
+        if(!key.primary||(key.primary!=rounding_.compare&&key.primary!=rounding_.shortest))return true;
+        if(!e||e->kind!=EntityKind::Function||!key.arguments||key.count!=1)return false;
+        const auto* f=static_cast<const FunctionEntity*>(e);
+        if(key.primary!=f->primary||!ArgumentsOf(f)||key.arguments[0]!=ArgumentsOf(f)[0])return false;
+        for(auto& pair:rounding_.selected) {
+            const unsigned bit=f==pair.compare?1u:f==pair.shortest?2u:0;
+            if(!bit)continue;
+            if(pair.keys&bit)return false;
+            pair.keys|=bit;
+            return true;
+        }
+        return false;
     }
     const InitDeclarator* rounding_local(ExpansionFrame& env,const Stmt* s,Part local,unsigned second=0) {
         using P=Part;
@@ -224,7 +343,7 @@
         const auto* v=static_cast<const VariableEntity*>(b->entity);
         const auto* a=x.initializer;
         const auto& spec=d.specifiers[word?1:0];
-        if(v->alignment_request||v->is_constexpr||v->constructor||v->asm_gpr||graph_.asm_label(v)||
+        if(v->alignment_request||v->is_constexpr||(v->constructor&&(!object||!env.concrete()))||v->asm_gpr||graph_.asm_label(v)||
            graph_.symbol_attributes(v)||b->type->cv!=unsigned(word?kConst:0))return nullptr;
         if(object) {
             if(spec.kind!=DeclSpecKind::Name)return nullptr;
@@ -237,6 +356,7 @@
             const auto& arg=n->last().arguments[0];
             if((pair?!sequence_value(arg,env.capacity):arg.pack||arg.type||!expected_literal(arg.expression,"21"))||
                (!second&&!decimal_form(c)))return nullptr;
+            if(env.concrete()&&(v->constructor!=c->default_constructor||!decimal_construct(env.f,c)))return nullptr;
             if(!pair)env.sample=c;
         }else {
             if(!a||a->kind!=InitializerKind::Assign||!a->expression||!a->arguments.empty()||a->array_copy)return nullptr;
@@ -252,26 +372,58 @@
     }
     bool rounding_method(const ExpansionFrame& env,const Expr* e,bool cut) {
         using P=Part;
-        const auto* call=writer_call(e,cut?2:1,nullptr);
+        const auto* target=writer_selected(e);
+        const auto* call=writer_call(e,cut?2:1,target);
         if(!call||call->callee->kind!=ExprKind::Member)return false;
         const auto& m=static_cast<const MemberExpr&>(*call->callee);
         const auto* p=decimal_.methods[cut?2:1];
+        const unsigned slot=unsigned(cut);
+        if(env.concrete()) {
+            auto& entry=rounding_.selected[env.index].methods[slot];
+            const auto* layout=decimal_layout(cut?env.sample:env.buffer);
+            if(!layout||entry||!target||m.facts->entity!=target||target!=layout->methods[1+slot]||
+               !same_type(e->facts->type,target->type->element)||!decimal_call(env.f,target,1+slot))return false;
+            entry=e;
+        }else if(target)return false;
         return p&&expected_param_name(m.member,p->name)&&m.op==TokenKind::OP_DOT&&
-            writer_id(m.base,env.get(cut?P::Sample:P::Output),false)&&
+            writer_id(m.base,env.get(cut?P::Sample:P::Output),env.concrete())&&
             expansion_expr(env,call->arguments[0],{P::Forward})&&
             (!cut||expansion_expr(env,call->arguments[1],{P::Raised}));
     }
     const CallExpr* rounding_call(const ExpansionFrame& env,const Expr* e,const FunctionEntity* pattern,unsigned count) {
-        const auto* call=writer_call(e,count,nullptr);
-        return call&&pattern&&unqualified_id(call->callee,pattern->name)&&
-            element_lookup(env.f->scope,pattern->owner,pattern->name,call->location)?call:nullptr;
+        const auto* target=writer_selected(e);
+        const auto* call=writer_call(e,count,target);
+        if(!call||!pattern||!unqualified_id(call->callee,pattern->name)||
+           !element_lookup(env.f->scope,pattern->owner,pattern->name,call->location))return nullptr;
+        if(!env.concrete())return target?nullptr:call;
+        auto& pair=rounding_.selected[env.index];
+        const bool cmp=pattern==rounding_.compare;
+        if(!target||target->primary!=pattern||call->callee->facts->entity!=target||
+           target!=(cmp?pair.compare:expansion_.instances[env.index])||
+           !same_type(e->facts->type,target->type->element))return nullptr;
+        auto* calls=cmp?pair.compare_calls:pair.expand_calls;
+        if(calls[1])return nullptr;
+        calls[unsigned(calls[0]!=nullptr)]=e;
+        return call;
+    }
+    bool rounding_argument(const ExpansionFrame& env,const CallExpr* call,unsigned i,Part name) {
+        const auto* e=call->arguments[i];
+        if(!env.concrete())return expansion_expr(env,e,{name});
+        const auto* target=writer_selected(call);
+        if(!target||!target->type->params||target->type->param_count<=i||!writer_id(e,env.get(name),true))return false;
+        const auto* cv=e->facts->conversion;
+        const auto* t=target->type->params[i];
+        if(!cv||cv->form!=ConversionForm::Reference||cv->temporary||cv->ambiguous||
+           cv->constructor||cv->argument||cv->after||!same_type(cv->target,t)||t->kind!=TypeKind::LValueReference||
+           !same_type(t->element->unqualified,env.get(name)->type))return false;
+        return true;
     }
     bool rounding_midpoint(const ExpansionFrame& env,const Stmt* s,bool upper) {
         using K=TokenKind;using P=Part;
         const auto* call=rounding_call(env,bit_stmt(s),expansion_.primary,4);
         if(!call)return false;
         const auto& a=call->arguments;
-        return expansion_expr(env,a[0],{upper?P::Upper:P::Lower})&&
+        return rounding_argument(env,call,0,upper?P::Upper:P::Lower)&&
             expansion_expr(env,a[2],{K::OP_MINUS,P::Exponent,"2"})&&
             (upper?(expansion_expr(env,a[1],{K::OP_PLUS,P::Shift,"2"})&&expansion_expr(env,a[3],{P::High})):
                    (expansion_expr(env,a[1],{K::OP_MINUS,P::Shift,P::Select,P::Close,"1","2"})&&
@@ -279,17 +431,16 @@
     }
     bool rounding_interval(const ExpansionFrame& env,const Expr* e) {
         using P=Part;
-        if(!expansion_value(e,false)||e->kind!=ExprKind::Conditional)return false;
+        if(!expansion_value(e,env.concrete())||e->kind!=ExprKind::Conditional)return false;
         const auto& q=static_cast<const ConditionalExpr&>(*e);
-        if(!expansion_expr(env,q.condition,{P::Raised})||!expansion_value(q.then_expr,false)||
+        if(!expansion_expr(env,q.condition,{P::Raised})||!expansion_value(q.then_expr,env.concrete())||
            q.then_expr->kind!=ExprKind::Unary)return false;
         const auto& neg=static_cast<const UnaryExpr&>(*q.then_expr);
         if(neg.alternative||neg.op!=TokenKind::OP_MINUS)return false;
         const auto* high=rounding_call(env,neg.operand,rounding_.compare,2);
         const auto* low=rounding_call(env,q.else_expr,rounding_.compare,2);
-        return high&&low&&expansion_expr(env,high->arguments[0],{P::Sample})&&
-            expansion_expr(env,low->arguments[0],{P::Sample})&&
-            expansion_expr(env,high->arguments[1],{P::Upper})&&expansion_expr(env,low->arguments[1],{P::Lower});
+        return high&&low&&rounding_argument(env,high,0,P::Sample)&&rounding_argument(env,low,0,P::Sample)&&
+            rounding_argument(env,high,1,P::Upper)&&rounding_argument(env,low,1,P::Lower);
     }
     const ForStmt* rounding_loop(ExpansionFrame& env,const Stmt* s,Part index,ExpansionRule test) {
         if(!s||s->kind!=StmtKind::For)return nullptr;

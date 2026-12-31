@@ -838,6 +838,9 @@ class Check {
     }
     void check_inert_demands() {
         interfaces_.finish();
+        if(!rounding_prepare()) {
+            unknown(UINT32_MAX,"unproved selected decimal rounding algorithms");return;
+        }
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
@@ -846,6 +849,7 @@ class Check {
         if(!binary_finish())unknown(UINT32_MAX,"unaccounted dependent floating representation");
         if(!rounding_finish())unknown(UINT32_MAX,"unproved decimal rounding demand");
         if(!expansion_finish())unknown(UINT32_MAX,"unproved decimal expansion demand");
+        if(!render_finish())unknown(UINT32_MAX,"unaccounted decimal conversion caller");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");

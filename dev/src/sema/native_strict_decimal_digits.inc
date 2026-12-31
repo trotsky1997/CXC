@@ -17,6 +17,7 @@
         std::unordered_map<const ClassEntity*,unsigned> formations;
         std::unordered_set<const ClassEntity*> keys;
         std::unordered_map<const FunctionEntity*,std::vector<const FunctionEntity*>> local,external;
+        ViewSet constructors;
         ViewSet roots;
     } decimal_;
 
@@ -403,10 +404,33 @@
         return true;
     }
     bool decimal_trim(const FunctionEntity* caller,const FunctionEntity* trim) {
+        return decimal_call(caller,trim,0);
+    }
+    bool decimal_construct(const FunctionEntity* caller,const ClassEntity* c) {
+        const auto* f=c?c->default_constructor:nullptr;
+        if(!caller||!f||!decimal_layout(c)||f->owner!=c->scope||!f->constructor||
+           !f->implicit||!f->defined||!f->member||!f->is_inline||!f->nothrow||f->trivial||
+           f->is_constexpr||f->defaulted||f->deleted||f->used||!f->demand_node||
+           f->definition_demanded||f->demands||f->body||f->scope||f->definition_location||
+           f->primary||f->templ||!f->odr_use_observations||!checked_type(f->type)||
+           f->type->kind!=TypeKind::Function||f->type->param_count||f->type->variadic||
+           !IsVoid(f->type->element))return false;
+        const auto* m=c->members;
+        for(unsigned i=0;i<3;++i) {
+            if(!m||!m->variable||m->variable->kind!=EntityKind::Variable||
+               !emit_initial(static_cast<const VariableEntity*>(m->variable)->member_initializer,
+                             static_cast<EmitSlot>(i)))return false;
+            m=m->next;
+        }
+        decimal_.constructors.insert(f);
+        decimal_.external[caller].push_back(f);
+        return true;
+    }
+    bool decimal_call(const FunctionEntity* caller,const FunctionEntity* trim,unsigned index) {
         if(!caller||!trim||!trim->owner||!trim->owner->entity||trim->owner->entity->kind!=EntityKind::Class)
             return false;
         const auto* layout=decimal_layout(static_cast<const ClassEntity*>(trim->owner->entity));
-        if(!layout||layout->methods[0]!=trim||!trim->definition_demanded)return false;
+        if(!layout||index>=4||layout->methods[index]!=trim||!trim->definition_demanded)return false;
         decimal_.external[caller].push_back(trim);
         return true;
     }
@@ -471,6 +495,11 @@
             const auto* layout=decimal_layout(c);
             if(!layout)return false;
             bool active=false;
+            const auto* init=c->default_constructor;
+            if(init&&(init->definition_demanded||init->used||init->odr_use_observations||init->demand_node)) {
+                if(!decimal_.constructors.contains(init)||!methods.insert(init).second)return false;
+                active=true;
+            }
             for(const auto* f:layout->methods) {
                 if(!f||!methods.insert(f).second)return false;
                 active|=f->definition_demanded;
@@ -527,7 +556,7 @@
         for(const auto* f:methods) {
             if(!step(UINT32_MAX)||f->odr_use_observations!=incoming[f]||
                !view_demand_list(f->demands,demands[f],false))return false;
-            if(f->definition_demanded)out_.dormant_decimal_methods.push_back(f);
+            if(f->definition_demanded||decimal_.constructors.contains(f))out_.dormant_decimal_methods.push_back(f);
         }
         for(const auto* f:decimal_.roots)out_.dormant_decimal_methods.push_back(f);
         return true;

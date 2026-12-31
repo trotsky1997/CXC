@@ -3519,11 +3519,16 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             if(strict&&!dormant_decimal_methods.empty()) {
                 std::unordered_set<const sema::FunctionEntity*> seen;
                 for(const auto* f:dormant_decimal_methods) {
-                    if(!f||!seen.insert(f).second||lowering.has_function_entry(f)) {
+                    if(!f||f->used||!seen.insert(f).second||lowering.has_function_entry(f)||
+                       lowering.existing_function_symbol(f)!=lowir::kNoId) {
                         strict->findings.push_back({"CXN0001","decimal method has a duplicate or lowered entry",path,0,0,true});
                         return strict_result(invocation,*strict);
                     }
                     ++strict->absent_decimal_methods;
+                }
+                for(const auto& definition:emitted)if(seen.contains(definition.entity)) {
+                    strict->findings.push_back({"CXN0001","decimal helper unexpectedly emitted",path,0,0,true});
+                    return strict_result(invocation,*strict);
                 }
                 for(const auto* f:dormant_view_methods)if(seen.contains(f)) {
                     strict->findings.push_back({"CXN0001","decimal and view method identities overlap",path,0,0,true});

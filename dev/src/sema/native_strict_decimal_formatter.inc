@@ -6,6 +6,9 @@
         const ClassEntity* instance=nullptr;
         const Binding* alias=nullptr;
         const FunctionEntity* method=nullptr;
+        const FunctionEntity* length=nullptr;
+        const FunctionEntity* hex=nullptr;
+        const FunctionEntity* ctor=nullptr;
         EmitFrame frame;
         bool seen=false;
     };
@@ -105,13 +108,15 @@
         ++out_.lookup_identity_checks;
         return true;
     }
-    bool formatter_layout(FormatEntry& entry,unsigned slot) {
-        if(formatting_.full)return false;
+    bool formatter_layout(FormatEntry& entry,unsigned slot,bool rendered=false) {
+        if(formatting_.full!=rendered)return false;
         if(entry.method)return true;
         const auto* c=entry.instance;
         const auto* p=emit_.pattern;
-        if(!p||!formatter_shape(c)||c->templ->definition_state!=FactState::Done||
-           c->layout!=FactState::NotStarted)return false;
+        if(!p||!formatter_shape(c,rendered)||c->templ->definition_state!=FactState::Done||
+           c->layout!=(rendered?FactState::Done:FactState::NotStarted))return false;
+        const unsigned capacity=slot?11520:792;
+        if(rendered&&(c->size!=capacity+32||c->alignment!=8))return false;
         const auto* digits=ClassOf(decimal_.aliases[slot]->type);
         const auto* d=decimal_layout(digits);
         if(!d||!decimal_form(digits)||!formatting_.embedded.insert(digits).second)return false;
@@ -126,6 +131,8 @@
                b->hidden||b->invisible||b->introduced_by_using||b->access!=Access::Public||!binding_identity(b)||
                m->variable!=b->entity||m->packed||m->bit_field||m->overlapping||m->ordinal!=i-3||
                m->access!=Access::Public)return false;
+            const unsigned offset=i==3?0:i==4?capacity+8:i==5?capacity+16:capacity+24+i-6;
+            if(rendered&&m->offset!=offset*8)return false;
             const auto* v=static_cast<const VariableEntity*>(b->entity);
             if(v->name!=b->name||v->owner!=c->scope||v->data_member!=m||!v->member||v->bit_field||
                v->is_mutable||v->is_static||v->is_thread_local||v->is_extern||v->constructor||v->alignment_request||
@@ -134,13 +141,13 @@
             b=b->next;
             m=m->next;
         }
-        if(m||b)return false;
+        if(m||(rendered?!render_members(entry,b):b!=nullptr))return false;
         const auto* item=graph_.names.find(c->scope,p->name);
         b=item?item->value:nullptr;
         if(!b||b->declared_in!=c->scope||b->access!=Access::Public||b->name!=p->name||
            b->hidden||b->invisible||b->introduced_by_using||!binding_identity(b))return false;
         const auto* fn=function(b);
-        const auto& member=static_cast<const TemplateDecl&>(*formatting_.primary->templ->definition->members[5]);
+        const auto& member=static_cast<const TemplateDecl&>(*formatting_.primary->templ->definition->members[rendered?6:5]);
         if(!fn||fn->owner!=c->scope||fn->name!=p->name||PatternOf(fn)!=p||!fn->templated||
            fn->instantiated||fn->primary||fn->explicit_specialization||fn->explicit_instantiation||
            fn->extern_instantiation||fn->definition_location!=p->definition_location||
@@ -167,6 +174,7 @@
     }
 #include "sema/native_strict_decimal_representation.inc"
     bool formatter_key(const SpecializationKey& key,const Entity* e) {
+        if(!render_specialization(key,e))return false;
         if(!formatting_.primary||key.primary!=formatting_.primary)return true;
         for(auto& entry:formatting_.entries) {
             if(!entry.instance||e!=entry.instance)continue;
@@ -177,7 +185,7 @@
         return false;
     }
     bool formatter_complete() const {
-        if(!fp_numeric_complete())return false;
+        if(!fp_numeric_complete()||!render_complete())return false;
         if(!formatting_.primary)return true;
         if(!formatting_.dependent||!emit_.pattern||!emit_.block||formatting_.primary!=emit_.record)return false;
         for(const auto& entry:formatting_.entries) {

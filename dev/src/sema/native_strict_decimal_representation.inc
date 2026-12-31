@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Dormant conversion records. Only the two verified capacity aliases may
-// form the class. The methods below are primary patterns, not evidence
-// of safe execution, bounded precision, or an actual floating input.
+// form the class. Both the original pattern and each demanded clone must
+// follow the same grammar. This does not authorize execution.
     enum class Render {
         Value,Style,Precision,Upper,Alt,Binary,Significand,Scale,Digits,Near,Nan,
         RawExponent,Unit,Fraction,Normalize,Remove,Half,Tail,Count,Alphabet,Label,Index,
@@ -14,6 +14,8 @@
         MantissaFn,ScaleFn,Trim,Cut,Round,Hex,BitWidth,Expand,Shortest,Length,DefaultLength
     };
     struct RenderFrame {
+        const FormatEntry* entry=nullptr;
+        const Type* actual=nullptr;
         const FunctionEntity* function=nullptr;
         const FunctionEntity* hex=nullptr;
         const TemplateParameterEntity* type=nullptr;
@@ -34,6 +36,7 @@
         RenderTerm(const char* s):kind(Literal),text(s) {}
     };
     using RenderRule=std::initializer_list<RenderTerm>;
+#include "sema/native_strict_decimal_active.inc"
 
     bool render_bind(RenderFrame& f,Render role,const Entity* entity) {
         using P=Render;
@@ -56,7 +59,7 @@
         return frame.binary&&frame.type&&sequence_id(part,fp_binary(),1)&&
             selector_written_type_arg(part.arguments[0],frame.type->name)&&
             element_lookup(frame.function->scope,fp_binary()->owner,part.identifier,part.location)&&
-            fp_binary_form(frame.binary);
+            (frame.entry?render_binary_use(frame.binary,frame.actual):fp_binary_form(frame.binary));
     }
     bool render_binary_type(RenderFrame& frame,const DeclSpecifier& spec,const Type* type) {
         const auto* n=spec.kind==DeclSpecKind::Name?spec.name:nullptr;
@@ -64,8 +67,9 @@
            !checked_type(type)||type->kind!=TypeKind::Class||type->cv)return false;
         const auto* c=ClassOf(type);
         const auto* t=c?c->templ:nullptr;
-        if(!t||t->pattern!=fp_binary()||!t->dependent||t->argument_count!=1||!t->arguments||
-           !same_type(t->arguments[0],frame.type->type)||c->complete||c->scope||frame.binary)return false;
+        if(!t||t->pattern!=fp_binary()||t->argument_count!=1||!t->arguments||frame.binary)return false;
+        if(!frame.entry&&(!t->dependent||!same_type(t->arguments[0],frame.type->type)||c->complete||c->scope))
+            return false;
         frame.binary=c;
         return render_binary(frame,n->last());
     }
@@ -92,6 +96,7 @@
         using P=Render;
         const unsigned count=p<=P::Trim?0:p==P::Cut||p==P::Length?2:p==P::Hex||p==P::Expand?3:
             p==P::Shortest?5:1;
+        if(f.entry)return render_selected(f,e,p,count,next,end);
         const auto* resolved=p==P::DefaultLength?fp_exp_length():nullptr;
         const auto* call=writer_call(e,count,resolved);
         if(!call)return false;
@@ -119,6 +124,7 @@
     }
     bool render_ref(RenderFrame& f,const Expr* e,Render p) {
         using P=Render;
+        if(f.entry)return render_read(f,e,p);
         if(p<P::End)return writer_id(e,f.get(p),e->facts!=nullptr);
         if(e->facts)return false;
         if(p>=P::Mantissa&&p<=P::Negative)
@@ -156,10 +162,11 @@
         const auto& node=*next++;
         const auto p=node.part;
         if(node.kind==RenderTerm::Role&&p>=P::FractionFn)return render_call(f,e,p,next,end);
-        if(!expansion_value(e,false))return false;
+        if(f.entry?!render_value(e):!expansion_value(e,false))return false;
         if(node.kind==RenderTerm::Literal) {
             if(*node.text!='@')return expected_literal(e,node.text);
             std::string decoded;
+            if(f.entry)return render_label(e,node.text+1);
             return writer_literal(e,decoded,false)&&decoded==node.text+1;
         }
         if(node.kind==RenderTerm::Op) {
@@ -170,13 +177,13 @@
                 render_term(f,x->left,next,end)&&render_term(f,x->right,next,end);
         }
         if(p==P::Select) {
-            if(e->kind!=ExprKind::Conditional||e->facts)return false;
+            if(e->kind!=ExprKind::Conditional||(!f.entry&&e->facts))return false;
             const auto& x=static_cast<const ConditionalExpr&>(*e);
             return render_term(f,x.condition,next,end)&&render_term(f,x.then_expr,next,end)&&
                 render_term(f,x.else_expr,next,end);
         }
         if(p==P::At) {
-            if(e->kind!=ExprKind::Subscript||e->facts)return false;
+            if(e->kind!=ExprKind::Subscript||(!f.entry&&e->facts))return false;
             const auto& x=static_cast<const SubscriptExpr&>(*e);
             return !x.extended_subscript&&x.multi_arguments.empty()&&
                 render_term(f,x.base,next,end)&&render_term(f,x.index,next,end);
@@ -188,7 +195,7 @@
             return !x.alternative&&x.op==op&&render_term(f,x.operand,next,end);
         }
         if(p==P::Large) {
-            if(e->kind!=ExprKind::Cast||e->facts)return false;
+            if(e->kind!=ExprKind::Cast||(!f.entry&&e->facts))return false;
             const auto& x=static_cast<const CastExpr&>(*e);
             return x.cast==K::KW_STATIC_CAST&&x.type&&!x.type->declarator&&x.type->specifiers.size==2&&
                 search_word(x.type->specifiers[0],K::KW_LONG)&&search_word(x.type->specifiers[1],K::KW_LONG)&&
@@ -336,7 +343,8 @@
            b->entity->name!=b->name||!automatic(b->entity)||!same_type(b->type,b->entity->type)||
            !checked_type(b->type)||b->type->cv!=(readonly&&!pointer?kConst:0))return false;
         const auto* v=static_cast<const VariableEntity*>(b->entity);
-        if(v->alignment_request||v->is_constexpr!=ctxt||v->constructor||v->asm_gpr||v->member||v->structured_binding||
+        if(v->alignment_request||v->is_constexpr!=ctxt||v->asm_gpr||v->member||v->structured_binding||
+           bool(v->constructor)!=bool(a.entry&&part==P::Binary)||
            v->is_static||v->is_thread_local||v->is_extern||v->c_scope_cleanup||graph_.asm_label(v)||
            graph_.symbol_attributes(v)||!render_bind(a,part,v))return false;
         if(pointer) {
@@ -345,12 +353,14 @@
                !search_type(b->type,SearchType::Read))return false;
         }else if(!probe_name(x.declarator,b,scope,false))return false;
         else if(part==P::Binary) {
-            if(!render_binary_type(a,type,b->type))return false;
+            if(!render_binary_type(a,type,b->type)||(a.entry&&!render_binary_init(a,v->constructor)))return false;
         }else if(wide) {
             if(!view_named(type,expansion_.wide_name)||!same_type(b->type->unqualified,expansion_.wide))return false;
         }else if(inferred||computed) {
             if(!search_word(type,K::KW_AUTO))return false;
-            if(part==P::ShortLength?!int32(b->type):!b->dependent)return false;
+            if(a.entry) {
+                if(b->type->dependence==2||(computed?!same_type(b->type,expansion_.wide):!int32(b->type)))return false;
+            }else if(part==P::ShortLength?!int32(b->type):!b->dependent)return false;
         }else if(part==P::Near||part==P::Nan||part==P::Scientific) {
             if(!search_word(type,K::KW_BOOL)||!search_type(b->type,SearchType::Bool))return false;
         }else if(!search_word(type,K::KW_INT)||!int32(b->type))return false;
@@ -399,7 +409,11 @@
         if(x.attributes||x.specifiers.size!=2||!search_word(x.specifiers[0],K::KW_CONSTEXPR)||
            !writer_type(formatting_.primary->owner,x.specifiers[1],true)||
            !render_method(a,x.declared,x.declarator,x.body,x.location,0)||a.function->scope->bindings)return false;
-        const auto* body=expansion_block(x.body.body,1);
+        return render_length_body(a,x.body.body);
+    }
+    bool render_length_body(RenderFrame& a,const Stmt* s) {
+        using P=Render;using K=TokenKind;
+        const auto* body=expansion_block(s,1);
         return body&&render_expr(a,inert_return((*body)[0]),{
             K::OP_PLUS,K::OP_PLUS,K::OP_PLUS,
             P::Width,P::Select,K::OP_GT,P::Split,"0",P::Split,"1",P::Places,
@@ -416,8 +430,13 @@
         const auto& x=static_cast<const FunctionDecl&>(*t.declaration);
         if(x.attributes||x.specifiers.size!=2||!search_word(x.specifiers[0],K::KW_CONSTEXPR)||
            !search_word(x.specifiers[1],K::KW_VOID)||!render_method(a,x.declared,x.declarator,x.body,x.location,3)||
-           !render_parameters(a,t,false)||!expansion_block(x.body.body,13))return false;
-        const auto& b=x.body.body->items;
+           !render_parameters(a,t,false))return false;
+        return render_hex_body(a,x.body.body);
+    }
+    bool render_hex_body(RenderFrame& a,const CompoundStmt* s) {
+        using P=Render;using K=TokenKind;
+        if(!expansion_block(s,13))return false;
+        const auto& b=s->items;
         if(!render_var(a,b[0],P::Significand,{P::MantissaFn})||
            !render_var(a,b[1],P::Fraction,{P::FractionFn})||
            !render_statement(a,b[2],{K::OP_ASS,P::Mark,P::Select,P::Upper,"'P'","'p'"})||
@@ -458,12 +477,13 @@
         using P=Render;using K=TokenKind;
         if(!stmt||stmt->kind!=StmtKind::If||stmt->selection_init)return false;
         const auto& branch=static_cast<const IfStmt&>(*stmt);
-        if(!branch.is_constexpr||branch.constexpr_value||branch.consteval_kind!=IfStmt::Consteval::None||
+        const bool extended=a.entry==&formatting_.entries[1];
+        if(!branch.is_constexpr||branch.constexpr_value!=(a.entry?extended?2:1:0)||branch.consteval_kind!=IfStmt::Consteval::None||
            branch.condition.declaration||!render_expr(a,branch.condition.expression,{K::OP_EQ,P::Capacity,"11520"})||
            !expansion_block(branch.then_branch,9)||!expansion_block(branch.else_branch,9))return false;
         const auto& x=static_cast<const CompoundStmt&>(*branch.then_branch).items;
         const auto& y=static_cast<const CompoundStmt&>(*branch.else_branch).items;
-        if(!render_var(a,x[0],P::RawExponent,{K::OP_AMP,P::RawSign,"0x7fff"})||
+        if((!a.entry||extended)&&(!render_var(a,x[0],P::RawExponent,{K::OP_AMP,P::RawSign,"0x7fff"})||
            !render_statement(a,x[1],{K::OP_ASS,P::Negative,K::OP_NE,K::OP_AMP,P::RawSign,"0x8000","0"})||
            !render_statement(a,x[2],{K::OP_ASS,P::Significand,P::RawBits})||
            !render_var(a,x[3],P::Unit,{K::OP_LSHIFT,P::Wide,"1","63"})||
@@ -473,7 +493,10 @@
                                      K::OP_EQ,P::Significand,P::Unit})||
            !render_statement(a,x[7],{K::OP_ASS,P::Scale,K::OP_MINUS,K::OP_MINUS,
                                      P::Select,P::RawExponent,P::RawExponent,"1","16383","63"})||
-           !render_statement(a,x[8],{K::OP_ASS,P::Digits,"21"}))return false;
+           !render_statement(a,x[8],{K::OP_ASS,P::Digits,"21"})))return false;
+        // Both arms are mandatory in the pattern. Only the selected
+        // arm receives semantic facts in the concrete specialization.
+        if(a.entry&&extended)return true;
         if(!render_var(a,y[0],P::Binary,{P::Value})||
            !render_statement(a,y[1],{K::OP_ASS,P::Negative,P::NegativeFn})||
            !render_statement(a,y[2],{K::OP_ASS,P::Special,P::Not,P::FiniteFn})||
@@ -579,15 +602,15 @@
         if(!d)return false;
         const auto& alias=static_cast<const AliasDecl&>(*d);
         const auto* b=alias.declared;
-        const auto* p=HeadOf(a.function)->parameters[1];
+        const auto* p=HeadOf(a.entry?a.entry->ctor:a.function)->parameters[1];
         if(!b||alias.attributes||!alias.name||b->name!=alias.name||b->kind!=BindingKind::TypeAlias||
            b->aligned_alias||b->hidden||b->invisible||b->introduced_by_using||!b->declared_in||
            b->declared_in->kind!=ScopeKind::Block||!enclosing_scope(a.function->scope,b->declared_in)||
            !b->entity||b->entity->kind!=EntityKind::Typedef||b->entity->owner!=b->declared_in||
-           !same_type(b->type,p->type)||!expected_param_name(transform_name(alias.type),p->name))return false;
+           !same_type(b->type,a.entry?fp_style()->type:p->type)||!expected_param_name(transform_name(alias.type),p->name))return false;
         const auto* entry=graph_.names.find(b->declared_in,b->name);
         if(!entry||entry->value||entry->type!=b||graph_.names.find(a.function->scope,b->name)||
-           graph_.names.find(a.function->template_parameters,b->name)||graph_.names.find(formatting_.primary->scope,b->name)||
+           graph_.names.find(a.entry?a.entry->ctor->template_parameters:a.function->template_parameters,b->name)||graph_.names.find(formatting_.primary->scope,b->name)||
            graph_.names.find(formatting_.primary->owner,b->name))return false;
         a.style=b->name;
         return true;
@@ -603,13 +626,18 @@
         if(x.attributes||!x.definition||x.initializer||x.specifiers.size!=1||
            !search_word(x.specifiers[0],K::KW_CONSTEXPR)||
            !render_method(a,x.declared,x.declarator,x.body,x.location,5)||x.name!=x.declarator->name||
-           !render_parameters(a,t,true)||!expansion_block(x.body.body,11)||
-           x.body.ctor_initializer->initializers.size!=1)return false;
-        const auto& first=x.body.ctor_initializer->initializers[0];
+           !render_parameters(a,t,true))return false;
+        return render_ctor_body(a,x.body);
+    }
+    bool render_ctor_body(RenderFrame& a,const FunctionBody& body) {
+        using P=Render;using K=TokenKind;
+        if(!expansion_block(body.body,11)||!body.ctor_initializer||
+           body.ctor_initializer->initializers.size!=1)return false;
+        const auto& first=body.ctor_initializer->initializers[0];
         if(first.braced||first.pack||first.list||first.arguments.size!=1||
            !expected_param_name(first.name,emit_.declarations.get(EmitSlot::Alternate)->name)||
            !render_expr(a,first.arguments[0],{P::Alt}))return false;
-        const auto& b=x.body.body->items;
+        const auto& b=body.body->items;
         return render_alias(a,b[0])&&render_var(a,b[1],P::Significand,{})&&
             render_var(a,b[2],P::Scale,{})&&render_var(a,b[2],P::Digits,{})&&
             render_var(a,b[3],P::Near,{})&&render_var(a,b[3],P::Nan,{})&&

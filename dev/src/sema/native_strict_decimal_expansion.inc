@@ -64,8 +64,18 @@
            !expected_param_name(m.member,decimal_.fields[field]->name))return false;
         if(!env.concrete())return !e->facts;
         const auto* layout=decimal_layout(sample?env.sample:env.buffer);
-        return layout&&e->facts&&e->facts->entity==layout->fields[field]&&
-            e->facts->category==ValueCategory::LValue&&same_type(e->facts->type,layout->fields[field]->type);
+        if(!layout||!e->facts||e->facts->entity!=layout->fields[field]||
+           e->facts->category!=ValueCategory::LValue||!m.base->facts->type||!e->facts->type)return false;
+        const auto* seen=e->facts->type;
+        const auto* stored=layout->fields[field]->type;
+        const auto cv=m.base->facts->type->cv;
+        if(!cv)return same_type(seen,stored);
+        if(cv!=kConst||ClassOf(m.base->facts->type)!=(sample?env.sample:env.buffer))return false;
+        // Array qualification is represented on its elements.
+        if(!field)return seen->kind==TypeKind::Array&&stored->kind==TypeKind::Array&&
+            !seen->cv&&seen->bound==stored->bound&&seen->element&&seen->element->cv==kConst&&
+            same_type(seen->element->unqualified,stored->element);
+        return seen->cv==kConst&&same_type(seen->unqualified,stored);
     }
     // The fixed rules below consume one expression per preorder subtree.
     // Both operand order and the precise cast, update and assignment
@@ -515,13 +525,21 @@
         const auto* uses=analyzer_.native_function_uses();
         if(!uses||uses->size()>budget_)return false;
         budget_-=uses->size();
-        unsigned calls[2]{},traps[2]{},tails[2]{};
+        unsigned calls[2]{},traps[2]{},tails[2]{},extras[2]{};
         for(const auto& edge:*uses) {
             if(edge.caller==expansion_.primary||edge.target==expansion_.primary)return false;
             for(unsigned i=0;i<2;++i) {
                 const auto* root=expansion_.roots[i];
                 const auto* target=expansion_.instances[i];
                 if(!root||!target||edge.target==root)return false;
+                if(edge.target==target&&edge.caller!=root) {
+                    // The midpoint calls have separate expression and demand
+                    // checks even though the two uses share one target.
+                    if(!render_observed(edge)&&(!edge.call||!edge.caller||
+                       edge.caller!=rounding_.selected[i].shortest))return false;
+                    ++extras[i];
+                    continue;
+                }
                 if(edge.target==target||edge.caller==root) {
                     if(!edge.call||edge.target!=target||edge.caller!=root||++calls[i]!=1)return false;
                 }
@@ -536,7 +554,9 @@
         for(unsigned i=0;i<2;++i) {
             const auto* root=expansion_.roots[i];
             const auto* target=expansion_.instances[i];
-            if(!root||!target||calls[i]!=1||traps[i]!=1||tails[i]!=1||target->odr_use_observations!=1||
+            const unsigned selected=render_calls(target)+(rounding_.selected[i].shortest?2u:0u);
+            if(!root||!target||calls[i]!=1||traps[i]!=1||tails[i]!=1||extras[i]!=selected||
+               target->odr_use_observations!=1+selected||
                root->odr_use_observations||root->definition_demanded||root->demand_node)return false;
             ViewSet direct,inside;
             direct.insert(target);
