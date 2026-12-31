@@ -8,13 +8,16 @@ namespace native {
 template<typename F>
 void FunctionSelector::for_each_inst(F f)
 {
-	const lowir::FunctionBody& body = *body_;
-	for (uint32_t b = 0; b < blocks_.size(); ++b)
+	const uint32_t* order = block_insts_.data();
+	const uint32_t n = static_cast<uint32_t>(blocks_.size());
+	for (uint32_t b = 0; b < n; ++b)
 	{
-		if (!blocks_[b].reachable)
+		const BlockInfo& block = blocks_[b];
+		if (!block.reachable)
 			continue;
-		for (lowir::InstId i = body.blocks[blocks_[b].id].first; i != lowir::kNoId; i = body.instructions[i].next)
-			f(i, b);
+		const uint32_t end = block.first + block.count;
+		for (uint32_t k = block.first; k < end; ++k)
+			f(order[k], b);
 	}
 }
 

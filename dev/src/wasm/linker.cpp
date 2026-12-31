@@ -1,6 +1,8 @@
 #include "wasm/linker.h"
 
 #include <algorithm>
+
+#include "backend/options.h"
 #include "wasm/object_reader.h"
 
 namespace wasm {

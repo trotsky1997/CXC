@@ -69,7 +69,7 @@ struct SelectorState
 	std::vector<std::pair<uint32_t, uint32_t>> slot_blocks_;
 	std::vector<std::pair<uint32_t, uint32_t>> landing_sites_;
 	std::vector<lowir::Literal> extra_literals_;
-	std::vector<uint32_t> block_insts_; // scratch: one block's instructions
+	std::vector<uint32_t> block_insts_; // reachable instructions in block order
 	CallLayout entry_layout_;
 	CallLayoutCache call_layouts_; // the calls' emission-time layouts (emission_layout)
 	std::vector<Move> moves_;

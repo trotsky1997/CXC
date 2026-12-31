@@ -2,8 +2,9 @@
 
 #include <algorithm>
 
+#include "wasm/encoder.h"
+#include "wasm/module.h"
 #include "wasm/object_cursor.h"
-#include "wasm/validation.h"
 
 namespace wasm {
 namespace assembly {

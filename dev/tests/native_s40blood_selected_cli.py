@@ -67,7 +67,7 @@ def frontend_objects(receipt):
         "support": "unicode/utf8 unicode/identifier memory/arena memory/compiler_heap",
         "preprocess": """source/source_buffer source/tu_dependency_facts source/translation_reader
             lexer/char_classes lexer/pp_lexer lexer/pp_lexer_literals lexer/pp_lexer_punctuators
-            expr/pp_arithmetic expr/controlling_expression preprocessor_names source/source_files
+            expr/pp_arithmetic expr/controlling_expression preprocessor_names source/include_trace source/source_files
             source/source_stack macro/hide_sets macro/macro_definition macro/feature_probes
             macro/macro_expander preprocessor preprocessor_directives resource_embedding""",
         "gpu_compile": """stages stages_cpu native_lexical_hints horizontal_whitespace_runs

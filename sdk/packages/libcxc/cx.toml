@@ -50,6 +50,7 @@ sources = [
     "dev/src/preprocess/expr/pp_arithmetic.cpp",
     "dev/src/preprocess/expr/controlling_expression.cpp",
     "dev/src/preprocess/preprocessor_names.cpp",
+    "dev/src/preprocess/source/include_trace.cpp",
     "dev/src/preprocess/source/source_files.cpp",
     "dev/src/preprocess/source/source_stack.cpp",
     "dev/src/preprocess/source/tu_dependency_facts.cpp",

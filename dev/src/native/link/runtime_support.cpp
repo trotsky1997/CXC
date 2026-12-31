@@ -57,6 +57,7 @@ const SupportName kSupportNames[] = {
     { "__cppgm_exception_retain", kExceptions },
     { "__cppgm_exception_drop", kExceptions },
     { "__cppgm_exception_rethrow", kExceptions },
+	{ "__cppgm_uncaught_exceptions", kUncaughtExceptions },
 	{ kEhCatchSymbol, kExceptions },
 	{ "__dynamic_cast", kDynamicCast },
 	{ "__cxa_bad_cast", kBadCast },
@@ -175,6 +176,7 @@ public:
     void process_leases();
     Value guard_owner(RoutineBuilder& r,BlockId invalid);
 	void exceptions();
+	void uncaught_exceptions();
 	void dynamic_cast_member();
 	void bad_cast();
 	void wide_division();
@@ -1095,6 +1097,29 @@ void Support::do_catch()
 
 // -------------------------------------------------------------- exceptions
 
+// Only activations being unwound count. The handler stack can still contain a
+// rethrown exception, and a dependent rethrow has its own in-flight link.
+void Support::uncaught_exceptions()
+{
+	const SymbolId in_flight = runtime_.thread_state("__cppgm_eh_in_flight", 8);
+	RoutineBuilder r(runtime_.program(), fn("__cppgm_uncaught_exceptions", Kind::I32, {}, true));
+	const SlotId link = r.local(Kind::Ptr);
+	const SlotId count = r.local(Kind::I32);
+	const BlockId test = r.block(), step = r.block(), done = r.block();
+	r.write(Kind::Ptr, link, r.load(Kind::Ptr, r.address(in_flight)));
+	r.write(Kind::I32, count, r.integer(0));
+	r.jump(test);
+	r.enter(test);
+	const Value node = r.read(Kind::Ptr, link);
+	r.branch(r.equal(Kind::Ptr, node, r.integer(0)), done, step);
+	r.enter(step);
+	r.write(Kind::I32, count, r.add(Kind::I32, r.read(Kind::I32, count), r.integer(1)));
+	r.write(Kind::Ptr, link, r.load(Kind::Ptr, node, kNextInFlight));
+	r.jump(test);
+	r.enter(done);
+	r.ret(Kind::I32, r.read(Kind::I32, count));
+}
+
 void Support::exceptions()
 {
 	type_kind();
@@ -1919,6 +1944,9 @@ void build_support_member(RuntimeProgram& program, SupportMember member, bool sy
 		break;
 	case kExceptions:
 		support.exceptions();
+		break;
+	case kUncaughtExceptions:
+		support.uncaught_exceptions();
 		break;
 	case kDynamicCast:
 		support.dynamic_cast_member();

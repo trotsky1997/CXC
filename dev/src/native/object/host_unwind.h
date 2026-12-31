@@ -1,10 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
-#include "native/mir/mir.h"
-#include "native/x86/emitter.h"
+#include "machine/exception_tables.h"
 #include "support/flat_map.h"
 
 // The host EH tables of one function, as the System V x86-64 psABI's
@@ -22,6 +22,8 @@
 // action, or an unprotected one, ends the range (README 9). Action
 // records are shared by chains with a common tail.
 namespace native {
+
+struct UnwindFacts;
 
 // A type-table field of an LSDA (offset from the LSDA's start) and the
 // type-information image symbol its cell holds.

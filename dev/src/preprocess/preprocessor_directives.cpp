@@ -4,6 +4,7 @@
 
 #include "preprocess/preprocessor.h"
 #include "preprocess/source/tu_dependency_facts.h"
+#include "support/phase_clock.h"
 
 #include <algorithm>
 #include <cstring>
@@ -52,11 +53,13 @@ bool DecodeOrdinaryString(const PPToken& token, std::string& text)
 }
 
 // `name` in `directory` (an -I directory, with or without its slash).
-std::string joined_path(const std::string& directory, const std::string& name)
+void join_path(std::string& path, const std::string& directory, const std::string& name)
 {
-	if (directory.empty() || directory[directory.size() - 1] == '/')
-		return directory + name;
-	return directory + "/" + name;
+	path.clear();
+	path += directory;
+	if (!directory.empty() && directory.back() != '/')
+		path.push_back('/');
+	path += name;
 }
 
 } // namespace
@@ -543,6 +546,8 @@ void Preprocessor::run_include(const PPToken& directive, bool next)
 	{
 		name = read_replaced_include_name(directive, first, angle);
 	}
+	if (include_trace_)
+		include_trace_->request(*this, directive.begin, "include", name, angle, next, first.kind != PPTokenKind::HeaderName);
 	include_file(directive, name, angle, next);
 }
 
@@ -588,29 +593,44 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 	throw PreprocessError(directive.begin, "#include requires a header name or string literal");
 }
 
-SourceFile* Preprocessor::open_include_candidate(const std::string& path)
+SourceFile* Preprocessor::open_include_candidate(const std::string& path, const char* group, int32_t index)
 {
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->lookup:nullptr);
     auto open=[&]()->SourceFile* {
     if(native_sdk_root_.empty()) return files_.open(path);
     // SDK files are supplied only from the pinned exact declared physical
     // header images. Never resolve an unlisted descendant or escape from a
     // SDK search path. Explicit project input paths remain normal includes.
-    const auto inside=[&](const std::string& p) {
-        return p==native_sdk_root_ || (p.size()>native_sdk_root_.size() &&
-            p.compare(0,native_sdk_root_.size(),native_sdk_root_)==0 && p[native_sdk_root_.size()]=='/');
+    const auto inside = [&](const std::string& p) {
+        const auto n = native_sdk_root_.size();
+        return p.size() >= n && (p.size() == n || p[n] == '/') && p.compare(0, n, native_sdk_root_) == 0;
     };
-    std::error_code error;
-    const auto normalized=std::filesystem::absolute(std::filesystem::path(path),error).lexically_normal().generic_string();
-    if(inside(path) || (!error && inside(normalized))) {
-        if(error || path!=normalized) return nullptr;
-        for(const auto& header:native_sdk_headers_)
-            if(header.path==path) return files_.add_pinned_file(path,header.text,header.identity);
+    const bool pinned = inside(path);
+    if (!NativeTuDependencyFacts::direct_absolute_path(path)) {
+        std::error_code error;
+        const auto normalized = std::filesystem::absolute(std::filesystem::path(path), error)
+                                    .lexically_normal().generic_string();
+        // Reject a noncanonical spelling inside the SDK in either direction.
+        if ((pinned && (error || path != normalized)) || (!pinned && !error && inside(normalized)))
+            return nullptr;
+    }
+    if (pinned) {
+        // The selected string equality compares common prefixes even for
+        // different lengths. SDK paths share long directory prefixes.
+        const auto size = path.size();
+        for (const auto& header : native_sdk_headers_)
+            if (header.path.size() == size && header.path == path)
+                return files_.add_pinned_file(path, header.text, header.identity);
         return nullptr;
     }
     return files_.open(path);
     };
+    const bool cached = include_trace_ && files_.cached_path(path);
     auto* result=open();
     if(dependency_facts_)dependency_facts_->probe(path,result!=nullptr);
+    if (include_trace_)
+        include_trace_->candidate(*this, path, group, index, result != nullptr, cached, result);
     return result;
 }
 
@@ -621,11 +641,14 @@ SourceFile* Preprocessor::find_include(
 	const size_t start = angle ? angle_paths_ : 0;
 	const auto search = [&](size_t first) -> SourceFile* {
 		for (size_t i = first; i < include_paths_.size(); ++i)
-			if (SourceFile* match = open_include_candidate(path = joined_path(include_paths_[i], name)))
+		{
+			join_path(path, include_paths_[i], name);
+			if (SourceFile* match = open_include_candidate(path, "search", static_cast<int32_t>(i)))
 			{
 				index = static_cast<int32_t>(i);
 				return match;
 			}
+		}
 		return nullptr;
 	};
 	if (next)
@@ -635,7 +658,7 @@ SourceFile* Preprocessor::find_include(
 	}
 	const bool physical_search = hosted_ || modes_.language == 0;
 	if (physical_search && !name.empty() && name.front() == '/')
-		return open_include_candidate(path = name);
+		return open_include_candidate(path = name, "absolute");
 	if (angle)
 	{
 		SourceFile* match = search(start);
@@ -651,19 +674,24 @@ SourceFile* Preprocessor::find_include(
 	const std::size_t slash = current.rfind('/');
 	path.assign(current, 0, slash == std::string::npos ? 0 : slash + 1);
 	path.append(name);
-	if (SourceFile* match = open_include_candidate(path))
+	if (SourceFile* match = open_include_candidate(path, "relative"))
 		return match;
 	if (!angle)
 		if (SourceFile* match = search(start))
 			return match;
-	return physical_search || slash == std::string::npos ? nullptr : open_include_candidate(path = name);
+	return physical_search || slash == std::string::npos ? nullptr : open_include_candidate(path = name, "working");
 }
 
-bool Preprocessor::can_include(const std::string& name, bool angle, bool next)
+bool Preprocessor::can_include(const std::string& name, bool angle, bool next, uint32_t at, bool expanded)
 {
 	std::string path;
 	int32_t index;
-	if (find_include(name, angle, next, path, index) == nullptr)
+	if (include_trace_)
+		include_trace_->request(*this, at, "has-include", name, angle, next, expanded);
+	SourceFile* file = find_include(name, angle, next, path, index);
+	if (include_trace_)
+		include_trace_->result(*this, file ? "present" : "absent", path, file);
+	if (file == nullptr)
 		return false;
 	// A successful existence probe can select a different preprocessing or
 	// named-module branch even without entering the file. Record the real
@@ -680,24 +708,38 @@ void Preprocessor::include_file(const PPToken& directive, const std::string& nam
 	std::string path;
 	int32_t index;
 	SourceFile* file = find_include(name, angle, next, path, index);
+	if (!file && include_trace_)
+		include_trace_->result(*this, "missing", path, file);
 	if (file == nullptr && angle && !missing_headers_note_.empty())
 		throw PreprocessError(directive.begin, ("include file not found\n" + missing_headers_note_).c_str());
 	if (file == nullptr)
 		throw PreprocessError(directive.begin, "include file not found");
 	if (once_files_.count(file->identity()) != 0)
+	{
+		if (include_trace_)
+			include_trace_->result(*this, "once", path, file);
 		return;
+	}
 	// Its guard is defined, so the whole file would be skipped.
 	if (file->guard() != nullptr && file->guard()->macro != nullptr)
 	{
 		++guarded_skips_;
+		if (include_trace_)
+			include_trace_->result(*this, "guard", path, file);
 		return;
 	}
 	if (source_.depth() > kMaxIncludeDepth)
+	{
+		if (include_trace_)
+			include_trace_->result(*this, "depth-limit", path, file);
 		throw PreprocessError(directive.begin, "#include nested too deeply");
+	}
 	++includes_;
 	const bool system = source_.current_inclusion().is_system(directive.begin) ||
 		(index >= 0 && static_cast<size_t>(index) >= system_paths_);
 	source_.enter(file, path, conditionals_.size(), index, directive.begin, system);
+	if (include_trace_)
+		include_trace_->result(*this, "entered", path, file, system);
 	if (ignored_extension_groups_ != 0)
 	{
 		source_.current().extension_warnings_on_entry = ignored_extension_groups_;

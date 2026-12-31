@@ -1,3 +1,4 @@
+#include "support/phase_clock.h"
 #include "sema/template_packs.h"
 #include "sema/template_target.h"
 
@@ -2500,6 +2501,7 @@ bool Analyzer::complete_class(const ClassEntity* entity)
 
 void Analyzer::instantiate_class(ClassEntity* entity)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	// 14.7.1p1: the definition of the template (or pattern member class) is
 	// copied and analyzed in its frame; a recursive demand while it is under
 	// way sees the class still incomplete.
@@ -2738,6 +2740,7 @@ void Analyzer::declare_member_enum_instance(EnumEntity* entity, ClassEntity* own
 
 void Analyzer::instantiate_member_enum(EnumEntity* entity)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	// The pattern's out-of-class definition copied and analyzed for the
 	// instance: its enumerators join the instance class (a scoped
 	// enumeration's own scope), their values analyzed in the frame of the
@@ -3030,6 +3033,7 @@ EnumTemplateFacts* Analyzer::enum_template_facts(EnumEntity* entity)
 
 bool Analyzer::instantiate_variable(const VariableEntity* entity)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	// An instance's static data member defined where it is needed: the
 	// pattern member's out-of-class definition copied and analyzed once
 	// (in-class initializers were the instance's declaration's).
@@ -3275,6 +3279,7 @@ const syntax::Expr* Analyzer::default_argument(const FunctionEntity* function, u
 
 void Analyzer::instantiate_default_argument(FunctionEntity* function, uint32_t index)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	// A default argument is instantiated where a call uses it (14.7.1p1,
 	// p12): a specialization's is its template's, copied and analyzed in
 	// the frame of the declaring parameter scope; a class template
@@ -3407,6 +3412,7 @@ void Analyzer::link_declared_member_patterns(const FunctionEntity* function)
 
 bool Analyzer::instantiate_definition(const FunctionEntity* entity)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	FunctionEntity* function = const_cast<FunctionEntity*>(entity);
 	if (!function->instantiated)
 		return function->defined && function->body != nullptr;

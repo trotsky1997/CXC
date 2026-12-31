@@ -1,13 +1,15 @@
 #include "wasm/object.h"
 
+#include "backend/options.h"
 #include "machine/global_data.h"
 #include "opt/call_graph.h"
 #include "opt/optimizer.h"
+#include "wasm/encoder.h"
 #include "wasm/object_cursor.h"
 #include "wasm/exceptions.h"
 #include "wasm/selector.h"
 #include "wasm/source_assembly.h"
-#include "wasm/validation.h"
+#include "wasm/module.h"
 #include "wasm/nonlocal_jumps.h"
 
 namespace wasm {

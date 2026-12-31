@@ -1,3 +1,4 @@
+#include "support/phase_clock.h"
 #include "sema/template_packs.h"
 
 #include <cstring>
@@ -1670,6 +1671,7 @@ bool Analyzer::has_trailing_pack(const FunctionEntity* primary)
 
 FunctionEntity* Analyzer::specialize(FunctionEntity* primary, const TypeList& given)
 {
+    cxc::support::ScopedPhase template_phase(instantiation_time_);
 	// One declaration per (template, arguments), found again by that key;
 	// the arguments of their parameters' kinds, values converted (14.3).
 	TypeList arguments;

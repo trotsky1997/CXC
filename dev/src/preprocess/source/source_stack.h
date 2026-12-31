@@ -91,6 +91,7 @@ public:
 	// for a file no directive includes).
 	void enter(SourceFile* file, std::string presumed_name, std::size_t conditional_depth, int32_t search_index = -1,
 		uint32_t included_at = kNoLocation, bool system = false);
+    bool resume_primary(const std::string& path, const std::string& prefix);
 	void mark_system_header(uint32_t location);
 	std::size_t depth() const { return frames_.size(); }
 	SourceFrame& current() { return *frames_.back(); }
@@ -147,9 +148,28 @@ public:
 	// directive in the current file; false at the file's end.
 	bool skip_to_directive();
 
+	// A driver-requested observation must also work in telemetry-off builds.
+	// No counters here run until the current cursor receives a nonzero ID.
+	struct TraceCounters
+	{
+		uint32_t unit = 0, images = 0;
+		uint64_t tokens = 0, token_bytes = 0, buffer_bytes = 0;
+		uint64_t expanded = 0, expanded_bytes = 0;
+		void input(uint32_t size)
+		{
+			if (unit)
+			{
+				++tokens;
+				token_bytes += size;
+			}
+		}
+	};
+	TraceCounters trace;
+
 	telemetry::Counter tokens_read() const { return tokens_read_; }
 
 private:
+    void start_lexer(SourceFrame* frame, SourceFile* file, bool system);
 	enum class TextState : uint8_t
 	{
 		Source,

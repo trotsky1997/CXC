@@ -1,5 +1,7 @@
 #include "native/x86/assembler.h"
 
+#include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "native/backend_error.h"
@@ -72,6 +74,68 @@ void Assembler::nops(unsigned bytes)
 		code_.insert(code_.end(), forms[length - 1], forms[length - 1] + length);
 		bytes -= length;
 	}
+}
+
+// Branch relaxation has settled the layout. Walk the original text and
+// the assembler's two append-only reference streams in offset order. Only
+// shortened jumps change representation. Other instructions retain all
+// their bytes except for label fields patched later by resolve_labels().
+bool Assembler::compact_branches(const std::vector<int32_t>& sites, const std::vector<int64_t>& saved)
+{
+	if (word_mode_ != 64 || code_.size() > INT32_MAX || !strings_.empty() || sites.empty() ||
+		saved.size() != sites.size() + 1 || saved[0] != 0)
+		return false;
+	uint8_t* bytes = code_.data();
+	const size_t branches = sites.size(), refs = label_refs_.size(), fixes = fixups_.size();
+	const int32_t* offsets = sites.data();
+	const int64_t* prefix = saved.data();
+	LabelRef* labels = label_refs_.data();
+	CodeFixup* symbols = fixups_.data();
+	size_t ref = 0, fix = 0;
+	uint32_t read = 0, shift = 0;
+	auto advance = [&](uint32_t limit) {
+		if (shift != 0 && read != limit)
+			std::memmove(bytes + read - shift, bytes + read, limit - read);
+		while (ref < refs && labels[ref].offset < limit)
+			labels[ref++].offset -= shift;
+		while (fix < fixes && symbols[fix].offset < limit)
+			symbols[fix++].offset -= shift;
+	};
+	for (size_t i = 0; i < branches; ++i)
+	{
+		if (offsets[i] < 0 || (i && offsets[i] <= offsets[i - 1]) || prefix[i + 1] < shift || prefix[i + 1] > INT32_MAX)
+			return false;
+		const uint32_t delta = static_cast<uint32_t>(prefix[i + 1]) - shift;
+		if (delta == 0)
+			continue;
+		const uint32_t at = static_cast<uint32_t>(offsets[i]);
+		if ((delta != 3 && delta != 4) || at < read || at + 2 + delta > code_.size())
+			return false;
+		advance(at);
+		// E9 disp32 -> EB disp8; 0F 8x disp32 -> 7x disp8.
+		if (ref == refs || (delta == 3 && bytes[at] != 0xe9) ||
+			(delta == 4 && (bytes[at] != 0x0f || (bytes[at + 1] & 0xf0) != 0x80)))
+			return false;
+		LabelRef& jump = labels[ref++];
+		if (jump.offset != at + delta - 2 || jump.size != 4 || jump.end != 4 || jump.base != kNoLabel)
+			return false;
+		bytes[at - shift] = delta == 3 ? 0xeb : static_cast<uint8_t>(bytes[at + 1] - 0x10);
+		jump.offset = at - shift + 1;
+		jump.end = jump.size = 1;
+		read = at + 2 + delta;
+		shift += delta;
+	}
+	advance(size());
+	code_.resize(code_.size() - shift);
+	// Labels may be bound out of order. At a branch start its own bytes
+	// still follow the label, so only strictly earlier branches count.
+	for (int32_t& position : label_pos_)
+		if (position >= 0)
+		{
+			const auto before = std::lower_bound(offsets, offsets + branches, position) - offsets;
+			position -= static_cast<int32_t>(prefix[before]);
+		}
+	return true;
 }
 
 bool Assembler::resolve_labels()

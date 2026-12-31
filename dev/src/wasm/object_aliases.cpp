@@ -1,5 +1,7 @@
 #include "wasm/object.h"
 
+#include "wasm/module.h"
+
 namespace wasm {
 
 void append_object_aliases(const lowir::Program& program, const Module& module, Object& object,

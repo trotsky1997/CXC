@@ -9,6 +9,8 @@
 
 #include "lower/function_lowering.h"
 
+#include <algorithm>
+
 #include "sema/expression_facts.h"
 
 namespace lower {

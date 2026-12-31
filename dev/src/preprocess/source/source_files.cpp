@@ -1,5 +1,6 @@
 #include "preprocess/source/source_files.h"
 #include "preprocess/source/tu_dependency_facts.h"
+#include "support/phase_clock.h"
 
 #if __STDC_HOSTED__
 #include <sys/stat.h>
@@ -90,6 +91,8 @@ SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::stri
         observe_input(path,existing->second);
         return existing->second;
     }
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->sdk_image:nullptr);
     if(dependency_facts_)dependency_facts_->content(identity.device,identity.inode,text);
     files_.emplace_back(new SourceFile(path,identity,true,SourceBuffer(text,translation_)));
     auto* file=files_.back().get();
@@ -98,6 +101,33 @@ SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::stri
     by_path_.emplace(path,file);
     observe_input(path,file);
     return file;
+}
+
+bool SourceFiles::replace_primary(const std::string& path, const std::string& prefix)
+{
+    auto& root = inclusions_.front();
+    SourceFile* first = root.file;
+    if (!first->has_identity() || !dependency_facts_ || root.base ||
+        root.file_literal || !root.earlier.empty() || root.line_delta ||
+        first->buffer().physical_bytes().compare(0, prefix.size(), prefix) != 0)
+        return false;
+    if (first->path() == path) return true;
+    if (cached_path(path) || path.substr(0, path.rfind('/')) !=
+            first->path().substr(0, first->path().rfind('/'))) return false;
+    const auto count = files_.size();
+    auto* other = open(path);
+    if (!other || files_.size() != count + 1 || other->buffer().size() > first->buffer().size() ||
+        other->buffer().physical_bytes().compare(0, prefix.size(), prefix) != 0 ||
+        !dependency_facts_->replace_primary_input(first->path(), path))
+        return false;
+    // A smaller source leaves a gap before inclusion 1. All subsequent
+    // locations keep their bases. No token points into this gap.
+    by_identity_.erase(first->identity());
+    by_path_.erase(first->path());
+    bytes_read_ -= first->buffer().size();
+    root.file = other;
+    root.presumed_name = path;
+    return true;
 }
 
 SourceFile* SourceFiles::open_primary(const std::string& path)
@@ -127,6 +157,8 @@ SourceFile* SourceFiles::find_or_read(const std::string& path)
 	auto found = by_identity_.find(identity);
 	if (found != by_identity_.end())
 		return found->second;
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->disk_image:nullptr);
 	std::ifstream in(path, std::ios::binary);
 	if (!in)
 		return nullptr;

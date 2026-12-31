@@ -12,6 +12,8 @@
 
 namespace sema {
 
+struct OrdinaryLookupObserver;
+
 // Which declarations a lookup considers.
 enum class LookupFilter : uint8_t
 {
@@ -80,6 +82,7 @@ public:
 	protected:
 		~DefinitionView()=default;
 	};
+	void set_ordinary_queries(OrdinaryLookupObserver* observer) { ordinary_queries_ = observer; }
 	void set_definition_view(const DefinitionView* view) { definition_view_=view; }
 	void set_c_source(bool on) { c_source_ = on; }
 
@@ -425,6 +428,7 @@ private:
 	// The mark of the function set being united (see function_union).
 	uint32_t union_visit_;
 	const DefinitionView* definition_view_=nullptr;
+	OrdinaryLookupObserver* ordinary_queries_ = nullptr;
 };
 
 } // namespace sema

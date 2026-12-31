@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "lowir/builder.h"
 #include "lowir/literals.h"
 #include "sema/analyzer.h"
 #include "sema/constant_values.h"

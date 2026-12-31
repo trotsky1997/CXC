@@ -1,5 +1,7 @@
 #include "wasm/encoder.h"
 
+#include "lowir/types.h"
+
 namespace wasm {
 
 ValueType value_type(lowir::Type type)

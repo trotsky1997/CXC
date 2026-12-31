@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <vector>
 
-#include "native/mir/mir.h"
+#include "native/mir/registers.h"
 
 // x86-64 instruction encoding: prefixes, REX, opcode, ModRM/SIB,
 // displacement and immediate, with local labels (resolved per function)
 // and symbol fixups (resolved by the image after layout).
 namespace native {
+
+using namespace mir_model;
 
 // A RIP-relative or absolute reference to an image symbol, patched after
 // layout. `end` is the distance from the patched field to the end of its
@@ -144,6 +146,9 @@ public:
 	int32_t label_position(uint32_t label) const { return label_pos_[label]; }
 	// Patches every label reference; false if a label is unbound.
 	bool resolve_labels();
+	// x86-64 rel32 sites in emission order, with cumulative bytes saved.
+	// A false result requires discarding this pass and re-encoding.
+	bool compact_branches(const std::vector<int32_t>& sites, const std::vector<int64_t>& saved);
 	bool record_label_references(std::vector<CodeLabelReference>& output) const;
 	void reset_labels();
 

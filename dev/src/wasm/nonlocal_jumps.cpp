@@ -1,8 +1,9 @@
 #include "wasm/nonlocal_jumps.h"
 
+#include "wasm/encoder.h"
 #include "wasm/exceptions.h"
 #include "wasm/selector.h"
-#include "wasm/validation.h"
+#include "wasm/module.h"
 #include "wasm/object_cursor.h"
 
 namespace wasm {

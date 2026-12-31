@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "backend/options.h"
+
 namespace wasm {
 
 namespace {

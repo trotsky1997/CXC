@@ -1,4 +1,5 @@
 #include "driver/toolchain.h"
+#include "preprocess/source/tu_dependency_facts.h"
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
@@ -51,8 +52,14 @@
 #include <memory>
 #if __STDC_HOSTED__
 #include <sys/stat.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <unistd.h>
+#include <sys/wait.h>
+#include <cerrno>
+#endif
 #else
 #include <cx/native_platform_linux.hpp>
+#include <cx/native_linux_io.hpp>
 #endif
 #include "support/path_identity.h"
 #include "support/file_bytes.h"
@@ -145,6 +152,11 @@ struct Input
     bool sdk_fs_paths=false;
 };
 
+struct OrdinaryRecheckSession {
+    OrdinaryModuleRecheck proof;
+    native::object::ObjectFile object;
+};
+struct PreparedHeaderUnit;
 struct Invocation
 {
 	std::string source_language;
@@ -170,11 +182,16 @@ struct Invocation
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
     bool ordinary_module=false;
+    std::string module_query_facts;
+    std::string recheck_private,recheck_facts;
+    OrdinaryRecheckSession* recheck=nullptr;
     OrdinaryModuleAction* ordinary_action=nullptr;
     std::string module_batch,module_batch_facts,module_original_bmi;
     NativeModuleBatchRegistry* batch_registry=nullptr;
     NativeModuleBatchUnit* batch_unit=nullptr;
     std::string dependency_facts_output,cpp2_facts_output;
+    std::string include_trace_output,analysis_facts_output;
+    bool analysis_completion=false;
     NativeCpp2Translation* cpp2_result=nullptr;
     bool cpp2_user_preprocessing=false;
     NativeTuDependencyFacts* dependency_facts_result=nullptr;
@@ -226,6 +243,12 @@ struct Invocation
 	bool debug_types = false;
 	bool debug_optimization = false;
 	bool stats = false;
+    bool header_stats=false;
+    std::string header_batch;
+    std::string batch_object;
+    std::string batch_delta;
+    PreparedHeaderUnit* prepared_header=nullptr;
+    cxc::support::HeaderPhases* header_phases=nullptr;
 	bool strict_aliasing = true;
 	bool zero_automatic_variables = false;
 	// --stats-functions: the object back end's per-function census
@@ -936,6 +959,17 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 throw InvocationError("Native Cpp2 facts require one explicit output file");
             invocation.cpp2_facts_output=value;
         }
+        else if(arg=="--native-analysis-completion") {
+            if(invocation.analysis_completion)throw InvocationError("duplicate native analysis completion");
+            invocation.analysis_completion=true;
+        }
+        else if(starts_with(arg,"--native-include-trace=")||starts_with(arg,"--native-analysis-facts=")) {
+            auto& slot=starts_with(arg,"--native-include-trace=")?invocation.include_trace_output:invocation.analysis_facts_output;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(value.empty()||value=="-"||!slot.empty())
+                throw InvocationError("native observation requires one explicit output file");
+            slot=value;
+        }
         else if(starts_with(arg,"--dependency-facts=")) {
             const auto value=arg.substr(sizeof("--dependency-facts=")-1);
             if(value.empty()||value=="-"||!invocation.dependency_facts_output.empty())
@@ -947,6 +981,19 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             const auto value=arg.substr(arg.find('=')+1);
             if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module batch requires one explicit manifest and facts path");
             slot=value;
+        }
+        else if(starts_with(arg,"--module-recheck-private=")||starts_with(arg,"--module-recheck-facts=")) {
+            auto& slot=starts_with(arg,"--module-recheck-private=")?invocation.recheck_private:invocation.recheck_facts;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(value.empty()||value=="-"||!slot.empty())
+                throw InvocationError("ordinary recheck needs one private identifier and a distinct facts path");
+            slot=value;
+        }
+        else if(starts_with(arg,"--module-query-facts=")) {
+            const auto value=arg.substr(sizeof("--module-query-facts=")-1);
+            if(value.empty()||value=="-"||!invocation.module_query_facts.empty())
+                throw InvocationError("ordinary module query facts require one explicit output file");
+            invocation.module_query_facts=value;
         }
         else if(arg=="--module-ordinary") {
             if(invocation.ordinary_module)throw InvocationError("duplicate --module-ordinary");
@@ -1112,6 +1159,13 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			continue;
 		else if (arg == "--stats")
 			invocation.stats = true;
+        else if(starts_with(arg,"--native-header-batch=")) {
+            if(!invocation.header_batch.empty() || arg.size()==std::strlen("--native-header-batch="))
+                throw InvocationError("one header batch output directory is required");
+            invocation.header_batch=arg.substr(std::strlen("--native-header-batch="));
+        }
+        else if(arg=="--stats-header")
+            invocation.header_stats=true;
 		else if (arg == "--stats-functions")
 			invocation.function_census = true;
 		else if (starts_with(arg, "-g"))
@@ -1962,6 +2016,45 @@ struct GroupedExpectedSourceCollection {
     std::array<cxc::gpu_compile::NativeProgramSourceUnitCapture,2> captures{};
     std::array<NativeProgramGroupedPending,2> pending{};
 };
+void configure_header_analyzer(sema::Analyzer& analyzer, syntax::SyntaxUnit& unit,
+    const Invocation& invocation, const PreprocessorOptions& options, bool host_objects)
+{
+    analyzer.set_source_language(options);
+    analyzer.set_atomics_enabled(options.atomics_enabled);
+    if (options.language == SourceLanguage::Cxx)
+        analyzer.set_number_dialect(options.literals);
+    analyzer.set_hosted(options.driver_language());
+    analyzer.set_host_objects(host_objects);
+    analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
+    analyzer.set_exceptions(options.modes.exceptions);
+    analyzer.set_constexpr_step_limit(invocation.constexpr_step_limit);
+    analyzer.set_ignore_narrowing(invocation.ignore_narrowing);
+    analyzer.set_source_positions(&unit.positions());
+}
+
+// Lives through lowering. Every prepared unit is owned by exactly one
+// continuation after the checkpoint, including all arenas and diagnostics.
+struct PreparedHeaderUnit {
+    NativeTuDependencyFacts inputs;
+    NativeDiagnosticReport diagnostics;
+    syntax::SyntaxUnit unit;
+    sema::SemanticGraph graph;
+    sema::Analyzer analyzer;
+    uint32_t declarations = 0;
+
+    NativeTuDependencyFacts::PrefixCounts prefix{};
+    PreparedHeaderUnit(const Invocation& v, const PreprocessorOptions& options,
+                       const std::string& path, bool host_objects)
+        : unit(options, path, false, &inputs), graph(options.plain_char_unsigned, v.target),
+          analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics) {
+        inputs.source = path;
+        inputs.edition = options.cxx_edition;
+        diagnostics.source = path;
+        unit.observe_diagnostics(&diagnostics, &NativeDiagnosticReport::observe);
+        configure_header_analyzer(analyzer, unit, v, options, host_objects);
+    }
+};
+
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
 	double& front_ms, cxc::support::PhaseMark start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
@@ -2014,8 +2107,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         // the existing semantic target and builtin declaration contract remains.
         std::unique_ptr<PreprocessorOptions> projected;
         if(cpp2){projected=std::make_unique<PreprocessorOptions>(options);projected->command_line.clear();projected->host_predefines.clear();}
-        syntax::SyntaxUnit unit(cpp2?*projected:options,path,false,invocation.dependency_facts_result,
-                                cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr);
+        auto* phases=invocation.header_phases;
+        cxc::support::ScopedPhase parsing(phases?&phases->frontend:nullptr);
+        auto* prepared = invocation.prepared_header;
+        std::unique_ptr<syntax::SyntaxUnit> local_unit;
+        if(!prepared) local_unit.reset(new syntax::SyntaxUnit(cpp2?*projected:options,path,false,invocation.dependency_facts_result,
+                               cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr));
+        auto& unit = prepared ? prepared->unit : *local_unit;
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
         auto* group=invocation.module_program;
@@ -2056,10 +2154,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             if(!ordinary->load(invocation.module_imports,ordinary_syntax,module_provider,path,
                                invocation.dependency_facts_result,error))throw InvocationError(error);
         }
-        const bool parsed=ordinary?unit.parse_ordinary_graph(ordinary_syntax,options,invocation.dependency_facts_result,
+        const bool parsed=prepared ? true : ordinary?unit.parse_ordinary_graph(ordinary_syntax,options,invocation.dependency_facts_result,
                                   invocation.diagnostic_result,&NativeDiagnosticReport::observe):
                           provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
+        parsing.finish();
         if(!invocation.program_facts_output.empty()) {
             for(const auto& header:unit.dependency_headers(true))
                 if(cxc::gpu_compile::same_compile_facts_path(header,invocation.output)||
@@ -2111,24 +2210,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
         }
-		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
-		graph.names.reserve(unit.counters().bindings+(importer?module_import_result->specs.size():0));
-		sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
-		analyzer.set_source_language(options);
-		analyzer.set_atomics_enabled(options.atomics_enabled);
-		if (options.language == SourceLanguage::Cxx)
-			analyzer.set_number_dialect(options.literals);
-		analyzer.set_hosted(options.driver_language());
-		analyzer.set_host_objects(lowering.host_objects());
-		analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
-		analyzer.set_exceptions(options.modes.exceptions);
-		analyzer.set_constexpr_step_limit(invocation.constexpr_step_limit);
-		analyzer.set_ignore_narrowing(invocation.ignore_narrowing);
-		analyzer.set_source_positions(&unit.positions());
+        cxc::support::ScopedPhase semantic_phase(phases?&phases->semantic:nullptr);
+        std::unique_ptr<sema::SemanticGraph> local_graph;
+        if(!prepared) local_graph.reset(new sema::SemanticGraph(options.plain_char_unsigned, invocation.target));
+        auto& graph = prepared ? prepared->graph : *local_graph;
+        if(!prepared) graph.names.reserve(unit.counters().bindings+(importer?module_import_result->specs.size():0));
+        std::unique_ptr<sema::Analyzer> local_analyzer;
+        if(!prepared) local_analyzer.reset(new sema::Analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics));
+        auto& analyzer = prepared ? prepared->analyzer : *local_analyzer;
+        if(phases)analyzer.observe_instantiations(&phases->instantiation);
+        if(!prepared) configure_header_analyzer(analyzer, unit, invocation, options, lowering.host_objects());
         // Keep the actual call-event sink and imported bindings alive
         // through lowering, while the semantic graph and AST are alive.
         sema::OrdinaryModuleAnalysis ordinary_analysis(ordinary_syntax);
-        if(ordinary)analyzer.observe_ordinary_module(ordinary_analysis);
+        if(ordinary) {
+            if(!invocation.module_query_facts.empty())ordinary_analysis.observe_queries(graph);
+            analyzer.observe_ordinary_module(ordinary_analysis);
+        }
         std::vector<sema::NativeModuleImportBinding> module_bindings;
         std::vector<sema::NativeModuleImportCall> module_calls;
 		try
@@ -2146,12 +2244,25 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 if(group)for(const auto& binding:module_bindings)
                     imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
+            } else if(prepared) {
+                auto list=unit.tree().declarations;
+                const auto consumed=prepared->declarations;
+                if(!consumed || consumed>list.size)throw InvocationError("invalid header continuation");
+                analyzer.finish_suffix({list.data+consumed,list.size-consumed});
             } else analyzer.analyze(unit.tree());
+            if(phases)analyzer.observe_instantiations(nullptr);
+            semantic_phase.finish();
             if(ordinary) {
                 std::string error;
                 if(!ordinary->check(ordinary_analysis.interfaces,error)) {
                     std::cerr<<"ERROR: "<<error<<'\n';
                     record_native_diagnostic(invocation,"semantic",error);return false;
+                }
+                if(!invocation.module_query_facts.empty()) {
+                    std::ofstream queries(invocation.module_query_facts,std::ios::binary);
+                    ordinary_analysis.write_queries(queries,unit.tree(),ordinary->edition,ordinary->exceptions);
+                    queries.close();
+                    if(!queries)throw InvocationError("cannot stage ordinary module query facts");
                 }
             }
             if(program_unit&&program_unit->provider&&group->source_groups) {
@@ -2848,9 +2959,18 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			front_ms += cxc::support::milliseconds_since(start);
 			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
+            const sema::FunctionEntity* isolated=nullptr;
+            if(invocation.recheck) {
+                auto& proof=invocation.recheck->proof;
+                const auto& diagnostics=*invocation.diagnostic_result;
+                isolated=proof.test(*ordinary,ordinary_syntax,ordinary_analysis,graph,
+                    *invocation.dependency_facts_result,diagnostics.complete()&&diagnostics.diagnostics.empty());
+                if(proof.reused)return true;
+            }
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
             std::vector<lower::ProgramLowering::ObjectSlotIdentity> object_slots;
             std::vector<lower::ProgramLowering::IntegerOperationIdentity> integer_operations;
+            cxc::support::ScopedPhase lowering_phase(phases?&phases->lowering:nullptr);
 			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr,
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
@@ -2858,6 +2978,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
                 expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:(strict?nullptr:program_sites));
+            lowering_phase.finish();
+            if(isolated&&lowering.existing_function_symbol(isolated)!=lowir::kNoId)
+                invocation.recheck->proof.reject("lowered-symbol");
             if(program_sites&&!strict&&expected_provider) {
                 auto& numeric=program_sites->provider_layout;
                 numeric.error=expected_layout.error;
@@ -4535,6 +4658,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		}
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !proof_audit)
             return true;
+        if(invocation.recheck&&invocation.recheck->proof.reused) {
+            object=std::move(invocation.recheck->object);
+            return true;
+        }
         lowering.finish();
         if(selection_probe) {
             // No object transaction, serialization or normal acceptance is
@@ -5630,6 +5757,118 @@ int compile_module_batch(Invocation& invocation)
     return EXIT_SUCCESS;
 }
 
+// Observations use only the ordinary, single-source frontend. They confer
+// neither an object identity nor any permission to skip semantic checks.
+void validate_native_observation(const Invocation& v)
+{
+    if(v.native_strict||v.strict_program||!v.ownership_facts.empty()||!v.safety_report_output.empty()||
+       !v.program_facts_output.empty()||!v.module_batch.empty()||!v.module_batch_facts.empty()||
+       !v.strict_module_manifest.empty()||!v.cpp2_facts_output.empty()||!v.module_file.empty()||
+       v.inputs.size()!=1||v.inputs.front().kind!=Input::Kind::Source||v.inputs.front().name=="-"||
+       ends_with(v.inputs.front().name,".cpp2")||v.target!=native::Target::Linux||
+       v.source_preprocessor(v.inputs.front()).language!=SourceLanguage::Cxx||
+       v.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+       v.preprocess_only||v.whole_source_lto||v.emit_lowir||v.x86_code.assembly_text||
+       v.dependencies.mode==MakeDependencies::Mode::Only||!v.link_facts_output.empty())
+        throw InvocationError("native observations require one ordinary Linux x86-64 CPU C++ source");
+    if(v.syntax_only) {
+        if(v.compile_only||!v.output.empty()||v.ordinary_module||!v.module_provider.empty()||
+           !v.module_imports.empty()||!v.compile_facts_output.empty()||!v.typed_facts_output.empty()||
+           !v.diagnostic_facts_output.empty()||!v.dependency_facts_output.empty())
+            throw InvocationError("native analysis requires -fsyntax-only without object or module outputs");
+    } else if(!v.compile_only||!v.analysis_facts_output.empty()||
+              (!v.ordinary_module&&(!v.module_provider.empty()||!v.module_imports.empty())))
+        throw InvocationError("native include traces require ordinary -c or -fsyntax-only, analysis requires -fsyntax-only");
+}
+
+bool stage_include_trace(const NativeIncludeTrace& trace,const NativeTuDependencyFacts& inputs,
+                         const NativeLinkTransactionFile& file)
+{
+    std::ofstream out(file.stage(),std::ios::binary);
+    const bool ok=trace.write(out,inputs,true);
+    out<<'\n';
+    out.close();
+    return ok&&bool(out);
+}
+
+int analyze_native_observations(Invocation& v)
+{
+    const auto& input=v.inputs.front();
+    const auto dep=v.dependencies.mode==MakeDependencies::Mode::SideFile?
+        side_dependencies_path(v,input.name):std::string{};
+    const std::vector<std::string> paths{v.include_trace_output,v.analysis_facts_output,dep};
+    for(size_t i=0;i<paths.size();++i) {
+        if(paths[i].empty())continue;
+        if(paths[i]=="-")throw InvocationError("native observations require regular output files");
+        check_output(v,paths[i]);
+        for(size_t j=0;j<i;++j)
+            if(!paths[j].empty()&&cxc::gpu_compile::same_compile_facts_path(paths[i],paths[j]))
+                throw InvocationError("native analysis outputs must be distinct");
+    }
+    NativeLinkTransactionFile trace_file,report,make_file;
+    NativeLinkTransactionFile* files[]={&trace_file,&report,&make_file};
+    std::string error;
+    for(size_t i=0;i<paths.size();++i)
+        if(!paths[i].empty()&&!files[i]->prepare(paths[i],error))throw InvocationError(error);
+    if(!dep.empty())v.dependencies.file=make_file.stage();
+    v.report_original_outputs=paths;
+    NativeTuDependencyFacts fresh_inputs;
+    auto& inputs=v.prepared_header?v.prepared_header->inputs:fresh_inputs;
+    NativeIncludeTrace trace;
+    if(!paths[0].empty())inputs.include_trace=&trace;
+    inputs.phases=v.header_phases;
+    v.dependency_facts_result=&inputs;
+    NativeDiagnosticReport fresh_diagnostics;
+    auto& diagnostics=v.prepared_header?v.prepared_header->diagnostics:fresh_diagnostics;
+    sema::NativeTypedFactsReport semantic;
+    if(!paths[1].empty()) {
+        diagnostics.source=input.name;
+        v.diagnostic_result=&diagnostics;
+        semantic.impact_only=true;
+        v.typed_facts_result=&semantic;
+    }
+    native::object::ObjectFile unused;
+    if(!compile_native_sources({&input,&input+1},v,native::EhModel::Host,unused))
+        return EXIT_FAILURE;
+    if(!v.header_batch.empty() && !inputs.write_batch_delta(v.batch_delta, v.prepared_header ? v.prepared_header->prefix :
+           NativeTuDependencyFacts::PrefixCounts{}))
+        throw InvocationError("cannot stage analysis input observations");
+    if(inputs.include_trace&&!stage_include_trace(trace,inputs,trace_file))
+        throw InvocationError("cannot stage native analysis include trace");
+    if(!paths[1].empty()) {
+        if(!diagnostics.complete()||!inputs.complete)
+            throw InvocationError("incomplete native analysis diagnostics or input identities");
+        std::ofstream out(report.stage(),std::ios::binary);
+        if(v.analysis_completion) {
+            // Only attest successful execution for these exact inputs.
+            // Bounded semantic samples never authorize a different context.
+            const bool eligible=inputs.cacheable()&&!inputs.resource_embed;
+            if(eligible&&v.header_batch.empty()) {
+                NativeBatchInputs barrier;
+                if(!barrier.include_prefix(inputs)||!barrier.current())
+                    throw InvocationError("analysis inputs changed before publication");
+            }
+            out<<"{\"schema\":\"cxc.native-analysis-completion.v1\",\"scope\":\"identical-context-only\","
+               <<"\"complete\":true,\"eligible\":"<<(eligible?"true":"false")<<",\"observation\":";
+        }
+        out<<"{\"schema\":\"cxc.native-analysis.v1\",\"reusable\":false,\"diagnostics\":";
+        diagnostics.write(out,true);
+        out<<",\"dependencies\":";
+        if(!inputs.write_analysis(out))throw InvocationError("cannot stage native analysis inputs");
+        out<<",\"semantic\":";
+        if(!semantic.write(out))throw InvocationError("cannot stage native analysis observations");
+        if(v.analysis_completion)out<<"}";
+        out<<"}\n";
+        out.close();
+        if(!out)throw InvocationError("cannot write native analysis observations");
+    }
+    for(size_t i=0;i<paths.size();++i)
+        if(!paths[i].empty()&&!files[i]->publish(error))throw InvocationError(error);
+    for(size_t i=0;i<paths.size();++i)
+        if(!paths[i].empty())files[i]->commit();
+    return EXIT_SUCCESS;
+}
+
 int compile_native_reports(Invocation& invocation,bool importer)
 {
     const auto original=invocation.output;
@@ -5641,7 +5880,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
         invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output,
         invocation.provisional_runtime?invocation.ownership_facts:std::string{},
         invocation.ordinary_module?invocation.module_bmi:std::string{},
-        invocation.ordinary_module?invocation.module_facts:std::string{}};
+        invocation.ordinary_module?invocation.module_facts:std::string{},invocation.include_trace_output,
+        invocation.module_query_facts,invocation.recheck_facts};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -5653,22 +5893,28 @@ int compile_native_reports(Invocation& invocation,bool importer)
                 throw InvocationError("native facts output aliases an imported BMI");
     }
     NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts,provisional;
-    NativeLinkTransactionFile interface_file,provider_facts;
+    NativeLinkTransactionFile interface_file,provider_facts,include_events,query_facts,recheck_output;
     NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,
-        &import_facts,&tu_facts,&cpp2_facts,&provisional,&interface_file,&provider_facts};
+        &import_facts,&tu_facts,&cpp2_facts,&provisional,&interface_file,&provider_facts,&include_events,&query_facts,&recheck_output};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
     facts.impact_only=invocation.impact_only;
-    NativeTuDependencyFacts actual_inputs;
+    NativeTuDependencyFacts fresh_actual_inputs;
+    auto& actual_inputs=invocation.prepared_header?invocation.prepared_header->inputs:fresh_actual_inputs;
     OrdinaryModuleAction module;
     if(invocation.ordinary_module)invocation.ordinary_action=&module;
     NativeCpp2Translation actual_cpp2;
     if(!paths[8].empty())invocation.cpp2_result=&actual_cpp2;
-    if(!paths[7].empty()||invocation.ordinary_module)invocation.dependency_facts_result=&actual_inputs;
-    NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
+    NativeIncludeTrace trace;
+    if(!invocation.include_trace_output.empty())actual_inputs.include_trace=&trace;
+    actual_inputs.phases=invocation.header_phases;
+    if(!paths[7].empty()||invocation.ordinary_module||actual_inputs.include_trace||actual_inputs.phases)
+        invocation.dependency_facts_result=&actual_inputs;
+    NativeDiagnosticReport fresh_diagnostics;
+    auto& diagnostics=invocation.prepared_header?invocation.prepared_header->diagnostics:fresh_diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
     invocation.report_strict_rejected=&strict_rejected;
     invocation.report_original_outputs=paths;invocation.report_original_object=original;
@@ -5681,6 +5927,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         if(invocation.dependencies.targets.empty())invocation.dependencies.targets.push_back(original);
     }
     if(!paths[5].empty())invocation.compile_facts_output=compile_facts.stage();
+    if(!invocation.module_query_facts.empty())invocation.module_query_facts=query_facts.stage();
     if(invocation.provisional_runtime)invocation.ownership_facts=provisional.stage();
     bool ok=false;
     try {
@@ -5710,6 +5957,16 @@ int compile_native_reports(Invocation& invocation,bool importer)
                     const auto& evidence=invocation.module_provider.empty()?import_facts.stage():provider_facts.stage();
                     if(!module.publish(interface_file.stage(),invocation.module_bmi,evidence,
                                        original,verified.size(),error))throw InvocationError(error);
+                    if(invocation.recheck) {
+                        auto& proof=invocation.recheck->proof;
+                        if(!diagnostics.complete()||!diagnostics.diagnostics.empty()) {
+                            if(proof.reused)throw InvocationError("diagnostic drift after ordinary recheck");
+                            proof.reject("diagnostics");
+                        }
+                        if(!proof.stage(recheck_output.stage(),original,verified,actual_inputs))
+                            throw InvocationError("ordinary recheck lost an input, object or facts output");
+                        if(!proof.second&&proof.baseline.eligible)invocation.recheck->object=std::move(obj);
+                    }
                 }
                 if(invocation.native_strict||invocation.provisional_runtime||invocation.ordinary_module) {
                     std::ofstream f(object.stage(),std::ios::binary);
@@ -5726,7 +5983,10 @@ int compile_native_reports(Invocation& invocation,bool importer)
         // The outer object is a private staged actual file, even for the
         // nested ordinary importer transaction.
         std::error_code ec;
-        actual_inputs.object=original;
+        if(!invocation.header_batch.empty() && !actual_inputs.write_batch_delta(invocation.batch_delta,
+              invocation.prepared_header ? invocation.prepared_header->prefix : NativeTuDependencyFacts::PrefixCounts{}))
+            throw InvocationError("cannot stage compile input observations");
+        actual_inputs.object=invocation.batch_object.empty() ? original : invocation.batch_object;
         actual_inputs.object_bytes=std::filesystem::file_size(object.stage(),ec);
         std::ofstream f(tu_facts.stage(),std::ios::binary);
         const bool observed=!ec&&actual_inputs.write(f);
@@ -5744,6 +6004,11 @@ int compile_native_reports(Invocation& invocation,bool importer)
         std::ofstream f(typed.stage(),std::ios::binary);
         ok=facts.write(f);f.close();ok=ok&&bool(f);
         if(!ok){const char* message="cannot stage complete native typed facts";std::cerr<<"ERROR: "<<message<<'\n';record_native_diagnostic(invocation,"driver",message);}
+    }
+    if(ok&&actual_inputs.include_trace) {
+        actual_inputs.object=original;
+        ok=stage_include_trace(trace,actual_inputs,include_events);
+        if(!ok)record_native_diagnostic(invocation,"driver","cannot stage native include trace");
     }
     if(!diagnostics.complete())ok=false;
     // Preserve the established Strict failure receipt contract, but never
@@ -5773,6 +6038,71 @@ int compile_native_reports(Invocation& invocation,bool importer)
     }
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty())files[i]->commit();
     return EXIT_SUCCESS;
+}
+
+// Exactly two actions, same in-memory invocation, fresh semantic and
+// publication transactions. No action or filename is read from stdin.
+int compile_ordinary_recheck(Invocation& v) {
+    OrdinaryRecheckSession session;
+    session.proof.name=v.recheck_private;
+    v.recheck=&session;
+    const int rc=compile_native_reports(v,false);
+    if(rc!=EXIT_SUCCESS)return rc;
+    std::cout<<"cxc ordinary recheck ready\n";
+    std::cout.flush();
+    char mode=0,end=0;
+    if(!std::cout||!std::cin.get(mode)||!std::cin.get(end)||mode!='2'||end!='\n')
+        throw InvocationError("ordinary recheck expected a second-round marker on stdin");
+    session.proof.second=true;
+    return compile_native_reports(v,false);
+}
+
+void check_ordinary_recheck(const Invocation& v) {
+    if(v.recheck_private.empty()&&v.recheck_facts.empty())return;
+    const auto& name=v.recheck_private;
+    if(name.empty()||name.size()>256||!native_module_name(name)||name.find('.')!=std::string::npos||
+       v.recheck_facts.empty()||!v.ordinary_module||!v.header_batch.empty()||!v.module_query_facts.empty()||
+       v.header_stats||v.stats||v.trace_includes||v.function_census||!v.include_trace_output.empty()||
+       !v.analysis_facts_output.empty()||v.debug_info||v.debug_types||v.debug_optimization||
+       v.native_strict||v.strict_program||v.provisional_runtime||v.whole_source_lto||v.optimizer.level!=0||
+       !v.compile_only||v.syntax_only||v.preprocess_only||v.inputs.size()!=1||
+       v.inputs.front().kind!=Input::Kind::Source||v.inputs.front().name=="-"||ends_with(v.inputs.front().name,".cpp2")||
+       v.native_sdk.root.empty()||!v.sdk_cstdlib||v.c_environment!=CEnvironment::Freestanding||
+       v.dependencies.mode!=MakeDependencies::Mode::None||v.dependency_facts_output.empty()||
+       v.diagnostic_facts_output.empty()||!v.compile_facts_output.empty()||!v.link_facts_output.empty())
+        throw InvocationError("ordinary recheck needs a private identifier, facts path and one ordinary selected "
+            "Linux x64 -O0 freestanding compile with diagnostic and dependency facts");
+}
+
+#include "driver/native_header_batch.inc"
+
+// Wall times are inclusive. Never add the nested intervals to their parent.
+// All reports remain observations. They cannot participate in cache admission.
+int profile_header_action(Invocation& v)
+{
+    cxc::support::HeaderPhases phases;
+    v.header_phases=&phases;
+    cxc::support::ScopedPhase action(&phases.action);
+    const int rc=v.syntax_only?analyze_native_observations(v):compile_native_reports(v,false);
+    action.finish();
+    if(rc!=EXIT_SUCCESS)return rc;
+    bool valid=true;
+    std::cerr<<"cppgm header stats v1 analysis="<<(v.syntax_only?1:0);
+    const auto show=[&](const char* name,const cxc::support::PhaseCounter& c) {
+        valid=valid&&c.valid&&c.depth==0;
+        std::cerr<<' '<<name<<"_ns="<<c.elapsed<<' '<<name<<"_calls="<<c.calls;
+    };
+    show("action",phases.action);
+    show("parse",phases.frontend);
+    show("preprocess",phases.tokens);
+    show("lookup",phases.lookup);
+    show("read",phases.disk_image);
+    show("pinned",phases.sdk_image);
+    show("semantic",phases.semantic);
+    show("template",phases.instantiation);
+    show("lower",phases.lowering);
+    std::cerr<<" valid="<<(valid?1:0)<<'\n';
+    return rc;
 }
 
 // One fresh process owns all source bodies and the only admitted object.
@@ -6852,6 +7182,19 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
 
     Invocation invocation = parse(args, base);
+    check_ordinary_recheck(invocation);
+    if(invocation.analysis_completion&&(!invocation.syntax_only||invocation.preprocessor.cxx_edition!=29||
+       (invocation.header_batch.empty()&&invocation.analysis_facts_output.empty())||
+       !invocation.include_trace_output.empty()||invocation.header_stats||invocation.stats||
+       invocation.dependencies.mode!=MakeDependencies::Mode::None||invocation.native_sdk.root.empty()||
+       invocation.c_environment!=CEnvironment::Freestanding||invocation.function_census||
+       !invocation.module_import_facts.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty()))
+        throw InvocationError("analysis completion needs an installed ordinary C++29 SDK, -fsyntax-only and only analysis outputs");
+    if(!invocation.module_query_facts.empty()&&(!invocation.ordinary_module||!invocation.header_batch.empty()))
+        throw InvocationError("--module-query-facts requires a single --module-ordinary action");
+    if(!invocation.header_batch.empty())return run_native_header_batch(invocation);
+    if(invocation.header_stats||!invocation.include_trace_output.empty()||!invocation.analysis_facts_output.empty())
+        validate_native_observation(invocation);
     if (!invocation.shared_inputs.libraries.empty() || !invocation.shared_inputs.runtime_path.empty()) {
         if (invocation.shared_inputs.libraries.empty() || invocation.target!=native::Target::Linux ||
             !invocation.sdk_cstdlib || invocation.native_sdk.root.empty() || !invocation.host_link.internal ||
@@ -6998,7 +7341,8 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
        !invocation.cpp2_facts_output.empty()||provider||importer||invocation.ordinary_module))
         throw InvocationError("impact facts require an ordinary non-module C++ compile without safety or ownership proofs");
     const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
-    const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty();
+    const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty()||
+        (!invocation.syntax_only&&(invocation.header_stats||!invocation.include_trace_output.empty()));
     if(reporting&&((provider&&!invocation.ordinary_module&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
        invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
        invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
@@ -7166,8 +7510,11 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 		return preprocess_mode(invocation);
 	if (target_model::is_i386(invocation.target) && !invocation.syntax_only && !invocation.compile_only)
 		throw InvocationError("use an ELF i386 linker for this target");
+    if(invocation.header_stats)return profile_header_action(invocation);
 	if (invocation.syntax_only)
 	{
+        if(!invocation.include_trace_output.empty()||!invocation.analysis_facts_output.empty())
+            return analyze_native_observations(invocation);
 		for (const Input& input : invocation.inputs)
 		{
 			native::object::ObjectFile object;
@@ -7179,6 +7526,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(!invocation.recheck_private.empty())return compile_ordinary_recheck(invocation);
     if(invocation.ordinary_module)return compile_native_reports(invocation,false);
     if(provider)return compile_module_provider(invocation);
     if(reporting)return compile_native_reports(invocation,importer);

@@ -2,19 +2,10 @@
 
 #include <vector>
 
-#include "backend/options.h"
 #include "lowir/program.h"
-#include "wasm/encoder.h"
 #include "wasm/abi.h"
 
 namespace wasm {
-
-struct Signature
-{
-	std::vector<ValueType> parameters;
-	std::vector<ValueType> results;
-	bool operator==(const Signature& other) const { return results == other.results && parameters == other.parameters; }
-};
 
 struct SourceAssembly;
 
@@ -65,6 +56,7 @@ struct Module
 };
 
 void prepare_module(const lowir::Program& program, Module& module);
+void validate_function(const Function& function, const Signature& signature, const Module& module);
 void dump_module(const lowir::Program& program, const Module& module, std::string& output);
 void dump_function(
 	const Function& function, const lowir::Program& program, lowir::SymbolId symbol, std::string& output);

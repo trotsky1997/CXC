@@ -27,6 +27,8 @@ struct OrdinaryModuleSource {
     std::set<std::string> headers;
     ModuleIntentDocument document;
     uint32_t begin=0,purview=0,end=0;
+    // Borrow the immutable run already retained by the parser arena.
+    TokenRun parser_tokens{};
 };
 class OrdinaryModuleGraph final : public SourcePositions {
 public:

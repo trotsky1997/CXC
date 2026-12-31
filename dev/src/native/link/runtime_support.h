@@ -48,6 +48,7 @@ enum SupportMember : uint8_t
 	kBadCast,
 	kWideDivision,
 	kFloatConversion,
+	kUncaughtExceptions,
 	kSupportMembers
 };
 

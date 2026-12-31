@@ -1,16 +1,34 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
-#include "lowir/program.h"
 #include "machine_model.h"
 #include "wasm_model.h"
+
+// The bridge takes the shipped LowIR type. Instruction and object storage
+// do not require its definition or the LowIR vocabulary.
+namespace lowir_model {
+struct Type;
+}
+namespace lowir {
+using lowir_model::Type;
+}
 
 namespace wasm {
 
 using namespace wasm_model;
+
+// Shared by selected functions, the module builder and relocatable objects.
+struct Signature
+{
+	std::vector<ValueType> parameters;
+	std::vector<ValueType> results;
+	bool operator==(const Signature& other) const { return results == other.results && parameters == other.parameters; }
+};
 
 class WasmError : public std::runtime_error
 {

@@ -116,6 +116,7 @@ struct BlockInfo
 	bool handler = false;
 	bool has_phi = false;
 	uint32_t preds = 0;
+	uint32_t first = 0;          // in block_insts_
 	uint32_t count = 0;          // instructions
 	uint32_t mir = lowir::kNoId; // MIR block index
 };

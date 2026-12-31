@@ -74,8 +74,11 @@ def main():
     assert released==mapped==5 and not live,(mapped,released,live)
     # Separate handler stacks may refer to the same thrown object. Test
     # per-thread activation, lifetime, adjustment, and failing throw copies.
+    # Keep the original zero-argument fixtures. Both queries are now supported
+    # by the ordinary Linux x86-64 linker and the selected exception wrapper.
+    exits={"rethrow_null":134,"uncaught_absent":0,"terminate_absent":134}
     for label in ("exception_ptr_default","current_exception_empty","ownership","concurrent",
-                  "pointer_adjustment","move_only","copy_failure","rethrow_null"):
+                  "pointer_adjustment","move_only","copy_failure",*exits):
         obj=out/(label+".obj");exe=out/(label+".app")
         dep=out/(label+".dependencies.json");proof_file=out/(label+".link.json")
         step(label+"-compile",[*flags,f"--dependency-facts={dep}","-c",fixture/(label+".cpp"),"-o",obj],0)
@@ -86,11 +89,16 @@ def main():
         proof=json.loads(proof_file.read_text())["proof"]
         assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
         assert proof["executableBytes"]==exe.stat().st_size
-        step(label+"-run",[exe],134 if label=="rethrow_null" else 42)
+        step(label+"-run",[exe],exits.get(label,42))
     if not a.installed:
-        for label in ("uncaught_absent","terminate_absent","bad_exception_absent"):
+        negatives={"bad_exception_absent":fixture/"bad_exception_absent.cpp"}
+        for function in ("uncaught_exceptions","terminate"):
+            label=function+"_wrong_arity"
+            negatives[label]=out/(label+".cpp")
+            negatives[label].write_text("#include <exception>\nint main(){std::"+function+"(1);}\n")
+        for label,source in negatives.items():
             obj=out/(label+".obj");diag=out/(label+".diagnostic.json")
-            step(label,[*flags,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)
+            step(label,[*flags,f"--diagnostic-facts={diag}","-c",source,"-o",obj],1)
             assert not obj.exists()
             d=json.loads(diag.read_text());assert not d["accepted"] and d["complete"]
             assert any(row["stage"]=="semantic" for row in d["diagnostics"]),d

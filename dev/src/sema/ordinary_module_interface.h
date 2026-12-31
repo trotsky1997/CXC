@@ -6,6 +6,8 @@
 #include "syntax/ordinary_module_graph.h"
 #include <map>
 #include <set>
+#include <memory>
+#include <ostream>
 
 namespace sema {
 struct OrdinaryModuleExport {
@@ -25,16 +27,29 @@ struct OrdinaryModuleInterface {
     bool operator==(const OrdinaryModuleInterface&)const=default;
 };
 
+struct OrdinaryPrivateProof {
+    std::string reason,literal;
+    size_t unit=0;
+    uint32_t literal_location=0;
+    uint64_t device=0,inode=0,after_return=0,offset=0;
+};
+
 // Bindings live only during this semantic action. No pointer, entity
 // ordinal or allocator identity is serialized into the public interface.
 class OrdinaryModuleAnalysis final : public OrdinaryModuleEvents, public NameLookup::DefinitionView {
 public:
-    explicit OrdinaryModuleAnalysis(const syntax::OrdinaryModuleGraph& units):sources(units){}
+    explicit OrdinaryModuleAnalysis(const syntax::OrdinaryModuleGraph&);
+    ~OrdinaryModuleAnalysis();
+    void observe_queries(SemanticGraph&);
+    const FunctionEntity* prove_private(const std::string&,const SemanticGraph&,OrdinaryPrivateProof&)const;
+    void write_queries(std::ostream&,const syntax::TranslationUnit&,uint32_t edition,bool exceptions);
     void boundary(uint32_t,SemanticGraph&)override;
     void bind(Scope&,Binding&)override;
     void introduce(Scope&,Binding&,uint32_t)override;
     std::vector<OrdinaryModuleInterface> interfaces;
 private:
+    struct Queries;
+    std::unique_ptr<Queries> queries;
     struct Entry {
         Scope* scope;
         Binding* binding;

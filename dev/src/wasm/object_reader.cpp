@@ -1,5 +1,7 @@
 #include "wasm/object_reader.h"
 
+#include "lowir/instruction.h"
+
 namespace wasm {
 
 namespace {

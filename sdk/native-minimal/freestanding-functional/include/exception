@@ -6,12 +6,14 @@
 // Private Native EH ABI. A handle owns one reference to the primary
 // exception object, independently of the current thread's handler stack.
 extern "C" {
+int __cppgm_uncaught_exceptions() noexcept;
 void* __cppgm_exception_current() noexcept;
 void __cppgm_exception_retain(void*) noexcept;
 void __cppgm_exception_drop(void*) noexcept;
 [[noreturn]] void __cppgm_exception_rethrow(void*);
 }
 namespace std {
+inline int uncaught_exceptions() noexcept {return __cppgm_uncaught_exceptions();}
 class exception_ptr {
     void* primary_=nullptr;
     explicit exception_ptr(void* held) noexcept:primary_(held){}

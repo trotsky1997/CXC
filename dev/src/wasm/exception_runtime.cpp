@@ -1,6 +1,8 @@
 #include "wasm/exceptions.h"
 
 #include <cstring>
+
+#include "wasm/module.h"
 #include "opt/function_ir.h"
 
 namespace wasm {
