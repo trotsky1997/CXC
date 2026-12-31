@@ -121,7 +121,10 @@
            h->count!=head_count||h->trailing_pack!=head_count||!h->parameters)return false;
         const auto* entry=graph_.names.find(cls->owner,cls->name);const auto* tag=entry?entry->tag:nullptr;
         if(!tag||!IsClassTemplate(tag)||tag->declared_in!=cls->owner||tag->name!=cls->name)return false;
-        if(guard_owner)return integral_guard_class(t,guard_owner,cls,tag,partial);
+        if(guard_owner) {
+            if(head_count==(partial?1u:2u))return enum_selector_class(t,guard_owner,cls,tag,partial);
+            return integral_guard_class(t,guard_owner,cls,tag,partial);
+        }
         const bool enable=partial?head_count==1:head_count==2;
         const auto start=partial?0u:1u;
         if(!partial) {

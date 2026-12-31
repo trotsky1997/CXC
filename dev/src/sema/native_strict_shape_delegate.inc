@@ -15,8 +15,11 @@
     }
     bool shape_ref_argument(const TemplateArgument& arg,const Type* actual,const TemplateParameterEntity* p,
                             GnuTrait kind,bool is_const) {
-        const auto* x=arg.type;
-        if(!x||arg.pack||arg.expression||x->specifiers.size!=1||x->specifiers[0].kind!=DeclSpecKind::Decltype||
+        return !arg.pack&&!arg.expression&&shape_transform_type(arg.type,actual,p,kind,is_const);
+    }
+    bool shape_transform_type(const TypeId* x,const Type* actual,const TemplateParameterEntity* p,
+                              GnuTrait kind,bool is_const,const Scope* lexical=nullptr) {
+        if(!x||x->specifiers.size!=1||x->specifiers[0].kind!=DeclSpecKind::Decltype||
            !selector_empty_declarator(x->declarator)||shape_ref_input(x->specifiers[0].operand,kind,is_const)!=p->name||
            !actual||actual->kind!=TypeKind::TemplateParameter||actual->cv||!checked_type(actual)||
            !actual->entity||actual->entity->kind!=EntityKind::TemplateParameter)return false;
@@ -25,15 +28,25 @@
         // and require the identical positional type, not name equality.
         const auto* m=static_cast<const TemplateParameterEntity*>(actual->entity);
         if(m->non_type||m->template_template||m->pack||m->qualifier||m->pending||m->canonical!=m||
-           !m->expression_scope||m->expression_scope->kind!=ScopeKind::TemplateParameters||
-           !same_type(actual,m->type))return false;
+           !m->expression_scope||!same_type(actual,m->type))return false;
         const auto* id=shape_ref_input(m->expression,kind,is_const);
-        const auto* e=id?graph_.names.find(m->expression_scope,id):nullptr;
+        if(!id)return false;
+        const auto* scope=m->expression_scope;
+        if(scope->kind==ScopeKind::Class) {
+            const auto* original=scope->entity&&scope->entity->kind==EntityKind::Class?
+                static_cast<const ClassEntity*>(scope->entity):nullptr;
+            if(!original||original->scope!=scope||original->bases||original->dependent_bases||
+               (scope!=lexical&&!builtin_transforms_.contains(original))||
+               scope->directives||graph_.names.find(scope,id))return false;
+            scope=scope->parent;
+        }
+        if(!scope||scope->kind!=ScopeKind::TemplateParameters)return false;
+        const auto* e=graph_.names.find(scope,id);
         const auto* b=e?e->type:nullptr;
-        if(!b||!b->entity||b->entity->kind!=EntityKind::TemplateParameter||b->declared_in!=m->expression_scope||
+        if(!b||!b->entity||b->entity->kind!=EntityKind::TemplateParameter||b->declared_in!=scope||
            b->introduced_by_using||!same_type(b->type,p->type))return false;
         const auto* original=static_cast<const TemplateParameterEntity*>(b->entity);
-        return original->canonical==p->canonical&&original->owner==m->expression_scope&&original->name==id;
+        return original->canonical==p->canonical&&original->owner==scope&&original->name==id;
     }
     bool shape_delegate(const ClassEntity* cls,const BaseSpecifier& wb,const NameComponent& name) {
         const auto* ty=graph_.logical_or_bases.find(&wb);

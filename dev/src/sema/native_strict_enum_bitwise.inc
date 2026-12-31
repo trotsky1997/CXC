@@ -14,13 +14,13 @@
         const auto* slot=graph_.names.find(f->scope,p->name);
         return slot&&slot->value&&slot->value->entity==p&&slot->value->declared_in==f->scope;
     }
-    static bool enum_bit_value(const Expr* e) {
+    static bool plain_prvalue(const Expr* e) {
         return e&&e->facts&&e->facts->category==ValueCategory::PRValue&&!e->facts->entity&&
             !(e->facts->flags&(kOperatorCall|kCommuted|kReferenceCast|kBaseCast|kDerivedCast|kRuntimeCheck|
                               kRuntimeTypeEvaluation|kBitField));
     }
     static const Expr* enum_bit_cast(const Expr* e) {
-        if(!enum_bit_value(e)||e->kind!=ExprKind::Cast)return nullptr;
+        if(!plain_prvalue(e)||e->kind!=ExprKind::Cast)return nullptr;
         const auto& c=static_cast<const CastExpr&>(*e);
         return c.cast==TokenKind::KW_STATIC_CAST&&c.type?bare(c.operand):nullptr;
     }
@@ -61,7 +61,7 @@
                callee->operator_token!=op||!same_type(callee->type->canonical->element,type))return false;
         } else {
             const auto* value=enum_bit_cast(e);
-            if(!enum_bit_value(value)||!uint32(value->facts->type))return false;
+            if(!plain_prvalue(value)||!uint32(value->facts->type))return false;
             const auto argument=[&](const Expr* arg,uint32_t i) {
                 arg=bare(arg);
                 const auto* raw=enum_bit_cast(arg);

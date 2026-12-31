@@ -468,6 +468,8 @@ class Check {
 #include "sema/native_strict_remove_pointer.inc"
 #include "sema/native_strict_type_shape.inc"
 #include "sema/native_strict_shape_delegate.inc"
+#include "sema/native_strict_type_transform.inc"
+#include "sema/native_strict_enum_transform.inc"
 #include "sema/native_strict_trivial_copy.inc"
 #include "sema/native_strict_trivial_copy_forward.inc"
 #include "sema/native_strict_expected_alternative.inc"
@@ -489,7 +491,7 @@ class Check {
 #include "sema/native_strict_type_tags.inc"
 #include "sema/native_strict_iterator_traits.inc"
 #include "sema/native_strict_iterator_operations.inc"
-    bool type_only_template(const TemplateDecl& t) {
+    bool type_only_template(const TemplateDecl& t,const Scope* transform_scope=nullptr) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
         if(!list||list->parameters.size!=1||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return false;
@@ -506,14 +508,10 @@ class Check {
         if(!step(t.location)||!step(written->members[0]->location))return false;
         const auto& alias=static_cast<const AliasDecl&>(*written->members[0]);
         if(alias.attributes||!alias.name||!alias.type||alias.type->specifiers.size!=1||
-           alias.type->specifiers[0].kind!=DeclSpecKind::Name)return false;
-        const auto* target_name=alias.type->specifiers[0].name;
-        const auto* declarator=alias.type->declarator;
-        if(!plain_name(target_name)||target_name->components.size!=1||target_name->global||
-           target_name->last().identifier!=written_param->name||
-           (declarator&&(!declarator->abstract||declarator->name||declarator->nested||
-              !declarator->pointers.empty()||!declarator->suffixes.empty()||declarator->attributes||
-              declarator->pack!=PackPosition::None||declarator->c_prototype_star||declarator->c_nested_type_attributes)))return false;
+           !selector_empty_declarator(alias.type->declarator))return false;
+        if(transform_scope) {
+            if(alias.type->specifiers[0].kind!=DeclSpecKind::Decltype)return false;
+        }else if(!expected_param_name(transform_name(alias.type),written_param->name))return false;
         const auto* binding=alias.declared;
         const auto* owner=binding&&binding->entity?binding->entity->owner:nullptr;
         const auto* cls=owner&&owner->kind==ScopeKind::Class&&owner->entity&&owner->entity->kind==EntityKind::Class?
@@ -545,12 +543,14 @@ class Check {
         if(!alias_entry||alias_entry->type!=binding||binding->kind!=BindingKind::TypeAlias||
            !binding->entity||binding->entity->kind!=EntityKind::Typedef||binding->name!=alias.name||
            binding->declared_in!=owner||binding->aligned_alias||!same_type(binding->type,binding->entity->type)||
-           !same_type(binding->type,param->type))return false;
+           (!transform_scope&&!same_type(binding->type,param->type)))return false;
         const auto* name_entry=graph_.names.find(cls->owner,cls->name);
         const auto* declared=name_entry?name_entry->tag:nullptr;
         const bool partial=facts->role==TemplateRole::Partial;
         if(!declared||!IsClassTemplate(declared)||declared->name!=cls->name||
            declared->declared_in!=cls->owner)return false;
+        if(transform_scope)return !partial&&declared->entity==cls&&!written->name->last().has_arguments&&
+            transform_scope==cls->owner&&builtin_transform(t,cls,alias,param);
         if(partial) {
             const auto* primary=facts->pattern;
             if(!primary||declared->entity!=primary||!type_only_patterns_.contains(primary)||
@@ -1212,6 +1212,7 @@ class Check {
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_enum_bitwise.inc"
+#include "sema/native_strict_namespace_constant.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -2234,6 +2235,10 @@ class Check {
                 const auto* entity=named(e);
                 if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
                 if(!summaries_&&type_only_trivial_copy_forward_value(e))break;
+                if(namespace_constants_.contains(entity)) {
+                    if(!constant_read(e,entity))unknown(e->location,"namespace constant requires an exact scalar value read");
+                    break;
+                }
                 if(tls_.contains(entity)) {
                     if(!checked_tls_access(e,entity,false))
                         unknown(e->location,"private TLS read lacks exact scalar value identity");
@@ -3157,7 +3162,7 @@ class Check {
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
-                        if(!expected_provider_layout_declaration(s,i,item.lexical))
+                        if(!namespace_constant(s,i,item.lexical)&&!expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
                     else if(!explicit_abi_supported(function(i.declared)))
@@ -3188,7 +3193,8 @@ class Check {
                 else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 break;}
             case DeclKind::StaticAssert:
-                if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
+                if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                   !abi_constant_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
                     unknown(d->location,"declaration outside native scalar scope");
                 break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;

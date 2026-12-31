@@ -248,6 +248,85 @@ def empty_elf(stream,header,size):
         cursor+=len(data)
     return cursor<=offset and offset-cursor<8 and not any(image[cursor:offset])
 
+def inline_constant_elf(stream,sections,proof):
+    """Reconcile weak scalar definitions even when the reported list is absent."""
+    values=proof.get("inlineConstants",[])
+    count=proof.get("inlineConstantsVerified",0)
+    if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
+            ("inlineConstants" in proof)!=("inlineConstantsVerified" in proof) or
+            (count and not count<=proof["constantValueChecks"])):
+        return False
+    wanted={}
+    for row in values:
+        name=row["name"]
+        bits=row["bits"]
+        if (type(bits) is not int or not 0<=bits<=0xffffffff or not isinstance(name,str)
+                or not name or "\0" in name or len(name)>1024 or name in wanted):
+            return False
+        wanted[name]=bits
+    symtabs=[i for i,s in enumerate(sections) if s[1]==2]
+    if len(symtabs)!=1:
+        return False
+    tab=symtabs[0]
+    _,_,_,_,offset,length,strings,_,_,stride=sections[tab]
+    if stride!=24 or length%24 or not 24<=length<=64*1024*1024 or sections[strings][1]!=3:
+        return False
+    start,size=sections[strings][4:6]
+    if size>64*1024*1024:
+        return False
+    stream.seek(start)
+    names=stream.read(size)
+    stream.seek(offset)
+    symbols=stream.read(length)
+    found={}
+    for idx,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if info!=0x21:  # STB_WEAK / STT_OBJECT
+            continue
+        end=names.find(b"\0",name)
+        if end<=name or end-name>1024:
+            return False
+        key=names[name:end].decode("utf-8")
+        if other or key not in wanted or section in found or addr or n!=4:
+            return False
+        _,kind,flags,_,off,width,_,_,align,_=sections[section]
+        if kind!=1 or flags!=0x202 or width!=4 or align!=4:  # ALLOC | GROUP
+            return False
+        stream.seek(off)
+        if stream.read(4)!=struct.pack("<I",wanted.pop(key)):
+            return False
+        found[section]=idx
+    if wanted:
+        return False
+    if not found:
+        return True
+    owners=set()
+    for idx,(_,info,_,section,_,_) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if section in found and idx!=found[section] and info&15!=3:
+            return False
+        if section in found:
+            owners.add(idx)
+    owned=set()
+    for _,kind,_,_,off,n,link,signature,_,stride in sections:
+        if kind==17:  # SHT_GROUP
+            if link!=tab or stride!=4 or n<8 or n%4 or n>64*1024*1024:
+                return False
+            stream.seek(off)
+            data=stream.read(n)
+            for (member,) in struct.iter_unpack("<I",data[4:]):
+                if member in found:
+                    if (member in owned or n!=8 or data[:4]!=b"\1\0\0\0" or found[member]!=signature):
+                        return False
+                    owned.add(member)
+        if kind in (4,9):  # SHT_RELA, SHT_REL
+            if signature in found or link!=tab or stride!=(24 if kind==4 else 16) or n%stride or n>64*1024*1024:
+                return False
+            stream.seek(off)
+            raw=stream.read(n)
+            if any(struct.unpack_from("<Q",raw,i+8)[0]>>32 in owners for i in range(0,n,stride)):
+                return False
+    return owned==set(found)
+
+
 def physical_elf(path,proof,*,executable=False):
     if not direct_file(path) or not elf_file(path,executable):
         return False
@@ -271,19 +350,21 @@ def physical_elf(path,proof,*,executable=False):
                     executable_entry=True
             return executable_entry
         if proof.get("emptyObject") is True:
-            return empty_elf(stream,h,size)
+            return not {"inlineConstants","inlineConstantsVerified"}.intersection(proof) and empty_elf(stream,h,size)
         stream.seek(struct.unpack_from("<Q",h,40)[0])
         text=0
         symbols=False
+        sections=[]
         for _ in range(struct.unpack_from("<H",h,60)[0]):
-            _,kind,flags,_,start,length,_,_,_,stride=struct.unpack("<IIQQQQIIQQ",stream.read(64))
+            sections.append(struct.unpack("<IIQQQQIIQQ",stream.read(64)))
+            _,kind,flags,_,start,length,_,_,_,stride=sections[-1]
             if kind!=8 and start+length>size:
                 return False
             if kind==1 and flags&4:
                 text+=length
             if kind==2 and stride==24 and length>=24:
                 symbols=True
-        return symbols and 0<proof["machineCodeBytes"]<=text
+        return symbols and 0<proof["machineCodeBytes"]<=text and inline_constant_elf(stream,sections,proof)
 
 def strict_safety(path):
     rows=strict_json(path,lines=True)

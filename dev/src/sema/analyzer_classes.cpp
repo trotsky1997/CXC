@@ -918,6 +918,13 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))
 		{
+            // A qualified selector base with an explicit predicate value.
+            if(semantic()&&specifier.bases.size==1&&base.name&&base.name->components.size==2&&
+               base.name->last().has_arguments&&base.name->last().arguments.size==2) {
+                const auto& args=base.name->last().arguments;
+                if(args[0].type&&!args[0].pack&&!args[1].type&&!args[1].pack&&args[1].expression&&
+                   args[1].expression->kind==syntax::ExprKind::Id)graph_.logical_or_bases.remember(&base,type);
+            }
             // The existing sparse dependent-base table is keyed by the
             // actual BaseSpecifier. Keep its OR observation and two other
             // disjoint predicate shapes. The class remains deferred.

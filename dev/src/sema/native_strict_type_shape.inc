@@ -7,8 +7,9 @@
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||t.kind!=DeclKind::Template||!t.declaration||!t.parameters||
            t.parameters->parameters.empty()||t.parameters->parameters.size>2)return false;
-        if(t.declaration->kind==DeclKind::Class)return type_only_trivial_copy(t,owner);
-        return !inert_shape_predicates_.empty()&&t.declaration->kind==DeclKind::Simple&&
+        if(t.declaration->kind==DeclKind::Class)return type_only_template(t,owner)||
+            enum_selector_candidate(t,owner)||type_only_trivial_copy(t,owner);
+        return t.declaration->kind==DeclKind::Simple&&
             type_only_trivial_copy_forward(t,owner);
     }
     bool shape_pattern_head(const TemplateDecl& t,const TemplateHead* h,const Scope* scope,
@@ -98,7 +99,7 @@
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
         const auto* f=c?c->templ:nullptr;
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
-        if(!inert_shape_predicates_.contains(primary))return !f||!inert_shape_predicates_.contains(f->pattern);
+        if(!shape_primary(primary))return !f||!shape_primary(f->pattern);
         if(!c||!f||f->role!=TemplateRole::Specialization||!f->dependent||
            f->pattern!=primary||f->partial||f->explicit_specialization||f->explicit_instantiation||
            f->extern_instantiation||f->alias_stand_in||f->definition||f->definition_parameters||

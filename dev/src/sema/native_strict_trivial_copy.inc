@@ -13,7 +13,8 @@
            w->attributes||w->pack||!w->members.empty()||!plain_name(w->name)||w->name->global||w->name->components.size!=1)return false;
         const auto& wb=w->bases[0];const auto* n=wb.name;
         if(wb.is_virtual||wb.virtual_first||wb.pack||!wb.dependent||(wb.has_access&&wb.access!=TokenKind::KW_PUBLIC)||
-           !n||n->global||n->dependent_qualifier||n->components.size!=1||n->last().kind!=NameComponentKind::Identifier||
+           !n||n->global||n->dependent_qualifier||
+           (n->components.size!=1&&(!shape_owner||n->components.size!=2))||n->last().kind!=NameComponentKind::Identifier||
            n->last().template_keyword||!n->last().has_arguments||n->last().arguments.empty()||
            (n->last().arguments.size!=1&&(!shape_owner||n->last().arguments.size!=2)))return false;
         const auto* cls=selector_definition(w,t.location);const auto* f=cls?cls->templ:nullptr;const auto* h=f?f->head:nullptr;
@@ -31,6 +32,7 @@
            !shape_pattern_head(t,h,f->definition_parameters,shape_owner,cls->owner))return false;
         const auto* ce=graph_.names.find(cls->owner,cls->name);
         if(!ce||!ce->tag||!IsClassTemplate(ce->tag)||ce->tag->entity!=cls||ce->tag->declared_in!=cls->owner)return false;
+        if(n->components.size==2)return enum_wrapper(cls,wb);
         if(shape_owner&&(n->last().arguments.size!=1||n->last().arguments[0].type))
             return shape_delegate(cls,wb,n->last());
         const auto& arg=n->last().arguments[0];

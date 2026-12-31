@@ -64,10 +64,23 @@
         if(primary->name!=first.identifier||primary->owner!=b->declared_in||!tag||!IsClassTemplate(tag)||
            tag->entity!=primary||tag->declared_in!=b->declared_in||!pf||pf->role!=TemplateRole::Template||
            !ph||ph->count!=1||!ph->parameters||!ph->parameters[0]||!primary->scope)return false;
+        if(auto inherited=enum_wrappers_.find(primary);inherited!=enum_wrappers_.end()) {
+            if(last.identifier!=inherited->second||!NativeStrictTemplateAudit::unconstrained(analyzer_,h)||
+               graph_.names.find(primary->scope,last.identifier))return false;
+            forwarded_shapes_.insert(primary);
+            ++out_.type_only_forward_alias_checks;
+            return true;
+        }
         const auto* me=graph_.names.find(primary->scope,last.identifier);const auto* mb=me?me->type:nullptr;
         if(!mb||mb->kind!=BindingKind::TypeAlias||mb->aligned_alias||mb->declared_in!=primary->scope||!mb->entity||
            mb->entity->kind!=EntityKind::Typedef||mb->entity->owner!=primary->scope||
-           !same_type(mb->type,mb->entity->type)||!same_type(mb->type,ph->parameters[0]->type))return false;
-        remember_transform_forward(b,primary);
+           !same_type(mb->type,mb->entity->type))return false;
+        if(auto it=builtin_transforms_.find(primary);it!=builtin_transforms_.end()) {
+            if(!it->second||mb!=it->second||!NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
+            forwarded_shapes_.insert(primary);
+        }else {
+            if(!same_type(mb->type,ph->parameters[0]->type))return false;
+            remember_transform_forward(b,primary);
+        }
         ++out_.type_only_forward_alias_checks;return true;
     }

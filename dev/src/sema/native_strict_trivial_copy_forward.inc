@@ -49,6 +49,8 @@
         const auto* pred=tag&&IsClassTemplate(tag)&&tag->entity&&tag->entity->kind==EntityKind::Class?
             static_cast<const ClassEntity*>(tag->entity):nullptr;
         if(shape_owner) {
+            if(pe&&pe->type&&pe->type->introduced_by_using)
+                return imported_shape_value(v,h,pe->type,last.identifier);
             const auto shape=inert_shape_predicates_.find(pred);
             if(shape==inert_shape_predicates_.end()||pred->owner!=v->owner||tag->declared_in!=v->owner||
                pred->name!=first.identifier||pred->templ->head->count!=h->count||

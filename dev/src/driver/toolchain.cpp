@@ -2,6 +2,7 @@
 #include "preprocess/source/tu_dependency_facts.h"
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
+#include "driver/native_strict_constant_object.h"
 #include "driver/native_module_bmi.h"
 #include "driver/ordinary_module.h"
 #include "driver/native_module_bmi_json.h"
@@ -2321,6 +2322,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
+            std::vector<const sema::VariableEntity*> value_only_constants;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
             std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
@@ -2826,6 +2828,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->wide_signed_literal_negations+=result.wide_signed_literal_negations;
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
+                value_only_constants=std::move(result.value_only_constants);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
                 strict->lexical_loan_ends+=result.lexical_loan_ends;
@@ -3799,6 +3802,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 auto object_error=[&](const char* reason) {
                     strict->findings.push_back({"CXN0001",reason,path,0,0,true});
                 };
+                for(const auto* v:value_only_constants)
+                    if(!strict_constant_initializer(program,lowering.existing_variable_symbol(v),
+                            v->type->fundamental==FundamentalType::UnsignedInt,uint32_t(v->value.bits),*strict))
+                        object_error("inline constant lacks the checked read-only LowIR initializer");
                 for(const auto& tls:checked_tls) {
                     const auto sym=lowering.existing_variable_symbol(tls.variable);
                     if(sym>=program.symbols.size()) {object_error("checked private TLS identity has no actual LowIR symbol");continue;}
@@ -5189,8 +5196,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return fail("provisional allocation metadata: "+error);
                 strict.provisional_machine=true;
             }
-            if(!strict_elf_roundtrip(object,image,error))
+            if(!strict_constant_objects(object,strict))
+                return fail("inline constant differs from placed read-only definition");
+            native::object::ObjectFile readback;
+            if(!strict_elf_roundtrip(object,image,error,strict.inline_constants.empty()?nullptr:&readback))
                 return fail("native ELF verification failed: "+error);
+            if(!strict_constant_objects(readback,strict))
+                return fail("inline constant differs from decoded read-only definition");
+            strict.inline_constants_verified=strict.inline_constants.size();
             if(strict.empty_translation_unit) {
                 native::object::ObjectFile empty;
                 std::vector<uint8_t> reference;

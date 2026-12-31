@@ -84,6 +84,7 @@ struct NativeStrictScopeResult
     std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;
     std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::vector<NativeStrictTlsIdentity> checked_tls;
+    std::vector<const VariableEntity*> value_only_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;

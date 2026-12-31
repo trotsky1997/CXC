@@ -65,17 +65,24 @@
     }
     bool audit_inert_functions() {
         if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
-           iterator_traits_.empty()&&integral_guards_.empty()&&inert_shape_predicates_.empty())return true;
+           iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
+        for(const auto& [primary,projection]:enum_selectors_) {
+            const auto loc=primary->templ->definition->location;
+            if(!step(loc))return false;
+            if(!projection) {
+                unknown(loc,"missing checked enumeration transform specialization");return false;
+            }
+        }
         for(const auto& [primary,projection]:iterator_traits_) {
             if(!step(primary->templ->definition->location))return false;
             if(!projection.partial) {
                 unknown(primary->templ->definition->location,"missing checked pointer specialization of iterator traits");return false;
             }
         }
-        if(!inert_class_templates_.empty()||!iterator_traits_.empty()||!inert_shape_predicates_.empty())
+        if(!inert_class_templates_.empty()||!iterator_traits_.empty()||has_shape_declarations())
         for(const auto* cls:analyzer_.explicit_class_instantiations()) {
             if(!step(UINT32_MAX))return false;
-            if(cls&&(inert_shape_predicates_.contains(cls)||(cls->templ&&inert_shape_predicates_.contains(cls->templ->pattern)))) {
+            if(cls&&(shape_primary(cls)||(cls->templ&&shape_primary(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only shape predicate");return false;
             }
             if(cls&&(iterator_traits_.contains(cls)||(cls->templ&&iterator_traits_.contains(cls->templ->pattern)))) {
@@ -135,7 +142,7 @@
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
-            valid_shape=inert_shape_predicates_.empty()||shape_instance(key,entity);
+            valid_shape=!has_shape_declarations()||shape_instance(key,entity);
             return valid_traits&&valid_guard&&valid_shape;
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,
