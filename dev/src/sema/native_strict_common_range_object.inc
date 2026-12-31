@@ -26,28 +26,8 @@
            d.specifier.kind!=DeclSpecKind::Class)return false;
         const auto* w=d.specifier.class_specifier;
         const unsigned slot=stage<25?stage-23:stage==26?2:3;
-        if(!w||w->key!=TokenKind::KW_STRUCT||w->final||w->attributes||w->storage||w->pack||
-           w->members.size!=1+unsigned(slot>=2)||!plain_name(w->name)||w->name->qualified()||
-           !w->bases.empty()||w->has_base_clause)return false;
-        const auto* entry=graph_.names.find(owner,w->name->last().identifier);
-        const auto* b=entry?entry->tag:nullptr;
-        if(!b||!isolated_at(owner,b->ordinal)||entry->type!=b||entry->value||b->introduced_by_using||
-           b->kind!=BindingKind::Type||b->dependent||b->hidden||b->invisible||b->declared_in!=owner||
-           !b->entity||b->entity->kind!=EntityKind::Class||!binding_identity(b))return false;
-        const auto* c=static_cast<const ClassEntity*>(b->entity);
-        if(c->owner!=owner||c->key!=w->key||c->name!=b->name||c->name!=w->name->last().identifier||
-           !c->scope||c->scope->entity!=c||c->scope->kind!=ScopeKind::Class||c->scope->parent!=owner||
-           c->scope->directives||c->storage||c->templ||!c->complete||!c->empty||c->anonymous||c->dynamic||
-           c->polymorphic||c->dependent_bases||c->members||c->member_count||c->last_member||
-           c->user_declared_constructor||c->inherits_constructors||c->default_constructor||
-           c->copy_constructor||c->move_constructor||c->copy_assignment||c->move_assignment||
-           c->implicit_default_constructor||c->has_conversion_functions||c->bases||c->last_base||c->base_count||
-           c->pack||c->packed||c->may_alias||c->alignment_request||c->layout!=FactState::NotStarted||
-           !checked_type(c->type)||c->type->kind!=TypeKind::Class||ClassOf(c->type)!=c||c->type->cv||
-           c->type->target!=target_model::Target::Linux||c->type->transparent_union())return false;
-        const auto* dt=c->destructor;
-        if(!dt||dt->owner!=c->scope||!dt->implicit||!dt->trivial||dt->deleted||dt->used||
-           dt->definition_demanded||dt->demands||dt->demand_node)return false;
+        const auto* c=algorithm_callable(w,1+unsigned(slot>=2));
+        if(!c)return false;
         unsigned i=0;
         for(const auto* method:w->members) {
             if(!method||method->kind!=DeclKind::ConstrainedTemplate||!step(method->location)||

@@ -126,7 +126,8 @@
            v->initializer_pending||v->throwing_initializer||v->alignment_request||v->asm_gpr||graph_.symbol_attributes(v)||
            graph_.asm_label(v)||graph_.object_alias_index.find(v)!=PointerMap::kMissing)return false;
         const auto* cls=ClassOf(v->type);
-        if(endpoint)return !td&&access_value(b,n,v,cls,list);
+        if(endpoint)return !td&&(access_.phase==34?algorithm_object_value(b,n,v,cls,list):
+            access_value(b,n,v,cls,list));
         const auto* tag=cls&&td&&cls->templ?cls->templ->pattern:cls;
         const auto it=dispatch_tags_.find(tag);
         if(!tag||it==dispatch_tags_.end()||it->second.variable||tag->owner!=owner||

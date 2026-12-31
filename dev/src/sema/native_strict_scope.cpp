@@ -196,6 +196,25 @@ struct NativeStrictTemplateAudit {
         });
         return all?result:nullptr;
     }
+    // The first argument is a local decltype. Its placeholder need not
+    // be globally interned. Observe the alias entry directly and require
+    // its complete argument identity in the class cache as well.
+    static const Type* algorithm_alias_form(Analyzer& a,const AliasTemplateEntity* alias,
+                                           const ClassEntity* primary,const Type* output,std::size_t& budget) {
+        const auto slots=a.alias_specializations_.capacity();
+        if(slots>budget)return nullptr;
+        budget-=slots;
+        const Type* found=nullptr;
+        const bool complete=a.alias_specializations_.visit_bounded(slots,[&](const SpecializationKey& k,const Binding* result) {
+            if(k.primary!=alias)return true;
+            if(found||k.count!=2||!k.arguments||k.arguments[1]!=output||!result||!result->type||
+               result->type->kind!=TypeKind::Class||result->type->cv||
+               ClassOf(result->type)!=existing_family(a,primary,k.arguments,k.count))return false;
+            found=result->type;
+            return true;
+        });
+        return complete?found:nullptr;
+    }
     static bool pending_exception(const Analyzer& a,const FunctionEntity* f,const syntax::Expr* operand) {
         const auto i=a.noexcept_index_.find(f);
         if(i>=a.noexcepts_.size())return false;
@@ -1542,6 +1561,7 @@ class Check {
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_borrowed_range.inc"
 #include "sema/native_strict_common_range.inc"
+#include "sema/native_strict_algorithm_dispatch.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
@@ -3451,7 +3471,7 @@ class Check {
             switch(d->kind) {
             case DeclKind::Enum:{
                 const auto& en=static_cast<const EnumDecl&>(*d);
-                if(!inert_int_enum(en,item.lexical)&&!inert_alignment(en,item.lexical)&&
+                if(!algorithm_modes(en,item.lexical)&&!inert_int_enum(en,item.lexical)&&!inert_alignment(en,item.lexical)&&
                    !constant_choice(en,item.lexical))enum_declaration(en);
                 break;
             }
@@ -3464,6 +3484,7 @@ class Check {
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !multibyte_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !algorithm_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !access_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tiny_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3560,7 +3581,7 @@ class Check {
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
-                        if(!access_variable(s,item.lexical)&&!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
+                        if(!algorithm_value(s,item.lexical)&&!access_variable(s,item.lexical)&&!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
                            !table_declaration(s,i,item.lexical)&&!tiny_variable(s,item.lexical)&&
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
@@ -3577,6 +3598,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !algorithm_declaration(td,item.lexical)&&
                     !access_declaration(td,item.lexical)&&
                     !dormant_concept(td,item.lexical)&&
                     !sequence_declaration(td,item.lexical)&&

@@ -16,6 +16,7 @@
         struct Request {
             const Entity* primary;
             const Type *first,*second;
+            unsigned repeats=0;
         };
         std::unordered_map<const Entity*,Request> requests;
         std::unordered_set<const FunctionEntity*> methods;
@@ -164,7 +165,7 @@
            n->last().identifier!=access_.operations[side]->name)return nullptr;
         return call->arguments[0];
     }
-    const AliasTemplateEntity* endpoint_alias(const AliasDecl& d,const Scope* owner) {
+    const AliasTemplateEntity* endpoint_alias(const AliasDecl& d,const Scope* owner,unsigned count=1) {
         const auto* b=d.declared;
         if(!b||d.attributes||!d.name||b->kind!=BindingKind::TypeAlias||b->name!=d.name||b->declared_in!=owner||
            b->introduced_by_using||b->aligned_alias||!b->hidden||b->invisible||!b->entity||
@@ -174,7 +175,7 @@
         const auto* alias=static_cast<const AliasTemplateEntity*>(b->entity);
         const auto* h=alias->head;
         return entry&&entry->type==b&&!entry->value&&!entry->tag&&!entry->functions&&h&&h->parameters&&
-            h->count==1&&h->ordinal&&h->ordinal<b->ordinal&&h->parameters[0]&&!alias->discarded&&
+            h->count==count&&h->ordinal&&h->ordinal<b->ordinal&&h->parameters[0]&&!alias->discarded&&
             h->target==TemplateTarget::Type&&h->alias_requests!=UINT8_MAX?alias:nullptr;
     }
     bool endpoint_projection(const TemplateDecl& td,const Scope* owner) {
@@ -215,9 +216,9 @@
     }
     bool access_finish() {
         if(!access_.phase)return true;
-        if(access_.phase!=6&&access_.phase!=34)return false;
+        if((access_.phase!=6&&access_.phase!=34)||!algorithm_finish())return false;
         if(access_.phase==34) {
-            const unsigned claims[]={11,2,2,0,1};
+            const unsigned claims[]={11,2,alg_.next?4u:2u,0,1};
             for(unsigned i=0;i<5;++i)if(!access_.types[i]||access_.types[i]->head->alias_requests!=claims[i])
                 return false;
             for(const auto* v:access_.values) {
@@ -226,6 +227,7 @@
                 ++out_.constant_value_checks;
             }
         }
+        if(!algorithm_tags())return false;
         for(unsigned side=0;side<2;++side) {
             const auto* array=access_.operations[side];
             const auto* member=access_.operations[side+2];
@@ -240,7 +242,7 @@
                    b->ordinal!=f->definition_ordinal||!same_type(f->type,b->type))return false;
                 mask|=f==array?1u:f==member?2u:0u;
             }
-            const unsigned projections=access_.phase==6?0:side?2:4;
+            const unsigned projections=access_.phase==6?0:alg_.next?(side?3:8):side?2:4;
             if(mask!=3||access_.projections[side]->head->alias_requests!=projections)return false;
         }
         for(const auto* f:access_.methods)

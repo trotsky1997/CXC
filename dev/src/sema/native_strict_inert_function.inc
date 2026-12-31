@@ -250,6 +250,7 @@
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
+            if(!algorithm_specialization(key,entity)){valid_loan=false;return false;}
             if(access_demand(key.primary)||access_demand(entity)){valid_loan=false;return false;}
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
             if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
@@ -321,7 +322,7 @@
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
         }
-        if(!access_.requests.empty()) {
+        if(!access_.requests.empty()||(alg_.test&&alg_.actual!=0x38u)) {
             unknown(UINT32_MAX,"missing range formation during specialization audit");return false;
         }
         if(!loan_finish()) {

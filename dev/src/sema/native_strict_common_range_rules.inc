@@ -73,15 +73,15 @@
            !endpoint_qualified(n,source->parameters,c->owner,source->head->ordinal,1))return false;
         return sequence_id(n->last(),c,1)&&selector_written_type_arg(n->last().arguments[0],source->head->parameters[0]->name);
     }
-    bool endpoint_borrow(const Expr* e,const TemplateParameterEntity* p) {
+    bool endpoint_borrow(const Expr* e,const TemplateParameterEntity* p,bool repeated=false) {
         const auto* either=iterator_binary(bare(e),TokenKind::OP_LOR);
-        if(!either||!access_check(either->left,p->owner,RangeTest::Lvalue,p->type))return false;
+        if(!either||!access_check(either->left,p->owner,RangeTest::Lvalue,p->type,nullptr,repeated))return false;
         const auto* t=endpoint_type(either->right);
         const auto* n=invocation_name(t);
         if(!n||!invoke_component(n->last(),1)||!selector_written_type_arg(n->last().arguments[0],p->name)||
            !selector_written_type_arg(expected_id(either->left)->last().arguments[0],p->name))return false;
         const auto* strip=access_strip(t,p->owner,p->type,RangeStrip::CvRef);
-        return strip&&access_check(either->right,p->owner,RangeTest::Borrow,strip);
+        return strip&&access_check(either->right,p->owner,RangeTest::Borrow,strip,nullptr,repeated);
     }
     const Identifier* endpoint_index(const ParameterDeclaration* d,const TemplateParameterEntity* p,unsigned i) {
         if(!d||d->explicit_object||d->default_argument||d->specifiers.size!=1||!iterator_name(d->declarator,false)||

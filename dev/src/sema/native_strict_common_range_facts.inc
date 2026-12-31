@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Only concrete semantic cache entries tied to the checked type
 // expressions are reserved. No type, call or constraint is instantiated.
-    enum class RangeTest { Pointer,Same,Object,Lvalue,Integral,Borrow };
-    enum class RangeStrip { Pointer,Cv,CvRef };
+    enum class RangeTest { Pointer,Same,Object,Lvalue,Integral,Const,Borrow };
+    enum class RangeStrip { Pointer,Cv,CvRef,Reference };
     bool access_key(const SpecializationKey& key,const Entity* entity) {
         const auto it=access_.requests.find(entity);
         if(it==access_.requests.end())return false;
@@ -20,7 +20,7 @@
         }else {
             if(entity->kind!=EntityKind::Variable)return false;
             const auto* v=static_cast<const VariableEntity*>(entity);
-            if(!v->templ||v->templ->specialization_repeats||v->templ->demanded||v->templ->explicit_definition||
+            if(!v->templ||v->templ->specialization_repeats!=x.repeats||v->templ->demanded||v->templ->explicit_definition||
                (v!=access_.text&&!dormant_variable(key,v,key.count)))return false;
         }
         access_.requests.erase(it);
@@ -45,6 +45,8 @@
             if(it==remove_pointer_patterns_.end())return nullptr;
             member=it->second.member;
             if(!same_type(dependent_member_argument(a->type,cls,member),a->head->parameters[0]->type))return nullptr;
+        }else if(role==RangeStrip::Reference) {
+            if(!cls||!transform_mask(cls,transform_lref|transform_rref))return nullptr;
         }else {
             const auto it=cv_compositions_.find(cls);
             if(it==cv_compositions_.end()||it->second.ref_first!=(role==RangeStrip::CvRef))return nullptr;
@@ -75,22 +77,27 @@
         const auto* c=static_cast<const ClassEntity*>(type->entity);
         if(test==RangeTest::Pointer)return pointer_delegates_.contains(c)?v:nullptr;
         const auto it=unary_predicates_.find(c);
-        const auto role=UnaryPredicateKind::Lvalue;
+        const auto role=test==RangeTest::Const?UnaryPredicateKind::Const:UnaryPredicateKind::Lvalue;
         return it!=unary_predicates_.end()&&it->second.partial&&it->second.kind==role?v:nullptr;
     }
-    bool access_check(const Expr* expression,const Scope* scope,RangeTest test,const Type* a,const Type* b=nullptr) {
+    bool access_check(const Expr* expression,const Scope* scope,RangeTest test,const Type* a,const Type* b=nullptr,bool repeated=false) {
         const auto* n=expression&&!expression->facts&&!expression->adl_only?expected_id(expression):nullptr;
         if(!n||!a||!a->canonical||comparison_.owner!=loan_.primary->owner||
            comparison_.next!=Comparison::Done||bool(b)!=(test==RangeTest::Same))return false;
         const auto* v=test==RangeTest::Borrow?access_.permit:access_trait(n,scope,test);
         if(!v||n->components.empty()||n->last().identifier!=v->name)return false;
         if(test==RangeTest::Borrow&&(n->global||n->typename_keyword||n->dependent_qualifier||
-           n->components.size!=1||!sequence_id(n->last(),v,1)||scope->parent!=v->owner||
-           graph_.names.find(scope,v->name)))return false;
+           n->components.size!=1||!sequence_id(n->last(),v,1)||!element_lookup(scope,v->owner,v->name,n->location)))return false;
         const auto* first=a->canonical;
         const auto* second=b?b->canonical:nullptr;
         const auto* form=NativeStrictTemplateAudit::formed_flag(analyzer_,v,first,second);
-        return form&&access_.requests.emplace(form,EndpointFamily::Request{v,first,second}).second;
+        if(!form)return false;
+        auto [it,initial]=access_.requests.emplace(form,EndpointFamily::Request{v,first,second});
+        if(!repeated)return initial;
+        auto& r=it->second;
+        if(initial||r.primary!=v||r.first!=first||r.second!=second||r.repeats)return false;
+        ++r.repeats;
+        return true;
     }
     static const TypeId* endpoint_type(const Expr* e,unsigned index=0) {
         const auto* n=expected_id(e);
