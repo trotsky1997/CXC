@@ -685,7 +685,7 @@ class Check {
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c)||forwards_.contains(c);
+            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c);
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
             return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
@@ -734,6 +734,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
         if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
@@ -1358,6 +1359,7 @@ class Check {
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
+#include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
@@ -3383,6 +3385,7 @@ class Check {
                     !tag_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
+                    !unit_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&

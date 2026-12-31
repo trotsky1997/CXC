@@ -280,6 +280,7 @@
         for(const auto* f:methods)
             if(deferred_byte_operations_.contains(f)||!service_overloads(f,methods,decl.location))return false;
         for(const auto* f:methods)deferred_byte_operations_.insert(f);
+        unit_serviced_.insert(cls);
         ++out_.byte_service_class_checks;
         out_.byte_service_declaration_checks+=methods.size();
         ++out_.static_member_class_checks;
