@@ -8,7 +8,6 @@
 #include <bit>
 #include <algorithm>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -56,7 +55,9 @@ class Check {
             (symbol==allocation_->allocate||symbol==allocation_->release);
     }
     std::unordered_map<uint32_t,Boundary> boundaries_;
-    std::unordered_set<uint32_t> planned_;
+    // Selected plans precede block layout, so match per-target multiplicity
+    // here. Only the final MIR supplies the physical transfer order.
+    std::unordered_map<uint32_t,std::size_t> planned_;
     std::size_t work_remaining_=kWorkLimit;
     uint32_t instruction_=kNoInstruction;
     bool reject(const char* message) {
@@ -201,7 +202,7 @@ class Check {
             if(allocation_&&symbol_==allocation_->function&&
                 (!allocation_boundary(call.symbol)||planned_.count(call.symbol)))
                 return reject("provisional allocation ABI has extra or duplicate planned call");
-            planned_.insert(call.symbol);
+            ++planned_[call.symbol];
         }
         return true;
     }
@@ -228,7 +229,8 @@ class Check {
             return reject("provisional allocation has nonselected or potentially unwinding actual call");
         const auto* b=boundary(target);
         if(!b)return false;
-        if(!planned_.count(target)||inst.aux!=b->mask||inst.aux2!=b->stack_bytes||
+        auto planned=planned_.find(target);
+        if(planned==planned_.end()||!planned->second||inst.aux!=b->mask||inst.aux2!=b->stack_bytes||
            (narrow_arguments(inst)&~b->mask))
             return reject("actual final MIR call differs from selected outgoing ABI plan");
         const auto raw=b->stack_bytes;
@@ -255,6 +257,8 @@ class Check {
             if(target==allocation_->allocate)++allocation_calls_;else ++release_calls_;
             if(allocation_calls_>1||release_calls_>1)return reject("duplicate provisional allocation ABI call");
         }
+        --planned->second;
+        out_.transfers.calls.push_back({instruction_,target,inst.op==Op::TailJump});
         count_arguments(*b);++out_.calls;++out_.return_checks;
         return true;
     }
@@ -349,7 +353,12 @@ public:
         if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)) {
             if(allocation_&&symbol_==allocation_->function&&
                (allocation_calls_!=1||release_calls_!=1))reject("provisional allocation ABI plan and actual calls differ");
-            else ++out_.functions;
+            else if(out_.calls!=machine_.abi_calls.size())
+                reject("selected outgoing ABI plan lacks final MIR call");
+            else {
+                out_.transfers.owner=symbol_;
+                ++out_.functions;
+            }
         }
         return std::move(out_);
     }

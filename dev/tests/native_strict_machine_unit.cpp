@@ -46,6 +46,58 @@ void negative(const char* name,const Fixture& f,std::string_view expected) {
 }
 }
 int main() {
+    {Fixture f;f.code("caller",{0xe8,0,0,0,0,0xe9,0,0,0,0});
+     auto a=f.code("first",{0xc3}),b=f.code("second",{0xc3});
+     auto& relocs=f.object.sections[f.text].relocations;
+     relocs.push_back({6,R_X86_64_PLT32,b,-4});
+     relocs.push_back({1,R_X86_64_PLT32,a,-4});
+     // Generic structural observation alone cannot certify selected targets.
+     auto structural=positive("unbound-observation",f,3,4,2);
+     assert(!structural.transfer_plan_checks&&!structural.direct_transfer_checks);
+     for(auto& range:f.ranges)range.transfers.owner=range.lowir_symbol;
+     auto& calls=f.ranges[0].transfers.calls;
+     calls={{1,1,false,a},{9,2,true,b}};
+     auto proof=positive("bound-call-tail",f,3,4,2);
+     assert(proof.transfer_plan_checks==3&&proof.direct_transfer_checks==2);
+     relocs[1].symbol=b;
+     negative("different-owned-function",f,"differs from final MIR");
+     relocs[0].symbol=a;
+     negative("same-target-set-reversed",f,"differs from final MIR");
+     relocs[0].symbol=b;relocs[1].symbol=a;
+     calls[0].tail=true;
+     negative("call-replaced-by-tail",f,"differs from final MIR");
+     calls[0].tail=false;calls[0].target=2;
+     negative("wrong-lowir-target",f,"differs from final MIR");
+     calls[0].target=1;calls[0].object_symbol=b;
+     negative("wrong-placed-target",f,"differs from final MIR");
+     calls[0].object_symbol=a;calls[0].instruction=9;
+     negative("duplicate-mir-site",f,"transfer site or order");
+     calls[0].instruction=1;f.ranges[2].transfers.owner=UINT32_MAX;
+     negative("missing-bound-leaf",f,"plan ownership");
+     f.ranges[2].transfers.owner=2;f.ranges[1].transfers.owner=0;
+     negative("wrong-bound-owner",f,"plan ownership");
+     f.ranges[1].transfers.owner=1;calls.push_back({10,2,true,b});
+     negative("missing-emitted-transfer",f,"missing final MIR");
+     calls.resize(1);
+     negative("extra-emitted-transfer",f,"differs from final MIR");
+     calls.push_back({9,2,true,b});
+     auto alias=f.object.symbols[a];
+     alias.name=f.object.add_string("first_alias");
+     relocs[1].symbol=f.object.add_symbol(alias);
+     negative("same-entry-alias",f,"differs from final MIR");}
+    {Fixture f;auto self=f.code("self",{0xe8,0,0,0,0,0xc3});
+     f.ranges[0].transfers.owner=0;f.ranges[0].transfers.calls.push_back({4,0,false,self});
+     f.object.sections[f.text].relocations.push_back({1,R_X86_64_PLT32,self,-4});
+     positive("bound-recursion",f,1,2,1);}
+    {Fixture f;f.code("caller",{0xe8,1,0,0,0,0xc3});
+     auto callee=f.code("callee",{0xc3});
+     for(auto& range:f.ranges)range.transfers.owner=range.lowir_symbol;
+     f.ranges[0].transfers.calls.push_back({4,1,false,callee});
+     negative("raw-call-to-otherwise-valid-entry",f,"lacks MIR relocation");}
+    {Fixture f;f.code("local",{0x74,1,0x90,0xc3});
+     f.ranges[0].transfers.owner=0;
+     auto leaf=positive("bound-local-branch",f,1,3,1);
+     assert(leaf.transfer_plan_checks==1&&!leaf.direct_transfer_checks);}
     {Fixture f;f.code("division",{0x48,0x99,0x48,0xf7,0xfe,0xc3});
      negative("unproved-division-machine-shape",f,"unsupported");
      std::unordered_set<uint32_t> allowed{0},wrong{1};

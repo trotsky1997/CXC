@@ -3,15 +3,29 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 namespace lowir { struct Program; }
 namespace native {
 struct Function;
 class NativeProgramCandidateAbiBoundary;
+// The emitter reuses the Function storage. Preserve only validated final
+// MIR sites in block/encoding order, including repeated calls to one target.
+// Object placement later fills object_symbol from its existing symbol map.
+struct NativeStrictDirectCall {
+    uint32_t instruction,target;
+    bool tail;
+    uint32_t object_symbol=UINT32_MAX;
+};
+struct NativeStrictTransferPlan {
+    uint32_t owner=UINT32_MAX;
+    std::vector<NativeStrictDirectCall> calls;
+};
 struct NativeStrictAbiResult {
     std::string unsupported;
     uint32_t instruction=UINT32_MAX;
     std::size_t functions=0,calls=0,parameter_checks=0,return_checks=0;
     std::size_t register_arguments=0,stack_arguments=0,stack_argument_bytes=0;
+    NativeStrictTransferPlan transfers{};
     bool supported() const {return unsupported.empty();}
 };
 // Read actual final selected MIR, not a second call-classification pass.

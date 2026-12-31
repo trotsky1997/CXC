@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "native/object/native_strict_abi.h"
 #include <unordered_set>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,9 @@ struct NativeAllocationMachineIdentity;
 struct MachineFunctionRange {
     uint32_t lowir_symbol=UINT32_MAX, object_symbol=UINT32_MAX, section=0;
     uint64_t offset=0,size=0;
+    // Always populated (even for a leaf) by Strict object compilation.
+    // Standalone structural observations have no validated MIR owner.
+    NativeStrictTransferPlan transfers{};
 };
 struct NativeStrictTlsMachineAccess {
     uint32_t function,object_symbol;bool unsigned_value;std::size_t reads,writes;
@@ -21,6 +25,7 @@ struct NativeStrictMachineResult {
     uint64_t offset=0;
     std::size_t functions=0,instructions=0,code_bytes=0,branch_checks=0;
     std::size_t relocation_checks=0,section_checks=0,symbol_checks=0,tls_relocation_checks=0;
+    std::size_t transfer_plan_checks=0,direct_transfer_checks=0;
     bool supported() const {return unsupported.empty();}
 };
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile&,

@@ -59,7 +59,7 @@ struct Fixture {
         for(uint32_t i=0;i<sig.parameter_count&&i<6;++i)mask|=reg_bit(kArgGprs[i]);
         const uint32_t bytes=sig.parameter_count>6?(sig.parameter_count-6)*8:0;
         const auto result=sig.result.kind();
-        mir.abi_calls.push_back({target,result,result==TypeKind::Void?kNoReg:RAX,
+        mir.abi_calls.push_back({target,result,static_cast<Reg>(result==TypeKind::Void?kNoReg:RAX),
             static_cast<uint8_t>(result==TypeKind::Void?0:1),mask,bytes});
         auto& c=inst(tail?Op::TailJump:Op::Call,TypeKind::Void,{Operand::make_symbol(target)});
         c.aux=mask;c.aux2=bytes;
@@ -98,6 +98,23 @@ void bad(const char* name,Fixture& f,std::string_view expected) {
 }
 }
 int main() {
+    {Fixture f;auto s=f.define("caller",{},TypeKind::U32);
+     auto t=f.define("first",{},TypeKind::U32),u=f.define("second",{},TypeKind::U32);
+     f.entry(s);f.call(t);f.call(t);f.call(u,true);
+     // Plans predate block layout. Sites must follow the final MIR order.
+     std::swap(f.mir.abi_calls[0],f.mir.abi_calls[2]);
+     good("reordered-repeat-tail",f,3,0,0);
+     const auto proof=f.check();
+     const auto& calls=proof.transfers.calls;
+     assert(proof.transfers.owner==s&&calls.size()==3);
+     for(unsigned i=0;i<calls.size();++i)
+         assert(calls[i].instruction==i&&calls[i].target==(i==2?u:t)&&calls[i].tail==(i==2)&&
+                calls[i].object_symbol==UINT32_MAX);
+     f.mir.abi_calls[1].symbol=u;
+     bad("same-abi-wrong-multiplicity",f,"differs from selected");
+     f.mir.abi_calls[1].symbol=t;
+     f.mir.abi_calls.push_back(f.mir.abi_calls[0]);
+     bad("plan-without-mir",f,"lacks final MIR call");}
     {Fixture f;auto s=f.define("void",{},TypeKind::Void);f.entry(s);f.ret(TypeKind::Void);good("void-boundary",f,0,0,0);}
     {Fixture f;auto s=f.define("mixed",{TypeKind::I32,TypeKind::U32,TypeKind::U8,TypeKind::I32,TypeKind::U8,TypeKind::U32,TypeKind::I32,TypeKind::U8},TypeKind::U8);
      f.entry(s);f.ret(TypeKind::U8);good("incoming-six-reg-two-stack",f,0,6,2);}

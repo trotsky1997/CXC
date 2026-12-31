@@ -286,7 +286,23 @@ class Validator {
     }
     bool check_ranges() {
         std::unordered_set<uint32_t> lowir;
+        // A structural-only observation has no MIR ownership at all. Never
+        // accept a mixture of structural ranges and bound Strict ranges.
+        const bool bound=ranges_.front().transfers.owner!=kNone;
+        std::size_t remaining=kMaxEntries;
         for(const auto& r:ranges_) {
+            const auto& plan=r.transfers;
+            if(plan.owner!=(bound?r.lowir_symbol:kNone)||(!bound&&!plan.calls.empty())||
+               plan.calls.size()>remaining)
+                return reject("native machine MIR transfer plan ownership or budget",r.object_symbol,r.offset);
+            remaining-=plan.calls.size();
+            for(std::size_t i=0;i<plan.calls.size();++i) {
+                const auto& site=plan.calls[i];
+                if(site.instruction==kNone||site.target==kNone||!site.object_symbol||
+                   site.object_symbol>=object_.symbols.size()||
+                   (i&&site.instruction<=plan.calls[i-1].instruction))
+                    return reject("native machine final MIR transfer site or order",r.object_symbol,r.offset);
+            }
             if(r.lowir_symbol==kNone||!r.object_symbol||r.object_symbol>=object_.symbols.size()||
                !r.section||r.section>=object_.sections.size()||
                object_.sections[r.section].kind!=SectionKind::Text||!r.size||
@@ -380,6 +396,8 @@ class Validator {
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
         const uint64_t end=range.offset+range.size;
+        const bool bound=range.transfers.owner!=kNone;
+        const auto& calls=range.transfers.calls;
         if(allocation_&&range.lowir_symbol==allocation_->range.lowir_symbol) {
             const auto& expected=allocation_->range;
             if(allocation_seen_||range.object_symbol!=expected.object_symbol||range.section!=expected.section||
@@ -391,6 +409,16 @@ class Validator {
             while(ri<relocs.size()&&relocs[ri]->offset<end){++ri;++count;}
             if(count!=checked.relocations)
                 return reject("provisional allocation relocations differ from owned range",range.object_symbol,range.offset);
+            if(bound) {
+                // The exact provider validator above already checks both
+                // concrete instruction fields and the malloc/free symbols.
+                if(calls.size()!=2||calls[0].tail||calls[1].tail||calls[0].target==calls[1].target||
+                   calls[0].object_symbol!=allocation_->allocation_symbol||
+                   calls[1].object_symbol!=allocation_->release_symbol)
+                    return reject("provisional allocation final MIR transfers differ",range.object_symbol,range.offset);
+                out_.direct_transfer_checks+=2;
+                ++out_.transfer_plan_checks;
+            }
             allocation_seen_=true;
             out_.instructions+=checked.instructions;out_.code_bytes+=checked.bytes;
             out_.branch_checks+=checked.branches;++out_.functions;return true;
@@ -398,6 +426,7 @@ class Validator {
         std::vector<uint8_t> starts(static_cast<std::size_t>(range.size),0);
         std::vector<uint64_t> local_targets;
         Transfer final=Transfer::None;
+        std::size_t next_call=0;
         for(uint64_t at=range.offset;at<end;) {
             starts[at-range.offset]=1;
             if(const auto next=tls_sequence(sec,range,at,end,relocs,ri)) {at=next;final=Transfer::None;continue;}
@@ -410,6 +439,18 @@ class Validator {
                    decoded.displacement_width!=4||reloc.offset!=decoded.displacement||
                    !relocation_target(reloc)||decoded.relative!=0)
                     return reject("native machine relocation not a closed direct transfer field",range.object_symbol,reloc.offset);
+                if(bound) {
+                    // The object writer emits a PLT32 fixup naming the exact
+                    // function, even for a local call. Address-equivalent
+                    // aliases and section-relative substitutes are not proof.
+                    const auto owner=symbols_.find(reloc.symbol);
+                    if(next_call==calls.size()||owner==symbols_.end()||reloc.type!=R_X86_64_PLT32||
+                       calls[next_call].target!=owner->second->lowir_symbol||
+                       calls[next_call].object_symbol!=reloc.symbol||
+                       calls[next_call].tail!=(decoded.transfer==Transfer::Jump))
+                        return reject("native machine direct transfer differs from final MIR",range.object_symbol,at);
+                    ++next_call;
+                }
                 ++ri;++out_.branch_checks;
                 if(ri<relocs.size()&&relocs[ri]->offset<decoded.next)
                     return reject("native machine multiple relocation sites in instruction",range.object_symbol,relocs[ri]->offset);
@@ -420,6 +461,8 @@ class Validator {
                 if(target<0 || uint64_t(target)>=sec.size)
                     return reject("native machine branch leaves executable section",range.object_symbol,at);
                 const auto to=uint64_t(target);
+                if(bound&&(decoded.transfer==Transfer::Call||to<range.offset||to>=end))
+                    return reject("native machine nonlocal transfer lacks MIR relocation",range.object_symbol,at);
                 if(decoded.transfer==Transfer::Call) {
                     if(!entries_.count(entry_key(range.section,to)))
                         return reject("native machine call target lacks owned function entry",range.object_symbol,at);
@@ -432,10 +475,16 @@ class Validator {
             final=decoded.transfer;++out_.instructions;out_.code_bytes+=decoded.next-at;
             at=decoded.next;
         }
+        if(next_call!=calls.size())
+            return reject("native machine missing final MIR direct transfer",range.object_symbol,end);
         for(auto target:local_targets)if(!starts[target-range.offset])
             return reject("native machine branch target not an instruction boundary",range.object_symbol,target);
         if(final!=Transfer::Return&&final!=Transfer::Jump)
             return reject("native machine function can fall through its owned range",range.object_symbol,end);
+        if(bound) {
+            out_.direct_transfer_checks+=next_call;
+            ++out_.transfer_plan_checks;
+        }
         ++out_.functions;return true;
     }
 public:

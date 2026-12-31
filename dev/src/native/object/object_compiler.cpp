@@ -200,6 +200,7 @@ private:
 	std::vector<uint32_t> object_symbol_;
 	std::vector<uint32_t> by_name_; // NameId -> non-local object symbol
 	std::vector<CodeRange> ranges_;
+	std::vector<NativeStrictTransferPlan> strict_transfers_;
 	std::vector<PendingRelocation> pending_;
 	std::vector<uint32_t> grouped_; // image symbols with their own COMDAT section
 	// Host EH tables: per function, the pools, the DW.ref cells (target
@@ -638,7 +639,7 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         }
         if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
             throw BackendError("candidate own provider ABI identity");
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
+        auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
         if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
@@ -649,6 +650,7 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         stats_.abi_stack_argument_bytes+=proof.stack_argument_bytes;
         if(!proof.supported())
             throw BackendError(std::string("unsupported native ABI proof for ")+program_.spelling(program_.symbols[symbol].name)+": "+proof.unsupported);
+        strict_transfers_.push_back(std::move(proof.transfers));
     };
 	if (!stats_.clocks && !stats_.census)
 	{
@@ -1726,7 +1728,14 @@ void ObjectCompiler::finish(ObjectFile& out)
         if(symbol<program_.symbols.size()&&symbol<object_symbol_.size()&&object_symbol_[symbol])
             stats_.program_layout_object_symbol=object_symbol_[symbol];
     }
-    for(const auto& range:ranges_) {
+    // Bind by emission index before pruning. A synthesized or missing range
+    // cannot shift the ABI transcript onto another retained function.
+    if(stats_.strict_machine&&strict_transfers_.size()!=ranges_.size())
+        throw BackendError("native Strict emitted range lacks final MIR transfer plan");
+    for(std::size_t i=0;i<ranges_.size();++i) {
+        const auto& range=ranges_[i];
+        if(stats_.strict_machine&&strict_transfers_[i].owner!=range.symbol)
+            throw BackendError("native Strict emitted range and final MIR owner differ");
         if(range.dropped) {
             if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
@@ -1735,6 +1744,17 @@ void ObjectCompiler::finish(ObjectFile& out)
         if(stats_.strict_machine||stats_.selected_caller_abi.observed())
             stats_.retained_machine_ranges.push_back({range.symbol,object_symbol(range.symbol),
                 range.section,range.base,range.end-range.start});
+        if(stats_.strict_machine) {
+            auto& plan=strict_transfers_[i];
+            for(auto& call:plan.calls) {
+                // A missing fixup must not be repaired by creating a symbol.
+                if(call.target>=program_.symbols.size()||call.target>=object_symbol_.size()||
+                   !object_symbol_[call.target])
+                    throw BackendError("native Strict final MIR target lacks placed object identity");
+                call.object_symbol=object_symbol_[call.target];
+            }
+            stats_.retained_machine_ranges.back().transfers=std::move(plan);
+        }
     }
 	stats_.sections = out.sections.size() - 1;
 	stats_.symbols = out.symbols.size() - 1;
