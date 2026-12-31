@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Match the policy aliases, bounded payload and the single backing store
 // of the non-emitted character specialization. Do not query its layout.
+#include "sema/native_strict_string_layout.inc"
     bool string_member_alias(const ClassEntity* c,const Decl* d,const Binding* b,unsigned i) {
         if(!d||!b||unit_alias(d,c)!=b||!step(d->location)||!checked_type(b->type)||
            !same_type(b->type,b->entity->type))return false;
@@ -103,7 +104,7 @@
            c->member_count!=1||!c->members||c->members->next||c->members_initialized||
            !c->user_declared_constructor||c->inherits_constructors||c->contains_volatile_or_union||
            c->base_count||c->bases||c->dependent_bases||c->pack||c->packed||c->may_alias||c->alignment_request||
-           c->layout!=FactState::NotStarted||!checked_type(c->type)||c->type->cv||ClassOf(c->type)!=c||
+           !checked_type(c->type)||c->type->cv||ClassOf(c->type)!=c||
            c->type->target!=target_model::Target::Linux||f->pattern!=s.primary||!f->explicit_specialization||
            f->definition_state!=FactState::Done||f->dependent||f->partial||f->explicit_instantiation||
            f->extern_instantiation||f->role!=TemplateRole::Specialization||f->definition||f->head||
@@ -112,7 +113,7 @@
         if(!s.first)s.first=n->last().location;
         s.point=unit_point(c);
         if(!s.point||!isolated_at(owner,s.point)||f->specialization_location!=s.first||
-           (s.abi_type&&s.abi_type!=c)||!string_fields(c,w))return false;
+           (s.abi_type&&s.abi_type!=c)||!string_fields(c,w)||!string_cached_layout(c))return false;
         s.narrow=c;s.written=w;
         return string_members();
     }

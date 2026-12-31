@@ -3570,6 +3570,7 @@ class Check {
             }
             case DeclKind::Class:
                 observe_completed_class(static_cast<const ClassDecl&>(*d),item.lexical);
+                observe_string_member(static_cast<const ClassDecl&>(*d),item.lexical);
                 if(!string_access_decl(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !sc_declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3760,7 +3761,8 @@ class Check {
                 else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 break;}
             case DeclKind::StaticAssert:
-                if(!position_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                if(!string_layout_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                   !position_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !sc_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !projection_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&

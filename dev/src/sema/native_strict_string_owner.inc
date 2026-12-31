@@ -100,7 +100,8 @@
         if(s.narrow) {
             if(!s.alias||!s.abi||s.abi_type!=s.narrow||s.primary!=s.forward||s.keys!=3||
                !wide_owner_.pattern||!wide_owner_.checked||!string_operators_.finished||!parsing_.finished||
-               !strings_.finished||!string_fp_.audited||!string_heap()||!string_incoming())return false;
+               !strings_.finished||!string_fp_.audited||!string_heap()||!string_incoming()||
+               !string_layout_finish())return false;
             auto& absent=out_.dormant_string_functions;
             for(const auto* f:s.methods)if(f)absent.push_back(f);
             for(const auto* f:string_operators_.roots)absent.push_back(f);
@@ -227,7 +228,7 @@
         if(!s.narrow&&(c!=s.abi_type||c->complete||c->scope||c->layout!=FactState::NotStarted||
            f->definition_state!=FactState::NotStarted||f->explicit_specialization||f->dependent_repeats))return false;
         if(s.narrow) {
-            if(c!=s.narrow||!s.alias||f->dependent_repeats!=1u+unsigned(s.abi!=nullptr))return false;
+            if(c!=s.narrow||!s.alias||f->dependent_repeats!=1u+unsigned(s.abi!=nullptr)+narrow_layout_.requests)return false;
             if(key.count==1) {
                 if((s.keys&1)||key.arguments==f->arguments||!same_type(key.arguments[0],f->arguments[0]))return false;
                 s.keys|=1;
