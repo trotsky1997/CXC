@@ -5,9 +5,29 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 from native_strict_new_types_cli import check, loadable
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdk"))
+from native_self_bootstrap import checked_shared_declarations
+
+
+def verify_counts(summary):
+    require = checked_shared_declarations
+    check(require(summary) and not require(dict(summary, dormantSharedExtra=0)) and
+          not require(dict(summary, emptyTranslationUnit=True)), "shared owner report")
+    for key in summary:
+        if not key.startswith(("dormantCount", "dormantShared")):
+            continue
+        check(not require({k: v for k, v in summary.items() if k != key}), key)
+        for bad in (True, -1, "0", summary[key] + 1):
+            check(not require({**summary, key: bad}), key)
+    no_counts = dict.fromkeys((k for k in summary if k.startswith("dormantCount")), 0)
+    no_owners = dict.fromkeys((k for k in summary if k.startswith("dormantShared")), 0)
+    check(not require({**summary, **no_counts}), "owners without counters")
+    check(require({**summary, **no_owners}) and require({**summary, **no_owners, **no_counts}), "count only")
 
 
 def main():
@@ -86,6 +106,7 @@ def main():
               and not summary["abiCalls"], name)
         keys = ("Functions", "Formations", "Requests", "AliasRequests", "NotLowered")
         check(tuple(summary["dormantShared"+k] for k in keys) == (71, 15, 53, 11, 71), name)
+        verify_counts(summary)
         check(loadable(products[0]) == loadable(products[1]), name)
         data = json.loads(deps.read_text())
         check(data["accepted"] and data["complete"] and data["target"] == "linux-x64", name)

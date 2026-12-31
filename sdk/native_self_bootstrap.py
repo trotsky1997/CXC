@@ -1421,6 +1421,34 @@ def checked_unused_terminators(s):
     return (not keys or (keys==set(fields) and "emptyTranslationUnit" not in s and
             all(type(s[k]) is int for k in fields) and 0<s[fields[0]]==s[fields[1]]<=1<<18))
 
+def checked_throw_declarations(s):
+    fields = ("dormantThrowHelpers", "dormantThrowConstructors", "dormantThrowAbsent")
+    if ({k for k in s if k.startswith("dormantThrow")} != set(fields)
+            or any(type(s[k]) is not int for k in fields)):
+        return False
+    actual = tuple(s[k] for k in fields)
+    return actual == (0, 0, 0) or ("emptyTranslationUnit" not in s and actual == (1, 1, 2))
+
+
+def checked_shared_declarations(s):
+    # Control counts may be included without shared ownership. The reverse
+    # requires the exact control declarations and all of their absence checks.
+    count = tuple("dormantCount" + field for field in (
+        "Functions", "Edges", "Links", "Atomics", "Callbacks", "NotLowered", "LimitAbsent"))
+    shared = tuple("dormantShared" + field for field in (
+        "Functions", "Formations", "Requests", "AliasRequests", "NotLowered"))
+    fields = count + shared
+    if ({k for k in s if k.startswith(("dormantCount", "dormantShared"))} != set(fields)
+            or any(type(s[k]) is not int for k in fields)):
+        return False
+    counters = tuple(s[k] for k in count)
+    owners = tuple(s[k] for k in shared)
+    if counters == (0,) * len(count):
+        return owners == (0,) * len(shared)
+    return ("emptyTranslationUnit" not in s and counters == (12, 9, 8, 4, 2, 12, 1)
+            and owners in ((0,) * len(shared), (71, 15, 53, 11, 71)))
+
+
 def checked_unique_declarations(s):
     fields=("dormantUniqueFunctions","dormantUniqueFormations","dormantUniqueKeys","dormantUniqueNotLowered")
     keys={k for k in s if k.startswith("dormantUnique")}
@@ -1474,6 +1502,7 @@ def checked_borrowed_table(s):
 def checked_evidence(policy,s,diag,dep,source,obj):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
+            not checked_shared_declarations(s) or not checked_throw_declarations(s) or
             not checked_unique_declarations(s) or not checked_float_predicates(s) or
             not checked_view_methods(s) or not checked_decimal_methods(s) or not checked_borrowed_table(s)):
         return False

@@ -150,6 +150,7 @@ struct NativeStrictScopeResult
     std::size_t dormant_shared_forms=0,dormant_shared_requests=0,dormant_shared_alias_requests=0;
     std::vector<const FunctionEntity*> dormant_unique_functions;
     std::size_t dormant_unique_formations=0,dormant_unique_keys=0;
+    const FunctionEntity *dormant_throw_helper=nullptr,*dormant_throw_constructor=nullptr;
     std::vector<const FunctionEntity*> dormant_count_functions;
     const VariableEntity* dormant_count_limit=nullptr;
     std::size_t dormant_count_edges=0,dormant_count_links=0,dormant_count_atomics=0,dormant_count_callbacks=0;

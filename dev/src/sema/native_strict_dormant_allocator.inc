@@ -8,6 +8,7 @@
         const Scope *detail=nullptr,*api=nullptr;
         const FunctionEntity *limit=nullptr,*build=nullptr,*allocate=nullptr,*release=nullptr;
         const ClassEntity *type=nullptr,*traits=nullptr,*partial=nullptr,*rebind=nullptr;
+        const ClassEntity* length_error=nullptr;
         const ClassEntity* concrete=nullptr;
         const FunctionEntity *initialized=nullptr,*create=nullptr,*convert=nullptr;
         const FunctionEntity *caller=nullptr,*concrete_default=nullptr;
@@ -394,8 +395,10 @@
            !plain_name(x.type[0].name)||x.type[0].name->qualified())return false;
         const auto* q=graph_.names.find(alloc_.api,x.type[0].name->last().identifier);
         const auto* tag=q?q->tag:nullptr;
-        return tag&&tag->entity&&tag->entity->kind==EntityKind::Class&&
-            interfaces_.contains(static_cast<const ClassEntity*>(tag->entity));
+        if(!tag||!tag->entity||tag->entity->kind!=EntityKind::Class||
+           !interfaces_.contains(static_cast<const ClassEntity*>(tag->entity)))return false;
+        alloc_.length_error=static_cast<const ClassEntity*>(tag->entity);
+        return true;
     }
     bool alloc_methods(const ClassEntity* c,const ClassSpecifier* w,const TemplateParameterEntity* p) {
         const auto* make=alloc_function(w->members[14],c->scope,0,1,false,false,false,false,true);

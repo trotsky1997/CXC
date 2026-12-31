@@ -2733,6 +2733,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique,dormant_shared;
+            const sema::FunctionEntity *dormant_throw=nullptr,*throw_ctor=nullptr;
             std::vector<const sema::FunctionEntity*> dormant_counts;
             const sema::VariableEntity* dormant_count_limit=nullptr;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
@@ -3355,6 +3356,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_unique_functions+=dormant_unique.size();
                 strict->dormant_unique_formations+=result.dormant_unique_formations;
                 strict->dormant_unique_keys+=result.dormant_unique_keys;
+                dormant_throw=result.dormant_throw_helper;
+                throw_ctor=result.dormant_throw_constructor;
+                strict->dormant_throw_helpers+=dormant_throw!=nullptr;
+                strict->dormant_throw_constructors+=throw_ctor!=nullptr;
                 dormant_counts=std::move(result.dormant_count_functions);
                 dormant_count_limit=result.dormant_count_limit;
                 strict->dormant_count_functions+=dormant_counts.size();
@@ -3633,6 +3638,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_float_absent+=unique.size();
+            }
+            if(strict&&(dormant_throw||throw_ctor)) {
+                bool closed=dormant_throw&&throw_ctor&&dormant_throw!=throw_ctor&&
+                    !dormant_throw->odr_use_observations&&throw_ctor->odr_use_observations==1&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* f:{dormant_throw,throw_ctor})
+                    if(!f||f->used||f->definition_demanded||lowering.has_function_entry(f)||
+                       lowering.existing_function_symbol(f)!=lowir::kNoId)closed=false;
+                for(const auto& def:emitted)if(def.entity==dormant_throw||def.entity==throw_ctor)closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","inactive throw or exception constructor acquired a physical demand",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_throw_absent+=2;
             }
             if(strict&&(!dormant_counts.empty()||dormant_count_limit)) {
                 // Three of the nine sites call the trap builtin. The

@@ -27,8 +27,14 @@ class Declarations {
     const FunctionEntity* delete_provider_=nullptr;
     const ClassEntity* deletion_root_=nullptr;
     bool deletion_observed_=false;
-    bool materialized_=false;
+    const FunctionEntity* materialized_=nullptr;
     uint32_t demand_=UINT32_MAX;
+    bool multiple_=false;
+    void note_demand(const FunctionEntity* f,uint32_t loc) {
+        if(!invoked(f))return;
+        if(materialized_)multiple_|=materialized_!=f;
+        else {materialized_=f;demand_=loc;}
+    }
     static bool token(const DeclSpecifier& sp,TokenKind k) {
         return sp.kind==DeclSpecKind::Keyword&&sp.keyword==k&&!sp.operand;
     }
@@ -98,7 +104,7 @@ class Declarations {
                !f->definition_location||f->definition_ordinal<=b->ordinal)return false;
             if(!later_)later_=f;
         }
-        if(invoked(f)&&!materialized_){materialized_=true;demand_=w->name->location;}
+        note_demand(f,w->name->location);
         return found;
     }
     bool special_name(const SpecialMemberDecl& d,const ClassEntity* c,bool ctor) {
@@ -430,7 +436,11 @@ public:
     explicit Declarations(Source& source):s(source) {}
     bool active() const {return !seen_.empty();}
     bool contains(const ClassEntity* c) const {return seen_.contains(c);}
-    void finish() {
+    bool default_target(const ClassEntity* c,const FunctionEntity* f) const {
+        const auto it=seen_.find(c);
+        return f&&it!=seen_.end()&&it->second.create==f&&f==materialized_&&!multiple_;
+    }
+    void finish(const FunctionEntity* accounted) {
         // Also reject materializations recorded in bodies not reached by
         // the current runtime root walk. A deferred demand is not a proof.
         if(delete_provider_&&!s.inert_new_providers_.contains(delete_provider_))
@@ -438,7 +448,7 @@ public:
         if(deletion_root_&&!deletion_observed_)
             s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
         if(later_)s.unknown(later_->definition_location-1,"out-of-line constructor lacks an independent body proof");
-        if(materialized_)s.unknown(demand_,"member demand on declaration-only interface requires a runtime proof");
+        if(materialized_&&(multiple_||accounted!=materialized_))s.unknown(demand_,"member demand on declaration-only interface requires a runtime proof");
     }
     bool declaration(const ClassDecl& d,const Scope* owner) {
         if(s.summaries_||s.unexpected_enrolled_||s.expected_provider_witness_||s.allocation_role_||
@@ -471,7 +481,7 @@ public:
         }else if(!message_interface(r,*w,base))return false;
         if(!deletion_layout(c,base,w->members.size))return false;
         for(const auto* f:{c->copy_constructor,c->move_constructor,c->copy_assignment,c->move_assignment})
-            if(invoked(f)&&!materialized_){materialized_=true;demand_=d.location;}
+            note_demand(f,d.location);
         if(!seen_.emplace(c,r).second)return false;
         ++s.out_.lookup_identity_checks;
         return true;

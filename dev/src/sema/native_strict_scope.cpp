@@ -911,7 +911,8 @@ class Check {
         return true;
     }
     void check_inert_demands() {
-        interfaces_.finish();
+        if(!throw_finish())unknown(UINT32_MAX,"unaccounted exception construction or throw helper use");
+        interfaces_.finish(out_.dormant_throw_constructor);
         if(!rounding_prepare()) {
             unknown(UINT32_MAX,"unproved selected decimal rounding algorithms");return;
         }
@@ -941,6 +942,9 @@ class Check {
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
                 // Only a direct projection with independently reconciled
                 // pre-deduplication uses may consume a root demand here.
+                if(root&&node->call&&f==out_.dormant_throw_constructor&&node==f->demand_node) {
+                    node=node->next;continue;
+                }
                 if(root&&node->call&&view_projected_.contains(f)){node=node->next;continue;}
                 if(numeric_methods_.contains(f)&&!static_scalar_members_.contains(f)) {
                     unknown(UINT32_MAX,"runtime use of a declaration-only numeric trait");return;
@@ -1577,6 +1581,7 @@ class Check {
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
 #include "sema/native_strict_inline_owner.inc"
+#include "sema/native_strict_dormant_throw.inc"
 #include "sema/native_strict_unused_noreturn.inc"
 #include "sema/native_strict_ordering.inc"
 #include "sema/native_strict_enum_bitwise.inc"
@@ -3546,6 +3551,7 @@ class Check {
                 const auto& f=static_cast<const FunctionDecl&>(*d);
                 observe_allocation_role(f.declared,f.declarator);
                 const auto* entity=function(f.declared);
+                if(entity&&entity->noreturn&&throw_helper(f,entity,item.lexical))break;
                 if(entity && !explicit_abi_supported(entity)) {
                     unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");break;
                 }

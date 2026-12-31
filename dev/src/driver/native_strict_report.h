@@ -283,6 +283,7 @@ struct NativeStrictReport {
     std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
     std::size_t dormant_exception_functions=0,dormant_exception_edges=0,dormant_exception_not_lowered=0;
+    std::size_t dormant_throw_helpers=0,dormant_throw_constructors=0,dormant_throw_absent=0;
     std::size_t dormant_count_functions=0,dormant_count_edges=0,dormant_count_links=0;
     std::size_t dormant_count_atomics=0,dormant_count_callbacks=0,dormant_count_not_lowered=0,dormant_count_limit_absent=0;
     std::size_t dormant_shared_functions=0,dormant_shared_forms=0,dormant_shared_requests=0;
@@ -468,6 +469,8 @@ struct NativeStrictReport {
     }
     bool source_accepted() const { return findings.empty() && byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
+        ((!dormant_throw_helpers&&!dormant_throw_constructors&&!dormant_throw_absent)||
+         (!empty_translation_unit&&dormant_throw_helpers==1&&dormant_throw_constructors==1&&dormant_throw_absent==2)) &&
         ((!dormant_count_functions&&!dormant_count_edges&&!dormant_count_links&&!dormant_count_atomics&&
           !dormant_count_callbacks&&!dormant_count_not_lowered&&!dormant_count_limit_absent)||
          (!empty_translation_unit&&dormant_count_functions==12&&dormant_count_edges==9&&
@@ -1365,6 +1368,9 @@ struct NativeStrictReport {
             << ",\"dormantSearchFunctions\":" << dormant_search_functions
             << ",\"dormantSearchEdges\":" << dormant_search_edges
             << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered
+            << ",\"dormantThrowHelpers\":" << dormant_throw_helpers
+            << ",\"dormantThrowConstructors\":" << dormant_throw_constructors
+            << ",\"dormantThrowAbsent\":" << dormant_throw_absent
             << ",\"dormantCountFunctions\":" << dormant_count_functions
             << ",\"dormantCountEdges\":" << dormant_count_edges
             << ",\"dormantCountLinks\":" << dormant_count_links
