@@ -1,5 +1,6 @@
 #include "lowir_slot_init_partitions.hpp"
 #include "native_strict_pair_lowir.hpp"
+#include "native_strict_integral_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -476,6 +477,9 @@ namespace {
 struct PairTransfer {
     std::vector<uint32_t> reads;
     uint32_t write=kNoId;
+    // A word-output call writes one field only. The return of its body
+    // must read the very same field. Unused in the pair-only path.
+    uint32_t read_member=kNoId,write_member=kNoId;
 };
 LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
     const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {},
@@ -691,6 +695,15 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                             mask|=field_facts[first+k].bit;
                         return true;
                     };
+                    const auto member=[&](uint32_t id,uint64_t& mask) {
+                        if(id==kNoId)return true;
+                        if(id>=field_facts.size())return false;
+                        if(field_facts[id].partition==p)mask|=field_facts[id].bit;
+                        return true;
+                    };
+                    if(!member(pair->read_member,node.use_mask)||!member(pair->write_member,node.kill)) {
+                        fail("output transfer lacks its exact field fact",id);return out;
+                    }
                     for(auto read:pair->reads)if(!both(read,node.use_mask)) {
                         fail("pair read lacks both initialization facts",id);return out;
                     }
@@ -770,6 +783,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 } // namespace
 
 #include "native_strict_pair_lowir.inc"
+#include "native_strict_integral_lowir.inc"
 
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
