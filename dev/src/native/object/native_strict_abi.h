@@ -12,7 +12,8 @@ class NativeProgramCandidateAbiBoundary;
 // Supplied only for a complete, independently checked owner set. A count
 // here is the number of guarded LowIR sites for this symbol. It cannot
 // itself establish a divisor is nonzero or a variable shift in bounds.
-enum class NativeStrictArithmeticRole : uint8_t { Value,WordOutput,PairOutput,Aggregate };
+enum class NativeStrictArithmeticRole : uint8_t { Value,WordOutput,PairOutput,Aggregate,
+    ByteScalar,ByteText,ByteRecord,ByteAggregate };
 struct NativeStrictArithmeticFunction {
     uint32_t symbol;
     NativeStrictArithmeticRole role;
@@ -20,6 +21,8 @@ struct NativeStrictArithmeticFunction {
 };
 struct NativeStrictArithmeticAbi {
     std::vector<NativeStrictArithmeticFunction> functions;
+    // One closed domain per object. No authority to admit arbitrary pointers.
+    bool byte_domain=false;
 };
 struct NativeStrictArithmeticPlan;
 // The emitter reuses the Function storage. Preserve only validated final

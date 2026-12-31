@@ -10,6 +10,7 @@
            machine_.insts.empty()||machine_.insts.size()>4096||machine_.bindings.size()>4096||
            machine_.jump_targets.size()>4096)return false;
         for(const auto& f:arithmetic_->functions) {
+            if(arithmetic_->byte_domain!=(f.role>=Role::ByteScalar))return false;
             if(f.symbol>=program_.symbols.size()||
                program_.symbols[f.symbol].kind!=lowir::SymbolKind::FunctionDefinition||
                !arithmetic_owners_.emplace(f.symbol,f).second)return false;
@@ -34,6 +35,7 @@
     }
     bool arithmetic_signature(uint32_t symbol,const lowir::Signature& sig) const {
         const auto fi=arithmetic_owners_.find(symbol);
+        if(arithmetic_->byte_domain)return fi!=arithmetic_owners_.end()&&byte_signature(fi->second,sig);
         if(fi==arithmetic_owners_.end()||!sig.parameter_count||sig.parameter_count>6)return false;
         const auto& meta=program_.symbols[symbol].metadata;
         const auto role=fi->second.role;
@@ -67,8 +69,8 @@
         case Role::PairOutput:
             return sig.result==u8&&(n==3||n==4)&&args[0].type==u8&&is_pair(args[1])&&
                    (n==3||is_pair(args[2]))&&args[n-1].type==Type::pointer(8);
+        default:return false;
         }
-        return false;
     }
     static bool reg_is(const Operand& op,Reg r) {return op.is_reg()&&op.reg==r;}
     static bool saved(Reg r) {return is_gpr(r)&&(kCalleeSavedGprs&reg_bit(r));}
@@ -144,6 +146,15 @@
             return reject("missing arithmetic object symbol spelling");
         plan->name.append(program_.spelling(name),program_.names.length(name));
         if(plan->name.find('\0')!=std::string::npos)return reject("invalid arithmetic object symbol");
+        if(arithmetic_->byte_domain) {
+            plan->weak=s.metadata.binding==ir_model::SBM_WEAK;
+            if(!byte_mir(*plan,*body))return reject("incomplete byte record, ABI lane or text ownership");
+            plan->insts=m.insts;plan->blocks=m.blocks;plan->jump_targets=m.jump_targets;
+            plan->stack_size=m.stack_size;plan->preserve_mask=m.preserve_mask;
+            out_.transfers.arithmetic=std::move(plan);
+            instruction_=kNoInstruction;
+            return true;
+        }
         const auto& v=m.insts;
         const auto output=role==Role::WordOutput||role==Role::PairOutput;
         const bool helper=role==Role::Aggregate;

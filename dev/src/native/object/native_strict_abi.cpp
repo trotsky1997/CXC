@@ -79,6 +79,7 @@ class Check {
     std::unordered_map<int32_t,uint32_t> pair_inputs_;
     std::unordered_set<int32_t> pair_homes_;
 #include "native/object/native_strict_arithmetic_mir.inc"
+#include "native/object/native_strict_byte_mir.inc"
     bool reject(const char* message) {
         if(out_.unsupported.empty()) {
             out_.unsupported=message;out_.instruction=instruction_;
@@ -117,13 +118,15 @@ class Check {
             reject("selected provider own ABI signature outside exact Course boundary");return nullptr;
         }
         const bool pair_return=integer_pair(sig.result,sig.boundary.result_classes);
+        const bool bytes=arithmetic_&&arithmetic_->byte_domain;
+        const bool small=bytes&&byte_result(sig);
         if(sig.parameter_count>kMaxParameters||
            sig.first_parameter>program_.parameters.size()||
            sig.parameter_count>program_.parameters.size()-sig.first_parameter||
-           (!pair_return&&!(external&&alloc&&sig.result==Type::pointer(8))&&!closed_scalar(sig.result,true))||
+           (!pair_return&&!small&&!((bytes||(external&&alloc))&&sig.result==Type::pointer(8))&&!closed_scalar(sig.result,true))||
            sig.boundary.arity!=ir_model::CAM_FIXED||
            sig.boundary.returns!=ir_model::CRM_DEFAULT||(sig.boundary.noalias_result&&!alloc)||
-           sig.boundary.this_return||(!pair_return&&sig.boundary.result_classes)||
+           sig.boundary.this_return||(!pair_return&&!small&&sig.boundary.result_classes)||
            sig.boundary.result_shape!=ir_model::AggregateShape{}||sig.boundary.result_shape.reserved) {
             reject("ABI signature outside fixed direct scalar boundary");return nullptr;
         }
@@ -216,7 +219,7 @@ class Check {
         const bool returns=sig.result.kind()!=TypeKind::Void;
         if(machine_.return_part_count!=(b.pair_return?2:returns?1:0)||
            (returns&&(machine_.return_parts[0].reg!=RAX||machine_.return_parts[0].stack!=0||
-                      machine_.return_parts[0].type!=(b.pair_return?TypeKind::I64:sig.result.kind())))||
+                      machine_.return_parts[0].type!=(b.pair_return||byte_result(sig)?TypeKind::I64:sig.result.kind())))||
            (b.pair_return&&(machine_.return_parts[1].reg!=RDX||machine_.return_parts[1].stack||
                             machine_.return_parts[1].type!=TypeKind::I64)))
             return reject("actual ABI return location or payload width mismatch");
@@ -327,6 +330,11 @@ class Check {
         return !b.pair_return||pair_move(PairKind::Result,instruction_+1,RAX,RDX);
     }
     bool check_return(const Inst& inst,const Boundary& own) {
+        if(arithmetic_&&arithmetic_->byte_domain&&byte_result(*own.signature)) {
+            if(inst.nops||inst.type!=TypeKind::Void||inst.flags||instruction_-block_first_<4||
+               instruction_+1!=machine_.insts.size())return reject("small record return payload differs");
+            ++out_.return_checks;return true;
+        }
         if(own.pair_return) {
             if(inst.nops||inst.type!=TypeKind::Void||(inst.flags&~MF_FRAMELESS)||
                instruction_-block_first_<2||instruction_+1!=machine_.insts.size())

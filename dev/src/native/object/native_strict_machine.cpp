@@ -423,10 +423,22 @@ class Validator {
                 const auto& p=*plan.arithmetic;
                 const auto divides=p.identity.divisions!=0;
                 if(p.identity.symbol!=r.lowir_symbol||p.name.empty()||!arithmetic_names.insert(p.name).second||
-                   p.name!=object_.symbol_name(r.object_symbol)||s.binding!=(p.local?Binding::Local:Binding::Global)||
+                   p.name!=object_.symbol_name(r.object_symbol)||s.binding!=(p.local?Binding::Local:p.weak?Binding::Weak:Binding::Global)||
                    s.visibility!=Visibility::Default||
                    divides!=bool(division_symbols_&&division_symbols_->count(r.lowir_symbol)))
                     return reject("arithmetic physical symbol or division owner mismatch",r.object_symbol,r.offset);
+                if(p.identity.role>=NativeStrictArithmeticRole::ByteScalar) {
+                    const auto& code=object_.sections[r.section];
+                    if(p.weak) {
+                        if(code.group>=object_.groups.size()||p.local||r.offset||code.size!=r.size||
+                           object_.groups[code.group].signature!=r.object_symbol||
+                           object_.groups[code.group].sections.size()!=1||
+                           object_.groups[code.group].sections.front()!=r.section)
+                            return reject("weak byte unit lacks its own section group",r.object_symbol,r.offset);
+                    } else if(code.group!=kNoGroup)
+                        return reject("unexpected byte unit code group",r.object_symbol,r.offset);
+                } else if(p.weak||!p.addresses.empty())
+                    return reject("arithmetic function acquired foreign address authority",r.object_symbol,r.offset);
                 division_owners+=divides;
             }
             by_section_[r.section].push_back(&r);
@@ -516,7 +528,7 @@ class Validator {
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
         if(range.transfers.arithmetic) {
-            ArithmeticReadback readback(range,sec,relocs,ri,symbols_,out_);
+            ArithmeticReadback readback(range,sec,relocs,ri,symbols_,out_,object_);
             return readback.run()||reject("arithmetic machine differs from checked final MIR",
                                           range.object_symbol,readback.offset());
         }

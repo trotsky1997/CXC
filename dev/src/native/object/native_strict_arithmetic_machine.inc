@@ -14,6 +14,8 @@ class ArithmeticReadback {
     NativeStrictMachineResult& out_;
     std::size_t& ri_;
     std::size_t calls_=0;
+    const ObjectFile& object_;
+    std::size_t addresses_=0;
     uint64_t at_,end_,tables_=0;
     uint32_t reserve_=0;
     struct Edge {uint32_t block;int64_t target;};
@@ -80,13 +82,16 @@ class ArithmeticReadback {
         const bool wide=type==K::I64,small=type==K::U8;
         if(!a.is_mem()||(!wide&&!small&&type!=K::U32))return false;
         if(x.is_reg())return form(small?0x88:0x89,x.reg,a,wide,small&&x.reg>=4);
-        if(!x.is_imm()||small)return false;
+        if(!x.is_imm())return false;
+        if(small)return p_.identity.role==Role::ByteRecord&&uint64_t(x.imm)<=255&&
+                        form(0xc6,0,a,false)&&field(x.imm,1);
         if(x.imm>=INT32_MIN&&x.imm<=INT32_MAX)
             return form(0xc7,0,a,wide)&&field(x.imm,4);
         return wide&&immediate(R11,x.imm)&&form(0x89,R11,a,true);
     }
     bool compare(const Operand& a,const Operand& x,K type) {
         const bool wide=type==K::I64;
+        if(type==K::U32&&x.is_imm()&&!x.imm&&a.is_reg())return form(0x85,a.reg,a,false);
         if(!wide&&type!=K::U8)return false;
         if(x.is_reg())return wide&&form(0x39,x.reg,a,true);
         if(!x.is_imm())return false;
@@ -123,12 +128,20 @@ class ArithmeticReadback {
         case Op::Movzx:return a.is_reg()&&x.is_reg()&&form(0x0fb6,a.reg,x,false,x.reg>=4);
         case Op::Lea:return a.is_reg()&&x.is_mem()&&form(0x8d,a.reg,x,true);
         case Op::Load:
+            if(i.type==K::U16&&a.is_reg()&&x.is_mem())return form(0x0fb7,a.reg,x,false);
             return a.is_reg()&&x.is_mem()&&(i.type==K::I64||i.type==K::U32||i.type==K::U8)&&
                    form(i.type==K::U8?0x0fb6:0x8b,a.reg,x,i.type==K::I64);
         case Op::Store:return store(a,x,i.type);
         case Op::Cmp:return compare(a,x,i.type);
-        case Op::Shl:case Op::Shr:return a.is_reg()&&form(0xd3,i.op==Op::Shl?4:5,a,true);
+        case Op::Shl:
+            if(a.is_reg()&&a.reg==R11&&x.is_imm()&&x.imm==32&&p_.identity.role==Role::ByteRecord)
+                return form(0xc1,4,a,true)&&byte(32);
+            [[fallthrough]];
+        case Op::Shr:return a.is_reg()&&form(0xd3,i.op==Op::Shl?4:5,a,true);
         case Op::CopyBytes:
+            if(i.aux==6&&i.aux2==1&&p_.identity.role==Role::ByteScalar)
+                return x.is_mem()&&a.is_mem()&&form(0x8b,R11,x,false)&&form(0x89,R11,a,false)&&
+                       form(0x0fb7,R11,x.displaced(4),false)&&byte(0x66)&&form(0x89,R11,a.displaced(4),false);
             // Frame-to-frame, frame-to-owner and private-address-to-owner.
             return form(0x0f10,7,x.is_reg()?Operand::make_mem(x.reg,0):x,false)&&
                    form(0x0f11,7,a.is_reg()?Operand::make_mem(a.reg,0):a,false);
@@ -137,13 +150,35 @@ class ArithmeticReadback {
         if(i.type!=K::I64)return false;
         switch(i.op) {
         case Op::Imul:return a.is_reg()&&x.is_reg()&&form(0x0faf,a.reg,x,true);
-        case Op::Add:return alu(0x01,a,x);
+        case Op::Add:case Op::Sub:
+            if(a.is_reg()&&a.reg==RSP&&x.is_imm()&&x.imm==16)
+                return form(0x83,i.op==Op::Add?0:5,a,true)&&byte(16);
+            return alu(i.op==Op::Add?0x01:0x29,a,x);
         case Op::Or:return alu(0x09,a,x);
         case Op::And:return alu(0x21,a,x);
-        case Op::Sub:return alu(0x29,a,x);
         case Op::Xor:return alu(0x31,a,x);
         default:return false;
         }
+    }
+    bool address(const Inst& i,uint32_t index) {
+        // Only a source-bound return of a private immutable byte string
+        // emits this relocation. Table LEAs have no symbol relocation.
+        if(p_.identity.role!=Role::ByteText||addresses_>=p_.addresses.size()||ri_>=relocs_.size()||
+           i.nops!=2||!i.ops[0].is_reg()||i.ops[0].reg!=RAX)return false;
+        const auto& expected=p_.addresses[addresses_++];
+        const auto& fix=*relocs_[ri_++];
+        if(expected.instruction!=index||expected.symbol!=i.ops[1].symbol||
+           fix.type!=R_X86_64_PC32||fix.offset!=at_+3||fix.addend!=-4||
+           !fix.symbol||fix.symbol>=object_.symbols.size())return false;
+        const auto& data=object_.symbols[fix.symbol];
+        if(data.type!=SymbolType::Object||data.binding!=Binding::Local||
+           data.visibility!=Visibility::Default||!data.section||data.section>=object_.sections.size()||
+           !data.size||expected.name!=object_.symbol_name(fix.symbol))return false;
+        const auto& sec=object_.sections[data.section];
+        if(sec.kind!=SectionKind::Rodata||sec.group!=kNoGroup||!sec.relocations.empty()||
+           !fits(data.value,data.size,sec.bytes.size())||sec.bytes[data.value+data.size-1]||
+           !byte(0x48)||!byte(0x8d)||!byte(0x05)||!field(0,4))return false;
+        ++out_.instructions;return true;
     }
     bool direct(const Inst& i,uint32_t index) {
         if(calls_==range_.transfers.calls.size()||calls_>=p_.call_sites.size()||ri_>=relocs_.size())return false;
@@ -232,6 +267,11 @@ class ArithmeticReadback {
                         ++k;
                     } else if(!branch(a.symbol,inst.sub))return false;
                     break;
+                case Op::Mov:
+                    if(inst.ops[1].kind==OperandKind::Symbol) {
+                        if(!address(inst,k))return false;
+                    } else if(!scalar(inst))return false;
+                    break;
                 case Op::Call:if(!direct(inst,k))return false;break;
                 case Op::Ret:
                     if(k+1!=limit)return false;
@@ -270,9 +310,9 @@ public:
     ArithmeticReadback(const MachineFunctionRange& r,const Section& s,
         const std::vector<const Relocation*>& relocs,std::size_t& ri,
         const std::unordered_map<uint32_t,const MachineFunctionRange*>& symbols,
-        NativeStrictMachineResult& out)
+        NativeStrictMachineResult& out,const ObjectFile& object)
         :range_(r),p_(*r.transfers.arithmetic),text_(s.bytes),relocs_(relocs),
-         symbols_(symbols),out_(out),ri_(ri),at_(r.offset),end_(r.offset+r.size){}
+         symbols_(symbols),out_(out),ri_(ri),object_(object),at_(r.offset),end_(r.offset+r.size){}
     uint64_t offset() const {return at_;}
     bool run() {
         if(p_.jump_targets.size()>4096)return false;
@@ -286,7 +326,7 @@ public:
             out_.table_padding_bytes+=tables_-at_;
             while(at_<tables_)if(!byte(0xcc))return false;
         }
-        if(at_!=tables_||calls_!=range_.transfers.calls.size()||calls_!=p_.call_sites.size()||
+        if(at_!=tables_||addresses_!=p_.addresses.size()||calls_!=range_.transfers.calls.size()||calls_!=p_.call_sites.size()||
            (ri_<relocs_.size()&&relocs_[ri_]->offset<end_))return false;
         ++out_.functions;++out_.transfer_plan_checks;
         out_.direct_transfer_checks+=calls_;
