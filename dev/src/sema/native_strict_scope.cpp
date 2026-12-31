@@ -57,7 +57,14 @@ struct NativeStrictTemplateAudit {
         const auto& set=a.class_deduction_sets_[i];
         return set.implicit.empty()&&set.declared.size()==1?set.declared[0]:nullptr;
     }
-    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection };
+    // Alias substitutions are canonicalized independently of class
+    // specializations. Lookup only; never substitute in the safety check.
+    static const Type* existing_alias(Analyzer& a,const AliasTemplateEntity* alias,const Type* t) {
+        const Type* key=t->canonical;
+        const auto* b=a.alias_specializations_.find(SpecializationKey{alias,&key,1});
+        return b&&*b?(*b)->type:nullptr;
+    }
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection,Factory };
     struct Pattern {
         Role role;
         const ClassEntity* transform;
@@ -72,9 +79,10 @@ struct NativeStrictTemplateAudit {
     // Both the variable and its unevaluated observer are declaration-only.
     using Probes=std::unordered_map<const Entity*,const VariableEntity*>;
     using Classes=std::unordered_set<const ClassEntity*>;
+    using Formations=std::unordered_map<const ClassEntity*,unsigned>;
     template<class CheckClass>
     static bool none_selected(const Analyzer& analyzer,
-                              const Patterns& patterns,const Probes& probes,const Classes& classes,const Classes& formations,
+                              const Patterns& patterns,const Probes& probes,const Classes& classes,const Formations& formations,
                               std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
                               const ClassEntity*& instance,const CheckClass& check_class) {
         const auto& cache=analyzer.specializations_;
@@ -109,7 +117,7 @@ struct NativeStrictTemplateAudit {
                 if(!facts||facts->pattern!=key.primary||key.count!=2||key.arguments!=facts->arguments)return false;
                 // An unrelated template-id can hit exactly this key. The
                 // converters share one key; the guide forms its own once.
-                if(facts->dependent_repeats==(facts->primary_arguments?0u:1u))return true;
+                if(facts->dependent_repeats==formations.at(static_cast<const ClassEntity*>(entity)))return true;
             }
             note(key.primary);
             if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
@@ -516,13 +524,14 @@ class Check {
     NativeStrictTemplateAudit::Patterns inert_functions_;
     NativeStrictTemplateAudit::Probes default_probes_;
     NativeStrictTemplateAudit::Classes inert_class_templates_;
-    NativeStrictTemplateAudit::Classes record_formations_;
+    NativeStrictTemplateAudit::Formations record_formations_;
 #include "sema/native_strict_reference_cast.inc"
 #include "sema/native_strict_exchange.inc"
 #include "sema/native_strict_default_probe.inc"
 #include "sema/native_strict_integral_guard.inc"
 #include "sema/native_strict_integral_projection.inc"
 #include "sema/native_strict_numeric_traits.inc"
+#include "sema/native_strict_record_elements.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -3239,6 +3248,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !element_declaration(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&

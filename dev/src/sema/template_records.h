@@ -57,6 +57,9 @@ struct TemplateHead
 	const Type* shape;
 	const DeductionHeadOrigins* deduction_origins;
 	TemplateTarget target;
+	// For alias templates, distinguish the exact number of requests
+	// (including canonical cache hits) through two. No use list.
+	uint8_t alias_requests;
 };
 
 // Implicit deduction guides join a class head and constructor head. Defaults

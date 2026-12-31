@@ -240,6 +240,7 @@ TemplateHead* Analyzer::template_head(
 	head->shape = nullptr;
 	head->deduction_origins = nullptr;
 	head->target = TemplateTarget::Type;
+	head->alias_requests = 0;
 	head->trailing_pack = head->count != 0 && parameters.back()->pack ? head->count - 1 : head->count;
 	head->ordinal = definition_point();
 	if (cxx20_ && (HasTypeConstraints(list) || (current_template_constraint() != nullptr && &list == template_list_)))

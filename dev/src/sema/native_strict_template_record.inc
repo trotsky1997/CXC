@@ -163,11 +163,9 @@
         bool tag() const {return kind==DefaultMapped||kind==MappedPack;}
         unsigned arity() const {return !tag()?1u:kind==DefaultMapped?2u:3u;}
     };
-    bool record_formation(const ClassEntity* c,const Name* written,const ClassEntity* form,
-                          const TemplateHead* h,bool guide,bool first) {
+    bool record_form_identity(const ClassEntity* c,const ClassEntity* form,bool guide) {
         const auto* facts=form?form->templ:nullptr;
-        if(!written||written->global||written->typename_keyword||written->dependent_qualifier||
-           written->components.size!=1||!facts||facts->role!=TemplateRole::Specialization||facts->pattern!=c||
+        if(!facts||facts->role!=TemplateRole::Specialization||facts->pattern!=c||
            !facts->dependent||facts->primary_arguments!=guide||facts->argument_count!=2||!facts->arguments||
            facts->explicit_specialization||facts->explicit_instantiation||facts->extern_instantiation||
            facts->alias_stand_in||facts->partial||facts->partials||facts->enclosing||facts->definition||
@@ -176,6 +174,13 @@
            form->key!=c->key||!checked_type(form->type)||ClassOf(form->type)!=form||form->type->cv||
            !facts->binding||!facts->binding->hidden||facts->binding->entity!=form||
            !same_type(facts->binding->type,form->type))return false;
+        return true;
+    }
+    bool record_formation(const ClassEntity* c,const Name* written,const ClassEntity* form,
+                          const TemplateHead* h,bool guide,bool first) {
+        const auto* facts=form?form->templ:nullptr;
+        if(!written||written->global||written->typename_keyword||written->dependent_qualifier||
+           written->components.size!=1||!record_form_identity(c,form,guide))return false;
         const auto& part=written->last();
         if(part.kind!=NameComponentKind::Identifier||part.identifier!=c->name||part.template_keyword||
            !part.has_arguments||part.expanded||part.arguments.size!=2||
@@ -225,7 +230,7 @@
                !same_type(type->params[i],p->type))return false;
         }
         const auto* form=ClassOf(type->element);
-        if(!record_formation(c,transform_name(d.result),form,h,true,true)||!record_formations_.insert(form).second)
+        if(!record_formation(c,transform_name(d.result),form,h,true,true)||!record_formations_.emplace(form,0).second)
             return false;
         ++out_.lookup_identity_checks;
         return true;
@@ -494,7 +499,7 @@
         if(mask!=63||!record_comparison(m[10],c,TokenKind::OP_EQ)||
            !record_comparison(m[11],c,TokenKind::OP_LT,true)||!record_comparison(m[12],c,TokenKind::OP_GT,true)||
            !record_comparison(m[13],c,TokenKind::OP_LE,true)||!record_comparison(m[14],c,TokenKind::OP_GE,true)||
-           !inert_class_templates_.insert(c).second||!record_formations_.insert(extra[2].argument).second)return false;
+           !inert_class_templates_.insert(c).second||!record_formations_.emplace(extra[2].argument,1).second)return false;
         ++out_.lookup_identity_checks;
         return true;
     }

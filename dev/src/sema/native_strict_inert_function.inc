@@ -25,7 +25,7 @@
            f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope)return false;
         const bool iterator=!f->exception_spec&&!f->nothrow;
         if(iterator) {
-            if(iterator_traits_.empty())return false;
+            if(iterator_traits_.empty()&&element_aliases_.empty())return false;
         }else if(h->count!=1||!f->exception_spec||!f->nothrow||f->default_arguments)return false;
         for(uint32_t i=0;i<h->count;++i)
             if(!selector_type_head(t.parameters->parameters[i],h->parameters[i],scope,i,false,
@@ -48,7 +48,10 @@
         }
         if(f->is_operator)return false;
         if(iterator) {
-            if(predicate||!iterator_algorithm(d,f,h))return false;
+            if(predicate)return false;
+            if(!element_aliases_.empty()&&f->type->element==analyzer_.auto_placeholder()) {
+                if(!checked_factory(d,f,h))return false;
+            }else if(iterator_traits_.empty()||!iterator_algorithm(d,f,h))return false;
         }else if(predicate) {
             if(!exchange_signature(d,f,h->parameters[0],predicate))return false;
         } else if(!cast_signature(d,f,h->parameters[0]))return false;
@@ -64,10 +67,13 @@
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
+        if(!complete_elements()) {
+            unknown(UINT32_MAX,"incomplete declaration-only element transformation");return false;
+        }
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -107,7 +113,12 @@
         }
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
-            if(pattern.integral()) {
+            if(pattern.role==InertRole::Factory) {
+                if(!inert_class_templates_.contains(pattern.transform)||!element_steps_.contains(pattern.projection)||
+                   !element_steps_.at(pattern.projection).alternate||definitions_.contains(f)||template_patterns_.contains(f)) {
+                    unknown(f->definition_location-1,"invalid declaration-only factory identity");return false;
+                }
+            }else if(pattern.integral()) {
                 if(!integral_guards_.contains(pattern.transform)||definitions_.contains(f)||template_patterns_.contains(f)) {
                     unknown(f->definition_location-1,"invalid declaration-only integral projection identity");return false;
                 }
@@ -142,21 +153,24 @@
         const FunctionEntity* selected=nullptr;
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
-        bool valid_traits=true,valid_guard=true,valid_shape=true;
+        bool valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            valid_elements=element_instance(key,entity);
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
-            return valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
+            return valid_elements&&valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits)) {
-            if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
+            if(!valid_elements)unknown(UINT32_MAX,"specialization outside declaration-only element transformation");
+            else if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
             else if(!valid_guard)unknown(UINT32_MAX,"specialization outside declaration-only integral selector");
             else if(!valid_shape)unknown(UINT32_MAX,"specialization outside dependent type predicate forwarding");
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
-            else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).integral()?
+            else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).role==InertRole::Factory?
+                "specialization of a declaration-only factory":inert_functions_.at(selected).integral()?
                 "specialization of a declaration-only integral projection":inert_functions_.at(selected).iterator()?
                 "specialization of a declaration-only iterator operation":inert_functions_.at(selected).exchange()?
                 "specialization of a declaration-only exchange template":
