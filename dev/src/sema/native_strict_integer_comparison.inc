@@ -111,7 +111,7 @@
            pred->parameters!=f->template_parameters||pred->definition||pred->trailing||pred->prototype||
            pred->this_type||pred->normalized||pred->normalization_state!=FactState::NotStarted||
            pred->type_constraint_count!=2||!pred->type_constraints||f->template_parameters->directives||
-           f->owner->directives||f->is_operator||f->default_arguments||!f->nothrow||!f->exception_spec||
+           !isolated_at(f->owner,f->definition_ordinal)||f->is_operator||f->default_arguments||!f->nothrow||!f->exception_spec||
            f->noexcept_pending||comparison_.next==Comparison::Done)return false;
         for(unsigned i=0;i<2;++i) {
             const auto* w=t.parameters->parameters[i];
@@ -246,7 +246,7 @@
         if(!target||!e||e->kind!=ExprKind::Call||e->facts)return nullptr;
         const auto* call=static_cast<const CallExpr*>(e);
         const auto* n=expected_id(call->callee);
-        if(!plain_name(n)||!element_namespace(op.block,n,target->owner,1)||n->last().identifier!=target->name||
+        if(!plain_name(n)||!element_namespace(op.block,n,target->owner,1,1,op.head->ordinal)||n->last().identifier!=target->name||
            call->callee->kind!=ExprKind::Id||call->callee->facts||call->callee->adl_only||
            call->arguments.size!=2)return nullptr;
         // The earlier declaration was proved to be the sole overload.

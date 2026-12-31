@@ -167,20 +167,20 @@
             if(i==1&&replace) {
                 if(!helper||!factory_argument(rhs,f,helper->owner,HeadOf(f)->parameters[1]->name,names[i]))return false;
                 const auto* qualified=expected_id(static_cast<const CallExpr&>(*rhs).callee);
-                if(!element_namespace(block,qualified,f->owner,1))return false;
+                if(!element_namespace(block,qualified,f->owner,1,1,f->definition_ordinal))return false;
                 continue;
             }
             if(imported||role==InertRole::UnionExchange||(replace&&!i)) {
                 if(!rhs||rhs->kind!=ExprKind::Call||rhs->facts)return false;
                 const auto& call=static_cast<const CallExpr&>(*rhs);
-                const auto* move=imported||replace?imported_move(call.callee,f->owner,block):
+                const auto* move=imported||replace?imported_move(call.callee,f->owner,block,f->definition_ordinal):
                     exchange_move(call.callee,f->owner,block);
                 if(!move||(helper&&move!=helper)||call.arguments.size!=1)return false;
                 helper=move;rhs=call.arguments[0];
             }
             if(!rhs||rhs->kind!=ExprKind::Id||rhs->facts||!unqualified_id(rhs,names[i]))return false;
         }
-        return !imported||(helper&&predicate&&move_exchange_constraints(predicate,p->name,helper->owner));
+        return !imported||(helper&&predicate&&move_exchange_constraints(predicate,p->name,helper->owner,f->definition_ordinal));
     }
     bool exchange_signature(const FunctionDecl& d,const FunctionEntity* f,const TemplateParameterEntity* p,
                             const ConstraintPredicate* predicate) {

@@ -17,7 +17,7 @@
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
                        bool with_type,bool extent,bool test,bool pack) {
         const auto size=unsigned(with_type)+extent+test+pack;
-        if(!size||!h||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
+        if(!size||!h||!isolated_at(owner,h->ordinal)||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
            h->trailing_pack!=size-unsigned(pack)||!NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
         const auto* scope=h->parameters[0]?h->parameters[0]->owner:nullptr;
         if(!scope||scope->kind!=ScopeKind::TemplateParameters||scope->parent!=owner||scope->directives)return false;
@@ -121,7 +121,7 @@
             if(!n||n->components.size!=4)return false;
             const auto* ns=direct_child_namespace(graph_.global,n->components[0]);
             const auto* target=direct_child_namespace(ns,n->components[1]);
-            if(!target||!element_namespace(cls->scope,n,target,2,2)||n->last().kind!=NameComponentKind::Identifier||
+            if(!target||!element_namespace(cls->scope,n,target,2,2,cls->templ->definition_ordinal)||n->last().kind!=NameComponentKind::Identifier||
                n->last().template_keyword||n->last().has_arguments)return false;
             const auto& id=n->components[2];
             if(id.kind!=NameComponentKind::Identifier||id.template_keyword||!id.has_arguments||
@@ -343,6 +343,7 @@
         const auto phase=sequence_.phase;
         const bool used=phase==Sequence::Make||phase==Sequence::Count;
         if(!e||e->type!=b||e->value||!n||n->global||n->dependent_qualifier||!h||!h->count||
+           !isolated_at(owner,b->ordinal)||
            h->alias_requests!=unsigned(used)||!h->parameters||!h->parameters[0]||
            !NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
         if(phase==Sequence::Pack) {
@@ -363,7 +364,7 @@
     }
     bool sequence_declaration(const TemplateDecl& td,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
-           !owner||owner->kind!=ScopeKind::Namespace||owner->directives||td.kind!=DeclKind::Template||
+           !owner||owner->kind!=ScopeKind::Namespace||td.kind!=DeclKind::Template||
            TemplateConstraint(td)||!td.parameters||!td.declaration||td.parameters->parameters.empty()||
            td.parameters->parameters.size>4||sequence_.phase==Sequence::Complete)return false;
         const auto phase=sequence_.phase;

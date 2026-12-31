@@ -11,7 +11,7 @@
     std::unordered_set<const Entity*> dispatch_variables_;
     bool tag_mode(const Scope* owner) const {
         return !summaries_&&!unexpected_enrolled_&&!expected_provider_witness_&&!allocation_role_&&
-            !analyzer_.c_source()&&owner&&owner->kind==ScopeKind::Namespace&&!owner->directives;
+            !analyzer_.c_source()&&owner&&owner->kind==ScopeKind::Namespace;
     }
     bool tag_constructor(const ClassEntity* c,const SpecialMemberDecl& d,bool pattern) {
         const auto* b=d.declared;
@@ -51,7 +51,7 @@
            !plain_name(w->name)||w->name->qualified()||!w->bases.empty()||w->has_base_clause)return false;
         const auto* entry=graph_.names.find(owner,w->name->last().identifier);
         const auto* b=entry?entry->tag:nullptr;
-        if(!b||entry->type!=b||entry->value||b->introduced_by_using||b->hidden||b->invisible||
+        if(!b||!isolated_at(owner,b->ordinal)||entry->type!=b||entry->value||b->introduced_by_using||b->hidden||b->invisible||
            b->declared_in!=owner||!b->entity||b->entity->kind!=EntityKind::Class||!binding_identity(b))return false;
         const auto* c=static_cast<const ClassEntity*>(b->entity);
         if(c->owner!=owner||c->key!=w->key||c->name!=b->name||c->name!=w->name->last().identifier||
@@ -110,7 +110,7 @@
         const auto& x=d.declarators[0];
         const auto* init=x.initializer;
         const auto* b=x.declared;
-        if(!probe_name(x.declarator,b,owner,false)||b->kind!=BindingKind::Variable||!b->entity||
+        if(!probe_name(x.declarator,b,owner,false)||!isolated_at(owner,b->ordinal)||b->kind!=BindingKind::Variable||!b->entity||
            b->entity->kind!=EntityKind::Variable||!init||init->kind!=InitializerKind::Braced||!init->arguments.empty()||
            !init->expression||init->expression->kind!=ExprKind::BracedInit||init->array_copy||init->parenthesized_aggregate||
            init->array_element)return false;

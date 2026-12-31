@@ -88,22 +88,48 @@
         ++out_.lookup_identity_checks;
         return inert_functions_.emplace(f,InertPattern{InertRole::DeletedView,nullptr}).second;
     }
+    // Only a previously proved, fixed-arity import can be excluded
+    // from a qualified overload set. Unknowns, defaults and packs may
+    // change viability. Never discard one on a speculative conversion.
+    bool fixed_import_excess(const FunctionEntity* f,unsigned count) {
+        const auto* params=f?f->parameters:nullptr;
+        const auto* head=f?HeadOf(f):nullptr;
+        if(!f||!head||!params||!f->type||f->type->kind!=TypeKind::Function||
+           (!range_.selected(f)&&!inert_functions_.contains(f))||f->member||f->instantiated||
+           f->default_arguments||f->type->variadic||params->ellipsis||params->has_defaults||
+           f->type->param_count!=params->parameters.size||params->parameters.size<=count||
+           head->trailing_pack!=head->count)return false;
+        for(const auto* p:params->parameters)
+            if(!p||!step(p->location)||p->default_argument||p->explicit_object||!p->declarator||
+               p->declarator->nested||p->declarator->pack!=PackPosition::None)return false;
+        return true;
+    }
     // Resolve the unique imported move overload, retaining its actual
     // owner for the cv guard and, when present, the forwarding pair.
-    const FunctionEntity* imported_move(const Expr* callee,const Scope* owner,const Scope* block) {
+    const FunctionEntity* imported_move(const Expr* callee,const Scope* owner,const Scope* block,uint32_t limit) {
         if(!callee||callee->kind!=ExprKind::Id||callee->facts||callee->adl_only)return nullptr;
         const auto* n=expected_id(callee);
-        if(!plain_name(n)||!element_namespace(block,n,owner,1))return nullptr;
+        if(!plain_name(n)||!element_namespace(block,n,owner,1,1,limit))return nullptr;
         const auto* entry=graph_.names.find(owner,n->last().identifier);
         const auto* list=entry?entry->functions:nullptr;
-        const auto* b=list?list->binding:nullptr;
-        if(!b||list->next||!b->introduced_by_using||b->declared_in!=owner)return nullptr;
+        const Binding* b=nullptr;
+        for(auto* node=list;node;node=node->next) {
+            const auto* row=node->binding;
+            if(!step(n->location)||!row||!row->introduced_by_using||row->declared_in!=owner||
+               !row->ordinal||row->ordinal>graph_.bindings||row->hidden||row->invisible)return nullptr;
+            const auto* fn=function(row);
+            if(!fn||fn->name!=n->last().identifier||!same_type(fn->type,row->type))return nullptr;
+            if(row->ordinal>limit||fixed_import_excess(fn,1))continue;
+            if(b)return nullptr;
+            b=row;
+        }
+        if(!b)return nullptr;
         const auto* f=function(b);
         const auto it=inert_functions_.find(f);
         return f&&f->name==n->last().identifier&&same_type(f->type,b->type)&&f->owner!=owner&&
             it!=inert_functions_.end()&&it->second.role==InertRole::RemoveReference?f:nullptr;
     }
-    bool move_exchange_constraints(const ConstraintPredicate* pred,const Identifier* type,const Scope* owner) {
+    bool move_exchange_constraints(const ConstraintPredicate* pred,const Identifier* type,const Scope* owner,uint32_t limit) {
         const Expr* terms[4]={};
         const auto* expr=bare(pred->trailing);
         for(unsigned i=4;i-->0;) {
@@ -118,7 +144,7 @@
            !exchange_trait(terms[2],type,GnuTrait::IsNothrowAssignable)||
            !exchange_trait(terms[3],type,GnuTrait::IsNothrowDestructible))return false;
         const auto* n=expected_id(terms[0]);
-        if(!n||n->components.size!=4||!element_namespace(pred->prototype,n,owner,2,2)||
+        if(!n||n->components.size!=4||!element_namespace(pred->prototype,n,owner,2,2,limit)||
            n->last().kind!=NameComponentKind::Identifier||n->last().has_arguments||n->last().template_keyword)return false;
         const auto& id=n->components[2];
         if(id.kind!=NameComponentKind::Identifier||id.template_keyword||!id.has_arguments||id.arguments.size!=2||
@@ -131,7 +157,7 @@
         const auto it=same_type_patterns_.find(same);
         const auto* alias=transform_name(id.arguments[1].type);
         if(it==same_type_patterns_.end()||!it->second.partial||n->last().identifier!=predicate_value_name(same)||
-           !element_namespace(pred->prototype,alias,owner,2)||alias->last().kind!=NameComponentKind::Identifier||
+           !element_namespace(pred->prototype,alias,owner,2,1,limit)||alias->last().kind!=NameComponentKind::Identifier||
            alias->last().template_keyword||!alias->last().has_arguments||alias->last().arguments.size!=1||
            !selector_written_type_arg(alias->last().arguments[0],type))return false;
         const auto* a=graph_.names.find(owner,alias->last().identifier);

@@ -44,11 +44,17 @@
         const auto* h=f?f->head:nullptr;
         if(!h||h->count!=1||!h->parameters||!h->parameters[0]||
            !probe_head(t,h,h->parameters[0]->owner,owner)||cls->owner!=owner||cls->key!=TokenKind::KW_CLASS||
-           cls->name!=b->name||cls->complete||cls->scope||cls->layout!=FactState::NotStarted||
-           f->role!=TemplateRole::Template||f->definition||f->partials||f->partial_positions||f->pattern||
+           cls->name!=b->name||cls->layout!=FactState::NotStarted||
+           f->role!=TemplateRole::Template||f->partials||f->partial_positions||f->pattern||
            f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
            !same_type(b->type,cls->type)||!analyzer_.existing_unary_class_specialization(cls,h->parameters[0]->type))
             return false;
+        // The graph already contains later definitions. A forward witness
+        // may form the exact dependent argument, never authorize completion.
+        // Retain the independently checked declaration-only obligation:
+        // its pending definition and any extra demand still fail closed.
+        if((f->definition||f->definition_parameters||cls->complete||cls->scope)&&
+           !forwards_.declaration(t,owner))return false;
         return element_steps_.emplace(cls,ElementStep{ElementRole::Wrapper}).second;
     }
     const Type* element_formation(const Type* type,const NameComponent& id,ElementRole role) {
@@ -260,7 +266,7 @@
     }
 // A factory may write a functional cast to the checked record using
 // two actual projections. Its body has no instantiation or object code.
-    bool element_namespace(const Scope* lexical,const Name* n,const Scope* target,uint32_t count,uint32_t tail=1) {
+    bool element_namespace(const Scope* lexical,const Name* n,const Scope* target,uint32_t count,uint32_t tail=1,uint32_t limit=0) {
         if(!n||n->global||n->typename_keyword||n->dependent_qualifier!=(tail==2)||n->components.size!=count+tail)return false;
         const auto* owner=target;
         for(unsigned i=count;i-->0;) {
@@ -272,14 +278,15 @@
             const auto* e=graph_.names.find(owner->parent,id.identifier);
             const auto* b=e?e->type:nullptr;
             if(!b||e->value||b->kind!=BindingKind::Namespace||b->entity!=owner->entity||b->introduced_by_using||
-               b->declared_in!=owner->parent||static_cast<const NamespaceEntity*>(b->entity)->scope!=owner)return false;
+               b->declared_in!=owner->parent||(limit&&(!b->ordinal||b->ordinal>limit))||
+               static_cast<const NamespaceEntity*>(b->entity)->scope!=owner)return false;
             owner=owner->parent;
         }
-        return owner==graph_.global&&element_lookup(lexical,owner,n->components[0].identifier,n->location);
+        return owner==graph_.global&&element_lookup(lexical,owner,n->components[0].identifier,n->location,limit);
     }
-    bool element_lookup(const Scope* from,const Scope* to,const Identifier* id,uint32_t loc) {
+    bool element_lookup(const Scope* from,const Scope* to,const Identifier* id,uint32_t loc,uint32_t limit=0) {
         for(auto* s=from;s!=to;s=s->parent)
-            if(!s||!step(loc)||s->directives||graph_.names.find(s,id))return false;
+            if(!isolated_at(s,limit)||!step(loc)||graph_.names.find(s,id))return false;
         return true;
     }
     const ClassEntity* factory_result(const Name* n,const FunctionEntity* f) {
@@ -304,7 +311,7 @@
            !call.arguments[0]||call.arguments[0]->kind!=ExprKind::Id||call.arguments[0]->facts||
            !unqualified_id(call.arguments[0],parameter))return nullptr;
         const auto* n=expected_id(fn);
-        if(!element_namespace(factory->scope,n,factory->owner,1))return nullptr;
+        if(!element_namespace(factory->scope,n,factory->owner,1,1,factory->definition_ordinal))return nullptr;
         const auto& id=n->last();
         if(id.kind!=NameComponentKind::Identifier||id.template_keyword||!id.has_arguments||
            id.arguments.size!=1||!selector_written_type_arg(id.arguments[0],type))return nullptr;
@@ -335,7 +342,7 @@
         const auto* ns=e?e->type:nullptr;
         if(!ns||ns->kind!=BindingKind::Namespace||!ns->entity||ns->entity->kind!=EntityKind::Namespace)return nullptr;
         const auto* scope=static_cast<const NamespaceEntity*>(ns->entity)->scope;
-        if(!element_namespace(f->scope,n,scope,3)||scope->parent!=origin)return nullptr;
+        if(!element_namespace(f->scope,n,scope,3,1,f->definition_ordinal)||scope->parent!=origin)return nullptr;
         const auto& id=n->last();
         if(id.kind!=NameComponentKind::Identifier||id.template_keyword||!id.has_arguments||
            id.arguments.size!=1||!selector_written_type_arg(id.arguments[0],p->name))return nullptr;
