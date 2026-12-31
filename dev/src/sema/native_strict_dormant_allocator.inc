@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A closed family of raw-pointer allocator declarations. Dependent bodies
 // have no lifetime proof: none may be specialized, evaluated or emitted.
-// Naming an incomplete specialization does not instantiate its class.
+// Only an unobserved trivial default construction has a separate rule.
     struct DormantAllocator {
         enum Stage { Limit, Build, At, Destroy, Primary, Equal, Unequal, Forward, Traits, Done };
         Stage next=Limit;
@@ -9,7 +9,14 @@
         const FunctionEntity *limit=nullptr,*build=nullptr,*allocate=nullptr,*release=nullptr;
         const ClassEntity *type=nullptr,*traits=nullptr,*partial=nullptr,*rebind=nullptr;
         const ClassEntity* concrete=nullptr;
+        const FunctionEntity *initialized=nullptr,*create=nullptr,*convert=nullptr;
+        const FunctionEntity *caller=nullptr,*concrete_default=nullptr;
         bool concrete_seen=false;
+        const Identifier* value_type=nullptr;
+        unsigned local_count=0;
+        unsigned requests=0;
+        bool projected=false;
+        const Binding* alias=nullptr;
         std::unordered_set<const FunctionEntity*> functions;
         std::unordered_map<const ClassEntity*,unsigned> forms;
     } alloc_;
@@ -306,6 +313,7 @@
             const auto* a=alloc_member_alias(c,w->members[traits?i:i+3]);
             if(!a)return false;
             types[i]=a->declared->type;
+            if(!traits&&i==1)alloc_.value_type=a->name;
         }
         if(!same_type(types[1],p)||!same_type(alloc_pointee(types[2]),p)||
            !same_type(alloc_pointee(types[3],false,true),p))return false;
@@ -357,6 +365,7 @@
            !g->body->body->items.empty()||g->body->ctor_initializer||g->constraint_predicate||g->default_arguments||
            !alloc_head(td,HeadOf(g),g->template_parameters,c->scope,1,false)||
            !alloc_form(alloc_pointee(g->type->params[0],true,true),HeadOf(g)->parameters[0]->type,c))return false;
+        alloc_.create=f;alloc_.convert=g;
         return alloc_.functions.insert(g).second&&alloc_.functions.insert(f).second;
     }
     static bool alloc_operator(const CallExpr* call,TokenKind op) {
@@ -554,6 +563,10 @@
         ++out_.lookup_identity_checks;
         return true;
     }
+    static bool alloc_quiet(const FunctionEntity* f) {
+        return f&&!f->used&&!f->definition_demanded&&!f->odr_use_observations&&!f->demand_node&&
+            !f->demands&&!f->last_demand&&!f->explicit_instantiation&&!f->extern_instantiation&&!f->explicit_specialization;
+    }
     bool alloc_concrete(const ClassEntity* c) {
         if(!c||alloc_.next!=DormantAllocator::Done)return false;
         if(alloc_.concrete)return c==alloc_.concrete;
@@ -567,17 +580,123 @@
            !((arg->kind==TypeKind::Fundamental&&arg->fundamental==FundamentalType::Char)||
              (!c->complete&&arg->kind==TypeKind::Class&&inert_opaque_classes_.contains(ClassOf(arg))))||
            analyzer_.existing_unary_class_specialization(alloc_.type,arg)!=c)return false;
-        if(c->complete||c->scope||f->definition_state!=FactState::NotStarted||c->layout!=FactState::NotStarted)return false;
+        if(c->complete) {
+            if(!c->scope||c->scope->entity!=c||f->definition_state!=FactState::Done||!c->empty||
+               c->member_count||c->members||c->bases||c->base_count||c->dynamic||c->polymorphic||c->packed||
+               c->alignment_request||!c->user_declared_constructor||!c->destructor||!c->destructor->trivial||
+               !c->destructor->implicit||c->destructor->deleted||!alloc_quiet(c->destructor))return false;
+            // Instantiation copies the declaration of the converting
+            // constructor. Its inner U has a distinct enclosing scope
+            // and can share the original allocator<T> specialization.
+            const auto* q=graph_.names.find(c->scope,alloc_.create->name);
+            unsigned defaulted=0,converted=0;
+            for(auto* n=q?q->functions:nullptr;n;n=n->next) {
+                const auto* m=function(n->binding);
+                if(!m||!step(UINT32_MAX)||m->owner!=c->scope||!m->constructor)return false;
+                if(PatternOf(m)==alloc_.create) {
+                    if(++defaulted!=1||!m->defaulted||!m->type||m->type->param_count)return false;
+                    alloc_.concrete_default=m;
+                }else if(PatternOf(m)==alloc_.convert) {
+                    const auto* h=HeadOf(m);
+                    if(++converted!=1||!alloc_quiet(m)||!h||h->count!=1||!h->parameters||!h->parameters[0]||
+                       !m->type||m->type->param_count!=1||!m->type->params||
+                       !alloc_form(alloc_pointee(m->type->params[0],true,true),h->parameters[0]->type,alloc_.type))return false;
+                }else return false;
+            }
+            if(!defaulted||!converted)return false;
+        }else if(c->scope||f->definition_state!=FactState::NotStarted||c->layout!=FactState::NotStarted)return false;
         alloc_.concrete=c;return true;
+    }
+    bool alloc_written(const Name* n,const Scope* home,const ClassEntity* c,bool projection) {
+        if(!n||n->global||n->dependent_qualifier||n->typename_keyword||n->components.size!=(projection?3u:2u)||
+           !invoke_component(n->components[0],0)||!invoke_component(n->components[1],1)||
+           !invoke_tag(alloc_.type,alloc_.api,n->components[1])||
+           invoke_namespace(graph_.global,n->components[0])!=alloc_.api||
+           (projection&&(!invoke_component(n->last(),0)||n->last().identifier!=alloc_.value_type)))return false;
+        for(auto* x=home;x!=graph_.global;x=x->parent) {
+            if(!x||!step(n->location)||x->directives||graph_.names.find(x,n->components[0].identifier))return false;
+        }
+        const auto& arg=n->components[1].arguments[0];
+        if(arg.pack||arg.fixed_value)return false;
+        const auto* p=c->templ->arguments[0];
+        if(p->kind==TypeKind::Class) {
+            const auto* cls=ClassOf(p);
+            const auto* name=arg.type?transform_name(arg.type):expected_id(arg.expression);
+            if(projection||home!=graph_.global||!cls||!expected_param_name(name,cls->name))return false;
+            const auto* e=graph_.names.find(home,cls->name);
+            if(!e||!e->tag||e->tag->entity!=cls)return false;
+        }else if(!arg.type||arg.expression||arg.type->specifiers.size!=1||
+                 !search_word(arg.type->specifiers[0],TokenKind::KW_CHAR)||
+                 !selector_empty_declarator(arg.type->declarator))return false;
+        // Reusing a named alias has no class-template request. A second
+        // spelling must consume a separate, unsaturated cache hit.
+        return ++alloc_.requests<=UINT8_MAX;
+    }
+    bool alloc_projection(const AliasDecl& a,const Scope* home) {
+        const auto* type=a.declared->type;
+        if(!type||type->kind!=TypeKind::Fundamental||type->fundamental!=FundamentalType::Char||
+           type->cv||home!=graph_.global)return false;
+        const auto* c=analyzer_.existing_unary_class_specialization(alloc_.type,type);
+        if(!c||!c->complete||!alloc_concrete(c)||!alloc_written(transform_name(a.type),home,c,true))return false;
+        const auto* e=graph_.names.find(c->scope,alloc_.value_type);
+        const auto* b=e?e->type:nullptr;
+        if(!b||!b->entity||b->kind!=BindingKind::TypeAlias||b->entity->kind!=EntityKind::Typedef||
+           b->entity->owner!=c->scope||b->declared_in!=c->scope||b->access!=Access::Public||
+           b->introduced_by_using||b->hidden||b->invisible||!same_type(type,b->type)||
+           !same_type(type,b->entity->type))return false;
+        alloc_.projected=true;return true;
     }
     bool alloc_alias(const AliasDecl& a,const Scope* home) {
         const auto* b=a.declared;
         if(alloc_.next!=DormantAllocator::Done||!tag_mode(home)||a.attributes||!a.name||
            !b||b->kind!=BindingKind::TypeAlias||b->declared_in!=home||b->name!=a.name||b->hidden||b->invisible||
            !b->entity||b->entity->kind!=EntityKind::Typedef||b->entity->owner!=home||b->aligned_alias||
-           b->introduced_by_using||!binding_identity(b)||b->type->kind!=TypeKind::Class||b->type->cv||
-           !alloc_concrete(ClassOf(b->type)))return false;
+           b->introduced_by_using||!binding_identity(b)||b->type->cv)return false;
+        if(b->type->kind==TypeKind::Class) {
+            if(alloc_.alias||!alloc_concrete(ClassOf(b->type))||
+               !alloc_written(transform_name(a.type),home,alloc_.concrete,false))return false;
+            alloc_.alias=b;
+        }else if(!alloc_projection(a,home))return false;
         ++out_.sdk_inert_type_alias_checks;
+        return true;
+    }
+    bool alloc_local(const VariableEntity* v,const Initializer* init,uint32_t loc,const SimpleDecl& s) {
+        if(alloc_.next!=DormantAllocator::Done||alloc_.local_count||!loops_.empty()||!v->defined||v->is_extern||v->is_static||
+           v->type->cv||v->alignment_request||v->is_thread_local||v->throwing_initializer||v->is_constexpr||
+           v->is_constinit||v->uninitialized||v->asm_gpr||v->structured_binding||v->c_scope_cleanup||
+           v->init_capture||v->member||graph_.symbol_attributes(v)||graph_.asm_label(v)||!function_||
+           !alloc_concrete(ClassOf(v->type)))return false;
+        const auto* c=alloc_.concrete;
+        if(s.attributes||s.decomposition||s.declarators.size!=1||s.specifiers.size!=1||
+           s.specifiers[0].kind!=DeclSpecKind::Name||!search_scalar_declarator(s.declarators[0].declarator)||
+           !expected_param_name(s.declarators[0].declarator->name,v->name))return false;
+        const auto* n=s.specifiers[0].name;
+        const auto* alias=alloc_.alias;
+        if(alias&&expected_param_name(n,alias->name)) {
+            if(alias->declared_in!=graph_.global||!same_type(alias->type,v->type))return false;
+            for(auto* x=v->owner;x!=graph_.global;x=x->parent)
+                if(!x||!step(loc)||x->directives||graph_.names.find(x,alias->name))return false;
+        }else if(!alloc_written(n,v->owner,c,false))return false;
+        const auto* f=v->constructor;
+        if(!c->complete||!f||c->default_constructor!=f||alloc_.concrete_default!=f||PatternOf(f)!=alloc_.create||!f->trivial||
+           !f->constructor||!f->defaulted||!f->instantiated||f->implicit||!f->defined||!f->definition_demanded||
+           f->deleted||f->body||f->scope||f->type->param_count||!f->nothrow||f->init_count||
+           f->odr_use_observations!=1||f->demands||!f->demand_node||!f->demand_node->call||f->demand_node->function!=f||
+           !step(loc))return false;
+        if(init) {
+            if(init->kind!=InitializerKind::Braced||!init->expression||init->expression->kind!=ExprKind::BracedInit||
+               !init->arguments.empty()||init->array_copy||init->array_element||init->parenthesized_aggregate)return false;
+            const auto& list=static_cast<const BracedInitList&>(*init->expression);
+            if(!list.elements.empty()||list.has_c_designators||list.designators||!list.c_designators.empty()||
+               list.union_member||list.result_source)return false;
+        }
+        uint64_t size=0,align=0;
+        if(!analyzer_.object_layout(c->type,size,align)||size!=1||align!=1||
+           !NativeStrictTemplateAudit::trivial_record(analyzer_,c->type))return false;
+        out_.checked_objects.push_back({function_,v,false,nullptr,
+            init?NativeStrictEmptyInit::Value:NativeStrictEmptyInit::Default});
+        alloc_.initialized=f;alloc_.caller=function_;++alloc_.local_count;
+        ++out_.object_layout_checks;++out_.object_lifetime_checks;
         return true;
     }
     bool alloc_class(const ClassEntity* c) const {
@@ -602,7 +721,8 @@
         if(!alloc_class(p))return !f||!alloc_class(f->pattern);
         if(!f||f->pattern!=p||f->arguments!=key.arguments||key.count!=1||f->argument_count!=1)return false;
         if(c==alloc_.concrete) {
-            if(alloc_.concrete_seen||f->dependent||f->dependent_repeats)return false;
+            if(alloc_.concrete_seen||f->dependent||f->dependent_repeats==UINT8_MAX||
+               alloc_.requests!=1u+f->dependent_repeats)return false;
             alloc_.concrete_seen=true;return true;
         }
         auto it=alloc_.forms.find(c);
@@ -610,15 +730,85 @@
         alloc_.forms.erase(it);
         return true;
     }
+    // A completed allocator specialization can instantiate the two
+    // static boolean members of the previously checked T,V template.
+    // Track their actual identities. Neither is a runtime load permission.
+    bool allocator_boolean_members() {
+        if(!slot_.address||!slot_.address->owner||!allocator_rt())return false;
+        const ClassEntity* primary=nullptr;
+        const VariableEntity* expected[2]={};
+        for(const auto* v:analyzer_.demanded_variables()) {
+            if(!step(UINT32_MAX)||!v||!v->owner)return false;
+            const auto* home=v->owner;
+            if(home->kind!=ScopeKind::Class)continue;
+            const auto* c=home->entity&&home->entity->kind==EntityKind::Class?
+                static_cast<const ClassEntity*>(home->entity):nullptr;
+            const auto* f=c?c->templ:nullptr;
+            if(!f||!inert_value_patterns_.contains(f->pattern))continue;
+            if(!c->complete||c->scope!=home||c->owner!=allocator_rt()||c->owner!=f->pattern->owner||
+               c->name!=f->pattern->name||!c->empty||c->members||c->bases||c->dynamic||c->polymorphic||
+               f->role!=TemplateRole::Specialization||f->partial||f->explicit_specialization||f->dependent||
+               f->explicit_instantiation||f->extern_instantiation||f->argument_count!=2||!f->arguments||
+               (primary&&primary!=f->pattern))return false;
+            primary=f->pattern;
+            const auto* t=f->arguments[0];
+            const auto* value=f->arguments[1];
+            const auto* a=v->templ;
+            if(!t||t->kind!=TypeKind::Fundamental||t->cv||t->fundamental!=FundamentalType::Bool||
+               !value||value->kind!=TypeKind::Value||value->entity||!checked_type(value)||value->bound>1||
+               !same_type(value->element,t)||!a||!a->pattern||!a->demanded||a->explicit_definition||
+               a->argument_count||a->specialization_repeats||a->definition_ordinal||a->bound||
+               a->pattern->owner!=primary->scope||a->pattern->name!=v->name||
+               v->name!=trivial_copy_value_member(primary)||!v->is_static||v->member||!v->defined||
+               !v->inline_member_definition||!v->is_constexpr||!v->is_inline||!const_bool(v->type)||
+               !same_type(v->type->unqualified,t)||v->is_extern||v->is_thread_local||v->internal_linkage||
+               v->alignment_request||v->throwing_initializer||v->asm_gpr||v->c_linkage||v->constructor||
+               v->constant!=ConstantState::Value||v->value.bits!=value->bound||
+               graph_.symbol_attributes(v)||graph_.asm_label(v)||
+               graph_.object_alias_index.find(v)!=PointerMap::kMissing)return false;
+            const auto* member=graph_.names.find(home,v->name);
+            const auto* pattern=graph_.names.find(primary->scope,v->name);
+            const auto* b=member?member->value:nullptr;
+            if(!pattern||!pattern->value||pattern->value->entity!=a->pattern||!b||b->entity!=v||
+               b->declared_in!=home||b->kind!=BindingKind::Variable||b->introduced_by_using||
+               !binding_identity(b)||expected[value->bound])return false;
+            expected[value->bound]=v;
+        }
+        if(!expected[0]||!expected[1])return false;
+        for(const auto* v:expected)out_.boolean_members.push_back(v);
+        out_.constant_value_checks+=2;
+        return true;
+    }
     bool alloc_complete() {
         if(alloc_.next==DormantAllocator::Limit)return true;
         const auto* uses=analyzer_.native_function_uses();
+        if(alloc_.concrete&&alloc_.concrete->complete) {
+            if(!allocator_boolean_members())return false;
+            // Even an unevaluated selected type can cause a full class
+            // specialization. Neither allocator method may be demanded.
+            const auto* c=alloc_.concrete;
+            if(!alloc_.local_count&&(!alloc_.projected||!alloc_quiet(alloc_.concrete_default)))return false;
+            for(auto* pattern:{alloc_.allocate,alloc_.release}) {
+                const auto* e=graph_.names.find(c->scope,pattern->name);
+                const auto* row=e?e->functions:nullptr;
+                const auto* f=row?function(row->binding):nullptr;
+                if(!f||row->next||!alloc_quiet(f)||f->owner!=c->scope||
+                   PatternOf(f)!=pattern||!f->instantiated||f->scope||!f->body||
+                   f->body->body!=pattern->body->body||f->parameters!=pattern->parameters||
+                   f->name!=pattern->name||f->definition_location!=pattern->definition_location)return false;
+            }
+        }
         if(alloc_.next!=DormantAllocator::Done||!uses||!alloc_.forms.empty()||alloc_.functions.size()!=16||
            alloc_.concrete_seen!=bool(alloc_.concrete)||!alloc_.partial||!alloc_.type||!alloc_.rebind)return false;
-        for(const auto& u:*uses)
-            if(!step(UINT32_MAX)||alloc_related(u.caller)||alloc_related(u.target))return false;
+        unsigned calls=0;
+        for(const auto& u:*uses) {
+            if(!step(UINT32_MAX)||alloc_related(u.caller))return false;
+            if(!alloc_related(u.target))continue;
+            if(u.target!=alloc_.initialized||!u.call||u.caller!=alloc_.caller)return false;
+            ++calls;
+        }
         for(auto* f:analyzer_.explicit_instantiations())if(!step(UINT32_MAX)||alloc_related(f))return false;
         for(auto* c:analyzer_.explicit_class_instantiations())
             if(!step(UINT32_MAX)||alloc_class(c)||(c&&c->templ&&alloc_class(c->templ->pattern)))return false;
-        return true;
+        return calls==alloc_.local_count;
     }

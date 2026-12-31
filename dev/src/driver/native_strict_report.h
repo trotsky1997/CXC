@@ -37,6 +37,7 @@ struct NativeStrictReport {
     std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::size_t mixed_union_value_regions=0,mixed_union_error_enum_regions=0,mixed_union_error_u64_regions=0,mixed_union_nested_projections=0;
     std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0,wide_record_enum_regions=0,wide_record_u64_regions=0;
+    std::size_t empty_storage_lifetimes=0,empty_storage_slots=0,empty_storage_clears=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
@@ -237,6 +238,8 @@ struct NativeStrictReport {
     std::vector<InlineTag> inline_tags;
     std::size_t inline_tags_verified=0;
     std::vector<InlineConstant> ordering_values;
+    std::vector<InlineConstant> boolean_members;
+    std::size_t boolean_members_verified=0;
     std::size_t ordering_verified=0,constant_object_bodies=0,constant_object_absent=0;
     // LOCAL, ungrouped, unsigned LP64 constants, separate from weak COMDAT.
     struct PrivateMask { std::string name; uint64_t bits; };
@@ -353,7 +356,7 @@ struct NativeStrictReport {
         const auto& g=byte_unit;
         if(!g.source_functions)return g==NativeByteLedger{};
         return !provisional_runtime&&!empty_translation_unit&&!pair.functions&&!integral.source_functions&&
-            inline_tags.empty()&&ordering_values.empty()&&inline_constants.empty()&&private_masks.empty()&&
+            inline_tags.empty()&&boolean_members.empty()&&ordering_values.empty()&&inline_constants.empty()&&private_masks.empty()&&
             g.source_functions<64&&g.source_functions+1==functions&&functions==g.lowir_functions&&
             g.source_inputs+7==g.lowir_inputs&&g.source_aggregates&&g.source_aggregates==g.lowir_aggregate_calls&&
             g.source_calls+g.source_aggregates==g.lowir_calls&&g.source_switches==g.lowir_switches&&
@@ -479,6 +482,9 @@ struct NativeStrictReport {
           dormant_text_tables_not_lowered==2&&dormant_text_callees_not_lowered==2)) &&
         functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions||byte_unit.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
+        empty_storage_slots==empty_storage_lifetimes && empty_storage_clears<=empty_storage_slots &&
+        (!empty_storage_slots||(!empty_translation_unit&&empty_storage_slots==1&&
+          object_layout_checks&&object_lifetime_checks)) &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
         wide_record_enum_regions+wide_record_u64_regions<=object_memory_regions &&
@@ -613,6 +619,12 @@ struct NativeStrictReport {
         inline_tags_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-private_unsigned_verified &&
         ordering_verified==ordering_values.size()&&
         ordering_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-private_unsigned_verified-inline_tags_verified&&
+        boolean_members_verified==boolean_members.size()&&
+        boolean_members_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-
+            private_unsigned_verified-inline_tags_verified-ordering_verified&&
+        (boolean_members.empty()||(boolean_members.size()==2&&!boolean_members[0].bits&&boolean_members[1].bits==1&&
+            inert_value_primary_checks))&&
+        (!empty_storage_slots||boolean_members_verified==2)&&
         (ordering_values.empty()||(ordering_values.size()==4&&constant_object_bodies>=17&&
             ordering_values[0].bits==255&&!ordering_values[1].bits&&!ordering_values[2].bits&&
             ordering_values[3].bits==1))&&
@@ -809,6 +821,18 @@ struct NativeStrictReport {
         if(constant_object_bodies)out
             << ",\"constantObjectBodies\":" << constant_object_bodies
             << ",\"constantObjectAbsent\":" << constant_object_absent;
+        if(!boolean_members.empty()) {
+            out << ",\"booleanMembersVerified\":" << boolean_members_verified << ",\"booleanMembers\":[";
+            bool comma=false;
+            for(const auto& c:boolean_members) {
+                if(comma)out << ',';
+                out << "{\"name\":";
+                support::write_json_string(out,c.name);
+                out << ",\"bits\":" << c.bits << '}';
+                comma=true;
+            }
+            out << ']';
+        }
         if(!ordering_values.empty()) {
             out << ",\"orderingBytesVerified\":" << ordering_verified << ",\"orderingBytes\":[";
             bool comma=false;
@@ -1356,6 +1380,9 @@ struct NativeStrictReport {
             << ",\"tlsLowirReads\":" << tls_lowir_reads << ",\"tlsLowirWrites\":" << tls_lowir_writes
             << ",\"tlsAddressChecks\":" << tls_address_checks << ",\"tlsPhysicalRegions\":" << tls_physical_regions
             << ",\"tlsRelocationChecks\":" << tls_relocation_checks
+            << ",\"emptyStorageLifetimes\":" << empty_storage_lifetimes
+            << ",\"emptyStorageSlots\":" << empty_storage_slots
+            << ",\"emptyStorageClears\":" << empty_storage_clears
             << ",\"objectMemoryRegions\":" << object_memory_regions
             << ",\"objectFieldReads\":" << object_field_reads
             << ",\"objectFieldWrites\":" << object_field_writes

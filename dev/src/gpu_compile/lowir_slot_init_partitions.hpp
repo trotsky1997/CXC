@@ -62,6 +62,15 @@ LowirSlotInitPartitions lower_closed_scalar_slot_init_partitions(const lowir::Fu
 LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
     const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions);
 
+// A checked, fieldless local with automatic duration. This is storage
+// identity only: never an integer field or a readable initialization fact.
+struct LowirEmptyStorage {
+    lowir::SlotId slot=lowir::kNoId;
+    bool value_initialized=false;
+};
+LowirSlotInitPartitions lower_closed_empty_slot_init_partitions(
+    const lowir::FunctionBody&,LowirEmptyStorage);
+
 // A closed source-program proof supplies the exact typed readonly
 // referent of each actual symbol's parameter position. Void means scalar
 // by value. No input artifact supplies these contracts.

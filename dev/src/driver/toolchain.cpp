@@ -1672,7 +1672,11 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // Reuse the read-only, typed LowIR scalar initialization dataflow. A graph
 // failure, unsupported access or mismatch between checked source definitions
 // and actual lowering is a rejection, not an empty successful report.
-using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
+struct StrictObjectLayout {
+    std::vector<cxc::gpu_compile::LowirObjectFieldRegion> fields;
+    cxc::gpu_compile::LowirEmptyStorage empty;
+};
+using StrictObjectRegions = std::unordered_map<uint32_t,StrictObjectLayout>;
 using StrictMutableRegions=std::unordered_map<uint32_t,cxc::gpu_compile::LowirMutableAliases>;
 struct StrictIntegerOperation {
     lowir::InstId instruction;
@@ -2106,7 +2110,9 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         // One seed per graph, and at most one node per physical instruction.
         const auto found=objects.find(index);
         static const std::vector<LowirObjectFieldRegion> no_regions;
-        const auto& regions=found==objects.end() ? no_regions : found->second;
+        const auto& regions=found==objects.end() ? no_regions : found->second.fields;
+        const auto* empty=found!=objects.end()&&found->second.empty.slot!=lowir::kNoId?
+            &found->second.empty:nullptr;
         const auto pair=report.pair.functions?pairs.by_index.find(index):pairs.by_index.end();
         const bool pair_body=pair!=pairs.by_index.end();
         const auto row=pairs.bytes.by_index.find(index);
@@ -2126,6 +2132,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         if(pair_body&&(!regions.empty()||mutable_regions.count(index)||pair->second>=program.symbols.size()||
            program.symbols[pair->second].detail!=index)) {
             report.findings.push_back(location(function.location,"CXN0001","pair storage ownership mismatch",true));return;
+        }
+        if(empty&&(pair_body||integral_body||byte_body||!regions.empty()||mutable_regions.count(index)||
+           summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty())) {
+            report.findings.push_back(location(function.location,"CXN0001","empty local overlaps another object or borrow protocol",true));return;
         }
         std::size_t facts=regions.size();
         if(integral_body)facts+=2*body.parameter_count;
@@ -2162,7 +2172,8 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         NativePairEffects effects{};
         NativeIntegralEffects arithmetic{};
         NativeByteEffects byte_effects{};
-        const auto graphs = byte_body ? lower_native_strict_byte_partitions(program,row->second,
+        const auto graphs = empty ? lower_closed_empty_slot_init_partitions(body,*empty) :
+             byte_body ? lower_native_strict_byte_partitions(program,row->second,
                 pairs.bytes.table,byte_effects) :
              integral_body ? lower_native_strict_integral_partitions(program,integral->second,
                 pairs.integral.table,arithmetic) :
@@ -2235,6 +2246,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             results.push_back(std::move(result.value));
         }
         if (!complete) continue;
+        if(empty) {
+            ++report.empty_storage_slots;
+            if(empty->value_initialized)++report.empty_storage_clears;
+        }
         if(pair_body) {
             if(!pairs.effects.emplace(pair->second,effects).second) {
                 report.findings.push_back(location(function.location,"CXN0001","duplicate pair initialization owner",true));return;
@@ -2354,7 +2369,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
             // Reconcile with the independently checked source/LowerIR region
             // table AFTER complete initialization/alias proof succeeded.
             size_t matches=0;
-            if(region!=objects.end())for(const auto& cell:region->second)
+            if(region!=objects.end())for(const auto& cell:region->second.fields)
                 if(cell.slot==op.enum_record_slot&&cell.byte_offset==0&&!cell.array_element&&
                    cell.type==lowir::Type::scalar(lowir::TypeKind::U8)&&cell.mixed_nested==op.mixed_nested_enum)++matches;
             if(matches!=1||!enum_records.emplace(op.instruction,op.enum_record_slot).second) {
@@ -2727,6 +2742,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<const sema::VariableEntity*> value_only_constants;
             std::vector<const sema::VariableEntity*> inline_tags;
+            std::vector<const sema::VariableEntity*> boolean_members;
             std::vector<sema::NativeStrictScopeResult::OrderingValue> ordering_values;
             std::vector<const sema::FunctionEntity*> constant_object_bodies;
             std::vector<const sema::VariableEntity*> unmaterialized_constants;
@@ -3242,6 +3258,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_tls=std::move(result.checked_tls);
                 value_only_constants=std::move(result.value_only_constants);
                 inline_tags=std::move(result.inline_tags);
+                boolean_members=std::move(result.boolean_members);
                 ordering_values=std::move(result.ordering_values);
                 constant_object_bodies=std::move(result.constant_object_bodies);
                 strict->constant_object_bodies+=constant_object_bodies.size();
@@ -4468,6 +4485,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto* v:unmaterialized_constants)
                     if(lowering.existing_variable_symbol(v)!=lowir::kNoId)
                         object_error("declaration-only numeric trait acquired a physical symbol");
+                for(const auto* v:boolean_members)
+                    if(!strict_boolean_initializer(program,lowering.existing_variable_symbol(v),v->value.bits,*strict))
+                        object_error("static Boolean member lost its concrete LowIR value");
                 for(const auto& c:ordering_values)
                     if(!strict_tag_initializer(program,lowering.existing_variable_symbol(c.variable),*strict,&c.bits))
                         object_error("comparison value lacks its exact signed-byte LowIR initializer");
@@ -4514,7 +4534,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->tls_identities.push_back({sym,tls.initial_bits,tls.unsigned_value,program.spelling(n),tls.reads,tls.writes});
                     ++strict->tls_declaration_checks;strict->tls_read_checks+=tls.reads;strict->tls_write_checks+=tls.writes;
                 }
+                const sema::NativeStrictObjectIdentity* empty_local=nullptr;
                 for(const auto& o:checked_objects) {
+                    if(o.empty_init!=sema::NativeStrictEmptyInit::None) {
+                        if(empty_local||o.wide_record||o.mixed_union_active||!o.variable||!o.function||
+                           (o.empty_init!=sema::NativeStrictEmptyInit::Default&&o.empty_init!=sema::NativeStrictEmptyInit::Value))
+                            object_error("ambiguous checked empty local identity");
+                        empty_local=&o;
+                        ++strict->empty_storage_lifetimes;
+                    }
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
                     if(o.wide_record)wide_record_objects.insert(o.variable);
                 }
@@ -4583,7 +4611,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                lowir::TypeKind::I32:lowir::TypeKind::U32))) {
                             object_error("lowered array element is not a closed exact-width scalar region");continue;
                         }
-                        auto& dest=(*strict_objects)[e->second];
+                        auto& dest=(*strict_objects)[e->second].fields;
                         for(uint64_t i=0;i<extent;++i)
                             dest.push_back({o.slot,i*width,storage,"<fixed-array-element>",true});
                         strict->array_physical_regions+=extent;
@@ -4599,7 +4627,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                        (uint64_t(1)<<physical.align_log2)!=cls->alignment) {
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
-                    auto& dest=(*strict_objects)[e->second];
+                    auto& dest=(*strict_objects)[e->second].fields;
+                    if(empty_local&&o.variable==empty_local->variable) {
+                        auto& storage=(*strict_objects)[e->second].empty;
+                        const auto* ctor=o.variable->constructor;
+                        if(storage.slot!=lowir::kNoId||physical!=lowir::Type::object(1,0)||!cls->empty||
+                           cls->bases||cls->members||cls->base_count||cls->member_count||cls->dynamic||
+                           cls->polymorphic||!ctor||ctor!=cls->default_constructor||!ctor->trivial||
+                           !ctor->defaulted||!cls->destructor||!cls->destructor->trivial||
+                           lowering.has_function_entry(ctor)||lowering.has_function_entry(cls->destructor)) {
+                            object_error("empty local has storage or lifetime effects");continue;
+                        }
+                        storage={o.slot,empty_local->empty_init==sema::NativeStrictEmptyInit::Value};
+                        objects.erase(it);
+                        continue;
+                    }
                     if(unexpected_plan&&o.variable==unexpected_plan->destination) {
                         const auto& p=*unexpected_plan;
                         if(strict->unexpected_lowir_plans!=1||!unexpected_destination_slot||
@@ -4788,7 +4830,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if(emitted_entities.count(o.second)) object_error("checked runtime object has no lowered slot");
                 if(strict_objects)
                     for(auto& [index,regions]:*strict_objects)
-                        std::sort(regions.begin(),regions.end(),[](const auto& a,const auto& b){
+                        std::sort(regions.fields.begin(),regions.fields.end(),[](const auto& a,const auto& b){
                             return std::make_pair(a.slot,a.byte_offset)<std::make_pair(b.slot,b.byte_offset);
                         });
                 if (!strict->findings.empty()) return strict_result(invocation,*strict);
@@ -5940,7 +5982,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=strict.byte_unit.source_functions||!strict.ordering_values.empty()||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
+            const bool constants=strict.byte_unit.source_functions||!strict.boolean_members.empty()||!strict.ordering_values.empty()||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
@@ -5948,6 +5990,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.inline_constants_verified=strict.inline_constants.size();
             strict.inline_tags_verified=strict.inline_tags.size();
             strict.ordering_verified=strict.ordering_values.size();
+            strict.boolean_members_verified=strict.boolean_members.size();
             strict.private_masks_verified=strict.private_masks.size();
             strict.private_unsigned_verified=strict.private_unsigned.size();
             if(strict.empty_translation_unit) {

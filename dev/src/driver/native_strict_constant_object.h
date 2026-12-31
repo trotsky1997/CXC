@@ -89,6 +89,8 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
         if(!values.emplace(c.name,Expected{c.bits,4}).second)return false;
     for(const auto& c:report.private_masks)
         if(!values.emplace(c.name,Expected{c.bits,8,true}).second)return false;
+    for(const auto& c:report.boolean_members)
+        if(c.bits>1||!values.emplace(c.name,Expected{c.bits,1}).second)return false;
     for(const auto& c:report.ordering_values)
         if((c.bits!=0&&c.bits!=1&&c.bits!=255)||!values.emplace(c.name,Expected{c.bits,1}).second)return false;
     for(const auto& c:report.inline_tags)
@@ -212,6 +214,27 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
 // Source checks establish an empty trivial type and an evaluated empty
 // object. The LP64 producer materializes its identity as one zero byte
 // of structured data. It is never a scalar constant or a runtime slot.
+inline bool strict_boolean_initializer(const lowir::Program& p,lowir::SymbolId id,uint64_t bits,
+                                       NativeStrictReport& report)
+{
+    using namespace lowir;
+    if(id>=p.symbols.size()||p.target!=target_model::Target::Linux||!p.aliases.empty()||
+       bits!=report.boolean_members.size()||bits>1)return false;
+    const auto& sym=p.symbols[id];
+    const auto& m=sym.metadata;
+    if(sym.kind!=SymbolKind::GlobalDefinition||sym.detail>=p.globals.size()||!sym.name||sym.name>=p.names.size()||
+       m.binding!=ir_model::SBM_WEAK||m.storage!=ir_model::GSM_READONLY||!m.object||m.object>=p.names.size()||
+       m.section||m.flags||m.visibility||m.role!=ir_model::SR_NONE||m.tls_for!=kNoId)return false;
+    const auto& g=p.globals[sym.detail];
+    if(!g.typed||g.type!=Type::scalar(TypeKind::U8)||
+       !((g.init==GlobalInit::Zero&&!bits)||(g.init==GlobalInit::Constant&&g.constant.kind==ValueKind::Integer&&
+          g.constant.float_kind==TypeKind::Void&&!g.constant.bits.high&&g.constant.bits.low==bits)))return false;
+    const char* name=p.spelling(m.object);
+    if(!name||!*name||std::strlen(name)>1024)return false;
+    report.boolean_members.push_back({name,uint32_t(bits)});
+    return true;
+}
+
 inline bool strict_tag_initializer(const lowir::Program& p,lowir::SymbolId id,NativeStrictReport& report,
                                    const uint64_t* signed_byte=nullptr)
 {

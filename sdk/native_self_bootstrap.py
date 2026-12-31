@@ -783,7 +783,7 @@ def _checked_byte_evidence(s):
     if (fields!={*BYTE_UNIT_FIELDS,"PhysicalVerified","Functions","Literals","References"} or
             s["byteUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or any(k.startswith(("integral","pair")) or
             k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineTags","privateMasks",
-                  "privateUnsigned","orderingBytes","constantObjectBodies")
+                  "privateUnsigned","orderingBytes","constantObjectBodies","booleanMembers")
             for k in s)):
         return False
     common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
@@ -1098,6 +1098,30 @@ def _byte_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,st
             literal_bytes==s["byteUnitMachineLiteralBytes"])
 
 
+def checked_empty_storage(s):
+    """Distinguish storage for an empty class from a readable scalar field."""
+    empty={"emptyStorageLifetimes","emptyStorageSlots","emptyStorageClears"}
+    members={"booleanMembers","booleanMembersVerified"}
+    keys={k for k in s if k.startswith(("emptyStorage","booleanMember"))}
+    if not keys:
+        return True
+    if keys not in (empty,empty|members) or any(type(s[k]) is not int for k in empty):
+        return False
+    slots=s["emptyStorageSlots"]
+    if not (slots==s["emptyStorageLifetimes"] and 0<=s["emptyStorageClears"]<=slots<=1):
+        return False
+    if slots and (s.get("emptyTranslationUnit") or any(type(s.get(k)) is not int or s[k]<1
+                  for k in ("objectLayoutChecks","objectLifetimeChecks"))):
+        return False
+    if keys==empty:
+        return not slots
+    rows=s["booleanMembers"]
+    return (type(s["booleanMembersVerified"]) is int and s["booleanMembersVerified"]==2
+            and type(s.get("inertValuePrimaryChecks")) is int and s["inertValuePrimaryChecks"]>0
+            and type(rows) is list and len(rows)==2 and all(type(r) is dict
+                and type(r.get("bits")) is int and r["bits"]==i for i,r in enumerate(rows)))
+
+
 def checked_constant_bodies(proof):
     """Match each constant-only body with a checked non-emission observation."""
     present={k for k in proof if k.startswith(("constantObject","orderingByte"))}
@@ -1132,13 +1156,13 @@ def inline_constant_elf(stream,sections,proof):
         return False
 
 def _constant_elf(stream,sections,proof):
-    if not checked_constant_bodies(proof):
+    if not checked_constant_bodies(proof) or not checked_empty_storage(proof):
         return False
     wanted={}
     private_size=0
     private_align=4
     for key,width in (("inlineConstants",4),("privateMasks",8),("privateUnsigned",4),("inlineTags",1),
-                      ("orderingBytes",1)):
+                      ("orderingBytes",1),("booleanMembers",1)):
         values=proof.get(key,[])
         count=proof.get(key+"Verified",0)
         if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
@@ -1341,7 +1365,7 @@ def physical_elf(path,proof,*,executable=False):
         if proof.get("emptyObject") is True:
             constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
                        "inlineTags","inlineTagsVerified","orderingBytes","orderingBytesVerified",
-                       "constantObjectBodies","constantObjectAbsent"}
+                       "constantObjectBodies","constantObjectAbsent","booleanMembers","booleanMembersVerified"}
             return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit")) for k in proof)
                     and checked_pair_evidence(proof) and empty_elf(stream,h,size))
         stream.seek(struct.unpack_from("<Q",h,40)[0])
@@ -1407,7 +1431,8 @@ def checked_borrowed_table(s):
             type(s["borrowedTableUses"]) is int and s["borrowedTableUses"]==2))
 
 def checked_evidence(policy,s,diag,dep,source,obj):
-    if (not checked_constant_bodies(s) or not checked_inline_storage(s) or not checked_unused_terminators(s) or
+    if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
+            or not checked_unused_terminators(s) or
             not checked_view_methods(s) or not checked_borrowed_table(s)):
         return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or

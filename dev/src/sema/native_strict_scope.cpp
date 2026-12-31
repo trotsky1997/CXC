@@ -2874,7 +2874,7 @@ class Check {
         if(wide_record)++out_.wide_record_lifetime_checks;
         ++out_.object_lifetime_checks;
     }
-    void local(const Binding* binding,const Initializer* init,uint32_t loc) {
+    void local(const Binding* binding,const Initializer* init,uint32_t loc,const SimpleDecl& s) {
         const auto* entity=binding ? binding->entity : nullptr;
         if(entity && entity->kind==EntityKind::Variable &&
            static_cast<const VariableEntity*>(entity)->is_thread_local) {
@@ -2889,6 +2889,7 @@ class Check {
             local_array(static_cast<const VariableEntity*>(entity),init,loc);return;
         }
         if(type->kind==TypeKind::Class) {
+            if(alloc_local(static_cast<const VariableEntity*>(entity),init,loc,s))return;
             local_object(static_cast<const VariableEntity*>(entity),init,loc);return;
         }
         if(reference(type)) {
@@ -3000,7 +3001,7 @@ class Check {
             for(const auto& i:s.declarators) {
                 if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
                     type_alias(i.declared,d->location);
-                else local(i.declared,i.initializer,d->location);
+                else local(i.declared,i.initializer,d->location,s);
             }
             return;
         }

@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 
 from native_strict_new_types_cli import check, loadable
+from native_s40strict_dispatch_tag_cli import physical_elf
+from native_s40_current_posttoken_weak_exact_roles import Elf
 
 
 def main():
@@ -46,7 +48,7 @@ def main():
     include = "#include <cx/native_allocator.hpp>\n"
     entry = "int main(){return 42;}\n"
 
-    def observe(name, text, *, positive=False, exceptions=True, requires=(), tags=(), reason=""):
+    def observe(name, text, *, positive=False, exceptions=True, requires=(), tags=(), reason="", init=None, uninitialized=False):
         source = out / (name + ".cpp")
         source.write_text(text)
         products = []
@@ -71,6 +73,13 @@ def main():
         rows = [json.loads(line) for line in report.read_text().splitlines()]
         summary, = [r for r in rows if r["kind"] == "summary"]
         check(summary["accepted"] is positive, name)
+        if uninitialized:
+            diagnostic, = [r for r in rows if r["kind"] == "diagnostic"]
+            check(not positive and summary["errors"] == 1 and not diagnostic["unsupported"] and
+                  diagnostic["code"] == "CXN1003" and diagnostic["line"] == 2 and
+                  diagnostic["file"] == str(source) and diagnostic["message"].endswith(": n") and
+                  summary["emptyStorageSlots"] == 1, name)
+            return
         if not positive:
             check(summary["errors"] and any(r.get("unsupported") and r.get("code") == "CXN0001" and
                   reason in r["message"] for r in rows), (name, rows))
@@ -81,6 +90,40 @@ def main():
               and summary["objectBytes"] == products[1].stat().st_size, name)
         check(summary.get("inlineTagsVerified", 0) == len(tags) and
               sorted(t["name"] for t in summary.get("inlineTags", [])) == sorted(tags), name)
+        count = int(init is not None)
+        check(summary["emptyStorageLifetimes"] == summary["emptyStorageSlots"] == count and
+              summary["emptyStorageClears"] == int(init == "value"), name)
+        if count:
+            check(summary["objectLayoutChecks"] == summary["objectLifetimeChecks"] == 1 and
+                  all(not summary[key] for key in ("objectMemoryRegions", "objectFieldReads",
+                                                  "objectFieldWrites", "objectCallChecks")), name)
+        check(physical_elf(products[1], summary), name)
+        if count or name == "element":
+            expected = [{"name": f"_ZN2cx2rt17integral_constantIbLb{i}EE5valueE", "bits": i} for i in range(2)]
+            check(summary["booleanMembers"] == expected and summary["booleanMembersVerified"] == 2, name)
+        else:
+            check("booleanMembers" not in summary and "booleanMembersVerified" not in summary, name)
+        if name == "value":
+            for key in ("booleanMembers", "booleanMembersVerified", "emptyStorageLifetimes",
+                        "emptyStorageSlots", "emptyStorageClears"):
+                changed = summary.copy()
+                del changed[key]
+                check(not physical_elf(products[1], changed), key)
+                changed[key] = True
+                check(not physical_elf(products[1], changed), key)
+            image = products[1].read_bytes()
+            elf = Elf(image)
+            for i, row in enumerate(expected):
+                sym, = (symbol for symbol in elf.syms if symbol["symbol"] == row["name"])
+                sec = sym["sectionIndex"]
+                check(elf.sec[sec][8] == 1 and elf.content(sec) == bytes([i]), name)
+                data = bytearray(image)
+                data[elf.sec[sec][4]] ^= 1
+                changed = out / "edited.o"
+                changed.write_bytes(data)
+                check(not physical_elf(changed, summary), name)
+                wrong = {**summary, "booleanMembers": expected[::-1]}
+                check(not physical_elf(changed, wrong) and not physical_elf(products[1], wrong), name)
         check(loadable(products[0]) == loadable(products[1]), name)
         data = json.loads(deps.read_text())
         check(data["accepted"] and data["complete"] and data["target"] == "linux-x64", name)
@@ -106,6 +149,46 @@ def main():
                        .replace("destination", "where").replace("rebind", "retype"))
     observe("renamed", '#include "renamed.hpp"\nusing A=std::stock<char>;\n' + entry,
             positive=True, requires=(renamed, slot))
+
+    observe("element", include + f"using Element={typ}::value_type;\n" + entry,
+            positive=True, requires=(header, slot))
+    for name, decl, mode in [
+        ("default", f"{typ} item;", "default"),
+        ("value", f"{typ} item{{}};", "value"),
+        ("through-alias", f"using A={typ}; A item;", "default"),
+        ("scalar-neighbor", f"{typ} item{{}}; int k=42;", "value"),
+    ]:
+        prefix = ""
+        if name == "through-alias":
+            prefix, decl = decl.split("; ", 1)
+            prefix += ";\n"
+        result = "k" if name == "scalar-neighbor" else "42"
+        observe(name, include + prefix + "int main(){" + decl + "return " + result + ";}\n",
+                positive=True, requires=(header, slot), init=mode)
+    observe("default-no-exceptions", include + f"int main(){{{typ} item;return 42;}}\n",
+            positive=True, exceptions=False, requires=(header, slot), init="default")
+    observe("renamed-token", '#include "renamed.hpp"\nint main(){std::stock<char> u{};return 42;}\n',
+            positive=True, requires=(renamed, slot), init="value")
+    observe("alias-and-token", include + f"using C={typ}::value_type;\nint main(){{{typ} a;return 42;}}\n",
+            positive=True, requires=(header, slot), init="default")
+    for name, decl in [
+        ("static", f"static {typ} a;"),
+        ("overaligned", f"alignas(16) {typ} a;"),
+        ("other-element", "std::allocator<int> a;"),
+        ("copy", f"{typ} a;{typ} b=a;"),
+        ("bind", f"{typ} a;auto& ref=a;"),
+        ("take-storage-address", f"{typ} a;auto* p=&a;"),
+        ("release", f"{typ} a;a.deallocate(nullptr,0);"),
+        ("twice", f"{typ} a;{typ} b;"),
+        ("loop", f"for(int j=0;j<2;++j){{{typ} a;}}"),
+    ]:
+        observe(name, include + "int main(){" + decl + "return 42;}\n")
+    observe("other-projection", include + f"using P={typ}::pointer;\n" + entry)
+    observe("uninitialized-neighbor", include + f"int main(){{{typ} a;int n;return n;}}\n", uninitialized=True)
+    observe("extra-formation", include + f"void f({typ}*);\nint main(){{{typ} a;return 42;}}\n",
+            reason="allocator specialization")
+    observe("projection-extra", include + f"using C={typ}::value_type;void f({typ}*);\n" + entry,
+            reason="allocator specialization")
 
     # Each negative source also goes through ordinary object generation.
     # No invalid C++ or missing include can stand in for a Strict finding.

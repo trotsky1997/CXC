@@ -26,7 +26,14 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
-struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; const DataMember* mixed_union_active=nullptr; };
+enum class NativeStrictEmptyInit : uint8_t { None, Default, Value };
+struct NativeStrictObjectIdentity {
+    const FunctionEntity* function;
+    const VariableEntity* variable;
+    bool wide_record=false;
+    const DataMember* mixed_union_active=nullptr;
+    NativeStrictEmptyInit empty_init=NativeStrictEmptyInit::None;
+};
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
@@ -144,6 +151,7 @@ struct NativeStrictScopeResult
     std::vector<const VariableEntity*> inline_tags;
     struct OrderingValue { const VariableEntity* variable; uint64_t bits; };
     std::vector<OrderingValue> ordering_values;
+    std::vector<const VariableEntity*> boolean_members;
     std::vector<const FunctionEntity*> constant_object_bodies;
     std::vector<const VariableEntity*> unmaterialized_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
