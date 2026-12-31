@@ -8,10 +8,61 @@
     std::unordered_set<const VariableEntity*> numeric_constants_;
     std::unordered_set<const FunctionEntity*> numeric_methods_;
 
+    std::unordered_map<const ClassEntity*,unsigned> numeric_projections_;
+    // A pure positional alias such as alias<T> = Family<T> introduces
+    // no new class. Reconcile all hits on the canonical dependent key
+    // and reject demands through either the alias or the primary.
+    bool numeric_projection(const TemplateDecl& t,const Scope* owner,const AliasDecl& d) {
+        const auto* b=d.declared;
+        if(numeric_primaries_.empty()||!d.name||d.attributes||!b||b->name!=d.name||!b->ordinal||
+           b->kind!=BindingKind::TypeAlias||!b->entity||b->entity->kind!=EntityKind::AliasTemplate||
+           b->introduced_by_using||!b->hidden||b->invisible||b->aligned_alias||b->declared_in!=owner||
+           b->entity->owner!=owner||!isolated_at(owner,b->ordinal)||!same_type(b->type,b->entity->type)||
+           b->type->kind!=TypeKind::Class||b->type->cv)return false;
+        const auto* entry=graph_.names.find(owner,d.name);
+        const auto* alias=static_cast<const AliasTemplateEntity*>(b->entity);
+        const auto* h=alias->head;
+        const auto* p=h&&h->parameters&&h->count==1?h->parameters[0]:nullptr;
+        if(!p||!entry||entry->type!=b||entry->tag||entry->value||alias->discarded||h->alias_requests||
+           !probe_head(t,h,p->owner,owner))return false;
+        const auto* c=ClassOf(b->type);
+        const auto* f=c?c->templ:nullptr;
+        if(!f||!f->pattern||!numeric_primaries_.contains(f->pattern)||!f->dependent||
+           f->role!=TemplateRole::Specialization||f->argument_count!=1||!f->arguments||
+           !same_type(f->arguments[0],p->type)||f->definition||f->definition_parameters||f->partial||
+           f->definition_state!=FactState::NotStarted||f->explicit_instantiation||f->extern_instantiation||
+           f->explicit_specialization||f->alias_stand_in||c->complete||c->scope||c->members||
+           c->layout!=FactState::NotStarted||c->name!=f->pattern->name||c->owner!=f->pattern->owner||
+           !same_type(c->type,b->type))return false;
+        const auto* n=transform_name(d.type);
+        if(!n||n->global||n->dependent_qualifier||n->typename_keyword||n->components.empty()||
+           !isolated_at(c->owner,h->ordinal)||!sequence_id(n->last(),f->pattern,1)||
+           !selector_written_type_arg(n->last().arguments[0],p->name))return false;
+        if(n->components.size==1) {
+            if(c->owner!=owner||!element_lookup(p->owner,owner,c->name,n->location,h->ordinal))return false;
+        }else if(!element_namespace(p->owner,n,c->owner,1,1,h->ordinal))return false;
+        const auto* e=graph_.names.find(c->owner,c->name);
+        const auto* tag=e?e->type:nullptr;
+        if(!tag||tag!=e->tag||e->value||!IsClassTemplate(tag)||tag->introduced_by_using||
+           tag->entity!=f->pattern||tag->declared_in!=c->owner||!tag->ordinal||tag->ordinal>=h->ordinal)return false;
+        auto it=numeric_projections_.find(c);
+        if(it==numeric_projections_.end()) {
+            if(f->specialization_location!=n->last().location)return false;
+            numeric_projections_.emplace(c,0);
+        }else {
+            if(it->second>=UINT8_MAX-1)return false;
+            ++it->second;
+        }
+        ++out_.lookup_identity_checks;
+        return true;
+    }
     bool numeric_template(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||allocation_role_||!owner||owner->kind!=ScopeKind::Namespace||
-           t.kind!=DeclKind::Template||!t.declaration||t.declaration->kind!=DeclKind::Class||
+           t.kind!=DeclKind::Template||!t.declaration||
            !t.parameters||TemplateConstraint(t))return false;
+        if(t.declaration->kind==DeclKind::Alias)
+            return numeric_projection(t,owner,static_cast<const AliasDecl&>(*t.declaration));
+        if(t.declaration->kind!=DeclKind::Class)return false;
         const auto& spec=static_cast<const ClassDecl&>(*t.declaration).specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
         const auto* name=written?written->name:spec.kind==DeclSpecKind::Elaborated?spec.name:nullptr;
@@ -33,7 +84,16 @@
             return spec.keyword==TokenKind::KW_CLASS&&!name->last().has_arguments&&
                 probe_head(t,f->head,scope,owner)&&numeric_primaries_.emplace(primary,0).second;
         }
-        if(forwards_.transfer_numeric(primary)&&!numeric_primaries_.emplace(primary,0).second)return false;
+        // A positional T in any later dependent use can also match an
+        // opaque wrapper's own-argument key. Ownership is settled by the
+        // first proved declaration, never by the mere existence of a key.
+        auto provisional=element_steps_.find(primary);
+        if(provisional!=element_steps_.end()) {
+            const auto& s=provisional->second;
+            if(s.role!=ElementRole::Wrapper||s.formation||s.alternate||s.remove_ref||s.member||s.projections||
+               !isolated_at(owner,tag->ordinal)||!numeric_primaries_.emplace(primary,0).second)return false;
+            element_steps_.erase(provisional);
+        }else if(forwards_.transfer_numeric(primary)&&!numeric_primaries_.emplace(primary,0).second)return false;
         auto it=numeric_primaries_.find(primary);
         if(it==numeric_primaries_.end()||!t.parameters->parameters.empty()||!name->last().has_arguments||
            name->last().arguments.size!=1||name->last().arguments[0].pack||
@@ -253,7 +313,13 @@
            !numeric_primaries_.contains(static_cast<const ClassEntity*>(key.primary)))return true;
         if(!e||e->kind!=EntityKind::Class)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
-        return numeric_specializations_.contains(c)&&c->templ->pattern==key.primary&&c->templ->argument_count==1;
+        if(!c->templ||c->templ->pattern!=key.primary||c->templ->argument_count!=1||key.count!=1||
+           !key.arguments||!c->templ->arguments||!same_type(key.arguments[0],c->templ->arguments[0]))return false;
+        if(numeric_specializations_.contains(c))return true;
+        const auto i=numeric_projections_.find(c);
+        if(i==numeric_projections_.end()||i->second!=c->templ->dependent_repeats)return false;
+        numeric_projections_.erase(i);
+        return true;
     }
     bool audit_numeric_traits() {
         if(numeric_primaries_.empty())return true;

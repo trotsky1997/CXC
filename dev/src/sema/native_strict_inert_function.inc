@@ -239,6 +239,9 @@
         if(comparison_.next==Comparison::Done&&comparison_.seen!=2047) {
             unknown(UINT32_MAX,"missing dependent integer comparison formation");return false;
         }
+        if(!numeric_projections_.empty()) {
+            unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
+        }
         if(!complete_concepts())return false;
         for(const auto& [alias,requests]:sequence_.requests) {
             if(!step(UINT32_MAX)||requests>=UINT8_MAX||requests!=alias->head->alias_requests) {
