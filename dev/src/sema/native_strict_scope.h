@@ -10,6 +10,8 @@ namespace syntax { struct TranslationUnit; struct Expr; struct ClassSpecifier; s
 namespace sema {
 struct SemanticGraph;
 struct Entity;
+struct ClassEntity;
+struct Type;
 struct FunctionEntity;
 struct VariableEntity;
 struct DataMember;
@@ -38,6 +40,18 @@ struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEnt
 struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
+
+// Complete, same-graph definitions. Source and LowIR keep separate
+// identities; the driver joins them before the semantic unit expires.
+struct NativeStrictIntegralPlan {
+    const ClassEntity* record=nullptr;
+    const Type* enumeration=nullptr;
+    std::vector<const FunctionEntity*> functions;
+    struct Call {const FunctionEntity* caller;const FunctionEntity* callee;const syntax::Expr* expression;};
+    std::vector<Call> calls;
+    std::vector<NativeStrictIntegerCandidate> operations,aggregates;
+    std::size_t inputs=0,outputs=0,forwarded=0,switches=0,cases=0,returns=0,assignments=0;
+};
 // Actual same-unit source identities: no general semantic or ABI recipe.
 struct NativeStrictUnexpectedPlan {
     const FunctionEntity* function=nullptr;
@@ -86,6 +100,7 @@ struct NativeStrictScopeResult
     // bodies. One selected direct edge per source call, while the graph lives.
     std::vector<const FunctionEntity*> checked_pair_functions;
     std::vector<NativeStrictCallEdge> pair_calls;
+    NativeStrictIntegralPlan integral;
     std::vector<const FunctionEntity*> checked_static_members;
     std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;

@@ -42,6 +42,7 @@
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 #include "gpu_compile/native_strict_pair_lowir.hpp"
+#include "gpu_compile/native_strict_integral_lowir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1689,7 +1690,15 @@ bool empty_strict_program(const lowir::Program& p)
 // ownership is established while the graph, the selected callees and the
 // parameter bindings are live. Neither a symbol name nor the ABI envelope
 // can distinguish two different records with the same object representation.
+struct StrictIntegral {
+    cxc::gpu_compile::NativeIntegralContracts table;
+    std::unordered_map<uint32_t,lowir::SymbolId> by_index;
+    std::unordered_map<lowir::SymbolId,std::unordered_set<lowir::InstId>> operations;
+    native::NativeStrictArithmeticAbi abi;
+};
+
 struct StrictPairs {
+    StrictIntegral integral;
     cxc::gpu_compile::NativePairContracts contracts;
     std::unordered_map<uint32_t,lowir::SymbolId> by_index;
     std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativePairEffects> effects;
@@ -1887,6 +1896,9 @@ struct StrictPairSource {
 };
 
 
+#include "driver/native_strict_integral.inc"
+#include "driver/native_strict_integral_numeric.inc"
+
 // The existing ABI validator checks register parts and frame homes. The
 // object decoder checks their exact instruction fields and relocations. Join
 // those observations to the same retained LowIR owners, never to names alone.
@@ -2039,6 +2051,12 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         }
     }
     std::size_t work_budget = 1u << 20;
+    if(report.integral.source_functions&&(summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
+       report.provisional_runtime||report.pair.functions||!pairs.contracts.functions.empty()||
+       pairs.integral.table.functions.size()!=report.integral.source_functions+1||
+       pairs.integral.by_index.size()!=pairs.integral.table.functions.size())) {
+        report.findings.push_back(location({},"CXN0001","integral dispatch requires all definitions in the checked unit",true));return;
+    }
     if(report.pair.functions&&(summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
        report.provisional_runtime||pairs.contracts.functions.size()!=report.pair.functions||
        pairs.by_index.size()!=report.pair.functions||!pairs.effects.empty())) {
@@ -2074,14 +2092,22 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         const auto& regions=found==objects.end() ? no_regions : found->second;
         const auto pair=report.pair.functions?pairs.by_index.find(index):pairs.by_index.end();
         const bool pair_body=pair!=pairs.by_index.end();
+        const auto integral=pairs.integral.by_index.find(index);
+        const bool integral_body=integral!=pairs.integral.by_index.end();
+        if(integral_body!=bool(report.integral.source_functions)||
+           (integral_body&&(pair_body||!regions.empty()||mutable_regions.count(index)||
+             integral->second>=program.symbols.size()||program.symbols[integral->second].detail!=index))) {
+            report.findings.push_back(location(function.location,"CXN0001","integral dispatch storage ownership mismatch",true));return;
+        }
         if(pair_body&&(!regions.empty()||mutable_regions.count(index)||pair->second>=program.symbols.size()||
            program.symbols[pair->second].detail!=index)) {
             report.findings.push_back(location(function.location,"CXN0001","pair storage ownership mismatch",true));return;
         }
         std::size_t facts=regions.size();
+        if(integral_body)facts+=2*body.parameter_count;
         for (const auto& slot:body.slots) {
             if (slot.type.is_integer() || slot.type.is_float() || slot.type.is_pointer()) ++facts;
-            else if(pair_body&&slot.type.is_object())facts+=2;
+            else if((pair_body||integral_body)&&slot.type.is_object())facts+=2;
         }
         const auto partitions = std::max<std::size_t>(1, (facts + 63) / 64);
         if (partitions > lowir_slot_init_max_partitions ||
@@ -2108,7 +2134,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.findings.push_back(location(function.location,"CXN0001","missing actual source identity for mutable bool context",true));return;
         }
         NativePairEffects effects{};
-        const auto graphs = pair_body ? lower_native_strict_pair_partitions(program,pair->second,pairs.contracts,effects) :
+        NativeIntegralEffects arithmetic{};
+        const auto graphs = integral_body ? lower_native_strict_integral_partitions(program,integral->second,
+                pairs.integral.table,arithmetic) :
+             pair_body ? lower_native_strict_pair_partitions(program,pair->second,pairs.contracts,effects) :
              summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
              direct_mutable_mode?&direct_mutable:nullptr,direct_array_mode?&direct_array_views:nullptr) :
              lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
@@ -2188,6 +2217,23 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             counts.lowir_returns+=effects.returns;counts.lowir_copies+=effects.copies;
             counts.padded_copies+=effects.padded_copies;counts.field_copies+=effects.field_copies;
         }
+        if(integral_body) {
+            auto& counts=report.integral;
+            ++counts.lowir_functions;
+            counts.lowir_inputs+=arithmetic.inputs;
+            counts.lowir_record_inputs+=arithmetic.record_inputs;
+            counts.lowir_outputs+=arithmetic.outputs;
+            counts.lowir_calls+=arithmetic.calls;
+            counts.lowir_arguments+=arithmetic.arguments;
+            counts.lowir_aggregate_calls+=arithmetic.aggregate_calls;
+            counts.lowir_output_calls+=arithmetic.output_calls;
+            counts.lowir_switches+=arithmetic.switches;
+            counts.lowir_cases+=arithmetic.cases;
+            counts.lowir_copies+=arithmetic.copies;
+            counts.lowir_output_checks+=arithmetic.output_checks;
+            counts.lowir_branches+=arithmetic.branches;
+            counts.lowir_returns+=arithmetic.returns;
+        }
         ++report.initialized_functions;
         for (const auto& d : slot_init_partition_diagnostics(graphs, results)) {
             const auto name = d.slot < body.slots.size() ? body.slots[d.slot].name : 0;
@@ -2202,6 +2248,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
     }
+    if(report.integral.source_functions&&report.findings.empty()&&
+       (!report.validated_lowir||report.initialized_functions!=report.functions||
+        !StrictIntegralNumbers{program,pairs.integral,report,{},{},{}}.prove())&&report.findings.empty())
+        report.findings.push_back(location({},"CXN0001","incomplete integral dispatch numeric proof or work limit",true));
     if(report.findings.empty()&&!report.pair_source_proved())
         report.findings.push_back(location({},"CXN0001","incomplete source-to-LowIR pair coverage",true));
     if(direct_mutable_mode) {
@@ -2612,6 +2662,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
+            sema::NativeStrictIntegralPlan integral_plan;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
@@ -3161,6 +3212,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
                 checked_pair_functions=std::move(result.checked_pair_functions);
+                integral_plan=std::move(result.integral);
+                for(const auto& c:integral_plan.calls)selected_integer_candidates.insert(c.expression);
+                for(const auto& c:integral_plan.aggregates)selected_integer_candidates.insert(c.expression);
+                for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
                 static_member_calls=std::move(result.static_member_calls);
@@ -3411,6 +3466,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     checked_functions.begin(),checked_functions.end());
                 const std::unordered_set<const sema::FunctionEntity*> static_members(checked_static_members.begin(),checked_static_members.end());
                 std::unordered_set<uint32_t> indices;
+                std::optional<StrictIntegralSource> integral_source;
+                if(integral_plan.record) {
+                    if(!pairs||!checked_pair_functions.empty()||!pair_calls.empty()||invocation.ownership||
+                       invocation.strict_program||invocation.provisional_runtime||provider||importer||program_unit||
+                       program_sites||expected_collection||strict->empty_translation_unit||strict->unexpected_lowir_pending||
+                       strict->expected_provider_preopt_pending||!static_member_calls.empty()||
+                       !integral_source.emplace(integral_plan).prepare(pairs->integral,*strict,remaining)) {
+                        strict->findings.push_back({"CXN0001","incomplete integral dispatch source graph",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                }
                 std::optional<StrictPairSource> pair_source;
                 if(!checked_pair_functions.empty()||!pair_calls.empty()) {
                     if(!pairs||!pairs->contracts.functions.empty()||invocation.ownership||invocation.strict_program||
@@ -3532,7 +3598,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             }
                         }
                     }
-                    if(checked_pair) {
+                    if(integral_source) {
+                        if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
+                           !integral_source->definition(entity,definition.function_index,definition.symbol,program,pairs->integral)) {
+                            fail_abi("integral dispatch definition identity or parameter binding differs");continue;
+                        }
+                    } else if(checked_pair) {
                         if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
                            !pair_source->definition(entity,definition.function_index,definition.symbol,program,*pairs)) {
                             fail_abi("actual pair parameters or return differ from the checked by-value declaration");continue;
@@ -3573,6 +3644,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
+                }
+                if(integral_source&&!integral_source->finish(emitted_symbols,lowering,lowering.program(),
+                                                            integer_operations,pairs->integral,*strict)) {
+                    strict->findings.push_back({"CXN0001","integral call, aggregate or operation differs from selected lowering",path,0,0,true});
+                    return strict_result(invocation,*strict);
                 }
                 if(pair_source&&!pair_source->calls(pair_calls,emitted_symbols,lowering.program(),unit.positions(),*pairs,strict->pair))
                     strict->findings.push_back({"CXN0001","pair calls lack exact checked same-unit source and LowIR identities",path,0,0,true});
@@ -5299,6 +5375,16 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,strict_pairs,invocation.ownership);
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
+            if(strict.integral.source_functions) {
+                const auto& arithmetic=strict_pairs.integral.abi;
+                if(arithmetic.functions.size()!=strict.functions) {
+                    strict.findings.push_back({"CXN0001","incomplete integral ABI owners",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                stats.arithmetic_abi=&arithmetic;
+                for(const auto& row:arithmetic.functions)
+                    if(row.divisions)checked_division_symbols.insert(row.symbol);
+            }
             if(strict.unexpected_lowir_pending) {
                 // Only after the exact earlier preoptimization proof may
                 // this one O0 function enter ordinary machine selection.
@@ -5534,6 +5620,31 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(machine.object_symbol<object.symbols.size())
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
+            }
+            if(strict.integral.source_functions) {
+                auto& out=strict.integral;
+                out.machine_functions=machine.arithmetic_functions;
+                out.machine_aggregate_entries=machine.aggregate_entries;
+                out.machine_aggregate_calls=machine.aggregate_calls;
+                out.machine_word_outputs=machine.word_outputs;
+                out.machine_pair_outputs=machine.pair_outputs;
+                out.machine_output_copies=machine.output_copies;
+                out.machine_output_stores=machine.output_stores;
+                out.machine_divisions=machine.unsigned_divisions;
+                out.machine_left_shifts=machine.left_shifts;
+                out.machine_right_shifts=machine.right_shifts;
+                out.machine_jump_tables=machine.jump_tables;
+                out.machine_table_entries=machine.table_entries;
+                out.machine_table_padding_bytes=machine.table_padding_bytes;
+                out.machine_entries=machine.pair_entries;
+                out.machine_arguments=machine.pair_arguments;
+                out.machine_results=machine.pair_results;
+                out.machine_returns=machine.pair_returns;
+                out.machine_copies=machine.pair_copies;
+                out.verified=machine.direct_transfer_checks==out.lowir_calls&&
+                    machine.transfer_plan_checks==out.lowir_functions&&stats.pruned_machine_symbols.empty();
+                if(!strict.integral_machine_proved())
+                    return fail("integral operands or transfers differ from their checked owners");
             }
             if(strict.pair.functions&&(!check_strict_pair_machine(strict_pairs,stats.retained_machine_ranges,
                stats.pruned_machine_symbols,machine,strict.pair)||!strict.pair_machine_proved()))

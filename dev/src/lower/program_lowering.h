@@ -646,6 +646,13 @@ public:
     // Observe the actual lowering map without creating a missing symbol.
     lowir::SymbolId existing_variable_symbol(const sema::VariableEntity* v) const {return symbols_.find(v);}
     lowir::SymbolId existing_function_symbol(const sema::FunctionEntity* f) const {return symbols_.find(f);}
+    // Observe the sole already-emitted aggregate constructor in this
+    // unit. No lookup by a rendered name and no new helper demand.
+    lowir::SymbolId existing_aggregate_symbol(const sema::ClassEntity* entity,uint32_t count) const {
+        if(!entity||aggregate_helpers_.size()!=1||pending_helper_!=aggregate_helpers_.size())return lowir::kNoId;
+        const auto& h=aggregate_helpers_.front();
+        return h.entity==entity&&h.count==count&&!h.cv&&!h.previous?h.symbol:lowir::kNoId;
+    }
 	// A constructor's or destructor's ABI entry (Itanium 5.1.4.3): the
 	// complete entry is the function's symbol; a constructor's base entry
 	// is a definition of its own (a destructor's base subobjects use the

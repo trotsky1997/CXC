@@ -274,6 +274,86 @@ struct NativeStrictReport {
             object_bytes==grouped_expected_ownership.bytes();
     }
 
+    // Generated aggregate helpers count only as generated code in the
+    // function ledger. The original source count remains independently usable.
+    struct IntegralSummary {
+        std::size_t source_functions=0;
+        std::size_t source_inputs=0;
+        std::size_t source_outputs=0;
+        std::size_t source_calls=0;
+        std::size_t source_aggregates=0;
+        std::size_t source_forwarded=0;
+        std::size_t source_switches=0;
+        std::size_t source_cases=0;
+        std::size_t source_operations=0;
+        std::size_t source_returns=0;
+        std::size_t source_assignments=0;
+        std::size_t lowir_functions=0;
+        std::size_t lowir_inputs=0;
+        std::size_t lowir_record_inputs=0;
+        std::size_t lowir_outputs=0;
+        std::size_t lowir_calls=0;
+        std::size_t lowir_arguments=0;
+        std::size_t lowir_aggregate_calls=0;
+        std::size_t lowir_output_calls=0;
+        std::size_t lowir_switches=0;
+        std::size_t lowir_cases=0;
+        std::size_t lowir_copies=0;
+        std::size_t lowir_output_checks=0;
+        std::size_t lowir_divisions=0;
+        std::size_t lowir_left_shifts=0;
+        std::size_t lowir_right_shifts=0;
+        std::size_t lowir_operations=0;
+        std::size_t lowir_work=0;
+        std::size_t lowir_branches=0;
+        std::size_t lowir_returns=0;
+        std::size_t machine_functions=0;
+        std::size_t machine_aggregate_entries=0;
+        std::size_t machine_aggregate_calls=0;
+        std::size_t machine_word_outputs=0;
+        std::size_t machine_pair_outputs=0;
+        std::size_t machine_output_copies=0;
+        std::size_t machine_output_stores=0;
+        std::size_t machine_divisions=0;
+        std::size_t machine_left_shifts=0;
+        std::size_t machine_right_shifts=0;
+        std::size_t machine_jump_tables=0;
+        std::size_t machine_table_entries=0;
+        std::size_t machine_table_padding_bytes=0;
+        std::size_t machine_entries=0;
+        std::size_t machine_arguments=0;
+        std::size_t machine_results=0;
+        std::size_t machine_returns=0;
+        std::size_t machine_copies=0;
+        bool verified=false;
+        bool operator==(const IntegralSummary&) const=default;
+    } integral;
+    bool integral_source_proved() const {
+        const auto& g=integral;
+        if(!g.source_functions)return g==IntegralSummary{};
+        return !provisional_runtime&&!empty_translation_unit&&!pair.functions&&
+            g.source_functions+1==functions&&functions==g.lowir_functions&&
+            g.source_inputs+3==g.lowir_inputs&&g.source_outputs&&g.source_outputs+1==g.lowir_outputs&&
+            g.source_aggregates&&g.source_aggregates==g.lowir_aggregate_calls&&
+            g.source_calls+g.source_aggregates==g.lowir_calls&&g.source_forwarded==g.lowir_output_calls&&
+            g.source_switches==g.lowir_switches&&g.source_cases==g.lowir_cases&&
+            g.lowir_output_checks>=g.lowir_outputs&&g.lowir_arguments>=g.lowir_calls&&
+            g.lowir_operations==g.source_operations&&g.lowir_work&&g.source_returns>=g.source_functions&&
+            g.source_assignments>=g.source_outputs&&g.lowir_returns>=g.source_returns+1;
+    }
+    bool integral_machine_proved() const {
+        const auto& g=integral;
+        if(!g.source_functions)return g==IntegralSummary{};
+        return g.verified&&g.machine_functions==g.lowir_functions&&g.machine_functions==machine_functions&&
+            !machine_pruned_functions&&g.machine_aggregate_entries==1&&
+            g.machine_aggregate_calls==g.lowir_aggregate_calls&&g.lowir_calls==abi_calls&&
+            g.machine_word_outputs+g.machine_pair_outputs==g.source_outputs&&
+            g.machine_divisions==g.lowir_divisions&&g.machine_left_shifts==g.lowir_left_shifts&&
+            g.machine_right_shifts==g.lowir_right_shifts&&g.machine_entries==g.lowir_record_inputs&&
+            g.machine_jump_tables<=g.lowir_switches&&g.machine_table_entries<=g.lowir_cases&&
+            g.machine_output_copies+g.machine_output_stores>=g.source_outputs;
+    }
+
     // The pair observation is optional. No synthetic slots are credited to
     // scalar or empty units. Counts are published only for this scope, after
     // checking individual retained symbols against their physical transfers.
@@ -326,9 +406,9 @@ struct NativeStrictReport {
             !machine_relocation_checks && !machine_branch_checks && !abi_functions &&
             !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
     }
-    bool source_accepted() const { return findings.empty() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
+    bool source_accepted() const { return findings.empty() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
-        functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked &&
+        functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
@@ -351,7 +431,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
+    bool checked_body_and_object() const { return integral_machine_proved() && pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
         ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
          (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
           unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
@@ -525,6 +605,56 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions;
+        if(integral.source_functions)out
+            << ",\"integralSourceFunctions\":" << integral.source_functions
+            << ",\"integralSourceInputs\":" << integral.source_inputs
+            << ",\"integralSourceOutputs\":" << integral.source_outputs
+            << ",\"integralSourceCalls\":" << integral.source_calls
+            << ",\"integralSourceAggregates\":" << integral.source_aggregates
+            << ",\"integralSourceForwarded\":" << integral.source_forwarded
+            << ",\"integralSourceSwitches\":" << integral.source_switches
+            << ",\"integralSourceCases\":" << integral.source_cases
+            << ",\"integralSourceOperations\":" << integral.source_operations
+            << ",\"integralSourceReturns\":" << integral.source_returns
+            << ",\"integralSourceAssignments\":" << integral.source_assignments
+            << ",\"integralLowIRFunctions\":" << integral.lowir_functions
+            << ",\"integralLowIRInputs\":" << integral.lowir_inputs
+            << ",\"integralLowIRRecordInputs\":" << integral.lowir_record_inputs
+            << ",\"integralLowIROutputs\":" << integral.lowir_outputs
+            << ",\"integralLowIRCalls\":" << integral.lowir_calls
+            << ",\"integralLowIRArguments\":" << integral.lowir_arguments
+            << ",\"integralLowIRAggregateCalls\":" << integral.lowir_aggregate_calls
+            << ",\"integralLowIROutputCalls\":" << integral.lowir_output_calls
+            << ",\"integralLowIRSwitches\":" << integral.lowir_switches
+            << ",\"integralLowIRCases\":" << integral.lowir_cases
+            << ",\"integralLowIRCopies\":" << integral.lowir_copies
+            << ",\"integralLowIROutputChecks\":" << integral.lowir_output_checks
+            << ",\"integralLowIRDivisions\":" << integral.lowir_divisions
+            << ",\"integralLowIRLeftShifts\":" << integral.lowir_left_shifts
+            << ",\"integralLowIRRightShifts\":" << integral.lowir_right_shifts
+            << ",\"integralLowIROperations\":" << integral.lowir_operations
+            << ",\"integralLowIRWork\":" << integral.lowir_work
+            << ",\"integralLowIRBranches\":" << integral.lowir_branches
+            << ",\"integralLowIRReturns\":" << integral.lowir_returns
+            << ",\"integralMachineFunctions\":" << integral.machine_functions
+            << ",\"integralMachineAggregateEntries\":" << integral.machine_aggregate_entries
+            << ",\"integralMachineAggregateCalls\":" << integral.machine_aggregate_calls
+            << ",\"integralMachineWordOutputs\":" << integral.machine_word_outputs
+            << ",\"integralMachinePairOutputs\":" << integral.machine_pair_outputs
+            << ",\"integralMachineOutputCopies\":" << integral.machine_output_copies
+            << ",\"integralMachineOutputStores\":" << integral.machine_output_stores
+            << ",\"integralMachineDivisions\":" << integral.machine_divisions
+            << ",\"integralMachineLeftShifts\":" << integral.machine_left_shifts
+            << ",\"integralMachineRightShifts\":" << integral.machine_right_shifts
+            << ",\"integralMachineJumpTables\":" << integral.machine_jump_tables
+            << ",\"integralMachineTableEntries\":" << integral.machine_table_entries
+            << ",\"integralMachineTablePaddingBytes\":" << integral.machine_table_padding_bytes
+            << ",\"integralMachineEntries\":" << integral.machine_entries
+            << ",\"integralMachineArguments\":" << integral.machine_arguments
+            << ",\"integralMachineResults\":" << integral.machine_results
+            << ",\"integralMachineReturns\":" << integral.machine_returns
+            << ",\"integralMachineCopies\":" << integral.machine_copies
+            << ",\"integralPhysicalVerified\":" << (integral.verified?"true":"false");
         if(pair.functions)out
             << ",\"pairRecords\":" << pair.records
             << ",\"pairSourceFunctions\":" << pair.functions

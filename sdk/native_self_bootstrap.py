@@ -361,11 +361,400 @@ def _pair_machine_elf(sections,symbols,read,proof):
 
 
 
+# The generated leaf contributes one ABI/LowIR function but no source
+# function. These counters are optional as a unit, never scalar defaults.
+INTEGRAL_FIELDS=(
+    "SourceFunctions SourceInputs SourceOutputs SourceCalls SourceAggregates SourceForwarded "
+    "SourceSwitches SourceCases SourceOperations SourceReturns SourceAssignments "
+    "LowIRFunctions LowIRInputs LowIRRecordInputs LowIROutputs LowIRCalls LowIRArguments "
+    "LowIRAggregateCalls LowIROutputCalls LowIRSwitches LowIRCases LowIRCopies LowIROutputChecks "
+    "LowIRDivisions LowIRLeftShifts LowIRRightShifts LowIROperations LowIRWork LowIRBranches LowIRReturns "
+    "MachineFunctions MachineAggregateEntries MachineAggregateCalls MachineWordOutputs MachinePairOutputs "
+    "MachineOutputCopies MachineOutputStores MachineDivisions MachineLeftShifts MachineRightShifts "
+    "MachineJumpTables MachineTableEntries MachineTablePaddingBytes MachineEntries MachineArguments "
+    "MachineResults MachineReturns MachineCopies").split()
+INTEGRAL_LEAF=bytes.fromhex("55 48 89 e5 48 89 37 88 57 08 5d c3")
+
+def checked_integral_evidence(s):
+    declared={k[8:] for k in s if k.startswith("integral")}
+    if (declared!={*INTEGRAL_FIELDS,"PhysicalVerified"} or s["integralPhysicalVerified"] is not True or
+            any(k.startswith("pair") or k in ("emptyTranslationUnit","emptyLowIR","emptyObject") for k in s)):
+        return False
+    common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
+            "abiParameterChecks abiReturnChecks abiRegisterArguments abiStackArguments abiStackArgumentBytes "
+            "abiSymbolChecks machineFunctions machinePrunedFunctions machineInstructions machineCodeBytes "
+            "machineBranchChecks machineRelocationChecks machineMirInstructions objectCallChecks").split()
+    g={k:s["integral"+k] for k in INTEGRAL_FIELDS}
+    if any(type(x) is not int or x<0 for x in [*g.values(),*(s.get(k) for k in common)]):
+        return False
+    unused=s.get("unusedInlineEnumFunctions",0)
+    f,calls=g["SourceFunctions"],g["SourceCalls"]
+    if not (type(unused) is int and unused>=0 and
+            0<f<64 and s["abiCalls"]<=262144 and f+1==s["functions"]==s["initializedFunctions"]==s["abiFunctions"]==
+            g["LowIRFunctions"]==g["MachineFunctions"]==s["machineFunctions"]==s["abiSymbolChecks"] and
+            f+unused+s["constantOnlyFunctions"]==s["sourceFunctionsChecked"] and
+            not (s["machinePrunedFunctions"] or s["abiStackArguments"] or s["abiStackArgumentBytes"]) and
+            f<=g["SourceInputs"]<=6*f and g["SourceInputs"]+3==g["LowIRInputs"] and
+            g["MachineAggregateEntries"]==1 and 0<g["SourceOutputs"]<=f and
+            g["SourceOutputs"]+1==g["LowIROutputs"]<=g["LowIROutputChecks"]<=g["LowIRReturns"] and
+            g["MachineWordOutputs"]+g["MachinePairOutputs"]==g["SourceOutputs"] and
+            g["MachineOutputCopies"]+g["MachineOutputStores"]==g["SourceAssignments"]>=g["SourceOutputs"]):
+        return False
+    if not (0<g["SourceAggregates"]==g["LowIRAggregateCalls"]==g["MachineAggregateCalls"] and
+            calls+g["SourceAggregates"]==g["LowIRCalls"]==s["abiCalls"] and
+            s["machineRelocationChecks"]-s["abiCalls"] in (0,6*f+5) and
+            g["SourceForwarded"]==g["LowIROutputCalls"]<=calls and
+            g["LowIRCalls"]<=g["LowIRArguments"]<=6*g["LowIRCalls"] and
+            g["LowIRInputs"]+g["LowIRArguments"]==s["abiParameterChecks"]==s["abiRegisterArguments"] and
+            f<=g["SourceReturns"] and g["SourceReturns"]+1<=s["abiReturnChecks"]-s["abiFunctions"]-
+            s["abiCalls"]<=g["LowIRReturns"] and g["LowIRBranches"]<=s["machineMirInstructions"] and
+            g["SourceSwitches"]==g["LowIRSwitches"]>=g["MachineJumpTables"] and
+            g["SourceCases"]==g["LowIRCases"]>=g["MachineTableEntries"] and
+            g["MachineTablePaddingBytes"]<=3*g["MachineJumpTables"] and
+            g["SourceOperations"]==g["LowIROperations"] and g["LowIRWork"]):
+        return False
+    ops=("Divisions","LeftShifts","RightShifts")
+    return (all(g["LowIR"+k]==g["Machine"+k] for k in ops) and
+            sum(g["Machine"+k] for k in ops)<=g["SourceOperations"] and
+            0<g["LowIRRecordInputs"]==g["MachineEntries"]<=g["SourceInputs"] and
+            g["MachineResults"]<=calls and g["MachineArguments"]<=g["LowIRArguments"] and
+            g["MachineReturns"]<=f and g["MachineEntries"]+g["MachineResults"]+
+            g["MachineCopies"]+g["MachineOutputCopies"]==g["LowIRCopies"])
+
+
+def _integral_code(code):
+    """Walk fixed O0 Course forms. No byte search for E8 or table opcodes.
+
+    This cross-check cannot recover MIR operands or prove source guards.
+    Reject holes, jumping into data/partial instructions, non-table indirect
+    transfers and table bytes counted as instructions. Positions are local
+    to one aligned STT_FUNC.
+    """
+    at=0
+    table=len(code)
+    edges=[]
+    ops=[]
+    tables=entries=0
+    def check(ok):
+        if not ok:
+            raise ValueError("invalid integral machine form")
+    def take(n,signed=False):
+        nonlocal at
+        check(at+n<=table)
+        at+=n
+        return int.from_bytes(code[at-n:at],"little",signed=signed)
+    while at<table:
+        check(len(ops)<32768)
+        pos=at
+        op=take(1)
+        rex=op if 0x40<=op<=0x4f else 0
+        if rex:
+            op=take(1)
+        if op==15:
+            op=0xf00|take(1)
+        reg=base=mode=-1
+        d=0
+        if 0x50<=op<=0x5f or op in (0xc9,0xc3):
+            pass
+        elif 0xb8<=op<=0xbf:
+            take(8 if rex&8 else 4)
+        elif 0x70<=op<=0x7f or 0xf80<=op<=0xf8f or op in (0xeb,0xe9,0xe8):
+            check(not rex)
+            d=take(1 if op<=0x7f or op==0xeb else 4,True)
+            if op!=0xe8:
+                edges.append(at+d)
+        elif op==0x8d and rex==0x4c and code[at:at+1]==b"\x1d":
+            # cmpq $last, index ; ja fallback ; lea table(%rip),r11 ;
+            # movslq (r11,index,4),r10 ; add r11,r10 ; jmp *r10
+            check(len(ops)>=2 and ops[-1][1] in (0x77,0xf87))
+            _,cmpop,cr,group,index,m,last=ops[-2]
+            check(cmpop in (0x81,0x83) and cr&8 and group==7 and m==3 and
+                  index not in (4,11) and 0<=last<4096-entries)
+            take(1)
+            addr=take(4,True)
+            addr+=at
+            if not tables:
+                table=addr
+            check(at+10<=table<=len(code) and table%4==0 and
+                  addr==table+4*entries and addr+4*(last+1)<=len(code))
+            check(code[at:at+10]==bytes([0x4f if index>=8 else 0x4d,0x63,0x14,0x83+8*(index&7),
+                                         0x4d,0x01,0xda,0x41,0xff,0xe2]))
+            at+=10
+            for j in range(last+1):
+                edges.append(addr+struct.unpack_from("<i",code,addr+4*j)[0])
+            tables+=1
+            entries+=last+1
+        else:
+            check(op in (1,9,0x21,0x29,0x31,0x33,0x39,0x80,0x81,0x83,0x84,0x85,0x88,0x89,
+                         0x8b,0x8d,0xc7,0xd3,0xf7,0xf10,0xf11,0xfaf,0xfb6) or 0xf90<=op<=0xf9f)
+            rm=take(1)
+            mode,reg,base=rm>>6,((rm>>3)&7)+2*(rex&4),(rm&7)+8*(rex&1)
+            if mode!=3:
+                check(mode or base&7!=5)
+                if base&7==4:
+                    check(base==12 and take(1)==0x24)
+                if mode:
+                    d=take(1 if mode==1 else 4,True)
+            if op in (0x80,0x81,0x83,0xc7):
+                imm=take(1 if op in (0x80,0x83) else 4,True)
+                if mode==3:
+                    d=imm
+            if op==0xf7:
+                check(rex&8 and mode==3 and reg in (2,6))
+                if reg==6:
+                    check(len(ops)>=2 and code[ops[-1][0]:pos]==b"\x33\xd2" and base not in (0,2))
+            if op==0xd3:
+                check(rex&8 and mode==3 and reg in (4,5) and base!=1 and ops and
+                      ops[-1][1]==0x8b and ops[-1][2]&8 and ops[-1][3]==1 and ops[-1][5]==3)
+            if op in (0xf10,0xf11):
+                check(reg==7 and not rex&14 and mode!=3)
+        ops.append((pos,op,rex,reg,base,mode,d))
+        if op==0xc3:
+            break
+    check(code.startswith(b"\x55\x48\x89\xe5") and ops[-1][1]==0xc3 and ops[-2][1] in (0xc9,0x5d))
+    padding=table-at
+    check(0<=padding<=(3 if tables else 0) and code[at:table]==b"\xcc"*padding and
+          table+4*entries==len(code))
+    starts={o[0] for o in ops}
+    check(all(t in starts for t in edges))
+    return ops,at,len(edges),tables,entries,padding
+
+
+def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof):
+    """Reconcile the line-only DWARF fixups separately from text calls.
+
+    The source functions each have one line program, one DIE and one
+    [start,end) pair. The generated constructor has no source location.
+    No relocation in a non-allocatable section can discharge a code edge.
+    """
+    wanted={b".debug_"+k for k in (b"line",b"info",b"str",b"abbrev",b"ranges")}
+    rows=list(struct.iter_unpack("<IBBHQQ",symbols))
+    debug={i:key for i,key in enumerate(labels) if key.startswith(b".debug_")}
+    external=proof["machineRelocationChecks"]-proof["abiCalls"]
+    if not debug:
+        return not external and not any(k.startswith(b".rela.debug_") for k in labels)
+    if len(debug)!=5 or set(debug.values())!=wanted:
+        return False
+    refs={}
+    for i,key in debug.items():
+        _,kind,flags,addr,off,n,link,info,align,stride=sections[i]
+        if (kind,flags,addr,link,info,align,stride)!=(1,0,0,0,0,1,0) or not n:
+            return False
+        indices=[j for j,r in enumerate(rows) if r[3]==i]
+        if len(indices)!=1 or rows[indices[0]]!=(0,3,0,i,0,0):
+            return False
+        refs[key]=indices[0]
+    nfunc=len(functions)-1
+    if external!=6*nfunc+5:
+        return False
+    fixups={}
+    for i,(_,kind,flags,addr,off,n,link,target,align,stride) in enumerate(sections):
+        if kind not in (4,9) or target not in debug:
+            continue
+        key=debug[target]
+        if (kind!=4 or flags!=0x40 or addr or labels[i]!=b".rela"+key or
+                align!=8 or stride!=24 or n>external*24 or key in fixups):
+            return False
+        found=fixups[key]=[]
+        last=0
+        for pos,binding,addend in struct.iter_unpack("<QQq",read(off,n)):
+            symbol,code=binding>>32,binding&0xffffffff
+            width=8 if code==1 else 4
+            if (code not in (1,10) or pos<last or pos+width>sections[target][5] or
+                    any(read(sections[target][4]+pos,width))):
+                return False
+            last=pos+width
+            found.append((pos,symbol,code,addend))
+    if set(fixups)!={b".debug_line",b".debug_info",b".debug_ranges"}:
+        return False
+    line,info,ranges=(fixups[b".debug_"+k] for k in (b"line",b"info",b"ranges"))
+    order=[j for _,j,_,_ in line]
+    if (len(order)!=nfunc or set(order)!=set(functions)-{helper} or
+            len(info)!=3*nfunc+5 or len(ranges)!=2*nfunc or
+            any((k,a)!=(1,0) for _,_,k,a in line)):
+        return False
+    for row,(pos,label) in zip(info,[(6,b"abbrev"),(12,b"str"),(16,b"str"),(22,b"line"),(26,b"ranges")]):
+        if row[:3]!=(pos,refs[b".debug_"+label],10) or (label!=b"str" and row[3]):
+            return False
+    def data(key):
+        return read(*sections[rows[refs[b".debug_"+key]][3]][4:6])
+    strings=data(b"str")
+    if (not strings or not strings.endswith(b"\0") or
+            any(not 0<=row[3]<len(strings) for row in info[1:3]) or
+            data(b"ranges")!=bytes((nfunc+1)*16)):
+        return False
+    desc=data(b"info")
+    for i,j in enumerate(order):
+        width=rows[j][5]
+        name=name_of(rows[j][0])+b"\0"
+        a,b,c=info[5+3*i:8+3*i]
+        if (a[1:3]!=(refs[b".debug_str"],10) or a[3]<0 or not strings.startswith(name,a[3]) or
+                b!=(a[0]+4,*a[1:]) or c!=(a[0]+8,j,1,0) or
+                desc[c[0]+8:c[0]+16]!=struct.pack("<Q",width) or
+                ranges[2*i:2*i+2]!=[(16*i,j,1,0),(16*i+8,j,1,width)]):
+            return False
+    return True
+
+
+def _integral_machine_elf(sections,labels,symbols,name_of,read,s):
+    """Check physical symbols, call fixups and measured effects in the file."""
+    ranges={}
+    names=set()
+    functions={}
+    helper=None
+    for index,(name,info,other,sec,start,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        is_code=0<sec<len(sections) and sections[sec][2]&4
+        if info&15!=2 and not is_code:
+            continue
+        key=name_of(name)
+        if (not is_code or info not in (2,0x12) or other or not key or key in names or
+                sections[sec][1:3]!=(1,6) or start%16 or n<6 or n>1<<20 or
+                start+n>sections[sec][5] or len(names)>=64):
+            return False
+        names.add(key)
+        ranges.setdefault(sec,[]).append((start,start+n))
+        code=read(sections[sec][4]+start,n)
+        if key.startswith(b"@") or code==INTEGRAL_LEAF:
+            if info!=2 or not key.startswith(b"@") or code!=INTEGRAL_LEAF or helper is not None:
+                return False
+            helper=index
+        functions[index]=(sec,start,_integral_code(code))
+    if helper is None or len(functions)!=s["machineFunctions"]:
+        return False
+    if not _integral_debug(sections,labels,symbols,name_of,read,functions,helper,s):
+        return False
+    relocations={}
+    for sec,(_,kind,flags,_,off,n,_,target,_,_) in enumerate(sections):
+        if flags&4:
+            if sec not in ranges:
+                return False
+            prev=0
+            for a,b in sorted(ranges[sec]):
+                if not 0<=a-prev<16 or read(off+prev,a-prev)!=b"\xcc"*(a-prev):
+                    return False
+                prev=b
+            if prev!=n:
+                return False
+        if kind in (4,9):
+            if labels[target].startswith(b".debug_"):
+                continue
+            if kind!=4 or target not in ranges or n>24*s["abiCalls"]:
+                return False
+            for loc,info,addend in struct.iter_unpack("<QQq",read(off,n)):
+                if ((info&0xffffffff)!=4 or info>>32 not in functions or addend!=-4 or
+                        (target,loc) in relocations):
+                    return False
+                relocations[(target,loc)]=info>>32
+    if len(relocations)!=s["abiCalls"]:
+        return False
+    def pair(ops,j,op,regs):
+        if j<0 or j+2>len(ops):
+            return False
+        d=ops[j][6]
+        return (d<=-16 and d%8==0 and
+                all(x[1]==op and x[2]&8 and x[3]==reg and x[4]==5 and
+                    x[5] in (1,2) and x[6]==d+8*k for k,(x,reg) in enumerate(zip(ops[j:j+2],regs))))
+    counts={k:0 for k in INTEGRAL_FIELDS if k.startswith("Machine")}
+    counts.update(MachineFunctions=len(functions),MachineAggregateEntries=1)
+    instructions=code_bytes=branches=0
+    calls=[]
+    targets={}
+    for index,(sec,base,(ops,n,edges,tables,entries,pad)) in functions.items():
+        instructions+=len(ops)+3*tables
+        code_bytes+=n
+        branches+=edges
+        counts["MachineJumpTables"]+=tables
+        counts["MachineTableEntries"]+=entries
+        counts["MachineTablePaddingBytes"]+=pad
+        j=2
+        if ops[j][1] in (0x81,0x83) and ops[j][3:6]==(5,4,3):
+            j+=1
+        saves=[]
+        while j<len(ops) and 0x50<=ops[j][1]<=0x57:
+            saves.append((ops[j][1]&7)+8*(ops[j][2]&1))
+            j+=1
+        stop=len(ops)-2
+        for reg in saves:
+            stop-=1
+            if stop<j or ops[stop][1]!=0x58+(reg&7) or 8*(ops[stop][2]&1)!=reg&8:
+                return False
+        if j>=stop or sorted(set(saves),reverse=True)!=saves:
+            return False
+        result=pair(ops,stop-2,0x8b,(0,2))
+        counts["MachineReturns"]+=result
+        if ops[j][1]==0x8b and ops[j][3] in saves and ops[j][4:6]==(7,3):
+            j+=1
+        pairs=[]
+        for regs in ((7,6),(6,2),(1,8)):
+            if pair(ops,j,0x89,regs):
+                pairs.append(regs)
+                j+=2
+        counts["MachineEntries"]+=len(pairs)
+        output=None
+        copies=stores=0
+        for j,(pos,op,rex,reg,rm,mode,d) in enumerate(ops):
+            if op==0xe8:
+                callee=relocations.pop((sec,base+pos+1),None)
+                if callee is None or d:
+                    return False
+                calls.append((index,j,callee))
+                branches+=1
+            if op==0xf7 and reg==6:
+                counts["MachineDivisions"]+=1
+            if op==0xd3:
+                counts["MachineLeftShifts" if reg==4 else "MachineRightShifts"]+=1
+            if op==0xf10:
+                if j+1==len(ops) or ops[j+1][1]!=0xf11:
+                    return False
+            if op==0xf11:
+                if not j or ops[j-1][1]!=0xf10:
+                    return False
+                if rm==5:
+                    if ops[j-1][4]!=5 or d%8 or abs(d-ops[j-1][6])<16:
+                        return False
+                    counts["MachineCopies"]+=1
+                    continue
+                copies+=1
+            elif op in (0x88,0x89,0xc7) and rm!=5 and mode!=3 and index!=helper:
+                if not rex&8 or op==0x88:
+                    return False
+                stores+=1
+            else:
+                continue
+            if rm not in saves or d or output not in (None,rm):
+                return False
+            output=rm
+        counts["MachineOutputCopies"]+=copies
+        counts["MachineOutputStores"]+=stores
+        counts["MachinePairOutputs"]+=bool(copies)
+        counts["MachineWordOutputs"]+=bool(stores and not copies)
+        targets[index]=(pairs,result,output is not None)
+    forwarded=0
+    for owner,j,callee in calls:
+        ops=functions[owner][2][0]
+        pairs,result,output=targets[callee]
+        counts["MachineAggregateCalls"]+=callee==helper
+        forwarded+=output
+        if output and not targets[owner][2]:
+            return False
+        for k,regs in enumerate(reversed(pairs)):
+            if not pair(ops,j-output-2*(k+1),0x8b,regs):
+                return False
+            counts["MachineArguments"]+=1
+        if result:
+            if not pair(ops,j+1,0x89,(0,2)):
+                return False
+            counts["MachineResults"]+=1
+    return (not relocations and forwarded==s["integralLowIROutputCalls"] and
+            instructions==s["machineInstructions"] and code_bytes==s["machineCodeBytes"] and
+            branches==s["machineBranchChecks"] and all(s["integral"+k]==v for k,v in counts.items()))
+
+
 def inline_constant_elf(stream,sections,proof):
     """Bind scalar and mask claims to the actual, bounded ET_REL tables."""
     try:
         return _constant_elf(stream,sections,proof)
-    except (KeyError,TypeError,ValueError,OverflowError,OSError,struct.error):
+    except (KeyError,TypeError,ValueError,IndexError,OverflowError,OSError,struct.error):
         return False
 
 def _constant_elf(stream,sections,proof):
@@ -456,6 +845,13 @@ def _constant_elf(stream,sections,proof):
         if (section>=nsec and section not in (0xfff1,0xfff2)) or (idx<first_global)!=(info>>4==0):
             return False
         key=string(names,name)
+        # A compiler-created two-field initializer still has an owned
+        # body. Erasing the entire integral counter group cannot turn that
+        # exact protocol into a generic scalar proof.
+        if (info==2 and key.startswith(b"@") and n==len(INTEGRAL_LEAF) and 0<section<nsec and
+                sections[section][2]&4 and addr+n<=sections[section][5] and
+                read(sections[section][4]+addr,n)==INTEGRAL_LEAF and "integralPhysicalVerified" not in proof):
+            return False
         if key not in wanted:
             # Omission of the entire list must not hide a real object.
             if info==0x21 or (info&15==1 and 0<section<nsec and
@@ -521,7 +917,12 @@ def _constant_elf(stream,sections,proof):
                 symbol=struct.unpack_from("<Q",raw,i+8)[0]>>32
                 if symbol>=length//24 or symbol in owners:
                     return False
-    return owned==set(groups) and _pair_machine_elf(sections,symbols,read,proof)
+    if owned!=set(groups):
+        return False
+    if any(k.startswith("integral") for k in proof):
+        return (checked_integral_evidence(proof) and
+                _integral_machine_elf(sections,section_names,symbols,lambda name:string(names,name),read,proof))
+    return _pair_machine_elf(sections,symbols,read,proof)
 
 
 def physical_elf(path,proof,*,executable=False):
@@ -549,7 +950,8 @@ def physical_elf(path,proof,*,executable=False):
         if proof.get("emptyObject") is True:
             constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified",
                        "inlineTags","inlineTagsVerified"}
-            return not constants.intersection(proof) and checked_pair_evidence(proof) and empty_elf(stream,h,size)
+            return (not constants.intersection(proof) and not any(k.startswith("integral") for k in proof)
+                    and checked_pair_evidence(proof) and empty_elf(stream,h,size))
         stream.seek(struct.unpack_from("<Q",h,40)[0])
         text=0
         symbols=False
@@ -604,7 +1006,7 @@ def checked_evidence(policy,s,diag,dep,source,obj):
                             "abiStackArguments abiStackArgumentBytes").split()
         if unused or not all(s.get(k) is True for k in empty) or any(type(s[k]) is not int or s[k]!=0 for k in zero):
             return False
-    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"]+unused or
+    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"]+unused-int("integralPhysicalVerified" in s) or
             not s["cfgWorkSteps"]>=s["cfgNodes"]>=s["functions"]>=s["machineFunctions"]>0 or
             s["abiFunctions"]!=s["machineFunctions"]+s["machinePrunedFunctions"] or
             s["abiSymbolChecks"]!=s["machineFunctions"] or not s["machineMirInstructions"] or

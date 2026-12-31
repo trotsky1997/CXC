@@ -1279,6 +1279,7 @@ class Check {
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
+#include "sema/native_strict_integral_source.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3583,6 +3584,7 @@ public:
         }
         prepare_grouped_provider_runtime();
         prepare_grouped_caller_runtime();
+        prepare_integral_graph();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
@@ -3620,6 +3622,11 @@ public:
                 continue;
             }
             if(out_.findings.empty()&&grouped_caller_function_source(f,definition))continue;
+            if(out_.integral.record&&!f->is_inline) {
+                if(!integral_body(f,definition))
+                    unknown(definition.loc,"integral graph lacks a complete typed body and exclusive output proof");
+                continue;
+            }
             if(!summaries_&&!pair_records_.empty()&&type->param_count) {
                 if(const auto* cls=pair_record(type->params[0])) {
                     if(!pair_body(f,definition,cls))
