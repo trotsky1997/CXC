@@ -466,6 +466,8 @@ class Check {
 #include "sema/native_strict_reference_or.inc"
 #include "sema/native_strict_pointer_delegate.inc"
 #include "sema/native_strict_remove_pointer.inc"
+#include "sema/native_strict_type_shape.inc"
+#include "sema/native_strict_shape_delegate.inc"
 #include "sema/native_strict_trivial_copy.inc"
 #include "sema/native_strict_trivial_copy_forward.inc"
 #include "sema/native_strict_expected_alternative.inc"
@@ -3170,6 +3172,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !inert_shape_predicate(td,item.lexical)&&
                     !integral_guard_declaration(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
                     !inert_template_record(td,item.lexical)&&

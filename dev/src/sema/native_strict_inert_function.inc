@@ -64,15 +64,20 @@
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
-        if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&iterator_traits_.empty()&&integral_guards_.empty())return true;
+        if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+           iterator_traits_.empty()&&integral_guards_.empty()&&inert_shape_predicates_.empty())return true;
         for(const auto& [primary,projection]:iterator_traits_) {
             if(!step(primary->templ->definition->location))return false;
             if(!projection.partial) {
                 unknown(primary->templ->definition->location,"missing checked pointer specialization of iterator traits");return false;
             }
         }
-        if(!inert_class_templates_.empty()||!iterator_traits_.empty())for(const auto* cls:analyzer_.explicit_class_instantiations()) {
+        if(!inert_class_templates_.empty()||!iterator_traits_.empty()||!inert_shape_predicates_.empty())
+        for(const auto* cls:analyzer_.explicit_class_instantiations()) {
             if(!step(UINT32_MAX))return false;
+            if(cls&&(inert_shape_predicates_.contains(cls)||(cls->templ&&inert_shape_predicates_.contains(cls->templ->pattern)))) {
+                unknown(UINT32_MAX,"explicit instantiation of a declaration-only shape predicate");return false;
+            }
             if(cls&&(iterator_traits_.contains(cls)||(cls->templ&&iterator_traits_.contains(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of type-only iterator traits");return false;
             }
@@ -80,8 +85,11 @@
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only class template");return false;
             }
         }
-        if(!default_probes_.empty())for(const auto* v:analyzer_.demanded_variables()) {
+        if(!default_probes_.empty()||!inert_shape_values_.empty())for(const auto* v:analyzer_.demanded_variables()) {
             if(!step(UINT32_MAX))return false;
+            if(v&&shape_value_demand(v)) {
+                unknown(UINT32_MAX,"storage demand on a declaration-only shape predicate");return false;
+            }
             if(!v||default_probes_.contains(v)||(v->templ&&default_probes_.contains(v->templ->pattern))) {
                 unknown(UINT32_MAX,"storage demand on a declaration-only default probe");return false;
             }
@@ -123,16 +131,18 @@
         const FunctionEntity* selected=nullptr;
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
-        bool valid_traits=true,valid_guard=true;
+        bool valid_traits=true,valid_guard=true,valid_shape=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
-            return valid_traits&&valid_guard;
+            valid_shape=inert_shape_predicates_.empty()||shape_instance(key,entity);
+            return valid_traits&&valid_guard&&valid_shape;
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,
                                                      budget_,selected,probe,instance,check_traits)) {
             if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
             else if(!valid_guard)unknown(UINT32_MAX,"specialization outside declaration-only integral selector");
+            else if(!valid_shape)unknown(UINT32_MAX,"specialization outside dependent type predicate forwarding");
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
             else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).integral()?

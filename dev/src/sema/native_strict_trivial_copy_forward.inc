@@ -13,9 +13,9 @@
     static bool const_bool(const Type* t) {
         return t&&t->kind==TypeKind::Fundamental&&t->fundamental==FundamentalType::Bool&&t->cv==kConst;
     }
-    bool type_only_trivial_copy_forward(const TemplateDecl& t) {
+    bool type_only_trivial_copy_forward(const TemplateDecl& t,const Scope* shape_owner=nullptr) {
         const auto* list=t.parameters;const auto* d=t.declaration;
-        if(!list||list->parameters.size!=1||TemplateConstraint(t)||!d||d->kind!=DeclKind::Simple)return false;
+        if(!list||(!shape_owner&&list->parameters.size!=1)||TemplateConstraint(t)||!d||d->kind!=DeclKind::Simple)return false;
         const auto* wp=list->parameters[0];
         const auto& decl=static_cast<const SimpleDecl&>(*d);
         if(!wp||!step(t.location)||decl.attributes||decl.decomposition||decl.declarators.size!=1||decl.specifiers.size!=3)return false;
@@ -36,19 +36,29 @@
            v->is_mutable||v->is_constinit||v->alignment_request||v->c_linkage||f->pattern||f->arguments||f->argument_count||
            f->partials||f->partial_positions||f->explicit_definition||f->demanded||f->auto_type||f->initializer!=init||
            !f->parameters||f->parameters->parent!=v->owner||f->scope!=f->parameters||
-           h->count!=1||h->trailing_pack!=1||!h->parameters||
-           !selector_type_head(wp,h->parameters[0],f->parameters,0,false,
-              h->defaults?h->defaults[0]:nullptr,h->default_values?h->default_values[0]:nullptr))return false;
+           !shape_pattern_head(t,h,f->parameters,shape_owner,v->owner))return false;
         const auto* ve=graph_.names.find(v->owner,v->name);if(!ve||ve->value!=b)return false;
         const auto* n=static_cast<const IdExpr*>(init->expression)->name;
         if(!n||n->global||n->typename_keyword||n->components.size!=2)return false;
         const auto& first=n->components[0];const auto& last=n->components[1];
-        if(first.kind!=NameComponentKind::Identifier||first.template_keyword||!first.has_arguments||first.arguments.size!=1||
-           last.kind!=NameComponentKind::Identifier||last.template_keyword||last.has_arguments||
-           !selector_written_type_arg(first.arguments[0],wp->name))return false;
+        if(first.kind!=NameComponentKind::Identifier||first.template_keyword||!first.has_arguments||first.arguments.size!=h->count||
+           last.kind!=NameComponentKind::Identifier||last.template_keyword||last.has_arguments)return false;
+        for(uint32_t i=0;i<h->count;++i)
+            if(!shape_forward_arg(first.arguments[i],h->parameters[i]))return false;
         const auto* pe=graph_.names.find(v->owner,first.identifier);const auto* tag=pe?pe->tag:nullptr;
         const auto* pred=tag&&IsClassTemplate(tag)&&tag->entity&&tag->entity->kind==EntityKind::Class?
             static_cast<const ClassEntity*>(tag->entity):nullptr;
+        if(shape_owner) {
+            const auto shape=inert_shape_predicates_.find(pred);
+            if(shape==inert_shape_predicates_.end()||pred->owner!=v->owner||tag->declared_in!=v->owner||
+               pred->name!=first.identifier||pred->templ->head->count!=h->count||
+               pred->templ->head->trailing_pack!=h->trailing_pack||
+               last.identifier!=trivial_copy_value_member(shape->second)||
+               !inert_shape_values_.insert(v).second)return false;
+            forwarded_shapes_.insert(pred);
+            ++out_.lookup_identity_checks;
+            return true;
+        }
         const auto it=trivial_copy_patterns_.find(pred);
         if(it==trivial_copy_patterns_.end()||pred->owner!=v->owner||tag->declared_in!=v->owner||pred->name!=first.identifier||
            last.identifier!=trivial_copy_value_member(it->second.bool_primary))return false;

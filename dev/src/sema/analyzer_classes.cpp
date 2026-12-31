@@ -918,15 +918,21 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))
 		{
-            // Keep actual resolved type only for the written exact one-arg
-            // OR base form. The ordinary dependent-layout behavior below
-            // is unchanged; this does not instantiate anything.
-            if(semantic()&&base.name&&base.name->components.size==1&&base.name->last().has_arguments&&
-               base.name->last().arguments.size==1) {
-                const auto& a=base.name->last().arguments[0];
-                if(!a.type&&!a.pack&&a.expression&&a.expression->kind==syntax::ExprKind::Binary&&
-                   static_cast<const syntax::BinaryExpr*>(a.expression)->op==TokenKind::OP_LOR)
-                    graph_.logical_or_bases.remember(&base,type);
+            // The existing sparse dependent-base table is keyed by the
+            // actual BaseSpecifier. Keep its OR observation and two other
+            // disjoint predicate shapes. The class remains deferred.
+            if(semantic()&&base.name&&base.name->components.size==1&&base.name->last().has_arguments) {
+                const auto& args=base.name->last().arguments;
+                if(args.size==1||args.size==2) {
+                    const auto& a=args[0];
+                    const auto* e=args.size==1&&!a.type&&!a.pack?a.expression:nullptr;
+                    const bool either=e&&e->kind==syntax::ExprKind::Binary&&
+                        static_cast<const syntax::BinaryExpr*>(e)->op==TokenKind::OP_LOR;
+                    const bool builtin=e&&e->kind==syntax::ExprKind::BuiltinTrait;
+                    const bool direct=a.type&&!a.pack&&(args.size==1||(args[1].type&&!args[1].pack));
+                    if(either||(specifier.bases.size==1&&(builtin||direct)))
+                        graph_.logical_or_bases.remember(&base,type);
+                }
             }
 			base.dependent = true;
 			entity->dependent_bases = true;
