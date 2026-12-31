@@ -135,6 +135,7 @@
         return true;
     }
     bool view_instance(const SpecializationKey& key,const Entity* e) {
+        if(!writer_instance(key,e))return false;
         if(!views_.primary||(key.primary!=views_.primary&&e!=views_.dependent))return unit_instance(key,e);
         if(!e||e->kind!=EntityKind::Class)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
@@ -188,6 +189,7 @@
         return true;
     }
     bool view_finish() {
+        if(writer_instances_.size()!=writer_keys_.size())return false;
         if(!views_.primary)return true;
         if(!views_.pattern||!views_.dependent_seen||!view_policy_base())return false;
         for(unsigned i=0;i<5;++i) {

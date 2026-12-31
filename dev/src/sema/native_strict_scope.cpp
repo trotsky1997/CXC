@@ -14,6 +14,7 @@
 #include "sema/semantic_unit.h"
 #include "sema/entity_records.h"
 #include "sema/expression_facts.h"
+#include "sema/statement_facts.h"
 #include "sema/conversions.h"
 #include "sema/template_records.h"
 #include "sema/constant_values.h"
@@ -1373,6 +1374,7 @@ class Check {
 #include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
+#include "sema/native_strict_view_writer.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3344,7 +3346,8 @@ class Check {
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
-                   dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical))break;
+                   dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
+                   writer_root(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3411,6 +3414,7 @@ class Check {
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
                     !view_template(td,item.lexical)&&
+                    !writer_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&

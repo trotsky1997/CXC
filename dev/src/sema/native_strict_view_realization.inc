@@ -7,12 +7,12 @@
     ViewSet view_instances_,view_projected_;
     const ClassEntity* view_complete_=nullptr;
     std::unordered_map<const FunctionEntity*,const FunctionEntity*> view_roots_;
-    enum class ViewOp { Direct,Trap,Move,Assign };
+    enum class ViewOp { Direct,Trap,Move,Assign,Exact };
     struct ViewEdge {
         const FunctionEntity* pattern=nullptr;
         ViewOp op=ViewOp::Direct;
     };
-    std::unordered_map<const FunctionEntity*,std::vector<ViewEdge>> view_edges_;
+    std::unordered_map<const FunctionEntity*,std::vector<ViewEdge>> view_edges_,view_inputs_;
     bool view_spelling(const Scope* scope,const DeclSpecifier& s,const Type* type,bool count) {
         if(count)return unit_size_name(s,scope,type);
         const auto& entry=views_.entries[0];
@@ -223,7 +223,7 @@
         if(!d||d->kind!=DeclKind::SpecialMember)return nullptr;
         return function(static_cast<const SpecialMemberDecl&>(*d).declared);
     }
-    bool view_transfer(const FunctionEntity* f,bool assignment) {
+    bool view_transfer(const FunctionEntity* f,bool assignment,bool copy=false) {
         const auto* c=view_complete_;
         if(!f||!f->odr_use_observations||f->odr_use_observations==UINT8_MAX||
            f->owner!=c->scope||!f->implicit||!f->defined||!f->trivial||!f->member||
@@ -233,14 +233,16 @@
            f->body||f->scope||f->demands||f->last_demand||f->contracts||!explicit_abi_supported(f))return false;
         const auto* t=f->type;
         if(!checked_type(t)||t->kind!=TypeKind::Function||t->param_count!=1||!t->params||t->variadic||
-           t->function_cv||!t->params[0]||t->params[0]->kind!=TypeKind::RValueReference||
-           !same_type(t->params[0]->element,c->type)||!checked_type(t->element))return false;
+           t->function_cv||!t->params[0]||t->params[0]->kind!=(copy?TypeKind::LValueReference:TypeKind::RValueReference)||
+           !t->params[0]->element||t->params[0]->element->cv!=(copy?kConst:0)||
+           !same_type(t->params[0]->element->unqualified,c->type)||!checked_type(t->element))return false;
         if(assignment?(f->operator_token!=TokenKind::OP_ASS||t->element->kind!=TypeKind::LValueReference||
                        !same_type(t->element->element,c->type)):!IsVoid(t->element))return false;
         return view_instances_.insert(f).second;
     }
     bool view_match(const ViewEdge& e,const FunctionEntity* target) const {
         switch(e.op) {
+        case ViewOp::Exact:return target==e.pattern&&view_instances_.contains(target);
         case ViewOp::Trap:
             return target->builtin==BuiltinFunction::Trap&&target->type&&
                 target->type->kind==TypeKind::Function&&!target->type->param_count&&
@@ -258,16 +260,25 @@
     bool view_demand_list(const DemandList* list,ViewSet& expected,bool root) {
         for(const auto* n=list;n;n=n->next) {
             if(!step(UINT32_MAX)||!n->function)return false;
-            if(root&&n->function->owner!=view_complete_->scope)continue;
+            if(root&&n->function->owner!=view_complete_->scope&&!view_instances_.contains(n->function))continue;
             if(!n->call||!expected.erase(n->function))return false;
         }
         return expected.empty();
     }
     bool prepare_view_closure() {
         const auto* c=views_.entries[0].instance;
-        if(!c||!c->complete)return view_roots_.empty();
+        if(!c||!c->complete)return view_roots_.empty()&&view_inputs_.empty();
         if(!views_.pattern||!units_.narrow||view_roots_.empty()||!view_record(c))return false;
-        for(const auto* f:{c->copy_constructor,c->copy_assignment,c->destructor})
+        for(const auto& item:view_inputs_) {
+            const auto* f=item.first;
+            if(!f||item.second.empty()||!f->odr_use_observations||f->odr_use_observations==UINT8_MAX||
+               !view_instances_.insert(f).second)return false;
+        }
+        if(const auto* f=c->copy_constructor) {
+            if(f->definition_demanded||f->used||!f->implicit||!f->trivial)return false;
+            if(f->odr_use_observations&&(view_inputs_.empty()||!view_transfer(f,false,true)))return false;
+        }
+        for(const auto* f:{c->copy_assignment,c->destructor})
             if(f&&(f->odr_use_observations||f->definition_demanded||f->used||!f->implicit||!f->trivial))return false;
         for(const auto* f:{c->move_constructor,c->move_assignment}) {
             if(!f)continue;
@@ -290,7 +301,7 @@
             if(!dst||view_roots_.contains(dst))return false;
             const auto entry=view_roots_.find(src);
             if(entry==view_roots_.end()&&!view_instances_.contains(src)) {
-                if(dst->owner==c->scope)return false;
+                if(dst->owner==c->scope||view_instances_.contains(dst))return false;
                 continue;
             }
             if(!edge.call)return false;
@@ -301,7 +312,7 @@
             }else {
                 // Every selected call must correspond to exactly one
                 // independently recorded lexical call or trivial transfer.
-                auto& expected=view_edges_[PatternOf(src)];
+                auto& expected=view_inputs_.contains(src)?view_inputs_.at(src):view_edges_[PatternOf(src)];
                 bool matched=false;
                 for(auto& e:expected) {
                     if(!step(UINT32_MAX))return false;
@@ -323,7 +334,7 @@
         if(roots.size()!=view_roots_.size()||!view_demand_list(graph_.root_demands,demands[nullptr],true))return false;
         for(const auto* f:view_instances_)
             if(!step(UINT32_MAX)||f->odr_use_observations!=incoming[f]||!view_demand_list(f->demands,demands[f],false)||
-               !view_edges_[PatternOf(f)].empty())return false;
+               !(view_inputs_.contains(f)?view_inputs_.at(f):view_edges_[PatternOf(f)]).empty())return false;
         ViewSet reached;
         for(std::size_t i=0;i<pending.size();++i) {
             if(!step(UINT32_MAX))return false;
