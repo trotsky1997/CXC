@@ -42,6 +42,8 @@ struct NativeStrictReport {
     std::size_t wide_comparisons=0,wide_subtractions=0,wide_lowir_comparisons=0,wide_lowir_subtractions=0;
     std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
     std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
+    std::size_t selector_edges=0,selector_calls=0,selector_expressions=0,selector_initializers=0;
+    std::size_t selector_functions=0,selector_not_lowered=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
     std::size_t inert_record_embedded_fields=0,inert_record_embedded_bytes=0;
     std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
@@ -457,6 +459,8 @@ struct NativeStrictReport {
         inert_record_embedded_bytes<=4096*inert_record_embedded_fields&&
         inert_record_bytes==inert_record_field_checks-inert_record_embedded_fields+inert_record_embedded_bytes&&
         inert_record_declaration_checks<=inert_record_field_checks&&
+        selector_not_lowered==selector_functions&&selector_calls>=selector_edges&&
+        selector_functions+selector_initializers+selector_calls<=selector_expressions&&
         (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
         byte_service_class_checks<=static_member_class_checks&&byte_service_class_checks<=byte_service_declaration_checks&&
         byte_service_declaration_checks<=static_member_declaration_checks&&
@@ -784,6 +788,12 @@ struct NativeStrictReport {
             << ",\"inertRecordBytes\":" << inert_record_bytes
             << ",\"inertRecordEmbeddedFields\":" << inert_record_embedded_fields
             << ",\"inertRecordEmbeddedBytes\":" << inert_record_embedded_bytes
+            << ",\"selectorEdges\":" << selector_edges
+            << ",\"selectorCalls\":" << selector_calls
+            << ",\"selectorExpressions\":" << selector_expressions
+            << ",\"selectorInitializers\":" << selector_initializers
+            << ",\"selectorFunctions\":" << selector_functions
+            << ",\"selectorNotLowered\":" << selector_not_lowered
             << ",\"inertRecordDemandChecks\":" << inert_record_demand_checks
             << ",\"inertValuePrimaryChecks\":" << inert_value_primary_checks
             << ",\"inertValueAliasTemplateChecks\":" << inert_value_alias_template_checks

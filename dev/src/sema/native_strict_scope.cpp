@@ -1352,6 +1352,7 @@ class Check {
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
+#include "sema/native_strict_value_selector.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3310,6 +3311,10 @@ class Check {
                     !entity->type->canonical || entity->type->canonical->kind!=TypeKind::Function) {
                     unknown(d->location,"function definition outside native scalar scope");break;
                 }
+                if(!f.attributes&&entity->is_constexpr&&entity->is_inline&&entity->owner==item.lexical&&
+                   !f.declared->introduced_by_using&&!f.declared->hidden&&!f.declared->invisible&&
+                   f.declared->declared_in==item.lexical&&f.declared->entity==entity)
+                    selector_declarations_.insert(entity);
                 if(definitions_.emplace(entity,Definition{&f.body,d->location}).second)order_.push_back(entity);
                 break;
             }
@@ -3679,9 +3684,11 @@ public:
         prepare_grouped_provider_runtime();
         prepare_grouped_caller_runtime();
         prepare_integral_graph();
+        prepare_selectors();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
+            if(selectors_.contains(f))continue;
             function_=f;locals_.clear();active_unions_.clear();wide_record_read_operands_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;

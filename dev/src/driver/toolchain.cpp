@@ -2660,6 +2660,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<const sema::FunctionEntity*> dormant_selectors;
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
             sema::NativeStrictIntegralPlan integral_plan;
@@ -3213,6 +3214,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
+                dormant_selectors=std::move(result.dormant_selectors);
+                strict->selector_functions+=dormant_selectors.size();
+                strict->selector_edges+=result.selector_edges;
+                strict->selector_calls+=result.selector_calls;
+                strict->selector_expressions+=result.selector_expressions;
+                strict->selector_initializers+=result.selector_initializers;
                 checked_pair_functions=std::move(result.checked_pair_functions);
                 integral_plan=std::move(result.integral);
                 for(const auto& c:integral_plan.calls)selected_integer_candidates.insert(c.expression);
@@ -3688,6 +3695,18 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 if(provider && !provider_export_entities.empty())
                     strict->findings.push_back({"CXN0001","native module typed export has no actual checked lowered definition",path,0,0,true});
+                if(!dormant_selectors.empty()) {
+                    std::unordered_set<const sema::FunctionEntity*> seen;
+                    for(const auto* f:dormant_selectors) {
+                        if(!f||f->used||f->definition_demanded||!seen.insert(f).second||
+                           emitted_entities.contains(f)||remaining.count(f)||
+                           lowering.existing_function_symbol(f)!=lowir::kNoId) {
+                            strict->findings.push_back({"CXN0001","value selector was demanded or emitted",path,0,0,true});
+                            return strict_result(invocation,*strict);
+                        }
+                        ++strict->selector_not_lowered;
+                    }
+                }
                 std::unordered_map<const sema::FunctionEntity*,const syntax::Expr*> undemanded_tests;
                 for(const auto& p:enum_parameters) {
                     if(!p.undemanded_test||!remaining.count(p.function))continue;

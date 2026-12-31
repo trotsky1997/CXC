@@ -118,6 +118,8 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
     std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
     // Distinct closed view source identities; no generic pointer admission.
+    std::size_t selector_edges=0,selector_calls=0,selector_expressions=0,selector_initializers=0;
+    std::vector<const FunctionEntity*> dormant_selectors;
     std::vector<NativeStrictEnumParameter> enum_parameters;
     std::vector<NativeStrictArrayViewParameter> array_view_parameters;
     std::vector<NativeStrictArrayViewCall> array_view_calls;
