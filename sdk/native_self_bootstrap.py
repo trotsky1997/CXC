@@ -1421,6 +1421,15 @@ def checked_unused_terminators(s):
     return (not keys or (keys==set(fields) and "emptyTranslationUnit" not in s and
             all(type(s[k]) is int for k in fields) and 0<s[fields[0]]==s[fields[1]]<=1<<18))
 
+def checked_unique_declarations(s):
+    fields=("dormantUniqueFunctions","dormantUniqueFormations","dormantUniqueKeys","dormantUniqueNotLowered")
+    keys={k for k in s if k.startswith("dormantUnique")}
+    if keys!=set(fields) or any(type(s[k]) is not int for k in fields):
+        return False
+    actual=tuple(s[k] for k in fields)
+    return actual==(0,0,0,0) or ("emptyTranslationUnit" not in s and actual==(36,8,10,36))
+
+
 def checked_float_predicates(s):
     fields=("dormantFloatFunctions","dormantFloatEdges","dormantFloatAbsent")
     keys={k for k in s if k.startswith("dormantFloat")}
@@ -1465,7 +1474,7 @@ def checked_borrowed_table(s):
 def checked_evidence(policy,s,diag,dep,source,obj):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
-            not checked_float_predicates(s) or
+            not checked_unique_declarations(s) or not checked_float_predicates(s) or
             not checked_view_methods(s) or not checked_decimal_methods(s) or not checked_borrowed_table(s)):
         return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or

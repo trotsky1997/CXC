@@ -2732,7 +2732,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_floats;
-            std::vector<const sema::FunctionEntity*> dormant_exceptions;
+            std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
@@ -3344,6 +3344,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_exceptions=std::move(result.dormant_exception_functions);
                 strict->dormant_exception_functions+=dormant_exceptions.size();
                 strict->dormant_exception_edges+=result.dormant_exception_edges;
+                dormant_unique=std::move(result.dormant_unique_functions);
+                strict->dormant_unique_functions+=dormant_unique.size();
+                strict->dormant_unique_formations+=result.dormant_unique_formations;
+                strict->dormant_unique_keys+=result.dormant_unique_keys;
                 dormant_text=std::move(result.dormant_text_functions);
                 dormant_text_tables=std::move(result.dormant_text_tables);
                 dormant_text_callees=std::move(result.dormant_text_callees);
@@ -3610,6 +3614,31 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_float_absent+=unique.size();
+            }
+            if(strict&&!dormant_unique.empty()) {
+                // A dependent owner or deleter signature never permits an
+                // emitted function, a pending reference or a runtime edge.
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                bool closed=dormant_unique.size()==36&&strict->dormant_unique_formations==8&&
+                    strict->dormant_unique_keys==10&&!invocation.strict_program&&!invocation.ownership&&
+                    !invocation.provisional_runtime&&!provider&&!importer&&!program_unit&&!program_sites&&
+                    !expected_collection;
+                for(const auto* f:dormant_unique) {
+                    if(!f||!unique.insert(f).second||f->used||f->definition_demanded||f->odr_use_observations||
+                       f->demand_node||f->demands||f->last_demand||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                }
+                for(const auto& definition:emitted) {
+                    const auto* f=definition.entity;
+                    if(f&&(unique.contains(f)||unique.contains(f->primary)||unique.contains(sema::PatternOf(f))))
+                        closed=false;
+                }
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","unique owner requires closed, non-emitted declarations",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_unique_not_lowered+=unique.size();
             }
             if(strict&&!dormant_exceptions.empty()) {
                 // Reconcile the independent symbol index before these

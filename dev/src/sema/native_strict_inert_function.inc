@@ -225,9 +225,10 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
-        bool valid_loan=true;
+        bool valid_loan=true,valid_unique=true;
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
             if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
@@ -244,10 +245,22 @@
             return valid_forward&&valid_sequence&&valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&
                 (numeric_instance(key,entity)||comparison_limits(key,entity));
         };
+        // The raw owner's dependent array guard is also a checked unary
+        // predicate. Route it through the same exact cache reconciliation,
+        // without changing the independent optional inventory.
+        NativeStrictTemplateAudit::Formations owner_forms;
+        if(up_.guard) {
+            owner_forms=opt_.forms;
+            if(!owner_forms.emplace(up_.guard,2).second) {
+                unknown(UINT32_MAX,"overlapping dependent ownership guards");
+                return false;
+            }
+        }
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
-                                                     opt_.forms,
+                                                     up_.guard?owner_forms:opt_.forms,
                                                      budget_,selected,probe,instance,check_traits,inline_instances_)) {
-            if(!valid_loan)unknown(UINT32_MAX,"additional or demanded borrowed-range specialization");
+            if(!valid_unique)unknown(UINT32_MAX,"unique ownership request requires a separate lifetime proof");
+            else if(!valid_loan)unknown(UINT32_MAX,"additional or demanded borrowed-range specialization");
             else if(!valid_optional)unknown(UINT32_MAX,"specialization of a declaration-only conditional owner member");
             else if(!valid_allocator)unknown(UINT32_MAX,"allocator specialization requires an independent storage and lifetime proof");
             else if(!valid_slot)unknown(UINT32_MAX,"unproved inline storage specialization requires a lifetime check");

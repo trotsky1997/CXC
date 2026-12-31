@@ -40,6 +40,11 @@ struct NativeStrictTemplateAudit {
     }
     // A read of the actual allocation lookup cache, never a new query.
     static const Type* new_alignment(const Analyzer& a) {return a.alignment_type_;}
+    static const Entity* existing_family(Analyzer& a,const ClassEntity* primary,
+                                         const Type* const* args,uint32_t count) {
+        const auto* slot=a.specializations_.find(SpecializationKey{primary,args,count});
+        return slot?*slot:nullptr;
+    }
     static bool descriptor(const Analyzer& a,const ClassEntity* c) {
         return a.is_initializer_list_template(c);
     }
@@ -645,6 +650,7 @@ class Check {
 #include "sema/native_strict_inline_slot.inc"
 #include "sema/native_strict_dormant_allocator.inc"
 #include "sema/native_strict_dormant_optional.inc"
+#include "sema/native_strict_dormant_unique.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_dormant_concepts.inc"
@@ -3474,7 +3480,7 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
-                if(!exception_factory(td,item.lexical)&&!grouped_expected_storage_template(td,item.lexical)&&
+                if(!up_declaration(td,item.lexical)&&!exception_factory(td,item.lexical)&&!grouped_expected_storage_template(td,item.lexical)&&
                     !unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
@@ -3934,6 +3940,8 @@ public:
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
         if(out_.findings.empty()&&!audit_exception_handle())
             unknown(UINT32_MAX,"incomplete or externally demanded exception handle requires a lifetime proof");
+        if(out_.findings.empty()&&!up_complete())
+            unknown(UINT32_MAX,"unconfirmed unique owner declaration, instantiation or lifetime demand");
         if(out_.findings.empty()&&!opt_complete())unknown(UINT32_MAX,"engaged owner requires independent storage and lifetime proof");
         if(out_.findings.empty()&&!alloc_complete())unknown(UINT32_MAX,"unproved allocation or incomplete allocator declaration family");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");
