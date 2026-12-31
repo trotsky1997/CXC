@@ -128,13 +128,13 @@
                 continue;
             }
             if(!e.call||!e.caller)return false;
-            if(string_operator_observed(e)||interfaces_.adapter_string_edge(e))roots.insert(g);
+            if(string_operator_observed(e)||interfaces_.adapter_string_edge(e)||parser_read_edge(e))roots.insert(g);
             else if(!string_body(e.caller)&&!string_access_observed(e)&&
                     !string_fp_observed(e)&&!string_parse_observed(e))return false;
             ++incoming[g];
         }
         const bool adapters=interfaces_.adapters_closed();
-        if(roots.size()!=(adapters?11u:9u))return false;
+        if(roots.size()!=(adapters?11u:9u)+(parser_active_?2u:0u))return false;
         for(const auto* f:s.members) {
             const unsigned count=incoming[f];
             if(!f||count>=UINT8_MAX||count!=f->odr_use_observations||bool(f->demand_mark)!=bool(count)||
@@ -144,13 +144,13 @@
         }
         // 237 internal targets, 36 established clients and two pairs
         // of reads in the separately checked exception adapter family.
-        if(s.incoming!=(adapters?277u:273u))return false;
+        if(s.incoming!=(adapters?277u:273u)+(parser_active_?2u:0u))return false;
         roots.insert(string_operators_.roots[StringOperators::Less]);
         roots.insert(strings_.methods[0]);roots.insert(strings_.methods[1]);
         for(const auto* f:string_fp_.instances)roots.insert(f);
         for(const auto* f:parsing_.cases)roots.insert(f);
         roots.insert(floats_.functions[2]);
-        if(roots.size()!=(adapters?26u:24u)||roots.contains(nullptr))return false;
+        if(roots.size()!=(adapters?26u:24u)+(parser_active_?2u:0u)||roots.contains(nullptr))return false;
         for(auto* n=graph_.root_demands;n;n=n->next) {
             if(!step(UINT32_MAX)||!n->function||n->function==s.heap_init)return false;
             const auto* f=n->function;

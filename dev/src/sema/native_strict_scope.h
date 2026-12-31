@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "sema/native_strict_parser_source.h"
 #include "sema/native_strict_allocation_source.h"
 #include "sema/native_expected_projection_plan.h"
 namespace syntax { struct TranslationUnit; struct Expr; struct ClassSpecifier; struct DeductionGuideDecl; }
@@ -108,6 +109,7 @@ struct NativeStrictExpectedProviderSource {
 };
 struct NativeStrictScopeResult
 {
+    NativeParserSource parser{};
     NativeStrictExpectedProviderSource expected_provider_source{};
     bool expected_provider_lowir_pending=false;
     bool empty_translation_unit=false;

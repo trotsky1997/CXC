@@ -38,12 +38,14 @@
 #include "native/object/native_program_entry_abi.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
 #include "driver/native_grouped_expected_admission.hpp"
+#include "native/object/native_strict_parser_abi.h"
 #include "native/object/native_program_target_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 #include "gpu_compile/native_strict_pair_lowir.hpp"
 #include "gpu_compile/native_strict_integral_lowir.hpp"
 #include "gpu_compile/native_strict_byte_lowir.hpp"
+#include "gpu_compile/native_strict_parser_lowir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1708,7 +1710,16 @@ struct StrictByte {
     native::NativeStrictArithmeticAbi abi;
 };
 
+struct StrictParser {
+    cxc::gpu_compile::NativeParserContracts table;
+    std::unordered_map<uint32_t,lowir::SymbolId> by_index;
+    std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativeParserEffects> effects;
+    std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativeStringEffects> readers;
+    unsigned calls=0,literals=0;
+};
+
 struct StrictPairs {
+    StrictParser parser;
     StrictIntegral integral;
     StrictByte bytes;
     cxc::gpu_compile::NativePairContracts contracts;
@@ -1910,6 +1921,7 @@ struct StrictPairSource {
 
 #include "driver/native_strict_integral.inc"
 #include "driver/native_strict_byte.inc"
+#include "driver/native_strict_parser.inc"
 #include "driver/native_strict_integral_numeric.inc"
 
 // The existing ABI validator checks register parts and frame homes. The
@@ -2133,6 +2145,19 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
            program.symbols[pair->second].detail!=index)) {
             report.findings.push_back(location(function.location,"CXN0001","pair storage ownership mismatch",true));return;
         }
+        auto& parser=pairs.parser;
+        const auto binding=parser.by_index.find(index);
+        const bool parsed=binding!=parser.by_index.end();
+        if(parsed!=report.parser_source||(parsed&&(pair_body||integral_body||byte_body||empty||!regions.empty()||
+           mutable_regions.count(index)||summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
+           binding->second>=program.symbols.size()||program.symbols[binding->second].detail!=index))) {
+            report.findings.push_back(location(function.location,"CXN0001","counted parser storage ownership mismatch",true));
+            return;
+        }
+        const auto parsed_id=parsed?binding->second:lowir::kNoId;
+        bool reader=false;
+        if(parsed)for(const auto& role:parser.table.readers.methods)
+            if(role.symbol==parsed_id)reader=true;
         if(empty&&(pair_body||integral_body||byte_body||!regions.empty()||mutable_regions.count(index)||
            summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty())) {
             report.findings.push_back(location(function.location,"CXN0001","empty local overlaps another object or borrow protocol",true));return;
@@ -2173,6 +2198,8 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         NativeIntegralEffects arithmetic{};
         NativeByteEffects byte_effects{};
         const auto graphs = empty ? lower_closed_empty_slot_init_partitions(body,*empty) :
+             reader ? lower_native_strict_string_partitions(program,parsed_id,parser.table.readers,parser.readers[parsed_id]) :
+             parsed ? lower_native_strict_parser_partitions(program,parsed_id,parser.table,parser.effects[parsed_id]) :
              byte_body ? lower_native_strict_byte_partitions(program,row->second,
                 pairs.bytes.table,byte_effects) :
              integral_body ? lower_native_strict_integral_partitions(program,integral->second,
@@ -2309,6 +2336,19 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.findings.push_back(location(d.location, "CXN1003",
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
+    }
+    if(report.parser_source&&report.findings.empty()) {
+        const auto& state=pairs.parser;
+        std::size_t calls=0,literals=0;
+        for(const auto& row:state.readers)calls+=row.second.calls;
+        for(const auto& row:state.effects) {
+            calls+=row.second.calls;
+            literals+=row.second.literals;
+        }
+        if(report.validated_lowir&&report.functions==7&&report.initialized_functions==7&&
+           state.readers.size()==4&&state.effects.size()==3&&state.calls==calls&&state.literals==literals&&
+           report.runtime_call_checks==calls)report.parser_cpu=true;
+        else report.findings.push_back(location({},"CXN0001","incomplete parser LowIR coverage",true));
     }
     if(report.integral.source_functions&&report.findings.empty()&&
        (!report.validated_lowir||report.initialized_functions!=report.functions||
@@ -2747,6 +2787,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
             sema::NativeStrictIntegralPlan integral_plan;
             sema::NativeStrictBytePlan byte_plan;
+            sema::NativeParserSource parser_plan;
+            std::optional<StrictParserSource> parser_source;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
@@ -3319,6 +3361,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.calls)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.aggregates)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
+                parser_plan=std::move(result.parser);
+                if(parser_plan.parse) {
+                    if(!pairs||byte_plan.record||integral_plan.record||!checked_pair_functions.empty()||
+                       !pair_calls.empty()||invocation.ownership||invocation.strict_program||invocation.provisional_runtime||
+                       provider||importer||program_unit||program_sites||expected_collection||
+                       strict->empty_translation_unit||!static_member_calls.empty()||
+                       !parser_source.emplace(parser_plan).select(selected_integer_candidates,pairs->parser.table))
+                        strict->findings.push_back({"CXN0001","incomplete counted parser source graph",path,0,0,true});
+                }
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
                 borrowed_table=result.borrowed_table;
@@ -3608,7 +3659,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         !dormant_text_bridges.empty()||!dormant_text_relays.empty())) {
                 // No demand, including a lowered reference without a body,
                 // may cross this non-executable query boundary.
-                bool closed=dormant_text.size()==3&&dormant_text_tables.size()==2&&dormant_text_callees.size()==2&&
+                bool closed=dormant_text.size()==(parser_source?2u:3u)&&dormant_text_tables.size()==2&&dormant_text_callees.size()==2&&
                     (dormant_text_bridges.empty()||dormant_text_bridges.size()==2)&&dormant_text_relays.size()<=2&&
                     !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
                     !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
@@ -3713,7 +3764,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             if(strict&&(!dormant_strings.empty()||!dormant_string_limits.empty()||!dormant_adapters.empty())) {
                 // 127 members, one implicit destructor, one allocator
                 // constructor, 19 operators/templates and two exceptions.
-                bool closed=dormant_strings.size()==150&&dormant_string_limits.size()==2&&
+                bool closed=dormant_strings.size()==(parser_source?148u:150u)&&dormant_string_limits.size()==2&&
                     dormant_string_limits.front()!=dormant_string_limits.back()&&dormant_throw&&throw_ctor&&
                     dormant_floats.size()==20&&dormant_decimal_methods.size()>=100&&
                     dormant_view_methods.size()>=37&&!inline_owners.empty()&&
@@ -4121,7 +4172,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             }
                         }
                     }
-                    if(byte_source) {
+                    if(parser_source) {
+                        if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
+                           checked_pair||!parser_source->definition(entity,definition.function_index,definition.symbol,
+                                                                    program,pairs->parser)) {
+                            fail_abi("parser definition lacks an exact semantic identity");continue;
+                        }
+                    } else if(byte_source) {
                         if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
                            !byte_source->definition(entity,definition.function_index,definition.symbol,program,pairs->bytes)) {
                             fail_abi("byte dispatch definition or parameter binding differs");continue;
@@ -4172,6 +4229,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
+                }
+                if(parser_source) {
+                    if(!parser_source->finish(emitted_symbols,lowering,lowering.program(),unit.positions(),
+                                              integer_operations,pairs->parser)||
+                       pairs->parser.calls!=strict->runtime_call_checks) {
+                        strict->findings.push_back({"CXN0001","parser calls or literals lack unique lowered sites",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                    strict->parser_source=true;
                 }
                 if(byte_source&&!byte_source->finish(emitted_symbols,lowering,lowering.program(),
                                                       integer_operations,pairs->bytes,*strict)) {
@@ -5565,6 +5631,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
         StrictPairs strict_pairs;
+        native::NativeStrictParserAbi parser_abi;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
         cxc::gpu_compile::NativeProgramSites group_sites;
         std::optional<ExpectedProviderSelectionProbe> selection_probe;
@@ -5963,6 +6030,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 }
             }
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,strict_pairs,invocation.ownership);
+            if(strict.parser_source) {
+                if(!strict.parser_cpu||invocation.optimizer.level!=0||!strict.source_accepted()) {
+                    strict.findings.push_back({"CXN0001","parser requires complete O0 CPU and source proof",sources.begin->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                parser_abi.contracts=&strict_pairs.parser.table;
+                stats.parser_abi=&parser_abi;
+            }
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             if(strict.integral.source_functions||strict.byte_unit.source_functions) {
@@ -6194,6 +6269,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return fail("provisional allocation actual object/LowIR external symbol identity missing");
             }
             const auto machine=strict.empty_translation_unit ? check_empty_strict_machine(object,stats,program) :
+                strict.parser_source ? native::ValidateNativeStrictParserMachine(
+                    object,stats.retained_machine_ranges,parser_abi.machine) :
                 native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
                 tls_machine_accesses.empty()?nullptr:&tls_machine_accesses,
                 invocation.provisional_runtime?&allocation_machine:nullptr);
@@ -6211,6 +6288,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.parser_source&&(!parser_abi.bound||
+                !strict.parser_unit.build(object,parser_abi.machine,stats.retained_machine_ranges,machine)||
+                !strict.parser_machine_proved()))
+                return fail("physical parser differs from its verified calls, literals or ABI");
             if(strict.byte_unit.source_functions&&!record_byte_machine(object,stats,machine,strict))
                 return fail("physical byte unit differs from its checked LowIR and ABI");
             if(strict.integral.source_functions) {

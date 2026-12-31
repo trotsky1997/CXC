@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_strict_parser_abi.h"
+#include "native/object/object_file.h"
+#include "gpu_compile/native_strict_parser_lowir.hpp"
 #include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_source_result_echo_mir.hpp"
@@ -54,6 +57,8 @@ struct Boundary {
     bool has_pairs() const {return pair_count||pair_return;}
 };
 
+#include "native/object/native_strict_parser_mir.inc"
+
 class Check {
     const lowir::Program& program_;
     const Function& machine_;
@@ -63,6 +68,7 @@ class Check {
     const NativeStrictExpectedProviderAbiIdentity* provider_;
     const NativeProgramCandidateAbiBoundary* candidate_;
     const NativeStrictArithmeticAbi* arithmetic_;
+    const ParserContracts* parser_=nullptr;
     std::unordered_map<uint32_t,NativeStrictArithmeticFunction> arithmetic_owners_;
     std::size_t allocation_calls_=0,release_calls_=0;
     bool allocation_boundary(uint32_t symbol) const {
@@ -118,12 +124,15 @@ class Check {
             reject("selected provider own ABI signature outside exact Course boundary");return nullptr;
         }
         const bool pair_return=integer_pair(sig.result,sig.boundary.result_classes);
+        if(parser_&&!parser_member(*parser_,symbol)) {
+            reject("parser ABI symbol outside checked role set");return nullptr;
+        }
         const bool bytes=arithmetic_&&arithmetic_->byte_domain;
         const bool small=bytes&&byte_result(sig);
         if(sig.parameter_count>kMaxParameters||
            sig.first_parameter>program_.parameters.size()||
            sig.parameter_count>program_.parameters.size()-sig.first_parameter||
-           (!pair_return&&!small&&!((bytes||(external&&alloc))&&sig.result==Type::pointer(8))&&!closed_scalar(sig.result,true))||
+           (!pair_return&&!small&&!((parser_||bytes||(external&&alloc))&&sig.result==Type::pointer(8))&&!closed_scalar(sig.result,true))||
            sig.boundary.arity!=ir_model::CAM_FIXED||
            sig.boundary.returns!=ir_model::CRM_DEFAULT||(sig.boundary.noalias_result&&!alloc)||
            sig.boundary.this_return||(!pair_return&&!small&&sig.boundary.result_classes)||
@@ -158,6 +167,9 @@ class Check {
             // arithmetic_signature already checked the exact position, pass
             // mode and extent, including the private aggregate helper.
             const bool output=arithmetic_&&p.type==Type::pointer(8);
+            // parser_unit checks every position, object extent and pass
+            // mode of each role before any boundary can be consulted.
+            const bool parser_address=parser_&&p.type==Type::pointer(8);
             const bool release_pointer=external&&!alloc&&i==0&&p.type==Type::pointer(8)&&
                 p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
             const bool provider_result=provider&&i==0&&p.type==Type::pointer(8)&&
@@ -165,7 +177,7 @@ class Check {
             const bool selected_p0=candidate_&&candidate_->first_parameter(program_,machine_,symbol_,symbol,id,i,p);
             if((provider&&i==0&&!provider_result)||
                (provider&&i==1&&(p.type!=Type::scalar(TypeKind::I64)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
-               (!provider_result&&!selected_p0&&!borrow&&!release_pointer&&!output&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               (!provider_result&&!selected_p0&&!borrow&&!release_pointer&&!output&&!parser_address&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
                (!provider_result&&!selected_p0&&p.alias!=ir_model::PALM_DEFAULT)||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
@@ -505,7 +517,12 @@ public:
           const NativeStrictExpectedProviderAbiIdentity* provider,const NativeProgramCandidateAbiBoundary* candidate,
           const NativeStrictArithmeticAbi* arithmetic)
         :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider),candidate_(candidate),arithmetic_(arithmetic){}
-    NativeStrictAbiResult run() {
+    NativeStrictAbiResult run(const ParserContracts* parser=nullptr) {
+        parser_=parser;
+        if(parser_&&(arithmetic_||allocation_||provider_||candidate_||
+                     !parser_unit(program_,*parser_)||!parser_member(*parser_,symbol_))) {
+            reject("invalid or mixed parser ABI roles");return std::move(out_);
+        }
         if(provider_&&(provider_->function!=symbol_||allocation_)) {
             reject("selected provider own ABI identity differs");return std::move(out_);
         }
@@ -519,6 +536,8 @@ public:
         if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)&&(!arithmetic_||arithmetic_mir())) {
             if(allocation_&&symbol_==allocation_->function&&
                (allocation_calls_!=1||release_calls_!=1))reject("provisional allocation ABI plan and actual calls differ");
+            else if(parser_&&!ParserMir(program_,*parser_,machine_,out_.transfers).run())
+                reject("selected parser MIR differs from exact roles, operands or LowIR call sites");
             else if(out_.calls!=machine_.abi_calls.size())
                 reject("selected outgoing ABI plan lacks final MIR call");
             else {
@@ -530,6 +549,11 @@ public:
     }
 };
 }
+NativeStrictAbiResult ValidateNativeStrictParserAbi(const lowir::Program& program,uint32_t symbol,
+    const Function& function,const cxc::gpu_compile::NativeParserContracts& parser) {
+    return Check(program,symbol,function,nullptr,nullptr,nullptr,nullptr).run(&parser);
+}
+#include "native/object/native_strict_parser_binding.inc"
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
                                                 const Function& function,const NativeStrictAllocationAbiIdentity* allocation,
                                                 const NativeStrictExpectedProviderAbiIdentity* provider,

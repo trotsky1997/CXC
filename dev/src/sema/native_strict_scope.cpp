@@ -918,6 +918,7 @@ class Check {
             return false;
         };
         if(!f||!f->type||!f->type->canonical||f->type->canonical->kind!=TypeKind::Function)return reject();
+        if(parser_active_&&f==parser_.parse&&text_owner_.closed)return true;
         const auto* home=f->owner;
         if(home&&home->kind==ScopeKind::Class&&home->entity&&home->entity->kind==EntityKind::Class&&
            blocked(static_cast<const ClassEntity*>(home->entity)))return reject();
@@ -1876,6 +1877,12 @@ class Check {
         if(!plain_name(d.target))unknown(d.location,"namespace alias outside the checked named lookup scope");
     }
 #include "sema/native_strict_enum_import.inc"
+#include "sema/native_strict_parser_atoms.inc"
+#include "sema/native_strict_parser_match.inc"
+#include "sema/native_strict_parser_calls.inc"
+#include "sema/native_strict_parser_groups.inc"
+#include "sema/native_strict_parser_vendor.inc"
+#include "sema/native_strict_parser_owner.inc"
     void using_declaration(const UsingDecl& d) {
         for(const auto* part=&d;part;part=part->following) {
             if(!step(part->location))return;
@@ -3662,6 +3669,8 @@ class Check {
                    !f.declared->introduced_by_using&&!f.declared->hidden&&!f.declared->invisible&&
                    f.declared->declared_in==item.lexical&&f.declared->entity==entity)
                     selector_declarations_.insert(entity);
+                if(entity==parser_helper_)parser_helper_decl_=&f;
+                if(entity==parser_entry_)parser_entry_decl_=&f;
                 if(definitions_.emplace(entity,Definition{&f.body,d->location}).second)order_.push_back(entity);
                 break;
             }
@@ -4085,6 +4094,8 @@ public:
         if(!audit_table())
             unknown(UINT32_MAX,"external table access has no closed dormant lookup proof");
         if(!string_graph())unknown(UINT32_MAX,"unmatched owning string body graph");
+        if(!prepare_parser())
+            unknown(UINT32_MAX,"counted text matcher is not closed");
         if(!prepare_inline_closure())
             unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
         if(!prepare_view_closure())
@@ -4116,6 +4127,7 @@ public:
                 else if(f->nothrow)++out_.noexcept_function_checks;
             }
             out_.checked_functions.push_back(f);
+            if(parser_active_&&(f==parser_.parse||f==parser_.matches))continue;
             if(static_scalar_members_.contains(f)) {
                 out_.checked_static_members.push_back(f);++out_.static_member_body_checks;
             }
@@ -4190,6 +4202,7 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        if(!parser_finish())unknown(UINT32_MAX,"counted text parser is not a closed read-only unit");
         if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
@@ -4333,6 +4346,8 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
 }
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role,bool byte_pipeline) {
     auto result=Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+    if(result.parser.parse&&!byte_pipeline&&result.findings.empty())
+        result.findings.push_back({"CXN0001","counted parser source checked; physical proof required",UINT32_MAX,true});
     if(result.bytes.record&&!byte_pipeline&&result.findings.empty())
         result.findings.push_back({"CXN0001","byte record source checked; physical proof required",UINT32_MAX,true});
     return result;

@@ -62,6 +62,7 @@
 namespace native {
 
 class NativeProgramCandidateMachineGate;
+struct NativeStrictParserAbi;
 struct ObjectStats
 {
 	// Whether the phase clocks run (--stats); the counters always do.
@@ -86,6 +87,8 @@ struct ObjectStats
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
     const NativeStrictArithmeticAbi* arithmetic_abi=nullptr;
+    // Non-null only during one closed parser-profile invocation.
+    NativeStrictParserAbi* parser_abi=nullptr;
     NativeStrictAllocationAbiIdentity provisional_allocation_abi;
     // Only populated by the diagnostic-only finalized provider proof.
     NativeStrictExpectedProviderAbiIdentity expected_provider_abi[3]{};

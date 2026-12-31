@@ -560,7 +560,7 @@ def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof,
         if len(indices)!=1 or rows[indices[0]]!=(0,3,0,i,0,0):
             return False
         refs[key]=indices[0]
-    nfunc=len(functions)-1
+    nfunc=len(functions)-int(helper is not None)
     if external!=6*nfunc+5:
         return False
     fixups={}
@@ -595,21 +595,27 @@ def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof,
     def data(key):
         return read(*sections[rows[refs[b".debug_"+key]][3]][4:6])
     strings=data(b"str")
-    if (not strings or not strings.endswith(b"\0") or
-            any(not 0<=row[3]<len(strings) for row in info[1:3]) or
+    # LineEncoder appends the CU file, producer and one symbol per DIE.
+    # A relocation into the middle of a string is not the same reference.
+    producer=b"cppgm\0"
+    producer_start=strings.find(b"\0")+1
+    if (producer_start<=1 or info[1][3]!=0 or info[2][3]!=producer_start or
+            not strings.startswith(producer,producer_start) or
             data(b"ranges")!=bytes((nfunc+1)*16)):
         return False
+    cursor=producer_start+len(producer)
     desc=data(b"info")
     for i,j in enumerate(order):
         width=rows[j][5]
         name=name_of(rows[j][0])+b"\0"
         a,b,c=info[5+3*i:8+3*i]
-        if (a[1:3]!=(refs[b".debug_str"],10) or a[3]<0 or not strings.startswith(name,a[3]) or
+        if (a[1:3]!=(refs[b".debug_str"],10) or a[3]!=cursor or not strings.startswith(name,cursor) or
                 b!=(a[0]+4,*a[1:]) or c!=(a[0]+8,j,1,0) or
                 desc[c[0]+8:c[0]+16]!=struct.pack("<Q",width) or
                 ranges[2*i:2*i+2]!=[(16*i,j,1,0),(16*i+8,j,1,width)]):
             return False
-    return True
+        cursor+=len(name)
+    return cursor==len(strings)
 
 
 def _integral_machine_elf(sections,labels,symbols,name_of,read,s):
@@ -825,7 +831,9 @@ def _checked_byte_evidence(s):
             len(functions)==f+1 and 0<len(literals)<=r and len(refs)==c+r)
 
 
-def _byte_ledger(s):
+def _byte_ledger(s,*,parser=False):
+    prefix="parserUnit" if parser else "byteUnit"
+    function_keys={"name","binding","hex","role"} if parser else {"name","binding","hex"}
     def name(key):
         if not isinstance(key,str) or not key or "\0" in key or len(key)>1024:
             raise ValueError("invalid machine symbol")
@@ -840,24 +848,24 @@ def _byte_ledger(s):
             raise ValueError("invalid byte ledger")
         return bytes.fromhex(text)
     names={}
-    for row in s["byteUnitFunctions"]:
-        if (not isinstance(row,dict) or set(row)!={"name","binding","hex"} or
+    for row in s[prefix+"Functions"]:
+        if (not isinstance(row,dict) or set(row)!=function_keys or
                 type(row["binding"]) is not int or row["binding"] not in (0,1,2)):
             raise ValueError("invalid byte function")
         key=name(row["name"])
         if key in names:
             raise ValueError("duplicate byte function")
         names[key]=(2+16*row["binding"],payload(row,1<<20))
-    for row in s["byteUnitLiterals"]:
+    for row in s[prefix+"Literals"]:
         if not isinstance(row,dict) or set(row)!={"name","hex"}:
             raise ValueError("invalid byte literal")
         key=name(row["name"])
         raw=payload(row,4097)
-        if key in names or len(raw)<2 or raw[-1] or b"\0" in raw[:-1]:
+        if key in names or (not parser and len(raw)<2) or raw[-1] or b"\0" in raw[:-1]:
             raise ValueError("duplicate or unterminated byte literal")
         names[key]=(1,raw)
     sites={}
-    for row in s["byteUnitReferences"]:
+    for row in s[prefix+"References"]:
         if (not isinstance(row,dict) or set(row)!={"owner","offset","target","type"} or
                 type(row["type"]) is not int or row["type"] not in (2,4) or
                 type(row["offset"]) is not int or not 0<row["offset"]<1<<20):
@@ -869,7 +877,7 @@ def _byte_ledger(s):
     return names,sites
 
 
-def _byte_sections(sections,labels,read,proof,tab,strings,shstr):
+def _byte_sections(sections,labels,read,proof,tab,strings,shstr,*,parser=False):
     """Admit one writer dialect. Groups belong to a specific weak body
     and must contain its relocation section whenever that section exists.
     """
@@ -894,6 +902,9 @@ def _byte_sections(sections,labels,read,proof,tab,strings,shstr):
             if stack or (kind,flags,n,link,info,align,ent)!=(1,0,0,0,0,1,0):
                 raise ValueError("invalid stack note")
             stack=i
+        elif parser and label==b".rodata" and flags==0x202:
+            if (kind,n,link,info,align,ent)!=(1,1,0,0,1,0):
+                raise ValueError("invalid grouped parser constant")
         elif label==b".rodata":
             if pool or (kind,flags,link,info,align,ent)!=(1,2,0,0,4,0) or not n:
                 raise ValueError("invalid byte constant pool")
@@ -918,8 +929,9 @@ def _byte_sections(sections,labels,read,proof,tab,strings,shstr):
                 reloc[info]=i
         elif label not in (b".debug_line",b".debug_info",b".debug_str",b".debug_abbrev",b".debug_ranges"):
             raise ValueError("unexpected byte object section")
-    if (not stack or not pool or len(groups)!=proof["byteUnitMachineGroups"] or
-            len(texts)!=len(groups)+1 or not reloc.keys()<=texts):
+    weak=(5 if proof["parserUnitRole"]=="parser" else 0) if parser else proof["byteUnitMachineGroups"]
+    if (not stack or not pool or len(groups)!=weak+(6 if parser else 0) or
+            len(texts)!=weak+1 or not reloc.keys()<=texts):
         raise ValueError("missing byte sections")
     return groups,reloc,texts,pool
 
@@ -1102,6 +1114,515 @@ def _byte_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,st
             literal_bytes==s["byteUnitMachineLiteralBytes"])
 
 
+# A parser proof describes one bounded predicate, the controlling tests and
+# the ordinal -> spelling map. It must explain the actual machine code, even
+# if a function's reported hex and the copy in .text are changed together.
+_PARSER_NA=(1<<32)-1
+_PARSER_VALUES="HeapOffset SizeOffset LocalOffset VendorStart Separator LinuxResult".split()
+
+
+def _checked_parser_evidence(s):
+    keys=set(("PhysicalVerified Role External Functions Literals References Tests Spelling").split()+_PARSER_VALUES)
+    if ({k[10:] for k in s if k.startswith("parserUnit")}!=keys or
+            s["parserUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or
+            s["parserUnitRole"] not in ("parser","caller") or
+            any(k.startswith(("integral","pair","byteUnit")) or
+                k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants",
+                      "inlineExtents","inlineTags","privateMasks") for k in s)):
+        return False
+    common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
+            "abiParameterChecks abiReturnChecks abiRegisterArguments abiStackArguments abiStackArgumentBytes "
+            "abiSymbolChecks abiMangledSymbols abiCLinkageSymbols machineFunctions machinePrunedFunctions "
+            "machineInstructions machineCodeBytes machineBranchChecks machineRelocationChecks "
+            "machineSectionChecks machineSymbolChecks machineMirInstructions objectCallChecks").split()
+    values=[s["parserUnit"+key] for key in _PARSER_VALUES]
+    if any(type(x) is not int or not 0<=x<=_PARSER_NA
+           for x in [*values,*(s.get(k) for k in common),s.get("unusedInlineEnumFunctions",0)]):
+        return False
+    caller=s["parserUnitRole"]=="caller"
+    # An emitted reader cannot simultaneously be reported as absent.
+    # Require the selected dormant families even if every key was removed.
+    if not (s.get("dormantStringFunctions")== (150 if caller else 148) and
+            s.get("dormantTextFunctions")== (3 if caller else 2) and
+            checked_string_declarations(s) and checked_text_queries(s) and
+            type(s.get("runtimeFunctionChecks")) is int and s["runtimeFunctionChecks"]==s["functions"] and
+            type(s.get("runtimeCallChecks")) is int and s["runtimeCallChecks"]==s["abiCalls"] and
+            s["objectCallChecks"]==0 and s.get("dormantTextBridges")==2 and
+            s.get("dormantTextRelays")== (2 if caller else 0) and "dormantAdapterFunctions" not in s):
+        return False
+    f=1 if caller else 7
+    functions,literals,refs,tests,spell=(s["parserUnit"+k] for k in
+                                         ("Functions","Literals","References","Tests","Spelling"))
+    ext=s["parserUnitExternal"]
+    if not (all(type(x) is list for x in (functions,literals,refs,tests,spell)) and
+            type(ext) is str and "\0" not in ext and len(ext.encode())<=1024 and bool(ext)==caller and
+            s["privateUnsignedVerified"]>0 and s["orderingBytesVerified"]==4 and
+            s["booleanMembersVerified"]==2 and not s["emptyStorageLifetimes"] and
+            len(functions)==f==s["functions"]==s["initializedFunctions"]==s["machineFunctions"]==
+            s["abiFunctions"]==s["abiSymbolChecks"]==s["abiMangledSymbols"] and not s["abiCLinkageSymbols"] and
+            not s["machinePrunedFunctions"] and s["machineMirInstructions"]>0 and
+            s["sourceFunctionsChecked"]==f+s["constantOnlyFunctions"]+s.get("unusedInlineEnumFunctions",0) and
+            s["abiStackArguments"]==s["abiStackArgumentBytes"]==0 and
+            s["abiRegisterArguments"]==s["abiParameterChecks"] and
+            0<s["abiCalls"]<=len(refs)<=1024 and s["machineRelocationChecks"]-len(refs) in (0,6*f+5)):
+        return False
+    if caller:
+        return (all(x==_PARSER_NA for x in values) and not tests and not spell and not literals and
+                s["abiCalls"]==len(refs)==1 and s["abiParameterChecks"]==4 and s["abiReturnChecks"]==3)
+    if not (1<=len(tests)<=256 and 2<=len(spell)<=65 and 0<len(literals)<=len(tests)+len(spell)):
+        return False
+    heap,size,local,start,sep,linux=values
+    # The selected LP64 storage record starts with pointer, length, capacity
+    # and limit words, followed by a validity flag and its empty character.
+    word=struct.calcsize("<Q")
+    if not ((heap,size,local)==(0,word,4*word+1) and
+            0<start<4096 and sep<128 and linux<len(spell)-1):
+        return False
+    # Seven entry signatures, a string view at each of two accessor pairs,
+    # one five-argument matcher per test and a unary call per enum lookup.
+    calls=s["abiCalls"]
+    lookups=calls-4-len(tests)
+    return (0<=lookups<=len(tests) and s["abiParameterChecks"]==12+4+len(tests)*5+lookups and
+            len(refs)==calls+len(spell)+len(tests)-lookups)
+
+
+def _parser_plan(s,names):
+    """Validate the ordered source occurrences before matching control flow."""
+    roles={"forward":1} if s["parserUnitRole"]=="caller" else {
+        "parse":1,"match":0,"size":2,"data":2,"raw-size":2,"raw-data":2,"spelling":2}
+    owners={}
+    for row in s["parserUnitFunctions"]:
+        role=row["role"]
+        if roles.pop(role,None)!=row["binding"]:
+            raise ValueError("mismatched function role")
+        owners[role]=row["name"].encode()
+    if roles:
+        raise ValueError("missing function role")
+    phases=[[] for _ in range(7)]
+    if "forward" in owners:
+        owners["external"]=s["parserUnitExternal"].encode()
+        return owners,phases
+    words={k.decode():raw[:-1] for k,(kind,raw) in names.items() if kind==1}
+    spell=s["parserUnitSpelling"]
+    if (any(not words[k] for k in spell[:-1]) or words[spell[-1]] or any(len(v)>=4096 for v in words.values()) or
+            sum(len(v)+1 for v in words.values())>1<<20):
+        raise ValueError("invalid spelling table")
+    keys={"phase","offsetMode","word","enumValue","exact","groupEnd","result","prefixLength"}
+    previous=0
+    for row in s["parserUnitTests"]:
+        if (type(row) is not dict or row.keys()!=keys or type(row["word"]) is not str or
+                any(type(row[k]) is not bool for k in ("exact","groupEnd")) or
+                any(type(row[k]) is not int or not 0<=row[k]<=_PARSER_NA
+                    for k in ("phase","offsetMode","enumValue","result","prefixLength"))):
+            raise ValueError("invalid match occurrence")
+        p=row["phase"]
+        word,enum=row["word"],row["enumValue"]
+        if (not previous<=p<=6 or row["offsetMode"]!=(0,1,0,0,0,2,2)[p] or
+                (word and (not words[word] or enum!=_PARSER_NA)) or
+                (not word and (p!=2 or enum>=len(spell)-1 or row["result"]!=enum or not row["exact"])) or
+                (p not in (2,6) and row["exact"]!=(p in (1,3))) or
+                (row["result"]>=len(spell)-1 if p in (1,2) else row["result"]!=_PARSER_NA) or
+                row["prefixLength"]!=(len(words[word]) if p==0 else 0)):
+            raise ValueError("invalid parser phase")
+        previous=p
+        phases[p].append(row)
+    if (not all(phases) or len(phases[0])!=2 or any(len(phases[i])!=1 for i in (3,4,5)) or
+            [r["exact"] for r in phases[6]]!=[True,False] or sum(r["groupEnd"] for r in phases[2])>64 or
+            s["parserUnitVendorStart"]!=len(words[phases[4][0]["word"]])):
+        raise ValueError("incomplete parser plan")
+    for p,rows in enumerate(phases):
+        if not rows[-1]["groupEnd"] or (p!=2 and any(r["groupEnd"] for r in rows[:-1])):
+            raise ValueError("incomplete parser group")
+        for a,b in zip(rows,rows[1:]):
+            if not a["groupEnd"] and a["result"]!=b["result"]:
+                raise ValueError("inconsistent parser result")
+    # Each boundary, call and MIR Ret contributes one ABI return check.
+    # The lowering may share return sites, but cannot invent new ones.
+    n=s["abiReturnChecks"]-s["functions"]-s["abiCalls"]
+    if not 7<=n<=13+len(spell)+sum(int(row["groupEnd"]) for row in phases[2]):
+        raise ValueError("parser return count")
+    return owners,phases
+
+
+class _ParserCode:
+    """Read a single frame-pointer SysV function, with labels at op boundaries.
+
+    The accepted instructions are an inverse of the bounded x64 lowering,
+    including its argument registers and exact-width loads and stores.
+    Branch widths and addresses are decoded, not compared to a snapshot.
+    """
+    def __init__(self,raw,role,owners,sites):
+        self.raw=raw
+        self.owner=owners[role]
+        self.owners=owners
+        self.sites=sites
+        self.end=len(raw)
+        self.pos=self.count=self.branches=0
+        self.labels={}
+        self.edges=[]
+
+    def consume(self,n):
+        at=self.pos
+        self.pos+=n
+        if self.pos>self.end:
+            raise ValueError("truncated parser instruction")
+        return self.raw[at:self.pos]
+
+    def op(self,*ops):
+        for op in ops:
+            b=bytes.fromhex(op) if isinstance(op,str) else op
+            if self.consume(len(b))!=b:
+                raise ValueError("unexpected parser operation")
+            self.count+=1
+
+    def label(self,key):
+        if key in self.labels:
+            raise ValueError("duplicate block")
+        self.labels[key]=self.pos
+
+    def jump(self,cond,key):
+        # Short or near Jcc, and short or near direct JMP.
+        code={None:None,"ae":3,"e":4,"ne":5,"be":6,"a":7}[cond]
+        short=bytes([0xeb if code is None else 0x70+code])
+        near=b"\xe9" if code is None else bytes([0x0f,0x80+code])
+        small=self.raw.startswith(short,self.pos)
+        self.op(short if small else near)
+        delta=int.from_bytes(self.consume(1 if small else 4),"little",signed=True)
+        self.edges.append((key,self.pos+delta))
+        self.branches+=1
+
+    def call(self,role):
+        self.op("e8")
+        self.sites[self.owner,self.pos]=(self.owners[role],4)
+        if any(self.consume(4)):
+            raise ValueError("nonzero call displacement")
+        self.branches+=1
+
+    def literal(self,key,*,result=False):
+        self.op("488d05" if result else "488d0d")  # LEA rel32 -> RAX or RCX
+        self.sites[self.owner,self.pos]=(key.encode(),2)
+        if any(self.consume(4)):
+            raise ValueError("nonzero literal displacement")
+
+    def compare(self,rex,operand,n):
+        short=n<128
+        self.op(bytes([rex,0x83 if short else 0x81])+bytes.fromhex(operand)+
+                n.to_bytes(1 if short else 4,"little"))
+
+    def field(self,opcode,modrm,offset,tail=b""):
+        # Memory operand [RDI + offset] with no index.
+        n=0 if not offset else 1 if offset<128 else 4
+        mode={0:0,1:64,4:128}[n]
+        self.op(bytes.fromhex(opcode)+bytes([mode|modrm])+offset.to_bytes(n,"little")+tail)
+
+    def matcher(self):
+        self.op("4883ec10","4839f2")  # start <= size before subtraction
+        self.jump("be","init")
+        self.op("33c0")
+        self.jump(None,"return")
+        self.label("init")
+        self.op("48c745f800000000")
+        self.label("key")
+        self.op("4c8b4df8","4e0fbe0c09","4585c9")  # key[i] != 0
+        self.jump("e","end")
+        self.op("4c8b4df8","488bc6","4829d0","4939c1")  # i == size-start
+        self.jump("e","miss")
+        self.op("4c8bca","4c034df8","4e0fbe0c0f","488b45f8","480fbe0401","4139c1")
+        self.jump("e","advance")
+        self.label("miss")
+        self.op("33c0")
+        self.jump(None,"return")
+        self.label("advance")
+        self.op("4c8b4df8","49ffc1","4c894df8")
+        self.jump(None,"key")
+        self.label("end")
+        self.op("4584c0")
+        self.jump("e","prefix")
+        self.op("4c8b45f8","4c8bce","4929d1","4d39c8","410f94c0","450fb6c0","4c8945f0")
+        self.jump(None,"out")
+        self.label("prefix")
+        self.op("48c745f001000000")
+        self.label("out")
+        self.op("4c8b45f0","450fb6c0","418bc0")
+        self.label("return")
+        self.op("c9","c3")
+
+    def spelling(self,words):
+        count=len(words)-1
+        table=self.end-4*count
+        if table<=self.pos or table%4:
+            raise ValueError("invalid switch table")
+        self.end=table
+        self.compare(0x48,"ff",count-1)
+        self.jump("a","fallback")
+        # RIP-relative table base in R11. Each signed dword is an offset
+        # from this base, not from its own address and not a relocation.
+        self.op("4c8d1d")
+        disp=int.from_bytes(self.consume(4),"little",signed=True)
+        if self.pos+disp!=table:
+            raise ValueError("wrong jump table base")
+        self.op("4d6314bb","4d01da","41ffe2")
+        cases={table+d:words[i] for i,(d,) in enumerate(struct.iter_unpack("<i",self.raw[table:]))}
+        for _ in range(count):
+            self.literal(cases.pop(self.pos),result=True)
+            self.jump(None,"return")
+            self.branches+=1
+        self.label("fallback")
+        self.literal(words[-1],result=True)
+        self.label("return")
+        self.op("5d","c3")
+        if table-self.pos>=4 or self.raw[self.pos:table]!=b"\xcc"*(table-self.pos):
+            raise ValueError("switch padding")
+        self.end=self.pos
+
+    def test(self,row):
+        mode=row["offsetMode"]
+        if mode:
+            self.op("488b55f8" if mode==1 else "488b55f0")  # prefix or vendor -> RDX
+        if row["word"]:
+            self.literal(row["word"])
+        else:
+            value=row["enumValue"]
+            self.op(b"\xbf"+value.to_bytes(4,"little") if value else "33ff")
+            self.call("spelling")
+        self.op("498bfc","498bf5")  # RDI=data, RSI=size
+        if not mode:
+            self.op("33d2")
+        if not row["word"]:
+            self.op("488bc8")
+        self.op("41b801000000" if row["exact"] else "4533c0")
+        self.call("match")
+        self.op("84c0")
+
+    def reject(self):
+        self.op("33c0")
+        self.jump(None,"return")
+
+    def accept(self,value):
+        self.op(bytes([0xc6,3,value]),"b801000000")  # exactly one byte through saved RSI
+
+    def vendor_guard(self,s,exit_key,cond):
+        self.op("4c8b45f0","4d39e8")  # bounds must dominate the indexed byte load
+        self.jump("ae",exit_key)
+        self.op("4c8b45f0","4f0fbe0404")
+        self.compare(0x41,"f8",s["parserUnitSeparator"])
+        self.jump(cond,exit_key)
+
+    def parser(self,s,phases):
+        prefix,deployment,choices,kernel,vendor,loop,tail=phases
+        self.op("4883ec10","4156","4155","4154","53","4c8bf7","488bde","498bfe")
+        self.call("data")
+        self.op("4c8be0","498bfe")
+        self.call("size")
+        self.op("4c8be8","48c745f800000000")
+        for i,row in enumerate(prefix):
+            self.label(("prefix",i))
+            self.test(row)
+            self.jump("e",("prefix",i+1))
+            self.op(b"\x48\xc7\x45\xf8"+row["prefixLength"].to_bytes(4,"little"))
+            if i+1<len(prefix):
+                self.jump(None,("prefix",len(prefix)))
+        self.label(("prefix",len(prefix)))
+        self.op("4c8b45f8","4d85c0")
+        self.jump("e","choices")
+        for row in deployment:
+            self.test(row)
+            self.jump("ne","deployed")
+        self.reject()
+        self.label("deployed")
+        self.accept(deployment[-1]["result"])
+        self.jump(None,"return")
+        self.label("choices")
+        group=0
+        for row in choices:
+            self.test(row)
+            if not row["groupEnd"]:
+                self.jump("ne",("accept",group))
+                continue
+            self.jump("e",("next",group))
+            self.label(("accept",group))
+            self.accept(row["result"])
+            self.jump(None,"return")
+            self.label(("next",group))
+            group+=1
+        self.test(kernel[0])
+        self.jump("ne","linux")
+        self.test(vendor[0])
+        self.jump("ne","init")
+        self.reject()
+        self.label("init")
+        start=s["parserUnitVendorStart"]
+        self.op(b"\x48\xc7\x45\xf0"+start.to_bytes(4,"little"))
+        self.label("loop")
+        self.vendor_guard(s,"separator","e")
+        self.test(loop[0])
+        self.jump("e","advance")
+        self.compare(0x48,"7df0",start)
+        self.jump("e","separator")
+        self.reject()
+        self.label("advance")
+        self.op("4c8b45f0","49ffc0","4c8945f0")
+        self.jump(None,"loop")
+        self.label("separator")
+        self.vendor_guard(s,"tail","ne")
+        self.op("4c8b45f0","49ffc0","4c8945f0")
+        self.label("tail")
+        for row in tail:
+            self.test(row)
+            self.jump("ne","linux")
+        self.reject()
+        self.label("linux")
+        self.accept(s["parserUnitLinuxResult"])
+        self.label("return")
+        self.op("5b","415c","415d","415e","c9","c3")
+
+    def check(self,role,s,phases):
+        self.op("55","4889e5")
+        if role=="parse":
+            self.parser(s,phases)
+        elif role=="match":
+            self.matcher()
+        elif role=="spelling":
+            self.spelling(s["parserUnitSpelling"])
+        elif role=="raw-data":
+            self.op("4883ec10")
+            self.field("4883",0x3f,s["parserUnitHeapOffset"],b"\0")
+            self.jump("e","local")
+            self.field("4c8b",0x07,s["parserUnitHeapOffset"])
+            self.op("4c8945f8")
+            self.jump(None,"done")
+            self.label("local")
+            self.field("4c8d",0x07,s["parserUnitLocalOffset"])
+            self.op("4c8945f8")
+            self.label("done")
+            self.op("488b45f8","c9","c3")
+        elif role=="raw-size":
+            self.field("488b",0x07,s["parserUnitSizeOffset"])
+            self.op("5d","c3")
+        else:
+            self.call({"data":"raw-data","size":"raw-size","forward":"external"}[role])
+            self.op("5d","c3")
+        return self.pos==self.end and all(self.labels[k]==p for k,p in self.edges)
+
+
+def _parser_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,strings,shstr):
+    names,refs=_byte_ledger(s,parser=True)
+    owners,phases=_parser_plan(s,names)
+    all_names=names.keys()|wanted.keys()
+    # The compiler counts actual object sections and symbols before the
+    # ELF writer adds the groups, RELA tables, names, stack note and null row.
+    if (names.keys()&wanted.keys() or len(symbols)//24>len(all_names)+7 or
+            s["machineSymbolChecks"]!=len(symbols)//24-1 or
+            s["machineSectionChecks"]!=sum(r[1]==1 and r[5]>0 for r in sections)):
+        return False
+    if "external" in owners:
+        if owners["external"] in all_names:
+            return False
+        all_names.add(owners["external"])
+    groups,reloc,texts,pool=_byte_sections(sections,labels,read,s,tab,strings,shstr,parser=True)
+    spans={i:[] for i in [pool,*texts]}
+    weak_data={i for i in range(len(labels)) if labels[i]==b".rodata" and i!=pool}
+    if len(weak_data)!=6:
+        return False
+    functions={}
+    offsets={}
+    seen=set()
+    by_index={}
+    for index,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if not index:
+            continue
+        if section>=len(labels) or other or (index<first)!=(info>>4==0):
+            return False
+        if labels[section].startswith(b".debug_"):
+            if (name,info,addr,n)!=(0,3,0,0):
+                return False
+            continue
+        key=name_of(name)
+        if not key or key in seen:
+            return False
+        seen.add(key)
+        by_index[index]=key
+        if key==owners.get("external"):
+            if (info,section,addr,n)!=(0x12,0,0,0):
+                return False
+            continue
+        if not section or not n or addr+n>sections[section][5]:
+            return False
+        if key in wanted:
+            width,bits,local,tag=wanted[key]
+            if tag or (local and (width!=4 or addr%4 or addr>=4*s["privateUnsignedVerified"])):
+                return False
+            if not local and (width!=1 or section not in weak_data):
+                return False
+            kind,raw=(1 if local else 0x21),bits.to_bytes(width,"little")
+        else:
+            kind,raw=names[key]
+        if info!=kind or n!=len(raw) or read(sections[section][4]+addr,n)!=raw:
+            return False
+        if info>>4==2:
+            members=(1,section,reloc[section]) if section in reloc else (1,section)
+            if (addr or n!=sections[section][5] or groups.pop(index,None)!=members or
+                    not sections[section][2]&0x200):
+                return False
+            if info==0x21:
+                weak_data.remove(section)
+                continue
+        elif sections[section][2]&0x200:
+            return False
+        if info==1:
+            if section!=pool:
+                return False
+        else:
+            if section not in texts or addr%16:
+                return False
+            functions[index]=(section,addr,key,raw)
+            offsets[key]=(section,addr)
+        spans[section].append((addr,addr+n))
+    if groups or weak_data or seen!=all_names:
+        return False
+    for section,parts in spans.items():
+        base,end=sections[section][4:6]
+        previous=0
+        for a,b in sorted(parts):
+            if (a!=(previous if section==pool else (previous+15)&~15) or
+                    read(base+previous,a-previous)!=b"\xcc"*(a-previous)):
+                return False
+            previous=b
+        if not parts or previous!=end:
+            return False
+    # Locally reconstruct every required fixup and every transfer. Then
+    # compare independently against both the report and the actual RELA.
+    expected={}
+    instructions=code=branches=0
+    for role,key in owners.items():
+        if role=="external":
+            continue
+        reader=_ParserCode(names[key][1],role,owners,expected)
+        if not reader.check(role,s,phases):
+            return False
+        instructions+=reader.count
+        code+=reader.pos
+        branches+=reader.branches
+    if (instructions!=s["machineInstructions"] or code!=s["machineCodeBytes"] or
+            branches!=s["machineBranchChecks"] or expected!=refs):
+        return False
+    literals={key for key,(kind,_) in names.items() if kind==1}
+    calls=sum(kind==4 for _,kind in expected.values())
+    if (calls!=s["abiCalls"] or {key for key,kind in expected.values() if kind==2}!=literals or
+            not _integral_debug(sections,labels,symbols,name_of,read,functions,None,s,
+                                extra_text=len(expected)-calls)):
+        return False
+    sites={(offsets[o][0],offsets[o][1]+pos):v for (o,pos),v in expected.items()}
+    for section,table in reloc.items():
+        previous=0
+        for at,binding,addend in struct.iter_unpack("<QQq",read(*sections[table][4:6])):
+            if (at<previous or addend!=-4 or
+                    sites.pop((section,at))!=(by_index[binding>>32],binding&0xffffffff)):
+                return False
+            previous=at+4
+    return not sites
+
+
 def checked_empty_storage(s):
     """Distinguish storage for an empty class from a readable scalar field."""
     empty={"emptyStorageLifetimes","emptyStorageSlots","emptyStorageClears"}
@@ -1249,6 +1770,10 @@ def _constant_elf(stream,sections,proof):
     symbols=read(offset,length)
     if any(symbols[:24]):
         return False
+    if any(k.startswith("parserUnit") for k in proof):
+        return (_checked_parser_evidence(proof) and
+                _parser_machine_elf(sections,section_names,symbols,lambda name:string(names,name),read,proof,
+                                    wanted,tab,first_global,strings,shstr))
     if any(k.startswith("byteUnit") for k in proof):
         return (_checked_byte_evidence(proof) and
                 _byte_machine_elf(sections,section_names,symbols,lambda name:string(names,name),read,proof,
@@ -1259,6 +1784,10 @@ def _constant_elf(stream,sections,proof):
     slots=set()
     for idx,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
         if (section>=nsec and section not in (0xfff1,0xfff2)) or (idx<first_global)!=(info>>4==0):
+            return False
+        # Closed scalar and pair transfers cannot discharge an external
+        # function by omitting the entire forwarder ledger.
+        if info&15==2 and not section:
             return False
         key=string(names,name)
         # A compiler-created two-field initializer still has an owned
@@ -1340,6 +1869,11 @@ def _constant_elf(stream,sections,proof):
                 symbol=struct.unpack_from("<Q",raw,i+8)[0]>>32
                 if symbol>=length//24 or symbol in owners:
                     return False
+                # Only the parser ledger can cover cross-unit transfers.
+                # A disguised STT_NOTYPE undefined PLT target is no better.
+                if (sections[signature][2]&4 and struct.unpack_from("<I",raw,i+8)[0] in (2,4) and
+                        not struct.unpack_from("<H",symbols,24*symbol+6)[0]):
+                    return False
     if owned!=set(groups):
         return False
     if any(k.startswith("integral") for k in proof):
@@ -1375,7 +1909,7 @@ def physical_elf(path,proof,*,executable=False):
                        "inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
                        "inlineTags","inlineTagsVerified","orderingBytes","orderingBytesVerified",
                        "constantObjectBodies","constantObjectAbsent","booleanMembers","booleanMembersVerified"}
-            return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit")) for k in proof)
+            return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit","parserUnit")) for k in proof)
                     and checked_pair_evidence(proof) and empty_elf(stream,h,size))
         stream.seek(struct.unpack_from("<Q",h,40)[0])
         text=0
@@ -1390,7 +1924,8 @@ def physical_elf(path,proof,*,executable=False):
                 text+=length
             if kind==2 and stride==24 and length>=24:
                 symbols=True
-        return symbols and 0<proof["machineCodeBytes"]<=text and inline_constant_elf(stream,sections,proof)
+        return (symbols and type(proof.get("machineCodeBytes")) is int and 0<proof["machineCodeBytes"]<=text
+                and inline_constant_elf(stream,sections,proof))
 
 def strict_safety(path):
     rows=strict_json(path,lines=True)
@@ -1474,6 +2009,9 @@ def checked_text_queries(s):
     literals,bridges,relays=values[3],values[7],values[9]
     if bridges and (type(s.get("byteServiceClassChecks")) is not int or s["byteServiceClassChecks"]<=0):
         return False
+    if s.get("parserUnitRole")=="parser":
+        return ("emptyTranslationUnit" not in s and 7<=literals<=195 and
+                values==(2,2,4,literals,2,2,2,2,2,0,0))
     return ("emptyTranslationUnit" not in s and 7<=literals<=195 and bridges in (0,2)
             and 0<=relays<=2 and values==(3,2,4,literals,3,2,2,bridges,bridges,relays,relays))
 
@@ -1512,6 +2050,10 @@ def checked_string_declarations(s):
     if keys!=set(fields) or "emptyTranslationUnit" in s or any(type(s[k]) is not int for k in fields):
         return False
     expected=(150,2,325,277,26,152) if clients else (150,2,325,273,24,152)
+    if s.get("parserUnitRole")=="parser":
+        if clients:
+            return False
+        expected=(148,2,325,275,26,150)
     return (tuple(s[k] for k in fields)==expected and
             s.get("dormantFloatFunctions")==20 and checked_float_predicates(s) and
             checked_decimal_methods(s) and s.get("dormantDecimalMethods",0)>=100 and
@@ -1652,7 +2194,7 @@ def physical_inputs(dep,root,sysroot,source_sha,seen):
 def strict_object_accepted(action,policy,summary,diagnostic,dependency,object_path,*,identity=None,seen=None):
     return verify_strict_object(action,object_path,identity,seen,(policy,summary,diagnostic,dependency))
 
-def verify_strict_object(action,object_path,identity,seen,expected=None):
+def verify_strict_object(action,object_path,identity,seen,expected=None,*,parser_rows=None):
     try:
         if action.get("rc")!=0 or action.get("stage")!="S40strict" or not object_path.is_absolute():
             return False
@@ -1688,8 +2230,14 @@ def verify_strict_object(action,object_path,identity,seen,expected=None):
         for key,value in zip(("safetyPolicy","safetySummary"),safety):
             if key in action and record_digest(action[key])!=record_digest(value):
                 return False
-        return (checked_evidence(*safety,diag,dep,action["source"],object_path) and
-                physical_inputs(dep,root,sysroot,action["sourceSha256"],{} if seen is None else seen))
+        if (not checked_evidence(*safety,diag,dep,action["source"],object_path) or
+                not physical_inputs(dep,root,sysroot,action["sourceSha256"],{} if seen is None else seen)):
+            return False
+        summary=safety[1]
+        if parser_rows is not None and "parserUnitRole" in summary:
+            owner,=(row["name"] for row in summary["parserUnitFunctions"] if row["binding"]==1)
+            parser_rows.append((owner,summary["parserUnitExternal"]))
+        return True
     except INVALID:
         return False
 
@@ -1784,9 +2332,31 @@ def link_native_units(root,base,output,actions,*,identity=None):
                           proof.get("executableBytes")==binary.stat().st_size)
     return link
 
+def checked_parser_closure(rows):
+    """A forwarding object alone proves the call site, never its definition.
+
+    During complete-generation verification each owner below has already
+    passed both the in-file and ledger checks. A same-named scalar body,
+    alternate symbol or unverified external cannot supply the parser.
+    """
+    defined=set()
+    providers=set()
+    required=set()
+    for name,external in rows:
+        if name in defined:
+            return False
+        defined.add(name)
+        if external:
+            required.add(external)
+        else:
+            providers.add(name)
+    return required<=providers
+
+
 def checked_strict_actions(root,output,inventory,state,identity):
     """Authenticate the ordered, complete observed set before linking and on replay."""
     seen={}
+    parser_rows=[]
     if (not inventory or len(state["actions"])!=len(inventory) or
             state["attempted"]!=len(inventory) or state["accepted"]!=len(inventory) or state["notAttempted"]!=0 or
             any(state[k]!=identity[k] for k in STRICT_IDS)):
@@ -1796,8 +2366,10 @@ def checked_strict_actions(root,output,inventory,state,identity):
         if (action["accepted"] is not True or action["id"]!=item["id"] or
                 action["source"]!=item["source"] or action["sourceSha256"]!=item["sha256"] or
                 action["cwd"]!=str(root/"dev") or action["object"]!=str(directory/"unit.obj") or
-                not verify_strict_object(action,directory/"unit.obj",identity,seen)):
+                not verify_strict_object(action,directory/"unit.obj",identity,seen,parser_rows=parser_rows)):
             raise ValueError("Strict object or report changed: "+item["id"])
+    if not checked_parser_closure(parser_rows):
+        raise ValueError("Strict parser provider absent or ambiguous")
     return len(seen)
 
 def verify_strict_generations(receipt,root,output,inventory):

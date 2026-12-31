@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // One direct namespace nomination, consumed by a sibling's sole function
-// prototype. Prove the written enum parameter names the earlier definition.
+// prototype. A private sibling may only appear with a proved counted
+// parser. Prove the written enum parameter names the earlier definition.
 // The declaration still goes through the ABI check. This supplies neither
 // a summary nor permission to execute a definition.
+    const FunctionEntity *parser_helper_=nullptr,*parser_entry_=nullptr;
+    const FunctionDecl *parser_helper_decl_=nullptr,*parser_entry_decl_=nullptr;
     bool enum_import(const UsingDecl& d,const Scope* owner,const Decl* next) {
         const auto* n=d.target;
         if(summaries_||analyzer_.c_source()||!owner||owner==graph_.global||
@@ -32,8 +35,16 @@
            !query_lookup(owner,f,false)||!w||x.initializer||w->attributes||w->nested||
            !expected_param_name(w->name,f->name)||!w->pointers.empty()||w->suffixes.size!=1||
            w->suffixes[0].kind!=DeclaratorSuffixKind::Function)return false;
-        for(auto* line=b->next;line;line=line->next)
-            if(!step(next->location)||line->entity!=f||line->introduced_by_using)return false;
+        const FunctionEntity* helper=nullptr;
+        for(auto* line=b->next;line;line=line->next) {
+            if(!step(next->location)||line->introduced_by_using)return false;
+            if(line->entity==f)continue;
+            const auto* g=function(line);
+            if(!g||helper||parser_entry_||!f->defined||g->member||g->owner!=owner||
+               !g->internal_linkage||!g->defined||!g->nothrow||!g->type||g->type->param_count!=5||
+               !query_lookup(owner,g,false))return false;
+            helper=g;
+        }
         const auto* params=w->suffixes[0].parameters;
         const auto* t=f->type?f->type->canonical:nullptr;
         if(!t||t->kind!=TypeKind::Function||!pair_bool(t->element)||!params||params->ellipsis||
@@ -54,6 +65,10 @@
         if(!tag||tag!=entry->type||entry->value||entry->functions||tag->entity!=e||
            tag->introduced_by_using||!binding_identity(tag)||tag->declared_in!=source||
            !tag->ordinal||tag->ordinal>=link->ordinal)return false;
+        if(helper) {
+            if(t->param_count!=2||!string_const_ref(t->params[0]))return false;
+            parser_entry_=f;parser_helper_=helper;
+        }
         ++out_.lookup_identity_checks;
         return true;
     }

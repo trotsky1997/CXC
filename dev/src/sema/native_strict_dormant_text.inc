@@ -430,6 +430,7 @@
            !m.compare||!m.measure||m.compare==m.measure||m.calls!=4||!idx.table||!m.table||idx.table==m.table)
             return fail("incomplete dormant text-query proof");
         for(const auto* f:{sw.f,idx.f,m.f}) {
+            if(parser_active_&&f==parser_.spelling&&f==sw.f)continue;
             if(f==forward_query_.target&&forward_query_.forward) {
                 if(!query_forward_edges())return fail("unaccounted text-query forwarder");
             }else if(f->odr_use_observations||f->demand_node||f->definition_demanded||definitions_.contains(f))

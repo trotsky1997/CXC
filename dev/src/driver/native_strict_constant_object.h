@@ -88,6 +88,13 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
     if(report.private_unsigned.size()>4096||report.inline_extents.size()>4096)return false;
     auto private_bytes=8*report.private_masks.size()+4*report.private_unsigned.size();
     const unsigned private_alignment=!report.private_masks.empty()?8:!report.private_unsigned.empty()?4:1;
+    for(const auto& row:report.parser_unit.literals) {
+        if(!report.parser_source||!report.parser_unit.verified||report.parser_unit.caller||
+           row.bytes.empty()||row.bytes.size()>256||row.bytes.back()||
+           row.bytes.find('\0')!=row.bytes.size()-1||row.binding||
+           !values.emplace(row.name,Expected{0,unsigned(row.bytes.size()),true,&row.bytes}).second)return false;
+        private_bytes+=row.bytes.size();
+    }
     for(const auto& row:report.byte_unit.literals) {
         if(!report.byte_unit.source_functions||row.bytes.size()<2||row.bytes.size()>4097||
            row.bytes.back()||row.bytes.find('\0')!=row.bytes.size()-1||row.binding||
@@ -171,9 +178,8 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
     // back to one exact checked instruction in the owning function.
     // ELF readers can renumber both symbols and sections.
     std::unordered_map<uint64_t,std::string> pending;
-    if(report.byte_unit.source_functions) {
-        const auto& g=report.byte_unit;
-        if(!g.verified||g.machine_groups!=o.groups.size())return false;
+    const auto check_literals=[&](const auto& g) {
+        if(!g.verified)return false;
         std::unordered_map<std::string,uint32_t> code;
         for(uint32_t j=1;j<o.symbols.size();++j) {
             const auto& f=o.symbols[j];
@@ -204,8 +210,11 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
             const auto key=(uint64_t(entry.section)<<32)|(entry.value+ref.offset);
             if(!pending.emplace(key,ref.target).second)return false;
         }
-        if(pending.size()!=g.machine_literals)return false;
-    }
+        return pending.size()==g.machine_literals;
+    };
+    if(report.byte_unit.source_functions&&
+       (report.byte_unit.machine_groups!=o.groups.size()||!check_literals(report.byte_unit)))return false;
+    if(report.parser_source&&(report.byte_unit.source_functions||!check_literals(report.parser_unit)))return false;
     for(uint32_t id=0;id<o.sections.size();++id) {
         const auto& sec=o.sections[id];
         for(const auto& r:sec.relocations) {

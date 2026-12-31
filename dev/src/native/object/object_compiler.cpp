@@ -1,4 +1,5 @@
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_strict_parser_abi.h"
 #include "native/object/native_program_caller_abi.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_program_entry_abi.hpp"
@@ -261,6 +262,18 @@ ObjectCompiler::ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhMo
 	  cold_sections_(optimization_level >= 1 && target == Target::Linux)
 {
 	image_.target = target;
+    if(stats_.parser_abi&&(!stats_.strict_machine||optimization_level!=0||target!=Target::Linux||
+        eh_model!=EhModel::Course||compile_device!=cxc::gpu_compile::Device::cpu||
+        stats_.candidate_machine||stats_.arithmetic_abi||stats_.program_caller_abi.observed()||
+        stats_.parser_abi->bound||!stats_.parser_abi->contracts||code_options.assembly_text||
+        stats_.provisional_allocation_abi.function!=UINT32_MAX||
+        stats_.provisional_allocation_abi.allocate!=UINT32_MAX||stats_.provisional_allocation_abi.release!=UINT32_MAX||
+        stats_.expected_provider_abi_entries||stats_.abi_functions||stats_.abi_calls||
+        stats_.abi_parameter_checks||stats_.abi_return_checks||stats_.abi_register_arguments||
+        stats_.abi_stack_arguments||stats_.abi_stack_argument_bytes))
+        throw BackendError("Strict parser needs isolated O0 Linux x64 Course CPU emission");
+    if(stats_.parser_abi)for(const auto& provider:stats_.expected_provider_abi)
+        if(provider.function!=UINT32_MAX)throw BackendError("Strict parser cannot share a provider profile");
     if(stats_.arithmetic_abi&&(!stats_.strict_machine||optimization_level!=0||target!=Target::Linux||
         eh_model!=EhModel::Course||compile_device!=cxc::gpu_compile::Device::cpu||
         stats_.candidate_machine||code_options.assembly_text))
@@ -643,7 +656,11 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         }
         if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
             throw BackendError("candidate own provider ABI identity");
-        auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped,stats_.arithmetic_abi);
+        if(stats_.parser_abi&&(allocation||provider||candidate))
+            throw BackendError("Strict parser cannot share another ABI authority");
+        auto proof=stats_.parser_abi?
+            ValidateNativeStrictParserAbi(program_,symbol,mir_,*stats_.parser_abi->contracts):
+            ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped,stats_.arithmetic_abi);
         if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
@@ -1736,6 +1753,9 @@ void ObjectCompiler::finish(ObjectFile& out)
     // cannot shift the ABI transcript onto another retained function.
     if(stats_.strict_machine&&strict_transfers_.size()!=ranges_.size())
         throw BackendError("native Strict emitted range lacks final MIR transfer plan");
+    if(stats_.parser_abi&&(ranges_.size()!=7||!stats_.pruned_machine_symbols.empty()||
+                            !stats_.retained_machine_ranges.empty()))
+        throw BackendError("Strict parser must own every emitted range exactly once");
     if(stats_.arithmetic_abi&&(stats_.arithmetic_abi->functions.size()!=ranges_.size()||
        !stats_.pruned_machine_symbols.empty()||!stats_.retained_machine_ranges.empty()))
         throw BackendError("Strict arithmetic must own every emitted range exactly once");
@@ -1744,6 +1764,7 @@ void ObjectCompiler::finish(ObjectFile& out)
         if(stats_.strict_machine&&strict_transfers_[i].owner!=range.symbol)
             throw BackendError("native Strict emitted range and final MIR owner differ");
         if(range.dropped) {
+            if(stats_.parser_abi)throw BackendError("Strict parser cannot drop checked owners");
             if(stats_.arithmetic_abi)throw BackendError("Strict arithmetic cannot drop checked owners");
             if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
@@ -1763,6 +1784,10 @@ void ObjectCompiler::finish(ObjectFile& out)
             }
             stats_.retained_machine_ranges.back().transfers=std::move(plan);
         }
+    }
+    if(stats_.parser_abi&&!BindNativeStrictParserMachine(program_,out,object_symbol_,
+                                                         stats_.retained_machine_ranges,*stats_.parser_abi)) {
+        throw BackendError("Strict parser placement differs from selected roles and direct edges");
     }
 	stats_.sections = out.sections.size() - 1;
 	stats_.symbols = out.symbols.size() - 1;

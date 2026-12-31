@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "driver/native_strict_parser_ledger.h"
 #include "driver/native_strict_byte_ledger.h"
 #include "driver/native_output_transaction.h"
 #include "driver/native_grouped_expected_ownership.hpp"
@@ -219,6 +220,7 @@ struct NativeStrictReport {
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
     std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
+    bool parser_source=false,parser_cpu=false;
     bool validated_lowir = false, validated_machine = false, validated_object = false, validated_abi=false;
     std::uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     std::uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
@@ -370,6 +372,23 @@ struct NativeStrictReport {
         bool verified=false;
         bool operator==(const IntegralSummary&) const=default;
     } integral;
+    StrictParserLedger parser_unit;
+    bool parser_machine_proved() const {
+        const auto& g=parser_unit;
+        if(!parser_source)return g==StrictParserLedger{};
+        if(!parser_cpu||!g.verified||g.caller||g.functions.size()!=7||g.tests.empty()||
+           g.tests.size()>256||g.spelling.size()<2||g.spelling.size()>65||
+           !g.external.empty()||!g.machine_literals||g.literals.empty()||g.literals.size()>g.machine_literals||
+           g.machine_calls!=abi_calls||g.machine_calls!=runtime_call_checks||
+           g.references.size()!=g.machine_calls+g.machine_literals||machine_pruned_functions||
+           machine_functions!=7||functions!=7||abi_functions!=7||abi_symbol_checks!=7||
+           abi_mangled_symbols!=7||abi_c_linkage_symbols||abi_stack_arguments||abi_stack_argument_bytes||
+           abi_register_arguments!=abi_parameter_checks)return false;
+        std::size_t words=0;
+        for(const auto& t:g.tests)if(t.enum_value!=UINT32_MAX)++words;
+        return words&&g.machine_calls==4+g.tests.size()+words&&
+            g.machine_literals==g.tests.size()-words+g.spelling.size();
+    }
     NativeByteLedger byte_unit;
     bool byte_unit_source_proved() const {
         const auto& g=byte_unit;
@@ -474,7 +493,11 @@ struct NativeStrictReport {
             !machine_relocation_checks && !machine_branch_checks && !abi_functions &&
             !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
     }
-    bool source_accepted() const { return findings.empty() && byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
+    bool source_accepted() const { return findings.empty() &&
+        (parser_source?(parser_cpu&&functions==7&&!dormant_adapter_functions&&
+            !dormant_text_relays&&!byte_unit.source_functions&&!integral.source_functions&&!pair.functions&&
+            dormant_text_functions==2&&dormant_string_functions==148&&dormant_text_bridges==2):!parser_cpu) &&
+        byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
         ((!dormant_throw_helpers&&!dormant_throw_constructors&&!dormant_throw_absent)||
          (!empty_translation_unit&&dormant_throw_helpers==1&&dormant_throw_constructors==1&&dormant_throw_absent==2)) &&
@@ -503,10 +526,10 @@ struct NativeStrictReport {
           dormant_adapter_absent==12&&dormant_string_functions==150)) &&
         ((!dormant_string_functions&&!dormant_string_limits&&!dormant_string_absent&&!dormant_string_edges&&
           !dormant_string_incoming&&!dormant_string_roots&&dormant_float_functions!=20)||
-         (!empty_translation_unit&&dormant_string_functions==150&&dormant_string_limits==2&&
-          dormant_string_absent==152&&dormant_string_edges==325&&
-          dormant_string_incoming==(dormant_adapter_functions?277u:273u)&&
-          dormant_string_roots==(dormant_adapter_functions?26u:24u)&&
+         (!empty_translation_unit&&dormant_string_functions==(parser_source?148u:150u)&&dormant_string_limits==2&&
+          dormant_string_absent==dormant_string_functions+2&&dormant_string_edges==325&&
+          dormant_string_incoming==(dormant_adapter_functions?277u:parser_source?275u:273u)&&
+          dormant_string_roots==((dormant_adapter_functions||parser_source)?26u:24u)&&
           dormant_throw_helpers==1&&dormant_float_functions==20&&
           dormant_decimal_methods>=100&&dormant_view_methods>=37&&inline_owner_classes>=2)) &&
         ((!dormant_text_fold_functions&&!dormant_text_fold_edges&&!dormant_text_fold_absent)||
@@ -539,11 +562,11 @@ struct NativeStrictReport {
         dormant_text_relays==dormant_text_relays_absent&&
         (!dormant_text_relays||(dormant_text_relays<=2&&dormant_text_functions==3))&&
         dormant_text_bridges==dormant_text_bridges_absent&&
-        (!dormant_text_bridges||(dormant_text_bridges==2&&dormant_text_functions==3&&byte_service_class_checks))&&
+        (!dormant_text_bridges||(dormant_text_bridges==2&&dormant_text_functions==(parser_source?2u:3u)&&byte_service_class_checks))&&
         ((!dormant_text_functions&&!dormant_text_tables&&!dormant_text_calls&&!dormant_text_literals&&
           !dormant_text_not_lowered&&!dormant_text_tables_not_lowered&&!dormant_text_callees_not_lowered)||
-         (!empty_translation_unit&&dormant_text_functions==3&&dormant_text_tables==2&&dormant_text_calls==4&&
-          dormant_text_literals>=7&&dormant_text_literals<=195&&dormant_text_not_lowered==3&&
+         (!empty_translation_unit&&dormant_text_functions==(parser_source?2u:3u)&&dormant_text_tables==2&&dormant_text_calls==4&&
+          dormant_text_literals>=7&&dormant_text_literals<=195&&dormant_text_not_lowered==dormant_text_functions&&
           dormant_text_tables_not_lowered==2&&dormant_text_callees_not_lowered==2)) &&
         functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions||byte_unit.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
@@ -571,7 +594,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return byte_unit_machine_proved() && integral_machine_proved() && pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
+    bool checked_body_and_object() const { return parser_machine_proved() && byte_unit_machine_proved() && integral_machine_proved() && pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
         ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
          (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
           unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
@@ -810,6 +833,7 @@ struct NativeStrictReport {
             << ",\"inlineStorageClasses\":" << inline_owner_classes
             << ",\"inlineStorageInstances\":" << inline_owner_instances
             << ",\"inlineStorageCalls\":" << inline_owner_calls;
+        parser_unit.write(out);
         byte_unit.write(out);
         if(integral.source_functions)out
             << ",\"integralSourceFunctions\":" << integral.source_functions
