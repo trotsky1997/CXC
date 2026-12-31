@@ -3399,7 +3399,8 @@ class Check {
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(!summaries_) {
-                    if(!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
+                    if(!sequence_concrete_alias(a,item.lexical)&&
+                       !forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))

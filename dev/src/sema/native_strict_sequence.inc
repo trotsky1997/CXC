@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // A closed family of declarations for a bounded integral pack. Verify
 // the sequence, the two Boolean dispatches and the four alias templates.
-// None is instantiated: the N-1 expressions are checked as dependent
-// placeholders and the two alias substitutions must still be pending.
+// The N-1 expressions are checked as dependent placeholders and the
+// two alias substitutions must still be pending. Count subsequent uses
+// at the consumer, including hits on an already interned substitution.
     struct Sequence {
         enum Phase { Initial,Index,Generator,End,Step,Bound,Valid,Invalid,Make,Count,Pack,Complete };
         Phase phase=Initial;
@@ -10,13 +11,23 @@
         const ClassEntity *list=nullptr,*generator=nullptr,*bound=nullptr;
         const Identifier* result=nullptr;
         const Type* size=nullptr;
-        const AliasTemplateEntity *make=nullptr,*count=nullptr;
+        const AliasTemplateEntity *index=nullptr,*make=nullptr,*count=nullptr,*pack=nullptr;
+        std::unordered_map<const AliasTemplateEntity*,unsigned> requests;
+        const ClassEntity *valid=nullptr,*step=nullptr,*last=nullptr;
+        unsigned root_loc=0,step_loc=0,last_loc=0;
+        // Two independent routes can intern the same concrete list.
+        std::unordered_map<const ClassEntity*,unsigned> produced;
+        struct Stage {
+            const ClassEntity *result,*instance;
+            unsigned outstanding;
+        };
+        std::unordered_map<unsigned,Stage> stages;
         const TemplateParameterEntity* condition=nullptr;
         std::unordered_map<const ClassEntity*,unsigned> expected;
     } sequence_;
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
-                       bool with_type,bool extent,bool test,bool pack) {
-        const auto size=unsigned(with_type)+extent+test+pack;
+                       unsigned type_count,bool extent,bool test,bool pack,bool indices=false) {
+        const auto size=type_count+extent+test+pack;
         if(!size||!h||!isolated_at(owner,h->ordinal)||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
            h->trailing_pack!=size-unsigned(pack)||!NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
         const auto* scope=h->parameters[0]?h->parameters[0]->owner:nullptr;
@@ -26,7 +37,7 @@
             const auto* w=t.parameters->parameters[i];
             if(!p||!w||p->owner!=scope||!p->name||(h->defaults&&h->defaults[i])||
                (h->default_values&&h->default_values[i]))return false;
-            if(!i&&with_type) {
+            if(i<type_count) {
                 if(!selector_type_head(w,p,scope,i,false,nullptr,nullptr))return false;
             }else if(i==2&&test) {
                 if(!selector_bool_head(w,p,scope,true,i))return false;
@@ -42,7 +53,9 @@
                    !b||b->kind!=BindingKind::TemplateValue||b->entity!=p||b->declared_in!=scope||
                    !same_type(b->type,p->value_type))return false;
                 const auto* n=w->specifiers[0].name;
-                if(with_type) {
+                if(indices) {
+                    if(!sequence_index_type(n,scope,owner,h->ordinal,p->value_type))return false;
+                }else if(type_count) {
                     if(!expected_param_name(n,h->parameters[0]->name)||!same_type(p->value_type,h->parameters[0]->type))return false;
                 }else if(!sequence_size(n,p->value_type,scope,owner))return false;
             }
@@ -232,6 +245,7 @@
             const auto* f=sequence_form(type,sequence_.list,n->last().location);
             if(!f||!selector_written_type_arg(args[0],p[0]->name)||!sequence_value(args[1],p[2]->name,true)||
                !same_type(f->arguments[0],p[0]->type)||!sequence_pack(f->arguments[1],1,p[2]))return false;
+            sequence_.last=c;sequence_.last_loc=n->last().location;
             sequence_.result=alias.name;return true;
         }
         if(!n->typename_keyword||n->components.size!=2||n->last().identifier!=sequence_.result||
@@ -241,6 +255,8 @@
         const auto& args=id.arguments;
         const auto* form=sequence_qualified(type,sequence_.result);
         const auto* f=sequence_form(form,sequence_.generator,id.location,!generator);
+        if(generator){sequence_.step=c;sequence_.step_loc=id.location;}
+        else {sequence_.valid=c;sequence_.root_loc=id.location;}
         if(!f||!selector_written_type_arg(args[0],p[0]->name)||!same_type(f->arguments[0],p[0]->type)||
            args[2].type||args[2].pack||!sequence_compare(args[2].expression,p[1]->name,TokenKind::OP_EQ,generator?"1":"0")||
            !sequence_placeholder(f->arguments[2],args[2].expression,c->scope))return false;
@@ -344,9 +360,11 @@
         const bool used=phase==Sequence::Make||phase==Sequence::Count;
         if(!e||e->type!=b||e->value||!n||n->global||n->dependent_qualifier||!h||!h->count||
            !isolated_at(owner,b->ordinal)||
-           h->alias_requests!=unsigned(used)||!h->parameters||!h->parameters[0]||
+           h->alias_requests<unsigned(used)||!h->parameters||!h->parameters[0]||
            !NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
+        if(!sequence_.requests.emplace(alias,unsigned(used)).second)return false;
         if(phase==Sequence::Pack) {
+            sequence_.pack=alias;
             const auto* scope=h->parameters[0]->owner;
             return h->count==1&&td.parameters->parameters.size==1&&h->trailing_pack==0&&scope&&scope->parent==owner&&
                 shape_named_pack(td,h,scope,0)&&sequence_substitution(alias,n,true);
@@ -354,6 +372,7 @@
         if(!sequence_head(td,h,owner,phase==Sequence::Make,used,false,!used))return false;
         if(phase==Sequence::Make)return sequence_make(alias,n);
         if(phase==Sequence::Count)return sequence_substitution(alias,n,false);
+        sequence_.index=alias;
         const auto* p=h->parameters[0];
         if(n->typename_keyword||n->components.size!=1||!sequence_id(n->last(),sequence_.list,2)||
            graph_.names.find(p->owner,sequence_.list->name))return false;
@@ -366,7 +385,10 @@
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||td.kind!=DeclKind::Template||
            TemplateConstraint(td)||!td.parameters||!td.declaration||td.parameters->parameters.empty()||
-           td.parameters->parameters.size>4||sequence_.phase==Sequence::Complete)return false;
+           td.parameters->parameters.size>4)return false;
+        if(sequence_.phase==Sequence::Complete)
+            return td.declaration->kind==DeclKind::Alias&&
+                sequence_projection(td,owner,static_cast<const AliasDecl&>(*td.declaration));
         const auto phase=sequence_.phase;
         if(phase==Sequence::Index||phase>=Sequence::Make) {
             if(td.declaration->kind!=DeclKind::Alias||
@@ -390,6 +412,7 @@
         ++out_.lookup_identity_checks;
         return true;
     }
+#include "sema/native_strict_sequence_use.inc"
     bool sequence_primary(const ClassEntity* c) const {
         return c&&(c==sequence_.list||c==sequence_.generator||c==sequence_.bound);
     }
@@ -398,10 +421,15 @@
         if(!e||e->kind!=EntityKind::Class||!key.arguments)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto it=sequence_.expected.find(c);
-        if(it==sequence_.expected.end())return false;
+        if(it==sequence_.expected.end())return sequence_stage(key,c);
         const auto* f=c->templ;
         if(!f||f->pattern!=key.primary)return false;
-        const unsigned bit=key.count==f->argument_count?1u:key.count==3&&f->argument_count==4?2u:0u;
+        const auto route=sequence_.produced.find(c);
+        if(route!=sequence_.produced.end()&&f->dependent_repeats!=unsigned(route->second==3u))return false;
+        const bool compact=key.count==3&&f->argument_count==4;
+        const bool empty_result=route!=sequence_.produced.end()&&(route->second&2u)&&
+            key.count==1&&f->argument_count==2&&f->arguments[1]->param_count==0;
+        const unsigned bit=key.count==f->argument_count?1u:(compact||empty_result)?2u:0u;
         if(!(it->second&bit))return false;
         for(unsigned i=0;i<key.count;++i)if(!same_type(key.arguments[i],f->arguments[i]))return false;
         it->second&=~bit;

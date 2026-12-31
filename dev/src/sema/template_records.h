@@ -58,7 +58,7 @@ struct TemplateHead
 	const DeductionHeadOrigins* deduction_origins;
 	TemplateTarget target;
 	// For alias templates, distinguish the exact number of requests
-	// (including canonical cache hits) through two. No use list.
+	// (including cache hits) below UINT8_MAX. Saturation is not exact.
 	uint8_t alias_requests;
 };
 

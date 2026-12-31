@@ -240,7 +240,12 @@
             unknown(UINT32_MAX,"missing dependent integer comparison formation");return false;
         }
         if(!complete_concepts())return false;
-        if(!sequence_.expected.empty()) {
+        for(const auto& [alias,requests]:sequence_.requests) {
+            if(!step(UINT32_MAX)||requests>=UINT8_MAX||requests!=alias->head->alias_requests) {
+                unknown(UINT32_MAX,"unverified use of declaration-only bounded integer sequence");return false;
+            }
+        }
+        if(!sequence_.expected.empty()||!sequence_.stages.empty()) {
             unknown(UINT32_MAX,"missing dependent bounded integer sequence formation");return false;
         }
         return true;
