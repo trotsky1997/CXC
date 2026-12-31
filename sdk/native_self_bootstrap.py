@@ -782,7 +782,8 @@ def _checked_byte_evidence(s):
     fields={k[8:] for k in s if k.startswith("byteUnit")}
     if (fields!={*BYTE_UNIT_FIELDS,"PhysicalVerified","Functions","Literals","References"} or
             s["byteUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or any(k.startswith(("integral","pair")) or
-            k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineTags","privateMasks")
+            k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineTags","privateMasks",
+                  "privateUnsigned","orderingBytes","constantObjectBodies")
             for k in s)):
         return False
     common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
@@ -1097,6 +1098,32 @@ def _byte_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,st
             literal_bytes==s["byteUnitMachineLiteralBytes"])
 
 
+def checked_constant_bodies(proof):
+    """Match each constant-only body with a checked non-emission observation."""
+    present={k for k in proof if k.startswith(("constantObject","orderingByte"))}
+    if not present:
+        return True
+    fields={"constantObjectBodies","constantObjectAbsent"}
+    category="orderingBytes" in proof
+    if category:
+        fields.update(("orderingBytes","orderingBytesVerified"))
+    if present!=fields or any(type(proof[k]) is not int for k in fields-{"orderingBytes"}):
+        return False
+    n=proof["constantObjectBodies"]
+    tags=proof.get("inlineTagsVerified",0)
+    if (type(tags) is not int or not 0<=tags<=4096 or n!=proof["constantObjectAbsent"]
+            or not 0<n<=4096 or n>(17 if category else 0)+tags):
+        return False
+    if not category:
+        return True
+    # The marker constructor, comparison constructor, thirteen friends,
+    # and distinct trivial copy and move constructors have no machine entry.
+    rows=proof["orderingBytes"]
+    return (n>=17 and proof["orderingBytesVerified"]==4 and type(rows) is list and len(rows)==4
+            and all(type(row) is dict and type(row.get("bits")) is int and row["bits"]==bits
+                    for row,bits in zip(rows,(255,0,0,1))))
+
+
 def inline_constant_elf(stream,sections,proof):
     """Bind scalar and mask claims to the actual, bounded ET_REL tables."""
     try:
@@ -1105,10 +1132,13 @@ def inline_constant_elf(stream,sections,proof):
         return False
 
 def _constant_elf(stream,sections,proof):
+    if not checked_constant_bodies(proof):
+        return False
     wanted={}
     private_size=0
     private_align=4
-    for key,width in (("inlineConstants",4),("privateMasks",8),("privateUnsigned",4),("inlineTags",1)):
+    for key,width in (("inlineConstants",4),("privateMasks",8),("privateUnsigned",4),("inlineTags",1),
+                      ("orderingBytes",1)):
         values=proof.get(key,[])
         count=proof.get(key+"Verified",0)
         if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
@@ -1126,9 +1156,9 @@ def _constant_elf(stream,sections,proof):
                     or not name or "\0" in name or len(name)>1024):
                 return False
             name=name.encode("utf-8")
-            if name in wanted or len(name)>1024 or (width==1 and bits!=0):
+            if name in wanted or len(name)>1024 or (key=="inlineTags" and bits!=0):
                 return False
-            wanted[name]=(width,bits,local)
+            wanted[name]=(width,bits,local,key=="inlineTags")
     if wanted and (type(proof["constantValueChecks"]) is not int or len(wanted)>proof["constantValueChecks"]):
         return False
 
@@ -1216,14 +1246,14 @@ def _constant_elf(stream,sections,proof):
                                sections[section][1]==1 and sections[section][2]&7==2):
                 return False
             continue
-        width,bits,local=wanted[key]
+        width,bits,local,empty_tag=wanted[key]
         if (key in seen or other or not 0<section<nsec or n!=width or
                 info!=(0x01 if local else 0x21)):
             return False
         seen.add(key)
         _,kind,flags,address,off,extent,link,extra,align,entry=sections[section]
         if (section_names[section]!=b".rodata" or kind!=1 or address or link or extra or entry or
-                align!=(private_align if local else 16 if width==1 else width) or off%align):
+                align!=(private_align if local else 16 if empty_tag else width) or off%align):
             return False
         if not local:  # STB_WEAK / STT_OBJECT, SHF_ALLOC | SHF_GROUP
             if section in groups or addr or extent!=width or flags!=0x202:
@@ -1310,7 +1340,8 @@ def physical_elf(path,proof,*,executable=False):
             return executable_entry
         if proof.get("emptyObject") is True:
             constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
-                       "inlineTags","inlineTagsVerified"}
+                       "inlineTags","inlineTagsVerified","orderingBytes","orderingBytesVerified",
+                       "constantObjectBodies","constantObjectAbsent"}
             return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit")) for k in proof)
                     and checked_pair_evidence(proof) and empty_elf(stream,h,size))
         stream.seek(struct.unpack_from("<Q",h,40)[0])
@@ -1376,7 +1407,7 @@ def checked_borrowed_table(s):
             type(s["borrowedTableUses"]) is int and s["borrowedTableUses"]==2))
 
 def checked_evidence(policy,s,diag,dep,source,obj):
-    if (not checked_inline_storage(s) or not checked_unused_terminators(s) or
+    if (not checked_constant_bodies(s) or not checked_inline_storage(s) or not checked_unused_terminators(s) or
             not checked_view_methods(s) or not checked_borrowed_table(s)):
         return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or

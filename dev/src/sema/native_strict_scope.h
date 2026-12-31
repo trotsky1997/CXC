@@ -142,6 +142,9 @@ struct NativeStrictScopeResult
     std::vector<const VariableEntity*> value_only_constants;
     // Empty tag identities have no value-read permission and no payload.
     std::vector<const VariableEntity*> inline_tags;
+    struct OrderingValue { const VariableEntity* variable; uint64_t bits; };
+    std::vector<OrderingValue> ordering_values;
+    std::vector<const FunctionEntity*> constant_object_bodies;
     std::vector<const VariableEntity*> unmaterialized_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;

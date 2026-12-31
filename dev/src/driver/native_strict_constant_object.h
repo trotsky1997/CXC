@@ -71,7 +71,7 @@ inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::Symbo
 inline bool strict_constant_objects(const native::object::ObjectFile& o,const NativeStrictReport& report)
 {
     using namespace native::object;
-    struct Expected {uint64_t bits;unsigned width;bool local=false;const std::string* literal=nullptr;};
+    struct Expected {uint64_t bits;unsigned width;bool local=false;const std::string* literal=nullptr;bool empty_tag=false;};
     std::unordered_map<std::string,Expected> values;
     if(report.inline_constants.size()>4096||report.private_masks.size()>4096||report.inline_tags.size()>4096)return false;
     if(report.private_unsigned.size()>4096)return false;
@@ -89,8 +89,10 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
         if(!values.emplace(c.name,Expected{c.bits,4}).second)return false;
     for(const auto& c:report.private_masks)
         if(!values.emplace(c.name,Expected{c.bits,8,true}).second)return false;
+    for(const auto& c:report.ordering_values)
+        if((c.bits!=0&&c.bits!=1&&c.bits!=255)||!values.emplace(c.name,Expected{c.bits,1}).second)return false;
     for(const auto& c:report.inline_tags)
-        if(c.bits||!values.emplace(c.name,Expected{0,1}).second)return false;
+        if(c.bits||!values.emplace(c.name,Expected{0,1,false,nullptr,true}).second)return false;
     if(o.strings.empty()||o.strings.front()||o.strings.back())return false;
     std::unordered_set<uint32_t> sections;
     std::unordered_set<std::string> found;
@@ -114,7 +116,7 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
            s.alternate_entry||!s.section||s.section>=o.sections.size())return false;
         const auto& sec=o.sections[s.section];
         if(sec.kind!=SectionKind::Rodata||sec.name>=o.strings.size()||std::strcmp(o.string(sec.name),".rodata")||
-           sec.align!=(local?private_alignment:width==1?16:width)||sec.size!=sec.bytes.size()||!sec.relocations.empty()||
+           sec.align!=(local?private_alignment:it->second.empty_tag?16:width)||sec.size!=sec.bytes.size()||!sec.relocations.empty()||
            sec.merge_size||sec.merge_strings||sec.elf_note)return false;
         if(local) {
             // The real producer pools these definitions in one ungrouped
@@ -210,7 +212,8 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
 // Source checks establish an empty trivial type and an evaluated empty
 // object. The LP64 producer materializes its identity as one zero byte
 // of structured data. It is never a scalar constant or a runtime slot.
-inline bool strict_tag_initializer(const lowir::Program& p,lowir::SymbolId id,NativeStrictReport& report)
+inline bool strict_tag_initializer(const lowir::Program& p,lowir::SymbolId id,NativeStrictReport& report,
+                                   const uint64_t* signed_byte=nullptr)
 {
     using namespace lowir;
     if(p.target!=target_model::Target::Linux||id>=p.symbols.size()||
@@ -224,12 +227,21 @@ inline bool strict_tag_initializer(const lowir::Program& p,lowir::SymbolId id,Na
     if(g.typed||g.type!=Type::scalar(TypeKind::Void)||g.init!=GlobalInit::Data||
        g.item_count!=1||g.first_item>=p.data_items.size())return false;
     const auto& item=p.data_items[g.first_item];
-    if(item.kind!=DataItemKind::Zero||item.amount!=1)return false;
+    if(signed_byte) {
+        // The strong comparison categories carry a signed i8. Check the
+        // entire representation before converting to a physical byte.
+        const auto bits=*signed_byte;
+        if(report.ordering_values.size()>=4||(bits!=0&&bits!=1&&bits!=UINT64_MAX)||
+           item.kind!=DataItemKind::Scalar||item.type!=Type::scalar(TypeKind::I8)||
+           item.constant.kind!=ValueKind::Integer||item.constant.float_kind!=TypeKind::Void||
+           item.constant.bits.low!=bits||item.constant.bits.high!=(bits==UINT64_MAX?UINT64_MAX:0))return false;
+    }else if(item.kind!=DataItemKind::Zero||item.amount!=1)return false;
     const auto object=sym.metadata.object;
     if(!object||object>=p.names.size())return false;
     const char* name=p.spelling(object);
     if(!name||!*name||std::strlen(name)>1024)return false;
-    report.inline_tags.push_back({name,0});
+    if(signed_byte)report.ordering_values.push_back({name,uint8_t(*signed_byte)});
+    else report.inline_tags.push_back({name,0});
     return true;
 }
 

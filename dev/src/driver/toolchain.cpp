@@ -2727,6 +2727,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<const sema::VariableEntity*> value_only_constants;
             std::vector<const sema::VariableEntity*> inline_tags;
+            std::vector<sema::NativeStrictScopeResult::OrderingValue> ordering_values;
+            std::vector<const sema::FunctionEntity*> constant_object_bodies;
             std::vector<const sema::VariableEntity*> unmaterialized_constants;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
@@ -3240,6 +3242,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_tls=std::move(result.checked_tls);
                 value_only_constants=std::move(result.value_only_constants);
                 inline_tags=std::move(result.inline_tags);
+                ordering_values=std::move(result.ordering_values);
+                constant_object_bodies=std::move(result.constant_object_bodies);
+                strict->constant_object_bodies+=constant_object_bodies.size();
                 unmaterialized_constants=std::move(result.unmaterialized_constants);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
@@ -3471,6 +3476,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->borrowed_table_absent=true;
+            }
+            if(strict)for(const auto* f:constant_object_bodies) {
+                if(!f||lowering.has_function_entry(f)) {
+                    strict->findings.push_back({"CXN0001","constant object body has a lowered entry",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                ++strict->constant_object_absent;
             }
             if(strict)for(const auto* f:dormant_view_methods) {
                 if(!f||lowering.has_function_entry(f)) {
@@ -4456,6 +4468,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto* v:unmaterialized_constants)
                     if(lowering.existing_variable_symbol(v)!=lowir::kNoId)
                         object_error("declaration-only numeric trait acquired a physical symbol");
+                for(const auto& c:ordering_values)
+                    if(!strict_tag_initializer(program,lowering.existing_variable_symbol(c.variable),*strict,&c.bits))
+                        object_error("comparison value lacks its exact signed-byte LowIR initializer");
                 for(const auto* v:inline_tags)
                     if(!strict_tag_initializer(program,lowering.existing_variable_symbol(v),*strict))
                         object_error("inline tag lacks the checked empty read-only LowIR initializer");
@@ -5925,13 +5940,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=strict.byte_unit.source_functions||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
+            const bool constants=strict.byte_unit.source_functions||!strict.ordering_values.empty()||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
                 return fail("constant differs from decoded read-only definition");
             strict.inline_constants_verified=strict.inline_constants.size();
             strict.inline_tags_verified=strict.inline_tags.size();
+            strict.ordering_verified=strict.ordering_values.size();
             strict.private_masks_verified=strict.private_masks.size();
             strict.private_unsigned_verified=strict.private_unsigned.size();
             if(strict.empty_translation_unit) {

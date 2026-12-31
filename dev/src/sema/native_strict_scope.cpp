@@ -1378,6 +1378,7 @@ class Check {
 #include "sema/native_strict_dormant_predicates.inc"
 #include "sema/native_strict_inline_owner.inc"
 #include "sema/native_strict_unused_noreturn.inc"
+#include "sema/native_strict_ordering.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3297,6 +3298,7 @@ class Check {
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !tiny_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
                    !inline_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3383,7 +3385,7 @@ class Check {
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
                         if(!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
-                           !table_declaration(s,i,item.lexical)&&
+                           !table_declaration(s,i,item.lexical)&&!tiny_variable(s,item.lexical)&&
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
@@ -3836,6 +3838,7 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");

@@ -236,6 +236,8 @@ struct NativeStrictReport {
     struct InlineTag { std::string name; uint32_t bits; };
     std::vector<InlineTag> inline_tags;
     std::size_t inline_tags_verified=0;
+    std::vector<InlineConstant> ordering_values;
+    std::size_t ordering_verified=0,constant_object_bodies=0,constant_object_absent=0;
     // LOCAL, ungrouped, unsigned LP64 constants, separate from weak COMDAT.
     struct PrivateMask { std::string name; uint64_t bits; };
     std::vector<PrivateMask> private_masks;
@@ -351,7 +353,7 @@ struct NativeStrictReport {
         const auto& g=byte_unit;
         if(!g.source_functions)return g==NativeByteLedger{};
         return !provisional_runtime&&!empty_translation_unit&&!pair.functions&&!integral.source_functions&&
-            inline_tags.empty()&&inline_constants.empty()&&private_masks.empty()&&
+            inline_tags.empty()&&ordering_values.empty()&&inline_constants.empty()&&private_masks.empty()&&
             g.source_functions<64&&g.source_functions+1==functions&&functions==g.lowir_functions&&
             g.source_inputs+7==g.lowir_inputs&&g.source_aggregates&&g.source_aggregates==g.lowir_aggregate_calls&&
             g.source_calls+g.source_aggregates==g.lowir_calls&&g.source_switches==g.lowir_switches&&
@@ -609,6 +611,14 @@ struct NativeStrictReport {
         private_unsigned_verified<=constant_value_checks-inline_constants_verified-private_masks_verified &&
         inline_tags_verified==inline_tags.size() &&
         inline_tags_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-private_unsigned_verified &&
+        ordering_verified==ordering_values.size()&&
+        ordering_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-private_unsigned_verified-inline_tags_verified&&
+        (ordering_values.empty()||(ordering_values.size()==4&&constant_object_bodies>=17&&
+            ordering_values[0].bits==255&&!ordering_values[1].bits&&!ordering_values[2].bits&&
+            ordering_values[3].bits==1))&&
+        constant_object_bodies<=4096&&constant_object_bodies<=inline_tags_verified+(ordering_verified?17u:0u)&&
+        constant_object_bodies==constant_object_absent&&(!constant_object_bodies||
+            (!empty_translation_unit&&(ordering_verified||inline_tags_verified)))&&
         tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         (empty_translation_unit ? empty_machine_proved() :
         (machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
@@ -788,6 +798,21 @@ struct NativeStrictReport {
             out << ",\"privateUnsignedVerified\":" << private_unsigned_verified << ",\"privateUnsigned\":[";
             bool comma=false;
             for(const auto& c:private_unsigned) {
+                if(comma)out << ',';
+                out << "{\"name\":";
+                support::write_json_string(out,c.name);
+                out << ",\"bits\":" << c.bits << '}';
+                comma=true;
+            }
+            out << ']';
+        }
+        if(constant_object_bodies)out
+            << ",\"constantObjectBodies\":" << constant_object_bodies
+            << ",\"constantObjectAbsent\":" << constant_object_absent;
+        if(!ordering_values.empty()) {
+            out << ",\"orderingBytesVerified\":" << ordering_verified << ",\"orderingBytes\":[";
+            bool comma=false;
+            for(const auto& c:ordering_values) {
                 if(comma)out << ',';
                 out << "{\"name\":";
                 support::write_json_string(out,c.name);
