@@ -16,9 +16,20 @@ struct NativeStrictDirectCall {
     bool tail;
     uint32_t object_symbol=UINT32_MAX;
 };
+// Validated operations of the two INTEGER eightbytes in a fixed stack
+// frame. Offsets are MIR frame-relative, before RBP/RSP addressing.
+enum class NativeStrictPairKind : uint8_t { Entry,Argument,Result,Return,Copy };
+struct NativeStrictPairAccess {
+    NativeStrictPairKind kind;
+    uint32_t instruction;
+    int32_t home,destination;
+    uint8_t first,second;
+};
 struct NativeStrictTransferPlan {
     uint32_t owner=UINT32_MAX;
     std::vector<NativeStrictDirectCall> calls;
+    uint32_t frame_bytes=0;
+    std::vector<NativeStrictPairAccess> pairs;
 };
 struct NativeStrictAbiResult {
     std::string unsupported;
@@ -29,7 +40,8 @@ struct NativeStrictAbiResult {
     bool supported() const {return unsupported.empty();}
 };
 // Read actual final selected MIR, not a second call-classification pass.
-// Only the closed Linux x86-64 fixed direct scalar profile is admitted.
+// Only closed fixed scalar and checked Linux x64 two-INTEGER boundaries.
+// Source object validity, field lifetime and padding are separate obligations.
 struct NativeStrictAllocationAbiIdentity {
     uint32_t function=UINT32_MAX,allocate=UINT32_MAX,release=UINT32_MAX;
 };

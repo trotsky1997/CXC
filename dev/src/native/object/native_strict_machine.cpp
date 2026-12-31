@@ -2,6 +2,7 @@
 #include "native/object/native_strict_machine.h"
 #include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
+#include "native/mir/registers.h"
 
 #include <algorithm>
 #include <utility>
@@ -207,6 +208,72 @@ public:
     }
 };
 
+// Read the fixed-frame addressing actually emitted for the two INTEGER
+// eightbytes. Only the paired frame copy below admits MOVUPS. No general
+// vector, free-standing XMM access or arbitrary indexed address is added.
+using PairKind=NativeStrictPairKind;
+struct PairFrame {
+    const std::vector<uint8_t>& bytes;
+    uint64_t end,body;
+    bool rbp=false,red_zone=false;
+    int32_t bias=0;
+    uint32_t reserve=0;
+
+    bool take(uint64_t& at,uint8_t byte) const {
+        if(at>=end||bytes[at]!=byte)return false;
+        ++at;return true;
+    }
+    bool word(uint64_t& at,uint32_t value) const {
+        for(unsigned i=0;i<4;++i)
+            if(!take(at,static_cast<uint8_t>(value>>(8*i))))return false;
+        return true;
+    }
+    bool adjust(uint64_t& at,uint8_t op) const {
+        const bool small=reserve<=127;
+        return take(at,0x48)&&take(at,small?0x83:0x81)&&take(at,op)&&
+            (small?take(at,static_cast<uint8_t>(reserve)):word(at,reserve));
+    }
+    bool prologue(uint32_t stack,bool leaf) {
+        if(!stack||stack%16||stack>(1u<<20))return false;
+        rbp=take(body,0x55);
+        if(rbp&&(!take(body,0x48)||!take(body,0x89)||!take(body,0xe5)))return false;
+        reserve=stack+(rbp?0:8);
+        auto at=body;
+        if(adjust(at,0xec)) {
+            body=at;
+            bias=rbp?0:static_cast<int32_t>(stack);
+            return true;
+        }
+        if(rbp||!leaf||stack>120)return false;
+        red_zone=true;bias=-8;return true;
+    }
+    bool epilogue(uint64_t at) const {
+        if(rbp) {
+            if(!take(at,0xc9))return false;
+        } else if(!red_zone&&!adjust(at,0xc4))return false;
+        return take(at,0xc3)&&at==end;
+    }
+    bool address(uint64_t& at,uint8_t reg,int32_t home) const {
+        const int32_t disp=home+bias;
+        const unsigned mode=!rbp&&!disp?0:disp>=-128&&disp<=127?1:2;
+        const unsigned modrm=(mode<<6)|((reg&7)<<3)|(rbp?5:4);
+        if(!take(at,static_cast<uint8_t>(modrm))||(!rbp&&!take(at,0x24)))return false;
+        return !mode||(mode==1?take(at,static_cast<uint8_t>(disp)):word(at,static_cast<uint32_t>(disp)));
+    }
+    bool move(uint64_t& at,const NativeStrictPairAccess& access) const {
+        if(access.kind==PairKind::Copy)
+            return take(at,0x0f)&&take(at,0x10)&&address(at,7,access.home)&&
+                   take(at,0x0f)&&take(at,0x11)&&address(at,7,access.destination);
+        const bool load=access.kind==PairKind::Argument||access.kind==PairKind::Return;
+        for(unsigned i=0;i<2;++i) {
+            const auto reg=i?access.second:access.first;
+            if(!take(at,reg>=8?0x4c:0x48)||!take(at,load?0x8b:0x89)||
+               !address(at,reg,access.home+(i?8:0)))return false;
+        }
+        return true;
+    }
+};
+
 class Validator {
     const ObjectFile& object_;
     const std::vector<MachineFunctionRange>& ranges_;
@@ -296,6 +363,34 @@ class Validator {
                plan.calls.size()>remaining)
                 return reject("native machine MIR transfer plan ownership or budget",r.object_symbol,r.offset);
             remaining-=plan.calls.size();
+            if(plan.pairs.empty()!=(plan.frame_bytes==0)||plan.pairs.size()>remaining||
+               (!plan.pairs.empty()&&(!bound||plan.frame_bytes>(1u<<20)||
+                                     (allocation_&&r.lowir_symbol==allocation_->range.lowir_symbol))))
+                return reject("native machine pair ownership or budget",r.object_symbol,r.offset);
+            remaining-=plan.pairs.size();
+            for(std::size_t i=0;i<plan.pairs.size();++i) {
+                const auto& a=plan.pairs[i];
+                const auto home=[&](int32_t pos) {
+                    return pos<=-16&&pos%8==0&&int64_t(pos)>=-int64_t(plan.frame_bytes);
+                };
+                if(a.instruction>=kMaxEntries||!home(a.home)||
+                   (i&&a.instruction<=plan.pairs[i-1].instruction))
+                    return reject("native machine pair frame or order",r.object_symbol,r.offset);
+                if(a.kind==PairKind::Copy) {
+                    const auto delta=int64_t(a.home)-a.destination;
+                    if(!home(a.destination)||(delta>-16&&delta<16))
+                        return reject("native machine pair copy overlap or extent",r.object_symbol,r.offset);
+                } else if(a.kind==PairKind::Return||a.kind==PairKind::Result) {
+                    if(a.first!=mir_model::RAX||a.second!=mir_model::RDX)
+                        return reject("native machine pair result register identity",r.object_symbol,r.offset);
+                } else {
+                    const auto& regs=mir_model::kArgGprs;
+                    bool integer=false;
+                    for(unsigned j=0;j<5;++j)if(a.first==regs[j]&&a.second==regs[j+1])integer=true;
+                    if(!integer||(a.kind!=PairKind::Argument&&a.kind!=PairKind::Entry))
+                        return reject("native machine pair argument register identity",r.object_symbol,r.offset);
+                }
+            }
             for(std::size_t i=0;i<plan.calls.size();++i) {
                 const auto& site=plan.calls[i];
                 if(site.instruction==kNone||site.target==kNone||!site.object_symbol||
@@ -426,9 +521,43 @@ class Validator {
         std::vector<uint8_t> starts(static_cast<std::size_t>(range.size),0);
         std::vector<uint64_t> local_targets;
         Transfer final=Transfer::None;
-        std::size_t next_call=0;
+        std::size_t next_call=0,next_pair=0;
+        const auto& pairs=range.transfers.pairs;
+        PairFrame frame{sec.bytes,end,range.offset};
+        if(!pairs.empty()&&!frame.prologue(range.transfers.frame_bytes,calls.empty()))
+            return reject("native machine pair frame prologue differs",range.object_symbol,range.offset);
+        uint64_t entry=frame.body,result_at=end,argument_end=end;
+        bool pending_argument=false,returned_pair=false;
         for(uint64_t at=range.offset;at<end;) {
             starts[at-range.offset]=1;
+            if(next_pair<pairs.size()) {
+                const auto& op=pairs[next_pair];
+                const bool before_call=next_call==calls.size()||op.instruction<calls[next_call].instruction;
+                auto next=at;
+                if(before_call&&frame.move(next,op)) {
+                    if(ri<relocs.size()&&relocs[ri]->offset<next)
+                        return reject("native machine relocation in two-INTEGER transfer",range.object_symbol,at);
+                    if(op.kind==PairKind::Entry) {
+                        if(at!=entry)return reject("native machine pair entry misplaced",range.object_symbol,at);
+                        entry=next;++out_.pair_entries;
+                    } else if(op.kind==PairKind::Argument) {
+                        if(next_call==calls.size()||(pending_argument&&argument_end!=at))
+                            return reject("native machine pair arguments misplaced",range.object_symbol,at);
+                        pending_argument=true;argument_end=next;++out_.pair_arguments;
+                    } else if(op.kind==PairKind::Result) {
+                        if(at!=result_at)return reject("native machine pair result misplaced",range.object_symbol,at);
+                        result_at=end;++out_.pair_results;
+                    } else if(op.kind==PairKind::Return) {
+                        if(!frame.epilogue(next))
+                            return reject("native machine pair return lacks exact epilogue",range.object_symbol,at);
+                        returned_pair=true;++out_.pair_returns;
+                    } else ++out_.pair_copies;
+                    // A pair has one admissible entry. Do not make its upper
+                    // word or the second half of MOVUPS a branch destination.
+                    ++next_pair;out_.instructions+=2;out_.code_bytes+=next-at;
+                    final=Transfer::None;at=next;continue;
+                }
+            }
             if(const auto next=tls_sequence(sec,range,at,end,relocs,ri)) {at=next;final=Transfer::None;continue;}
             Decoded decoded;
             if(!Decoder(sec.bytes,at,end,division_symbols_&&division_symbols_->count(range.lowir_symbol)).run(decoded))
@@ -449,7 +578,10 @@ class Validator {
                        calls[next_call].object_symbol!=reloc.symbol||
                        calls[next_call].tail!=(decoded.transfer==Transfer::Jump))
                         return reject("native machine direct transfer differs from final MIR",range.object_symbol,at);
-                    ++next_call;
+                    if((next_pair<pairs.size()&&pairs[next_pair].instruction<=calls[next_call].instruction)||
+                       (pending_argument&&argument_end!=at))
+                        return reject("native machine missing two-INTEGER call transfer",range.object_symbol,at);
+                    pending_argument=false;result_at=decoded.next;++next_call;
                 }
                 ++ri;++out_.branch_checks;
                 if(ri<relocs.size()&&relocs[ri]->offset<decoded.next)
@@ -475,6 +607,8 @@ class Validator {
             final=decoded.transfer;++out_.instructions;out_.code_bytes+=decoded.next-at;
             at=decoded.next;
         }
+        if(next_pair!=pairs.size()||pending_argument||(returned_pair&&final!=Transfer::Return))
+            return reject("native machine missing two-INTEGER pair transfer",range.object_symbol,end);
         if(next_call!=calls.size())
             return reject("native machine missing final MIR direct transfer",range.object_symbol,end);
         for(auto target:local_targets)if(!starts[target-range.offset])

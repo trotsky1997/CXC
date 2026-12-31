@@ -26,6 +26,7 @@ struct NativeStrictMachineResult {
     std::size_t functions=0,instructions=0,code_bytes=0,branch_checks=0;
     std::size_t relocation_checks=0,section_checks=0,symbol_checks=0,tls_relocation_checks=0;
     std::size_t transfer_plan_checks=0,direct_transfer_checks=0;
+    std::size_t pair_entries=0,pair_arguments=0,pair_results=0,pair_returns=0,pair_copies=0;
     bool supported() const {return unsupported.empty();}
 };
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile&,
