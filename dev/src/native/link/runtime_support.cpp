@@ -57,7 +57,7 @@ const SupportName kSupportNames[] = {
     { "__cppgm_exception_retain", kExceptions },
     { "__cppgm_exception_drop", kExceptions },
     { "__cppgm_exception_rethrow", kExceptions },
-	{ "__cppgm_uncaught_exceptions", kExceptions },
+	{ "__cppgm_uncaught_exceptions", kUncaughtExceptions },
 	{ kEhCatchSymbol, kExceptions },
 	{ "__dynamic_cast", kDynamicCast },
 	{ "__cxa_bad_cast", kBadCast },
@@ -176,6 +176,7 @@ public:
     void process_leases();
     Value guard_owner(RoutineBuilder& r,BlockId invalid);
 	void exceptions();
+	void uncaught_exceptions();
 	void dynamic_cast_member();
 	void bad_cast();
 	void wide_division();
@@ -200,7 +201,6 @@ private:
 	void find_base();
 	void upcast();
 	void do_catch();
-	void uncaught_exceptions(SymbolId in_flight);
 	void walk();
 	void throw_runtime_error(const char* routine, const char* type, const char* name, const char* vtable,
 		const char* base_type = nullptr, const char* base_name = nullptr);
@@ -1099,8 +1099,9 @@ void Support::do_catch()
 
 // Only activations being unwound count. The handler stack can still contain a
 // rethrown exception, and a dependent rethrow has its own in-flight link.
-void Support::uncaught_exceptions(SymbolId in_flight)
+void Support::uncaught_exceptions()
 {
+	const SymbolId in_flight = runtime_.thread_state("__cppgm_eh_in_flight", 8);
 	RoutineBuilder r(runtime_.program(), fn("__cppgm_uncaught_exceptions", Kind::I32, {}, true));
 	const SlotId link = r.local(Kind::Ptr);
 	const SlotId count = r.local(Kind::I32);
@@ -1130,7 +1131,6 @@ void Support::exceptions()
 	const SymbolId selector = runtime_.thread_state(kEhSelectorSymbol, 0);
 	const SymbolId caught = runtime_.thread_state("__cppgm_eh_caught", 8);
 	const SymbolId in_flight = runtime_.thread_state("__cppgm_eh_in_flight", 8);
-	uncaught_exceptions(in_flight);
 	const SymbolId dispatch = fn(kEhDispatchSymbol, Kind::Void, {}, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId matches = fn("__cppgm_do_catch", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr, Kind::I64 }, false);
@@ -1944,6 +1944,9 @@ void build_support_member(RuntimeProgram& program, SupportMember member, bool sy
 		break;
 	case kExceptions:
 		support.exceptions();
+		break;
+	case kUncaughtExceptions:
+		support.uncaught_exceptions();
 		break;
 	case kDynamicCast:
 		support.dynamic_cast_member();

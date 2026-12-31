@@ -121,6 +121,7 @@ const uint32_t kDependencies[kMembers][4] = {
 	{ kSupportOffset + kExceptions, kTypeVtables, kMembers, kMembers },  // kBadCast
 	{ kMembers, kMembers, kMembers, kMembers },                          // kWideDivision
 	{ kMembers, kMembers, kMembers, kMembers },                          // kFloatConversion
+	{ kSupportOffset + kExceptions, kMembers, kMembers, kMembers },     // kUncaughtExceptions
 };
 
 // Itanium 5.1.5 builtin types the runtime describes (libsupc++'s set):
@@ -853,7 +854,8 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
         ++work_stats.member_requests;
         if(members[member]) {++work_stats.member_hits;continue;}
         ++work_stats.members_built;
-        if(member==kEhCore || member==kSupportOffset+kExceptions || member==kSupportOffset+kBadCast)
+        if(member==kEhCore || member==kSupportOffset+kExceptions || member==kSupportOffset+kBadCast ||
+           member==kSupportOffset+kUncaughtExceptions)
             ++work_stats.eh_members;
         if(member==kTypeVtables || member==kFundamental || member==kSupportOffset+kDynamicCast)
             ++work_stats.rtti_members;
