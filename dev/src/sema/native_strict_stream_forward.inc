@@ -143,7 +143,7 @@
     }
     unsigned stream_extra(const ClassEntity* c) const {
         if(c)for(const auto& p:streams_.policy) {
-            if(c==p.dependent)return p.defaults;
+            if(c==p.dependent)return p.defaults+unsigned(c==cursors_.policy);
             for(unsigned i=0;i<2;++i)if(c==p.concrete[i])return p.substitutions[i];
         }
         return 0;
@@ -214,6 +214,7 @@
     bool stream_forward_key(const SpecializationKey& k,const ClassEntity* c) {
         auto found=streams_.heads.find(c->templ->pattern);
         if(found==streams_.heads.end()||!k.arguments)return false;
+        if(c->templ->dependent)return cursor_stream_key(k,c);
         auto& head=found->second;
         const unsigned i=c==head.alias[0]?0:1;
         const auto* f=c->templ;

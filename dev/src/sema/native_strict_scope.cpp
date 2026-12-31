@@ -950,6 +950,7 @@ class Check {
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!string_finish())unknown(UINT32_MAX,"incomplete owning string declarations or use");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
+        if(!cursor_complete())unknown(UINT32_MAX,"incomplete dependent cursor formations");
         if(!stream_forward_complete())unknown(UINT32_MAX,"incomplete stream alias or policy specialization");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
         if(!fold_.pattern&&!projections_.primary&&!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
@@ -1702,6 +1703,7 @@ class Check {
         return true; // No object layout or class_shapes_ admission.
     }
 #include "sema/native_strict_class_completion.inc"
+#include "sema/native_strict_cursor.inc"
     bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
         if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
            !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
@@ -3691,6 +3693,7 @@ class Check {
                     !alloc_declaration(td,item.lexical)&&
                     !opt_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
+                    !cursor_declaration(td,item.lexical)&&
                     !string_operator_template(td,item.lexical)&&
                     !string_parse_template(td,item.lexical)&&
                     !wide_string_template(td,item.lexical)&&

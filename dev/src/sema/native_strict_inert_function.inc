@@ -97,7 +97,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return fold_related(f)||access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return fold_related(f)||cursor_demand(f)||access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -113,6 +113,9 @@
         if(!audit_dormant_concepts())return false;
         if(!complete_tags()) {
             unknown(UINT32_MAX,"incomplete or demanded dispatch tag declaration");return false;
+        }
+        if(!cursor_finish()) {
+            unknown(UINT32_MAX,"incomplete or demanded declaration-only cursor family");return false;
         }
         if(!projection_finish()) {
             unknown(UINT32_MAX,"incomplete family of dormant scalar projections");
@@ -263,6 +266,7 @@
         bool valid_loan=true,valid_unique=true,valid_shared=true;
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            if(!cursor_instance(key,entity)){valid_traits=false;return false;}
             if(sh_.array&&!sh_instance(key,entity)){valid_shared=false;return false;}
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
             if(!fold_instance(key,entity)||!projection_instance(key,entity)||!callable_instance(key,entity)||!algorithm_specialization(key,entity)){valid_loan=false;return false;}

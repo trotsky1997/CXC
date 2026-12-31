@@ -100,7 +100,7 @@
             analyzer_.existing_unary_class_specialization(tag,p->type)==cls;
     }
     bool tag_variable(const SimpleDecl& d,const Scope* owner,const TemplateDecl* td=nullptr,bool endpoint=false) {
-        if((!endpoint&&dispatch_tags_.empty())||!tag_mode(owner)||d.attributes||d.decomposition||d.declarators.size!=1||
+        if((!endpoint&&dispatch_tags_.empty()&&!cursors_.api)||!tag_mode(owner)||d.attributes||d.decomposition||d.declarators.size!=1||
            d.specifiers.size!=3||d.specifiers[0].kind!=DeclSpecKind::Keyword||
            d.specifiers[0].keyword!=TokenKind::KW_INLINE||d.specifiers[1].kind!=DeclSpecKind::Keyword||
            d.specifiers[1].keyword!=TokenKind::KW_CONSTEXPR||d.specifiers[2].kind!=DeclSpecKind::Name)return false;
@@ -129,6 +129,8 @@
         if(endpoint)return !td&&(access_.phase==34?algorithm_object_value(b,n,v,cls,list):
             access_value(b,n,v,cls,list));
         const auto* tag=cls&&td&&cls->templ?cls->templ->pattern:cls;
+        if(!td&&cursors_.api==owner&&type_tags_.contains(tag))
+            return cursor_sentinel(b,n,v,cls,list);
         const auto it=dispatch_tags_.find(tag);
         if(!tag||it==dispatch_tags_.end()||it->second.variable||tag->owner!=owner||
            tag->name!=n->last().identifier||!same_type(v->type->unqualified,cls->type))return false;

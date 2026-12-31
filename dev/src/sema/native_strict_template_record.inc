@@ -6,7 +6,8 @@
                                             uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT,
                                             bool fixed_extent=false,const Expr* extent_default=nullptr,
                                             bool completion=false,bool position=false,
-                                            CallableRecord callable=CallableRecord::None) {
+                                            CallableRecord callable=CallableRecord::None,bool initialized=false,
+                                            const TypeId* policy=nullptr) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
            t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
@@ -28,7 +29,7 @@
            c->layout!=FactState::NotStarted||!c->complete||c->anonymous||c->dynamic||c->polymorphic||
            c->bases||c->base_count||c->dependent_bases||c->has_conversion_functions!=(position||callable==CallableRecord::Reference)||
            c->inherits_constructors||
-           c->members_initialized!=bool(extent_default||position)||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
+           c->members_initialized!=bool(extent_default||position||initialized)||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
         if(fixed_extent) {
             if(count!=2||!sequence_parameters(t,h,owner,1,true,false,false,IndexKind::Storage,extent_default)||
                h->parameters[0]->owner!=f->definition_parameters||
@@ -38,9 +39,19 @@
         }
         for(uint32_t i=0;i<count;++i) {
             const auto* p=h->parameters[i];
-            if(!step(t.location)||!selector_type_head(t.parameters->parameters[i],p,f->definition_parameters,i,
+            if(!t.parameters->parameters[i])return nullptr;
+            auto parameter=*t.parameters->parameters[i];
+            const auto* def=h->defaults?h->defaults[i]:nullptr;
+            // The cursor checker binds this exact default to its policy
+            // and its observed dependent specialization separately.
+            if(i==1&&policy) {
+                if(parameter.default_type!=policy||def!=policy||count!=2||!initialized)return nullptr;
+                parameter.default_type=nullptr;
+                def=nullptr;
+            }
+            if(!step(t.location)||!selector_type_head(&parameter,p,f->definition_parameters,i,
                callable==CallableRecord::VoidDefault,
-               h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
+               def,h->default_values?h->default_values[i]:nullptr)||
                (p->owner!=f->definition_parameters&&(!completion||count!=1||!forwards_.completion_parameter(c,p)))||
                graph_.names.find(c->scope,p->name))return nullptr;
         }
