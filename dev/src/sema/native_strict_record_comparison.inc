@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Only exact member comparisons of the two already-verified fields.
 // No selected comparison or element operation is admitted by this rule.
-    bool inert_record_member(const ClassEntity* c,const Binding* b,const FunctionEntity* f,uint32_t location) {
+    bool inert_record_member(const ClassEntity* c,const Binding* b,const FunctionEntity* f,uint32_t location,bool explicit_tag=false) {
         return f&&b&&b->kind==BindingKind::Function&&b->access==Access::Public&&!b->introduced_by_using&&
             b->declared_in==c->scope&&!b->hidden&&!b->invisible&&binding_identity(b)&&f->has_implicit_object()&&
             f->owner==c->scope&&f->name==b->name&&!f->is_virtual&&f->is_constexpr&&!f->is_consteval&&
-            !f->is_explicit&&f->defined&&f->definition_location==location+1&&f->inline_member&&f->is_inline&&
+            f->is_explicit==explicit_tag&&f->defined&&f->definition_location==location+1&&f->inline_member&&f->is_inline&&
             !f->implicit&&!f->defaulted&&!f->deleted&&!f->instantiated&&!f->primary&&!PatternOf(f)&&!ArgumentsOf(f)&&
             !f->explicit_specialization&&!f->explicit_instantiation&&!f->extern_instantiation&&
             f->instantiation==FactState::NotStarted&&!f->unanalyzed_body&&!f->used&&!f->definition_demanded&&
@@ -63,7 +63,71 @@
             target->specifiers[0].kind==DeclSpecKind::Keyword&&target->specifiers[0].keyword==TokenKind::KW_BOOL&&
             selector_empty_declarator(target->declarator)&&record_operation(cast.operand,op,second,parameter);
     }
-    bool record_comparison(const Decl* decl,const ClassEntity* c,TokenKind op) {
+// SPDX-License-Identifier: Apache-2.0
+// Equality reuses record_comparison_body. The ordered overloads have
+// distinct floating-point guards; dropping one changes NaN semantics.
+    bool record_floating(const ClassEntity* c,const IfStmt* test,const Identifier* param,unsigned i) {
+        if(!test||!test->is_constexpr||test->consteval_kind!=IfStmt::Consteval::None||test->constexpr_value||
+           test->condition.declaration||!test->then_branch||bool(test->else_branch)!=bool(i))return false;
+        const auto* cond=test->condition.expression;
+        if(!cond||cond->kind!=ExprKind::BuiltinTrait||cond->facts)return false;
+        const auto& trait=static_cast<const BuiltinTraitExpr&>(*cond);
+        if(trait.trait!=GnuTrait::IsFloatingPoint||trait.operand||trait.types.size!=1)return false;
+        const auto* n=transform_name(trait.types[0]);
+        const auto* cv=transform_named_alias(n,c->owner);
+        const auto it=cv_compositions_.find(cv);
+        if(it==cv_compositions_.end()||!it->second.ref_first||param==n->last().identifier||
+           !record_visible(c,c->scope,n->last().identifier,cond->location))return false;
+        const auto* arg=c->templ->head->parameters[i]->name;
+        return param!=arg&&selector_written_type_arg(n->last().arguments[0],arg);
+    }
+    bool record_reverse(const Stmt* stmt,const Identifier* param,TokenKind op) {
+        const auto* e=inert_return(stmt);
+        const auto* compare=expected_binary(e,op==TokenKind::OP_GT?TokenKind::OP_LT:TokenKind::OP_LE);
+        if(!compare||compare->facts||!compare->left||compare->left->kind!=ExprKind::Id||compare->left->facts||
+           !unqualified_id(compare->left,param)||!compare->right||compare->right->facts||
+           compare->right->kind!=ExprKind::Unary)return false;
+        const auto& u=static_cast<const UnaryExpr&>(*compare->right);
+        return u.op==TokenKind::OP_STAR&&u.operand&&!u.operand->facts&&u.operand->kind==ExprKind::KeywordLiteral&&
+            static_cast<const KeywordLiteralExpr*>(u.operand)->keyword==TokenKind::KW_THIS;
+    }
+    bool record_order(const FunctionBody& body,const ClassEntity* c,const Identifier* param,TokenKind op) {
+        if(body.try_block||body.reserved_call||body.ctor_initializer||!body.body||
+           body.body->function_body_syntax!=kOrdinaryReturn)return false;
+        const auto& items=body.body->items;
+        const auto* a=c->members->variable->name;
+        const auto* b=c->last_member->variable->name;
+        if(param==a||param==b)return false;
+        if(op==TokenKind::OP_GT||op==TokenKind::OP_GE)
+            return items.size==1&&record_reverse(items[0],param,op);
+        if(items.size!=4||!items[2]||items[2]->kind!=StmtKind::If)return false;
+        const auto* left=inert_branch(items[0]);
+        const auto* right=inert_branch(items[1]);
+        const auto* guard=static_cast<const IfStmt*>(items[2]);
+        const auto* different=inert_branch(guard->then_branch);
+        if(!left||!right||!different||!record_floating(c,guard,param,0)||
+           !record_operation(left->condition.expression,TokenKind::OP_LT,a,param)||
+           !record_operation(right->condition.expression,TokenKind::OP_LT,a,param,true)||
+           !record_operation(different->condition.expression,TokenKind::OP_NE,a,param)||
+           !inert_bool_literal(inert_return(left->then_branch),true)||
+           !inert_bool_literal(inert_return(right->then_branch),false)||
+           !inert_bool_literal(inert_return(different->then_branch),false))return false;
+        if(op==TokenKind::OP_LT) {
+            const auto* e=inert_return(items[3]);
+            if(!e||e->facts||e->kind!=ExprKind::Cast)return false;
+            const auto& cast=static_cast<const CastExpr&>(*e);
+            const auto* t=cast.type;
+            return cast.cast==TokenKind::KW_STATIC_CAST&&t&&t->specifiers.size==1&&
+                t->specifiers[0].kind==DeclSpecKind::Keyword&&t->specifiers[0].keyword==TokenKind::KW_BOOL&&
+                selector_empty_declarator(t->declarator)&&record_operation(cast.operand,op,b,param);
+        }
+        if(op!=TokenKind::OP_LE||!items[3]||items[3]->kind!=StmtKind::If)return false;
+        const auto* second=static_cast<const IfStmt*>(items[3]);
+        return record_floating(c,second,param,1)&&
+            record_operation(inert_return(second->then_branch),op,b,param)&&
+            record_operation(bare(record_negated(inert_return(second->else_branch))),TokenKind::OP_LT,b,param,true);
+    }
+    bool record_comparison(const Decl* decl,const ClassEntity* c,TokenKind op,bool extended=false) {
         if(!decl||decl->kind!=DeclKind::Function)return false;
         const auto& d=static_cast<const FunctionDecl&>(*decl);
         const auto* b=d.declared;
@@ -107,5 +171,5 @@
         return scope&&scope->kind==ScopeKind::Function&&scope->entity==f&&scope->parent==c->scope&&
             exchange_parameter(scope,scope->bindings,parameter,ref)&&scope->bindings->dependent&&!scope->bindings->next&&
             block&&block->kind==ScopeKind::Block&&block->parent==scope&&!block->next_sibling&&!block->bindings&&
-            record_comparison_body(d.body,c,parameter,op);
+            (extended?record_order(d.body,c,parameter,op):record_comparison_body(d.body,c,parameter,op));
     }

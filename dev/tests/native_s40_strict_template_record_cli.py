@@ -59,7 +59,7 @@ def main():
                 and [s["symbol"] for s in actual.syms if s["symbol"]] == ["main"]
                 and exact_body(machine, actual.function("main", 1)), name)
 
-    inspect("sdk", obj, summary, 10)
+    inspect("sdk", obj, summary, 13)
     check.link_and_run("sdk", obj)
     for name, body, count in (
             ("renamed", RECORD, 1), ("with-comparisons", COMPARED, 1),
@@ -185,7 +185,7 @@ int caller(){return echo(42);}"""), required=required)
                    "partial": REFUSED}.get(name, SELECTED)
         _, _, rows = check.compile_source(name, header + body + "\nint main(){return 42;}", message)
         if name in ("pointer", "reference", "size", "type", "address", "dependent"):
-            require(len(rows) == 1 and rows[0]["line"] == 68, f"{name} unrelated refusal")
+            require(len(rows) == 1 and rows[0]["line"] == 73, f"{name} unrelated refusal")
     prior = check.work / "prior.cpp"
     prior.write_text("int prior(){return 42;}\n")
     _, _, rows = check.compile_source("grouped", unit(PRELUDE + RECORD), REFUSED, prior)

@@ -45,8 +45,17 @@ else:
     linkrun('strict',obj)
     pre='#include <cx/value_identity_patterns.hpp>\nnamespace cx::rt {'
     real='#include <cx/trivial_copy_patterns.hpp>\n'
+    # A declaration-only trivial type predicate proves absolutely no
+    # concrete trivial-copy specialization, fold, value or storage access.
+    other=pre+'template<class T>struct P:bool_constant<__is_trivial(T)>{};}'
+    src=d/'other-declaration.cpp';src.write_text(other+'int main(){return 42;}\n')
+    other_obj,s,_,_=strict('other-declaration',src)
+    assert s['accepted'] and all(s[k] for k in ('validatedLowIR','validatedABI','validatedMachine','validatedObject'))
+    assert s['functions']==1 and s['objectBytes']==other_obj.stat().st_size and not any(
+        s[k] for k in ('trivialCopyPatternChecks','trivialCopyConcreteChecks','trivialCopyFoldChecks','trivialCopyValueChecks'))
+    linkrun('other-declaration',other_obj)
     for name,source in [
-        ('wrong-intrinsic',pre+'template<class T>struct P:bool_constant<__is_trivial(T)>{};}int main(){return 42;}'),
+        ('wrong-intrinsic',other+'using Q=cx::rt::P<int>;int main(){return 42;}'),
         ('wrong-operand',pre+'template<class T>struct P:bool_constant<__is_trivially_copyable(T&)>{};}int main(){return 42;}'),
         ('fixed-operand',pre+'template<class T>struct P:bool_constant<__is_trivially_copyable(int)>{};}int main(){return 42;}'),
         ('private-base',pre+'template<class T>struct P:private bool_constant<__is_trivially_copyable(T)>{};}int main(){return 42;}'),

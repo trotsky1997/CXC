@@ -918,12 +918,29 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))
 		{
+            // An invocation proxy with an explicit void substitution gate.
+            if(semantic()&&specifier.bases.size==1&&base.name&&!base.name->components.empty()&&
+               base.name->components.size<=2&&
+               base.name->last().has_arguments&&base.name->last().arguments.size==3) {
+                const auto& a=base.name->last().arguments[0];
+                if(a.type&&!a.pack&&a.type->specifiers.size==1&&a.type->specifiers[0].kind==syntax::DeclSpecKind::Keyword&&
+                   a.type->specifiers[0].keyword==TokenKind::KW_VOID)
+                    graph_.logical_or_bases.remember(&base,type);
+            }
             // A qualified selector base with an explicit predicate value.
             if(semantic()&&specifier.bases.size==1&&base.name&&base.name->components.size==2&&
-               base.name->last().has_arguments&&base.name->last().arguments.size==2) {
+               base.name->last().has_arguments) {
                 const auto& args=base.name->last().arguments;
-                if(args[0].type&&!args[0].pack&&!args[1].type&&!args[1].pack&&args[1].expression&&
-                   args[1].expression->kind==syntax::ExprKind::Id)graph_.logical_or_bases.remember(&base,type);
+                if(args.size==1&&args[0].type&&!args[0].pack)
+                    graph_.logical_or_bases.remember(&base,type);
+                if(args.size==2||args.size==3) {
+                    const auto& test=args[args.size-1];
+                    const auto* e=test.expression;
+                    const bool guard=e&&(args.size==2?e->kind==syntax::ExprKind::Id:
+                        e->kind==syntax::ExprKind::Binary&&static_cast<const syntax::BinaryExpr*>(e)->op==TokenKind::OP_LAND);
+                    if(args[0].type&&!args[0].pack&&(args.size==2||(args[1].type&&!args[1].pack))&&
+                       !test.type&&!test.pack&&guard)graph_.logical_or_bases.remember(&base,type);
+                }
             }
             // The existing sparse dependent-base table is keyed by the
             // actual BaseSpecifier. Keep its OR observation and two other

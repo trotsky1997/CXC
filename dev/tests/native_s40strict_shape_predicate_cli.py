@@ -14,6 +14,11 @@ PROBES = """#include <cx/type_traits_core.hpp>
 namespace model {
 using cx::rt::bool_constant;
 template<class Subject> struct matches : bool_constant<__is_integral(Subject)> {};
+template<class U> struct regular : bool_constant<__is_trivial(U)> {};
+template<class T> struct aggregate : bool_constant<__is_aggregate(T)> {};
+template<class T> struct simple_end : bool_constant<__is_trivially_destructible(T)> {};
+template<class T> struct safe_end : bool_constant<__is_nothrow_destructible(T)> {};
+template<class V> inline constexpr bool clean=simple_end<V>::value;
 template<class A,class B> struct assign : bool_constant<__is_assignable(A,B)> {};
 template<class A,class B> struct promote : bool_constant<__is_convertible(A,B)> {};
 template<class Base,class Child> struct derives : bool_constant<__is_base_of(Base,Child)> {};
@@ -60,7 +65,7 @@ def refusals():
         ("dropped-pack", "make<U,P...>::value", "make<U>::value"),
         ("inverted", "accepts=matches<U>", "accepts=!matches<U>"),
         ("mutable-forward", "inline constexpr bool accepts", "inline bool accepts"),
-        ("unproved-layout", "__is_integral(Subject)", "__is_trivial(Subject)"),
+        ("unproved-layout", "__is_trivial(U)", "__is_trivial(U&)"),
     ):
         require(PROBES.count(old) == 1, label)
         yield label, PROBES.replace(old, new) + MAIN
@@ -91,7 +96,7 @@ def strict(check, name, text, reject=False):
     require(summary["accepted"] and summary["objectBytes"] == obj.stat().st_size and
             all(summary["validated" + phase] for phase in ("LowIR", "ABI", "Machine", "Object")), summary)
     require(all(summary[key] == 1 for key in ("sourceFunctionsChecked", "functions", "machineFunctions",
-            "abiFunctions", "trivialCopyPatternChecks")) and summary["lookupIdentityChecks"] >= 17 and
+            "abiFunctions", "trivialCopyPatternChecks")) and summary["lookupIdentityChecks"] >= 22 and
             not summary["trivialCopyConcreteChecks"] and not summary["trivialCopyForwardValueChecks"], summary)
     facts = json.loads(dep.read_text())
     require(facts["accepted"] and facts["complete"] and facts["safety"] == "strict" and

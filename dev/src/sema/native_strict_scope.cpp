@@ -45,6 +45,15 @@ struct NativeStrictTemplateAudit {
         const auto* predicate=a.function_constraint(f);
         return !HeadOf(f)||predicate==a.template_constraint(HeadOf(f))?predicate:nullptr;
     }
+    // Deduction guides are deliberately absent from ordinary lookup.
+    // Return the unique user-declared guide only when no implicit
+    // deduction candidate has been requested.
+    static const FunctionEntity* declared_guide(const Analyzer& a,const ClassEntity* cls) {
+        const auto i=a.class_deduction_index_.find(cls);
+        if(i>=a.class_deduction_sets_.size())return nullptr;
+        const auto& set=a.class_deduction_sets_[i];
+        return set.implicit.empty()&&set.declared.size()==1?set.declared[0]:nullptr;
+    }
     enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection };
     struct Pattern {
         Role role;
@@ -62,7 +71,7 @@ struct NativeStrictTemplateAudit {
     using Classes=std::unordered_set<const ClassEntity*>;
     template<class CheckClass>
     static bool none_selected(const Analyzer& analyzer,
-                              const Patterns& patterns,const Probes& probes,const Classes& classes,
+                              const Patterns& patterns,const Probes& probes,const Classes& classes,const Classes& formations,
                               std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
                               const ClassEntity*& instance,const CheckClass& check_class) {
         const auto& cache=analyzer.specializations_;
@@ -89,6 +98,16 @@ struct NativeStrictTemplateAudit {
         const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
             if(!key.primary||!entity)return false;
             if(!check_class(key,entity))return false;
+            // These uninstantiated template-ids belong solely to checked
+            // member declarations and a non-callable deduction guide.
+            if(!formations.empty()&&entity->kind==EntityKind::Class&&
+               formations.contains(static_cast<const ClassEntity*>(entity))) {
+                const auto* facts=static_cast<const ClassEntity*>(entity)->templ;
+                if(!facts||facts->pattern!=key.primary||key.count!=2||key.arguments!=facts->arguments)return false;
+                // An unrelated template-id can hit exactly this key. The
+                // converters share one key; the guide forms its own once.
+                if(facts->dependent_repeats==(facts->primary_arguments?0u:1u))return true;
+            }
             note(key.primary);
             if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
             if(!probes.empty()&&entity->kind==EntityKind::Variable) {
@@ -470,6 +489,12 @@ class Check {
 #include "sema/native_strict_shape_delegate.inc"
 #include "sema/native_strict_type_transform.inc"
 #include "sema/native_strict_enum_transform.inc"
+#include "sema/native_strict_type_skeleton.inc"
+#include "sema/native_strict_common_pair.inc"
+#include "sema/native_strict_unsigned_map.inc"
+#include "sema/native_strict_invocation.inc"
+#include "sema/native_strict_invocation_probe.inc"
+#include "sema/native_strict_invocation_facade.inc"
 #include "sema/native_strict_trivial_copy.inc"
 #include "sema/native_strict_trivial_copy_forward.inc"
 #include "sema/native_strict_expected_alternative.inc"
@@ -480,6 +505,7 @@ class Check {
     NativeStrictTemplateAudit::Patterns inert_functions_;
     NativeStrictTemplateAudit::Probes default_probes_;
     NativeStrictTemplateAudit::Classes inert_class_templates_;
+    NativeStrictTemplateAudit::Classes record_formations_;
 #include "sema/native_strict_reference_cast.inc"
 #include "sema/native_strict_exchange.inc"
 #include "sema/native_strict_default_probe.inc"
@@ -3189,10 +3215,13 @@ class Check {
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
+                    !invocation_declaration(td,item.lexical)&&
+                    !unsigned_mapping(td,item.lexical)&&
                     !inert_shape_predicate(td,item.lexical)&&
                     !integral_guard_declaration(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
                     !inert_template_record(td,item.lexical)&&
+                    !record_guide(td,item.lexical)&&
                     !iterator_traits_declaration(td,item.lexical)&&
                     !inert_default_probe(td,item.lexical,previous))template_pattern(td,fresh_prototype);
                 break;}

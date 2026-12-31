@@ -1557,7 +1557,11 @@ ClassEntity* Analyzer::class_specialization(
 	++graph_.class_template_requests;
 	if (Entity** found = specializations_.find(probe)) {
 		++graph_.class_template_hits;
-		return static_cast<ClassEntity*>(*found);
+		auto* result = static_cast<ClassEntity*>(*found);
+		auto* prior = result->templ;
+		if (prior && prior->dependent && prior->dependent_repeats < 2)
+			++prior->dependent_repeats;
+		return result;
 	}
 	ClassEntity* entity = new_class(templ->key, templ->name, templ->owner);
 	ClassTemplateFacts* facts = class_template_facts(entity, TemplateRole::Specialization);

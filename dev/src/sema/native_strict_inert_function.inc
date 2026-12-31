@@ -60,7 +60,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -69,6 +69,7 @@
         }
         if(numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
+        if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
             const auto loc=primary->templ->definition->location;
             if(!step(loc))return false;
@@ -148,7 +149,7 @@
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
             return valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
         };
-        if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,
+        if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits)) {
             if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
             else if(!valid_guard)unknown(UINT32_MAX,"specialization outside declaration-only integral selector");

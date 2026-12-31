@@ -6,7 +6,9 @@
     bool inert_shape_predicate(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||t.kind!=DeclKind::Template||!t.declaration||!t.parameters||
-           t.parameters->parameters.empty()||t.parameters->parameters.size>2)return false;
+           t.parameters->parameters.empty()||t.parameters->parameters.size>3)return false;
+        if(t.declaration->kind==DeclKind::Class&&common_pair_declaration(t,owner))return true;
+        if(t.parameters->parameters.size>2)return false;
         if(t.declaration->kind==DeclKind::Class)return type_only_template(t,owner)||
             enum_selector_candidate(t,owner)||type_only_trivial_copy(t,owner);
         return t.declaration->kind==DeclKind::Simple&&
@@ -14,9 +16,10 @@
     }
     bool shape_pattern_head(const TemplateDecl& t,const TemplateHead* h,const Scope* scope,
                             const Scope* shape_owner,const Scope* owner) {
-        const bool pack=shape_owner&&t.parameters->parameters.size==2&&t.parameters->parameters[1]&&
-            t.parameters->parameters[1]->pack;
-        if(!h->parameters||h->count!=t.parameters->parameters.size||h->trailing_pack!=(pack?1u:h->count)||
+        const auto count=t.parameters->parameters.size;
+        const bool pack=shape_owner&&(count==2||count==3)&&t.parameters->parameters[count-1]&&
+            t.parameters->parameters[count-1]->pack;
+        if(!h->parameters||h->count!=count||h->trailing_pack!=(pack?count-1:h->count)||
            (shape_owner&&(owner!=shape_owner||!scope||scope->parent!=owner||
                           !NativeStrictTemplateAudit::unconstrained(analyzer_,h))))return false;
         for(uint32_t i=0;i<h->trailing_pack;++i)
@@ -24,11 +27,14 @@
                    h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
                (shape_owner&&h->parameters[i]->owner!=scope))return false;
         if(!pack)return true;
-        const auto* wp=t.parameters->parameters[1];
-        const auto* p=h->parameters[1];
+        return shape_named_pack(t,h,scope,count-1);
+    }
+    bool shape_named_pack(const TemplateDecl& t,const TemplateHead* h,const Scope* scope,uint32_t i) {
+        const auto* wp=t.parameters->parameters[i];
+        const auto* p=h->parameters[i];
         if(wp->kind!=TemplateParameterKind::Type||!wp->name||wp->default_type||wp->default_value||
-           (h->defaults&&h->defaults[1])||(h->default_values&&h->default_values[1])||
-           !p||p->name!=wp->name||p->non_type||!p->pack||p->template_template||p->index!=1||p->value_type||
+           (h->defaults&&h->defaults[i])||(h->default_values&&h->default_values[i])||
+           !p||p->name!=wp->name||p->non_type||!p->pack||p->template_template||p->index!=i||p->value_type||
            !p->type||p->type->kind!=TypeKind::TemplateParameter||p->type->cv||p->owner!=scope)return false;
         const auto* c=p->canonical;
         const auto* entry=graph_.names.find(scope,p->name);
@@ -64,9 +70,11 @@
         if(trait.trait==GnuTrait::IsNothrowAssignable)return args.size==1&&trait.types.size==2&&
             shape_reference_operand(trait.types[0],name,GnuTrait::AddLvalueReference)&&
             shape_reference_operand(trait.types[1],name,GnuTrait::AddRvalueReference);
-        // One type-category query, or a two-type unevaluated relationship.
-        // Do not include complete-class predicates or expression operands.
-        const bool unary=trait.trait>=GnuTrait::IsClass&&trait.trait<=GnuTrait::IsScopedEnum;
+        // Only direct declaration operands. Even a complete-class query
+        // has no value here; the cache audit rejects a concrete selection.
+        const bool unary=(trait.trait>=GnuTrait::IsClass&&trait.trait<=GnuTrait::IsScopedEnum)||
+            trait.trait==GnuTrait::IsAggregate||trait.trait==GnuTrait::IsTrivial||
+            trait.trait==GnuTrait::IsTriviallyDestructible||trait.trait==GnuTrait::IsNothrowDestructible;
         if(!unary&&trait.trait!=GnuTrait::IsBaseOf&&trait.trait!=GnuTrait::IsConvertible&&
            trait.trait!=GnuTrait::IsAssignable)return false;
         if(trait.types.size!=(unary?1u:2u)||t.parameters->parameters.size!=trait.types.size)return false;
@@ -95,11 +103,14 @@
     }
     std::unordered_set<const ClassEntity*> forwarded_shapes_;
     bool shape_instance(const SpecializationKey& key,const Entity* entity) {
-        if(shape_value_demand(key.primary)||shape_value_demand(entity))return false;
+        if(shape_value_demand(key.primary)||shape_value_demand(entity)||
+           invocation_demand(key.primary)||invocation_demand(entity))return false;
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
         const auto* f=c?c->templ:nullptr;
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
         if(!shape_primary(primary))return !f||!shape_primary(f->pattern);
+        if(integer_specializations_.contains(c))return f&&f->pattern==primary&&key.count==1&&key.arguments&&
+            same_type(key.arguments[0],f->arguments[0]);
         if(!c||!f||f->role!=TemplateRole::Specialization||!f->dependent||
            f->pattern!=primary||f->partial||f->explicit_specialization||f->explicit_instantiation||
            f->extern_instantiation||f->alias_stand_in||f->definition||f->definition_parameters||

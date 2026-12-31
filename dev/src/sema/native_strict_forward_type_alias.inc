@@ -64,8 +64,8 @@
         if(primary->name!=first.identifier||primary->owner!=b->declared_in||!tag||!IsClassTemplate(tag)||
            tag->entity!=primary||tag->declared_in!=b->declared_in||!pf||pf->role!=TemplateRole::Template||
            !ph||ph->count!=1||!ph->parameters||!ph->parameters[0]||!primary->scope)return false;
-        if(auto inherited=enum_wrappers_.find(primary);inherited!=enum_wrappers_.end()) {
-            if(last.identifier!=inherited->second||!NativeStrictTemplateAudit::unconstrained(analyzer_,h)||
+        if(const auto* inherited=shape_inherited_name(primary)) {
+            if(last.identifier!=inherited||!NativeStrictTemplateAudit::unconstrained(analyzer_,h)||
                graph_.names.find(primary->scope,last.identifier))return false;
             forwarded_shapes_.insert(primary);
             ++out_.type_only_forward_alias_checks;
