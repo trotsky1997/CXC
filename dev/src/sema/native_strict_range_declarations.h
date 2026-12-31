@@ -59,8 +59,8 @@ class Declarations {
     };
     std::unordered_map<const FunctionEntity*,Shape> primaries_;
     std::unordered_map<const ClassEntity*,TokenKind> predicates_;
-    bool enabled(const Scope* owner) const {
-        return owner&&owner->kind==ScopeKind::Namespace&&!owner->directives&&!s.summaries_&&
+    bool enabled(const Scope* owner,uint32_t limit=0) {
+        return owner&&owner->kind==ScopeKind::Namespace&&s.isolated_at(owner,limit)&&!s.summaries_&&
             !s.unexpected_enrolled_&&!s.expected_provider_witness_&&!s.allocation_role_&&!s.analyzer_.c_source();
     }
     static const Name* direct(const Expr* e) {
@@ -73,10 +73,11 @@ class Declarations {
         const auto* prefix=n->components[0].identifier;
         if(!prefix||f.find(prefix))return nullptr;
         for(const auto* scope=f.block;scope!=s.graph_.global;scope=scope->parent)
-            if(!scope||!s.step(n->location)||scope->directives||s.graph_.names.find(scope,prefix))return nullptr;
+            if(!s.isolated_at(scope,f.fn->definition_ordinal)||!s.step(n->location)||
+               s.graph_.names.find(scope,prefix))return nullptr;
         const auto* scope=s.graph_.global;
         for(unsigned i=0;i<n->components.size-names;++i) {
-            scope=s.invoke_namespace(scope,n->components[i]);
+            scope=s.invoke_namespace(scope,n->components[i],f.fn->definition_ordinal);
             if(!scope)return nullptr;
         }
         return scope;
@@ -311,11 +312,11 @@ public:
         return true;
     }
     bool declaration(const TemplateDecl& t,const Scope* owner) {
-        if(!enabled(owner)||!t.parameters||t.parameters->parameters.empty()||t.parameters->parameters.size>4||
+        if(!t.parameters||t.parameters->parameters.empty()||t.parameters->parameters.size>4||
            !t.declaration||t.declaration->kind!=DeclKind::Function||!s.step(t.location))return false;
         const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
         auto f=make_frame(s.function(d.declared));
-        if(!ready(f,t,d,owner,false))return false;
+        if(!f.fn||!enabled(owner,f.fn->definition_ordinal)||!ready(f,t,d,owner,false))return false;
         if(!search(f,d.body.body)&&!check_body(f,d.body.body))return false;
         if(nonempty(f,d.body.body->items))nonempty_.insert(f.fn);
         if(f.pair) {

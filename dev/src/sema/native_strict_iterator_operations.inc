@@ -149,7 +149,7 @@
     // The analyzer does not resolve dependent calls. For the one permitted
     // non-dependent call, check the compiler's builtin registry without
     // asking semantic analysis to declare or instantiate anything.
-    bool iterator_trap(const Stmt* s,const Scope* block) {
+    bool iterator_trap(const Stmt* s,const Scope* block,uint32_t limit=0) {
         const auto* e=iterator_statement(s);
         if(!e||e->kind!=ExprKind::Call||e->facts)return false;
         const auto& call=static_cast<const CallExpr&>(*e);
@@ -159,7 +159,8 @@
         GnuBuiltinEntry info{};
         if(!FindGnuBuiltin(id->spelling,id->length,info)||info.builtin!=GnuBuiltin::Trap)return false;
         for(const auto* scope=block;scope!=graph_.global;scope=scope->parent)
-            if(!scope||!step(e->location)||scope->directives||graph_.names.find(scope,id))return false;
+            if(!isolated_at(scope,limit)||!step(e->location)||graph_.names.find(scope,id))return false;
+        if(limit&&!isolated_at(graph_.global,limit))return false;
         const auto* g=graph_.names.find(graph_.global,id);
         if(!g)return true;
         const auto* list=g->functions;

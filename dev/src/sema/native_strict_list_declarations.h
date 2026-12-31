@@ -204,7 +204,7 @@ class ListDeclarations {
         const auto* w=decl.specifier.kind==DeclSpecKind::Class?decl.specifier.class_specifier:nullptr;
         if(view_.cls||!w||w->members.size!=15||w->key!=TokenKind::KW_CLASS)return false;
         const auto* c=s.inert_record_primary(t,owner,w,1,false,TokenKind::KW_CLASS);
-        if(!c||!Audit::descriptor(s.analyzer_,c)||!c->user_declared_constructor||c->empty||!c->not_aggregate||
+        if(!c||!s.isolated_at(owner,c->templ->definition_ordinal)||!Audit::descriptor(s.analyzer_,c)||!c->user_declared_constructor||c->empty||!c->not_aggregate||
            c->member_count!=2||!c->members||c->members->next!=c->last_member||!c->last_member||
            c->last_member->next)return false;
         View v{c};const auto& m=w->members;
@@ -251,7 +251,7 @@ class ListDeclarations {
         if(compare) {
             const auto* guard=s.inert_branch(items[0]);
             if(!guard||!access(operand(guard->condition.expression,TokenKind::OP_LNOT),arg,view_.size)||
-               !s.iterator_trap(guard->then_branch,scope))return false;
+               !s.iterator_trap(guard->then_branch,scope,f->definition_ordinal))return false;
             value=operand(value,TokenKind::OP_STAR);
         }
         if(!value||value->kind!=ExprKind::Call||value->facts)return false;
@@ -266,15 +266,15 @@ class ListDeclarations {
         if(n->components.size==1)return f->owner==view_.cls->owner;
         if(n->components.size!=2)return false;
         const auto* prefix=n->components[0].identifier;
-        if(!prefix||s.invoke_namespace(s.graph_.global,n->components[0])!=view_.cls->owner)return false;
+        if(!prefix||s.invoke_namespace(s.graph_.global,n->components[0],f->definition_ordinal)!=view_.cls->owner)return false;
         for(const auto* scope=f->scope;scope!=s.graph_.global;scope=scope->parent)
-            if(!scope||!s.step(n->location)||scope->directives||s.graph_.names.find(scope,prefix))return false;
+            if(!s.isolated_at(scope,f->definition_ordinal)||!s.step(n->location)||s.graph_.names.find(scope,prefix))return false;
         return true;
     }
     bool observe(const TemplateDecl& t,const Scope* owner) {
         const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
         const auto* b=d.declared;const auto* f=s.function(b);
-        if(!f||f->owner!=owner||!f->name||!f->is_constexpr||f->is_consteval||!f->templated||f->member||
+        if(!f||f->owner!=owner||!s.isolated_at(owner,f->definition_ordinal)||!f->name||!f->is_constexpr||f->is_consteval||!f->templated||f->member||
            f->instantiated||f->primary||PatternOf(f)||ArgumentsOf(f)||f->explicit_specialization||
            f->explicit_instantiation||f->extern_instantiation||f->instantiation!=FactState::NotStarted||
            !f->defined||f->unanalyzed_body||f->definition_location!=d.location+1||!f->inline_member||!f->is_inline||
@@ -353,7 +353,7 @@ class ListDeclarations {
 public:
     explicit ListDeclarations(Source& source):s(source) {}
     bool declaration(const TemplateDecl& t,const Scope* owner) {
-        if(!owner||owner->kind!=ScopeKind::Namespace||owner->directives||!t.parameters||TemplateConstraint(t)||
+        if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||TemplateConstraint(t)||
            t.kind!=DeclKind::Template||!t.declaration||s.summaries_||s.unexpected_enrolled_||
            s.expected_provider_witness_||s.allocation_role_||s.analyzer_.c_source())return false;
         if(t.declaration->kind==DeclKind::Class)return descriptor(t,owner);

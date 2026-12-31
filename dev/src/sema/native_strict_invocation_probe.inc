@@ -2,14 +2,15 @@
 // A nullary, namespace-qualified T&& prototype used only in an unevaluated
 // call expression. Both the substituted condition and the selected alias
 // must spell the exact same operation on the same parameter positions.
-    const Scope* invoke_namespace(const Scope* lexical,const NameComponent& name) {
-        if(!invoke_component(name,0)||!lexical||lexical->directives)return nullptr;
+    const Scope* invoke_namespace(const Scope* lexical,const NameComponent& name,uint32_t limit=0) {
+        if(!invoke_component(name,0)||!isolated_at(lexical,limit))return nullptr;
         const auto* e=graph_.names.find(lexical,name.identifier);
         const auto* b=e?e->type:nullptr;
         if(!b||b->kind!=BindingKind::Namespace||b->introduced_by_using||b->declared_in!=lexical||
-           b->name!=name.identifier||!b->entity||b->entity->kind!=EntityKind::Namespace)return nullptr;
+           b->name!=name.identifier||(limit&&(!b->ordinal||b->ordinal>limit))||
+           !b->entity||b->entity->kind!=EntityKind::Namespace)return nullptr;
         const auto* ns=static_cast<const NamespaceEntity*>(b->entity);
-        return !ns->is_inline&&!ns->inline_members&&ns->scope&&ns->scope->parent==lexical&&
+        return !ns->is_inline&&nominations_after(ns->inline_members,limit)&&ns->scope&&ns->scope->parent==lexical&&
             ns->scope->entity==ns?ns->scope:nullptr;
     }
     const FunctionEntity* invocation_operand(const Expr* expr,const Scope* scope,const Identifier* id) {

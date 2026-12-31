@@ -1484,6 +1484,23 @@ class Check {
         ++out_.lookup_identity_checks;
         return true;
     }
+    // A later inline namespace also leaves an implicit using-directive
+    // in its enclosing scope. It cannot change point-of-definition
+    // lookup. Use the same declaration ordinals as NameLookup::limit.
+    // No limit means no exemption. Local directives, visible entries,
+    // incomplete records and exhausted work remain conservative failures.
+    bool nominations_after(const NamespaceList* list,uint32_t limit) {
+        if(!list)return true;
+        if(!limit||limit>graph_.bindings)return false;
+        for(const auto* n=list;n;n=n->next)
+            if(!step(UINT32_MAX)||!n->scope||n->scope->kind!=ScopeKind::Namespace||
+               n->ordinal<=limit||n->ordinal>graph_.bindings)return false;
+        return true;
+    }
+    bool isolated_at(const Scope* scope,uint32_t limit) {
+        return scope&&(!scope->directives||(scope->kind==ScopeKind::Namespace&&
+            nominations_after(scope->directives,limit)));
+    }
     static bool plain_name(const Name* n) {
         if(!n || n->components.empty() || n->dependent_qualifier)return false;
         for(const auto& part:n->components)

@@ -161,6 +161,11 @@ def compile_probe(check, label, text, reject=False):
     issues = [r for r in rows if r.get("code") == "CXN0001" and r.get("unsupported")]
     if reject:
         require(issues and not summary["accepted"] and not obj.exists(), label)
+        if label == "earlier-descriptor":
+            require(any(Path(x["file"]).name == "initializer_list" for x in issues), issues)
+        if label == "between-overloads":
+            require(all(Path(x["file"]) == path and x["line"] > text.splitlines().index(
+                "inline namespace later {}") + 1 for x in issues), issues)
         if label in {"implicit", "unevaluated", "searched"}:
             require(any("specialization outside checked iterator range" in i["message"] for i in issues), label)
         if label == "public-consumer":
@@ -202,7 +207,28 @@ def compile_probe(check, label, text, reject=False):
     check.link_and_run(label + "-strict-run", [obj])
 
 
+def declaration_points(check):
+    # Empty inline namespaces also inject implicit using-directives.
+    # Point-of-definition does not move when their scopes reopen later.
+    def extension(name):
+        return "namespace " + name + " { inline namespace late {} }\n"
+
+    ranking, token = extension("ranking"), extension("token")
+    observer = extension("std")  # model a later library inline namespace, with no declarations
+    compile_probe(check, "later-descriptor", LIST + observer + MAIN)
+    compile_probe(check, "later-search", RANGE + SEARCH + token + MAIN)
+    compile_probe(check, "later-reduction", RANGE + LIST + REDUCTION + ranking + MAIN)
+    compile_probe(check, "earlier-descriptor", observer + LIST + MAIN, reject=True)
+    compile_probe(check, "earlier-search", RANGE + token + SEARCH + MAIN, reject=True)
+    compile_probe(check, "earlier-reduction", RANGE + LIST + ranking + REDUCTION + MAIN, reject=True)
+    compile_probe(check, "mixed-order", RANGE + token + SEARCH + token.replace("late", "newer") + MAIN, reject=True)
+    split = changed(SEARCH, "template<class A,class B>\n", "inline namespace later {}\ntemplate<class A,class B>\n")
+    compile_probe(check, "between-overloads", RANGE + split + MAIN, reject=True)
+    compile_probe(check, "later-demand", LIST + observer + "int probe(decltype(&std::begin<int>));\n" + MAIN, reject=True)
+
+
 def run(check):
+    declaration_points(check)
     compile_probe(check, "descriptor", LIST + MAIN)
     compile_probe(check, "together", RANGE + LIST + MAIN)
     compile_probe(check, "custom", LIST + RANGE + REDUCTION + SEARCH + MAIN)
