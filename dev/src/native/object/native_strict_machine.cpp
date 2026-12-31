@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_parser_plan.h"
 #include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
@@ -277,6 +278,7 @@ struct PairFrame {
 };
 
 #include "native/object/native_strict_arithmetic_machine.inc"
+#include "native/object/native_strict_parser_machine.inc"
 
 class Validator {
     const ObjectFile& object_;
@@ -666,8 +668,11 @@ class Validator {
 public:
     Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation)
         :object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls),allocation_(allocation){}
-    NativeStrictMachineResult run() {
+    NativeStrictMachineResult run(const NativeStrictParserMachinePlan* parser=nullptr) {
         if(!check_object()||!check_ranges())return std::move(out_);
+        if(parser&&(tls_||division_symbols_||allocation_||!parser_roles(object_,ranges_,*parser))) {
+            reject("invalid native parser machine roles or identities");return std::move(out_);
+        }
         if(tls_)for(const auto& e:*tls_) {
             if(!e.object_symbol||e.object_symbol>=object_.symbols.size()||object_.symbols[e.object_symbol].type!=SymbolType::Tls||
                (!e.reads&&!e.writes)||!tls_remaining_.emplace((uint64_t(e.function)<<32)|e.object_symbol,e).second) {
@@ -685,7 +690,14 @@ public:
                 if(ri<relocs.size()&&relocs[ri]->offset<range->offset) {
                     reject("native machine relocation in executable padding",range->object_symbol,relocs[ri]->offset);return std::move(out_);
                 }
-                if(!function(sec,*range,relocs,ri))return std::move(out_);
+                if(parser) {
+                    ParserReadback reader(object_,*parser,*range,relocs,symbols_,out_,ri);
+                    if(!reader.run()) {
+                        reject("native parser code differs from the checked role or transfers",
+                               range->object_symbol,reader.offset());
+                        return std::move(out_);
+                    }
+                } else if(!function(sec,*range,relocs,ri))return std::move(out_);
                 at=range->offset+range->size;
             }
             if(!pad(sec,at,sec.size))return std::move(out_);
@@ -702,6 +714,10 @@ public:
         return std::move(out_);
     }
 };
+}
+NativeStrictMachineResult ValidateNativeStrictParserMachine(const object::ObjectFile& object,
+    const std::vector<MachineFunctionRange>& ranges,const NativeStrictParserMachinePlan& plan) {
+    return Validator(object,ranges,nullptr,nullptr,nullptr).run(&plan);
 }
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
                                                        const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation) {
