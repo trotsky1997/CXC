@@ -20,6 +20,7 @@
 #include "sema/integral_arithmetic.h"
 #include "syntax/ast.h"
 #include "lex/identifier_table.h"
+#include "sema/string_literals.h"
 #include "lex/gnu_builtins.h"
 #include <string_view>
 
@@ -729,7 +730,8 @@ class Check {
     void check_inert_demands() {
         interfaces_.finish();
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
-           !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches())return;
+           !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
+           !audit_dormant_text())return;
         forwards_.finish();
         if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
@@ -1356,6 +1358,7 @@ class Check {
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_dormant_search.inc"
+#include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3314,7 +3317,7 @@ class Check {
                     break;
                 }
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
-                   dormant_search(f,entity,item.lexical))break;
+                   dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||

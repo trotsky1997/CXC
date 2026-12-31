@@ -105,6 +105,9 @@ struct NativeStrictScopeResult
     // An exact, closed family of checked but non-executable definitions.
     std::vector<const FunctionEntity*> dormant_searches;
     std::size_t dormant_search_edges=0;
+    std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees;
+    std::vector<const VariableEntity*> dormant_text_tables;
+    std::size_t dormant_text_calls=0,dormant_text_literals=0;
     std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;
     std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;

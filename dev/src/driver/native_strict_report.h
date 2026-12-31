@@ -263,6 +263,8 @@ struct NativeStrictReport {
     std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
+    std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
+    std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
         static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
         static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
@@ -417,6 +419,11 @@ struct NativeStrictReport {
         initialized_functions == functions &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
+        ((!dormant_text_functions&&!dormant_text_tables&&!dormant_text_calls&&!dormant_text_literals&&
+          !dormant_text_not_lowered&&!dormant_text_tables_not_lowered&&!dormant_text_callees_not_lowered)||
+         (!empty_translation_unit&&dormant_text_functions==3&&dormant_text_tables==2&&dormant_text_calls==4&&
+          dormant_text_literals>=7&&dormant_text_literals<=195&&dormant_text_not_lowered==3&&
+          dormant_text_tables_not_lowered==2&&dormant_text_callees_not_lowered==2)) &&
         functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
@@ -1182,6 +1189,13 @@ struct NativeStrictReport {
             << ",\"dormantSearchFunctions\":" << dormant_search_functions
             << ",\"dormantSearchEdges\":" << dormant_search_edges
             << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered
+            << ",\"dormantTextFunctions\":" << dormant_text_functions
+            << ",\"dormantTextTables\":" << dormant_text_tables
+            << ",\"dormantTextCalls\":" << dormant_text_calls
+            << ",\"dormantTextLiterals\":" << dormant_text_literals
+            << ",\"dormantTextNotLowered\":" << dormant_text_not_lowered
+            << ",\"dormantTextTablesNotLowered\":" << dormant_text_tables_not_lowered
+            << ",\"dormantTextCalleesNotLowered\":" << dormant_text_callees_not_lowered
             << ",\"byteServiceClassChecks\":" << byte_service_class_checks
             << ",\"byteServiceDeclarationChecks\":" << byte_service_declaration_checks
             << ",\"staticMemberClassChecks\":" << static_member_class_checks

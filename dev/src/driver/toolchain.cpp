@@ -2661,6 +2661,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
             std::vector<const sema::FunctionEntity*> dormant_searches;
+            std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
+            std::vector<const sema::VariableEntity*> dormant_text_tables;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
@@ -3231,6 +3233,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
+                dormant_text=std::move(result.dormant_text_functions);
+                dormant_text_tables=std::move(result.dormant_text_tables);
+                dormant_text_callees=std::move(result.dormant_text_callees);
+                strict->dormant_text_functions+=dormant_text.size();
+                strict->dormant_text_tables+=dormant_text_tables.size();
+                strict->dormant_text_calls+=result.dormant_text_calls;
+                strict->dormant_text_literals+=result.dormant_text_literals;
                 static_member_calls=std::move(result.static_member_calls);
                 strict->enum_bitwise_declaration_checks+=result.enum_bitwise_declaration_checks;
                 strict->byte_bridge_declaration_checks+=result.byte_bridge_declaration_checks;
@@ -3376,6 +3385,28 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             lowering_phase.finish();
             if(isolated&&lowering.existing_function_symbol(isolated)!=lowir::kNoId)
                 invocation.recheck->proof.reject("lowered-symbol");
+            if(strict&&(!dormant_text.empty()||!dormant_text_tables.empty()||!dormant_text_callees.empty())) {
+                // No demand, including a lowered reference without a body,
+                // may cross this non-executable query boundary.
+                bool closed=dormant_text.size()==3&&dormant_text_tables.size()==2&&dormant_text_callees.size()==2&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                for(const auto* list:{&dormant_text,&dormant_text_callees})
+                    for(const auto* f:*list)
+                        if(!f||!unique.insert(f).second||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                            closed=false;
+                for(const auto& d:emitted)if(unique.count(d.entity))closed=false;
+                for(const auto* v:dormant_text_tables)
+                    if(!v||lowering.existing_variable_symbol(v)!=lowir::kNoId)closed=false;
+                if(!closed||dormant_text_tables[0]==dormant_text_tables[1]) {
+                    strict->findings.push_back({"CXN0001","dormant text query materialized or open",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_text_not_lowered+=dormant_text.size();
+                strict->dormant_text_tables_not_lowered+=dormant_text_tables.size();
+                strict->dormant_text_callees_not_lowered+=dormant_text_callees.size();
+            }
             if(strict&&!dormant_searches.empty()) {
                 // Observe while both the typed graph and the lowering symbol
                 // table live. Even a symbol without an emitted body is a use.

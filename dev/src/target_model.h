@@ -234,6 +234,8 @@ inline const char* lowir_spelling(Target target)
 {
 	static const char* const names[] = { "linux", "macos", "wasm32", "wasi", "emscripten", "aarch64", "arm64_macos",
 		"i386", "wasm64" };
+	if (static_cast<unsigned>(target) >= sizeof(names) / sizeof(names[0]))
+		return "";
 	return names[static_cast<unsigned>(target)];
 }
 
