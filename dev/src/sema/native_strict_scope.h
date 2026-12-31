@@ -85,6 +85,7 @@ struct NativeStrictScopeResult
     std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<const VariableEntity*> value_only_constants;
+    std::vector<const VariableEntity*> unmaterialized_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;
@@ -98,6 +99,7 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictArrayViewRead> array_view_reads;
     std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;
     std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;

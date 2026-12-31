@@ -43,6 +43,7 @@ struct NativeStrictReport {
     std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
     std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;
     std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
@@ -539,6 +540,9 @@ struct NativeStrictReport {
             << ",\"inertValueDemandChecks\":" << inert_value_demand_checks
             << ",\"typeOnlyVoidPackAliasChecks\":" << type_only_void_pack_alias_checks
             << ",\"typeOnlyForwardAliasChecks\":" << type_only_forward_alias_checks
+            << ",\"numericTraitClasses\":" << numeric_trait_classes
+            << ",\"numericTraitValues\":" << numeric_trait_values
+            << ",\"numericTraitFunctions\":" << numeric_trait_functions
             << ",\"typeOnlyTemplateChecks\":" << type_only_template_checks
             << ",\"typeOnlyTemplateAliasChecks\":" << type_only_template_alias_checks
             << ",\"typeOnlySelectorEmptyPrimaryChecks\":" << type_only_selector_empty_primary_checks

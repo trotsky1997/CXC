@@ -485,6 +485,7 @@ class Check {
 #include "sema/native_strict_default_probe.inc"
 #include "sema/native_strict_integral_guard.inc"
 #include "sema/native_strict_integral_projection.inc"
+#include "sema/native_strict_numeric_traits.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -619,7 +620,7 @@ class Check {
     void check_inert_demands() {
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_integral_guards()||!audit_inert_functions())return;
-        if(deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node) {
@@ -630,6 +631,9 @@ class Check {
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                if(numeric_methods_.contains(f)&&!static_scalar_members_.contains(f)) {
+                    unknown(UINT32_MAX,"runtime use of a declaration-only numeric trait");return;
+                }
                 if(deferred_byte_operations_.contains(f)) {
                     unknown(UINT32_MAX,"byte operation demand lacks a checked pointer extent or value proof");return;
                 }
@@ -2235,6 +2239,7 @@ class Check {
                 const auto* entity=named(e);
                 if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
                 if(!summaries_&&type_only_trivial_copy_forward_value(e))break;
+                if(numeric_read(e,entity))break;
                 if(namespace_constants_.contains(entity)) {
                     if(!constant_read(e,entity))unknown(e->location,"namespace constant requires an exact scalar value read");
                     break;
@@ -2283,6 +2288,12 @@ class Check {
             case ExprKind::Cast:{
                 const auto& cast=static_cast<const CastExpr&>(*e);
                 const auto before=out_.findings.size();
+                if(function_&&numeric_methods_.contains(function_)&&static_scalar_members_.contains(function_)&&
+                   !constant_initializer&&cast.cast==TokenKind::KW_STATIC_CAST&&
+                   same_type(e->facts->type,result_)&&plain_prvalue(e)&&numeric_bound(cast.operand)) {
+                    ++out_.constant_value_checks;
+                    break;
+                }
                 if(constant_initializer||!checked_wide_narrowing(cast)) {
                     if(out_.findings.size()==before)
                         unknown(e->location,"cast outside checked direct LP64 narrowing scope");
@@ -3177,6 +3188,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !numeric_template(td,item.lexical)&&
                     !inert_shape_predicate(td,item.lexical)&&
                     !integral_guard_declaration(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&

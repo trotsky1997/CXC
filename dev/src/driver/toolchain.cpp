@@ -2323,6 +2323,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<const sema::VariableEntity*> value_only_constants;
+            std::vector<const sema::VariableEntity*> unmaterialized_constants;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
             std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
@@ -2692,6 +2693,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->inert_value_demand_checks+=result.inert_value_demand_checks;
                 strict->type_only_void_pack_alias_checks+=result.type_only_void_pack_alias_checks;
                 strict->type_only_forward_alias_checks+=result.type_only_forward_alias_checks;
+                strict->numeric_trait_classes+=result.numeric_trait_classes;
+                strict->numeric_trait_values+=result.numeric_trait_values;
+                strict->numeric_trait_functions+=result.numeric_trait_functions;
                 strict->type_only_template_checks+=result.type_only_template_checks;
                 strict->type_only_template_alias_checks+=result.type_only_template_alias_checks;
                 strict->type_only_selector_empty_primary_checks+=result.type_only_selector_empty_primary_checks;
@@ -2829,6 +2833,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
                 value_only_constants=std::move(result.value_only_constants);
+                unmaterialized_constants=std::move(result.unmaterialized_constants);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
                 strict->lexical_loan_ends+=result.lexical_loan_ends;
@@ -3802,6 +3807,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 auto object_error=[&](const char* reason) {
                     strict->findings.push_back({"CXN0001",reason,path,0,0,true});
                 };
+                for(const auto* v:unmaterialized_constants)
+                    if(lowering.existing_variable_symbol(v)!=lowir::kNoId)
+                        object_error("declaration-only numeric trait acquired a physical symbol");
                 for(const auto* v:value_only_constants)
                     if(!strict_constant_initializer(program,lowering.existing_variable_symbol(v),
                             v->type->fundamental==FundamentalType::UnsignedInt,uint32_t(v->value.bits),*strict))

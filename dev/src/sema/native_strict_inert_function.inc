@@ -64,7 +64,10 @@
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
-        if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(!audit_numeric_traits()) {
+            unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
+        }
+        if(numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         for(const auto& [primary,projection]:enum_selectors_) {
             const auto loc=primary->templ->definition->location;
@@ -143,7 +146,7 @@
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
-            return valid_traits&&valid_guard&&valid_shape;
+            return valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,
                                                      budget_,selected,probe,instance,check_traits)) {
