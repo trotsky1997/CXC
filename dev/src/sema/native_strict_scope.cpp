@@ -1271,6 +1271,7 @@ class Check {
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
+#include "sema/native_strict_pair_source.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3602,6 +3603,14 @@ public:
                 continue;
             }
             if(out_.findings.empty()&&grouped_caller_function_source(f,definition))continue;
+            if(!summaries_&&!pair_records_.empty()&&type->param_count) {
+                if(const auto* cls=pair_record(type->params[0])) {
+                    if(!pair_body(f,definition,cls))
+                        unknown(definition.loc,"by-value record body lacks closed parameter, field, call or return proof");
+                    else out_.checked_pair_functions.push_back(f);
+                    continue;
+                }
+            }
             const auto admitted_value=[&](const Type* t,bool allow_void=false) {
                 return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&(wide_unsigned(t)||wide_signed(t)));
             };
