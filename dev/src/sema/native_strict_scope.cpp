@@ -1697,6 +1697,7 @@ class Check {
         ++out_.static_member_class_checks;out_.static_member_declaration_checks+=methods.size();
         return true; // No object layout or class_shapes_ admission.
     }
+#include "sema/native_strict_class_completion.inc"
     bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
         if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
            !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
@@ -3542,6 +3543,7 @@ class Check {
                 break;
             }
             case DeclKind::Class:
+                observe_completed_class(static_cast<const ClassDecl&>(*d),item.lexical);
                 if(!string_access_decl(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !sc_declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3551,6 +3553,7 @@ class Check {
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !multibyte_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !completed_class_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !algorithm_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !access_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3685,6 +3688,7 @@ class Check {
                     !wide_string_template(td,item.lexical)&&
                     !string_template(td,item.lexical)&&
                     !stream_template(td,item.lexical)&&
+                    !stream_projection_definition(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
                     !view_template(td,item.lexical)&&
@@ -4001,6 +4005,7 @@ public:
         }
         prepare_expected_provider_unexpected(tree);
         collect(tree);
+        finish_class_completions();
         if(expected_provider_unexpected_&&(out_.expected_provider_unexpected_primaries!=1||
            out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections!=2))
             unknown(UINT32_MAX,"expected provider unexpected declaration reconciliation failed");

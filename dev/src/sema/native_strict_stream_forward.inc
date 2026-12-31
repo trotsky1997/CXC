@@ -89,6 +89,7 @@
         struct Head {
             const ClassEntity* alias[2]{};
             unsigned keys[2]{};
+            bool projection=false;
         };
         struct Requests {
             const ClassEntity* primary=nullptr;
@@ -100,13 +101,16 @@
         } policy[2];
         std::unordered_map<const ClassEntity*,Head> heads;
     } streams_;
+#include "sema/native_strict_stream_completion.inc"
     bool stream_forward_declaration(const TemplateDecl& t,const ClassEntity* cls) {
         const auto* f=cls->templ;
         const auto* h=f->head;
         // All heads form the same dependent policy. The next request
         // would saturate its repeat counter and lose exactness.
-        if(streams_.heads.size()>=UINT8_MAX||cls->key!=TokenKind::KW_CLASS||cls->scope||cls->complete||
-           cls->layout!=FactState::NotStarted||f->definition||f->definition_parameters||f->dependent||
+        const bool completion=f->definition&&stream_paired_primary(cls);
+        if(streams_.heads.size()>=UINT8_MAX||cls->key!=TokenKind::KW_CLASS||
+           (!completion&&(cls->scope||cls->complete||f->definition||f->definition_parameters))||
+           cls->layout!=FactState::NotStarted||f->dependent||
            f->partial_positions||f->partials||h->count<2||h->count>3)return false;
         const ClassEntity* defaults[2]{};
         const ClassEntity* policies[2]{};
@@ -222,7 +226,8 @@
     }
     bool stream_forward_complete() {
         for(const auto& [c,head]:streams_.heads)
-            if(!step(c->templ->head->ordinal)||head.keys[0]!=3||head.keys[1]!=3)return false;
+            if(!step(c->templ->head->ordinal)||head.keys[0]!=3||head.keys[1]!=3||
+               bool(c->templ->definition)!=head.projection)return false;
         const auto& r=streams_.policy[0];
         if(!r.primary)return true;
         for(unsigned i=0;i<2;++i) {
