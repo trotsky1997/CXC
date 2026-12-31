@@ -77,3 +77,17 @@ python3 -B dev/tests/native_s40strict_inventory_unit.py
 本轮合计 432 项首先拒绝 `cx/native_string_view.hpp` 第 19 行的异常声明。单独包含视图时，对应函数没有调用。在只包含 `<string>` 的对照中，语义分析为 `substr` 记录了一次调用。后续须区分未发射的调用链与实际运行路径。
 
 `4ba02c31` 另行修复了对象模式下的委托构造。未被使用的内联包装函数曾向 ELF 引入无关的外部依赖，导致仅返回 42 的程序无法链接。修复后直接调用、全局初始化、默认实参及显式保留四个样例与原对象逐字节一致。跨单元调用仍需提供定义。无字符串操作的 `<string>` 样例由 13,096 字节减至 2,152 字节。该项为普通编译回归，未计入上述 Strict 生产通过数。
+
+## 全量复查之后的定向验证
+
+`add45d5e` 对应 Linux x86-64 开发驱动 SHA-256 为 `0f1afa6b1ea524490befc23625cce1d66553f98fa70374e9cfb58a5e2c5531b1`。同一份 CX 计划中的 [首个生产动作](https://github.com/trotsky1997/CX/blob/codex/m2-s40strict/docs/drafts/s40strict-cx-production-attempt.md) 已经过数组头，首拒在 `cx/native_span.hpp` 第 14 行。下表列出各项接入时的 Linux 定向用例。各行使用不同开发快照，数量不计入 723 项全图。
+
+| 能力边界 | 可重放用例（位于 `dev/tests`） | 实测结果 |
+|---|---|---|
+| 未调用的数组比较、元组投影和数组转换 | `native_s40strict_extent_comparison_cli.py`、`native_s40strict_extent_projection_cli.py`、`native_s40strict_extent_conversion_cli.py` | 分别 5、8、9 个正向对照，38、32、39 个拒例。最后一组包含未修改的 `<array>` |
+| 比较分类值与空标签 | `native_s40strict_ordering_cli.py` | 4 个程序均链接并返回 42，24 个普通编译合法的拒例和 32 个报告或 ELF 变异均被拒绝 |
+| 位运算的类型约束与函数定义 | `native_s40strict_bit_algorithms_cli.py` | 5 个程序均链接并返回 42，41 个拒例。含完整 `<bit>`，真实调用仍须单独证明 |
+| 空分配器与静态布尔成员 | `native_strict_allocator_declarations_cli.py`、`native_strict_empty_storage_unit.cpp` | 普通和 Strict 对照 53 组。空对象有单字节槽，无可读字段。默认初始化与值初始化分开核对 |
+| 字符串视图片段、填充回调、格式化回调 | `native_s40strict_dormant_view_cli.py`、`native_s40strict_view_writer_cli.py`、`native_s40strict_view_emitter_cli.py` | 分别 5、4、4 个正例与 34、36、43 个源码反例。最后一组在 `37b04299` 验证等价的定长字段，完整十进制转换仍有独立的模板和运算阻塞 |
+
+对象模式中的常量初始化也已移除无关的运行时构造调用。仅包含 `<string>` 并返回 42 的普通对象从 2,152 字节减到 1,784 字节，仍保留 4 个有符号的分类常量和 2 个布尔成员。严格模式下同一样例在 `37b04299` 的首个阻塞点为 `cx/decimal_digits_core.hpp` 的容量参数。
