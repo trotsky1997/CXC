@@ -1,4 +1,5 @@
 #include "lowir_slot_init_partitions.hpp"
+#include "native_strict_pair_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -470,8 +471,15 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
 }
 
 namespace {
+// Only the private typed pair pass below can supply whole-object effects.
+// Each entry denotes the first of two adjacent field facts, never padding.
+struct PairTransfer {
+    std::vector<uint32_t> reads;
+    uint32_t write=kNoId;
+};
 LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
-    const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {})
+    const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {},
+    const std::vector<PairTransfer>* transfers=nullptr)
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
@@ -585,16 +593,19 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 fail("extended operands are unsupported", id);
                 return out;
             }
+            const auto* pair=transfers?&(*transfers)[id]:nullptr;
+            const bool pair_copy=pair&&inst.op==Opcode::CopyObject&&pair->write!=kNoId;
+            const bool pair_return=pair&&inst.op==Opcode::Return&&!pair->reads.empty();
             const bool closed_address = aliases && aliases->address[id];
             const auto closed_owner = aliases ? aliases->read_owner[id] : kNoId;
             const auto written_owner = aliases&&!aliases->write_owner.empty() ? aliases->write_owner[id] : kNoId;
-            if (!closed_address && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
+            if (!closed_address && !pair_copy && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
                 fail("unsupported opcode or possible alias escape", id);
                 return out;
             }
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
-            if (closed_address) address_operand = 0;
+            if (closed_address||pair_return) address_operand = 0;
             else if(aliases&&!aliases->tls_access.empty()&&aliases->tls_access[id]!=kNoId) {
                 address_operand=inst.op==Opcode::Load?0:1;
                 detail::record_slot_tls_use(out.tls_uses,aliases->tls_access[id],inst.op==Opcode::Load);
@@ -672,6 +683,21 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                     else
                         node.kill = access.bit;
                 }
+                if(pair) {
+                    const auto both=[&](uint32_t first,uint64_t& mask) {
+                        if(first>=field_facts.size()||field_facts.size()-first<2||
+                           regions[first].slot!=regions[first+1].slot)return false;
+                        for(unsigned k=0;k<2;++k)if(field_facts[first+k].partition==p)
+                            mask|=field_facts[first+k].bit;
+                        return true;
+                    };
+                    for(auto read:pair->reads)if(!both(read,node.use_mask)) {
+                        fail("pair read lacks both initialization facts",id);return out;
+                    }
+                    if(pair->write!=kNoId&&!both(pair->write,node.kill)) {
+                        fail("pair write lacks both initialization facts",id);return out;
+                    }
+                }
                 if(aliases) for(auto owner:aliases->call_reads[id]) {
                     if(owner>=facts.size()||!facts[owner].bit) {fail("readonly call owner lacks initialization fact",id);return out;}
                     if(facts[owner].partition==p)node.use_mask|=facts[owner].bit;
@@ -742,6 +768,8 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
     return out;
 }
 } // namespace
+
+#include "native_strict_pair_lowir.inc"
 
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
