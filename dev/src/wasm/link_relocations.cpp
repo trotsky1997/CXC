@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "backend/options.h"
+
 namespace wasm {
 
 bool Linker::synthetic_data(const std::string& name, uint32_t& value) const

@@ -4,6 +4,8 @@
 #include "sema/native_expected_projection_plan.h"
 #include "sema/analyzer.h"
 
+#include <algorithm>
+
 #include "sema/aggregates.h"
 #include "sema/c_initializer.h"
 #include "sema/conversions.h"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lowir/types.h"
 #include "wasm/mir.h"
 
 namespace wasm {

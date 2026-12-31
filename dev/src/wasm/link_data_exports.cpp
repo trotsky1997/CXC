@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "backend/options.h"
+
 namespace wasm {
 
 bool Linker::request_section_boundary(const std::string& name)

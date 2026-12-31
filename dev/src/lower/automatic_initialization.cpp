@@ -1,5 +1,7 @@
 #include "lower/function_lowering.h"
 
+#include <algorithm>
+
 #include "sema/analyzer.h"
 
 namespace lower {

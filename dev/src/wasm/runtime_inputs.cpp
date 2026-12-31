@@ -1,5 +1,7 @@
 #include "wasm/object.h"
 
+#include "backend/options.h"
+
 namespace wasm {
 
 void add_runtime_inputs(LinkInputs& inputs, const backend::Options& options)

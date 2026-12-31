@@ -1,5 +1,7 @@
 #include "native/object/host_unwind.h"
 
+#include "native/x86/emitter.h"
+
 namespace native {
 
 namespace {

@@ -1,5 +1,7 @@
 #include "lower/function_lowering.h"
 
+#include <algorithm>
+
 #include "sema/conversions.h"
 
 // The synthesized bodies of defaulted copy and move constructors and

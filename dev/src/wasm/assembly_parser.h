@@ -2,6 +2,7 @@
 
 #include <map>
 
+#include "lowir/instruction.h"
 #include "preprocess/tokens/pp_token_cursor.h"
 #include "wasm/object.h"
 

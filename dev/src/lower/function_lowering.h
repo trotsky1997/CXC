@@ -1,9 +1,9 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 #include <vector>
 
+#include "lowir/builder.h"
 #include "lower/program_lowering.h"
 #include "sema/integral_arithmetic.h"
 
@@ -1125,7 +1125,12 @@ private:
 	void open_deferred_region();
 	void temporary_done(bool list = false);
 	void region_event();
-	bool chain_empty() const { return cleanups_.size() <= std::max(segment_floor_, region_floor()); }
+	bool chain_empty() const
+	{
+		// Cleanups in this chain must be above both floors.
+		const size_t region = region_floor();
+		return cleanups_.size() <= (segment_floor_ < region ? region : segment_floor_);
+	}
 	void begin_call(bool throws);
 	void note_call_arguments(const sema::FunctionEntity* function, const syntax::Slice<syntax::Expr*>& written);
 	void end_call(bool throws);

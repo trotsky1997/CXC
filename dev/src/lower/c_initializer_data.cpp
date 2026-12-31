@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "lowir/builder.h"
 #include "lowir/literals.h"
 #include "sema/aggregates.h"
 #include "sema/c_initializer.h"

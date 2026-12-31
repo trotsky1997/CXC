@@ -1,8 +1,20 @@
 #pragma once
 
-#include "wasm/module.h"
+#include <utility>
+
+#include "wasm/bytes.h"
+#include "wasm/mir.h"
+
+namespace backend {
+struct Options;
+}
+namespace lowir {
+struct Program;
+}
 
 namespace wasm {
+
+struct Module;
 
 struct ObjectSymbol
 {

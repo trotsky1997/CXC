@@ -9,8 +9,7 @@
 #include <vector>
 
 #include "abi/itanium/abi_encoder.h"
-#include "lowir/builder.h"
-#include "lowir/text_writer.h"
+#include "lowir/program.h"
 #include "sema/semantic_unit.h"
 #include "support/flat_map.h"
 #include "support/pointer_map.h"

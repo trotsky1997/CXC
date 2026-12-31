@@ -1,4 +1,4 @@
-#include "wasm/validation.h"
+#include "wasm/module.h"
 
 namespace wasm {
 

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "wasm/encoder.h"
+
 namespace wasm {
 
 bool Linker::runtime_global(ObjectRef ref, uint32_t& index) const

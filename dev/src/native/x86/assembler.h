@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <vector>
 
-#include "native/mir/mir.h"
+#include "native/mir/registers.h"
 
 // x86-64 instruction encoding: prefixes, REX, opcode, ModRM/SIB,
 // displacement and immediate, with local labels (resolved per function)
 // and symbol fixups (resolved by the image after layout).
 namespace native {
+
+using namespace mir_model;
 
 // A RIP-relative or absolute reference to an image symbol, patched after
 // layout. `end` is the distance from the patched field to the end of its

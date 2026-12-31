@@ -1,6 +1,6 @@
 #include "wasm/object_reader.h"
 
-#include "wasm/validation.h"
+#include "wasm/module.h"
 
 namespace wasm {
 
