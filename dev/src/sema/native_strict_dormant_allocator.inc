@@ -158,10 +158,17 @@
         if(cast.cast!=TokenKind::KW_STATIC_CAST||!cast.operand||cast.operand->kind!=ExprKind::Unary||
            !name||!plain_name(name)||name->global||name->components.size!=2)return false;
         const auto& minus=static_cast<const UnaryExpr&>(*cast.operand);
-        const auto* api=invoke_namespace(graph_.global,name->components[0],UINT32_MAX);
+        // A later anonymous namespace also nominates its members at
+        // global scope. Only directives visible at this definition can
+        // affect the qualifier of the non-dependent size type.
+        const auto point=f->definition_ordinal;
+        if(!point||point>graph_.bindings)return false;
+        const auto* api=invoke_namespace(graph_.global,name->components[0],point);
         const auto* e=api?graph_.names.find(api,name->last().identifier):nullptr;
         const auto* a=e?e->type:nullptr;
-        if(!a||a->kind!=BindingKind::TypeAlias||a->declared_in!=api||!same_type(a->type,f->type->element)||
+        if(!a||a->kind!=BindingKind::TypeAlias||a->declared_in!=api||!a->ordinal||a->ordinal>point||
+           !isolated_at(api,point)||!element_namespace(f->scope,name,api,1,1,point)||
+           !same_type(a->type,f->type->element)||
            minus.op!=TokenKind::OP_MINUS||!expected_literal(minus.operand,"1"))return false;
         alloc_.limit=f;alloc_.detail=scope;alloc_.api=api;
         return true;

@@ -28,7 +28,9 @@ def main():
     cases = (("diag-first", diag + alloc, []), ("diag-last", alloc + diag, []),
              ("span-first", span + owner, place), ("span-last", owner + span, place),
              ("ranges-first", ranges + owner, objects), ("ranges-last", owner + ranges, objects),
-             ("combined", full, place + ["_ZSt7nullopt"]))
+             ("combined", full, place + ["_ZSt7nullopt"]),
+             ("later-implicit", alloc + "namespace {}\n", []),
+             ("remapped", alloc + '#line 1 "earlier.cpp"\nnamespace {}\nnamespace {}\n', []))
     for name, src, tags in cases:
         obj, s, _ = check.compile_source(name, src + MAIN)
         require(checked_float_predicates(s) and checked_unique_declarations(s) and
@@ -58,7 +60,9 @@ def main():
     )
     for i, suffix in enumerate(additions):
         reject(check, f"extra-{i}", (span + owner if i % 2 else owner + span) + suffix + MAIN)
-    print(len(cases), "allocator compositions,", len(additions), "ordinary-compiled refusals")
+    for i, prefix in enumerate(("namespace {}\n", '#line 999999 "later.cpp"\nnamespace {}\n')):
+        reject(check, f"prior-{i}", prefix + alloc + MAIN)
+    print(len(cases), "allocator compositions,", len(additions) + 2, "ordinary-compiled refusals")
 
 
 if __name__ == "__main__":
