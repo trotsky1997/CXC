@@ -263,6 +263,8 @@ struct NativeStrictReport {
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
     std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
+    std::size_t dormant_predicates=0,dormant_predicates_not_lowered=0;
+    std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
     std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
     std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
@@ -446,6 +448,11 @@ struct NativeStrictReport {
         initialized_functions == functions &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
+        (!empty_translation_unit||!dormant_predicates) &&
+        dormant_predicates==dormant_predicates_not_lowered&&dormant_guarded_reads%2==0&&
+        dormant_predicates==dormant_enum_unions+dormant_guarded_reads/2&&
+        dormant_enum_points+dormant_enum_ranges>=2*dormant_enum_unions&&
+        dormant_enum_points+dormant_enum_ranges<=64*dormant_enum_unions&&
         ((!dormant_text_functions&&!dormant_text_tables&&!dormant_text_calls&&!dormant_text_literals&&
           !dormant_text_not_lowered&&!dormant_text_tables_not_lowered&&!dormant_text_callees_not_lowered)||
          (!empty_translation_unit&&dormant_text_functions==3&&dormant_text_tables==2&&dormant_text_calls==4&&
@@ -1214,6 +1221,12 @@ struct NativeStrictReport {
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
             << ",\"enumBitwiseDeclarationChecks\":" << enum_bitwise_declaration_checks
             << ",\"byteBridgeDeclarationChecks\":" << byte_bridge_declaration_checks
+            << ",\"dormantPredicates\":" << dormant_predicates
+            << ",\"dormantPredicatesNotLowered\":" << dormant_predicates_not_lowered
+            << ",\"dormantEnumUnions\":" << dormant_enum_unions
+            << ",\"dormantEnumPoints\":" << dormant_enum_points
+            << ",\"dormantEnumRanges\":" << dormant_enum_ranges
+            << ",\"dormantGuardedReads\":" << dormant_guarded_reads
             << ",\"dormantSearchFunctions\":" << dormant_search_functions
             << ",\"dormantSearchEdges\":" << dormant_search_edges
             << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered

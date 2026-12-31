@@ -2707,6 +2707,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
@@ -3282,6 +3283,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
+                dormant_predicates=std::move(result.dormant_predicates);
+                strict->dormant_predicates+=dormant_predicates.size();
+                strict->dormant_enum_unions+=result.dormant_enum_unions;
+                strict->dormant_enum_points+=result.dormant_enum_points;
+                strict->dormant_enum_ranges+=result.dormant_enum_ranges;
+                strict->dormant_guarded_reads+=result.dormant_guarded_reads;
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
@@ -3458,6 +3465,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_text_not_lowered+=dormant_text.size();
                 strict->dormant_text_tables_not_lowered+=dormant_text_tables.size();
                 strict->dormant_text_callees_not_lowered+=dormant_text_callees.size();
+            }
+            if(strict&&!dormant_predicates.empty()) {
+                std::unordered_set<const sema::FunctionEntity*> isolated_predicates;
+                bool closed=!invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* f:dormant_predicates)
+                    if(!f||f->used||f->definition_demanded||f->odr_use_observations||f->demand_node||
+                       !isolated_predicates.insert(f).second||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                for(const auto& d:emitted)if(isolated_predicates.count(d.entity))closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","classification predicate was demanded or emitted",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_predicates_not_lowered+=isolated_predicates.size();
             }
             if(strict&&!dormant_searches.empty()) {
                 // Observe while both the typed graph and the lowering symbol

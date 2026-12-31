@@ -332,7 +332,7 @@
             add&&index(add->left)&&query_number(q,add->right,1,A::Uint);
     }
 
-    bool dormant_text(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope) {
+    bool dormant_query_declaration(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope) {
         if(!f||!f->is_inline||f->is_constexpr||f->is_consteval||f->nothrow||f->noexcept_pending||
            !f->defined||f->definition_location!=d.location+1||f->c_linkage||f->internal_linkage||
            f->inline_member||f->member||f->is_static||f->is_operator||f->implicit||f->explicit_object||
@@ -341,8 +341,9 @@
            f->explicit_instantiation||f->explicit_specialization||f->extern_instantiation||f->default_arguments||
            f->contracts||f->constraint_predicate||f->unanalyzed_body||f->demands||f->last_demand||
            !f->scope||f->scope->kind!=ScopeKind::Function||f->scope->parent!=scope||f->scope->entity!=f||
-           !scope||scope!=f->owner||scope->parent!=graph_.global||scope->kind!=ScopeKind::Namespace||
-           !scope->entity||!scope->entity->name||scope->directives||!f->body||!f->body->body||
+           !scope||scope!=f->owner||scope->kind!=ScopeKind::Namespace||
+           (scope!=graph_.global&&(scope->directives||scope->parent!=graph_.global||!scope->entity||!scope->entity->name))||
+           !f->body||!f->body->body||
            f->body->body!=d.body.body||d.attributes||d.body.ctor_initializer||d.body.try_block||d.body.reserved_call||
            !binding_identity(d.declared)||!query_lookup(scope,f,false)||!checked_type(f->type)||
            summaries_||grouped_observation_||allocation_role_||analyzer_.c_source()||unexpected_enrolled_||
@@ -358,6 +359,12 @@
         const auto& suffix=decl->suffixes[0];
         if(suffix.kind!=DeclaratorSuffixKind::Function||suffix.parameters!=f->parameters||!suffix.qualifiers.empty())
             return false;
+        return true;
+    }
+    bool dormant_text(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope) {
+        if(scope==graph_.global||!dormant_query_declaration(d,f,scope))return false;
+        const auto* sig=f->type->canonical;
+        const auto* decl=d.declarator;
         Query q;
         q.f=f;
         const bool match=sig->param_count==2;

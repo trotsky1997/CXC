@@ -119,6 +119,8 @@ struct NativeStrictScopeResult
     NativeStrictBytePlan bytes;
     std::vector<const FunctionEntity*> checked_static_members;
     // An exact, closed family of checked but non-executable definitions.
+    std::vector<const FunctionEntity*> dormant_predicates;
+    std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::vector<const FunctionEntity*> dormant_searches;
     std::size_t dormant_search_edges=0;
     std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees;

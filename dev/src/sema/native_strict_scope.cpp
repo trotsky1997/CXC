@@ -1359,6 +1359,7 @@ class Check {
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_text.inc"
+#include "sema/native_strict_dormant_predicates.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3318,7 +3319,8 @@ class Check {
                     break;
                 }
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
-                   dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical))break;
+                   dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
+                   dormant_predicate(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3800,6 +3802,8 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        if(!audit_dormant_predicates())
+            unknown(UINT32_MAX,"classification predicate has external demand without a runtime proof");
         finish_byte_graph();
         deny_cycles();
         finish_grouped_provider_runtime();
