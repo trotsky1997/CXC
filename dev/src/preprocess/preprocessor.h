@@ -301,6 +301,15 @@ public:
 	uint32_t builtin_begin() const { return builtin_begin_; }
 	uint32_t builtin_end() const { return builtin_end_; }
 
+	// A module can be replayed under different, unused -D or -U options.
+	// The primary file precedes <command-line> in the location space and
+	// headers follow it. Exclude only that synthetic inclusion's actual
+	// extent, including its end marker, from a token's identity coordinate.
+	uint32_t module_digest_location(uint32_t location) const
+	{
+		return location < command_line_end_ ? location : location - (command_line_end_ - command_line_begin_);
+	}
+
 	PreprocessorCounters counters() const;
 	SourceLexicalUsage lexical_usage() const { return source_.lexical_usage(); }
 

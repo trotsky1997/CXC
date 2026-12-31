@@ -111,6 +111,8 @@ public:
     using difference_type=ptrdiff_t;
     using iterator=cursor<false>;
     using const_iterator=cursor<true>;
+    using reverse_iterator=std::reverse_iterator<iterator>;
+    using const_reverse_iterator=std::reverse_iterator<const_iterator>;
     using reference=T&;
     using const_reference=const T&;
     deque() noexcept=default;
@@ -142,6 +144,12 @@ public:
     const_iterator end() const noexcept {return const_iterator(*this,count_);}
     const_iterator cbegin() const noexcept {return begin();}
     const_iterator cend() const noexcept {return end();}
+    reverse_iterator rbegin() noexcept {return reverse_iterator(end());}
+    const_reverse_iterator rbegin() const noexcept {return const_reverse_iterator(end());}
+    const_reverse_iterator crbegin() const noexcept {return rbegin();}
+    reverse_iterator rend() noexcept {return reverse_iterator(begin());}
+    const_reverse_iterator rend() const noexcept {return const_reverse_iterator(begin());}
+    const_reverse_iterator crend() const noexcept {return rend();}
     void swap(deque& other) noexcept {if(this!=&other)swap_storage(other);}
     template<class Input> iterator insert(const_iterator position,Input first,Input last)
         requires requires(Input& it) { *it; ++it; } {

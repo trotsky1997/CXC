@@ -43,6 +43,8 @@ void Analyzer::attach_function_constraint(
 		predicate = new_entity<ConstraintPredicate>(EntityKind::ConstraintPredicate, nullptr,
 			function->templated ? template_scope_->parent : info.after, types_.fundamental(FundamentalType::Bool));
 		predicate->head = HeadOf(function);
+		if (ordinary_module_ && predicate->head == nullptr)
+			predicate->member_ordinal = definition_point();
 		predicate->parameters = function->templated ? template_scope_ : nullptr;
 		predicate->location = source->location;
 		index = static_cast<uint32_t>(template_constraints_.size());

@@ -43,8 +43,9 @@ public:
     size_type count(const Key& key)const{return base::count(key);}
     pair<iterator,bool> insert(const Key& value){return base::emplace_key(value,value);}
     pair<iterator,bool> insert(Key&& value){return base::emplace_key(value,std::move(value));}
-    pair<iterator,bool> emplace(const Key& value){return insert(value);}
-    pair<iterator,bool> emplace(Key&& value){return insert(std::move(value));}
+    // Construct directly in the guarded node. Explicit key constructors
+    // (such as string from string_view) must participate in emplace.
+    using base::emplace;
     template<class It>void insert(It first,It last){while(first!=last){insert(*first);++first;}}
     iterator erase(const_iterator where)noexcept{return base::erase(where);}
     iterator erase(const_iterator first,const_iterator last)noexcept{return base::erase(first,last);}

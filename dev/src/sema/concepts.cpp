@@ -172,7 +172,7 @@ bool Analyzer::predicate_satisfied(const ConstraintPredicate* definition, const 
 	// The cache key's concept owns a fixed lexical definition. Bound
 	// argument frames are overlays, and only fact-bearing syntax is copied.
 	InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, location), false,
-		definition->head != nullptr ? definition->head->ordinal : NameLookup::kNoLimit);
+		definition->definition_ordinal());
 	SoftSubstitution substitution(*this);
 	Scope* frame = definition->head != nullptr
 		? instantiation_frame(definition->parameters, key.arguments, key.count, definition->owner)

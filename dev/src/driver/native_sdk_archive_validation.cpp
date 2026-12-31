@@ -180,7 +180,7 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
         "stdio_text.obj","stdio_pos.obj","strerror.obj","error_buf.obj","intformat.obj","format.obj"};
     const std::array<std::set<std::string_view>,12> expected={{
         {"cx_stdio_init","cx_stdio_stdin","cx_stdio_stdout","cx_stdio_stderr","cx_stdio_adopt_native",
-         "fdopen","fileno","fopen","fclose","ungetc","fread","fwrite","fflush","cx_fseek64","fseek",
+         "fdopen","fileno","rename","fopen","fclose","ungetc","fread","fwrite","fflush","cx_fseek64","fseek",
          "cx_ftell64","ftell","rewind","feof","ferror","clearerr","cx_stdio_set_error",
          "cx_stdio_write_text","cx_stdio_read_line","cx_stdio_capture_position","cx_stdio_restore_position",
          "fwide","fgetwc","fputwc","ungetwc","getwc","getwchar","putwc","putwchar","fgetws","fputws"},

@@ -196,14 +196,22 @@ template<class Key,class Value,class KeyOf,class Hash,class Equal,class Allocato
 #endif
         other.buckets_=nullptr;other.bucket_count_=other.size_=0;other.first_=other.last_=nullptr;
     }
+    const void* iterator_owner()const noexcept{
+#ifdef CX_NATIVE_SELECTED_UNORDERED
+        // Swapping or stealing the buckets transfers their iterators too.
+        // A rehash invalidates them. Distinguish never-allocated empty tables.
+        if(buckets_)return buckets_;
+#endif
+        return this;
+    }
     template<bool Const,bool Local>class cursor{
         friend class table;
         template<bool,bool>friend class cursor;
 #ifdef CX_NATIVE_SELECTED_UNORDERED
-        const table* owner_=nullptr;
+        const void* owner_=nullptr;
         node* position_=nullptr;
-        cursor(const table* owner,node* value,std::size_t=0)noexcept:owner_(owner),position_(value){}
-        const table* owner()const noexcept{if(!owner_)__builtin_trap();return owner_;}
+        cursor(const table* owner,node* value,std::size_t=0)noexcept:owner_(owner->iterator_owner()),position_(value){}
+        const void* owner()const noexcept{if(!owner_)__builtin_trap();return owner_;}
         node* checked()const noexcept{owner();return position_;}
 #else
         std::shared_ptr<owner_life> owner_;
@@ -376,11 +384,11 @@ public:
         return {iterator(this,inserted),true};
     }
     iterator erase(const_iterator where)noexcept{
-        if(where.owner()!=this)__builtin_trap();node* value=where.checked();if(!value)__builtin_trap();
+        if(where.owner()!=iterator_owner())__builtin_trap();node* value=where.checked();if(!value)__builtin_trap();
         node* next=unlink(value);return iterator(this,next);
     }
     iterator erase(const_iterator first,const_iterator last)noexcept{
-        if(first.owner()!=this || last.owner()!=this)__builtin_trap();
+        if(first.owner()!=iterator_owner() || last.owner()!=iterator_owner())__builtin_trap();
         while(first!=last)first=erase(first);return iterator(this,last.checked());
     }
     template<class K>std::size_t erase_key(const K& key){
@@ -393,7 +401,17 @@ public:
 #endif
         clear_nodes();
     }
-#ifndef CX_NATIVE_SELECTED_UNORDERED
+#ifdef CX_NATIVE_SELECTED_UNORDERED
+    void swap(table& other)noexcept{
+        if(this==&other)return;
+        using std::swap;
+        static_assert(noexcept(swap(hash_,other.hash_)) && noexcept(swap(equal_,other.equal_)),
+                      "selected hash/equality swap must be nonthrowing");
+        swap(hash_,other.hash_);swap(equal_,other.equal_);
+        swap(buckets_,other.buckets_);swap(bucket_count_,other.bucket_count_);swap(size_,other.size_);
+        swap(first_,other.first_);swap(last_,other.last_);
+    }
+#else
     void swap(table& other)noexcept(std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<Equal>){
         if(this==std::addressof(other))return;
         using std::swap;swap(hash_,other.hash_);swap(equal_,other.equal_);swap(maximum_load_,other.maximum_load_);

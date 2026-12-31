@@ -106,6 +106,20 @@ constexpr bool equal(Input1 first, Input1 last, Input2 second, Predicate pred) {
     return true;
 }
 
+template<class Input1, class Input2>
+constexpr bool equal(Input1 first, Input1 last, Input2 second, Input2 end) {
+    for (; first != last && second != end; ++first, ++second)
+        if (!(*first == *second)) return false;
+    return first == last && second == end;
+}
+
+template<class Input1, class Input2, class Predicate>
+constexpr bool equal(Input1 first, Input1 last, Input2 second, Input2 end, Predicate pred) {
+    for (; first != last && second != end; ++first, ++second)
+        if (!pred(*first, *second)) return false;
+    return first == last && second == end;
+}
+
 // As for the ordinary copy algorithm, the destination must not begin
 // within the source range. The result is the end of the written output.
 template<class Input, class Output>

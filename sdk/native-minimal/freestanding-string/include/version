@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Advertise only the facilities present in this selected SDK. The
+// filebuf maps noreplace to exclusive creation through cxlibc fopen.
+#if __cplusplus > 202002L
+#define __cpp_lib_ios_noreplace 202207L
+#endif

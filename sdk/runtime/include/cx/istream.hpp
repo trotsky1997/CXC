@@ -17,7 +17,14 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
     streamsize count_=0;
     template<class F,class R> R guarded(F&& operation,R fallback){
 #if defined(__cpp_exceptions)
-        try{return operation();}catch(...){this->setstate(ios_base::badbit);return fallback;}
+        try{return operation();}catch(...){
+#ifdef CX_NATIVE_SELECTED_ISTREAM
+            if(this->record_exception(ios_base::badbit))throw;
+#else
+            this->setstate(ios_base::badbit);
+#endif
+            return fallback;
+        }
 #else
         (void)fallback;return operation();
 #endif

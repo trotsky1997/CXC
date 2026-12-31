@@ -283,4 +283,12 @@ public:
     // arbitrary range insert/erase, reverse/random-access iterator and
     // custom allocator operations remain outside this selected subset.
 };
+// Padding and capacity are not part of the sequence of Boolean values.
+inline bool operator==(const vector<bool,allocator<bool>>& left,
+                       const vector<bool,allocator<bool>>& right) {
+    if (left.size()!=right.size()) return false;
+    for (size_t i=0;i<left.size();++i)
+        if (left[i]!=right[i]) return false;
+    return true;
+}
 } // namespace std

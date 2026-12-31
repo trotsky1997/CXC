@@ -35,6 +35,8 @@ extern "C" int fclose(FILE*);
 // actual descriptor (the stream retains sole close ownership).
 extern "C" FILE* fdopen(int, const char*);
 extern "C" int fileno(FILE*);
+extern "C" int rename(const char*, const char*) noexcept;
+namespace std { using ::rename; }
 #endif
 extern "C" __SIZE_TYPE__ fread(void*, __SIZE_TYPE__, __SIZE_TYPE__, FILE*);
 extern "C" __SIZE_TYPE__ fwrite(const void*, __SIZE_TYPE__, __SIZE_TYPE__, FILE*);
@@ -51,6 +53,16 @@ extern "C" void perror(const char*) noexcept;
 // Explicit 64-bit positions are useful on LLP64 targets where C long is 32-bit.
 extern "C" int cx_fseek64(FILE*, long long, int);
 extern "C" long long cx_ftell64(FILE*);
+#if defined(__linux__) && defined(__x86_64__) && __SIZEOF_LONG__ == 8
+// The selected Linux ABI defines off_t as long. Keep the stream inside
+// this runtime since a system FILE has a different representation.
+extern "C" inline int fseeko(FILE* file, long offset, int origin) {
+    return cx_fseek64(file, offset, origin);
+}
+extern "C" inline long ftello(FILE* file) {
+    return static_cast<long>(cx_ftell64(file));
+}
+#endif
 
 namespace std
 {

@@ -101,6 +101,22 @@ static inline T extreme(T a,T b,bool maximum) noexcept {
     return (a>b)==maximum ? a : b;
 }
 }
+#if defined(__CX_NATIVE_SYSTEM_ABI__) && defined(__linux__) && defined(__x86_64__) && !__STDC_HOSTED__
+// These functions use the explicit target libm provider, preserving x87
+// precision and the provider's invalid-result floating exception behavior.
+extern "C" long lround(double) noexcept;
+extern "C" long lroundf(float) noexcept;
+extern "C" long lroundl(long double) noexcept;
+namespace std {
+using ::lround;
+using ::lroundf;
+using ::lroundl;
+inline long lround(float x) noexcept { return ::lroundf(x); }
+inline long lround(long double x) noexcept { return ::lroundl(x); }
+template<class T> requires (__is_integral(T))
+inline long lround(T x) noexcept { return ::lround(static_cast<double>(x)); }
+}
+#endif
 namespace std {
 // Only the binary32 and binary64 implementations are selected for these
 // families. Do not silently reduce a long double argument to double.

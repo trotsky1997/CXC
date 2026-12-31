@@ -2,6 +2,13 @@
 #pragma once
 #include <cx/native_placement_new.hpp>
 
+// The compiler uses this type even for placement construction into an
+// already aligned buffer. Keep ordinary over-aligned allocation closed:
+// falling back to the scalar/array providers would only align to 16.
+namespace std { enum class align_val_t : size_t {}; }
+void* operator new(std::size_t, std::align_val_t) = delete;
+void* operator new[](std::size_t, std::align_val_t) = delete;
+
 // The throwing forms are the selected runtime's allocation functions.
 // Reuse their matching release operation for failed initialization.
 #if defined(__cpp_exceptions)
@@ -13,6 +20,8 @@ namespace std {
 struct nothrow_t { explicit constexpr nothrow_t() = default; };
 inline constexpr nothrow_t nothrow{};
 }
+void* operator new(std::size_t, std::align_val_t, const std::nothrow_t&) noexcept = delete;
+void* operator new[](std::size_t, std::align_val_t, const std::nothrow_t&) noexcept = delete;
 inline void* operator new(std::size_t bytes,const std::nothrow_t&) noexcept {
     try { return ::operator new(bytes); } catch (...) { return nullptr; }
 }

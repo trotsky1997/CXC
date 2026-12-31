@@ -65,6 +65,124 @@ template<class It> constexpr move_iterator<It> make_move_iterator(It position)
     return move_iterator<It>(cx::rt::move(position));
 }
 
+#if __cplusplus >= 202002L
+struct default_sentinel_t {};
+inline constexpr default_sentinel_t default_sentinel{};
+
+// Selected input through random access cursors use the native signed
+// difference. The caller supplies a live, reachable range. Comparisons and
+// sentinel distances inspect the count alone, even for a single-pass cursor.
+template<class Iterator> class counted_iterator {
+    using traits=iterator_traits<Iterator>;
+public:
+    using iterator_type=Iterator;
+    using iterator_category=typename traits::iterator_category;
+    using iterator_concept=iterator_category;
+    using value_type=typename traits::value_type;
+    using difference_type=typename traits::difference_type;
+    using pointer=typename traits::pointer;
+    using reference=typename traits::reference;
+private:
+    static constexpr bool single=cx::rt::is_same<iterator_category,input_iterator_tag>::value;
+    static constexpr bool random=cx::rt::is_same<iterator_category,random_access_iterator_tag>::value;
+    static constexpr bool bidirectional=random || cx::rt::is_same<iterator_category,bidirectional_iterator_tag>::value;
+    static_assert(single || bidirectional || cx::rt::is_same<iterator_category,forward_iterator_tag>::value,
+                  "selected counted_iterator requires a supported input category");
+    static_assert(cx::rt::is_same<difference_type,typename iterator_traits<char*>::difference_type>::value,
+                  "selected counted_iterator requires native signed pointer difference");
+    Iterator current_{};
+    difference_type count_{};
+    constexpr void readable() const { if (!count_) __builtin_trap(); }
+public:
+    constexpr counted_iterator()=default;
+    constexpr counted_iterator(Iterator current,difference_type count)
+        : current_(cx::rt::move(current)),count_(count) {
+        if (count<0) __builtin_trap();
+    }
+    constexpr const Iterator& base() const & noexcept { return current_; }
+    constexpr Iterator base() && noexcept(noexcept(Iterator(cx::rt::move(current_)))) {
+        return cx::rt::move(current_);
+    }
+    constexpr difference_type count() const noexcept { return count_; }
+    constexpr reference operator*() { readable(); return *current_; }
+    constexpr reference operator*() const { readable(); return *current_; }
+    constexpr pointer operator->() const noexcept requires(cx::rt::is_pointer<Iterator>::value) {
+        return current_;
+    }
+    constexpr counted_iterator& operator++() {
+        readable();
+        ++current_;
+        --count_;
+        return *this;
+    }
+    constexpr decltype(auto) operator++(int) {
+        if constexpr (single) {
+            readable();
+            --count_;
+#if defined(__cpp_exceptions)
+            try { return current_++; } catch (...) { ++count_; throw; }
+#else
+            return current_++;
+#endif
+        } else {
+            auto old=*this;
+            ++*this;
+            return old;
+        }
+    }
+    constexpr counted_iterator& operator--() requires(bidirectional) {
+        if (count_==__PTRDIFF_MAX__) __builtin_trap();
+        --current_;
+        ++count_;
+        return *this;
+    }
+    constexpr counted_iterator operator--(int) requires(bidirectional) {
+        auto old=*this;
+        --*this;
+        return old;
+    }
+    constexpr counted_iterator& operator+=(difference_type n) requires(random) {
+        if (n>count_ || (n<0 && count_>__PTRDIFF_MAX__+n)) __builtin_trap();
+        if (n) current_+=n;
+        count_-=n;
+        return *this;
+    }
+    constexpr counted_iterator& operator-=(difference_type n) requires(random) {
+        if (n==(-__PTRDIFF_MAX__-1)) __builtin_trap();
+        return *this+=-n;
+    }
+    constexpr counted_iterator operator+(difference_type n) const requires(random) {
+        auto copy=*this;
+        return copy+=n;
+    }
+    constexpr counted_iterator operator-(difference_type n) const requires(random) {
+        auto copy=*this;
+        return copy-=n;
+    }
+    friend constexpr counted_iterator operator+(difference_type n,counted_iterator it) requires(random) {
+        return it+=n;
+    }
+    constexpr reference operator[](difference_type n) const requires(random) {
+        if (n>=count_) __builtin_trap();
+        return current_[n];
+    }
+    constexpr bool operator==(const counted_iterator& other) const { return count_==other.count_; }
+    constexpr bool operator!=(const counted_iterator& other) const { return count_!=other.count_; }
+    constexpr bool operator<(const counted_iterator& other) const { return count_>other.count_; }
+    constexpr bool operator>(const counted_iterator& other) const { return count_<other.count_; }
+    constexpr bool operator<=(const counted_iterator& other) const { return count_>=other.count_; }
+    constexpr bool operator>=(const counted_iterator& other) const { return count_<=other.count_; }
+    constexpr difference_type operator-(const counted_iterator& other) const { return other.count_-count_; }
+    constexpr bool operator==(default_sentinel_t) const noexcept { return count_==0; }
+    constexpr bool operator!=(default_sentinel_t) const noexcept { return count_!=0; }
+    constexpr difference_type operator-(default_sentinel_t) const noexcept { return -count_; }
+    friend constexpr bool operator==(default_sentinel_t,const counted_iterator& it) noexcept { return it.count_==0; }
+    friend constexpr bool operator!=(default_sentinel_t,const counted_iterator& it) noexcept { return it.count_!=0; }
+    friend constexpr difference_type operator-(default_sentinel_t,const counted_iterator& it) noexcept { return it.count_; }
+};
+template<class Iterator,class D> counted_iterator(Iterator,D) -> counted_iterator<Iterator>;
+#endif
+
 // Finite member range access. The trailing expression is an actual
 // substitution requirement, preserving mutable/const member selection.
 // A temporary owner may bind the const overload in an unevaluated

@@ -109,6 +109,12 @@ struct ConstraintPredicate : Entity
 	uint32_t location;
 	mutable const ConstraintNode* normalized = nullptr;
 	mutable FactState normalization_state = FactState::NotStarted;
+	// A non-template member of a class template has no function head.
+	// Its trailing constraint still belongs to the class definition's
+	// module view. Zero leaves ordinary non-module lookup unrestricted.
+	uint32_t member_ordinal = 0;
+
+	uint32_t definition_ordinal() const { return head != nullptr ? head->ordinal : member_ordinal; }
 };
 
 struct ConceptEntity : ConstraintPredicate

@@ -19,3 +19,8 @@
 extern "C" [[noreturn]] void abort() noexcept;
 namespace std { using ::abort; }
 #endif
+
+// The selected multibyte codec always uses UTF-8.
+#if __has_include(<cx/mbstate.hpp>)
+#define MB_CUR_MAX (static_cast<decltype(sizeof(0))>(4))
+#endif

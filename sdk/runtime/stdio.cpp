@@ -422,6 +422,17 @@ extern "C" FILE* fopen(const char* name, const char* mode)
     return file;
 }
 
+#if defined(__linux__) && defined(__x86_64__)
+extern "C" int rename(const char* from, const char* to) noexcept
+{
+    // A single namespace operation. Never retry an ambiguous mutation.
+    const long result = kernel(82, reinterpret_cast<long>(from), reinterpret_cast<long>(to));
+    if (result >= 0) return 0;
+    error_number(cx_errno_from_os(-result));
+    return -1;
+}
+#endif
+
 extern "C" int fclose(FILE* file)
 {
     FileLock lock(file);

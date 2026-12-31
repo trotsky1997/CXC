@@ -2,3 +2,41 @@
 #pragma once
 // Selected deterministic engines and seed sequences.
 #include <cx/random_engines.hpp>
+
+// Linux entropy source. Never substitute a deterministic engine on failure.
+#if defined(__linux__) && defined(__x86_64__) && !__STDC_HOSTED__
+#include <cx/native_linux_io.hpp>
+#include <stdexcept>
+#include <string>
+namespace std {
+class random_device {
+public:
+    using result_type = unsigned int;
+    random_device() = default;
+    explicit random_device(const string& token) {
+        if (token != "default" && token != "getrandom")
+            throw runtime_error("random_device: unsupported source");
+    }
+    random_device(const random_device&) = delete;
+    random_device& operator=(const random_device&) = delete;
+    static constexpr result_type min() noexcept { return 0; }
+    static constexpr result_type max() noexcept { return numeric_limits<result_type>::max(); }
+    double entropy() const noexcept { return numeric_limits<result_type>::digits; }
+    result_type operator()() {
+        result_type bits{};
+        auto* bytes = reinterpret_cast<unsigned char*>(&bits);
+        size_t remaining = sizeof(bits);
+        while (remaining) {
+            // The selected platform entry returns a raw Linux result.
+            const long count = ::cx_linux_getrandom(bytes, remaining, 0);
+            if (count == -4) continue; // EINTR
+            if (count <= 0 || static_cast<size_t>(count) > remaining)
+                throw runtime_error("random_device: getrandom failed");
+            bytes += count;
+            remaining -= static_cast<size_t>(count);
+        }
+        return bits;
+    }
+};
+}
+#endif
