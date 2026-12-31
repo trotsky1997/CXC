@@ -116,3 +116,24 @@ python3 -B dev/tests/native_s40strict_inventory_unit.py
 - 已安装 SDK 的 `<exception>` 核对 21 个不发射的函数与 11 个引用，64 组声明对照及 20 个回执变异。补充 42 组包含顺序和使用对照，包括 4 个相关头的全部 24 种排列。
 - `<span>` 覆盖 47 个成员、6 个推导指引和 2 个字节视图。4 组正例完成普通和严格模式链接运行，拒绝 68 个普通可编译反例。`c1ee9859` 另有 7 组组合正例和 24 个拒绝例。
 - 未调用的指数长度与十进制风格有 3 个正例和 18 个拒绝例。未选择的十进制比较及最短表示有 4 个正例、46 个普通可编译反例和一组多输入拒绝。真实实例的使用及运行时输入范围另行验收。
+
+### 浮点分类、所有权声明与范围组合
+
+`9bcb50c1` 的开发驱动 SHA-256 为 `9f25ab71d8f55091cd27809df9539cc1dbf9e8b7099123619766d0834b1bc10d`。3,900 个输入与该提交一致。采用 Linux x86-64 安装版及 `--stage S40strict` 执行 723 项，回执 SHA-256 为 `1dafae77ed8377e3318c013f2d3e15cfbc5c21532cb0fccdfd25d938f7faaac8`。通过 `types/fundamental_type`、`preprocess/expr/pp_arithmetic`、`support/wasi_heap`，720 项拒绝，0 超时，719 项达到 64 条诊断上限。首拒分布只用于安排后续工作，尚未链接 N1。
+
+| 首个拒绝位置 | 单元数 |
+|---|---:|
+| `cx/native_char_string.hpp:19` | 426 |
+| `cx/native_unique_ptr.hpp:64` | 130 |
+| `cx/native_char_traits.hpp:5` | 28 |
+| `algorithm:100` | 21 |
+| `cx/native_shared_count.hpp` | 20 |
+| `cx/native_allocator.hpp` | 15 |
+| 其他位置 | 80 |
+
+以下记录来自各改动的独立 Linux 测试。实际生产代码中使用到的对象、调用和转移仍须逐项证明。
+
+- `native_s40strict_float_predicates_cli.py` 核对 3 个读取函数、15 个判定、一个隐式移动及 18 条调用。2 个正例均只发射 `main`，拒绝 39 个普通可编译反例。
+- `native_strict_unique_declarations_cli.py` 完成 110 组对照，核对 36 个未发射函数、8 个依赖类型与 10 个特化缓存键。具体对象和回调式释放仍拒绝。
+- `native_s40strict_range_access_cli.py` 验证 5 组普通与 Strict 物理对照和 48 个拒例。公共范围头只含 `main`、一个 8 字节长度常量与 5 个单字节空对象。
+- `native_s40strict_allocator_forward_cli.py` 验证前置声明和分配器定义的两种顺序，7 组正例均链接运行，13 份普通可编译的额外请求全部拒绝。
