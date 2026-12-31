@@ -23,7 +23,8 @@
         Length, Reverse, Chunk, Divisor, Value, Decimal, Magnitude, Sample, Close, Limit, Even,
         RoundUp, Alternative, Raised, CopyIndex, Inside, Slots,
         Capacity, Text, Count, Point, SampleText, SampleCount, SamplePoint, PostInc, PostDec, PreInc, Negate, Not,
-        Select, ToWord, ToWide, ToChar, ToBool, Index
+        Select, ToWord, ToWide, ToChar, ToBool, Index, BitOne, ByteSize, Raw, Complement,
+        Fraction, Bias, Implicit, Sign, Infinity, MagnitudeCall, BinaryExponent, ToInt
     };
     struct ExpansionFrame {
         const FunctionEntity* f;
@@ -88,6 +89,7 @@
         // Non-dependent pieces may already have resolved bindings in
         // the primary. A recorded entity must always match the local.
         if(unsigned(p)<unsigned(P::Slots))return writer_id(e,env.get(p),env.concrete()||e->facts);
+        if(p>=P::BitOne)return binary_term(env,e,p,next,end);
         if(p==P::Capacity) {
             if(!unqualified_id(e,env.capacity))return false;
             if(!env.concrete())return true;

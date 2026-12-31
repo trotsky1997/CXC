@@ -35,6 +35,9 @@
     // Resolve the checked forwarding variable to its checked class predicate.
     const VariableEntity* comparison_trait(const Name* n,const Scope* scope,GnuTrait kind,bool equality) {
         const auto* b=comparison_binding(n,scope,true,equality?2:1);
+        return forwarding_trait(b,kind,equality);
+    }
+    const VariableEntity* forwarding_trait(const Binding* b,GnuTrait kind,bool equality) {
         if(!b||b->introduced_by_using||b->kind!=BindingKind::Variable||b->entity->kind!=EntityKind::Variable)return nullptr;
         const auto* v=static_cast<const VariableEntity*>(b->entity);
         if(!inert_shape_values_.contains(v)||!v->templ||!v->templ->initializer)return nullptr;

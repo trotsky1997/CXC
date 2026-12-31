@@ -83,7 +83,8 @@
         if(cls->member_count!=(outer?7u:3u)||!cls->members_initialized)return false;
         const auto* member=cls->members;
         unsigned ordinal=0;
-        const unsigned fields=w.members.size-unsigned(outer);
+        const unsigned fields=outer?5u:w.members.size;
+        if(w.members.size<fields)return false;
         for(unsigned i=0;i<fields;++i) {
             const auto* d=w.members[i];
             if(!d||d->kind!=DeclKind::Simple||!step(d->location))return false;

@@ -791,6 +791,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!binary_finish())unknown(UINT32_MAX,"unaccounted dependent floating representation");
         if(!rounding_finish())unknown(UINT32_MAX,"unproved decimal rounding demand");
         if(!expansion_finish())unknown(UINT32_MAX,"unproved decimal expansion demand");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
@@ -1433,6 +1434,7 @@ class Check {
 #include "sema/native_strict_decimal_digits.inc"
 #include "sema/native_strict_decimal_expansion.inc"
 #include "sema/native_strict_decimal_rounding.inc"
+#include "sema/native_strict_decimal_binary.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_exception_handle.inc"
 #include "sema/native_strict_dormant_table.inc"
@@ -3486,6 +3488,7 @@ class Check {
                     !formatter_template(td,item.lexical)&&
                     !writer_template(td,item.lexical)&&
                     !decimal_template(td,item.lexical)&&
+                    !binary_template(td,item.lexical)&&
                     !rounding_template(td,item.lexical)&&
                     !expansion_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&

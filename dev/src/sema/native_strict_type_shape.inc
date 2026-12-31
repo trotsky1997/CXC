@@ -110,6 +110,7 @@
         if(key.primary==loan_.compatibility)return loan_condition(key,entity);
         if(!extent_checks_.empty()&&extent_checks_.contains(key.primary))
             return extent_variable(key,entity);
+        if(binary_.same&&key.primary==binary_.same&&binary_variable(key,entity))return true;
         if(shape_value_demand(key.primary))return key.primary==concepts_.accepts?
             callable_formation(key,entity):comparison_variable(key,entity);
         if(shape_value_demand(entity)||

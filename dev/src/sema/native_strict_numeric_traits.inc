@@ -308,6 +308,7 @@
         ++out_.lookup_identity_checks;
         return true;
     }
+#include "sema/native_strict_decimal_numeric.inc"
     bool numeric_instance(const SpecializationKey& key,const Entity* e) {
         if(!key.primary||key.primary->kind!=EntityKind::Class||
            !numeric_primaries_.contains(static_cast<const ClassEntity*>(key.primary)))return true;
@@ -316,6 +317,7 @@
         if(!c->templ||c->templ->pattern!=key.primary||c->templ->argument_count!=1||key.count!=1||
            !key.arguments||!c->templ->arguments||!same_type(key.arguments[0],c->templ->arguments[0]))return false;
         if(numeric_specializations_.contains(c))return true;
+        if(fp_numeric_form(key,c))return true;
         const auto i=numeric_projections_.find(c);
         if(i==numeric_projections_.end()||i->second!=c->templ->dependent_repeats)return false;
         numeric_projections_.erase(i);

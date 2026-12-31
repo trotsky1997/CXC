@@ -10,6 +10,7 @@
         bool seen=false;
     };
     struct FormatShapes {
+        bool full=false;
         const ClassEntity* primary=nullptr;
         const ClassEntity* dependent=nullptr;
         FormatEntry entries[2];
@@ -39,7 +40,7 @@
            !nttp_name(t.parameters->parameters[0])||!t.declaration||t.declaration->kind!=DeclKind::Class)return false;
         const auto& s=static_cast<const ClassDecl&>(*t.declaration).specifier;
         const auto* w=s.kind==DeclSpecKind::Class?s.class_specifier:nullptr;
-        if(!w||w->key!=K::KW_STRUCT||w->members.size!=6||!plain_name(w->name)||w->name->qualified()||
+        if(!w||w->key!=K::KW_STRUCT||(w->members.size!=6&&w->members.size!=9)||!plain_name(w->name)||w->name->qualified()||
            w->attributes||w->storage||w->final||w->pack||w->has_base_clause||!w->bases.empty())return false;
         const auto* entry=graph_.names.find(owner,w->name->last().identifier);
         const auto* tag=entry?entry->tag:nullptr;
@@ -53,19 +54,20 @@
            f->extern_instantiation||c->owner!=owner||c->name!=tag->name||!c->scope||
            c->scope->parent!=f->definition_parameters||!sequence_head(t,f->head,owner,0,true,false,false)||
            f->head->parameters[0]->owner!=f->definition_parameters||
-           !same_type(f->head->parameters[0]->value_type,decimal_.size)||!formatter_shape(c))return false;
+           !same_type(f->head->parameters[0]->value_type,decimal_.size)||!formatter_shape(c,w->members.size==9))return false;
         formatting_.primary=c;
         EmitFrame frame;
         for(unsigned i=0;i<3;++i)frame.fields[i]=decimal_.fields[i];
         emit_.digits=decimal_.primary;
-        if(!emit_fields(frame,c,*w,true)||!emit_pattern(frame,c,owner,w->members[5]))return false;
-        return true;
+        formatting_.full=w->members.size==9;
+        if(!emit_fields(frame,c,*w,true)||!emit_pattern(frame,c,owner,w->members[formatting_.full?6:5]))return false;
+        return !formatting_.full||representation_body(c,*w);
     }
-    bool formatter_shape(const ClassEntity* c) {
+    bool formatter_shape(const ClassEntity* c,bool full=false) {
         if(!c||!c->complete||!c->scope||c->scope->kind!=ScopeKind::Class||c->scope->entity!=c||
            c->scope->directives||c->storage||c->key!=TokenKind::KW_STRUCT||c->anonymous||c->is_final||
            c->packed||c->pack||c->may_alias||c->alignment_request||c->dynamic||c->polymorphic||
-           c->user_declared_constructor||c->declared_copy_kinds||c->inherits_constructors||c->contains_volatile_or_union||
+           c->user_declared_constructor!=full||c->declared_copy_kinds||c->inherits_constructors||c->contains_volatile_or_union||
            c->has_conversion_functions||c->base_count||c->bases||c->dependent_bases||c->member_count!=7||
            !c->members_initialized||!checked_type(c->type)||c->type->kind!=TypeKind::Class||ClassOf(c->type)!=c||
            c->type->cv||c->type->target!=target_model::Target::Linux||c->type->transparent_union())return false;
@@ -104,6 +106,7 @@
         return true;
     }
     bool formatter_layout(FormatEntry& entry,unsigned slot) {
+        if(formatting_.full)return false;
         if(entry.method)return true;
         const auto* c=entry.instance;
         const auto* p=emit_.pattern;
@@ -162,6 +165,7 @@
         entry.method=fn;
         return true;
     }
+#include "sema/native_strict_decimal_representation.inc"
     bool formatter_key(const SpecializationKey& key,const Entity* e) {
         if(!formatting_.primary||key.primary!=formatting_.primary)return true;
         for(auto& entry:formatting_.entries) {
@@ -173,6 +177,7 @@
         return false;
     }
     bool formatter_complete() const {
+        if(!fp_numeric_complete())return false;
         if(!formatting_.primary)return true;
         if(!formatting_.dependent||!emit_.pattern||!emit_.block||formatting_.primary!=emit_.record)return false;
         for(const auto& entry:formatting_.entries) {
