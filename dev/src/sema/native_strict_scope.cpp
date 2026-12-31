@@ -53,6 +53,13 @@ struct NativeStrictTemplateAudit {
     }
     // A read of the actual allocation lookup cache, never a new query.
     static const Type* new_alignment(const Analyzer& a) {return a.alignment_type_;}
+    // Check the registered partial directly. No partial ordering, type
+    // formation or substitution attempts are made by the source proof.
+    static bool vec_partial(Analyzer& a,const ClassEntity* c) {
+        const auto* f=c->templ;
+        const auto* row=a.partial_arguments_.find(SpecializationKey{f->pattern,f->arguments,f->argument_count});
+        return row&&*row==c&&a.partial_argument_predecessor_index_.find(c)==PointerMap::kMissing;
+    }
     static const Entity* existing_family(Analyzer& a,const ClassEntity* primary,
                                          const Type* const* args,uint32_t count) {
         const auto* slot=a.specializations_.find(SpecializationKey{primary,args,count});
@@ -969,6 +976,7 @@ class Check {
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!string_finish())unknown(UINT32_MAX,"incomplete owning string declarations or use");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
+        if(!vec_complete())unknown(UINT32_MAX,"incomplete or used vector predicate family");
         if(!cursor_complete())unknown(UINT32_MAX,"incomplete dependent cursor formations");
         if(!stream_forward_complete())unknown(UINT32_MAX,"incomplete stream alias or policy specialization");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
@@ -1723,6 +1731,7 @@ class Check {
     }
 #include "sema/native_strict_class_completion.inc"
 #include "sema/native_strict_cursor.inc"
+#include "sema/native_strict_vec.inc"
     bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
         if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
            !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
@@ -3715,6 +3724,7 @@ class Check {
                     !opt_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !cursor_declaration(td,item.lexical)&&
+                    !vec_declaration(td,item.lexical)&&
                     !string_operator_template(td,item.lexical)&&
                     !string_parse_template(td,item.lexical)&&
                     !wide_string_template(td,item.lexical)&&

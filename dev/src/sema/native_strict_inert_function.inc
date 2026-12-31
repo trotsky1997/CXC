@@ -97,7 +97,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return fold_related(f)||cursor_demand(f)||access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return fold_related(f)||vec_demand(f)||cursor_demand(f)||access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -266,7 +266,9 @@
         bool valid_loan=true,valid_unique=true,valid_shared=true;
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
-            if(!cursor_instance(key,entity)){valid_traits=false;return false;}
+            bool adapter=false;
+            if(!vec_instance(key,entity,adapter)){valid_traits=false;return false;}
+            if(!adapter&&!cursor_instance(key,entity)){valid_traits=false;return false;}
             if(sh_.array&&!sh_instance(key,entity)){valid_shared=false;return false;}
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
             if(!fold_instance(key,entity)||!projection_instance(key,entity)||!callable_instance(key,entity)||!algorithm_specialization(key,entity)){valid_loan=false;return false;}
@@ -294,7 +296,11 @@
         // predicate. Route it through the same exact cache reconciliation,
         // without changing the independent optional inventory.
         NativeStrictTemplateAudit::Formations owner_forms;
-        if(up_.guard||sh_.array)owner_forms=opt_.forms;
+        if(up_.guard||sh_.array||vec_.array)owner_forms=opt_.forms;
+        if(vec_.array&&!owner_forms.emplace(vec_.array,1).second) {
+            unknown(UINT32_MAX,"overlapping dependent array predicates");
+            return false;
+        }
         for(const auto& [guard,repeats]:sh_.guards)
             if(!owner_forms.emplace(guard,repeats).second) {
                 unknown(UINT32_MAX,"overlapping dependent shared ownership guards");
@@ -307,7 +313,7 @@
             }
         }
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
-                                                     (up_.guard||sh_.array)?owner_forms:opt_.forms,
+                                                     (up_.guard||sh_.array||vec_.array)?owner_forms:opt_.forms,
                                                      budget_,selected,probe,instance,check_traits,inline_instances_,
                                                      binary_.checked_bits)) {
             if(!valid_shared)unknown(UINT32_MAX,"shared ownership request requires a separate lifetime proof");

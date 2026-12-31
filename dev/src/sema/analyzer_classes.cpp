@@ -954,7 +954,14 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
                         static_cast<const syntax::BinaryExpr*>(e)->op==TokenKind::OP_LOR;
                     const bool builtin=e&&e->kind==syntax::ExprKind::BuiltinTrait;
                     const bool direct=a.type&&!a.pack&&(args.size==1||(args[1].type&&!args[1].pack));
-                    if(either||(specifier.bases.size==1&&(builtin||direct)))
+                    // Deferred Boolean predicates also form exact conjunctive
+                    // and noexcept bases. Record only the semantic selection,
+                    // without forcing a layout or evaluating its operand.
+                    const bool condition=e&&((e->kind==syntax::ExprKind::Binary&&
+                        static_cast<const syntax::BinaryExpr*>(e)->op==TokenKind::OP_LAND)||
+                        (e->kind==syntax::ExprKind::TypeTrait&&
+                         static_cast<const syntax::TypeTraitExpr*>(e)->keyword==TokenKind::KW_NOEXCEPT));
+                    if(either||(specifier.bases.size==1&&(builtin||direct||condition)))
                         graph_.logical_or_bases.remember(&base,type);
                 }
             }
