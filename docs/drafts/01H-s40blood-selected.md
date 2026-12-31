@@ -66,3 +66,9 @@ python3 -B dev/tests/native_s40blood_selected_cli.py \
 ```
 
 对这一专项追加 `--verify-only` 仍须保留 `--scope literal-positions`。跨架构执行与复核时保留同一 `--runner`。专项不需要 libm 或 libc。新版写入 `cxc.s40blood-selected.v2`，默认的 `full` 收集范围为原 16 组加新增单元，须提供上节中的动态库。本轮未在新驱动上重跑其余 10 组。旧版 `v1` 归档在匹配的旧源码与 SDK 下可用原参数和 `--verify-only` 只读复核，结果标为 `legacy-v1`。已确认旧归档不能通过显式 `full`，7 组专项也无法按默认或显式完整范围通过。
+
+## 候选 13 的完整选择集
+
+使用 N2 已安装驱动 `caf02fe41a4e42cd0defef3ceeceb2d61ae1ae7d9e7a2504d8affaa833e8baf8`。按 `--scope full` 运行 15 组和两个真实前端链接单测。共 81 次成功编译、20 次预期拒绝、47 次链接与 52 次目标执行。单测按原顺序使用 61 个 N2 前端对象。x87 分别在 C++23 和 C++29 下执行 190 项。
+
+另跑[命名空间](01J-s40blood-namespace-observations.md)、[位置样本](01J-s40blood-primary.md)、[查找](01F-s40blood-lookup.md)和 [LowIR](01G-s40blood-lowered.md)，这些动作与上述合计分开统计。查找的 17 次编辑包含两个拒绝和 15 次运行。位置样本与命名空间分别验证两个程序返回 42。原始产品环境为 Linux x86-64，使用虚拟化和指令翻译。上述结果仅适用于选定的普通 Native 路径。
