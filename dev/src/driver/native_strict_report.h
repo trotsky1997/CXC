@@ -281,6 +281,7 @@ struct NativeStrictReport {
     std::size_t dormant_predicates=0,dormant_predicates_not_lowered=0;
     std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
+    std::size_t dormant_exception_functions=0,dormant_exception_edges=0,dormant_exception_not_lowered=0;
     std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
     std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
@@ -461,6 +462,9 @@ struct NativeStrictReport {
     }
     bool source_accepted() const { return findings.empty() && byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
+        ((!dormant_exception_functions&&!dormant_exception_edges&&!dormant_exception_not_lowered)||
+         (!empty_translation_unit&&dormant_exception_functions==21&&dormant_exception_edges==11&&
+          dormant_exception_not_lowered==21)) &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
         (borrowed_table_absent?(!empty_translation_unit&&borrowed_table_uses==2):!borrowed_table_uses)&&
@@ -1335,6 +1339,9 @@ struct NativeStrictReport {
             << ",\"dormantSearchFunctions\":" << dormant_search_functions
             << ",\"dormantSearchEdges\":" << dormant_search_edges
             << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered
+            << ",\"dormantExceptionFunctions\":" << dormant_exception_functions
+            << ",\"dormantExceptionEdges\":" << dormant_exception_edges
+            << ",\"dormantExceptionNotLowered\":" << dormant_exception_not_lowered
             << ",\"dormantTextFunctions\":" << dormant_text_functions
             << ",\"dormantTextTables\":" << dormant_text_tables
             << ",\"dormantTextCalls\":" << dormant_text_calls

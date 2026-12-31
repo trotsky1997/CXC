@@ -49,6 +49,17 @@ struct NativeStrictTemplateAudit {
         c=a.function_constraint(f);
         return c==a.template_constraint(HeadOf(f));
     }
+    static bool no_function_requests(const Analyzer& a,const FunctionEntity* fn,std::size_t& budget) {
+        const auto slots=a.specializations_.capacity();
+        if(slots>budget)return false;
+        budget-=slots;
+        return a.specializations_.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& e) {
+            if(!e||!key.primary||key.primary==fn||e==fn)return false;
+            if(e->kind!=EntityKind::Function)return true;
+            const auto* f=static_cast<const FunctionEntity*>(e);
+            return f->primary!=fn&&PatternOf(f)!=fn;
+        });
+    }
     static const ConstraintPredicate* dormant_condition(const Analyzer& a,const FunctionEntity* f) {
         return a.function_constraint(f);
     }
@@ -1416,6 +1427,7 @@ class Check {
 #include "sema/native_strict_decimal_expansion.inc"
 #include "sema/native_strict_decimal_rounding.inc"
 #include "sema/native_strict_dormant_search.inc"
+#include "sema/native_strict_exception_handle.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
@@ -3339,7 +3351,8 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !emit_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3373,6 +3386,7 @@ class Check {
             }
             case DeclKind::Linkage:{
                 const auto& n=static_cast<const LinkageDecl&>(*d);
+                if(exception_abi(n,item.lexical))break;
                 for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back({n.declarations[i-1],item.lexical});
                 break;
             }
@@ -3387,7 +3401,7 @@ class Check {
                     if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
                     break;
                 }
-                if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
+                if(exception_bridge(f,entity,item.lexical)||byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
@@ -3447,7 +3461,7 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
-                if(!grouped_expected_storage_template(td,item.lexical)&&
+                if(!exception_factory(td,item.lexical)&&!grouped_expected_storage_template(td,item.lexical)&&
                     !unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
@@ -3903,6 +3917,8 @@ public:
         if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
+        if(out_.findings.empty()&&!audit_exception_handle())
+            unknown(UINT32_MAX,"incomplete or externally demanded exception handle requires a lifetime proof");
         if(out_.findings.empty()&&!opt_complete())unknown(UINT32_MAX,"engaged owner requires independent storage and lifetime proof");
         if(out_.findings.empty()&&!alloc_complete())unknown(UINT32_MAX,"unproved allocation or incomplete allocator declaration family");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");

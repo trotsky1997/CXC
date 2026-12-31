@@ -2731,6 +2731,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
+            std::vector<const sema::FunctionEntity*> dormant_exceptions;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
@@ -3336,6 +3337,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
+                dormant_exceptions=std::move(result.dormant_exception_functions);
+                strict->dormant_exception_functions+=dormant_exceptions.size();
+                strict->dormant_exception_edges+=result.dormant_exception_edges;
                 dormant_text=std::move(result.dormant_text_functions);
                 dormant_text_tables=std::move(result.dormant_text_tables);
                 dormant_text_callees=std::move(result.dormant_text_callees);
@@ -3581,6 +3585,28 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_predicates_not_lowered+=isolated_predicates.size();
+            }
+            if(strict&&!dormant_exceptions.empty()) {
+                // Reconcile the independent symbol index before these
+                // identities disappear. Even a declaration without a
+                // body is disallowed, as are late runtime references.
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                bool closed=dormant_exceptions.size()==21&&strict->dormant_exception_edges==11&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                unsigned edges=0;
+                for(const auto* f:dormant_exceptions) {
+                    if(!f||!unique.insert(f).second||f->used||f->definition_demanded||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                    if(f)edges+=f->odr_use_observations;
+                }
+                for(const auto& definition:emitted)if(unique.count(definition.entity))closed=false;
+                if(!closed||edges!=strict->dormant_exception_edges) {
+                    strict->findings.push_back({"CXN0001","exception handle requires a closed non-emitted unit",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_exception_not_lowered+=unique.size();
             }
             if(strict&&!dormant_searches.empty()) {
                 // Observe while both the typed graph and the lowering symbol

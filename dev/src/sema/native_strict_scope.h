@@ -139,6 +139,9 @@ struct NativeStrictScopeResult
     std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::vector<const FunctionEntity*> dormant_searches;
     std::size_t dormant_search_edges=0;
+    // Only complete if the lowering owner independently verifies absence.
+    std::vector<const FunctionEntity*> dormant_exception_functions;
+    std::size_t dormant_exception_edges=0;
     std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees;
     std::vector<const VariableEntity*> dormant_text_tables;
     std::size_t dormant_text_calls=0,dormant_text_literals=0;
