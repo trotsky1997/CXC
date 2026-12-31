@@ -73,8 +73,8 @@
                          (kind!=4||search_word(t->specifiers[2],TokenKind::KW_LONG)));
     }
     bool bit_predicate(const ConceptEntity* c,const Scope* owner,const Identifier* id) {
-        if(!c||c->owner!=owner||c->name!=id||c->head->count!=1||c->head->trailing_pack!=1||
-           owner->directives||bits_.predicate)return false;
+        if(!c||c->owner!=owner||c->name!=id||!c->head||!c->head->ordinal||c->head->count!=1||c->head->trailing_pack!=1||
+           !isolated_at(owner,c->head->ordinal)||bits_.predicate)return false;
         const auto* expr=c->definition;
         const ClassEntity* same=nullptr;
         for(unsigned i=5;i--;) {
@@ -83,13 +83,16 @@
             const auto* n=expected_id(i?part->right:expr);
             if(!n||n->components.size!=4||!invoke_component(n->components[2],2)||
                !invoke_component(n->last(),0))return false;
-            const auto* ns=invoke_namespace(invoke_namespace(graph_.global,n->components[0]),n->components[1]);
-            if(!ns||!element_namespace(c->parameters,n,ns,2,2))return false;
+            const auto point=c->head->ordinal;
+            const auto* parent=invoke_namespace(graph_.global,n->components[0],point);
+            const auto* ns=parent?invoke_namespace(parent,n->components[1],point):nullptr;
+            if(!ns||!element_namespace(c->parameters,n,ns,2,2,point))return false;
             const auto& key=n->components[2];
             const auto* entry=graph_.names.find(ns,key.identifier);
             const auto* b=entry?entry->tag:nullptr;
             if(!b||b!=entry->type||entry->value||!IsClassTemplate(b)||!b->entity||
-               b->entity->kind!=EntityKind::Class||b->introduced_by_using||b->declared_in!=ns)return false;
+               b->entity->kind!=EntityKind::Class||b->introduced_by_using||b->declared_in!=ns||
+               !b->ordinal||b->ordinal>point)return false;
             const auto* cls=static_cast<const ClassEntity*>(b->entity);
             const auto it=same_type_patterns_.find(cls);
             if(!invoke_tag(cls,ns,key)||it==same_type_patterns_.end()||!it->second.partial||
@@ -105,7 +108,7 @@
         if(!guard||guard->head!=h||guard->parameters!=f->template_parameters||guard->definition||guard->trailing||
            guard->prototype||guard->this_type||guard->normalized||guard->normalization_state!=FactState::NotStarted||
            guard->type_constraint_count!=1||!guard->type_constraints||guard->type_constraints[0].index||
-           f->template_parameters->directives||f->owner->directives)return false;
+           f->template_parameters->directives||!h->ordinal||!isolated_at(f->owner,h->ordinal))return false;
         const auto* p=h->parameters[0];
         const auto* w=td.parameters->parameters[0];
         const auto* n=guard->type_constraints[0].name;
@@ -258,13 +261,14 @@
         return lhs&&rem&&bit_id(lhs->left,value)&&bit_id(lhs->right,shift)&&bit_id(rhs->left,value)&&
             bit_id(rem->left,width)&&bit_id(rem->right,shift);
     }
-    bool bit_right(const Expr* e,const Scope* scope,const Identifier* t,const Binding* input) {
+    bool bit_right(const Expr* e,const Scope* scope,const Identifier* t,const Binding* input,uint32_t point) {
         const auto* left=bits_.left;
         if(!left||!e||e->kind!=ExprKind::Call||e->facts)return false;
         const auto& call=static_cast<const CallExpr&>(*e);
         const auto* n=expected_id(call.callee);
         if(call.arguments.size!=2||!bit_id(call.arguments[0],input)||!plain_name(n)||n->components.size!=2||
-           n->global||n->last().identifier!=left->name||!element_namespace(scope,n,left->owner,1,1))return false;
+           n->global||n->last().identifier!=left->name||!point||!left->definition_ordinal||
+           left->definition_ordinal>=point||!element_namespace(scope,n,left->owner,1,1,point))return false;
         const auto* mod=expected_binary(bit_op(call.arguments[1],TokenKind::OP_MINUS),TokenKind::OP_MOD);
         const auto* c=mod?bit_cast_expr(mod->right):nullptr;
         return c&&bit_id(mod->left,input->next)&&c->type&&selector_empty_declarator(c->type->declarator)&&
@@ -329,7 +333,7 @@
             if(!bit_count_loop(body,block,param->name,input,width))return false;
             role=width?8:4;
         }else if(body.size==1) {
-            if(block->bindings||block->children||!bit_right(inert_return(body[0]),block,param->name,input))return false;
+            if(block->bindings||block->children||!bit_right(inert_return(body[0]),block,param->name,input,f->definition_ordinal))return false;
             role=2;
         }else {
             if(!bit_left(body,block,param->name,input))return false;

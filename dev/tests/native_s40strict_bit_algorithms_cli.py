@@ -35,6 +35,9 @@ def controls(src):
         ("copy", "std::bit_cast<int>(42u)"),
     ):
         yield name, "#include <bit>\nint main(){return " + expr + ";}"
+    yield "explicit-directive", "#include <bit>\nnamespace tail {} using namespace tail;\n" + MAIN
+    yield "early", "namespace {}\n#include <bit>\n" + MAIN
+    yield "between", src.replace("template<class T> concept", "} namespace {} namespace std { template<class T> concept") + MAIN
     yield "address", "#include <bit>\nauto p = &std::popcount<unsigned>;" + MAIN
     yield "explicit", "#include <bit>\ntemplate int std::bit_width<unsigned>(unsigned) noexcept;" + MAIN
     yield "constant", "#include <bit>\nstatic_assert(std::rotl(21u,1)==42u);" + MAIN
@@ -53,6 +56,8 @@ def main():
     for name, src in (("installed", "#include <bit>"), ("other-owner", alt),
                       ("reverse-choice", text.replace("native = little", "native = big")),
                       ("algorithm", "#include <bit>\n#include <compare>"),
+                      ("later-global", "#include <bit>\nnamespace {}\n"),
+                      ("later-inline", "#include <bit>\nnamespace std {inline namespace tail {}}\n"),
                       ("two-choices", "#include <bit>\nenum class Side { l=1, r=2, chosen=l };")):
         obj, proof, _ = check.compile_source(name, src + MAIN, required=(header,) if "<bit>" in src else ())
         choices = 1 + int(name == "two-choices")
@@ -66,7 +71,7 @@ def main():
         path.write_text(src)
         check.run(name + "-ordinary", [*check.base, "-c", path, "-o", check.work / (name + ".ordinary.o")], 0)
         check.compile_source(name, path, "")
-    print("5 linked dormant bit declarations,", len(list(controls(text))), "ordinary-positive refusals")
+    print("7 linked dormant bit declarations,", len(list(controls(text))), "ordinary-positive refusals")
 
 
 if __name__ == "__main__":
