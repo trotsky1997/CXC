@@ -2,3 +2,4 @@
 #pragma once
 #include <cx/native_allocator.hpp>
 #include <cx/native_unique_ptr.hpp>
+#include <cx/native_shared_ptr.hpp>

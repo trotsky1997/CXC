@@ -2,14 +2,67 @@
 #pragma once
 #include <cx/utility_core.hpp>
 #include <cstddef>
+// Same ownership and borrowing rules as actual pair elements. Decay an
+// array/function before stripping cv so a string literal keeps const char.
+namespace cx::rt {
+template<class T> class reference_wrapper;
+namespace pair_detail {
+template<class T> struct unwrap { using type=T; };
+template<class T> struct unwrap<reference_wrapper<T>> { using type=T&; };
+template<class T> struct decay : unwrap<remove_cv_t<T>> {};
+template<class T,std::size_t N> struct decay<T[N]> { using type=T*; };
+template<class T> struct decay<T[]> { using type=T*; };
+template<class R,class... Args> struct decay<R(Args...)> { using type=R(*)(Args...); };
+template<class R,class... Args> struct decay<R(Args...) noexcept> { using type=R(*)(Args...) noexcept; };
+template<class T> using pair_element=typename decay<remove_reference_t<T>>::type;
+}
+}
 namespace std {
+template<class T> constexpr const T& as_const(T& value) noexcept {return value;}
+template<class T> void as_const(const T&&)=delete;
+struct in_place_t { explicit constexpr in_place_t() = default; };
+inline constexpr in_place_t in_place{};
+template<class T> struct in_place_type_t { explicit constexpr in_place_type_t() = default; };
+template<class T> inline constexpr in_place_type_t<T> in_place_type{};
 using cx::rt::move;
 using cx::rt::forward;
 using cx::rt::declval;
 using cx::rt::pair;
 using cx::rt::swap;
+template<class T,class U=T>
+constexpr T exchange(T& current,U&& next)
+    noexcept(__is_nothrow_constructible(T,T&&) && __is_nothrow_assignable(T&,U&&)) {
+    T prior = std::move(current);
+    current = std::forward<U>(next);
+    return prior;
+}
+// Exchange pointer values without touching either pointee. Incomplete
+// pointee types and cv-qualified pointees are both valid.
+template<class T>
+constexpr void swap(T*& left,T*& right) noexcept {
+    T* saved=left;
+    left=right;
+    right=saved;
+}
+// Move through a live temporary for integers and records, including
+// records with owning members. Each operation must be nonthrowing.
+template<class T>
+constexpr void swap(T& left,T& right) noexcept
+    requires ((__is_integral(T)||__is_class(T)) && cx::rt::is_same<T,cx::rt::remove_cv_t<T>>::value &&
+              __is_nothrow_constructible(T,T&&) && __is_nothrow_assignable(T&,T&&) &&
+              __is_nothrow_destructible(T)) {
+    T saved(std::move(left));
+    left=std::move(right);
+    right=std::move(saved);
+}
+template<class A,class B>
+constexpr auto make_pair(A&& first,B&& second) {
+    return pair<cx::rt::pair_detail::pair_element<A>,cx::rt::pair_detail::pair_element<B>>(
+        std::forward<A>(first),std::forward<B>(second));
+}
+
 // Actual finite integer-pack materialization, not a generated list or
-// unbounded recursive template request. Current tuple pack arity <=8.
+// unbounded recursive template request. Current tuple pack arity <=9.
 template<class T,T... I> struct integer_sequence {
     static_assert(cx::rt::is_same<T,char>::value||cx::rt::is_same<T,signed char>::value||
         cx::rt::is_same<T,unsigned char>::value||cx::rt::is_same<T,short>::value||
@@ -40,4 +93,38 @@ template<class T,T N> struct bounded<T,N,false>{
 template<class T,T N> using make_integer_sequence=typename selected_sequence_detail::bounded<T,N,(N>=0&&N<=128)>::type;
 template<size_t N> using make_index_sequence=make_integer_sequence<size_t,N>;
 template<class... T> using index_sequence_for=make_index_sequence<sizeof...(T)>;
+}
+
+#include <limits>
+#include <type_traits>
+namespace std {
+namespace selected_comparison_detail {
+template<class T> concept integer=is_integral_v<T> &&
+    !is_same_v<remove_cv_t<T>,bool> && !is_same_v<remove_cv_t<T>,char> &&
+    !is_same_v<remove_cv_t<T>,wchar_t> && !is_same_v<remove_cv_t<T>,char8_t> &&
+    !is_same_v<remove_cv_t<T>,char16_t> && !is_same_v<remove_cv_t<T>,char32_t>;
+}
+// Test the sign before converting a signed operand. The remaining
+// comparison has two signed operands or two unsigned operands.
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_less(T a,U b) noexcept {
+    if constexpr(is_signed_v<T> == is_signed_v<U>) return a<b;
+    else if constexpr(is_signed_v<T>) return a<0 || static_cast<make_unsigned_t<T>>(a)<b;
+    else return b>=0 && a<static_cast<make_unsigned_t<U>>(b);
+}
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_greater(T a,U b) noexcept { return std::cmp_less(b,a); }
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_less_equal(T a,U b) noexcept { return !std::cmp_less(b,a); }
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_greater_equal(T a,U b) noexcept { return !std::cmp_less(a,b); }
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_equal(T a,U b) noexcept { return !std::cmp_less(a,b) && !std::cmp_less(b,a); }
+template<selected_comparison_detail::integer T,selected_comparison_detail::integer U>
+constexpr bool cmp_not_equal(T a,U b) noexcept { return !std::cmp_equal(a,b); }
+template<selected_comparison_detail::integer R,selected_comparison_detail::integer T>
+constexpr bool in_range(T value) noexcept {
+    using limits=numeric_limits<remove_cv_t<R>>;
+    return !std::cmp_less(value,limits::min()) && !std::cmp_greater(value,limits::max());
+}
 }

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Actual selected char-string SDK package smoke; no general std string or selfhost."""
-import argparse,json,os,re,shutil,subprocess,tempfile,time
+import argparse,json,os,re,shutil,signal,subprocess,tempfile,time
 from pathlib import Path
+
+from native_s40_string_contract import COMPONENTS, selected_archives, string_inputs
 
 EXPECTED_OUT=b"/tmp/cxc-json-XXXXXX/facts.jsonl\n"
 
@@ -39,8 +41,7 @@ def main():
             (evidence/"observation.json").write_text(json.dumps(result,indent=2));print(json.dumps(result))
             return 0 if status=="accepted-scoped-ordinary-native" else 2
         selections=(("default",[],["core"]),("headers",["--component","freestanding-headers"],["core","freestanding-headers"]),
-                    ("combined",["--component","freestanding-runtime"],["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string"]))
-        names=("string","cx/string.hpp","cx/native_char_string.hpp","cx/owned_char_storage.hpp","cx/char_traits_core.hpp","cx/base64_bytes_core.hpp")
+                    ("combined",["--component","freestanding-runtime"],COMPONENTS))
         for label,flags,expected in selections:
             q,_=run("inspect-"+label,[driver,"sdk","inspect","--root",sdk,"--target","linux-x64","--json",*flags],"inspect")
             assert q.returncode==0,q.stderr
@@ -51,16 +52,8 @@ def main():
                 assert "freestanding-string" not in report["components"]
                 assert work["stringHeaderFiles"]==work["stringHeaderBytes"]==0
             else:
-                component=report["components"]["freestanding-string"]
-                assert component["kind"]=="native-freestanding-char-string-headers" and component["available"]
-                assert component["scope"]=="native-owned-char-string-v1" and "archive" not in component
-                include=Path(component["includePath"])
-                headers={include/name for name in names}
-                assert all(p.is_file() and p.is_relative_to(sdk) for p in headers)
-                assert component["headerFiles"]==work["stringHeaderFiles"]==len(names)
-                assert component["headerExtentBytes"]==sum(p.stat().st_size for p in headers)
-                assert work["stringHeaderBytes"]==0
-                result["selectedString"]=component
+                headers=string_inputs(sdk,report)
+                result["selectedString"]=report["components"]["freestanding-string"]
         base=[driver,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23",
               "--sysroot="+str(sdk/"sysroot"),"--sdk-component=freestanding-runtime",
               "-ffreestanding","-fno-exceptions","-nostdinc","-nostdinc++","-O0"]
@@ -93,8 +86,7 @@ def main():
             return finish("blocked",{"phase":"link","rc":q.returncode,"stderr":q.stderr.decode(errors="replace"),"newImageAbsent":True})
         proof=json.loads(facts.read_text())["proof"]
         assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"] and proof["executableBytes"]==app.stat().st_size
-        assert proof["sdkOutputMembersDecoded"]==proof["sdkOutputMembersSelected"]==1
-        assert proof["sdkCstdlibMembersDecoded"]==3 and proof["sdkCstdlibMembersSelected"]>0
+        selected_archives(report,proof)
         result["link"]=proof
         q,trace=run("target",[app],"target","execve,write,mmap,munmap")
         if q.returncode!=42:return finish("blocked",{"phase":"target","rc":q.returncode,"stderr":q.stderr.decode(errors="replace")})
@@ -116,6 +108,18 @@ def main():
                 assert any(str(src)==d.get("location",{}).get("file") and d.get("location",{}).get("line")==2 and "include file not found" in d.get("message","") for d in raw["diagnostics"]),raw
             assert all(p.read_bytes()==v for p,v in before.items())
             negatives.append({"case":label,"diagnostic":raw,"newObjectAbsent":True,"priorUnchanged":True})
+        # Under the explicit no-exceptions profile, a length overflow
+        # must terminate before the caller can observe a bogus allocation.
+        trap = root / "length-overflow.app"
+        trap_obj = root / "length-overflow.o"
+        q, _ = run("no-exceptions-compile", [*base, "-c", unit.with_name("no_exceptions.cpp"),
+                                             "-o", trap_obj], "compile")
+        assert q.returncode == 0, q.stderr
+        q, _ = run("no-exceptions-link", [*base, "--linker=cxclinker", trap_obj, "-o", trap], "link")
+        assert q.returncode == 0, q.stderr
+        for label, args in (("wide-length", []), ("allocator-overflow", ["allocate"])):
+            q, trace = run(label, [trap, *args], "target", "execve,exit,exit_group")
+            assert q.returncode == -signal.SIGILL and "killed by SIGILL" in trace, (label, q, trace)
         result["negativeControls"]=negatives
         return finish("accepted-scoped-ordinary-native")
 

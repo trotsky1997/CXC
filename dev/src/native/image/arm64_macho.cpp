@@ -144,7 +144,7 @@ bool write_arm64_macho(const std::string& path, const ExecutableLayout& l, const
 	if (file)
 	{
 		const bool written = std::fwrite(out.data(), 1, out.size(), file) == out.size();
-		if (std::fclose(file) == 0 && written && chmod(path.c_str(), kExecutableMode) == 0)
+		if (std::fclose(file) == 0 && written && set_executable_mode(path) == 0)
 			return true;
 	}
 	error = "cannot write Mach-O executable " + path;

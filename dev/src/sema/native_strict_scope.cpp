@@ -16,6 +16,7 @@
 #include "sema/integral_arithmetic.h"
 #include "syntax/ast.h"
 #include "lex/identifier_table.h"
+#include "lex/gnu_builtins.h"
 #include <string_view>
 
 #include <unordered_map>
@@ -35,26 +36,47 @@ struct NativeStrictTemplateAudit {
     static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
         return !a.template_constraint(h);
     }
-    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange };
+    // A dependent explicit-specifier is kept separately from the
+    // function entity. Read its original expression and lexical scope.
+    static const ConstraintPredicate* constructor(const Analyzer& a,const FunctionEntity* f,
+                                                   const syntax::Expr* written,const Scope* scope) {
+        const auto i=a.explicit_index_.find(f);
+        if(i>=a.explicits_.size()||a.explicits_[i].condition!=written||a.explicits_[i].scope!=scope)return nullptr;
+        const auto* predicate=a.function_constraint(f);
+        return !HeadOf(f)||predicate==a.template_constraint(HeadOf(f))?predicate:nullptr;
+    }
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance };
     struct Pattern {
         Role role;
         const ClassEntity* transform;
+        const ClassEntity* projection=nullptr;
+        bool iterator() const {
+            return role==Role::Advance||role==Role::Next||role==Role::Previous||role==Role::Distance;
+        }
         bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
     };
     using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
     // Both the variable and its unevaluated observer are declaration-only.
     using Probes=std::unordered_map<const Entity*,const VariableEntity*>;
+    using Classes=std::unordered_set<const ClassEntity*>;
+    template<class CheckClass>
     static bool none_selected(const Analyzer& analyzer,
-                              const Patterns& patterns,const Probes& probes,
-                              std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe) {
+                              const Patterns& patterns,const Probes& probes,const Classes& classes,
+                              std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
+                              const ClassEntity*& instance,const CheckClass& check_class) {
         const auto& cache=analyzer.specializations_;
         const auto slots=cache.capacity();
         if(slots>budget)return false;
         budget-=slots;
         // One use can specialize both an exchange and its move helper.
         // Diagnostics must not depend on the specialization table order.
+        const auto note_class=[&](const ClassEntity* c) {
+            if(c&&classes.contains(c)&&(!instance||c->templ->definition_ordinal<instance->templ->definition_ordinal))
+                instance=c;
+        };
         const auto note=[&](const Entity* primary) {
             if(!primary)return;
+            if(!classes.empty()&&primary->kind==EntityKind::Class)note_class(static_cast<const ClassEntity*>(primary));
             if(!probes.empty()) {
                 const auto it=probes.find(primary);
                 if(it!=probes.end()&&(!probe||it->second->templ->location<probe->templ->location))probe=it->second;
@@ -65,15 +87,20 @@ struct NativeStrictTemplateAudit {
         };
         const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
             if(!key.primary||!entity)return false;
+            if(!check_class(key,entity))return false;
             note(key.primary);
             if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
             if(!probes.empty()&&entity->kind==EntityKind::Variable) {
                 const auto* t=static_cast<const VariableEntity*>(entity)->templ;
                 if(t)note(t->pattern);
             }
+            if(!classes.empty()&&entity->kind==EntityKind::Class) {
+                const auto* t=static_cast<const ClassEntity*>(entity)->templ;
+                if(t)note_class(t->pattern);
+            }
             return true;
         });
-        return complete&&!selected&&!probe;
+        return complete&&!selected&&!probe&&!instance;
     }
 };
 namespace {
@@ -447,10 +474,16 @@ class Check {
     using InertPattern=NativeStrictTemplateAudit::Pattern;
     NativeStrictTemplateAudit::Patterns inert_functions_;
     NativeStrictTemplateAudit::Probes default_probes_;
+    NativeStrictTemplateAudit::Classes inert_class_templates_;
 #include "sema/native_strict_reference_cast.inc"
 #include "sema/native_strict_exchange.inc"
 #include "sema/native_strict_default_probe.inc"
 #include "sema/native_strict_inert_function.inc"
+#include "sema/native_strict_record_comparison.inc"
+#include "sema/native_strict_template_record.inc"
+#include "sema/native_strict_type_tags.inc"
+#include "sema/native_strict_iterator_traits.inc"
+#include "sema/native_strict_iterator_operations.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -533,16 +566,23 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(inert_opaque_classes_.empty())return true;
-        ++out_.sdk_inert_opaque_demand_checks;
+        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty())return true;
+        if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
+        bool declaration_only=false;
+        const auto blocked=[&](const ClassEntity* c) {
+            declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
+                (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
+            return declaration_only||inert_opaque_classes_.contains(c);
+        };
         const auto reject=[&](){
-            unknown(UINT32_MAX,"runtime function demand involving an inert opaque record is outside Native scope");
+            unknown(UINT32_MAX,declaration_only?"runtime function demand involving a declaration-only iterator type":
+                "runtime function demand involving an inert opaque record is outside Native scope");
             return false;
         };
         if(!f||!f->type||!f->type->canonical||f->type->canonical->kind!=TypeKind::Function)return reject();
         const auto* home=f->owner;
         if(home&&home->kind==ScopeKind::Class&&home->entity&&home->entity->kind==EntityKind::Class&&
-           inert_opaque_classes_.contains(static_cast<const ClassEntity*>(home->entity)))return reject();
+           blocked(static_cast<const ClassEntity*>(home->entity)))return reject();
         std::vector<const Type*> pending{f->type->canonical};
         while(!pending.empty()) {
             const auto* t=pending.back();pending.pop_back();
@@ -551,7 +591,7 @@ class Check {
             switch(t->kind) {
             case TypeKind::Class:
                 if(!t->entity||t->entity->kind!=EntityKind::Class||
-                   inert_opaque_classes_.contains(static_cast<const ClassEntity*>(t->entity)))return reject();
+                   blocked(static_cast<const ClassEntity*>(t->entity)))return reject();
                 break;
             case TypeKind::Pointer:case TypeKind::LValueReference:case TypeKind::RValueReference:
             case TypeKind::Array:case TypeKind::BlockPointer:
@@ -574,8 +614,9 @@ class Check {
     void check_inert_demands() {
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_inert_functions())return;
-        if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
-           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&default_probes_.empty())return;
+        if(deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
+           default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
@@ -584,6 +625,9 @@ class Check {
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                if(deferred_byte_operations_.contains(f)) {
+                    unknown(UINT32_MAX,"byte operation demand lacks a checked pointer extent or value proof");return;
+                }
                 if(inert_function_demand(f)) {
                     unknown(UINT32_MAX,"runtime demand on a declaration-only function template");return;
                 }
@@ -592,6 +636,9 @@ class Check {
                 if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
                     const auto* cls=static_cast<const ClassEntity*>(scope->entity);
                     const auto* facts=cls->templ;
+                    if(inert_class_templates_.contains(cls)||(facts&&inert_class_templates_.contains(facts->pattern))) {
+                        unknown(UINT32_MAX,"runtime member demand on a declaration-only class template");return;
+                    }
                     if(static_scalar_classes_.contains(cls)) {
                         ++out_.static_member_demand_checks;
                         if(!node->call||!static_scalar_members_.contains(f)||!definitions_.contains(f)) {
@@ -1156,6 +1203,7 @@ class Check {
     // A named, still incomplete namespace record has a semantic identity
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
+#include "sema/native_strict_static_services.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -1216,7 +1264,7 @@ class Check {
            tag->name!=cls->name||!binding_identity(tag)||static_scalar_classes_.contains(cls))return false;
         for(const auto& m:methods)if(static_scalar_members_.contains(m.first))return false;
         static_scalar_classes_.insert(cls);
-        for(const auto& m:methods)static_scalar_members_.emplace(m);
+        for(const auto& m:methods)static_scalar_members_.emplace(m.first,m.second);
         ++out_.static_member_class_checks;out_.static_member_declaration_checks+=methods.size();
         return true; // No object layout or class_shapes_ admission.
     }
@@ -3025,8 +3073,10 @@ class Check {
             }
             case DeclKind::Class:
                 if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
-                   !static_scalar_class(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
+                   !static_scalar_class(static_cast<const ClassDecl&>(*d)) &&
+                   !static_byte_class(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
                 break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
@@ -3063,6 +3113,7 @@ class Check {
                     if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
                     break;
                 }
+                if(byte_bridge(f,entity))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3114,6 +3165,8 @@ class Check {
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
+                    !inert_template_record(td,item.lexical)&&
+                    !iterator_traits_declaration(td,item.lexical)&&
                     !inert_default_probe(td,item.lexical,previous))template_pattern(td,fresh_prototype);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);

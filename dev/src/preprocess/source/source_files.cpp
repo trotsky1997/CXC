@@ -1,7 +1,11 @@
 #include "preprocess/source/source_files.h"
 #include "preprocess/source/tu_dependency_facts.h"
 
+#if __STDC_HOSTED__
 #include <sys/stat.h>
+#else
+#include <cx/filesystem_path_native.hpp>
+#endif
 #include "support/path_identity.h"
 
 #include <algorithm>
@@ -102,8 +106,13 @@ SourceFile* SourceFiles::open_primary(const std::string& path)
 		return regular;
 	// Explicit inputs can be character streams. Include resolution still
 	// uses regular files with a stable identity.
+#if __STDC_HOSTED__
 	struct stat info;
 	if (stat(path.c_str(), &info) != 0 || !S_ISCHR(info.st_mode))
+#else
+	cx_fs_info info{};
+	if (cx_fs_status(path.c_str(), path.size(), true, &info) != 0 || info.type != CX_FS_CHARACTER)
+#endif
 		return nullptr;
 	std::ifstream stream(path, std::ios::binary);
     if(dependency_facts_)dependency_facts_->complete=false;

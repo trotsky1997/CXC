@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include <algorithm>
 
 #include <cstdio>
 #include <cstring>

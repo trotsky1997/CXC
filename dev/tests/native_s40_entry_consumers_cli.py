@@ -14,7 +14,7 @@ CASES = DEV / "tests/fixtures/native_entry_consumers"
 DIRECT = {
     "cxc": ("native_descriptor_linux.hpp", "kernel.hpp", "native_descriptor_codes.hpp",
             "include/cx/checked_descriptor_result.hpp"),
-    "cppgm": ("calendar_math.hpp", "include/cx/calendar.hpp", "include/cx/decimal_digits_core.hpp"),
+    "cppgm": ("calendar_math.hpp", "include/cx/calendar.hpp", "include/cx/calendar_civil.hpp"),
 }
 # Physical names imported by the two driver objects in the selected Linux x64 ABI.
 ROLES = {
@@ -115,12 +115,14 @@ def main():
     demand = set()
     for name, flags in (("cxc", ()), ("cppgm", ("-Dmain=cxc_native_main",))):
         required = [ROOT / "sdk/runtime" / path for path in DIRECT[name]]
+        if name == "cppgm":
+            required.append(check.decimal_header())
         entry = check.compile_source(DEV / (name + ".cpp"), required=required, flags=flags)
         demand.update(symbols(entry, True))
     objects = {}
     covered = set()
     for provider, roles in ROLES.items():
-        required = [ROOT / "sdk/runtime/include/cx/decimal_digits_core.hpp"] if provider == "opt/optimizer" else []
+        required = [check.decimal_header()] if provider == "opt/optimizer" else []
         obj = check.compile_source(DEV / "src" / (provider + ".cpp"), required=required)
         objects[provider] = obj
         matches = demand & symbols(obj, False)

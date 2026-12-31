@@ -41,16 +41,16 @@ inline void stale(bool missed, const char* pass, const char* symbol)
 #endif
 }
 
-inline std::string stats(const OptimizerStats& s)
+inline std::string stats(const OptimizerStats& s, const char* key)
 {
 #if CPPGM_TELEMETRY_ENABLED
 #if __STDC_HOSTED__
 	// Keep the maintenance tool's stream formatting and locale.
 	std::ostringstream out;
-	out << "pa33_opt_stats";
+	out << key;
 	const auto counter = [&](const char* label, uint64_t value) { out << label << value; };
 #else
-	std::string out = "pa33_opt_stats";
+	std::string out = key;
 	const auto counter = [&](const char* label, uint64_t value) {
 		out += label;
 		out += std::to_string(value);
@@ -101,6 +101,7 @@ inline std::string stats(const OptimizerStats& s)
 #endif
 #else
 	(void)s;
+	(void)key;
 	return {};
 #endif
 }

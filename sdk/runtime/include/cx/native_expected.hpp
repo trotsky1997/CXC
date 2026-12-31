@@ -30,6 +30,14 @@ public:
     constexpr expected& operator=(const expected&) noexcept=default;
     constexpr bool has_value() const noexcept { return has_; }
     constexpr explicit operator bool() const noexcept { return has_; }
+#if defined(__cpp_exceptions) && __has_include(<cx/native_placement_new.hpp>)
+    constexpr void value() const & {
+        if(!has_)throw bad_expected_access<E>(storage_.error);
+    }
+    constexpr void value() && {
+        if(!has_)throw bad_expected_access<E>(static_cast<E&&>(storage_.error));
+    }
+#endif
     constexpr void operator*() const noexcept { if(!has_)__builtin_trap(); }
     constexpr E& error() & noexcept { if(has_)__builtin_trap(); return storage_.error; }
     constexpr const E& error() const & noexcept { if(has_)__builtin_trap(); return storage_.error; }

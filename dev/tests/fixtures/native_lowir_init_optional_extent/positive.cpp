@@ -3,6 +3,7 @@
 #include <optional>
 using Record=cxc::gpu_compile::LowirMemoryInitializationCopy;
 extern "C" {
+unsigned char lowir_owned_record_extent[sizeof(std::optional<Record>)]={};
 unsigned char lowir_init_record_extent[sizeof(Record)]={};
 unsigned char lowir_init_record_alignment[alignof(Record)]={};
 unsigned char lowir_scalar_optional_extent[sizeof(std::optional<std::uint64_t>)]={};

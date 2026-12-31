@@ -60,16 +60,19 @@ def main():
     assert default["work"]["vectorHeaderFiles"] == default["work"]["vectorHeaderBytes"] == 0
     assert set(selected["selectedComponents"]) == {"core", "freestanding-errno", "freestanding-stdio",
             "freestanding-headers", "freestanding-cstdlib", "freestanding-output", "freestanding-string",
-            "freestanding-functional", "freestanding-vector"}, selected
+            "freestanding-functional", "freestanding-vector", "freestanding-platform", "freestanding-process",
+            "freestanding-memory", "freestanding-stdexcept", "freestanding-worker", "freestanding-system-error",
+            "freestanding-fs-paths"}, selected
     report = selected["components"]["freestanding-vector"]
     root = sdk / "sysroot/usr/lib/cxc/freestanding-vector/include"
     expected = {str(root / h) for h in (
-        "vector", "cx/vector.hpp", "cx/native_vector.hpp")}
+        "vector", "cx/vector.hpp", "cx/native_vector.hpp", "cx/native_vector_bool.hpp")}
+    installed = expected | {str(root / "random"), str(root / "cx/random_engines.hpp")}
     assert report["kind"] == "native-freestanding-finite-vector-headers", report
     assert report["scope"] == "native-finite-vector-v1" and report["available"] is True
-    assert report["includePath"] == str(root) and report["headerFiles"] == 3
-    assert report["headerExtentBytes"] == sum(Path(h).stat().st_size for h in expected)
-    assert selected["work"]["vectorHeaderFiles"] == 3 and selected["work"]["vectorHeaderBytes"] == 0
+    assert report["includePath"] == str(root) and report["headerFiles"] == len(installed)
+    assert report["headerExtentBytes"] == sum(Path(h).stat().st_size for h in installed)
+    assert selected["work"]["vectorHeaderFiles"] == len(installed) and selected["work"]["vectorHeaderBytes"] == 0
 
     obj, app = out / "witness.obj", out / "witness.app"
     typed, deps, facts = out / "typed.json", out / "deps.json", out / "link.json"

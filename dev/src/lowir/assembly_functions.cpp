@@ -16,10 +16,7 @@ void retain_assembly_function(Program& program, SymbolId symbol, asm_model::Func
 	if (!program.assembly)
 		program.assembly.reset(new AssemblyModule());
 	Symbol& declaration = program.symbols[symbol];
-	AssemblyFunction function;
-	function.symbol = symbol;
-	function.unwind = unwind;
-	function.body = std::move(program.functions[declaration.detail].body);
+	AssemblyFunction function{ symbol, unwind, std::move(program.functions[declaration.detail].body) };
 	declaration.kind = SymbolKind::FunctionDeclaration;
 	program.assembly->functions.push_back(std::move(function));
 }

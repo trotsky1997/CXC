@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+#include <streambuf>
+#include <cx/native_stream_number.hpp>
+#include <string_view>
+#else
 #include "streambuf.hpp"
 #include "number_locale.hpp"
 #include <charconv>
 #include <limits>
 #include <string>
 #include <type_traits>
+#endif
 namespace std {
 template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,Traits> {
     template<class F> void guarded(F&& operation) {
@@ -42,6 +48,51 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
         });
         return *this;
     }
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+    basic_ostream& digits(unsigned long long magnitude,unsigned base,const char* prefix,size_t used,bool upper) {
+        const char* alphabet=upper?"0123456789ABCDEF":"0123456789abcdef";
+        char buffer[24];
+        size_t first=sizeof(buffer);
+        do { buffer[--first]=alphabet[magnitude%base]; magnitude/=base; } while(magnitude);
+        const char* text=buffer+first;
+        const auto count=sizeof(buffer)-first;
+        return field(prefix,used,count,[&]{raw(text,static_cast<streamsize>(count));});
+    }
+    template<class I> basic_ostream& integer(I value) {
+        if(!this->good()){this->width(0);return *this;}
+        auto flags=this->flags();
+        const auto selected=flags&ios_base::basefield;
+        const unsigned base=selected==ios_base::hex?16:selected==ios_base::oct?8:10;
+        const bool upper=flags&ios_base::uppercase;
+        const bool negative=base==10&&value<0;
+        auto magnitude=static_cast<unsigned long long>(value);
+        if(negative)magnitude=0ULL-magnitude;
+        if constexpr(sizeof(I)<8){if(base!=10)magnitude&=(1ULL<<(8*sizeof(I)))-1;}
+        const char* prefix=nullptr;
+        size_t used=0;
+        if(negative){prefix="-";used=1;}
+        else if(base==10&&numeric_limits<I>::is_signed&&(flags&ios_base::showpos)){prefix="+";used=1;}
+        else if(base!=10&&magnitude&&(flags&ios_base::showbase)){
+            prefix=base==8?"0":upper?"0X":"0x";used=base==8?1:2;
+        }
+        return digits(magnitude,base,prefix,used,upper);
+    }
+    basic_ostream& floating(double value) {
+        if(!this->good()){this->width(0);return *this;}
+        const auto flags=this->flags();
+        const auto mode=flags&ios_base::floatfield;
+        const char style=mode==ios_base::floatfield?'a':mode==ios_base::scientific?'e':mode==ios_base::fixed?'f':'g';
+        const auto precision=this->precision();
+        string text;
+        if(precision>numeric_limits<int>::max()||!cx::rt::stream_number(text,value,style,
+               precision<0?6:static_cast<int>(precision),flags&ios_base::uppercase,flags&ios_base::showpoint,flags&ios_base::showpos)){
+            this->width(0);this->setstate(ios_base::badbit);return *this;
+        }
+        const auto sign=(text[0]=='-'||text[0]=='+')?1u:0u;
+        const auto count=static_cast<streamsize>(text.size()-sign);
+        return field(text.data(),sign,count,[&]{raw(text.data()+sign,count);});
+    }
+#else
     template<class I> basic_ostream& integer(I value) {
         if(!this->good()){this->width(0);return *this;}
         using U=make_unsigned_t<I>;
@@ -83,6 +134,7 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
             localized=cx::detail::locales::number<C>(string_view(text.data(),text.size()),this->getloc(),!body.special,true,style==chars_format::hex);});
         return field(prefix,used,localized.size(),[&]{raw(localized.data(),static_cast<streamsize>(localized.size()));});
     }
+#endif
 protected:
     basic_ostream()=default;
     basic_ostream(basic_ostream&& other){this->move(other);}
@@ -119,6 +171,21 @@ public:
     basic_ostream& operator<<(bool value){
         if(!this->good()){this->width(0);return *this;}
         if(!(this->flags()&ios_base::boolalpha))return integer(int(value));
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+        return value?__formatted("true",4):__formatted("false",5);
+    }
+    basic_ostream& operator<<(C character){return __formatted(&character,1);}
+    basic_ostream& operator<<(signed char character){return *this<<static_cast<char>(character);}
+    basic_ostream& operator<<(unsigned char character){return *this<<static_cast<char>(character);}
+    basic_ostream& operator<<(const C* text){
+        if(!text){this->setstate(ios_base::badbit);return *this;}
+        return __formatted(text,static_cast<streamsize>(Traits::length(text)));
+    }
+    basic_ostream& operator<<(const void* pointer){
+        if(!pointer)return __formatted("0",1);
+        return digits(reinterpret_cast<__UINTPTR_TYPE__>(pointer),16,"0x",2,false);
+    }
+#else
         basic_string<C> text;guarded([&]{const auto selected=this->getloc();const auto& punctuation=use_facet<numpunct<C>>(selected);text=value?punctuation.truename():punctuation.falsename();});
         return field(nullptr,0,text.size(),[&]{raw(text.data(),static_cast<streamsize>(text.size()));});
     }
@@ -139,6 +206,7 @@ public:
         auto converted=std::to_chars(text,text+sizeof(text),value,16);const auto count=static_cast<size_t>(converted.ptr-text);
         return field("0x",2,count,[&]{ascii(text,count);});
     }
+#endif
     basic_ostream& operator<<(basic_streambuf<C,Traits>* source){
         sentry guard(*this);if(!guard)return *this;
         if(!source){this->setstate(ios_base::badbit);return *this;}
@@ -176,6 +244,11 @@ public:
 };
 template<class C,class Traits> basic_ostream<C,Traits>& __ostream_insert(basic_ostream<C,Traits>& stream,const C* text,streamsize count){return stream.__formatted(text,count);}
 template<class C,class Traits,class Alloc> basic_ostream<C,Traits>& operator<<(basic_ostream<C,Traits>& stream,const basic_string<C,Traits,Alloc>& text){return __ostream_insert(stream,text.data(),static_cast<streamsize>(text.size()));}
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+template<class C,class Traits> basic_ostream<C,Traits>& operator<<(basic_ostream<C,Traits>& stream,basic_string_view<C,Traits> text){
+    return stream.__formatted(text.data(),static_cast<streamsize>(text.size()));
+}
+#endif
 template<class C,class Traits> basic_ostream<C,Traits>& endl(basic_ostream<C,Traits>& stream){return stream.put(stream.widen('\n')).flush();}
 template<class C,class Traits> basic_ostream<C,Traits>& ends(basic_ostream<C,Traits>& stream){return stream.put(C());}
 template<class C,class Traits> basic_ostream<C,Traits>& flush(basic_ostream<C,Traits>& stream){return stream.flush();}

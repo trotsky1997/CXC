@@ -1308,7 +1308,7 @@ void optimize_program(Program& program, const OptimizerOptions& options, Optimiz
 
 std::string describe_stats(const OptimizerStats& s)
 {
-	return report::stats(s);
+	return report::stats(s, "pa33_opt_stats");
 }
 
 } // namespace opt

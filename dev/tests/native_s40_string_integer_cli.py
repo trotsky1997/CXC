@@ -33,7 +33,8 @@ def main():
         includes=[]
     else:
         overlay=a.overlay.resolve();(overlay/"cx").mkdir(parents=True,exist_ok=False)
-        names=("native_char_string.hpp","native_char_traits.hpp","native_decimal_tail.hpp")
+        names=("native_char_string.hpp","native_char_traits.hpp","native_decimal_tail.hpp",
+               "decimal_representation.hpp","decimal_digits_core.hpp")
         actual=set()
         for name in names:
             path=(root/"sdk/runtime/include/cx"/name).resolve(strict=True)
@@ -83,7 +84,12 @@ def main():
     run("internal-link",[*base,"--linker=cxclinker","--link-facts",facts,obj,"-o",app],0)
     proof=json.loads(facts.read_text())["proof"]
     assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
-    assert proof["sdkCstdlibMembersDecoded"]==3 and proof["sdkCstdlibMembersSelected"]>=1
+    inspect=[driver,"sdk","inspect","--root",sdk,"--target","linux-x64","--json",
+             "--component","freestanding-runtime"]
+    selected=json.loads(run("inspect-runtime",inspect,0)[0].stdout)
+    count=selected["components"]["freestanding-cstdlib"]["archiveMembers"]
+    assert proof["sdkCstdlibMembersDecoded"]==count==selected["work"]["cstdlibArchiveMembers"]
+    assert 0<proof["sdkCstdlibMembersSelected"]<=count
     assert app.read_bytes()[:6]==b"\x7fELF\x02\x01" and proof["executableBytes"]==app.stat().st_size
     result,raw=run("target",[app],42,"execve,execveat,connect,mmap,munmap")
     assert result.stdout==result.stderr==b""

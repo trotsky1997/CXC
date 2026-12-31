@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <type_traits>
+
+// Selected naturally aligned Linux x86-64 counters, flags and enum states. Every
+// operation lowers to a compiler atomic primitive; no lock table or
+// assumption that a volatile access is synchronized.
+namespace std {
+enum class memory_order : int {
+    relaxed = __ATOMIC_RELAXED, consume = __ATOMIC_CONSUME, acquire = __ATOMIC_ACQUIRE,
+    release = __ATOMIC_RELEASE, acq_rel = __ATOMIC_ACQ_REL, seq_cst = __ATOMIC_SEQ_CST
+};
+inline constexpr memory_order memory_order_relaxed = memory_order::relaxed;
+inline constexpr memory_order memory_order_consume = memory_order::consume;
+inline constexpr memory_order memory_order_acquire = memory_order::acquire;
+inline constexpr memory_order memory_order_release = memory_order::release;
+inline constexpr memory_order memory_order_acq_rel = memory_order::acq_rel;
+inline constexpr memory_order memory_order_seq_cst = memory_order::seq_cst;
+
+namespace selected_atomic_detail {
+template<class T,bool=is_enum<T>::value> struct storage { using type=T; };
+template<class T> struct storage<T,true> { using type=underlying_type_t<T>; };
+}
+template<class T> class atomic {
+    static_assert((is_integral<T>::value || is_enum<T>::value) && is_same<T,remove_cv_t<T>>::value &&
+                  sizeof(T) <= 8 && __atomic_always_lock_free(sizeof(T),nullptr),
+                  "selected atomic requires a lock-free integer, bool or enum");
+    using representation=typename selected_atomic_detail::storage<T>::type;
+    alignas(sizeof(T)) representation value_{};
+    bool compare(T& expected,T desired,bool weak,memory_order success,memory_order failure) noexcept {
+        auto previous=static_cast<representation>(expected);
+        const bool changed=__atomic_compare_exchange_n(&value_,&previous,static_cast<representation>(desired),weak,
+                                                      static_cast<int>(success),static_cast<int>(failure));
+        if (!changed) expected=static_cast<T>(previous);
+        return changed;
+    }
+    static constexpr memory_order failure_order(memory_order success) noexcept {
+        return success == memory_order_release ? memory_order_relaxed :
+               success == memory_order_acq_rel ? memory_order_acquire : success;
+    }
+public:
+    using value_type = T;
+    static constexpr bool is_always_lock_free = true;
+    constexpr atomic() noexcept = default;
+    constexpr atomic(T value) noexcept : value_(static_cast<representation>(value)) {}
+    atomic(const atomic&) = delete;
+    atomic& operator=(const atomic&) = delete;
+    bool is_lock_free() const noexcept { return true; }
+
+    T load(memory_order order = memory_order_seq_cst) const noexcept {
+        return static_cast<T>(__atomic_load_n(&value_, static_cast<int>(order)));
+    }
+    void store(T value, memory_order order = memory_order_seq_cst) noexcept {
+        __atomic_store_n(&value_, static_cast<representation>(value), static_cast<int>(order));
+    }
+    operator T() const noexcept { return load(); }
+    T operator=(T value) noexcept { store(value); return value; }
+    T exchange(T value, memory_order order = memory_order_seq_cst) noexcept {
+        return static_cast<T>(__atomic_exchange_n(&value_, static_cast<representation>(value), static_cast<int>(order)));
+    }
+    bool compare_exchange_strong(T& expected, T desired, memory_order success, memory_order failure) noexcept {
+        return compare(expected,desired,false,success,failure);
+    }
+    bool compare_exchange_strong(T& expected, T desired, memory_order order = memory_order_seq_cst) noexcept {
+        return compare_exchange_strong(expected, desired, order, failure_order(order));
+    }
+    bool compare_exchange_weak(T& expected, T desired, memory_order success, memory_order failure) noexcept {
+        return compare(expected,desired,true,success,failure);
+    }
+    bool compare_exchange_weak(T& expected, T desired, memory_order order = memory_order_seq_cst) noexcept {
+        return compare_exchange_weak(expected, desired, order, failure_order(order));
+    }
+    T fetch_add(T amount, memory_order order = memory_order_seq_cst) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) {
+        return __atomic_fetch_add(&value_, amount, static_cast<int>(order));
+    }
+    T fetch_sub(T amount, memory_order order = memory_order_seq_cst) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) {
+        return __atomic_fetch_sub(&value_, amount, static_cast<int>(order));
+    }
+    T operator++() noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return __atomic_add_fetch(&value_, T(1), __ATOMIC_SEQ_CST); }
+    T operator--() noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return __atomic_sub_fetch(&value_, T(1), __ATOMIC_SEQ_CST); }
+    T operator++(int) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return fetch_add(1); }
+    T operator--(int) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return fetch_sub(1); }
+    T operator+=(T n) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return __atomic_add_fetch(&value_, n, __ATOMIC_SEQ_CST); }
+    T operator-=(T n) noexcept requires (is_integral<T>::value && !is_same<T,bool>::value) { return __atomic_sub_fetch(&value_, n, __ATOMIC_SEQ_CST); }
+};
+
+struct atomic_flag {
+    constexpr atomic_flag() noexcept = default;
+    atomic_flag(const atomic_flag&) = delete;
+    atomic_flag& operator=(const atomic_flag&) = delete;
+    bool test(memory_order order = memory_order_seq_cst) const noexcept { return value_.load(order); }
+    bool test_and_set(memory_order order = memory_order_seq_cst) noexcept { return value_.exchange(true, order); }
+    void clear(memory_order order = memory_order_seq_cst) noexcept { value_.store(false, order); }
+private:
+    atomic<bool> value_{false};
+};
+#define ATOMIC_FLAG_INIT {}
+}

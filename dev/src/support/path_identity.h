@@ -23,8 +23,8 @@
 namespace path_identity {
 typedef std::pair<uint64_t, uint64_t> Key;
 
-// The selected utility header supplies the pair and its members, without
-// generic pair comparisons. Identity requires both fields to match.
+// Identity requires both fields to match. The selected utility header
+// also supplies same-type equality and lexicographic ordering for sets.
 inline bool equal(const Key& left, const Key& right)
 {
 	return left.first == right.first && left.second == right.second;

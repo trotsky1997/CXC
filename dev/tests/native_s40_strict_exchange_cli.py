@@ -7,7 +7,7 @@ from pathlib import Path
 from native_s40_check import require
 from native_s40_current_posttoken_weak_exact_roles import Elf, exact_body
 from native_s40_strict_check import StrictCheck
-from native_s40_strict_reference_cast_cli import DETACH, REFUSED, unit
+from native_s40_strict_reference_cast_cli import DETACH, REFUSED, unit, utility_header
 
 
 ENUM = """template<class U> constexpr void exchange(U& x,U& y) noexcept
@@ -63,16 +63,14 @@ int main() {
 
 def main():
     parser = StrictCheck.parser(__doc__)
-    parser.add_argument("--before-default", action="store_true", help="Verify the older SDK3 two-refusal gate")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--before-pair", action="store_true", help="Verify the SDK4/5 one-refusal gate")
+    stage.add_argument("--before-default", action="store_true", help="Verify the older SDK3 two-refusal gate")
     args = parser.parse_args()
     check = StrictCheck(__doc__, args)
     ordinary(check)
-    _, summary, rows = check.compile_source("sdk", "#include <cx/utility_core.hpp>\nint main(){return 42;}", REFUSED)
-    remaining = [61, 68] if args.before_default else [68]
-    require(all(Path(r["file"]).resolve() == check.headers / "cx/utility_core.hpp" and r["message"] == REFUSED
-                for r in rows) and [r["line"] for r in rows] == remaining, rows)
-    if check.sysroot:
-        require(summary["sdkHeaderInputs"] == 13, "installed utility header inputs")
+    remaining = [61, 68] if args.before_default else [68] if args.before_pair else []
+    utility_header(check, remaining)
 
     required = (check.headers / "cx/same_type_patterns.hpp", check.headers / "cx/cv_composition_patterns.hpp")
     baseline, control, _ = check.compile_source("control", unit(""), required=required)

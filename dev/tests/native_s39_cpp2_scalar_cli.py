@@ -7,8 +7,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler",type=Path,required=True);p.add_argument("--sysroot",type=Path,required=True)
     p.add_argument("--directory",type=Path,required=True)
+    p.add_argument("--sdk-component",choices=("freestanding-runtime",))
     a=p.parse_args();c=a.compiler.resolve(strict=True);e=a.directory.resolve();e.mkdir(parents=True,exist_ok=True)
     base=[str(c),"--backend=native","--target=linux","--compile-device=cpu","-std=c++23","--sysroot="+str(a.sysroot.resolve(strict=True))]
+    if a.sdk_component:
+        base.extend(["--sdk-component="+a.sdk_component,"-ffreestanding","-nostdinc","-nostdinc++"])
     observed={}
     with tempfile.TemporaryDirectory(dir=e,prefix="cpp2-") as w:
         d=Path(w)

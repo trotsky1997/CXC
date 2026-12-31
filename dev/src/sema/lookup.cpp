@@ -236,7 +236,12 @@ const NameEntry* NameLookup::find(const Scope* scope, const Identifier* name) co
 	while (slots_[index].key != 0)
 	{
 		if (slots_[index].key == key)
-			return &entries_[slots_[index].entry];
+		{
+			const auto* entry = &entries_[slots_[index].entry];
+			if (definition_view_ && limit_ != kNoLimit && scope->kind == ScopeKind::Namespace)
+				return definition_view_->at(limit_, key, entry);
+			return entry;
+		}
 		index = (index + 1) & mask;
 		++name_find_probes_;
 	}
@@ -632,6 +637,14 @@ FunctionList* NameLookup::declared_by_limit(const NameEntry& entry) const
 		if (functions == nullptr || functions->binding->ordinal <= limit_)
 			return functions;
 		functions = functions->next;
+	}
+	// A frozen module view owns its own NameEntry values, which cannot
+	// be indexed into the live table's checkpoint array.
+	if (definition_view_)
+	{
+		while (functions && functions->binding->ordinal > limit_)
+			functions = functions->next;
+		return functions;
 	}
 	const uint32_t index = static_cast<uint32_t>(&entry - entries_.data());
 	Checkpoints* checkpoints = checkpoints_.find(index);

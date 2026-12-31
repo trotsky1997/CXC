@@ -17,6 +17,7 @@ PPLexer::PPLexer(const SourceBuffer& source, const PPLexerOptions& options)
 	  line_comments_(options.line_comments), digraphs_(options.digraphs), binary_exponents_(options.binary_exponents),
 	  digit_separators_(options.digit_separators), utf8_character_literals_(options.cxx_edition >= 17),
 	  cxx20_(options.cxx_edition >= 20),
+	  cxx26_(!options.c_source && !options.assembler && options.cxx_edition >= 26),
 	  unicode_identifiers_(
 		  !options.assembler && (options.c_source ? options.c_edition == CEdition::C23 : options.cxx_edition >= 23)),
 	  cxx23_(!options.c_source && options.cxx_edition >= 23), legacy_comment_bytes_(options.legacy_comment_bytes),

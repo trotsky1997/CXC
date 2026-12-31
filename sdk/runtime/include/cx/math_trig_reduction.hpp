@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 namespace cx::detail::math {
+#if !defined(CX_RT_PRIVATE_MATH)
 inline constexpr double bounded_trig_maximum_argument = 0x1p20;
+#endif
 // Actual existing binary64 arithmetic and operation order preserved.
 struct trig_pair_double { double sine; double cosine; };
 static inline trig_pair_double reduced_pair(double value) noexcept {

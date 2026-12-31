@@ -1,4 +1,5 @@
 #include "opt/reader_counts.h"
+#include "opt/optimizer_report.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -319,7 +320,8 @@ uint32_t ReaderCounts::Tally::readers_now(TempId temp, bool verify)
 			{
 				std::fprintf(stderr, "lowiropt verify: temporary %zu has %u readers, counted %u\n", t, fresh[t],
 					t < counts_.size() ? counts_[t] : 0);
-				std::exit(3);
+				std::fflush(stderr);
+				report::stop();
 			}
 	}
 	return temp < counts_.size() ? counts_[temp] : 0;

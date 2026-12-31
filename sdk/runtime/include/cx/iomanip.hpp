@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_IOMANIP
+#include <istream>
+#include <memory>
+#else
 #include "istream.hpp"
+#endif
 namespace std {
 struct __cx_width {int value;};struct __cx_precision {int value;};struct __cx_base {int value;};
 struct __cx_setflags {ios_base::fmtflags value;};struct __cx_resetflags {ios_base::fmtflags value;};

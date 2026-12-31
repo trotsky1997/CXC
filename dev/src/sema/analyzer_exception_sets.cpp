@@ -1,5 +1,7 @@
 #include "sema/analyzer.h"
 
+#include <algorithm>
+
 // Dynamic-exception-specifications as sets of types (15.4): their adjusted
 // types, named in a member's complete-class context, and the exceptions an
 // overrider may allow (15.4p5), each type allowed when a handler of a type

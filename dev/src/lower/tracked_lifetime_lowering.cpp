@@ -382,6 +382,11 @@ void FunctionLowering::finish_tracking()
 		if (block.cleanup.guarded)
 			block.cleanup.storage = tracked_storage(block.cleanup.storage);
 	}
+	// Partial list arrays were needed only on the exceptional path. A
+	// completed list has its own flag and lifetime from its last element.
+	auto first = cleanups_.begin() + static_cast<std::ptrdiff_t>(tracked_.floor);
+	cleanups_.erase(std::remove_if(first, cleanups_.end(),
+		[](const Cleanup& cleanup) { return cleanup.counted && cleanup.temporary; }), cleanups_.end());
 	for (size_t i = tracked_.floor; i < cleanups_.size(); ++i)
 	{
 		if (cleanups_[i].guarded && !cleanups_[i].temporary && !cleanups_[i].branched)

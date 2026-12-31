@@ -48,6 +48,6 @@ bool runtime_provides(const char* name);
 // Builds the members defining `names` and, when requested, the process
 // entry. Append the resulting objects to `out`.
 bool build_runtime(const std::vector<std::string>& names, std::vector<object::ObjectFile>& out, std::string& error,
-	Target target, bool startup, bool static_tls=false, RuntimeBuildStats* stats=nullptr);
+	Target target, bool startup, bool static_tls=false, RuntimeBuildStats* stats=nullptr, bool system_abi=false);
 
 } // namespace native

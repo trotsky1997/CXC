@@ -2,7 +2,10 @@
 #pragma once
 
 #include "filesystem_directory.hpp"
+#include "filesystem_links.hpp"
+#if !defined(CX_NATIVE_SELECTED_DIRECTORY)
 #include "filesystem_relative.hpp"
+#endif
 
 namespace cx::detail::fs {
 
@@ -16,7 +19,7 @@ inline bool copy_options_valid(std::filesystem::copy_options options) noexcept {
     const unsigned value = unsigned(options);
     auto multiple = [](unsigned bits) { return bits && (bits & (bits - 1)); };
     return !(value & ~511u) && !multiple(value & 7u) &&
-           !multiple(value & 48u) && !multiple(value & 384u);
+           !multiple(value & 48u) && !multiple(value & 448u);
 }
 
 // Both paths must be absolute and canonicalized before comparison.
@@ -47,12 +50,17 @@ inline void copy_link(const std::filesystem::path& from,
     }
     auto target = read_symlink(from, code);
     if (code) return;
-    // Directory links need a distinct creation operation on some platforms.
+#if !defined(_WIN64)
+    // POSIX preserves the link spelling even for cycles and dangling links.
+    create_symlink(target, to, code);
+#else
+    // Directory links need a distinct creation operation on Windows.
     auto followed = status(from, code);
     if (code && code.value() != CX_ENOENT && code.value() != CX_ENOTDIR) return;
     code.clear();
     if (is_directory(followed)) create_directory_symlink(target, to, code);
     else create_symlink(target, to, code);
+#endif
 }
 
 inline void copy_tree(const std::filesystem::path& from,
@@ -97,7 +105,8 @@ inline void copy_tree(const std::filesystem::path& from,
         } else if (copy_has(options, O::create_hard_links)) {
             create_hard_link(from, destination, code);
         } else {
-            copy_file(from, destination, options, code);
+            // Recursive and symlink policy belongs to this traversal.
+            copy_file(from, destination, static_cast<O>(unsigned(options) & 7u), code);
         }
         return;
     }
@@ -123,7 +132,9 @@ inline void copy_tree(const std::filesystem::path& from,
         error(code, CX_ELOOP);
         return;
     }
-    auto destination = weakly_canonical(to, code);
+    auto full = absolute(to, code);
+    if (code) return;
+    auto destination = weakly_canonical(full, code);
     if (code) return;
     if (copy_within(destination, resolved)) {
         error(code, CX_EINVAL);

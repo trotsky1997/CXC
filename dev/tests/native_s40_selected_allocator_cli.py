@@ -8,6 +8,9 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdk"))
+from install_native_minimal import CSTDLIB_MEMBERS
 
 
 def main():
@@ -125,7 +128,7 @@ def main():
     run("internal-link",[*base,"--linker=cxclinker","--link-facts",facts,*inputs,"-o",app],0)
     proof=json.loads(facts.read_text())["proof"]
     assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
-    assert proof["sdkCstdlibMembersDecoded"]==3 and proof["sdkCstdlibMembersSelected"]>=1
+    assert proof["sdkCstdlibMembersDecoded"]==len(CSTDLIB_MEMBERS) and proof["sdkCstdlibMembersSelected"]>=1
     assert proof["sdkFunctionalMembersDecoded"]>=1 and proof["sdkFunctionalMembersSelected"]>=1,proof
     if a.installed:
         assert proof["sdkMemoryMembersDecoded"]==proof["sdkMemoryMembersSelected"]==1,proof
@@ -155,13 +158,13 @@ def main():
     # (requested bytes + 39 for 16 alignment and 24-byte Block). The
     # retained fixture first allocates 2*16 bytes, frees it, allocates
     # one 16-byte object, then deliberately throws before releasing raw.
-    # The exact linker-generated EH support requests one 1 MiB arena
-    # on first small exception; small/medium releases recycle its
-    # children and only large standalone blocks invoke munmap.
+    # Linux maps and releases each EH primary separately. The witness
+    # throws an int in the middle of the selected allocator lifetime.
     runtime=own.parents[3]/"dev/src/native/link/runtime_support.cpp"
     source=runtime.read_text()
-    assert "const int64_t kChunkBytes = 1048576;" in source
-    assert "r.call(Kind::Ptr, mmap, { r.integer(kChunkBytes) })" in source
+    assert "const int64_t kExceptionHeader = 80;" in source
+    assert "const Value base=r.call(Kind::Ptr,mmap,{extent});" in source
+    assert "r.call(Kind::I64,munmap,{header,r.add(Kind::I64,size,r.integer(kHeaderBytes))})" in source
     assert 'fn("__cxa_allocate_exception", Kind::Ptr, { Kind::I64 }, true)' in source
     assert "Kind::Ptr, allocate(), { r.add(Kind::I64, r.param(0), r.integer(kExceptionHeader)) }" in source
     assert "r.call(Kind::Void, release(), { r.at(r.param(0), -kExceptionHeader) })" in source
@@ -173,17 +176,10 @@ def main():
     (out/"witness-symbols.txt").write_text(symbols)
     for symbol in ("__cxa_allocate_exception","__cxa_end_catch","cppgm_builtin_operator_new"):
         assert re.search(r"\bUND\s+"+symbol+r"\s*$",symbols,re.M),symbol
-    assert len(events)>=5 and [x[0] for x in events[:5]]==["map","unmap","map","map","unmap"]
-    assert [x[2] for x in events[:5]]==[71,71,55,1048576,55],events[:5]
-    assert events[0][1]==events[1][1] and events[2][1]==events[4][1]
-    arena=events[3][1]
-    assert active=={arena:1048576} and maps==unmaps+1 and unmaps>0, (active,maps,unmaps)
-    # Do not silently count a process-lifetime mapping as a released
-    # owner allocation. Expose both raw counts and actual arena extent.
-    arena_observation={"address":arena,"bytes":1048576,"mappings":1,"explicitUnmaps":0,
-                       "scope":"native-eh-small-allocation-arena-process-lifetime",
-                       "runtimeSource":str(runtime),"runtimeSupportObjects":proof["runtimeSupportObjects"],
-                       "runtimeEhMembers":proof["runtimeEhMembers"]}
+    assert [x[0] for x in events[:6]]==["map","unmap","map","map","unmap","unmap"],events
+    assert [x[2] for x in events[:6]]==[71,71,55,112,112,55],events
+    assert all(events[a][1]==events[b][1] for a,b in ((0,1),(2,5),(3,4)))
+    assert not active and maps==unmaps and maps>=3, (active,maps,unmaps)
     overaligned=strict=None
     if not a.installed:
         negative=out/"overaligned.obj"
@@ -208,7 +204,7 @@ def main():
                  "retainedProviderCompile":accepted,"projectHeaderPaths":sorted(str(x) for x in project_dependencies),
                  "selectedRequiredHeaders":sorted(str(x) for x in headers),
                  "actualAnonymousMappings":maps,"actualAnonymousUnmaps":unmaps,
-                 "ownerMappings":maps-1,"ownerUnmaps":unmaps,"processLifetimeArena":arena_observation,"overaligned":overaligned,
+                 "liveMappings":active,"events":events,"runtimeSource":str(runtime),"overaligned":overaligned,
                  "strictDiagnostics":strict,"actualActions":actions,"elapsedNs":time.monotonic_ns()-started}
     (out/"observation.json").write_text(json.dumps(observation,indent=2))
     print(json.dumps(observation))

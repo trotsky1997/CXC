@@ -39,8 +39,6 @@ inline unsigned long long nanoseconds_since(PhaseMark begin) {
     return result;
 }
 inline double milliseconds_since(PhaseMark begin) {
-    double result;
-    if(!phase_elapsed_ms(begin,phase_now(),result))throw std::runtime_error("monotonic phase clock moved backwards");
-    return result;
+    return static_cast<double>(nanoseconds_since(begin))/1000000.0;
 }
 }

@@ -51,15 +51,21 @@ def main():
             else:
                 selected=report["components"]["freestanding-platform"]
                 assert selected["available"] and selected["kind"]=="native-freestanding-linux-platform-runtime"
-                assert selected["scope"]=="native-linux-platform-paths-v2"
+                assert selected["scope"]=="native-linux-platform-paths-v13"
                 header=Path(selected["includePath"])/"cx/native_platform_linux.hpp"
                 archive=Path(selected["archive"])
                 assert header.is_file() and header.is_relative_to(sdk) and archive.is_relative_to(sdk)
                 physical=header.with_name("native_physical_memory.hpp")
-                assert selected["headerFiles"]==work["platformHeaderFiles"]==2
-                assert selected["headerExtentBytes"]==header.stat().st_size+physical.stat().st_size and work["platformHeaderBytes"]==0
+                chrono=Path(selected["includePath"])/"chrono"
+                implementation=header.with_name("native_chrono.hpp")
+                assert selected["headerFiles"]==work["platformHeaderFiles"]==49
+                assert selected["headerExtentBytes"]==sum(p.stat().st_size for p in (
+                    header,physical,chrono,implementation,header.with_name("native_linux_io.hpp"),header.with_name("native_spawn_actions.hpp"),
+                    header.with_name("native_linux_calendar.hpp"),header.with_name("calendar_civil.hpp"),
+                    *(Path(selected["includePath"])/name for name in
+                      ("sys/types.h","sys/stat.h","fcntl.h","unistd.h","sys/file.h","sys/mman.h","sys/random.h","sys/wait.h","signal.h","csignal","poll.h","spawn.h","ctime","dirent.h","sys/inotify.h","sys/prctl.h","stdarg.h","stdio.h","stdlib.h","time.h","inttypes.h","pthread.h","sys/time.h","errno.h","sys/socket.h","sys/uio.h","sys/un.h","netinet/in.h","netinet/tcp.h","arpa/inet.h","netdb.h","sched.h","semaphore.h","dlfcn.h","elf.h","sys/user.h","sys/ptrace.h","sys/syscall.h","cx/native_linux_system.hpp","cxc/system.h","cxc/network.h")))) and work["platformHeaderBytes"]==0
                 assert selected["archiveBytes"]==work["platformArchiveBytes"]==archive.stat().st_size
-                assert selected["archiveMembers"]==work["platformArchiveMembers"]==2
+                assert selected["archiveMembers"]==work["platformArchiveMembers"]==4
                 result["selectedPlatform"]=selected
         base=[driver,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23",
               "--sysroot="+str(sdk/"sysroot"),"--sdk-component=freestanding-runtime","-ffreestanding",
@@ -87,7 +93,7 @@ def main():
             return finish("blocked",{"phase":"link","rc":q.returncode,"stderr":q.stderr.decode(errors="replace"),"newImageAbsent":True})
         proof=json.loads(facts.read_text())["proof"]
         assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"] and proof["executableBytes"]==app.stat().st_size
-        assert proof["sdkPlatformMembersDecoded"]==2 and proof["sdkPlatformMembersSelected"]==1
+        assert proof["sdkPlatformMembersDecoded"]==4 and proof["sdkPlatformMembersSelected"]==1
         result["link"]=proof
         (root/"linked-app").symlink_to(app)
         (root/"not-executable").write_bytes(b"task-owned non-executable\n");(root/"not-executable").chmod(0o600)

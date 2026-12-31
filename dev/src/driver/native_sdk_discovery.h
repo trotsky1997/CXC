@@ -48,42 +48,52 @@ inline constexpr std::size_t kNativeSdkCoreHeaderCount = sizeof(kNativeSdkCoreHe
 inline constexpr const char* kNativeSdkErrnoHeaderNames[]={"cerrno","cx/cerrno.hpp","cx/errno.hpp"};
 inline constexpr std::size_t kNativeSdkErrnoHeaderCount=sizeof(kNativeSdkErrnoHeaderNames)/sizeof(kNativeSdkErrnoHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkStdioHeaderNames[]={"cstdio","cx/stdio.hpp","cx/stdio_text.hpp","cx/stdio_position.hpp","cx/mbstate.hpp","cx/error_text.hpp","cx/error_string_buffer.hpp"};
+inline constexpr const char* kNativeSdkStdioHeaderNames[]={"cstdio","cx/stdio.hpp","cx/stdio_text.hpp","cx/stdio_position.hpp","cx/mbstate.hpp","cx/error_text.hpp","cx/error_string_buffer.hpp",
+    "cx/integer_format.hpp","cx/stdio_format.hpp"};
 inline constexpr std::size_t kNativeSdkStdioHeaderCount=sizeof(kNativeSdkStdioHeaderNames)/sizeof(kNativeSdkStdioHeaderNames[0]);
-inline constexpr std::size_t kNativeSdkStdioMemberCount=10;
-inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view","concepts","compare","numeric","cx/algorithm_primitives.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp","cx/native_expected.hpp","cx/native_span.hpp","cx/native_floating_classification.hpp","cx/native_bounded_sine.hpp","cx/math_trig_reduction.hpp","cx/native_tuple.hpp","cx/native_string_view.hpp","cx/native_char_traits.hpp","cx/char_traits_core.hpp","cx/native_concepts.hpp","cx/native_string_fwd.hpp","cx/type_identity_patterns.hpp","cx/native_compare.hpp","cx/native_accumulate.hpp","cx/char_int_traits_core.hpp","cx/value_identity_patterns.hpp","cx/bool_selector_patterns.hpp","cx/same_type_patterns.hpp","cx/cv_composition_patterns.hpp","cx/unary_type_predicates.hpp","cx/reference_or_patterns.hpp","cx/pointer_predicate_patterns.hpp","cx/remove_pointer_patterns.hpp","cx/trivial_copy_patterns.hpp","cx/declval_core.hpp","cx/native_expected_alternative.hpp","cx/native_expected_storage.hpp","cx/native_expected_primary.hpp","cx/native_unexpected.hpp"};
+inline constexpr std::size_t kNativeSdkStdioMemberCount=12;
+inline constexpr const char* kNativeSdkFreestandingHeaderNames[]={"algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","numbers","tuple","string_view","concepts","complex","typeinfo","typeindex","compare","numeric","atomic","coroutine","ratio","cctype","bit","ranges","source_location","meta","cx/source_location.hpp","cx/algorithm_primitives.hpp","cx/ratio.hpp","cx/utility_core.hpp","cx/type_traits_core.hpp","cx/iterator_core.hpp","cx/iosfwd_declarations.hpp","cx/native_numeric_limits.hpp","cx/array.hpp","cx/native_expected.hpp","cx/native_span.hpp","cx/native_floating_classification.hpp","cx/math_sqrt.hpp","cx/math_scale.hpp","cx/basic_math.hpp","cx/math_roundeven.hpp","cx/math_exp.hpp","cx/math_log.hpp","cx/math_near_zero.hpp","cx/math_hyperbolic.hpp","cx/math_geometry.hpp","cx/math_next.hpp","cx/math_error_functions.hpp","cx/math_reduced_trig.hpp","cx/math_power_extended.hpp","cx/numbers.hpp","cx/native_bounded_sine.hpp","cx/math_trig_reduction.hpp","cx/native_tuple.hpp","cx/native_string_view.hpp","cx/native_char_traits.hpp","cx/char_traits_core.hpp","cx/native_concepts.hpp","cx/native_string_fwd.hpp","cx/type_identity_patterns.hpp","cx/native_compare.hpp","cx/native_accumulate.hpp","cx/char_int_traits_core.hpp","cx/value_identity_patterns.hpp","cx/bool_selector_patterns.hpp","cx/same_type_patterns.hpp","cx/cv_composition_patterns.hpp","cx/unary_type_predicates.hpp","cx/reference_or_patterns.hpp","cx/pointer_predicate_patterns.hpp","cx/remove_pointer_patterns.hpp","cx/trivial_copy_patterns.hpp","cx/declval_core.hpp","cx/native_expected_alternative.hpp","cx/native_expected_storage.hpp","cx/native_expected_primary.hpp","cx/native_unexpected.hpp"};
 inline constexpr std::size_t kNativeSdkFreestandingHeaderCount=sizeof(kNativeSdkFreestandingHeaderNames)/sizeof(kNativeSdkFreestandingHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkCstdlibHeaderNames[]={"cstdlib","cx/freestanding_cstdlib.hpp","cx/float_parse.hpp","cx/native_allocation_api.hpp"};
 inline constexpr std::size_t kNativeSdkCstdlibHeaderCount=sizeof(kNativeSdkCstdlibHeaderNames)/sizeof(kNativeSdkCstdlibHeaderNames[0]);
-inline constexpr std::size_t kNativeSdkCstdlibMemberCount=4;
+inline constexpr std::size_t kNativeSdkCstdlibMemberCount=18;
 
 inline constexpr const char* kNativeSdkOutputHeaderNames[]={"cx/native_output.hpp","cassert","cx/native_assert.hpp","cx/native_output_api.hpp"};
 inline constexpr std::size_t kNativeSdkOutputHeaderCount=sizeof(kNativeSdkOutputHeaderNames)/sizeof(kNativeSdkOutputHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkStringHeaderNames[]={"string","cx/string.hpp","cx/native_char_string.hpp","cx/owned_char_storage.hpp","cx/native_decimal_tail.hpp","cx/base64_bytes_core.hpp"};
+inline constexpr const char* kNativeSdkStringHeaderNames[]={
+    "string","ios","streambuf","ostream",
+    "istream","fstream","sstream","iostream","locale","iomanip",
+    "cx/string.hpp","cx/native_char_string.hpp","cx/native_code_unit_string.hpp","cx/owned_char_storage.hpp","cx/native_decimal_tail.hpp",
+    "cx/base64_bytes_core.hpp","cx/native_stream_position.hpp","cx/stream_value_ops.hpp","cx/native_ios.hpp",
+    "cx/streambuf.hpp","cx/ostream.hpp","cx/istream.hpp","cx/fstream.hpp",
+    "cx/sstream.hpp","cx/iostream.hpp","cx/iomanip.hpp","cx/quoted.hpp","cx/native_stream_number.hpp","cx/decimal_digits_core.hpp","cx/decimal_representation.hpp",
+    "cx/content_sha256.hpp","charconv","bitset","cx/charconv_integer.hpp","cx/charconv_float.hpp","cx/decimal.hpp"
+};
 inline constexpr std::size_t kNativeSdkStringHeaderCount=sizeof(kNativeSdkStringHeaderNames)/sizeof(kNativeSdkStringHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkFunctionalHeaderNames[]={"functional","exception","cx/native_functional.hpp","cx/native_exception_base.hpp",
     "cx/copyable_enum_callback.hpp","cx/inline_object_slot.hpp","cx/functional_core.hpp","cx/floating_hash_core.hpp","cx/scalar_hash_core.hpp","cx/text_hash_core.hpp"};
 inline constexpr std::size_t kNativeSdkFunctionalHeaderCount=sizeof(kNativeSdkFunctionalHeaderNames)/sizeof(kNativeSdkFunctionalHeaderNames[0]);
-inline constexpr const char* kNativeSdkVectorHeaderNames[]={"vector","cx/vector.hpp","cx/native_vector.hpp","cx/native_vector_bool.hpp"};
+inline constexpr const char* kNativeSdkVectorHeaderNames[]={"vector","random","cx/random_engines.hpp","cx/vector.hpp","cx/native_vector.hpp","cx/native_vector_bool.hpp"};
 inline constexpr std::size_t kNativeSdkVectorHeaderCount=sizeof(kNativeSdkVectorHeaderNames)/sizeof(kNativeSdkVectorHeaderNames[0]);
 
-inline constexpr const char* kNativeSdkPlatformHeaderNames[]={"cx/native_platform_linux.hpp","cx/native_physical_memory.hpp"};
+inline constexpr const char* kNativeSdkPlatformHeaderNames[]={"cx/native_platform_linux.hpp","cx/native_physical_memory.hpp","chrono","cx/native_chrono.hpp",
+    "cx/native_linux_io.hpp","cx/native_spawn_actions.hpp","cx/native_linux_calendar.hpp","cx/calendar_civil.hpp","sys/types.h","sys/stat.h","fcntl.h","unistd.h","sys/file.h","sys/mman.h","sys/random.h","sys/wait.h","signal.h","csignal","poll.h","spawn.h","ctime","dirent.h","sys/inotify.h","sys/prctl.h","stdarg.h","stdio.h","stdlib.h","time.h","inttypes.h","pthread.h","sys/time.h","errno.h","sys/socket.h","sys/uio.h","sys/un.h","netinet/in.h","netinet/tcp.h","arpa/inet.h","netdb.h","sched.h","semaphore.h","dlfcn.h","elf.h","sys/user.h","sys/ptrace.h","sys/syscall.h","cx/native_linux_system.hpp","cxc/system.h","cxc/network.h"};
 inline constexpr std::size_t kNativeSdkPlatformHeaderCount=sizeof(kNativeSdkPlatformHeaderNames)/sizeof(kNativeSdkPlatformHeaderNames[0]);
 
 inline constexpr const char* kNativeSdkProcessHeaderNames[]={"cx/native_process_linux.hpp","cx/native_formal_process_linux.hpp"};
 inline constexpr std::size_t kNativeSdkProcessHeaderCount=sizeof(kNativeSdkProcessHeaderNames)/sizeof(kNativeSdkProcessHeaderNames[0]);
-inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp","map","cx/native_map.hpp","new","cx/native_placement_new.hpp","optional","cx/optional.hpp","cx/native_optional.hpp","unordered_map","unordered_set","cx/unordered_map.hpp","cx/unordered_set.hpp","cx/unordered_table.hpp","valarray","cx/valarray.hpp","set","cx/native_set.hpp"};
+inline constexpr const char* kNativeSdkMemoryHeaderNames[]={"memory","cx/native_allocator.hpp","cx/native_unique_ptr.hpp","list","cx/list.hpp","forward_list","cx/forward_list.hpp","cx/linked_container.hpp","map","cx/native_map.hpp","new","cx/native_placement_new.hpp","cx/native_expected_owner.hpp","variant","cx/native_variant.hpp","optional","cx/optional.hpp","cx/native_optional.hpp","unordered_map","unordered_set","cx/unordered_map.hpp","cx/unordered_set.hpp","cx/unordered_table.hpp","valarray","cx/valarray.hpp","set","cx/native_set.hpp","queue","stack","deque","memory_resource"};
 inline constexpr std::size_t kNativeSdkMemoryHeaderCount=sizeof(kNativeSdkMemoryHeaderNames)/sizeof(kNativeSdkMemoryHeaderNames[0]);
-inline constexpr const char* kNativeSdkStdexceptHeaderNames[]={"stdexcept","cx/native_stdexcept.hpp","cx/native_stdexcept_abi.hpp"};
+inline constexpr const char* kNativeSdkStdexceptHeaderNames[]={"stdexcept","cx/native_stdexcept.hpp","cx/native_stdexcept_abi.hpp","regex","cx/native_regex/regex.hpp","cx/native_regex/regex_constants.hpp","cx/native_regex/regex_compile.hpp","cx/native_regex/regex_execute.hpp","cx/native_regex/regex_iteration.hpp","cx/native_regex/regex_token.hpp"};
 inline constexpr std::size_t kNativeSdkStdexceptHeaderCount=sizeof(kNativeSdkStdexceptHeaderNames)/sizeof(kNativeSdkStdexceptHeaderNames[0]);
-inline constexpr const char* kNativeSdkWorkerHeaderNames[]={"cx/native_worker.hpp"};
+inline constexpr const char* kNativeSdkWorkerHeaderNames[]={"cx/native_worker.hpp","cx/native_worker_lease_abi.hpp","cx/native_system_worker.hpp","thread","syncstream","cx/syncstream.hpp","mutex","cx/mutex.hpp","condition_variable","cx/condition_state.hpp","cx/condition_variable.hpp","stop_token","cx/stop_token.hpp","cx/jthread.hpp","future","semaphore","cx/semaphore.hpp"};
 inline constexpr std::size_t kNativeSdkWorkerHeaderCount=sizeof(kNativeSdkWorkerHeaderNames)/sizeof(kNativeSdkWorkerHeaderNames[0]);
 inline constexpr const char* kNativeSdkSystemErrorHeaderNames[]={"system_error","cx/native_system_error.hpp"};
 inline constexpr std::size_t kNativeSdkSystemErrorHeaderCount=sizeof(kNativeSdkSystemErrorHeaderNames)/sizeof(kNativeSdkSystemErrorHeaderNames[0]);
-inline constexpr const char* kNativeSdkFsPathsHeaderNames[]={"cx/filesystem_path_native.hpp","filesystem","cx/native_filesystem.hpp","cx/native_filesystem_path.hpp","cx/native_shared_ptr.hpp","cx/native_shared_count.hpp","cx/native_pinned_regular_read_linux.hpp"};
+inline constexpr const char* kNativeSdkFsPathsHeaderNames[]={"cx/filesystem_path_native.hpp","filesystem","cx/native_filesystem.hpp","cx/native_filesystem_path.hpp","cx/filesystem_directory.hpp","cx/filesystem_recursive_directory.hpp","cx/filesystem_remove_tree.hpp","cx/filesystem_links.hpp","cx/filesystem_copy_tree.hpp","cx/native_shared_ptr.hpp","cx/native_shared_count.hpp","cx/native_pinned_regular_read_linux.hpp"};
 inline constexpr std::size_t kNativeSdkFsPathsHeaderCount=sizeof(kNativeSdkFsPathsHeaderNames)/sizeof(kNativeSdkFsPathsHeaderNames[0]);
 
 struct NativeSdkHeaderInput
@@ -168,7 +178,7 @@ struct NativeSdkDiscovery
           !stdexcept_header_extent_bytes && !stdexcept_archive_bytes && !stdexcept_archive_members)) &&
         (worker_selected ? (worker_installed && memory_selected && functional_selected && stdio_selected &&
           worker_header_files==kNativeSdkWorkerHeaderCount && worker_header_extent_bytes && !worker_include_dir.empty() &&
-          !worker_archive.empty() && worker_archive_bytes && worker_archive_members==2) :
+          !worker_archive.empty() && worker_archive_bytes && worker_archive_members==4) :
          (worker_include_dir.empty() && worker_archive.empty() && !worker_header_files && !worker_header_bytes &&
           !worker_header_extent_bytes && !worker_archive_bytes && !worker_archive_members)) &&
         (system_error_selected ? (system_error_installed && stdexcept_selected && memory_selected && functional_selected && stdio_selected &&
@@ -178,12 +188,12 @@ struct NativeSdkDiscovery
           !system_error_header_extent_bytes && !system_error_archive_bytes && !system_error_archive_members)) &&
         (fs_paths_selected ? (fs_paths_installed && stdio_selected && errno_selected &&
           fs_paths_header_files==kNativeSdkFsPathsHeaderCount && fs_paths_header_extent_bytes && !fs_paths_include_dir.empty() &&
-          !fs_paths_archive.empty() && fs_paths_archive_bytes && fs_paths_archive_members==3) :
+          !fs_paths_archive.empty() && fs_paths_archive_bytes && fs_paths_archive_members==4) :
          (fs_paths_include_dir.empty() && fs_paths_archive.empty() && !fs_paths_header_files && !fs_paths_header_bytes &&
           !fs_paths_header_extent_bytes && !fs_paths_archive_bytes && !fs_paths_archive_members)) &&
         (platform_selected ? (platform_installed && vector_selected && functional_selected && string_selected &&
           platform_header_files==kNativeSdkPlatformHeaderCount && platform_header_extent_bytes && !platform_include_dir.empty() &&
-          !platform_archive.empty() && platform_archive_bytes && platform_archive_members==2) :
+          !platform_archive.empty() && platform_archive_bytes && platform_archive_members==4) :
          (platform_include_dir.empty() && platform_archive.empty() && !platform_header_files && !platform_header_bytes &&
           !platform_header_extent_bytes && !platform_archive_bytes && !platform_archive_members)) &&
         (functional_selected ? (functional_installed && string_selected && cstdlib_selected &&

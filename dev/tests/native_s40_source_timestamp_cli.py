@@ -48,7 +48,7 @@ def main():
     app=out/"stamp.app";facts=out/"link.json"
     step("link",[*flags,*objs,obj,"--linker=cxclinker","--link-facts",facts,"-o",app])
     proof=json.loads(facts.read_text())["proof"]
-    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==1
+    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==4
     assert proof["sdkPlatformMembersSelected"]==(1 if a.installed else 0)
     raw,q=step("target",[app],42,"execve,clock_gettime,clock_settime")
     realtime=[];mono=0

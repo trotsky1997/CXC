@@ -6,6 +6,7 @@
 
 #include "native/object/object_file.h"
 #include "native/link/gpu_relocations.h"
+#include "native/link/elf_shared.h"
 #include "native/link/runtime_library.h"
 #include "native/link/native_strict_runtime_obligation.h"
 #include "native/object/native_runtime_obligation_record.h"
@@ -14,9 +15,10 @@
 #include "native/target.h"
 #include "support/telemetry.h"
 
-// Link mode's static linker: relocatable objects (this compiler's and
+// Internal linker: relocatable objects (this compiler's and
 // host-compiled helpers, in command-line order) and the runtime library
-// members they need -> one static x86-64 Linux executable.
+// members they need -> one executable. Explicit Linux shared inputs
+// additionally enable imports of C ABI functions from selected libraries.
 //
 // - COMDAT groups: the first group with a signature is kept, later ones
 //   are discarded whole (their symbols become references).
@@ -85,6 +87,7 @@ struct RuntimeObligationClosure {
 
 struct LinkStats
 {
+    link::SharedReport shared;
     RuntimeObligationClosure obligation;
 	telemetry::Counter objects = 0;
 	telemetry::Counter sections = 0;
@@ -159,6 +162,7 @@ struct LinkStats
 // unsupported relocations or an I/O failure.
 bool link_executable(std::vector<object::ObjectFile>& objects, const std::string& output, std::string& error,
 	LinkStats* stats, Target target = Target::Linux, bool startup = true, bool default_libraries = true,
-	link::RelocationDevice relocation_device = link::RelocationDevice::cpu);
+	link::RelocationDevice relocation_device = link::RelocationDevice::cpu,
+    const link::SharedInputs* shared = nullptr);
 
 } // namespace native

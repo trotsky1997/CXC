@@ -43,7 +43,7 @@ exe=d/"tag.app";link=d/"tag.link.json"
 row=run("link",[*base,"--linker=cxclinker","--link-facts",link,obj,"-o",exe],0,driver)
 proof=json.loads(link.read_text())["proof"];assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
 row["proof"]=proof;save();run("target",[exe],42,exe)
-primary="Native parenthesized aggregate requires 1 to 64 flat arithmetic fields"
+primary="Native parenthesized aggregate requires 1 to 64 direct aggregate members"
 for label,path,tokens in [
     ("bound65",prior/"bound65.cpp",["target=Large;","memberCount=65;","unsupportedShape=over-64-members,"]),
     ("ordinary-empty",diag_prior/"ordinary-empty.cpp",None),

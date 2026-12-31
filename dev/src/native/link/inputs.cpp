@@ -1,4 +1,5 @@
 #include "native/link/inputs.h"
+#include "native/link/elf_shared.h"
 
 #include <cstring>
 
@@ -36,7 +37,7 @@ bool provides(const obj::ObjectFile& file,const std::string& name)
 }
 
 bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& objects, std::string& error,
-    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats, ArchiveSelectionState* persistent,const std::vector<uint8_t>* pinned_bytes)
+    target_model::Target target, bool implicit_main, RelocationDevice device, ArchiveDeviceBatch* archive_stats, ArchiveSelectionState* persistent,const std::vector<uint8_t>* pinned_bytes, bool system_heap)
 {
 	using Device = RelocationDevice;
 	const auto darwin = target_model::is_darwin(target);
@@ -88,6 +89,19 @@ bool read_link_input(const std::string& path, std::vector<obj::ObjectFile>& obje
 				if (!inserted.second && inserted.first->second != i) duplicate_providers = true;
 			}
 	}
+    if(system_heap) {
+        // Decode the complete pinned archive as usual. Its standalone
+        // allocator is not a candidate for a shared application.
+        if(!pinned_bytes || device!=Device::cpu || target!=target_model::Target::Linux) {
+            error="system allocation requires a selected Linux CPU runtime";
+            return false;
+        }
+        for (const auto& function : kSystemHeap)
+            if (index.erase(function.name)!=1) {
+                error="incomplete standalone allocation family in selected runtime";
+                return false;
+            }
+    }
 	archive::SymbolIndex material;
 	std::map<std::string,uint32_t> name_ids;
 	std::vector<native::link::ArchiveSymbolRow> rows;

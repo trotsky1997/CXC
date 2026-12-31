@@ -43,12 +43,16 @@
         return b&&b->kind==BindingKind::TemplateValue&&b->entity==p&&b->declared_in==scope&&same_type(b->type,p->value_type);
     }
     bool selector_type_head(const TemplateParameter* wp,const TemplateParameterEntity* p,const Scope* scope,
-                            uint32_t position,bool default_void,const TypeId* stored_default,const Expr* stored_value) {
+                            uint32_t position,bool default_void,const TypeId* stored_default,const Expr* stored_value,
+                            const Identifier* outer_default=nullptr) {
         if(!wp||wp->kind!=TemplateParameterKind::Type||!wp->name||wp->pack||wp->default_value||
            !p||p->non_type||p->template_template||p->pack||p->name!=wp->name||p->index!=position||
            !p->type||p->type->kind!=TypeKind::TemplateParameter||p->type->cv||!p->canonical||!checked_type(p->type)||
            !scope||scope->kind!=ScopeKind::TemplateParameters||stored_value)return false;
-        if(default_void) {
+        if(outer_default) {
+            if(default_void||!wp->default_type||stored_default!=wp->default_type||
+               !expected_param_name(transform_name(stored_default),outer_default))return false;
+        }else if(default_void) {
             if(!selector_void_default(wp->default_type)||stored_default!=wp->default_type)return false;
         }else if(wp->default_type||stored_default)return false;
         const auto* entry=graph_.names.find(scope,wp->name);const auto* b=entry?entry->type:nullptr;

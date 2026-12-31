@@ -306,7 +306,12 @@ const Type* Analyzer::address_argument(const syntax::Expr& expr, const Type* tar
 	if (cxx20_ && entity != nullptr && entity->kind == EntityKind::Variable)
 	{
 		const VariableEntity* variable = static_cast<const VariableEntity*>(entity);
-		if (variable->type->is_reference() || variable->member || variable->predefined_name)
+		// A direct &C::member already denotes the selected non-static
+		// member. Only an object/subobject address needs the C++20
+		// constant evaluator to recover its actual static storage root.
+		const bool member_pointer = address && e->facts->type != nullptr &&
+			e->facts->type->unqualified->kind == TypeKind::MemberPointer;
+		if (variable->type->is_reference() || (variable->member && !member_pointer) || variable->predefined_name)
 			entity = nullptr;
 	}
 	// A pointer to member expressed as `&X::m` (5.3.1p3), which designates

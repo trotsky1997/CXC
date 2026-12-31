@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __cplusplus <= 202302L
+#error "<meta> type reflection requires C++26"
+#endif
+
+// Only type reflections are currently supplied. No __cpp_lib_reflection
+// or __cpp_impl_reflection claim is made by this facility.
+#define __CX_META_TYPE_REFLECTION__ 1
+namespace std::meta {
+namespace __detail {
+template<class T> inline constexpr unsigned char type_key = 0;
+}
+class info {
+    const unsigned char* key_;
+    consteval explicit info(const unsigned char* key) : key_(key) {}
+public:
+    consteval info() : key_(nullptr) {}
+    template<class T>
+    static consteval info __type() { return info(&__detail::type_key<T>); }
+    friend consteval bool operator==(info a, info b) noexcept { return a.key_ == b.key_; }
+    friend consteval bool operator!=(info a, info b) noexcept { return !(a == b); }
+    friend consteval bool is_type(info) noexcept;
+};
+consteval bool is_type(info value) noexcept { return value.key_ != nullptr; }
+}
+template<class T>
+consteval std::meta::info __cx_reflect_type() noexcept {
+    return std::meta::info::__type<T>();
+}

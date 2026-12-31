@@ -243,6 +243,7 @@ struct NativeStrictReport {
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
         static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
         static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
@@ -306,6 +307,8 @@ struct NativeStrictReport {
         wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
         inert_record_bytes==inert_record_field_checks&&inert_record_declaration_checks<=inert_record_field_checks&&
         (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
+        byte_service_class_checks<=static_member_class_checks&&byte_service_class_checks<=byte_service_declaration_checks&&
+        byte_service_declaration_checks<=static_member_declaration_checks&&
         static_member_class_checks<=static_member_declaration_checks&&static_member_body_checks<=static_member_declaration_checks&&
         static_member_body_checks==static_member_abi_checks+static_member_constant_only_checks&&static_member_runtime_calls==static_member_lowir_calls&&
         type_only_template_alias_checks<=type_only_template_checks&&
@@ -867,6 +870,9 @@ struct NativeStrictReport {
             << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
             << ",\"lexicalLoanEnds\":" << lexical_loan_ends
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
+            << ",\"byteBridgeDeclarationChecks\":" << byte_bridge_declaration_checks
+            << ",\"byteServiceClassChecks\":" << byte_service_class_checks
+            << ",\"byteServiceDeclarationChecks\":" << byte_service_declaration_checks
             << ",\"staticMemberClassChecks\":" << static_member_class_checks
             << ",\"staticMemberDeclarationChecks\":" << static_member_declaration_checks
             << ",\"staticMemberBodyChecks\":" << static_member_body_checks

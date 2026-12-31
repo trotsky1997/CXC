@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <map>
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstring>
 #include <fstream>
 
@@ -34,11 +34,6 @@ const uint64_t kMaxSegment = 1ull << 46;
 // Bound actual file-backed buffers before reserve or alignment padding.
 const uint64_t kMaxFileBytes=512ull<<20;
 const uint64_t kMaxStaticTls=16ull<<20;
-
-double milliseconds_since(std::chrono::steady_clock::time_point start)
-{
-	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
 
 uint64_t align_up(uint64_t value, uint64_t align)
 {
@@ -84,6 +79,7 @@ enum class State : uint8_t
 	Common,
 	Weak,
 	Strong,
+    Imported, // offset is a shared function index
 	Linker // defined by the linker: a startup array bound or the GOT
 };
 
@@ -139,9 +135,11 @@ class Linker
 {
 public:
 	Linker(std::vector<ObjectFile>& objects, LinkStats& stats, std::string& error, Target target, bool startup,
-		bool default_libraries, ::native::link::RelocationDevice relocation_device)
+		bool default_libraries, ::native::link::RelocationDevice relocation_device,
+        const ::native::link::SharedInputs* shared)
 		: objects_(objects), stats_(stats), error_(error), target_(target), startup_(startup),
-		  default_libraries_(default_libraries), relocation_device_(relocation_device)
+		  default_libraries_(default_libraries), relocation_device_(relocation_device),
+          shared_inputs_(shared), shared_(stats.shared)
 	{}
 
 	bool link(const std::string& output);
@@ -192,6 +190,9 @@ private:
 	bool startup_;
 	bool default_libraries_;
 	::native::link::RelocationDevice relocation_device_;
+    const ::native::link::SharedInputs* shared_inputs_;
+    ::native::link::ElfSharedImage shared_;
+    bool bind_shared();
 	bool collect_initial_symbols_ = false;
 	std::vector<InitialDefinition> initial_definitions_;
 	FlatMap<NameKey, uint32_t, NameHash> names_;
@@ -579,7 +580,7 @@ bool Linker::add_runtime()
 {
 	// The runtime library defines what is still undefined, the process
 	// entry first among them.
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	const cxc::support::PhaseMark start = cxc::support::phase_now();
 	std::vector<std::string> wanted;
 	if (default_libraries_)
 		for (const GlobalSymbol& global : globals_)
@@ -590,10 +591,11 @@ bool Linker::add_runtime()
 			if (runtime_provides(name.c_str()))
 				wanted.push_back(name);
 		}
-    if(has_tls_) {
+    if(has_tls_ || shared_.active()) {
         const auto entry=names_.find(key_of(kEntrySymbol));
         if(!startup_ || (entry && globals_[*entry].state!=State::Undefined))
-            return fail("static TLS requires generated native process startup");
+            return fail(shared_.active() ? "shared ABI requires generated native process startup" :
+                        "static TLS requires generated native process startup");
     }
 	const uint32_t first = static_cast<uint32_t>(objects_.size());
 	if (target_model::is_aarch64(target_))
@@ -602,7 +604,7 @@ bool Linker::add_runtime()
 		if (startup_ && (entry == nullptr || globals_[*entry].state == State::Undefined))
 			aarch64::add_startup(objects_, target_ == Target::AArch64MacOS);
 	}
-	else if ((startup_ || !wanted.empty()) && !build_runtime(wanted, objects_, error_, target_, startup_,has_tls_,&stats_.runtime))
+	else if ((startup_ || !wanted.empty()) && !build_runtime(wanted, objects_, error_, target_, startup_,has_tls_,&stats_.runtime,shared_.active()))
 		return false;
     if(stats_.obligation.requested) {
         if(target_!=Target::Linux||!startup_||!default_libraries_||
@@ -632,7 +634,7 @@ bool Linker::add_runtime()
 			globals_[*found].offset = k;
 		}
 	}
-    if(has_tls_) {
+    if(has_tls_ && !shared_.active()) {
         const char* const tls_bounds[]={kTlsTemplateStart,kTlsTemplateEnd,kTlsBlockStart,kTlsThreadPointer,kTlsTemplateAlignment};
         for(uint32_t i=0;i<5;++i) {
             const auto found=names_.find(key_of(tls_bounds[i]));
@@ -643,8 +645,48 @@ bool Linker::add_runtime()
             globals_[*found].offset=kTlsTemplate+i;
         }
     }
-	stats_.runtime_ms = milliseconds_since(start);
+	stats_.runtime_ms = cxc::support::milliseconds_since(start);
 	return true;
+}
+
+// Static definitions, including selected archive members and the native
+// runtime, win before we resolve direct calls and function addresses.
+bool Linker::bind_shared()
+{
+    if (names_.find(key_of("cxcrt_clone")))
+        return fail("shared ABI requires the system worker backend");
+    for (auto& global : globals_) {
+        if (global.state != State::Undefined || !global.strong_reference) continue;
+        const std::string name(global.name.text,global.name.length);
+        if (name=="main" || name==kEntrySymbol || name.compare(0,8,"__cppgm_")==0 ||
+            name.compare(0,6,"cxcrt_")==0) continue;
+        if (shared_.bind(name,global.offset)) global.state=State::Imported;
+    }
+    // A static replacement of even one function can pass pointers
+    // between unrelated allocators. Require actual libc bindings.
+    for (const auto& function : link::kSystemHeap) {
+        const auto* g=names_.find(key_of(function.name));
+        if (!g || (globals_[*g].state==State::Undefined && !globals_[*g].strong_reference)) continue;
+        if (globals_[*g].state!=State::Imported ||
+            stats_.shared.functions[globals_[*g].offset].version!=function.version ||
+            stats_.shared.providers[stats_.shared.functions[globals_[*g].offset].provider].soname!="libc.so.6")
+            return fail(std::string("shared ABI requires libc.so.6 allocation function ")+function.name);
+    }
+    for (const char* name : {"__libc_start_main","exit"}) {
+        const auto* g=names_.find(key_of(name));
+        if (!g || globals_[*g].state!=State::Imported ||
+            stats_.shared.providers[stats_.shared.functions[globals_[*g].offset].provider].soname!="libc.so.6")
+            return fail(std::string("shared ABI requires libc.so.6 startup function ")+name);
+    }
+    for (size_t o=0;o<objects_.size();++o)
+        for (size_t i=0;i<global_of_[o].size();++i) {
+            const auto index=global_of_[o][i];
+            if (index==kNone || globals_[index].state!=State::Imported) continue;
+            const auto type=objects_[o].symbols[i].type;
+            if (type!=object::SymbolType::Function && type!=object::SymbolType::None)
+                return fail("only shared function imports are supported");
+        }
+    return true;
 }
 
 bool Linker::check_undefined()
@@ -870,6 +912,15 @@ bool Linker::place_static_tls() {
     data_.resize(tls_template_offset_+tls_memory_bytes_,0);
     segment_align_[kData]=std::max(segment_align_[kData],tls_align_);
     segment_align_[kBss]=std::max(segment_align_[kBss],tls_align_);
+    if (shared_.active()) {
+        // ld.so/pthread own FS and the TCB. Variant II offsets are still
+        // relative to the end of the aligned PT_TLS memory image.
+        stats_.runtime_tls_file_bytes=tls_file_bytes_;
+        stats_.runtime_tls_memory_bytes=stats_.runtime_tls_block_bytes=tls_memory_bytes_;
+        stats_.runtime_tls_alignment=tls_align_;
+        stats_.runtime_tls_control_bytes=0;
+        return true;
+    }
     tls_block_offset_=align_up(bss_,tls_align_);
     constexpr uint64_t control=sizeof(cx::native::thread_abi::Control);
     if(tls_block_offset_>kMaxSegment || tls_memory_bytes_+control>kMaxSegment-tls_block_offset_)
@@ -1008,7 +1059,7 @@ bool Linker::target_address(uint32_t object, uint32_t symbol, uint64_t& address)
 void Linker::assign_addresses()
 {
 	layout_ = layout_executable(text_.size(), rodata_.size(), data_.size(), bss_, segment_align_[kText],
-		segment_align_[kRodata], segment_align_[kData], segment_align_[kBss], target_,has_tls_);
+		segment_align_[kRodata], segment_align_[kData], segment_align_[kBss], target_,has_tls_,shared_.active());
     if(has_tls_) {
         layout_.tls_offset=layout_.data_offset+tls_template_offset_;
         layout_.tls_address=layout_.data_address+tls_template_offset_;
@@ -1021,6 +1072,9 @@ void Linker::assign_addresses()
 		case State::Common:
 			global.address = layout_.bss_address + global.offset;
 			break;
+        case State::Imported:
+            global.address=layout_.text_address+shared_.stub(global.offset);
+            break;
 		case State::Linker:
 			if(global.offset==kGotBase) global.address=layout_.data_address+got_base_;
             else if(global.offset==kTlsTemplate) global.address=layout_.tls_address;
@@ -1067,7 +1121,7 @@ bool Linker::slides(uint32_t object, uint32_t symbol) const
 		const auto& global = globals_[g];
 		if (global.state == State::Undefined)
 			return false;
-		if (global.state == State::Common || global.state == State::Linker)
+		if (global.state == State::Common || global.state == State::Linker || global.state == State::Imported)
 			return true;
 		return objects_[global.object].symbols[global.symbol].section != object::kAbsoluteSection;
 	}
@@ -1500,7 +1554,14 @@ bool Linker::relocate()
 
 bool Linker::link(const std::string& output)
 {
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    stats_.shared={};
+    if (shared_inputs_) {
+        if (target_!=Target::Linux || !startup_ || !default_libraries_ || stats_.obligation.requested ||
+            relocation_device_!=::native::link::RelocationDevice::cpu)
+            return fail("shared ABI requires a regular Linux x86-64 CPU link with the native runtime");
+        if (!shared_.read(*shared_inputs_,error_)) return false;
+    }
+	const cxc::support::PhaseMark start = cxc::support::phase_now();
 	stats_.device_symbol_cpu = stats_.device_symbol_gpu = stats_.device_symbol_candidates = stats_.device_symbol_fallbacks = 0;
 	stats_.device_symbol_batch = DeviceSymbolBatch();
 	if (relocation_device_ != ::native::link::RelocationDevice::cpu)
@@ -1538,11 +1599,13 @@ bool Linker::link(const std::string& output)
 		stats_.device_symbol_batch.names = globals_.size();
 		stats_.device_symbol_batch.completed = true;
 	}
-	if (!add_runtime() || !check_undefined())
+	if (!add_runtime() || (shared_.active() && !bind_shared()) || !check_undefined())
 		return false;
 	if (!layout())
 		return false;
+    if (shared_.active() && !shared_.place(text_,data_,kMaxFileBytes,error_)) return false;
 	assign_addresses();
+    if (shared_.active() && !shared_.resolve(layout_,text_,data_,error_)) return false;
 	if (!relocate())
 		return false;
 	uint32_t* entry = names_.find(key_of(kEntrySymbol));
@@ -1580,17 +1643,19 @@ bool Linker::link(const std::string& output)
     if(written && checked) {
         valid=::native::link::validate_x86_link_image(output,layout_,stats_.entry_address,
             text_.size(),rodata_.size(),data_.size(),bss_,stats_.executable_bytes,error_);
+        if (valid && shared_.active()) valid=shared_.verify(output,layout_,text_,data_,error_);
         stats_.validated_image=valid;
         if(valid && stats_.obligation.requested)valid=validate_obligation_image(output);
     }
-	stats_.link_ms = milliseconds_since(start);
+	stats_.link_ms = cxc::support::milliseconds_since(start);
 	return valid;
 }
 
 } // namespace
 
 bool link_executable(std::vector<object::ObjectFile>& objects, const std::string& output, std::string& error,
-	LinkStats* stats, Target target, bool startup, bool default_libraries, ::native::link::RelocationDevice relocation_device)
+	LinkStats* stats, Target target, bool startup, bool default_libraries, ::native::link::RelocationDevice relocation_device,
+    const ::native::link::SharedInputs* shared)
 {
 	if (target_model::is_wasm(target))
 	{
@@ -1598,7 +1663,7 @@ bool link_executable(std::vector<object::ObjectFile>& objects, const std::string
 		return false;
 	}
 	LinkStats local;
-	Linker linker(objects, stats != nullptr ? *stats : local, error, target, startup, default_libraries, relocation_device);
+	Linker linker(objects, stats != nullptr ? *stats : local, error, target, startup, default_libraries, relocation_device, shared);
 	return linker.link(output);
 }
 

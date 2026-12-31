@@ -4,8 +4,8 @@
 #include <cstdint>
 
 // Shared exact allocation-free binary significand expansion/decimal rounding.
-// Callers provide the finite binary significand and exponent (binary64 or
-// its adjacent midpoint). No locale or floating environment is consulted.
+// Callers provide the finite binary significand and exponent (binary64,
+// its adjacent midpoint, or x87). No locale or floating environment is consulted.
 namespace cx::detail::fp {
 using std::size_t;
 using std::uint32_t;
@@ -63,8 +63,15 @@ struct digits
 // A binary64 midpoint needs at most 55 significand bits times 5^1076,
 // fewer than 771 decimal digits. Use base 10^9 and bounded 64-bit products.
 using full = digits<792>;
-constexpr void expand(full& out, uint64_t m, int power)
+// An x87 value needs at most 64 significand bits times 5^16445
+// (11514 digits) or times 2^16320 (4933 digits). Only x87 callers
+// pay for this larger scratch space.
+using x87_full = digits<11520>;
+
+template<size_t Capacity>
+constexpr void expand_binary(digits<Capacity>& out, uint64_t m, int power)
 {
+	static_assert(Capacity == 792 || Capacity == 11520);
 	if (!m)
 		return;
 	if (power < 0)
@@ -79,7 +86,7 @@ constexpr void expand(full& out, uint64_t m, int power)
 		power += shift;
 	}
 	constexpr uint32_t base = 1000000000;
-	uint32_t limb[88]{};
+	uint32_t limb[Capacity / 9]{};
 	int used = 0;
 	while (m)
 	{
@@ -141,6 +148,16 @@ constexpr void expand(full& out, uint64_t m, int power)
 	out.count = n;
 	out.point = n - decimals;
 	out.trim();
+}
+
+constexpr void expand(full& out, uint64_t m, int power)
+{
+	expand_binary(out, m, power);
+}
+
+constexpr void expand_x87(x87_full& out, uint64_t m, int power)
+{
+	expand_binary(out, m, power);
 }
 
 } // namespace cx::detail::fp

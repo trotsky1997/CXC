@@ -78,29 +78,34 @@
             b->name==name&&b->entity&&b->entity->kind==EntityKind::Parameter&&b->entity->name==name&&
             b->entity->owner==scope&&same_type(b->type,b->entity->type)&&same_type(b->type,type);
     }
+    bool direct_namespace_qualification(const Name* n,const Scope* owner,const Scope* block,uint32_t location) {
+        if(!n||n->global||n->typename_keyword||n->dependent_qualifier||n->components.size!=3||
+           !owner->parent||owner->parent->parent!=graph_.global)return false;
+        for(unsigned i=0;i<2;++i) {
+            const auto* scope=i?owner:owner->parent;
+            const auto& part=n->components[i];
+            const auto* name=part.identifier;
+            if(!name||part.kind!=NameComponentKind::Identifier||part.has_arguments||part.template_keyword||
+               scope->kind!=ScopeKind::Namespace||!scope->entity||
+               scope->entity->kind!=EntityKind::Namespace||scope->entity->name!=name)return false;
+            const auto* entry=graph_.names.find(scope->parent,name);
+            const auto* b=entry?entry->type:nullptr;
+            if(!b||b->kind!=BindingKind::Namespace||b->entity!=scope->entity||b->declared_in!=scope->parent||
+               static_cast<const NamespaceEntity*>(b->entity)->scope!=scope)return false;
+        }
+        // The first component is relative. Reject any nearer declaration
+        // or using-directive that could change the route to the namespace.
+        for(const auto* s=block;s!=graph_.global;s=s->parent) {
+            if(!s||!step(location)||s->directives||graph_.names.find(s,n->components[0].identifier))return false;
+        }
+        return true;
+    }
     // Require a qualified, unique function already checked as the
     // reference-removal cast. A forwarding overload is not interchangeable.
     const FunctionEntity* exchange_move(const Expr* callee,const Scope* owner,const Scope* block) {
         if(!callee||callee->kind!=ExprKind::Id||callee->facts||callee->adl_only)return nullptr;
         const auto* n=expected_id(callee);
-        if(!plain_name(n)||n->global||n->components.size!=3||!owner->parent||
-           owner->parent->parent!=graph_.global)return nullptr;
-        for(unsigned i=0;i<2;++i) {
-            const auto* scope=i?owner:owner->parent;
-            const auto* name=n->components[i].identifier;
-            if(!name||scope->kind!=ScopeKind::Namespace||!scope->entity||
-               scope->entity->kind!=EntityKind::Namespace||scope->entity->name!=name)return nullptr;
-            const auto* entry=graph_.names.find(scope->parent,name);
-            const auto* b=entry?entry->type:nullptr;
-            if(!b||b->kind!=BindingKind::Namespace||b->entity!=scope->entity||b->declared_in!=scope->parent||
-               static_cast<const NamespaceEntity*>(b->entity)->scope!=scope)return nullptr;
-        }
-        // The first component is relative. Reject any nearer declaration
-        // or using-directive that could change the route to the namespace.
-        for(const auto* s=block;s!=graph_.global;s=s->parent) {
-            if(!s||!step(callee->location)||s->directives||graph_.names.find(s,n->components[0].identifier))
-                return nullptr;
-        }
+        if(!plain_name(n)||!direct_namespace_qualification(n,owner,block,callee->location))return nullptr;
         const auto* entry=graph_.names.find(owner,n->last().identifier);
         const auto* list=entry?entry->functions:nullptr;
         if(!list||list->next||!list->binding||list->binding->introduced_by_using)return nullptr;

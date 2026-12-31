@@ -90,17 +90,25 @@ def main():
             address,size=m[1],int(m[2])
             assert active.pop(address)==size
             events.append(("unmap",address,size))
-    # One pre-reserved string buffer and exactly one concrete control
-    # block per make_shared attempt. The intentional throw's existing
-    # runtime arena is still separate, as physically proved in allocator.
-    assert [e[0] for e in events]==["map","map","unmap","map","map","unmap","map","unmap","unmap"],events
-    assert events[1][2]==events[3][2]==events[6][2],events
-    assert events[1][1]==events[2][1] and events[3][1]==events[5][1] and events[6][1]==events[7][1]
-    assert events[0][1]==events[8][1] and events[4][2]==1048576
-    assert active=={events[4][1]:1048576}
+    # One reserved string, one block per make_shared attempt, and the
+    # thrown int. The current EH provider releases the individual
+    # exception block after handling. Its LP64 size includes the
+    # 16-byte allocation header and the 80-byte exception header.
+    assert [e[0] for e in events]==["map","map","unmap","map","map","unmap","unmap","map","unmap","unmap"],events
+    assert events[1][2]==events[3][2]==events[7][2],events
+    for acquired,released in ((0,9),(1,2),(3,5),(4,6),(7,8)):
+        assert events[acquired][1:]==events[released][1:],events
+    assert events[4][2]==112 and not active,events
     assert proof["runtimeSupportObjects"]==1 and proof["runtimeEhMembers"]>=1
+    # The original raw case takes a stack address. Its constructor is
+    # well-formed but running the destructor would violate delete's
+    # allocation precondition. Test adoption of a real new expression in
+    # native_s40_weak_owner_cli.py.
+    raw_obj=out/"raw.obj"
+    run("raw",[*base,"-c",fixture/"raw.cpp","-o",raw_obj],0)
+    assert raw_obj.read_bytes().startswith(b"\x7fELF")
     negatives={}
-    for name in ("array","raw"):
+    for name in ("array","incomplete"):
         bad=out/(name+".obj")
         diag=out/(name+".diag.json")
         run(name,[*base,"--diagnostic-facts="+str(diag),"-c",fixture/(name+".cpp"),"-o",bad],1)
@@ -117,7 +125,8 @@ def main():
                  "concurrentOwnerProved":False,"targetValidatedChecks":15,
                  "completedConcreteLifetimes":2,"failedConcreteConstruction":1,
                  "ownerAllocationMaps":4,"ownerAllocationUnmaps":4,
-                 "oneBlockPerMakeSharedBytes":events[1][2],"processLifetimeEhArenaBytes":1048576,
+                 "oneBlockPerMakeSharedBytes":events[1][2],"exceptionBlockBytes":events[4][2],
+                 "processLifetimeEhArenaBytes":0,"liveMappings":len(active),
                  "physicalLockedCompareExchange":cas,"physicalLockedExchangeAdd":xadd,
                  "typedWork":t["work"],"dependencyWork":{k:d[k] for k in ("inputBytes","inputIdentities","probeAttempts")},
                  "objectBytes":obj.stat().st_size,"executableBytes":app.stat().st_size,"link":proof,

@@ -1,4 +1,5 @@
 #include "sema/template_packs.h"
+#include "sema/template_target.h"
 
 #include "syntax/ast_clone.h"
 
@@ -42,6 +43,21 @@ ExprFacts* Analyzer::concept_reference(const syntax::IdExpr& expr, Scope* scope)
 	const LookupResult found = lookup_name(name, scope, LookupFilter::Ordinary);
 	if (failed())
 		return nullptr;
+	if (found.found() && !found.ambiguous && ParameterConcept(found.binding))
+	{
+		const auto* head = ParameterConcept(found.binding);
+		TypeList given, matched;
+		if (!name.last().has_arguments || !template_arguments(name.last(), scope, given, head) ||
+			!match_template_arguments(head, given.data(), static_cast<uint32_t>(given.size()), matched, false, name.location))
+		{
+			substitution_error(name.location, "a concept template parameter requires matching arguments");
+			return nullptr;
+		}
+		ExprFacts* facts = new_facts(expr, types_.fundamental(FundamentalType::Bool), ValueCategory::PRValue);
+		facts->flags |= kValueDependentUse;
+		names_.note_value_parameter_use();
+		return facts;
+	}
 	if (!found.found() || found.ambiguous || found.binding->kind != BindingKind::Concept)
 	{
 		substitution_error(name.location, "a concept-id must name a concept");
@@ -109,6 +125,19 @@ ConstraintStatus Analyzer::concept_constraint(const syntax::Name& name, const Ty
 	const LookupResult found = lookup_name(name, scope, LookupFilter::Ordinary);
 	if (failed())
 		return ConstraintStatus::Unsatisfied;
+	if (found.found() && !found.ambiguous && ParameterConcept(found.binding))
+	{
+		const auto* head = ParameterConcept(found.binding);
+		TypeList given, matched;
+		if (!head->count || head->parameters[0]->non_type || head->parameters[0]->template_template ||
+			!template_arguments(name.last(), scope, given, head, type) ||
+			!match_template_arguments(head, given.data(), static_cast<uint32_t>(given.size()), matched, false, name.location))
+		{
+			substitution_error(name.location, "a type constraint must match its concept template parameter");
+			return ConstraintStatus::Unsatisfied;
+		}
+		return ConstraintStatus::Dependent;
+	}
 	const ConceptEntity* definition = found.found() && !found.ambiguous && found.binding->kind == BindingKind::Concept
 		? static_cast<const ConceptEntity*>(found.binding->entity)
 		: nullptr;

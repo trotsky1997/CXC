@@ -33,7 +33,7 @@ copies of the failed stream reject and leave empty output files. The host
 control separately lowers the descriptor limit only in the fixture process
 and restores it before the enclosing writer tries to save the failed stream.
 
-## Observed scope
+## First storage check
 
 The branch Linux x64 maintenance SDK with the v2 platform component compiled
 `lowir/text_writer.cpp` without overlays or diagnostics. The 301,744-byte
@@ -48,7 +48,55 @@ definition storage using four actual hosted definition texts. It observes a
 regular descriptor with zero links after both spills, checks closure after
 destruction, rejects an unwritable destination and an invalid reorder index,
 and compares both 2,097,405-byte results with the canonical writer. The
-ordinary and read-only controls returned 42 under Rosetta. This is a Native
-storage run and full writer compile. A complete Native writer link still
-needs `lowir/literals.cpp`, whose first rejection on this SDK is
-`std::snprintf` at line 466.
+ordinary and read-only controls returned 42 under Rosetta. At this checkpoint the first
+remaining writer dependency was `std::snprintf` in `lowir/literals.cpp`.
+
+## Complete reader and writer
+
+The Linux x86-64 literal writer now expands the original IEEE binary32,
+binary64 and x87 fields with the same bounded decimal arithmetic used by
+the selected string implementation. The hosted printf branch remains an
+independent control. The shared core is included through the installed
+selected header in a freestanding build. Each driver test checks its bytes
+against the checkout and verifies its physical identity in the compiler
+dependency facts.
+
+The installed 6t SDK linked the full eight-object writer at 254,304 bytes
+and the literal witness at 74,080 bytes. The 1,266 records matched the
+hosted control, including subnormal values, signed zero, infinities, NaN
+payloads, wide integers and round trips. The writer produced 2,097,500
+bytes per stream. Ordered and streamed outputs matched byte-for-byte, as
+did the canonical and reordered pair. Both read-only spill attempts
+failed as required.
+
+The 24-production-object reader, validator and writer linked at 598,408
+bytes. Its 466-byte canonical IR, 66-byte argument diagnostic and 82-byte
+assembly diagnostic agreed exactly with the GCC 15 hosted program. Both
+tests use the ordinary x86-64 CPU backend with cxclinker. The executables
+returned 42. This check exercises the LowIR chain independently of the
+rest of the driver.
+
+Run on Linux x86-64 with an x87 long double maintenance compiler. Append
+`--readonly-runner` to the writer command for the spill failure control.
+
+```sh
+python3 dev/tests/native_s40_lowir_writer_cli.py \
+    --compiler /path/to/sdk/bin/cxc --directory /tmp/lowir-writer
+python3 dev/tests/native_s40_lowir_reader_cli.py \
+    --compiler /path/to/sdk/bin/cxc --directory /tmp/lowir-reader
+```
+
+## Selected float and double strings
+
+`cx/decimal_representation.hpp` contains the shared spelling logic. It
+does not depend on `charconv` result types, so `<string>` can use it
+independently of `<system_error>`. The Linux 6r differential check compared
+11,298 values in three include orders for each edition. The C++23 output
+matched the GCC 15 fixed-six `to_string` control at 690,629 bytes. C++26
+and C++29 matched the shortest round-trip `to_chars` control at 221,291
+bytes. Long double remains an explicit negative control.
+
+```sh
+python3 dev/tests/native_s40_string_floating_cli.py \
+    --compiler /path/to/sdk/bin/cxc --directory /tmp/native-string-float
+```

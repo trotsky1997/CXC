@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// The actual selected Native runtime supplies a finite char-only owner.
+// The actual selected Native runtime supplies finite byte and path code-unit owners.
 // Other existing generic string implementations keep their own required
 // vector/allocator/view closure; it is not part of this selected profile.
 #if defined(CX_NATIVE_SELECTED_CHAR_STRING)

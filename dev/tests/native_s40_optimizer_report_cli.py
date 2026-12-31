@@ -72,7 +72,7 @@ def main():
     required = [SRC / f"opt/{name}.h" for name in ("optimizer", "optimizer_report", "optimizer_analysis")]
     required += [SRC / f"support/{name}.h" for name in ("phase_clock", "phase_duration_text", "cppgm_counted_io",
                                                         "byte_output")]
-    required.append(ROOT / "sdk/runtime/include/cx/decimal_digits_core.hpp")
+    required.append(check.decimal_header())
     for name in ("on", "off"):
         flags = ["-DCPPGM_TELEMETRY_ENABLED=0"] if name == "off" else []
         obj = check.compile_source(MAIN, name=name, required=required, flags=flags)

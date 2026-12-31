@@ -20,6 +20,10 @@ namespace sema {
 
 struct DeductionHeadOrigins;
 
+// The target of a template-template parameter is independent of the
+// shape of its own list. Class and alias templates share the type role.
+enum class TemplateTarget : uint8_t { Type, Variable, Concept };
+
 // A template's parameter list (14.1) as its declarations accumulate it:
 // the parameters of its first declaration in order, and each position's
 // default argument (14.1p10: defaults merge across declarations), a type-id
@@ -52,6 +56,7 @@ struct TemplateHead
 	// 14.5.6.1p6, have one shape); null for other templates.
 	const Type* shape;
 	const DeductionHeadOrigins* deduction_origins;
+	TemplateTarget target;
 };
 
 // Implicit deduction guides join a class head and constructor head. Defaults

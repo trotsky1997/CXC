@@ -1,4 +1,5 @@
 #include "sema/template_packs.h"
+#include "sema/template_target.h"
 
 #include <algorithm>
 #include <cstring>
@@ -237,6 +238,7 @@ TemplateHead* Analyzer::template_head(
 	head->argument_defaults = nullptr;
 	head->shape = nullptr;
 	head->deduction_origins = nullptr;
+	head->target = TemplateTarget::Type;
 	head->trailing_pack = head->count != 0 && parameters.back()->pack ? head->count - 1 : head->count;
 	head->ordinal = definition_point();
 	if (cxx20_ && (HasTypeConstraints(list) || (current_template_constraint() != nullptr && &list == template_list_)))
@@ -1005,6 +1007,12 @@ const Type* Analyzer::matched_template_element(const TemplateParameterEntity* pa
 	{
 		if (fatal)
 			error(location, "a template template-parameter's argument that is no template");
+		return nullptr;
+	}
+	if (ParameterTarget(parameter) != ArgumentTarget(element))
+	{
+		if (fatal)
+			error(location, "a template argument of the wrong template kind");
 		return nullptr;
 	}
 	if (argument->kind == TypeKind::Expansion)
@@ -2330,6 +2338,20 @@ void Analyzer::bind_argument(Scope* frame, Binding* binding, const Type* argumen
 	if (parameter->pack && argument != nullptr && argument->kind == TypeKind::Pack)
 	{
 		bind_pack(frame, parameter, argument, element);
+		return;
+	}
+	// A non-type template argument binds the real declaration in the
+	// substitution frame so concept satisfaction and variable template
+	// specialization follow their normal lookup and instantiation rules.
+	if (argument && argument->kind == TypeKind::Template && ParameterTarget(parameter) != TemplateTarget::Type)
+	{
+		if (ArgumentTarget(argument) != ParameterTarget(parameter))
+			error(0, "a template binding of the wrong template kind");
+		const auto kind = ParameterTarget(parameter) == TemplateTarget::Concept
+			? BindingKind::Concept : BindingKind::Variable;
+		Binding* actual = new_binding(kind, parameter->name, argument->entity, argument->entity->type);
+		actual->hidden = true;
+		declare_in(frame, actual);
 		return;
 	}
 	Binding* alias = parameter->value_type != nullptr

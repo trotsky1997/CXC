@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual C++20 bounded arithmetic aggregate copy/zero initialization, no Strict claim."""
+"""Actual C++20 bounded scalar aggregate copy/default initialization, no Strict claim."""
 import argparse,json,subprocess,time
 from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--directory',type=Path,required=True);p.add_argument('--constructors-only',action='store_true')
@@ -31,11 +31,22 @@ if a.constructors_only:
     constructor_controls()
     print('S40 actual constructor classification',len(seen),'observations PASS')
     raise SystemExit(0)
-obj=d/'main.obj';dep=d/'main.dependencies.json'
-run('compile',[*base,'-std=c++23','--dependency-facts='+str(dep),'-c',fixture/'main.cpp','-o',obj]);f=json.loads(dep.read_text());assert f['accepted'] and f['complete']
-run('elf',['readelf','-Wrs',obj]);exe=d/'main.app';link=d/'main.link.json'
-run('link',[*base,'-std=c++23','--linker=cxclinker','--link-facts',link,obj,'-o',exe]);proof=json.loads(link.read_text())['proof'];assert proof['accepted'] and proof['validatedInputs'] and proof['validatedImage'];seen['link']['proof']=proof;save();run('target',[exe],42)
-for name,diagnostic in [('bound65','requires 1 to 64 flat arithmetic fields'),('default-member','default member initializers are outside this finite scope'),('nested','requires ordinary public nonoverlapping arithmetic fields'),('excess','too many parenthesized initializers')]:
+for stem in ('main','default-member','nested','member-pointer'):
+    obj=d/(stem+'.obj')
+    dep=d/(stem+'.dependencies.json')
+    run(stem+'-compile',[*base,'-std=c++23','--dependency-facts='+str(dep),'-c',fixture/(stem+'.cpp'),'-o',obj])
+    f=json.loads(dep.read_text())
+    assert f['accepted'] and f['complete'] and f['objectBytes']==obj.stat().st_size
+    run(stem+'-elf',['readelf','-Wrs',obj])
+    exe=d/(stem+'.app')
+    link=d/(stem+'.link.json')
+    run(stem+'-link',[*base,'-std=c++23','--linker=cxclinker','--link-facts',link,obj,'-o',exe])
+    proof=json.loads(link.read_text())['proof']
+    assert proof['accepted'] and proof['validatedInputs'] and proof['validatedImage']
+    seen[stem+'-link']['proof']=proof
+    save()
+    run(stem+'-target',[exe],42)
+for name,diagnostic in [('bound65','requires 1 to 64 direct aggregate members'),('no-elision','no conversion to the parenthesized aggregate element'),('excess','too many parenthesized initializers')]:
     out=d/(name+'.obj');run(name,[*base,'-std=c++23','-c',fixture/(name+'.cpp'),'-o',out],1);assert not out.exists() and diagnostic.encode() in (d/(name+'.stderr')).read_bytes(),name
 pre=d/'pre20.obj';run('pre20',[*base,'-std=c++17','-c',fixture/'pre20.cpp','-o',pre]);assert pre.is_file()
 refused=d/'strict.obj';safety=d/'strict.safety.jsonl';run('strict',[*base,'-std=c++23','--strict','--safety-report='+str(safety),'-c',fixture/'strict-refusal.cpp','-o',refused],1)

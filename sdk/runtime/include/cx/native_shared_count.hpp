@@ -2,11 +2,10 @@
 #pragma once
 
 namespace cx::rt::native_shared_detail {
-// Actual LP64 strong count. A relaxed count is observational only.
-// Retain requires an existing live owner (no weak-owner resurrection).
-// Last drop requires one live owner per calling handle and publishes
-// prior owner effects with an acquire-release RMW. The owner alone
-// destroys/reclaims after the returned previous count of one.
+// Atomic LP64 reference counter for a shared control block. The caller
+// keeps the block alive across each operation. A relaxed count is
+// observational only. An acquire CAS may retain a nonzero count, never
+// resurrect a zero count. The last release sees prior owner effects.
 class alignas(8) strong_count {
     static_assert(sizeof(unsigned long)==8 && alignof(unsigned long)==8);
     unsigned long value_;
@@ -31,7 +30,7 @@ public:
         return false;
     }
     unsigned long release_one() noexcept {
-        // Each live distinct handle contributes exactly one strong slot.
+        // Each live distinct handle contributes exactly one slot.
         // A zero previous value is an invalid caller/lifetime violation,
         // never a recoverable ownership operation.
         const auto previous=__atomic_fetch_sub(&value_,1UL,__ATOMIC_ACQ_REL);

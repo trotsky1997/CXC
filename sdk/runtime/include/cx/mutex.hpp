@@ -5,9 +5,17 @@
 #endif
 
 #include <utility>
+#ifdef CX_NATIVE_SELECTED_MUTEX
+#include <functional>
+#include <system_error>
+// The selected stdio sync member owns the two real Linux futex leaves.
+extern "C" void cxcrt_wait32(const unsigned*, unsigned) noexcept;
+extern "C" void cxcrt_wake32(const unsigned*, bool) noexcept;
+#else
 #include <exception>
 #include <functional>
 #include "freestanding.hpp"
+#endif
 
 namespace std::chrono { template<class Rep,class Period> struct duration; template<class Clock,class Duration> struct time_point; }
 
@@ -61,11 +69,36 @@ public:
 	~lock_guard() { mutex_.unlock(); }
 };
 
+#ifdef CX_NATIVE_SELECTED_MUTEX
+// The selected form takes one mutex. Multiple-lock acquisition requires
+// an independent deadlock-avoidance implementation.
+template<class M>
+class scoped_lock
+{
+	lock_guard<M> held_;
+public:
+	using mutex_type = M;
+	explicit scoped_lock(M& m) : held_(m) {}
+	scoped_lock(adopt_lock_t, M& m) : held_(m, adopt_lock) {}
+	scoped_lock(const scoped_lock&) = delete;
+	scoped_lock& operator=(const scoped_lock&) = delete;
+};
+#endif
+
 template<class M>
 class unique_lock
 {
 	M* mutex_ = nullptr;
 	bool locked_ = false;
+	void check_lock() const
+	{
+#ifdef CX_NATIVE_SELECTED_MUTEX
+		if (!mutex_) throw system_error(CX_EPERM, generic_category());
+		if (locked_) throw system_error(CX_EDEADLK, generic_category());
+#else
+		if (!mutex_ || locked_) terminate();
+#endif
+	}
 
 public:
 	using mutex_type = M;
@@ -89,33 +122,34 @@ public:
 	~unique_lock() { if (locked_) mutex_->unlock(); }
 	void lock()
 	{
-		if (!mutex_ || locked_)
-			terminate();
+		check_lock();
 		mutex_->lock();
 		locked_ = true;
 	}
 	bool try_lock()
 	{
-		if (!mutex_ || locked_)
-			terminate();
+		check_lock();
 		return locked_ = mutex_->try_lock();
 	}
     template<class Rep,class Period>
     bool try_lock_for(const chrono::duration<Rep,Period>& duration)
     {
-        if(!mutex_ || locked_)terminate();
+        check_lock();
         return locked_=mutex_->try_lock_for(duration);
     }
     template<class Clock,class Duration>
     bool try_lock_until(const chrono::time_point<Clock,Duration>& end)
     {
-        if(!mutex_ || locked_)terminate();
+        check_lock();
         return locked_=mutex_->try_lock_until(end);
     }
     void unlock()
     {
-        if (!locked_)
-			terminate();
+#ifdef CX_NATIVE_SELECTED_MUTEX
+		if (!locked_) throw system_error(CX_EPERM, generic_category());
+#else
+		if (!locked_) terminate();
+#endif
 		mutex_->unlock();
 		locked_ = false;
 	}
@@ -124,7 +158,7 @@ public:
 		std::swap(mutex_, other.mutex_);
 		std::swap(locked_, other.locked_);
 	}
-	M* release() noexcept { locked_ = false; return std::exchange(mutex_, nullptr); }
+	M* release() noexcept { M* old = mutex_; locked_ = false; mutex_ = nullptr; return old; }
 	M* mutex() const noexcept { return mutex_; }
 	bool owns_lock() const noexcept { return locked_; }
 	explicit operator bool() const noexcept { return locked_; }
@@ -144,17 +178,27 @@ private:
 
 template<class F, class... A> void call_once(once_flag& flag, F&& fn, A&&... args)
 {
-	unsigned expected = 0;
-	if (__atomic_compare_exchange_n(&flag.state_, &expected, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
-	{
-		std::invoke(std::forward<F>(fn), std::forward<A>(args)...);
-		__atomic_store_n(&flag.state_, 2u, __ATOMIC_RELEASE);
-		cxcrt_wake32(&flag.state_, true);
-	}
-	else
-	{
-		while (__atomic_load_n(&flag.state_, __ATOMIC_ACQUIRE) != 2u)
-			cxcrt_wait32(&flag.state_, 1u);
-	}
+    // State 0 is idle, 1 is an active call and 2 is a normal return.
+    // An exceptional active call synchronizes with its successor too.
+    for(;;) {
+        unsigned expected=0;
+        if(__atomic_compare_exchange_n(&flag.state_,&expected,1u,false,__ATOMIC_ACQUIRE,__ATOMIC_ACQUIRE))
+            break;
+        if(expected==2u)return;
+        cxcrt_wait32(&flag.state_,1u);
+    }
+#if defined(__cpp_exceptions)
+    try {
+#endif
+        std::invoke(std::forward<F>(fn),std::forward<A>(args)...);
+#if defined(__cpp_exceptions)
+    } catch(...) {
+        __atomic_store_n(&flag.state_,0u,__ATOMIC_RELEASE);
+        cxcrt_wake32(&flag.state_,true);
+        throw;
+    }
+#endif
+    __atomic_store_n(&flag.state_,2u,__ATOMIC_RELEASE);
+    cxcrt_wake32(&flag.state_,true);
 }
 }

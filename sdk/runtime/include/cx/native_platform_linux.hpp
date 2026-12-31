@@ -19,6 +19,16 @@ long read_executable_path(char* destination,std::size_t capacity) noexcept;
 // 1 regular and executable for real IDs; 0 nonregular; negative kernel errno
 // for stat/access errors. Follows symlinks as the actual driver did.
 int is_executable(const char* path,std::size_t extent) noexcept;
+// Open an existing input for read only, following symlinks. O_NONBLOCK
+// prevents waiting for a writer on a FIFO before checking its kind. The
+// caller owns the CLOEXEC fd >=3 and closes it or gives it to fdopen.
+int open_read_input(const char* path,std::size_t extent) noexcept;
+// Query the opened file (not a second lookup of the pathname). Reject
+// nonregular or negative-size files. On failure leave output unchanged.
+struct RegularInputInfo { unsigned long device,inode,size; };
+int regular_input_info(int descriptor,RegularInputInfo& output) noexcept;
+// Set the compiler's fixed executable mode (0755), following symlinks.
+int set_executable_mode(const char* path,std::size_t extent) noexcept;
 // Actual exclusive 0600 read/write capture; success an owned CLOEXEC fd >=3.
 // On duplication failure close the original; caller owns path cleanup.
 int open_capture(const char* path,std::size_t extent) noexcept;
@@ -49,6 +59,9 @@ int read_stack_soft_limit(unsigned long long& bytes) noexcept;
 // Actual Linux CLOCK_MONOTONIC in normalized u64 nanoseconds, opaque epoch.
 // False on OS/representation failure; caller output untouched. No setter.
 bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept;
+// Actual Linux CLOCK_REALTIME in normalized u64 nanoseconds since the
+// Unix epoch. A negative, unavailable or overflowing time leaves output alone.
+bool read_realtime_ns(unsigned long long& nanoseconds) noexcept;
 // Actual signed Unix seconds from Linux CLOCK_REALTIME. Validates the
 // normalized fractional field; false leaves the caller output unchanged.
 bool read_realtime_seconds(long long& seconds) noexcept;

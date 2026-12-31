@@ -18,14 +18,18 @@ template<class U,class T> inline constexpr bool compatible =
 }
 
 namespace std {
+template<class T,class Alloc> class vector;
+template<class Char,class Traits> class basic_string_view;
 inline constexpr size_t dynamic_extent=static_cast<size_t>(-1);
 
 template<class T,size_t Extent=dynamic_extent> class span {
     static_assert(!cx::rt::is_reference<T>::value);
     static_assert(cx::rt::is_same<T,typename cx::rt::remove_volatile<T>::type>::value);
-    static_assert(__is_trivially_copyable(cx::rt::remove_cv_t<T>),
-                  "selected span requires a trivially copyable element");
-    static_assert(sizeof(T)<=64 && alignof(T)<=16,
+    // A span borrows live objects without copying or destroying them.
+    // A mutable borrow also permits moving a request's owning payload out.
+    static_assert(__is_object(T) && __is_nothrow_destructible(cx::rt::remove_cv_t<T>),
+                  "selected span requires a nonthrowing object element");
+    static_assert(alignof(T)<=16,
                   "selected span element exceeds supported extent");
     static constexpr size_t max_count=static_cast<size_t>(__PTRDIFF_MAX__)/sizeof(T);
     static_assert(Extent==dynamic_extent || Extent<=max_count);
@@ -64,8 +68,27 @@ public:
         requires ((Extent==dynamic_extent || Extent==N) &&
                   cx::rt::native_span_detail::compatible<const U,T>)
     constexpr span(const array<U,N>& source) noexcept :span(source.data(),N) {}
-    template<class U,size_t N> span(array<U,N>&&) = delete;
-    template<class U,size_t N> span(const array<U,N>&&) = delete;
+    // Const elements can be borrowed via const array& until the end of
+    // the full expression. A mutable span needs an lvalue owner.
+    template<class U,size_t N> requires (!cx::rt::is_const<T>::value)
+    span(array<U,N>&&) = delete;
+    template<class U,size_t N> requires (!cx::rt::is_const<T>::value)
+    span(const array<U,N>&&) = delete;
+    template<class U,class A>
+        requires (cx::rt::native_span_detail::compatible<U,T> && !cx::rt::is_same<U,bool>::value)
+    explicit(Extent!=dynamic_extent) span(vector<U,A>& source) noexcept :span(source.data(),source.size()) {}
+    template<class U,class A>
+        requires (cx::rt::native_span_detail::compatible<const U,T> && !cx::rt::is_same<U,bool>::value)
+    explicit(Extent!=dynamic_extent) span(const vector<U,A>& source) noexcept :span(source.data(),source.size()) {}
+    template<class Traits> requires (cx::rt::is_same<T,const char>::value)
+    constexpr explicit(Extent!=dynamic_extent) span(basic_string_view<char,Traits> source) noexcept
+        :span(source.data(),source.size()) {}
+    // As for a contiguous range, a temporary owner can supply const
+    // elements for one full expression. The view does not extend its life.
+    template<class U,class A> requires (!cx::rt::is_const<T>::value)
+    span(vector<U,A>&&) = delete;
+    template<class U,class A> requires (!cx::rt::is_const<T>::value)
+    span(const vector<U,A>&&) = delete;
     template<class U,size_t N>
         requires ((Extent==dynamic_extent || Extent==N || N==dynamic_extent) &&
                   cx::rt::native_span_detail::compatible<U,T>)
@@ -81,6 +104,8 @@ public:
         if(index>=count_)__builtin_trap();
         return pointer_[index];
     }
+    constexpr reference front() const noexcept { return (*this)[0]; }
+    constexpr reference back() const noexcept { return (*this)[count_-1]; }
     // Explicit checked forms; rejected inputs leave the output untouched.
     // A non-null raw pointer still requires the caller's live extent.
     static constexpr bool try_from(T* data,size_t count,span& output) noexcept {
@@ -105,8 +130,34 @@ public:
         if(!try_subspan(first,count,result))__builtin_trap();
         return result;
     }
+    constexpr span<T> first(size_t count) const noexcept {
+        if(count>count_)__builtin_trap();
+        return span<T>(pointer_,count);
+    }
+    constexpr span<T> last(size_t count) const noexcept {
+        if(count>count_)__builtin_trap();
+        return span<T>(offset(count_-count),count);
+    }
 };
 template<class T,size_t N> span(T (&)[N])->span<T,N>;
 template<class T,size_t N> span(array<T,N>&)->span<T,N>;
 template<class T,size_t N> span(const array<T,N>&)->span<const T,N>;
+template<class T,class A> span(vector<T,A>&)->span<T>;
+template<class T,class A> span(const vector<T,A>&)->span<const T>;
+template<class Traits> span(basic_string_view<char,Traits>)->span<const char>;
+// Byte views borrow the same object representation. The checked element
+// extent above bounds the product, including fixed spans. The const path
+// never exposes writable access.
+template<class T,size_t N>
+span<const byte,N==dynamic_extent ? dynamic_extent : N*sizeof(T)>
+as_bytes(span<T,N> source) noexcept {
+    using result = span<const byte,N==dynamic_extent ? dynamic_extent : N*sizeof(T)>;
+    return result(reinterpret_cast<const byte*>(source.data()),source.size_bytes());
+}
+template<class T,size_t N> requires (!cx::rt::is_const<T>::value)
+span<byte,N==dynamic_extent ? dynamic_extent : N*sizeof(T)>
+as_writable_bytes(span<T,N> source) noexcept {
+    using result = span<byte,N==dynamic_extent ? dynamic_extent : N*sizeof(T)>;
+    return result(reinterpret_cast<byte*>(source.data()),source.size_bytes());
+}
 } // namespace std

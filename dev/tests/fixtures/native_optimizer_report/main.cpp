@@ -9,7 +9,7 @@ std::string line(const opt::OptimizerStats& stats)
 #if __STDC_HOSTED__
     return opt::describe_stats(stats);
 #else
-    return opt::report::stats(stats);
+    return opt::report::stats(stats, "pa33_opt_stats");
 #endif
 }
 }

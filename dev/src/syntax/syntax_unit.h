@@ -12,6 +12,7 @@
 #include "syntax/module_probe.h"
 
 namespace syntax {
+class OrdinaryModuleGraph;
 
 // One translation unit through translation phases 1-7 and parsing. It owns
 // what the tree refers to: the preprocessor (source images, interned
@@ -31,7 +32,11 @@ public:
 	bool parse();
 
     // Internal, single-use syntax inspection; does not populate tree_.
-    bool inspect_module_source(ModuleIntentDocument&, bool scan = false, bool provider = false);
+    bool inspect_module_source(ModuleIntentDocument&, bool scan = false, bool provider = false,
+                               OrdinaryModuleSyntax* ordinary = nullptr);
+    bool parse_ordinary_graph(OrdinaryModuleGraph&, const PreprocessorOptions&, NativeTuDependencyFacts*,
+                              void*,Preprocessor::DiagnosticObserver);
+    bool parse_ordinary_module(ModuleIntentDocument&, const std::string&, OrdinaryModuleSyntax&);
     // A validated primary provider projects the real parsed declaration AST
     // into the same semantic pipeline; never reparses source text.
     bool parse_module_provider(ModuleIntentDocument&, const std::string&, bool allow_imports=false);
@@ -49,7 +54,7 @@ public:
 	// of operator and special member names there).
 	IdentifierTable& identifiers() { return preprocessor_.identifiers(); }
 	// The presumed file and line of tree locations.
-	const SourcePositions& positions() const { return preprocessor_; }
+	const SourcePositions& positions() const;
 	// Physical range of declarations injected by the compiler itself.
 	uint32_t builtin_begin() const { return preprocessor_.builtin_begin(); }
 	uint32_t builtin_end() const { return preprocessor_.builtin_end(); }
@@ -58,10 +63,7 @@ public:
 		return preprocessor_.dependency_headers(include_system);
 	}
 	// A diagnostic at a tree location, with its source position.
-	std::string describe(uint32_t location, const char* message) const
-	{
-		return preprocessor_.describe(location, message);
-	}
+	std::string describe(uint32_t location, const char* message) const;
 	// An internal error raised while the unit is processed, its location
 	// (if it has one) rendered into the message as describe() renders it.
 	InternalError locate(const InternalError& error) const;
@@ -81,6 +83,8 @@ private:
 	std::string error_;
 	NativeModuleSyntax unsupported_module_;
 	bool has_unsupported_module_ = false;
+    friend class OrdinaryModuleGraph;
+    OrdinaryModuleGraph* module_graph_=nullptr;
 };
 
 } // namespace syntax

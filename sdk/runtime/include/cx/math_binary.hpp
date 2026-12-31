@@ -4,6 +4,11 @@
 // cxlib's scalar libm subset uses IEEE binary32/binary64 and nearest-even
 // rounding. No hosted libm, floating-environment state or long double ABI.
 namespace cx::detail::math {
+// Arithmetic archive members share these algorithms, but must not publish
+// duplicate helper symbols alongside the public decimal parser's groups.
+#if defined(CX_RT_PRIVATE_MATH)
+namespace {
+#endif
 using u32 = __UINT32_TYPE__;
 using u64 = __UINT64_TYPE__;
 template<class T> struct binary;
@@ -66,3 +71,6 @@ template<class T> T exact_remainder(bits_t<T> magnitude, int exponent, bool nega
     return from_bits<T>(encoded | (negative ? sign<T> : 0));
 }
 }
+#if defined(CX_RT_PRIVATE_MATH)
+}
+#endif

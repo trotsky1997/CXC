@@ -2,6 +2,7 @@
 #include "sema/constant_floating.h"
 #include "sema/floating/binary128.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -327,6 +328,13 @@ bool ConstantInterpreter::call(const syntax::CallExpr& expr, Result& result)
 	return invoke(function, nullptr, arguments.data(), count, result, expr.location);
 }
 
+bool ConstantInterpreter::operator_object(
+	const FunctionEntity* function, const syntax::Expr& expr, ConstPlace& object, uint32_t location)
+{
+	const ClassEntity* home = ClassOf(function->owner->entity->type);
+	return object_place(expr, object) && (ClassOf(object.type) == home || to_base(object, home, location));
+}
+
 bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result)
 {
 	// 13.3.1.2: the operator function the analysis selected, its operands
@@ -368,6 +376,7 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 	default:
 		return fail(e->location, "an operator call outside constant evaluation");
 	}
+	const bool rhs_first = e->kind == syntax::ExprKind::Assign && analyzer_.assignment_rhs_first();
 	const bool member = function->has_implicit_object();
 	const bool static_subscript = function->is_static && function->operator_token == TokenKind::OP_LSQUARE;
 	ConstPlace object;
@@ -380,32 +389,13 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 	}
 	else if (member)
 	{
-		const ClassEntity* home = ClassOf(function->owner->entity->type);
-		if (!object_place(*operands[0], object) ||
-			(ClassOf(object.type) != home && !to_base(object, home, e->location)))
+		if (!rhs_first && !operator_object(function, *operands[0], object, e->location))
 			return false;
 		first = 1;
 	}
 	SmallList<Argument, 3> arguments;
-	// Explicit-object compound assignment's supported integral value RHS
-	// is evaluated before the receiver, as assignment syntax requires.
-	// The already evaluated scalar is then bound as ABI parameter one.
-	Argument ordered_rhs = Argument();
-	const bool ordered = function->explicit_object && IsAssignmentOperator(function->operator_token) &&
-		function->operator_token != TokenKind::OP_ASS && count == 2;
-	if (ordered)
-	{
-		ordered_rhs.valued = true;
-		if (!operand(*operands[1], ordered_rhs.value))
-			return false;
-	}
 	for (uint32_t i = first; i < count; ++i)
 	{
-		if (ordered && i == 1)
-		{
-			arguments.push_back(ordered_rhs);
-			continue;
-		}
 		Argument argument = Argument();
 		argument.expr = operands[i];
 		argument.conversion = WithoutParentheses(operands[i])->facts->conversion;
@@ -418,8 +408,8 @@ bool ConstantInterpreter::operator_call(const syntax::Expr& expr, Result& result
 		zero.value = IntegerValue(analyzer_.types_.fundamental(FundamentalType::Int), 0);
 		arguments.push_back(zero);
 	}
-	return invoke(function, member ? &object : nullptr, arguments.data(), static_cast<uint32_t>(arguments.size()),
-		result, e->location);
+	return invoke(function, member && !rhs_first ? &object : nullptr, arguments.data(),
+		static_cast<uint32_t>(arguments.size()), result, e->location, rhs_first ? operands[0] : nullptr);
 }
 
 bool ConstantInterpreter::user_literal(const syntax::LiteralExpr& expr, Result& result)
@@ -621,7 +611,7 @@ bool ConstantInterpreter::evaluable(const FunctionEntity* function, uint32_t loc
 }
 
 bool ConstantInterpreter::invoke(const FunctionEntity* function, const ConstPlace* object, const Argument* arguments,
-	uint32_t count, Result& result, uint32_t location)
+	uint32_t count, Result& result, uint32_t location, const syntax::Expr* assignment_lhs)
 {
 	if (!step(location))
 		return false;
@@ -658,6 +648,28 @@ bool ConstantInterpreter::invoke(const FunctionEntity* function, const ConstPlac
 			return fail(location, "a constructor call without its object");
 		return run_constructor(function, *result.target, arguments, count, location);
 	}
+	// [expr.ass] requires a complete RHS parameter initialization before
+	// evaluating an implicit receiver. Default assignment binds its source
+	// directly, while an ordinary function may require a conversion or a
+	// by-value object with its own lifetime.
+	const size_t locals = locals_.size();
+	const bool deferred = assignment_lhs != nullptr && function->has_implicit_object();
+	const bool copy = IsAssignment(function->copy_kind) && !UserProvidedFunction(function) &&
+		(object != nullptr || deferred) && count >= 1;
+	ConstPlace receiver, source;
+	if (deferred)
+	{
+		if (copy)
+		{
+			if (!argument_place(arguments[0], function->type->canonical->params[0], source, location) ||
+				!operator_object(function, *assignment_lhs, receiver, location))
+				return false;
+		}
+		else if (!evaluable(function, location) ||
+			!bind_parameters(declaration, arguments, count, location, assignment_lhs, &receiver))
+			return false;
+		object = &receiver;
+	}
 	if (cxx20_ && object != nullptr && (object->root == RootKind::Allocation || object->root == RootKind::Object))
 	{
 		ConstValue* storage = nullptr;
@@ -666,24 +678,21 @@ bool ConstantInterpreter::invoke(const FunctionEntity* function, const ConstPlac
 		if (storage->kind == ValueKind::OutsideLifetime)
 			return fail(location, "a call on an object outside its lifetime");
 	}
-	if (IsAssignment(function->copy_kind) && !UserProvidedFunction(function) && object != nullptr && count >= 1)
+	if (copy)
 	{
 		// An implicitly defined copy or move assignment operator (12.8p28):
 		// each subobject assigned, the object the result.
-		ConstPlace source;
-		if (!argument_place(arguments[0], function->type->canonical->params[0], source, location) ||
+		if ((!deferred && !argument_place(arguments[0], function->type->canonical->params[0], source, location)) ||
 			!copy_subobjects(function, *object, source, location))
 			return false;
 		result.place = *object;
 		return true;
 	}
-	if (!evaluable(function, location))
-		return false;
 	// The arguments' temporaries and the parameter objects end with the
 	// caller's full-expression (5.2.2p4 leaves a parameter's end to the
 	// implementation); the callee's own objects with the call.
-	const size_t locals = locals_.size();
-	if (!bind_parameters(declaration, arguments, count, location))
+	if (!deferred &&
+		(!evaluable(function, location) || !bind_parameters(declaration, arguments, count, location, assignment_lhs)))
 		return false;
 	if (object != nullptr && !bind_closure_captures(function, *object, location))
 		return false;
@@ -1072,8 +1081,8 @@ bool ConstantInterpreter::library_fma(
 	return true;
 }
 
-bool ConstantInterpreter::bind_parameters(
-	const FunctionEntity* function, const Argument* arguments, uint32_t count, uint32_t location)
+bool ConstantInterpreter::bind_parameters(const FunctionEntity* function, const Argument* arguments, uint32_t count,
+	uint32_t location, const syntax::Expr* assignment_lhs, ConstPlace* receiver)
 {
 	// 5.2.2p4: each parameter initialized from its argument (a missing one
 	// from the default argument, 8.3.6), evaluated in the caller's frame
@@ -1110,9 +1119,13 @@ bool ConstantInterpreter::bind_parameters(
 		if (binding->kind == BindingKind::Parameter)
 			entities.push_back(binding->entity);
 	}
-	SmallList<Local, 8> bound;
-	for (uint32_t i = 0; i < type->param_count; ++i)
+	// Nonmember and explicit-object assignments have two ordinary
+	// parameters. Evaluate them in reverse order but bind by position.
+	const bool reverse = assignment_lhs != nullptr && receiver == nullptr;
+	SmallList<Local, 8> bound(type->param_count, Local());
+	for (uint32_t position = 0; position < type->param_count; ++position)
 	{
+		const uint32_t i = reverse ? type->param_count - 1 - position : position;
 		const Type* parameter = type->params[i];
 		const Entity* entity = i < entities.size() ? entities[i] : nullptr;
 		Argument argument = Argument();
@@ -1130,13 +1143,12 @@ bool ConstantInterpreter::bind_parameters(
 				? WithoutParentheses(argument.expr)->facts->conversion
 				: nullptr;
 		}
-		Local local = Local();
+		Local& local = bound[i];
 		local.entity = entity;
 		if (parameter->is_reference())
 		{
 			if (!argument_place(argument, parameter, local.place, location))
 				return false;
-			bound.push_back(local);
 			continue;
 		}
 		const Type* object = entity != nullptr && !entity->type->is_reference() &&
@@ -1171,7 +1183,6 @@ bool ConstantInterpreter::bind_parameters(
 			// destructor is passed by address and destroyed by its caller.
 			if (cls->destructor != nullptr && !cls->destructor->trivial)
 				register_temporary(local.place, location);
-			bound.push_back(local);
 			continue;
 		}
 		if (argument.valued)
@@ -1188,8 +1199,10 @@ bool ConstantInterpreter::bind_parameters(
 		value.flags &= ~kValueZeroed;
 		if (!write(local.place, value, location))
 			return false;
-		bound.push_back(local);
 	}
+	// Resolve the receiver while the caller's frame is still visible.
+	if (receiver != nullptr && !operator_object(function, *assignment_lhs, *receiver, location))
+		return false;
 	for (const Local& local : bound)
 		locals_.push_back(local);
 	return true;
@@ -1289,7 +1302,14 @@ bool ConstantInterpreter::execute(const syntax::Stmt& first, Flow& flow)
 		return compound(static_cast<const syntax::CompoundStmt&>(stmt), flow);
 	case syntax::StmtKind::Expression:
 	{
-		const syntax::Expr* expr = static_cast<const syntax::ExpressionStmt&>(stmt).expression;
+		const auto& statement = static_cast<const syntax::ExpressionStmt&>(stmt);
+		const syntax::Expr* expr = statement.expression;
+		if (statement.contract_assertion)
+		{
+			bool accepted = false;
+			return test_full_expression(*expr, accepted) &&
+				(accepted || fail(stmt.location, "a contract assertion evaluated to false"));
+		}
 		return expr == nullptr || discard_full_expression(*expr);
 	}
 	case syntax::StmtKind::Declaration:

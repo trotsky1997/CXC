@@ -45,7 +45,7 @@ def main():
     app=out/"rss.app";facts=out/"link.json"
     step("link",[*flags,*providers,obj,"--linker=cxclinker","--link-facts",facts,"-o",app])
     proof=json.loads(facts.read_text())["proof"]
-    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==1
+    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==4
     assert proof["sdkPlatformMembersSelected"]==(1 if a.installed else 0)
     raw,q=step("target",[app],42,"execve,getrusage,mmap,munmap,setrlimit,prlimit64")
     reported=re.fullmatch(rb"rss (\d+) (\d+) (\d+)\n",q.stdout)

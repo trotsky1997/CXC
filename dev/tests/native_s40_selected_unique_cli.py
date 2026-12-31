@@ -74,19 +74,24 @@ def main():
     raw=step("target",[exe],42)
     # Actual selected C allocator maps one owned block at a time. Match
     # successful physical map/unmap events by address and exact extent,
-    # allowing only the separately verified one process-lifetime EH arena.
-    live={};mapped=0;released=0
+    # including the two temporary exception records allocated by the
+    # current exception provider. All eight mappings must be released.
+    live={};mapped=0;released=0;extents=[]
     for line in raw.splitlines():
         m=re.search(r"\bmmap\(NULL, (\d+), PROT_READ\|PROT_WRITE, MAP_PRIVATE\|MAP_ANONYMOUS, -1, 0\)\s+= (0x[0-9a-f]+)",line)
         if m:
             extent,address=int(m[1]),m[2];assert address not in live
-            live[address]=extent;mapped+=1
+            live[address]=extent;mapped+=1;extents.append(extent)
         u=re.search(r"\bmunmap\((0x[0-9a-f]+), (\d+)\)\s+= 0$",line)
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
-    (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==6 and mapped==7 and list(live.values())==[1048576],(mapped,released,live)
-    for label in ("copy_owner","reference_deleter","fancy_pointer","throwing_deleter_copy","array_owner","shared_incomplete"):
+    (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live,"extents":extents},indent=2))
+    assert released==mapped==8 and not live and sorted(extents)==[55]*6+[112]*2,(mapped,released,live,extents)
+    swap_obj=out/"swap.obj";swap_app=out/"swap.app"
+    step("swap-compile",[*flags,"-c",fixture/"swap.cpp","-o",swap_obj],0)
+    step("swap-link",[*flags,swap_obj,*extra,"--linker=cxclinker","-o",swap_app],0)
+    step("swap-target",[swap_app],42)
+    for label in ("bad_deleter","copy_owner","reference_deleter","fancy_pointer","throwing_deleter_copy","array_owner","shared_array"):
         obj=out/(label+".obj");diag=out/(label+".diagnostic.json")
         step(label,[*flags,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)
         assert not obj.exists()

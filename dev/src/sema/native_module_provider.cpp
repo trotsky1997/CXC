@@ -352,3 +352,5 @@ const FunctionEntity* NativeModuleSupportDeclaration(const syntax::ModuleDeclara
     return support_declaration(entry,graph);
 }
 } // namespace sema
+
+#include "sema/ordinary_module_interface.inc"

@@ -1975,6 +1975,55 @@ syntax::Expr* Analyzer::declval_operand(const Type* type, uint32_t location, boo
 	return operand;
 }
 
+namespace {
+// A scalar default member expression may call a nontrivial function even
+// when it cannot throw. Inspect only the subexpressions that participate in
+// its initialization, not the operands of sizeof or an unused initializer.
+bool TrivialScalarInitializer(const syntax::Expr* expression, uint32_t depth)
+{
+    if(!expression)return true;
+    if(depth>256)return false;
+    const syntax::Expr* e=expression;
+    while(e->kind==syntax::ExprKind::Paren)e=static_cast<const syntax::ParenExpr*>(e)->inner;
+    if(e->facts&&((e->facts->flags&(kOperatorCall|kUserLiteral|kUserConverted))||
+                  (e->facts->conversion&&e->facts->conversion->constructor)))return false;
+    using Kind=syntax::ExprKind;
+    switch(e->kind) {
+    case Kind::Id: case Kind::Literal: case Kind::KeywordLiteral:
+    case Kind::Sizeof: case Kind::SizeofPack: case Kind::TypeTrait:
+    case Kind::Concept: case Kind::Requires:
+        return true;
+    case Kind::Member:
+        return TrivialScalarInitializer(static_cast<const syntax::MemberExpr*>(e)->base,depth+1);
+    case Kind::Cast:
+        return TrivialScalarInitializer(static_cast<const syntax::CastExpr*>(e)->operand,depth+1);
+    case Kind::Unary: case Kind::Postfix:
+        return TrivialScalarInitializer(static_cast<const syntax::UnaryExpr*>(e)->operand,depth+1);
+    case Kind::Binary: case Kind::Assign: {
+        const auto* b=static_cast<const syntax::BinaryExpr*>(e);
+        return TrivialScalarInitializer(b->left,depth+1)&&TrivialScalarInitializer(b->right,depth+1);
+    }
+    case Kind::Conditional: {
+        const auto* c=static_cast<const syntax::ConditionalExpr*>(e);
+        return TrivialScalarInitializer(c->condition,depth+1)&&
+               TrivialScalarInitializer(c->then_expr,depth+1)&&TrivialScalarInitializer(c->else_expr,depth+1);
+    }
+    case Kind::BracedInit:
+        for(const auto* item:static_cast<const syntax::BracedInitList*>(e)->elements)
+            if(!TrivialScalarInitializer(item,depth+1))return false;
+        return true;
+    case Kind::FunctionalCast: {
+        const auto* cast=static_cast<const syntax::FunctionalCastExpr*>(e);
+        if(!e->facts||!e->facts->type||!IsScalar(e->facts->type))return false;
+        for(const auto* item:cast->arguments)
+            if(!TrivialScalarInitializer(item,depth+1))return false;
+        return TrivialScalarInitializer(cast->braced,depth+1);
+    }
+    default:return false;
+    }
+}
+}
+
 bool Analyzer::trait_constructible(const Type* target, const Type* const* arguments, uint32_t count, uint32_t location,
 	Scope* scope, bool& nothrow, bool& trivial)
 {
@@ -2076,6 +2125,24 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		for (uint32_t i = count; nothrow && constructor->default_arguments != nullptr && i < type->param_count; ++i)
 			nothrow = constructor->default_arguments[i] == nullptr || !may_throw(*constructor->default_arguments[i], 0);
 	}
+    if(entity&&init.parenthesized_aggregate) {
+        uint32_t ordinal=0;
+        for(const auto* member=entity->members;member;member=member->next) {
+            if(ordinal++<count)continue;
+            const auto* variable=static_cast<const VariableEntity*>(member->variable);
+            if(!variable->member_initializer) {
+                if(auto* object=ClassType(variable->type)) {
+                    const auto* selected=queried_default_constructor(object);
+                    if(!selected||selected->deleted)return false;
+                    nothrow=nothrow&&function_nothrow(selected);
+                    trivial=trivial&&selected->trivial;
+                }
+                continue;
+            }
+            nothrow=nothrow&&!variable->throwing_initializer;
+            trivial=trivial&&TrivialScalarInitializer(variable->member_initializer->expression,0);
+        }
+    }
 	// Nor does its destruction throw (as GCC and Clang count it).
 	const ClassEntity* destroyed_class = destroyed != nullptr ? ClassType(WithoutArrays(destroyed)) : nullptr;
 	if (destroyed_class != nullptr && destroyed_class->destructor != nullptr &&
@@ -2095,7 +2162,7 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		const Conversion* conversion = operand->facts != nullptr ? operand->facts->conversion : nullptr;
 		if (conversion != nullptr && conversion->constructor != nullptr)
 		{
-			trivial = false;
+			trivial = trivial && init.parenthesized_aggregate && conversion->constructor->trivial;
 			nothrow = nothrow && function_nothrow(conversion->constructor);
 		}
 	}

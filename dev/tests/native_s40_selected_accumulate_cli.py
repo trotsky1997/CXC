@@ -54,7 +54,7 @@ def main():
         if u:
             address,size=u[1],int(u[2]);assert live.pop(address,None)==size;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert mapped==released+1 and released>0 and list(live.values())==[1048576]
+    assert released==mapped==10 and not live,(mapped,released,live)
     if not a.installed:
         for label,extra in (("unsupported_reduce",[]),("strict",["--strict",f"--safety-report={out/'strict.safety.jsonl'}"])):
             obj=out/(label+".obj");diag=out/(label+".diagnostic.json")

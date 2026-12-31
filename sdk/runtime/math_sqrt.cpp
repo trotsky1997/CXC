@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cx/math_sqrt.hpp"
+#define CX_RT_PRIVATE_MATH 1
 #include "cx/math_binary.hpp"
+#undef CX_RT_PRIVATE_MATH
 #include "cx/errno.hpp"
 namespace {
 using namespace cx::detail::math;

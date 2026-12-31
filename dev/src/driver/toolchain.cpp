@@ -2,6 +2,7 @@
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
+#include "driver/ordinary_module.h"
 #include "driver/native_module_bmi_json.h"
 #include "driver/native_module_import.h"
 #include "driver/native_diagnostic_facts.h"
@@ -12,6 +13,7 @@
 #include "driver/native_module_batch_registry.h"
 #include "driver/native_strict_module_program.h"
 #include "driver/native_link_transaction.h"
+#include "driver/native_dump_output.h"
 #include "driver/native_sdk_discovery.h"
 #include "driver/native_cpp2.h"
 #include <filesystem>
@@ -49,6 +51,8 @@
 #include <memory>
 #if __STDC_HOSTED__
 #include <sys/stat.h>
+#else
+#include <cx/native_platform_linux.hpp>
 #endif
 #include "support/path_identity.h"
 #include "support/file_bytes.h"
@@ -164,6 +168,8 @@ struct Invocation
     sema::NativeStrictSummarySet* ownership=nullptr;
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
+    bool ordinary_module=false;
+    OrdinaryModuleAction* ordinary_action=nullptr;
     std::string module_batch,module_batch_facts,module_original_bmi;
     NativeModuleBatchRegistry* batch_registry=nullptr;
     NativeModuleBatchUnit* batch_unit=nullptr;
@@ -183,6 +189,7 @@ struct Invocation
     bool* report_alias_invalid=nullptr;
     bool* report_strict_rejected=nullptr;
 	std::string link_facts_output;
+    native::link::SharedInputs shared_inputs;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
 	// A program -S -emit-lowir wrote compiles so to the object -c gives.
@@ -688,6 +695,14 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
                 invocation.sdk_freestanding_headers?"Native freestanding headers component requires explicit C++ -ffreestanding":
                 "Native freestanding errno component requires explicit C++ -ffreestanding");
         options.cxx_freestanding=true;
+    } else if (invocation.native_sdk.root.empty() && invocation.target==native::Target::Linux &&
+               options.language==SourceLanguage::Cxx && invocation.c_environment==CEnvironment::Freestanding &&
+               includes==StandardIncludes::None && gcc_install_dir.empty() && invocation.compile_only) {
+        // Build the first runtime objects before any SDK can exist. This
+        // form admits no implicit include paths, installed components or
+        // hosted toolchain. An explicitly selected SDK still needs its
+        // matching component above.
+        options.cxx_freestanding=true;
     } else configure_c_environment(options, invocation.target, invocation.c_environment);
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
@@ -742,7 +757,9 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.fs_paths_include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
+	if (preprocess_only || (!invocation.ordinary_module &&
+        (!invocation.module_provider.empty() || !invocation.module_imports.empty())) ||
+        !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -928,6 +945,10 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module batch requires one explicit manifest and facts path");
             slot=value;
         }
+        else if(arg=="--module-ordinary") {
+            if(invocation.ordinary_module)throw InvocationError("duplicate --module-ordinary");
+            invocation.ordinary_module=true;
+        }
         else if(starts_with(arg,"--module-import=")) {
             const auto value=arg.substr(sizeof("--module-import=")-1);
             const auto delim=value.find('=');
@@ -953,6 +974,19 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             const auto value=arg.substr(arg.find('=')+1);
             if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module provider requires one explicit value for each option");
             slot=value;
+        }
+        else if (starts_with(arg,"--native-shared-library=") || starts_with(arg,"--native-library-path="))
+        {
+            const std::string value=arg.substr(arg.find('=')+1);
+            if (value.empty() || value[0]!='/')
+                throw InvocationError("shared ABI needs explicit absolute Linux paths");
+            if (starts_with(arg,"--native-shared-library="))
+                invocation.shared_inputs.libraries.push_back(value);
+            else {
+                if (!invocation.shared_inputs.runtime_path.empty())
+                    throw InvocationError("specify --native-library-path only once");
+                invocation.shared_inputs.runtime_path=value;
+            }
         }
         else if (starts_with(arg, "--emit-link-facts="))
         {
@@ -2009,7 +2043,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         }
         const bool provider=module_result!=nullptr;
         const bool importer=module_import_result!=nullptr;
-        const bool parsed=provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
+        syntax::OrdinaryModuleGraph ordinary_syntax;
+        auto* ordinary=invocation.ordinary_action;
+        if(invocation.ordinary_module) {
+            if(!ordinary)throw InvocationError("missing ordinary module output transaction");
+            ordinary->edition=options.cxx_edition;
+            ordinary->exceptions=options.modes.exceptions;
+            std::string error;
+            if(!ordinary->load(invocation.module_imports,ordinary_syntax,module_provider,path,
+                               invocation.dependency_facts_result,error))throw InvocationError(error);
+        }
+        const bool parsed=ordinary?unit.parse_ordinary_graph(ordinary_syntax,options,invocation.dependency_facts_result,
+                                  invocation.diagnostic_result,&NativeDiagnosticReport::observe):
+                          provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
         if(!invocation.program_facts_output.empty()) {
             for(const auto& header:unit.dependency_headers(true))
@@ -2019,6 +2065,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
         }
         if(!invocation.report_original_outputs.empty()) {
+            if(ordinary)for(const auto& node:ordinary_syntax.units)for(const auto& output:invocation.report_original_outputs) {
+                if(output.empty())continue;
+                const auto aliases=[&](const auto& source){return cxc::gpu_compile::same_compile_facts_path(source,output);};
+                if(aliases(node.source)||std::any_of(node.headers.begin(),node.headers.end(),aliases)) {
+                    if(invocation.report_alias_invalid)*invocation.report_alias_invalid=true;
+                    throw InvocationError("ordinary module output aliases a source or included declaration");
+                }
+            }
             for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
                 if(!output.empty()&&cxc::gpu_compile::same_compile_facts_path(header,output)) {
                     if(invocation.report_alias_invalid)*invocation.report_alias_invalid=true;
@@ -2061,7 +2115,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		analyzer.set_atomics_enabled(options.atomics_enabled);
 		if (options.language == SourceLanguage::Cxx)
 			analyzer.set_number_dialect(options.literals);
-		analyzer.set_hosted(options.hosted);
+		analyzer.set_hosted(options.driver_language());
 		analyzer.set_host_objects(lowering.host_objects());
 		analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 		analyzer.set_exceptions(options.modes.exceptions);
@@ -2070,6 +2124,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		analyzer.set_source_positions(&unit.positions());
         // Keep the actual call-event sink and imported bindings alive
         // through lowering, while the semantic graph and AST are alive.
+        sema::OrdinaryModuleAnalysis ordinary_analysis(ordinary_syntax);
+        if(ordinary)analyzer.observe_ordinary_module(ordinary_analysis);
         std::vector<sema::NativeModuleImportBinding> module_bindings;
         std::vector<sema::NativeModuleImportCall> module_calls;
 		try
@@ -2088,6 +2144,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 if(group)for(const auto& binding:module_bindings)
                     imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
             } else analyzer.analyze(unit.tree());
+            if(ordinary) {
+                std::string error;
+                if(!ordinary->check(ordinary_analysis.interfaces,error)) {
+                    std::cerr<<"ERROR: "<<error<<'\n';
+                    record_native_diagnostic(invocation,"semantic",error);return false;
+                }
+            }
             if(program_unit&&program_unit->provider&&group->source_groups) {
                 auto& own=*invocation.ownership;
                 for(const auto& entry:provider_document.declarations) {
@@ -2661,6 +2724,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_functions = std::move(result.checked_functions);
                 checked_static_members=std::move(result.checked_static_members);
                 static_member_calls=std::move(result.static_member_calls);
+                strict->byte_bridge_declaration_checks+=result.byte_bridge_declaration_checks;
+                strict->byte_service_class_checks+=result.byte_service_class_checks;
+                strict->byte_service_declaration_checks+=result.byte_service_declaration_checks;
                 strict->static_member_class_checks+=result.static_member_class_checks;
                 strict->static_member_declaration_checks+=result.static_member_declaration_checks;
                 strict->static_member_body_checks+=result.static_member_body_checks;
@@ -3991,14 +4057,15 @@ bool write_compile_facts(const Invocation& invocation, const lowir::Program& pro
 {
     if (invocation.compile_facts_output.empty())
         return true;
-    std::ofstream output(invocation.compile_facts_output, std::ios::binary);
-    if (!output || !cxc::gpu_compile::emit_native_compile_facts(output,program,device,input))
+    if (!write_dump_file(invocation.compile_facts_output, DumpFileMode::replace,
+            [&](cxc::support::DumpOutput& output) {
+                return cxc::gpu_compile::emit_native_compile_facts(output,program,device,input);
+            }))
     {
         std::cerr << "ERROR: cannot write " << invocation.compile_facts_output << std::endl;
         return false;
     }
-    output.close();
-    return bool(output);
+    return true;
 }
 
 void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& stats)
@@ -4736,11 +4803,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         }
         if(!invocation.program_facts_output.empty()) {
             if(!program_facts_stage)return false;
-            std::ofstream file(*program_facts_stage,std::ios::binary);
-            if(!file)return false;
-            const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
-            if(!cxc::gpu_compile::write_native_program_facts_json(file,program,facts,group_sites,&stats.program_caller_abi))return false;
-            file.flush();if(!file)return false;
+            if (!write_dump_file(*program_facts_stage, DumpFileMode::replace,
+                    [&](cxc::support::DumpOutput& file) {
+                        const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
+                        return cxc::gpu_compile::write_native_program_facts_json(
+                            file,program,facts,group_sites,&stats.program_caller_abi);
+                    })) return false;
         }
         optimize_unit(program, invocation, eh_model, options.language);
         if(proof_audit) {
@@ -4780,10 +4848,11 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         if(!invocation.program_facts_output.empty()) {
             if(!program_facts_stage||proof_audit)return false;
             auto physical=evaluate_native_program_physical_scope(program,object,stats,program_elf_image,true);
-            std::ofstream file(*program_facts_stage,std::ios::binary|std::ios::app);
-            if(!file||!cxc::gpu_compile::finish_native_program_abi_json(file,stats.program_caller_abi,stats.selected_caller_abi,physical))
-                return false;
-            file.flush();if(!file)return false;
+            if (!write_dump_file(*program_facts_stage, DumpFileMode::append,
+                    [&](cxc::support::DumpOutput& file) {
+                        return cxc::gpu_compile::finish_native_program_abi_json(
+                            file,stats.program_caller_abi,stats.selected_caller_abi,physical);
+                    })) return false;
         }
         if(proof_audit) {
             // Actual retained or pruned range accounting must exhaust the
@@ -4961,11 +5030,12 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                    record.record.lowir_correlation!=strict.provisional_allocation.function)
                     return fail("actual serialized provisional object obligation mismatch");
                 strict.provisional_record=record.record;
-                std::ofstream out(invocation.ownership_facts,std::ios::binary);
-                const bool written=out&&strict.write_provisional(out,sources.begin->name,
-                    invocation.report_original_object,invocation.native_sdk.cstdlib_archive,invocation.provisional_role);
-                out.close();
-                if(!written||!out)return fail("cannot stage complete nonfinal runtime obligation receipt");
+                const bool written=write_dump_file(invocation.ownership_facts, DumpFileMode::replace,
+                    [&](support::JsonSink& out) {
+                        return strict.write_provisional(out,sources.begin->name,invocation.report_original_object,
+                            invocation.native_sdk.cstdlib_archive,invocation.provisional_role);
+                    });
+                if(!written)return fail("cannot stage complete nonfinal runtime obligation receipt");
             } else if(!strict_result(invocation,strict))return false;
             if(facts_transaction && !facts_transaction->commit()) {
                 std::cerr<<"ERROR: cannot publish native compile facts\n";return false;
@@ -5192,8 +5262,10 @@ void write_side_dependencies(
     if (invocation.native_strict) {
         NativeOutputTransaction transaction(file);
         if (!transaction.open()) throw InputOutputError("cannot stage " + file);
-        write_make_rule(transaction.output(),options,target,source,headers);
-        if (!transaction.commit()) throw InputOutputError("cannot publish " + file);
+        if (!write_dump_stream(transaction.output(), [&](std::ostream& output) {
+                write_make_rule(output,options,target,source,headers);
+                return bool(output);
+            }) || !transaction.commit()) throw InputOutputError("cannot publish " + file);
         return;
     }
 	std::ofstream stream(file);
@@ -5346,9 +5418,12 @@ int compile_module_provider(Invocation& invocation)
        written.records!=read.records||written.bytes!=read.bytes)
         return fail("native module BMI read-back failed: "+error);
     {
-        std::ofstream f(facts_stage.stage(),std::ios::binary);
-        const bool ok=write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
-        f.close();if(!ok||!f)return fail("cannot stage native module provider facts");
+        const bool ok=write_dump_file(facts_stage.stage(), DumpFileMode::replace,
+            [&](cxc::support::DumpOutput& f) {
+                return write_native_module_bmi_json(f,decoded,read,input.name,original_object,
+                    original_bmi,elf.size(),written.records);
+            });
+        if(!ok)return fail("cannot stage native module provider facts");
     }
     if(invocation.dependency_facts_result) {
         invocation.dependency_facts_result->object=original_object;
@@ -5553,7 +5628,9 @@ int compile_native_reports(Invocation& invocation,bool importer)
     // Validate every destination before even reserving sibling staging files.
     const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
         invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output,
-        invocation.provisional_runtime?invocation.ownership_facts:std::string{}};
+        invocation.provisional_runtime?invocation.ownership_facts:std::string{},
+        invocation.ordinary_module?invocation.module_bmi:std::string{},
+        invocation.ordinary_module?invocation.module_facts:std::string{}};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -5565,16 +5642,20 @@ int compile_native_reports(Invocation& invocation,bool importer)
                 throw InvocationError("native facts output aliases an imported BMI");
     }
     NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts,provisional;
-    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts,&cpp2_facts,&provisional};
+    NativeLinkTransactionFile interface_file,provider_facts;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,
+        &import_facts,&tu_facts,&cpp2_facts,&provisional,&interface_file,&provider_facts};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
     NativeTuDependencyFacts actual_inputs;
+    OrdinaryModuleAction module;
+    if(invocation.ordinary_module)invocation.ordinary_action=&module;
     NativeCpp2Translation actual_cpp2;
     if(!paths[8].empty())invocation.cpp2_result=&actual_cpp2;
-    if(!paths[7].empty())invocation.dependency_facts_result=&actual_inputs;
+    if(!paths[7].empty()||invocation.ordinary_module)invocation.dependency_facts_result=&actual_inputs;
     NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
     invocation.report_strict_rejected=&strict_rejected;
@@ -5599,7 +5680,26 @@ int compile_native_reports(Invocation& invocation,bool importer)
             ok=compile_input(input,invocation,object_eh_model(invocation,original),obj,nullptr,
                              (invocation.native_strict||invocation.provisional_runtime)?&verified:nullptr);
             if(ok) {
-                if(invocation.native_strict||invocation.provisional_runtime) {
+                if(invocation.ordinary_module) {
+                    if(!actual_inputs.complete)throw InvocationError("incomplete ordinary module dependencies");
+                    if(!invocation.module_provider.empty()) {
+                        // Reanalysis is valid for inline definitions, not
+                        // unique objects or repeated registration effects.
+                        using namespace native::object;
+                        for(const auto& symbol:obj.symbols)
+                            if(symbol.binding==Binding::Global&&symbol.section!=kUndefinedSection)
+                                throw InvocationError("ordinary module provider contains a strong definition");
+                        for(const auto& section:obj.sections)
+                            if(section.size&&(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray))
+                                throw InvocationError("ordinary module provider contains a dynamic initializer");
+                    }
+                    if(!strict_elf_roundtrip(obj,verified,error))
+                        throw InvocationError("ordinary module ELF round trip failed: "+error);
+                    const auto& evidence=invocation.module_provider.empty()?import_facts.stage():provider_facts.stage();
+                    if(!module.publish(interface_file.stage(),invocation.module_bmi,evidence,
+                                       original,verified.size(),error))throw InvocationError(error);
+                }
+                if(invocation.native_strict||invocation.provisional_runtime||invocation.ordinary_module) {
                     std::ofstream f(object.stage(),std::ios::binary);
                     f.write(reinterpret_cast<const char*>(verified.data()),verified.size());f.close();
                     ok=bool(f)&&!verified.empty();
@@ -5714,12 +5814,13 @@ int compile_strict_program(Invocation& invocation)
     std::ofstream image(object.stage(),std::ios::binary);
     image.write(reinterpret_cast<const char*>(verified.data()),verified.size());image.close();
     if(!image)return EXIT_FAILURE;
-    std::ofstream out(facts.stage(),std::ios::binary);
     if(grouped.observed()) {
         const std::array<std::string,2> ordered{invocation.inputs[0].name,invocation.inputs[1].name};
-        if(!grouped.write(out,ordered,unsigned(invocation.preprocessor.cxx_edition),outputs[0],verified.size()))
-            return EXIT_FAILURE;
+        if (!write_dump_file(facts.stage(), DumpFileMode::replace, [&](support::JsonSink& out) {
+                return grouped.write(out,ordered,unsigned(invocation.preprocessor.cxx_edition),outputs[0],verified.size());
+            })) return EXIT_FAILURE;
     }else {
+    std::ofstream out(facts.stage(),std::ios::binary);
     const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
     out<<"{\"schema\":\"cxc.native-ownership-facts.v1\",\"scope\":\"native-interprocedural-ownership-v1\",\"accepted\":true,"
         "\"target\":\"linux-x64\",\"cxxEdition\":"<<unsigned(invocation.preprocessor.cxx_edition)
@@ -5769,8 +5870,8 @@ int compile_strict_program(Invocation& invocation)
         out<<"]}";
     }
     out<<"}\n";
-    }
     out.close();if(!out)return EXIT_FAILURE;
+    }
     for(auto* f:files)if(!f->publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
     for(auto* f:files)f->commit();
     return EXIT_SUCCESS;
@@ -6025,7 +6126,8 @@ int link_mode(const Invocation& invocation)
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:input.sdk_process?&invocation.native_sdk.process_archive_image:input.sdk_memory?&invocation.native_sdk.memory_archive_image:input.sdk_stdexcept?&invocation.native_sdk.stdexcept_archive_image:input.sdk_worker?&invocation.native_sdk.worker_archive_image:input.sdk_system_error?&invocation.native_sdk.system_error_archive_image:input.sdk_fs_paths?&invocation.native_sdk.fs_paths_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:input.sdk_process?&invocation.native_sdk.process_archive_image:input.sdk_memory?&invocation.native_sdk.memory_archive_image:input.sdk_stdexcept?&invocation.native_sdk.stdexcept_archive_image:input.sdk_worker?&invocation.native_sdk.worker_archive_image:input.sdk_system_error?&invocation.native_sdk.system_error_archive_image:input.sdk_fs_paths?&invocation.native_sdk.fs_paths_archive_image:nullptr,
+                input.sdk_cstdlib && !invocation.shared_inputs.libraries.empty());
 			if (archive.archive)
 			{
                 if(input.sdk_memory) {
@@ -6217,7 +6319,8 @@ int link_mode(const Invocation& invocation)
     if(!invocation.native_sdk.root.empty() && stats.sdk_root.empty())
         throw InvocationError("Native SDK runtime archive was not consumed by link");
 	const bool linked = native::link_executable(objects, native_proof?image.stage():output, error, &stats, invocation.target,
-		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device);
+		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device,
+        invocation.shared_inputs.libraries.empty()?nullptr:&invocation.shared_inputs);
 #if CPPGM_TELEMETRY_ENABLED
 	print_archives();
 	if (invocation.stats && relocation_device != native::link::RelocationDevice::cpu)
@@ -6248,7 +6351,13 @@ int link_mode(const Invocation& invocation)
 	if (!linked)
 	{
 		// No stale executable is left behind (as the host linker removes it).
-		if(!native_proof) std::remove(output.c_str());
+		if(!native_proof) {
+#if __STDC_HOSTED__
+            std::remove(output.c_str());
+#else
+            (void)cx::native::remove_capture_file(output.c_str(),output.size()+1);
+#endif
+        }
 		std::cerr << "ERROR: " << error << std::endl;
 		return EXIT_FAILURE;
 	}
@@ -6682,29 +6791,42 @@ int preprocess_mode(const Invocation& invocation)
 		for (const auto& header:unit.dependency_headers(true))
 			if (same(header)) throw InvocationError("P1689 dependency output aliases an included file");
 		std::ostringstream buffer;
-		write_named_module_rule(buffer,doc,invocation.module_target);
+		const bool ordinary_scan = invocation.module_format=="cxc-p1689r5";
+		if (ordinary_scan) {
+			if (doc.has_private_fragment || (doc.has_global_fragment && doc.introducer.name.empty()) ||
+			    (!doc.introducer.name.empty() && (doc.introducer.kind!="module-interface" ||
+			        !doc.introducer.exported || !doc.introducer.attributes.empty())))
+				throw InvocationError("ordinary scan requires a primary interface or importing source");
+			for (const auto& dependency:doc.imports)
+				if (dependency.kind!="module-import" || !dependency.attributes.empty())
+					throw InvocationError("ordinary scan requires direct named module imports");
+		}
+		write_named_module_rule(buffer,doc,invocation.module_target,ordinary_scan);
 		rule_text=buffer.str();
 	}
 	if (!only_dependencies && sources.size() != 1 && !path.empty())
 		throw InvocationError("cannot specify -o with -E and several inputs");
-	std::ofstream file;
-	if (!path.empty() && path != "-")
-	{
-		check_output(invocation, path);
-		file.open(path, std::ios::binary);
-		if (!file)
-			throw InputOutputError("cannot write " + path);
-	}
-	std::ostream& out = file.is_open() ? file : std::cout;
-	PostTokenWriter output(out);
-	if (!only_dependencies && !invocation.dump_macros && !invocation.preprocess_text)
-		output.write_line("preproc " + std::to_string(sources.size()));
-	for (const Input* source : sources)
-		if (!preprocess_unit(*source, invocation, out, output))
-			return EXIT_FAILURE;
-	output.flush();
-	out.flush();
-    if (!out) return EXIT_FAILURE;
+    bool opened=false;
+    const auto emit=[&](cxc::support::DumpOutput& sink) {
+        opened=true;
+        return write_dump_stream(sink, [&](std::ostream& out) {
+            PostTokenWriter output(sink);
+            if (!only_dependencies && !invocation.dump_macros && !invocation.preprocess_text &&
+                !output.write_line("preproc " + std::to_string(sources.size()))) return false;
+            for (const Input* source : sources)
+                if (!preprocess_unit(*source, invocation, out, output)) return false;
+            if (!output.flush()) return false;
+            out.flush();
+            return bool(out);
+        });
+    };
+    if (!path.empty() && path != "-") {
+        check_output(invocation, path);
+        if (!write_dump_file(path, DumpFileMode::replace, emit)) {
+            if (!opened) throw InputOutputError("cannot write " + path);
+            return EXIT_FAILURE;
+        }
+    } else if (!emit(cxc::support::byte_output::stdout_sink())) return EXIT_FAILURE;
     if (!rule_text.empty()) {
         std::ofstream ddi(invocation.module_file,std::ios::binary);
         if (!ddi || !(ddi << rule_text).flush()) throw InputOutputError("cannot write "+invocation.module_file);
@@ -6718,6 +6840,21 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
 
     Invocation invocation = parse(args, base);
+    if (!invocation.shared_inputs.libraries.empty() || !invocation.shared_inputs.runtime_path.empty()) {
+        if (invocation.shared_inputs.libraries.empty() || invocation.target!=native::Target::Linux ||
+            !invocation.sdk_cstdlib || invocation.native_sdk.root.empty() || !invocation.host_link.internal ||
+            invocation.no_startfiles || invocation.no_standard_libraries || invocation.native_strict ||
+            invocation.strict_program || invocation.compile_only || invocation.syntax_only || invocation.preprocess_only ||
+            invocation.dependencies.mode==MakeDependencies::Mode::Only || invocation.link_facts_output.empty() ||
+            invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu)
+            throw InvocationError("shared ABI needs an ordinary Linux x86-64 CPU cxclinker executable link with freestanding-runtime, shared inputs and link facts");
+        const auto output=invocation.output.empty()?std::string("a.out"):invocation.output;
+        for (const auto& path:invocation.shared_inputs.libraries) {
+            if (cxc::gpu_compile::same_compile_facts_path(path,output) ||
+                cxc::gpu_compile::same_compile_facts_path(path,invocation.link_facts_output))
+                throw InvocationError("shared input aliases a link output");
+        }
+    }
     if(!invocation.program_facts_output.empty()) {
         if(!invocation.whole_source_lto||!invocation.compile_only||invocation.inputs.size()!=2||
             invocation.output.empty()||invocation.output=="-"||invocation.native_strict||invocation.strict_program||
@@ -6751,6 +6888,13 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         check_output(invocation,invocation.output);
         check_output(invocation,invocation.program_facts_output);
     }
+    if(invocation.ordinary_module && (invocation.native_strict || invocation.strict_program ||
+       !invocation.strict_module_manifest.empty() || !invocation.module_batch.empty() ||
+       !invocation.module_batch_facts.empty() || !invocation.ownership_facts.empty() ||
+       !invocation.safety_report_output.empty() || !invocation.program_facts_output.empty() ||
+       !invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty() ||
+       !invocation.typed_facts_output.empty() || !invocation.cpp2_facts_output.empty()))
+        throw InvocationError("--module-ordinary is incompatible with Strict, batches and alternate provider modes");
     NativeStrictModuleProgram module_program;
     if(!invocation.strict_module_manifest.empty()) {
         if(!invocation.native_strict||!invocation.compile_only||!invocation.inputs.empty()||
@@ -6805,7 +6949,9 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
             throw InvocationError("native module batch requires ordinary C++20+ Linux x86-64 CPU -c, explicit manifest and facts only");
         return compile_module_batch(invocation);
     }
-    if(importer) {
+    if(invocation.ordinary_module && ((!provider&&!importer) || (provider&&!invocation.module_import_facts.empty())))
+        throw InvocationError("--module-ordinary requires one provider or importer and its corresponding facts path");
+    if(importer && !(provider && invocation.ordinary_module)) {
         if(invocation.native_strict)
             throw InvocationError("native module importer cannot prove imported body safety in Strict mode");
         if(provider||invocation.module_imports.empty()||invocation.module_import_facts.empty()||
@@ -6824,7 +6970,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     if(provider) {
         if(!native_module_name(invocation.module_provider)||invocation.module_bmi.empty()||
            invocation.module_facts.empty()||invocation.output.empty()||invocation.output=="-"||
-           !invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
+           (!invocation.native_strict&&!invocation.ordinary_module)||!invocation.compile_only||invocation.syntax_only||
            invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
            invocation.whole_source_lto||invocation.dependencies.mode!=MakeDependencies::Mode::None||
            !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
@@ -6837,7 +6983,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     }
     const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
     const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty();
-    if(reporting&&((provider&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
+    if(reporting&&((provider&&!invocation.ordinary_module&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
        invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
        invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
        invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
@@ -6927,7 +7073,8 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         }
     }
     if (!invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty()) {
-        if (!invocation.preprocess_only || invocation.module_format!="p1689r5" ||
+        if (!invocation.preprocess_only ||
+            (invocation.module_format!="p1689r5" && invocation.module_format!="cxc-p1689r5") ||
             invocation.module_file.empty() || invocation.module_file=="-" || invocation.module_target.empty() ||
             invocation.dump_macros || invocation.dependencies.mode==MakeDependencies::Mode::Only)
             throw InvocationError("P1689 scan requires -E, -fdeps-format=p1689r5, -fdeps-file=PATH, -fdeps-target=OUTPUT");
@@ -7016,6 +7163,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(invocation.ordinary_module)return compile_native_reports(invocation,false);
     if(provider)return compile_module_provider(invocation);
     if(reporting)return compile_native_reports(invocation,importer);
     if(importer)return compile_module_importer(invocation);

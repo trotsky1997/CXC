@@ -2,6 +2,10 @@
 #ifndef CXC_MINIMAL_CSTRING
 #define CXC_MINIMAL_CSTRING
 #include <string.h>
+#if __has_include(<cx/error_text.hpp>)
+#include <cx/error_text.hpp>
+namespace std { using ::strerror; }
+#endif
 namespace std {
 using ::size_t;
 using ::memcpy;
@@ -12,5 +16,50 @@ using ::memchr;
 using ::strlen;
 using ::strcmp;
 using ::strncmp;
+// The terminator participates in single-character searches.
+inline const char* strchr(const char* text, int value) noexcept {
+    const unsigned char byte=static_cast<unsigned char>(value);
+    for (;;) {
+        if (static_cast<unsigned char>(*text)==byte) return text;
+        if (!*text) return nullptr;
+        ++text;
+    }
+}
+inline char* strchr(char* text, int value) noexcept {
+    return const_cast<char*>(std::strchr(static_cast<const char*>(text),value));
+}
+inline const char* strrchr(const char* text, int value) noexcept {
+    const unsigned char byte=static_cast<unsigned char>(value);
+    const char* match=nullptr;
+    do {
+        if (static_cast<unsigned char>(*text)==byte) match=text;
+    } while (*text++);
+    return match;
+}
+inline char* strrchr(char* text, int value) noexcept {
+    return const_cast<char*>(std::strrchr(static_cast<const char*>(text),value));
+}
+inline const char* strpbrk(const char* text, const char* choices) noexcept {
+    for (; *text; ++text) if (std::strchr(choices,*text)) return text;
+    return nullptr;
+}
+inline char* strpbrk(char* text, const char* choices) noexcept {
+    return const_cast<char*>(std::strpbrk(static_cast<const char*>(text),choices));
+}
+// Ordinary NUL-terminated byte strings. Stop at the first match and
+// preserve the cv qualification of the original text.
+inline const char* strstr(const char* text, const char* pattern) noexcept {
+    if (!*pattern) return text;
+    for (; *text; ++text) {
+        const char* cursor=text;
+        const char* part=pattern;
+        while (*part && *cursor==*part) { ++cursor; ++part; }
+        if (!*part) return text;
+    }
+    return nullptr;
+}
+inline char* strstr(char* text, const char* pattern) noexcept {
+    return const_cast<char*>(std::strstr(static_cast<const char*>(text),pattern));
+}
 }
 #endif

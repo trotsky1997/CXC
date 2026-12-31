@@ -762,6 +762,8 @@ ExprFacts* Analyzer::binding_expression(
 		const Type* type = c_source_ ? binding->type : variable->type;
 		if (type->is_reference())
 			type = type->element;
+		if (body_ != nullptr && body_->contract_predicate)
+			type = types_.qualified(type, type->cv | kConst);
 		ExprFacts* facts = new_facts(expr, type, ValueCategory::LValue);
 		facts->entity = variable;
 		// A structured binding of a bit-field member designates the
@@ -800,6 +802,8 @@ ExprFacts* Analyzer::binding_expression(
 		const Type* type = ParameterObjectType(types_, binding->type);
 		if (type->is_reference())
 			type = type->element;
+		if (body_ != nullptr && body_->contract_predicate)
+			type = types_.qualified(type, type->cv | kConst);
 		ExprFacts* facts = new_facts(expr, type, ValueCategory::LValue);
 		facts->entity = binding->entity;
 		local_name(expr, facts, binding->entity, scope);

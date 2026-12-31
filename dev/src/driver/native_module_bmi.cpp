@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_module_bmi.h"
+#include "driver/ordinary_module.h"
+#include "preprocess/source/tu_dependency_facts.h"
 #include <algorithm>
 #if defined(__linux__) && defined(__x86_64__)
 #include <cx/native_pinned_regular_read_linux.hpp>
@@ -101,8 +103,9 @@ bool decode_native_module_bmi(const std::vector<uint8_t>& image,NativeModuleBmi&
     if(!r.good||r.pos!=image.size()){error="native module BMI trailing or truncated record";return false;}
     work.bytes=image.size();result=std::move(b);return true;
 }
-bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error,uint64_t max_bytes) {
-    b={};w={};
+static bool read_module_image(const std::string& path,std::vector<uint8_t>& v,std::string& error,
+                              uint64_t max_bytes,NativeTuDependencyFacts* facts) {
+    v.clear();
 #if defined(__linux__) && defined(__x86_64__)
     using cx::native::PinnedReadDirectory;
     using cx::native::PinnedRegularRead;
@@ -146,13 +149,26 @@ bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeMod
     if(!file.pinned())return not_regular();
     const uint64_t limit=std::min<uint64_t>(max_bytes,kNativeModuleBmiByteLimit);
     if(file.open(static_cast<size_t>(limit),work)!=0){error="invalid native module BMI file extent";return false;}
-    std::vector<uint8_t> v(static_cast<size_t>(file.metadata().size));
+    v.resize(static_cast<size_t>(file.metadata().size));
     if(file.read_exact(v.data(),v.size(),work)!=0||file.finish(work)!=0){
         error="cannot read exact native module BMI extent";return false;}
-    return decode_native_module_bmi(v,b,w,error);
+    if(facts) {
+        const auto& m=file.metadata();
+        facts->content(m.device,m.inode,{reinterpret_cast<const char*>(v.data()),v.size()});
+        facts->input(path,m.device,m.inode);
+        if(!facts->complete){error="incomplete ordinary module input observations";return false;}
+    }
+    return true;
 #else
     (void)path;(void)max_bytes;
     error="native module BMI reading requires Linux x86-64";return false;
 #endif
 }
+bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error,uint64_t max_bytes) {
+    b={};w={};
+    std::vector<uint8_t> image;
+    return read_module_image(path,image,error,max_bytes,nullptr)&&decode_native_module_bmi(image,b,w,error);
 }
+}
+
+#include "driver/ordinary_module.inc"

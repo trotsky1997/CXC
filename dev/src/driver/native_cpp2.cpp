@@ -6,7 +6,9 @@
 #include <iterator>
 #include <stdexcept>
 #include <vector>
-#ifndef _WIN32
+#if !__STDC_HOSTED__
+#include "support/native_regular_input.h"
+#elif !defined(_WIN32)
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -176,17 +178,30 @@ bool read_native_cpp2_source(const std::string& path,std::string& raw,FileIdenti
 #ifdef _WIN32
     (void)path;(void)raw;(void)identity;error="native Cpp2 currently requires Linux host";return false;
 #else
+#if __STDC_HOSTED__
     const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
     if(fd<0){error="cannot open Cpp2 source";return false;}
     struct Guard{int fd;~Guard(){::close(fd);}} guard{fd};
     struct stat st{};
     if(::fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<0){error="Cpp2 source must be a regular file";return false;}
-    if(uint64_t(st.st_size)>NativeCpp2Translation::max_source_bytes){error="Cpp2 source byte budget exceeded";return false;}
-    identity={static_cast<unsigned long long>(st.st_dev),static_cast<unsigned long long>(st.st_ino)};
-    raw.clear();raw.reserve(size_t(st.st_size));char bytes[4096];
+    const uint64_t size=st.st_size,device=st.st_dev,inode=st.st_ino;
+#else
+    cxc::support::NativeRegularInput input(path);
+    if(input.invalid_file()){error="Cpp2 source must be a regular file";return false;}
+    if(!input.file()){error="cannot open Cpp2 source";return false;}
+    const uint64_t size=input.info().size,device=input.info().device,inode=input.info().inode;
+#endif
+    if(size>NativeCpp2Translation::max_source_bytes){error="Cpp2 source byte budget exceeded";return false;}
+    identity={device,inode};
+    raw.clear();raw.reserve(size_t(size));char bytes[4096];
     for(;;){
+#if __STDC_HOSTED__
         const auto n=::read(fd,bytes,sizeof bytes);
         if(n<0){if(errno==EINTR)continue;error="cannot read Cpp2 source";return false;}
+#else
+        const auto n=std::fread(bytes,1,sizeof bytes,input.file());
+        if(std::ferror(input.file())){error="cannot read Cpp2 source";return false;}
+#endif
         if(n==0)break;
         if(size_t(n)>NativeCpp2Translation::max_source_bytes-raw.size()){error="Cpp2 source byte budget exceeded";return false;}
         raw.append(bytes,size_t(n));

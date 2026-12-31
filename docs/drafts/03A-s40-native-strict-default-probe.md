@@ -36,6 +36,9 @@ python3 -B dev/tests/native_s40_strict_default_probe_cli.py \
   --directory /path/to/new/results
 ```
 
+Pass `--before-pair` to verify the original one-refusal checkpoint. By
+default the [template record check](03A-s40-native-strict-template-record.md)
+requires the complete utility header to compile.
 Omit `--installed` for the checkout's SDK headers. The optional
 `--compiler-runner` launches the compiler and linker. The optional
 `--runner` launches Linux x86-64 targets.

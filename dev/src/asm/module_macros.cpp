@@ -12,7 +12,7 @@ void ModuleExpander::define(
 	const std::string name = module_macro_name(cursor.word());
 	if (macros_.find(name))
 		cursor.fail("macro is already defined");
-	std::shared_ptr<Macro> macro(new Macro);
+	auto macro = std::make_shared<Macro>();
 	cursor.take(',');
 	for (const ModuleLine& part : module_arguments(declaration, cursor.position(), nullptr, dialect_))
 	{

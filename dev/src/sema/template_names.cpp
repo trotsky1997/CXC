@@ -1,4 +1,5 @@
 #include "sema/template_packs.h"
+#include "sema/template_target.h"
 
 #include "support/small_list.h"
 
@@ -47,7 +48,7 @@ TemplateParameterEntity* Analyzer::positional_template_parameter(
 	// declaration's list stands for the shape.
 	SmallList<uint64_t, 16> words;
 	words.push_back(static_cast<uint64_t>(depth) << 32 | index);
-	words.push_back(pack ? 1 : 0);
+	words.push_back((pack ? 1u : 0u) | (static_cast<uint64_t>(head->target) << 1));
 	for (uint32_t i = 0; i < head->count; ++i)
 	{
 		const TemplateParameterEntity* parameter = head->parameters[i];
@@ -123,7 +124,8 @@ const Type* Analyzer::template_name_type(const Binding* binding, bool injected)
 	if (entity->kind == EntityKind::TemplateParameter)
 	{
 		const TemplateParameterEntity* parameter = static_cast<const TemplateParameterEntity*>(entity);
-		return parameter->template_template ? parameter->type : nullptr;
+		return parameter->template_template && ParameterTarget(parameter) == TemplateTarget::Type
+			? parameter->type : nullptr;
 	}
 	if (entity->kind != EntityKind::Class)
 		return nullptr;
@@ -166,7 +168,8 @@ const syntax::Name* Analyzer::PlainTemplateName(const syntax::TemplateArgument& 
 		if (name->typename_keyword)
 			return nullptr;
 	}
-	else if (argument.expression != nullptr && argument.expression->kind == syntax::ExprKind::Id)
+	else if (argument.expression != nullptr &&
+		(argument.expression->kind == syntax::ExprKind::Id || argument.expression->kind == syntax::ExprKind::Concept))
 		name = static_cast<const syntax::IdExpr*>(argument.expression)->name;
 	if (name == nullptr || name->last().kind != syntax::NameComponentKind::Identifier || name->last().has_arguments)
 		return nullptr;
@@ -194,6 +197,15 @@ const Type* Analyzer::template_name_argument(const syntax::Name& name, Scope* sc
 	if (!result.found() || (result.ambiguous && !result.injected_template))
 		return nullptr;
 	const Type* templ = template_name_type(result.binding, injected || result.injected_template);
+	if (!templ && cxx_edition_ >= 26)
+	{
+		const Binding* b = result.binding;
+		if (b->kind == BindingKind::Concept || variable_template_of(b))
+			templ = types_.named(TypeKind::Template, b->entity);
+		else if (b->entity && b->entity->kind == EntityKind::TemplateParameter &&
+			ParameterTarget(static_cast<const TemplateParameterEntity*>(b->entity)) != TemplateTarget::Type)
+			templ = b->type;
+	}
 	if (templ == nullptr || !semantic() || template_depth_ != 0)
 		return templ;
 	if (prefix.scope != nullptr && prefix.scope->kind == ScopeKind::Class)
@@ -211,6 +223,10 @@ const TemplateHead* Analyzer::TemplateHeadOf(const Type* templ)
 	// partial ordering).
 	if (templ->kind == TypeKind::Template)
 	{
+		if (templ->entity->kind == EntityKind::Concept)
+			return static_cast<const ConceptEntity*>(templ->entity)->head;
+		if (templ->entity->kind == EntityKind::Variable)
+			return static_cast<const VariableEntity*>(templ->entity)->templ->head;
 		if (templ->entity->kind == EntityKind::AliasTemplate)
 			return static_cast<const AliasTemplateEntity*>(templ->entity)->head;
 		return static_cast<const ClassEntity*>(templ->entity)->templ->head;
@@ -275,7 +291,7 @@ bool Analyzer::template_parameters_match(const TemplateParameterEntity* p, const
 	// equivalent types (one naming a parameter of its own list names the
 	// parameter at that position of the other's, 14.5.6.1p6); template
 	// template-parameters with matching lists.
-	if (p->template_template != a->template_template || p->non_type != a->non_type)
+	if (p->template_template != a->template_template || p->non_type != a->non_type || ParameterTarget(p) != ParameterTarget(a))
 		return false;
 	if (p->template_template)
 		return p->template_head == nullptr || a->template_head == nullptr ||
@@ -703,6 +719,11 @@ const Type* Analyzer::specialize_template(
 	{
 		if (templ->entity->kind == EntityKind::AliasTemplate)
 			return alias_specialization(static_cast<const AliasTemplateEntity*>(templ->entity), arguments, location);
+		if (templ->entity->kind != EntityKind::Class)
+		{
+			substitution_error(location, "a concept or variable template does not name a type");
+			return nullptr;
+		}
 		ClassEntity* cls = static_cast<ClassEntity*>(templ->entity);
 		default_template_arguments(cls->templ->head, arguments, location, nullptr, substituted_template);
 		if (failed())
@@ -1190,6 +1211,10 @@ void Analyzer::check_type_packs(const Type* type, uint32_t location)
 	// 14.5.3p5: a declared type is not itself an expansion. The typed
 	// pattern retains arguments discarded by dependent aliases too; nested
 	// expansions and sizeof... consume their own packs.
+    // A declaration inside the nested lambda pattern is itself
+    // expanded. The capture scan precedes per-element substitution.
+    if (capture_scan_ && capture_scan_->scanning_expansion)
+        return;
 	if (!dependent_type(type))
 		return;
 	PackList packs;

@@ -71,9 +71,24 @@ def main():
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==2 and mapped==3 and list(live.values())==[1048576],(mapped,released,live)
+    assert released==mapped==5 and not live,(mapped,released,live)
+    # Separate handler stacks may refer to the same thrown object. Test
+    # per-thread activation, lifetime, adjustment, and failing throw copies.
+    for label in ("exception_ptr_default","current_exception_empty","ownership","concurrent",
+                  "pointer_adjustment","move_only","copy_failure","rethrow_null"):
+        obj=out/(label+".obj");exe=out/(label+".app")
+        dep=out/(label+".dependencies.json");proof_file=out/(label+".link.json")
+        step(label+"-compile",[*flags,f"--dependency-facts={dep}","-c",fixture/(label+".cpp"),"-o",obj],0)
+        d=json.loads(dep.read_text())
+        assert d["accepted"] and d["complete"] and d["objectBytes"]==obj.stat().st_size
+        assert wrapper.resolve() in {Path(i["path"]).resolve() for i in d["inputs"]}
+        step(label+"-link",[*flags,obj,"--linker=cxclinker","--link-facts",proof_file,"-o",exe],0)
+        proof=json.loads(proof_file.read_text())["proof"]
+        assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
+        assert proof["executableBytes"]==exe.stat().st_size
+        step(label+"-run",[exe],134 if label=="rethrow_null" else 42)
     if not a.installed:
-        for label in ("exception_ptr_absent","current_exception_absent","rethrow_exception_absent","uncaught_absent","terminate_absent","bad_exception_absent"):
+        for label in ("uncaught_absent","terminate_absent","bad_exception_absent"):
             obj=out/(label+".obj");diag=out/(label+".diagnostic.json")
             step(label,[*flags,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)
             assert not obj.exists()

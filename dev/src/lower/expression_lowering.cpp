@@ -2800,8 +2800,22 @@ RValue FunctionLowering::call(const syntax::CallExpr& expr, lowir::Value destina
 	value.type = result;
 	if (fenv_access())
 		signature = lowering_.fenv_library_signature(callee, signature);
+	// A virtual call checks the named declaration as well as the final
+	// overrider. Do not repeat operand evaluation or check intermediate
+	// bases. A call through a function pointer has no named declaration.
+	const sema::FunctionEntity* named = (facts->flags & sema::kVirtualCall) != 0 &&
+			(facts->flags & sema::kDirectCall) != 0
+		? static_cast<const sema::FunctionEntity*>(facts->entity) : nullptr;
+	std::vector<lowir::Value> supplied;
+	if (named && named->contracts)
+	{
+		supplied.assign(arguments_.begin() + base, arguments_.end());
+		check_contracts(*named, false, supplied.data());
+	}
 	value.value = emit_call(result, callee, base, signature, throws);
 	end_call(throws);
+	if (named && named->contracts)
+		check_contracts(*named, true, supplied.data(), &value.value);
 	if (result.kind() == lowir::TypeKind::Obj)
 		copy_result(value, facts->type, destination, expr.location);
 	return normalize_bit_int(value, facts->type);
@@ -2936,10 +2950,8 @@ lowir::Value FunctionLowering::object_address(const syntax::Expr& expr)
 
 RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value destination)
 {
-	// 13.3.1.2: the operator function the analysis selected, called with
-	// the operands in order: a member's object (its address) first, then
-	// the arguments initializing the parameters; a postfix operator's int
-	// parameter takes zero (13.5.7).
+	// The ABI places a member's object before the explicit arguments.
+	// Evaluation order depends on the operator syntax (13.3.1.2).
 	const syntax::Expr* e = WithoutParentheses(&expr);
 	const sema::FunctionEntity* function = static_cast<const sema::FunctionEntity*>(e->facts->entity);
 	const syntax::Expr* operands[2] = { nullptr, nullptr };
@@ -2977,6 +2989,13 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		arguments_.push_back(destination);
 	uint32_t first = 0;
 	lowir::Value object_value;
+	// [expr.ass] and [over.match.oper] sequence assignment's RHS before
+	// its LHS since C++17. Finish the actual parameter initialization
+	// before computing even the implicit receiver. An explicit call such
+	// as x.operator=(y) follows the separate ordinary call path.
+	const bool rhs_first = e->kind == syntax::ExprKind::Assign && lowering_.analyzer_->assignment_rhs_first();
+	if (rhs_first)
+		push_argument(*operands[1], type->params[member ? 0 : 1]);
 	if (function->is_static && function->operator_token == TokenKind::OP_LSQUARE)
 	{
 		// The object expression is sequenced before the index but
@@ -2992,14 +3011,12 @@ RValue FunctionLowering::operator_call(const syntax::Expr& expr, lowir::Value de
 		arguments_.push_back(object_value);
 		first = 1;
 	}
-	if (function->explicit_object && IsAssignmentOperator(function->operator_token) &&
-		function->operator_token != TokenKind::OP_ASS && count == 2)
+	if (rhs_first)
 	{
-		// C++17 assignment syntax sequences RHS before LHS, even for an
-		// overloaded operator. Materialize the ordinary arguments in
-		// that order, then arrange the ABI sequence receiver/RHS.
-		push_argument(*operands[1], type->params[1]);
-		push_argument(*operands[0], type->params[0]);
+		if (!member)
+			push_argument(*operands[0], type->params[0]);
+		// Only the two operands change places. An indirect result, if
+		// present, remains the first ABI argument.
 		std::swap(arguments_[arguments_.size() - 2], arguments_.back());
 	}
 	else

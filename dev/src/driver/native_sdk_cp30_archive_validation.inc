@@ -1026,65 +1026,128 @@ static constexpr SeenReloc system_error_relocs[]={
     {63,8,1,143,0,std::string_view("",0)},
     {63,16,1,147,0,std::string_view("",0)}
 };
-// Actual fs_paths provider (4088B), exact structural inventory (no text hash).
+// Actual fs_paths provider (9288B), exact structural inventory (no text hash).
 static constexpr SeenSection fs_paths_sections[]={
-    {".text",SectionKind::Text,16,2186,native::object::kNoGroup,std::string_view("",0)},
+    {".text",SectionKind::Text,16,5558,native::object::kNoGroup,std::string_view("",0)},
     {".rodata",SectionKind::Rodata,8,8,native::object::kNoGroup,std::string_view("\x00\x00\x10\x00\x00\x00\x00\x00",8)},
     {".note.GNU-stack",SectionKind::Null,1,0,native::object::kNoGroup,std::string_view("",0)}
 };
 static constexpr SeenSymbol fs_paths_symbols[]={
-    {"_ZN12_GLOBAL__N_18os_errorEl",Binding::Local,SymbolType::Function,Visibility::Default,1,0,47},
-    {"_ZN12_GLOBAL__N_111informationERKNS_11kernel_statER10cx_fs_info",Binding::Local,SymbolType::Function,Visibility::Default,1,48,260},
-    {"_ZN2cx6native17filesystem_detailL21validate_counted_pathEPKcm",Binding::Local,SymbolType::Function,Visibility::Default,1,1952,122},
-    {"_ZN12_GLOBAL__N_16kernelElllllll",Binding::Local,SymbolType::Function,Visibility::Default,1,2080,106},
+    {"_ZN12_GLOBAL__N_19same_fileERK10cx_fs_infoS2_",Binding::Local,SymbolType::Function,Visibility::Default,1,0,61},
+    {"_ZN12_GLOBAL__N_15newerERK10cx_fs_infoS2_",Binding::Local,SymbolType::Function,Visibility::Default,1,64,89},
+    {"_ZN12_GLOBAL__N_18os_errorEl",Binding::Local,SymbolType::Function,Visibility::Default,1,160,47},
+    {"_ZN12_GLOBAL__N_111informationERKNS_11kernel_statER10cx_fs_info",Binding::Local,SymbolType::Function,Visibility::Default,1,208,260},
+    {"_ZN12_GLOBAL__N_19open_fileEPKcll",Binding::Local,SymbolType::Function,Visibility::Default,1,480,104},
+    {"_ZN12_GLOBAL__N_16kernelElllllll",Binding::Local,SymbolType::Function,Visibility::Default,1,5152,106},
+    {"_ZN2cx6native17filesystem_detailL21validate_counted_pathEPKcm",Binding::Local,SymbolType::Function,Visibility::Default,1,5264,122},
+    {"_ZN12_GLOBAL__N_16handleC1El",Binding::Local,SymbolType::Function,Visibility::Default,1,5392,9},
+    {"_ZN12_GLOBAL__N_16handleD1Ev",Binding::Local,SymbolType::Function,Visibility::Default,1,5408,59},
+    {"_ZN12_GLOBAL__N_16handle5closeEv",Binding::Local,SymbolType::Function,Visibility::Default,1,5472,86},
     {"_ZN2cx6native17filesystem_detailL10path_limitE",Binding::Local,SymbolType::Object,Visibility::Default,2,0,8},
-    {"cx_fs_free",Binding::Global,SymbolType::Function,Visibility::Default,1,320,11},
-    {"cx_fs_status",Binding::Global,SymbolType::Function,Visibility::Default,1,336,465},
-    {"cx_fs_current_path",Binding::Global,SymbolType::Function,Visibility::Default,1,816,391},
-    {"cx_fs_set_current_path",Binding::Global,SymbolType::Function,Visibility::Default,1,1216,85},
-    {"cx_fs_absolute",Binding::Global,SymbolType::Function,Visibility::Default,1,1312,637},
+    {"_ZN12_GLOBAL__N_16handleC2El",Binding::Local,SymbolType::Function,Visibility::Default,1,5392,9},
+    {"_ZN12_GLOBAL__N_16handleD2Ev",Binding::Local,SymbolType::Function,Visibility::Default,1,5408,59},
+    {"cx_fs_free",Binding::Global,SymbolType::Function,Visibility::Default,1,592,11},
+    {"cx_fs_status",Binding::Global,SymbolType::Function,Visibility::Default,1,608,465},
+    {"cx_fs_create_directory",Binding::Global,SymbolType::Function,Visibility::Default,1,1088,19},
+    {"cx_fs_create_directory_mode",Binding::Global,SymbolType::Function,Visibility::Default,1,1120,280},
+    {"cx_fs_remove",Binding::Global,SymbolType::Function,Visibility::Default,1,1408,313},
+    {"cx_fs_rename",Binding::Global,SymbolType::Function,Visibility::Default,1,1728,135},
+    {"cx_fs_copy_file",Binding::Global,SymbolType::Function,Visibility::Default,1,1872,2144},
+    {"cx_fs_current_path",Binding::Global,SymbolType::Function,Visibility::Default,1,4016,391},
+    {"cx_fs_set_current_path",Binding::Global,SymbolType::Function,Visibility::Default,1,4416,85},
+    {"cx_fs_absolute",Binding::Global,SymbolType::Function,Visibility::Default,1,4512,637},
     {"cx_errno_from_os",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
     {"cxcrt_deallocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
     {"cxcrt_allocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0}
 };
 
 static constexpr SeenReloc fs_paths_relocs[]={
-    {1,24,4,11,-4,std::string_view("\xfb\x48\xf7\xdf\xe8",5)},
-    {1,325,4,12,-4,std::string_view("\x55\x48\x89\xe5\xe8",5)},
-    {1,435,4,3,-4,std::string_view("\xfc\x48\x8b\xf3\xe8",5)},
-    {1,723,4,4,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,769,4,1,-4,std::string_view("\x28\xff\xff\xff\xe8",5)},
-    {1,786,4,2,-4,std::string_view("\xff\x49\x8b\xf6\xe8",5)},
-    {1,915,4,13,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
-    {1,973,4,4,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,1039,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1072,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1113,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1148,4,1,-4,std::string_view("\x48\x8b\x7d\xe8\xe8",5)},
-    {1,1232,4,3,-4,std::string_view("\xdf\x48\x8b\xfb\xe8",5)},
-    {1,1282,4,4,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,1294,4,1,-4,std::string_view("\x10\x48\x8b\xf8\xe8",5)},
-    {1,1381,4,3,-4,std::string_view("\xfb\x49\x8b\xf4\xe8",5)},
-    {1,1481,4,8,-4,std::string_view("\x48\x8d\x75\xe8\xe8",5)},
-    {1,1644,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1683,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1720,4,13,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
-    {1,1740,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,1919,4,12,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)}
+    {1,184,4,24,-4,std::string_view("\xfb\x48\xf7\xdf\xe8",5)},
+    {1,553,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,597,4,25,-4,std::string_view("\x55\x48\x89\xe5\xe8",5)},
+    {1,707,4,7,-4,std::string_view("\xfc\x48\x8b\xf3\xe8",5)},
+    {1,995,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1041,4,3,-4,std::string_view("\x28\xff\xff\xff\xe8",5)},
+    {1,1058,4,4,-4,std::string_view("\xff\x49\x8b\xf6\xe8",5)},
+    {1,1101,4,17,-4,std::string_view("\xff\x01\x00\x00\xe8",5)},
+    {1,1174,4,7,-4,std::string_view("\xfd\x49\x8b\xf6\xe8",5)},
+    {1,1238,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1274,4,3,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,1364,4,15,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,1457,4,7,-4,std::string_view("\xfc\x48\x8b\xf3\xe8",5)},
+    {1,1553,4,15,-4,std::string_view("\x8b\xf3\x33\xd2\xe8",5)},
+    {1,1647,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1680,4,3,-4,std::string_view("\x48\x8b\x7d\xb0\xe8",5)},
+    {1,1754,4,7,-4,std::string_view("\xd9\x49\x8b\xfc\xe8",5)},
+    {1,1781,4,7,-4,std::string_view("\xfd\x48\x8b\xf3\xe8",5)},
+    {1,1840,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1852,4,3,-4,std::string_view("\x10\x48\x8b\xf8\xe8",5)},
+    {1,2111,4,7,-4,std::string_view("\xc6\x45\x88\x00\xe8",5)},
+    {1,2148,4,7,-4,std::string_view("\xd8\xed\xff\xff\xe8",5)},
+    {1,2201,4,5,-4,std::string_view("\x08\x00\x33\xd2\xe8",5)},
+    {1,2212,4,8,-4,std::string_view("\xfb\x48\x8b\xf0\xe8",5)},
+    {1,2234,4,3,-4,std::string_view("\x70\xff\xff\xff\xe8",5)},
+    {1,2266,4,9,-4,std::string_view("\x70\xff\xff\xff\xe8",5)},
+    {1,2527,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,2560,4,3,-4,std::string_view("\xd0\xfe\xff\xff\xe8",5)},
+    {1,2587,4,4,-4,std::string_view("\x48\x8d\x75\xc8\xe8",5)},
+    {1,2636,4,15,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,2718,4,1,-4,std::string_view("\x48\x8d\x75\x90\xe8",5)},
+    {1,2828,4,2,-4,std::string_view("\x48\x8d\x75\x90\xe8",5)},
+    {1,2917,4,5,-4,std::string_view("\xe0\xed\xff\xff\xe8",5)},
+    {1,2928,4,8,-4,std::string_view("\xfb\x48\x8b\xf0\xe8",5)},
+    {1,2950,4,3,-4,std::string_view("\xc0\xfe\xff\xff\xe8",5)},
+    {1,2968,4,9,-4,std::string_view("\xc0\xfe\xff\xff\xe8",5)},
+    {1,3232,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,3265,4,3,-4,std::string_view("\xd0\xfe\xff\xff\xe8",5)},
+    {1,3292,4,4,-4,std::string_view("\x48\x8d\x75\x90\xe8",5)},
+    {1,3305,4,1,-4,std::string_view("\x48\x8d\x75\x90\xe8",5)},
+    {1,3373,4,2,-4,std::string_view("\x48\x8d\x75\x90\xe8",5)},
+    {1,3430,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,3463,4,3,-4,std::string_view("\xd0\xfe\xff\xff\xe8",5)},
+    {1,3517,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,3563,4,3,-4,std::string_view("\x18\xee\xff\xff\xe8",5)},
+    {1,3694,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,3740,4,3,-4,std::string_view("\x08\xee\xff\xff\xe8",5)},
+    {1,3847,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,3880,4,3,-4,std::string_view("\xd0\xfe\xff\xff\xe8",5)},
+    {1,3903,4,10,-4,std::string_view("\xc0\xfe\xff\xff\xe8",5)},
+    {1,3949,4,10,-4,std::string_view("\x70\xff\xff\xff\xe8",5)},
+    {1,4115,4,26,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,4173,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,4239,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,4272,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,4313,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,4348,4,3,-4,std::string_view("\x48\x8b\x7d\xe8\xe8",5)},
+    {1,4432,4,7,-4,std::string_view("\xdf\x48\x8b\xfb\xe8",5)},
+    {1,4482,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,4494,4,3,-4,std::string_view("\x10\x48\x8b\xf8\xe8",5)},
+    {1,4581,4,7,-4,std::string_view("\xfb\x49\x8b\xf4\xe8",5)},
+    {1,4681,4,21,-4,std::string_view("\x48\x8d\x75\xe8\xe8",5)},
+    {1,4844,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,4883,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,4920,4,26,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,4940,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,5119,4,25,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,5456,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,5539,4,6,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,5551,4,3,-4,std::string_view("\x10\x48\x8b\xf8\xe8",5)}
 };
-// Actual fs_canonical provider (2848B), exact structural inventory (no text hash).
+// Actual fs_canonical provider (3488B), exact structural inventory (no text hash).
 static constexpr SeenSection fs_canonical_sections[]={
-    {".text",SectionKind::Text,16,1226,native::object::kNoGroup,std::string_view("",0)},
+    {".text",SectionKind::Text,16,1610,native::object::kNoGroup,std::string_view("",0)},
     {".rodata",SectionKind::Rodata,8,72,native::object::kNoGroup,std::string_view("\x00\x00\x10\x00\x00\x00\x00\x00\x2f\x70\x72\x6f\x63\x2f\x73\x65\x6c\x66\x2f\x66\x64\x2f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",72)},
     {".note.GNU-stack",SectionKind::Null,1,0,native::object::kNoGroup,std::string_view("",0)}
 };
 static constexpr SeenSymbol fs_canonical_symbols[]={
     {"_ZN12_GLOBAL__N_19link_textEPKcPPcPm",Binding::Local,SymbolType::Function,Visibility::Default,1,0,261},
-    {"_ZN12_GLOBAL__N_16kernelElllllll",Binding::Local,SymbolType::Function,Visibility::Default,1,992,106},
-    {"_ZN2cx6native17filesystem_detailL21validate_counted_pathEPKcm",Binding::Local,SymbolType::Function,Visibility::Default,1,1104,122},
+    {"_ZN12_GLOBAL__N_16kernelElllllll",Binding::Local,SymbolType::Function,Visibility::Default,1,1376,106},
+    {"_ZN2cx6native17filesystem_detailL21validate_counted_pathEPKcm",Binding::Local,SymbolType::Function,Visibility::Default,1,1488,122},
     {"_ZN2cx6native17filesystem_detailL10path_limitE",Binding::Local,SymbolType::Object,Visibility::Default,2,0,8},
     {"@__constexpr_template__1",Binding::Local,SymbolType::Object,Visibility::Default,2,8,64},
     {"cx_fs_canonical",Binding::Global,SymbolType::Function,Visibility::Default,1,272,707},
+    {"cx_fs_read_symlink",Binding::Global,SymbolType::Function,Visibility::Default,1,992,108},
+    {"cx_fs_create_link",Binding::Global,SymbolType::Function,Visibility::Default,1,1104,272},
     {"cxcrt_allocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
     {"cxcrt_deallocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
     {"cx_errno_from_os",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
@@ -1092,20 +1155,27 @@ static constexpr SeenSymbol fs_canonical_symbols[]={
 };
 
 static constexpr SeenReloc fs_canonical_relocs[]={
-    {1,63,4,7,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,63,4,9,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
     {1,126,4,2,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,160,4,8,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
-    {1,175,4,9,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
-    {1,229,4,8,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,160,4,10,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
+    {1,175,4,11,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
+    {1,229,4,10,-4,std::string_view("\x48\x8b\x7d\xf0\xe8",5)},
     {1,344,4,3,-4,std::string_view("\xfc\x48\x8b\xf3\xe8",5)},
     {1,419,4,2,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,459,4,9,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
+    {1,459,4,11,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
     {1,475,2,5,-4,std::string_view("\x7d\xb0\x48\x8d\x35",5)},
     {1,690,4,1,-4,std::string_view("\xf5\x49\x8b\xd6\xe8",5)},
     {1,731,4,2,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
-    {1,777,4,8,-4,std::string_view("\x49\x8b\x7d\x00\xe8",5)},
-    {1,911,4,10,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
-    {1,935,4,8,-4,std::string_view("\x49\x8b\x7d\x00\xe8",5)}
+    {1,777,4,10,-4,std::string_view("\x49\x8b\x7d\x00\xe8",5)},
+    {1,911,4,12,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,935,4,10,-4,std::string_view("\x49\x8b\x7d\x00\xe8",5)},
+    {1,1058,4,3,-4,std::string_view("\xfc\x48\x8b\xf3\xe8",5)},
+    {1,1087,4,1,-4,std::string_view("\xf5\x49\x8b\xd6\xe8",5)},
+    {1,1149,4,3,-4,std::string_view("\xe2\x00\x00\x00\xe8",5)},
+    {1,1180,4,3,-4,std::string_view("\x48\x8b\x75\xb8\xe8",5)},
+    {1,1250,4,2,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1302,4,2,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,1354,4,11,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)}
 };
 // Only six actual source-lowered std::string result destinations in
 // this member. Exact frame/original RDI save and post-call/EH branch/return
@@ -1258,6 +1328,35 @@ static constexpr SeenReloc pinned_read_relocs[]={
     {2,97,4,9,-4,std::string_view("\x10\x48\x8b\xf8\xe8",5)},
 };
 
+// Actual Linux directory provider (2624B), with the same closed symbol,
+// section and relocation checks as paths.obj and canonical.obj.
+static constexpr SeenSection fs_directory_sections[]={
+    {".text",SectionKind::Text,16,1418,native::object::kNoGroup,std::string_view("",0)},
+    {".note.GNU-stack",SectionKind::Null,1,0,native::object::kNoGroup,std::string_view("",0)}
+};
+static constexpr SeenSymbol fs_directory_symbols[]={
+    {"_ZN12_GLOBAL__N_16kernelElllllll",Binding::Local,SymbolType::Function,Visibility::Default,1,1312,106},
+    {"cx_fs_directory_close",Binding::Global,SymbolType::Function,Visibility::Default,1,0,74},
+    {"cx_fs_directory_open",Binding::Global,SymbolType::Function,Visibility::Default,1,80,341},
+    {"cx_fs_directory_next",Binding::Global,SymbolType::Function,Visibility::Default,1,432,868},
+    {"cxcrt_deallocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
+    {"cx_fs_status",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
+    {"cxcrt_allocate",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0},
+    {"cx_errno_from_os",Binding::Global,SymbolType::Function,Visibility::Default,0,0,0}
+};
+static constexpr SeenReloc fs_directory_relocs[]={
+    {1,55,4,1,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,67,4,5,-4,std::string_view("\x10\x48\x8b\xfb\xe8",5)},
+    {1,202,4,6,-4,std::string_view("\x01\x00\x00\x00\xe8",5)},
+    {1,251,4,7,-4,std::string_view("\x08\x00\x00\x00\xe8",5)},
+    {1,314,4,1,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,348,4,5,-4,std::string_view("\x48\x8b\x7d\xb8\xe8",5)},
+    {1,363,4,8,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
+    {1,571,4,1,-4,std::string_view("\x4c\x89\x1c\x24\xe8",5)},
+    {1,611,4,8,-4,std::string_view("\xd8\x49\x8b\xf8\xe8",5)},
+    {1,1138,4,7,-4,std::string_view("\x01\x00\x00\x00\xe8",5)}
+};
+
 struct SeenMember {std::string_view name;const SeenSection* sections;size_t section_count;
     const SeenSymbol* symbols;size_t symbol_count;const SeenGroup* groups;size_t group_count;
     const SeenReloc* relocs;size_t reloc_count;};
@@ -1353,6 +1452,7 @@ bool validate_native_sdk_fs_paths_archive(const std::vector<uint8_t>& bytes,uint
     return validate_observed_selected(bytes,count,error,"native freestanding fs-paths archive",
         {observed_member("paths.obj",fs_paths_sections,fs_paths_symbols,nullptr,0,fs_paths_relocs),
          observed_member("canonical.obj",fs_canonical_sections,fs_canonical_symbols,nullptr,0,fs_canonical_relocs),
+         observed_member("directory.obj",fs_directory_sections,fs_directory_symbols,nullptr,0,fs_directory_relocs),
          observed_member("pinnedread.obj",pinned_read_sections,pinned_read_symbols,pinned_read_groups,
             sizeof(pinned_read_groups)/sizeof(pinned_read_groups[0]),pinned_read_relocs)});
 }

@@ -42,8 +42,10 @@ No public runtime API, SDK text or template substitution is added.
 The command below checks the four-refusal result of the historical
 SDK2 compiler. Use `--before-default` instead for the two refusals
 in the [SDK3 exchange check](03A-s40-native-strict-exchange.md).
-With both options omitted the sole expected refusal is the pair
-declaration in the [default probe check](03A-s40-native-strict-default-probe.md).
+Use `--before-pair` for the single refusal in the
+[default probe check](03A-s40-native-strict-default-probe.md).
+With all three options omitted the [template record check](03A-s40-native-strict-template-record.md)
+requires the complete utility header to compile.
 Run from the CXC
 root using a fresh directory. Omit `--runner` if Linux x86-64 executables
 can run directly.
@@ -62,7 +64,7 @@ runtime, with no checkout include directories. If the compiler itself
 requires a separate runner, pass `--compiler-runner /path/to/runner`.
 The test verifies the provenance of accepted inputs and the linker
 sysroot, and requires 13 installed header inputs on the complete
-utility header refusal.
+utility header test.
 
 The regression checks the full SDK header diagnostics separately from
 positive test definitions with different names. The latter include

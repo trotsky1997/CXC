@@ -1,4 +1,5 @@
 #include "opt/integer_patterns.h"
+#include <algorithm>
 #include "lowir/builder.h"
 #include "opt/loops.h"
 #include "opt/scalar_fold.h"

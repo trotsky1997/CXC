@@ -646,6 +646,35 @@ Expr* Parser::parse_unary_expression()
 		expr->operand = parse_cast_expression();
 		return expr->operand == nullptr ? nullptr : expr;
 	}
+	case TokenKind::OP_REFLECT:
+	{
+		if (!cxx26_ || c_source_)
+			return fail(), nullptr;
+		next();
+		TypeId* type = parse_type_id(DeclaratorMode::Abstract, false);
+		if (type == nullptr)
+			return nullptr;
+		if (type->declarator == nullptr && type->specifiers.size == 1 &&
+			type->specifiers[0].kind == DeclSpecKind::Name)
+			type->specifiers[0].name->reflected_name = true;
+		// Model the type-only form as a qualified immediate call. The type-id
+		// is ordinary syntax, including its dependence and cv/ref qualifiers.
+		// Template substitution, lookup and constant evaluation are shared
+		// with explicit calls, with no dependence on the operand's spelling.
+		TemplateArgument* argument = make<TemplateArgument>();
+		*argument = TemplateArgument{ type, nullptr, false, 0 };
+		constexpr char helper[] = "__cx_reflect_type";
+		Name* name = make_simple_name(identifiers_.intern(helper, sizeof(helper) - 1), token.location);
+		name->global = true;
+		name->components[0].has_arguments = true;
+		name->components[0].arguments = Slice<TemplateArgument>{ argument, 1 };
+		IdExpr* id = make<IdExpr>(ExprKind::Id, token.location);
+		id->name = name;
+		CallExpr* call = make<CallExpr>(ExprKind::Call, token.location);
+		call->callee = id;
+		call->arguments = Slice<Expr*>{ nullptr, 0 };
+		return call;
+	}
 	case TokenKind::KW_SIZEOF:
 		return parse_sizeof();
 	case TokenKind::KW_ALIGNOF:
@@ -1256,6 +1285,98 @@ Expr* Parser::parse_postfix_suffixes(Expr* expr)
 	}
 }
 
+// P2688, finite value-pattern expression. A switch in an immediately
+// invoked closure gives the subject a single evaluation, and subjects
+// each pattern to the same integral constant-expression, conversion and
+// duplicate checks during normal and instantiated semantic analysis.
+// All arms must deduce the same value type. A final wildcard is required.
+// Neither a textual substitution nor a user-visible temporary is needed.
+Expr* Parser::parse_match_expression()
+{
+	const uint32_t start = location();
+	LambdaExpr* lambda = make<LambdaExpr>();
+	*lambda = LambdaExpr();
+	lambda->kind = ExprKind::Lambda;
+	lambda->location = start;
+	lambda->clause_token = static_cast<uint32_t>(tokens_.unit_position());
+	for (Scope* scope = scopes_.current(); scope; scope = scope->parent)
+	{
+		if (scope->kind == ScopeKind::Function || scope->kind == ScopeKind::Block)
+		{
+			lambda->has_default = true;
+			lambda->capture_default = TokenKind::OP_AMP;
+			break;
+		}
+		if (scope->kind == ScopeKind::Namespace || scope->kind == ScopeKind::Class)
+			break;
+	}
+	next();
+	next();
+	const bool saved_angle = angle_;
+	angle_ = false;
+	ConditionalLoopStmt* select = make<ConditionalLoopStmt>(StmtKind::Switch, start);
+	select->condition = Condition{ parse_expression(), nullptr };
+	angle_ = saved_angle;
+	if (!select->condition.expression || !expect(TokenKind::OP_RPAREN))
+		return nullptr;
+	lambda->body_token = static_cast<uint32_t>(tokens_.unit_position());
+	CompoundStmt* body = make<CompoundStmt>(StmtKind::Compound, location());
+	if (!expect(TokenKind::OP_LBRACE))
+		return nullptr;
+	ListFrame<Stmt*> arms(stmts_);
+	bool wildcard = false;
+	while (!wildcard)
+	{
+		const uint32_t arm = location();
+		if (!expect(TokenKind::KW_CASE))
+			return nullptr;
+		ValueStmt* result = make<ValueStmt>(StmtKind::Return, arm);
+		if (at_identifier(identifiers_.intern("_", 1)) && at(TokenKind::OP_ASS, 1))
+		{
+			next();
+			wildcard = true;
+			LabeledStmt* label = make<LabeledStmt>(StmtKind::Default, arm);
+			label->label = nullptr;
+			label->body = result;
+			arms.push(label);
+		}
+		else
+		{
+			CaseStmt* label = make<CaseStmt>(StmtKind::Case, arm);
+			label->value = parse_conditional_expression();
+			if (!label->value)
+				return nullptr;
+			label->body = result;
+			arms.push(label);
+		}
+		if (!expect(TokenKind::OP_ASS) || !expect(TokenKind::OP_GT))
+			return nullptr;
+		result->value = parse_assignment_expression();
+		if (!result->value || !expect(TokenKind::OP_SEMICOLON))
+			return nullptr;
+		// A throwing arm contributes no result to value type deduction.
+		if (result->value->kind == ExprKind::Throw)
+		{
+			result->kind = StmtKind::Throw;
+			result->value = static_cast<ThrowExpr*>(result->value)->operand;
+		}
+	}
+	body->items.closing_location = location();
+	if (!expect(TokenKind::OP_RBRACE))
+		return nullptr;
+	body->items = arms.take(arena_);
+	select->body = body;
+	Stmt* only = select;
+	lambda->body = make<CompoundStmt>(StmtKind::Compound, start);
+	lambda->body->items = Slice<Stmt*>{ arena_.copy_array(&only, 1), 1 };
+	lambda->body->items.closing_location = body->items.closing_location;
+	lambda->body->function_body_syntax = kOrdinaryReturn;
+	CallExpr* call = make<CallExpr>(ExprKind::Call, start);
+	call->callee = lambda;
+	call->arguments = Slice<Expr*>();
+	return call;
+}
+
 Expr* Parser::parse_primary_expression()
 {
 	const ParseToken token = tok();
@@ -1322,6 +1443,18 @@ Expr* Parser::parse_primary_expression()
 	}
 	if (token.is_identifier())
 	{
+		if (cxx29_ && !c_source_ && token.identifier->length == 5 &&
+			std::memcmp(token.identifier->spelling, "match", 5) == 0 && at(TokenKind::OP_LPAREN, 1))
+		{
+			// Keep ordinary calls and name lookup intact. The brace after
+			// the complete parenthesized subject selects the expression.
+			Tentative probe(*this);
+			next();
+			const bool expression = skip_balanced() && at(TokenKind::OP_LBRACE);
+			probe.abandon();
+			if (expression)
+				return parse_match_expression();
+		}
 		if (c_source_)
 		{
 			const uint8_t kind = gnu_names_.kind(token.identifier);

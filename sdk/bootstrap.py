@@ -243,9 +243,10 @@ def compile_workspace(cx, compiler, work, inputs, options, env):
         manifest = work / "sdk/packages" / target / "cx.toml"
         engine[target] = tomllib.loads(manifest.read_text(encoding="utf-8"))["native"]["sources"]
     native_sources = ["dev/cppgm.cpp"] + ["dev/src/" + n + ".cpp" for n in inputs["sources"]]
-    check(sorted(engine["libcxc"] + engine["cxclinker"]) == sorted(native_sources),
-          "compiler and linker do not partition the recorded cppgm source set")
-    expected = {**engine, "cxc": ["dev/cxc.cpp"], "cxc-native": ["dev/cxc.cpp"],
+    driver_sources = ["dev/cxc.cpp", "dev/src/support/memory/compiler_heap.cpp"]
+    check(sorted(engine["libcxc"] + engine["cxclinker"] + driver_sources[1:]) == sorted(native_sources),
+          "compiler, driver and linker do not partition the recorded CXC source set")
+    expected = {**engine, "cxc": driver_sources, "cxc-native": driver_sources,
                 "cxc-cpp2": ["sdk/frontends/cpp2/source/cppfront.cpp"], **runtime}
     print(f"Building {sum(map(len, expected.values()))} units using {cx} and {compiler}", flush=True)
     result = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,

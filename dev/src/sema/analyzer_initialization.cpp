@@ -786,6 +786,13 @@ void Analyzer::aggregate_element(
 	if (IsSubaggregate(type) && !InitializesSubaggregate(type, element) &&
 		!subaggregate_conversion(type, element, conversion))
 	{
+		// [dcl.init.general] Parentheses never elide braces. A failed
+		// conversion to this element cannot initialize its first member.
+		if (cxx20_ && &list == aggregate_arguments_)
+		{
+			substitution_error(element.location, "no conversion to the parenthesized aggregate element");
+			return;
+		}
 		if (type->kind == TypeKind::Array)
 		{
 			uint64_t i = 0;

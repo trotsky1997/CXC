@@ -26,6 +26,8 @@ void* memchr(const void*, int, size_t) CXC_MINIMAL_NOTHROW;
 // The installed string provider owns the single unmangled C symbol.
 // C++ exposes its const-correct overloads without declaring a second
 // provider or casting away const at either call site.
+// Some C declaration headers include this file inside extern "C".
+extern "C++" {
 namespace cxc_minimal_string_detail {
 extern "C" void* memchr(const void*, int, size_t) noexcept;
 }
@@ -34,6 +36,7 @@ inline void* memchr(void* data, int value, size_t count) noexcept {
 }
 inline const void* memchr(const void* data, int value, size_t count) noexcept {
     return cxc_minimal_string_detail::memchr(data, value, count);
+}
 }
 #endif
 #undef CXC_MINIMAL_NOTHROW

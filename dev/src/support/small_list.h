@@ -19,6 +19,7 @@ public:
 	SmallList() : data_(inline_), size_(0), capacity_(N) {}
 	SmallList(size_t count, const T& value) : SmallList() { resize(count, value); }
 	SmallList(const SmallList& other) : SmallList() { assign(other.data_, other.size_); }
+	SmallList(SmallList&& other) noexcept(noexcept(T())) : SmallList() { take(other); }
 	~SmallList()
 	{
 		if (__builtin_expect(data_ != inline_, 0))
@@ -29,6 +30,16 @@ public:
 	{
 		if (this != &other)
 			assign(other.data_, other.size_);
+		return *this;
+	}
+	SmallList& operator=(SmallList&& other) noexcept
+	{
+		if (this != &other)
+		{
+			if (data_ != inline_)
+				::operator delete(data_);
+			take(other);
+		}
 		return *this;
 	}
 
@@ -78,6 +89,25 @@ public:
 	bool operator!=(const SmallList& other) const { return !(*this == other); }
 
 private:
+	// Only heap storage can change owners. Inline data must stay in the
+	// destination object, even when its enclosing vector relocates.
+	void take(SmallList& other) noexcept
+	{
+		size_ = other.size_;
+		capacity_ = other.capacity_;
+		if (other.data_ == other.inline_)
+		{
+			data_ = inline_;
+			if (size_ != 0)
+				std::memcpy(static_cast<void*>(data_), other.data_, sizeof(T) * size_);
+		}
+		else
+			data_ = other.data_;
+		other.data_ = other.inline_;
+		other.capacity_ = N;
+		other.size_ = 0;
+	}
+
 	void reserve(size_t count)
 	{
 		if (count <= capacity_)

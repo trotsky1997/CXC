@@ -1,6 +1,9 @@
 #include "wasm/backend.h"
 
 #include <cstdio>
+#if !__STDC_HOSTED__
+#include <cx/native_platform_linux.hpp>
+#endif
 
 #include "wasm/object_reader.h"
 
@@ -20,7 +23,11 @@ bool write_file(const std::string& path, const void* data, size_t size, std::str
 	const bool closed = std::fclose(file) == 0;
 	if (!written || !closed)
 	{
+#if __STDC_HOSTED__
 		std::remove(path.c_str());
+#else
+		(void)cx::native::remove_capture_file(path.c_str(), path.size() + 1);
+#endif
 		error = "cannot write " + path;
 		return false;
 	}

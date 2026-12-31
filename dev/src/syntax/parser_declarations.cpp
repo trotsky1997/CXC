@@ -705,7 +705,10 @@ TemplateParameter* Parser::parse_template_parameter()
 		scopes_.set_current(enclosing);
 		if (parameter->parameters == nullptr)
 			return nullptr;
-		if (!at(TokenKind::KW_CLASS) && !at(TokenKind::KW_TYPENAME))
+		const bool predicate = at(TokenKind::KW_CONCEPT);
+		const bool variable = at(TokenKind::KW_AUTO);
+		if (!at(TokenKind::KW_CLASS) && !at(TokenKind::KW_TYPENAME) &&
+			!(cxx26_ && (predicate || variable)))
 		{
 			fail();
 			return nullptr;
@@ -726,7 +729,9 @@ TemplateParameter* Parser::parse_template_parameter()
 		}
 		if (parameter->name != nullptr)
 			scopes_.declare(scopes_.current(), parameter->name,
-				NameBinding{ NameCategory::TypeTemplate, parameter->pack, nullptr, true });
+				NameBinding{ predicate ? NameCategory::Concept :
+					variable ? NameCategory::FunctionTemplate : NameCategory::TypeTemplate,
+					parameter->pack, nullptr, true });
 		return parameter;
 	}
 	const bool type_key = at(TokenKind::KW_CLASS) || at(TokenKind::KW_TYPENAME);

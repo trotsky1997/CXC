@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if defined(CX_RT_NATIVE_REGEX)
+#include <stdexcept>
+#else
 #include "stdexcept.hpp"
+#endif
 namespace std::regex_constants {
 enum syntax_option_type:unsigned {ECMAScript=1,basic=2,extended=4,awk=8,grep=16,egrep=32,
     icase=64,nosubs=128,optimize=256,collate=512,multiline=1024};
@@ -49,7 +53,10 @@ inline const char* error_text(std::regex_constants::error_type value)noexcept{
     case error_stack:return "regex nesting budget exceeded";
     }return "regex error";
 }
-inline constexpr auto no_error=static_cast<std::regex_constants::error_type>(-1);
+// One past the last standard error fits in the unfixed enumeration's
+// value range, unlike casting a negative integer to this enum.
+inline constexpr auto no_error=static_cast<std::regex_constants::error_type>(
+    static_cast<int>(std::regex_constants::error_stack)+1);
 }
 namespace std {
 class regex_error:public runtime_error {

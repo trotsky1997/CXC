@@ -47,5 +47,9 @@ int main(){
     try { std::array<Item,3> aborted{{Item(4),Item(9),Item(6)}};return 11; }
     catch(const Limit& e) {if(e.value!=9)return 12;}
     if(alive!=0||created!=4||destroyed!=4||order!=4)return 13;
+    const std::array<unsigned,3> x{{1,255,9}},y{{1,256,0}},z{{1,255,9}};
+    if(!(x==z)||x==y||!(x<y)||y<x||x<z)return 14;
+    const std::array<int,0> empty{};
+    if(empty<empty||!(empty==empty))return 15;
     return 42;
 }

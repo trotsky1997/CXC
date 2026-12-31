@@ -43,7 +43,8 @@ def system_changes(data):
     assert data[pos:pos+size]==b"St12system_error\0"
     b=bytearray(data);b[pos+4]=ord("X");yield "wrong-type-name",b,"wrong observed readonly/initial data bytes"
 def path_changes(data):
-    base,_,secs,names=elf(data,[b"paths.obj/",b"canonical.obj/"],b"canonical.obj/")
+    members=[b"paths.obj/",b"canonical.obj/",b"directory.obj/",b"pinnedread.obj/"]
+    base,_,secs,names=elf(data,members,b"canonical.obj/")
     name=b"cx_fs_canonical";_,pos,info,index,value,size=names[name];assert info==0x12 and index
     b=bytearray(data);b[pos+len(name)-1]=ord("X");yield "wrong-export",b,"wrong observed symbol identity/extent"
     old=names[b"cx_fs_status"][0];new=names[b"cxcrt_deallocate"][0];found=[]
@@ -57,11 +58,24 @@ def path_changes(data):
     _,_,_,idx,value,size=names[b"@__constexpr_template__1"];pos=base+secs[idx][4]+value
     assert data[pos:pos+14]==b"/proc/self/fd/" and size==64
     b=bytearray(data);b[pos]=ord("X");yield "wrong-canonical-literal",b,"wrong observed readonly/initial data bytes"
+    for field in ("read_symlink","create_link"):
+        name=("cx_fs_"+field).encode()
+        _,pos,info,index,value,size=names[name]
+        assert info==0x12 and index and size
+        b=bytearray(data);b[pos+len(name)-1]=ord("X")
+        yield "wrong-export-"+field,b,"wrong observed symbol identity/extent"
+    _,_,_,exports=elf(data,members,b"paths.obj/")
+    for field in ("create_directory","create_directory_mode","remove","rename","copy_file"):
+        name=("cx_fs_"+field).encode()
+        _,pos,info,index,value,size=exports[name]
+        assert info==0x12 and index and size
+        b=bytearray(data);b[pos+len(name)-1]=ord("X")
+        yield "wrong-export-"+field,b,"wrong observed symbol identity/extent"
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",type=Path,required=True);p.add_argument("--directory",type=Path,required=True);p.add_argument("--component",choices=("system-error","fs-paths"),required=True)
     p.add_argument("--resume-from",type=Path)
     a=p.parse_args();sdk=a.root.resolve(strict=True);out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False)
-    component="freestanding-"+a.component;key="systemError" if a.component=="system-error" else "fsPaths";member_count=1 if a.component=="system-error" else 2
+    component="freestanding-"+a.component;key="systemError" if a.component=="system-error" else "fsPaths";member_count=1 if a.component=="system-error" else 4
     archive=sdk/("sysroot/usr/lib/cxc/"+component+"/libcxrt-"+a.component+".a")
     original=archive.read_bytes();events=[];start=time.monotonic_ns()
     def inspect(label,root,selected,expected,msg=""):

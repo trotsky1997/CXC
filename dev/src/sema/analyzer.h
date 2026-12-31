@@ -62,6 +62,7 @@ public:
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
         std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
         std::vector<NativeModuleImportCall>* imported_calls=nullptr);
+    void observe_ordinary_module(struct OrdinaryModuleEvents& sink) { ordinary_module_=&sink; }
 	bool c_source() const { return c_source_; }
 	bool c_freestanding() const { return c_freestanding_; }
 	// The two distinguished placeholder types retained in declared signatures.
@@ -82,6 +83,7 @@ public:
 	// gates contradict are dropped -- a constexpr non-static member function
 	// is not implicitly const (7.1.5p8 in C++11) and may return void (N3652).
 	void set_cxx_edition(uint8_t edition, bool diagnose_extensions);
+	bool assignment_rhs_first() const { return cxx17_; }
 	// -fno-exceptions (hosted -c): allocation and deallocation functions'
 	// redeclarations are not compared (check_redeclared_exceptions).
 	void set_exceptions(bool on) { exceptions_ = on; }
@@ -416,6 +418,7 @@ private:
 	void check_c_record_member(ClassEntity* entity, const Entity* variable, uint32_t location, bool quiet_c_extensions);
 	void note_user_provided(const FunctionEntity* function, const syntax::Initializer* initializer);
 	void note_deleted_reason(FunctionEntity* function, const syntax::Initializer* initializer);
+	void declare_contracts(FunctionEntity* function, const DeclaratorInfo& info, bool first);
 	Binding* declare_function(const Specifiers& specifiers, const DeclaratorInfo& info, Scope* scope, bool definition,
 		uint32_t location, bool deleted = false);
 	Binding* qualified_friend(
@@ -3237,6 +3240,7 @@ private:
 	// call_naming_class), by call.
 	PointerMap naming_index_;
 	std::vector<const ClassEntity*> namings_;
+    OrdinaryModuleEvents* ordinary_module_=nullptr;
 };
 
 } // namespace sema

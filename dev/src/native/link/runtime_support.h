@@ -12,16 +12,18 @@
 //   terminate; calloc and realloc.
 // - exit handlers: `atexit` and `__cxa_atexit` push onto the entry
 //   member's list, run most recent first at exit.
-// - exceptions (Itanium 2.4 surface over the handler stack): a 64-byte
-//   header precedes each exception object (caught-stack and in-flight
-//   links, type, destructor, adjusted pointer, handler count, selector).
+// - exceptions (Itanium 2.4 surface over the handler stack): an 80-byte
+//   header precedes each exception object (handler-stack and in-flight
+//   links, type, destructor, adjustment, handlers, selector, primary and
+//   atomic owner count). Each exception_ptr rethrow has private links.
 //   __cxa_throw records the exception as in flight and dispatches; each
 //   catch clause of a landing calls `__cppgm_eh_catch` (15.3p3 matching
 //   with libsupc++'s pointer qualification rules and an unambiguous public
 //   base search; the adjusted object for __cxa_begin_catch); begin_catch
 //   takes the exception off the in-flight list, restoring the enclosing
 //   exception's payload and selector for the landing still running;
-//   end_catch destroys it with its last handler unless rethrown.
+//   end_catch releases the activation at its last handler unless rethrown.
+//   Only the last reference destroys and frees the primary exception.
 // - dynamic cast: `__dynamic_cast` (5.2.7p8) by a walk of the most derived
 //   object's base graph from its type information.
 // - bad cast: `__cxa_bad_cast`, `__cxa_bad_typeid` and
@@ -52,6 +54,6 @@ enum SupportMember : uint8_t
 // The member defining `name`, or kSupportMembers.
 SupportMember support_member_of(const char* name);
 
-void build_support_member(RuntimeProgram& program, SupportMember member);
+void build_support_member(RuntimeProgram& program, SupportMember member, bool system_abi=false);
 
 } // namespace native

@@ -131,7 +131,10 @@ void FunctionLowering::statement(const syntax::Stmt& first)
 		return compound(static_cast<const syntax::CompoundStmt&>(stmt));
 	case syntax::StmtKind::Expression:
 	{
-		const syntax::Expr* expr = static_cast<const syntax::ExpressionStmt&>(stmt).expression;
+		const auto& expression = static_cast<const syntax::ExpressionStmt&>(stmt);
+		const syntax::Expr* expr = expression.expression;
+		if (expression.contract_assertion)
+			return check_contract_predicate(*expr);
 		const syntax::Expr* root = expr != nullptr ? WithoutParentheses(expr) : nullptr;
 		if (root != nullptr && root->kind == syntax::ExprKind::Throw)
 			return throw_statement(static_cast<const syntax::ThrowExpr*>(root)->operand, root->location);

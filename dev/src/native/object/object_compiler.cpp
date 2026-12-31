@@ -11,7 +11,7 @@
 #include "lowir/startup_sections.h"
 
 #include <algorithm>
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstring>
 
 #include "native/backend_error.h"
@@ -34,11 +34,6 @@ using object::SectionKind;
 using object::SymbolType;
 
 namespace {
-
-double milliseconds_since(std::chrono::steady_clock::time_point start)
-{
-	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
 
 uint64_t align_up(uint64_t value, uint64_t align)
 {
@@ -517,10 +512,10 @@ bool ObjectCompiler::emit_device_leaf(lowir::SymbolId symbol)
 		++stats_.device_leaf_fallbacks;
 		return false;
 	}
-	const auto phase = stats_.clocks ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+	const auto phase = stats_.clocks ? cxc::support::phase_now() : cxc::support::PhaseMark();
 	const auto generated = generate_leaf_object_code(program_, symbol, image_.target, compile_device_);
 	if (stats_.clocks)
-		stats_.encode_ms += milliseconds_since(phase);
+		stats_.encode_ms += cxc::support::milliseconds_since(phase);
 	if (generated.state == LeafObjectState::Unsupported)
 	{
 		++stats_.device_leaf_fallbacks;
@@ -664,15 +659,15 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 	else
 	{
 		const SelectStats before = selector_.stats();
-		std::chrono::steady_clock::time_point phase = std::chrono::steady_clock::now();
+		cxc::support::PhaseMark phase = cxc::support::phase_now();
 		selector_.select(symbol, mir_, extra_preserved);
-		stats_.select_ms += milliseconds_since(phase);
+		stats_.select_ms += cxc::support::milliseconds_since(phase);
 		if (stats_.census)
 			append_function_census(program_, mir_, before, selector_.stats(), stats_.census_lines);
         check_abi();
-		phase = std::chrono::steady_clock::now();
+		phase = cxc::support::phase_now();
 		emitter_.emit(mir_);
-		stats_.encode_ms += milliseconds_since(phase);
+		stats_.encode_ms += cxc::support::milliseconds_since(phase);
 	}
 	const auto& strings = emitter_.assembly_strings();
 	if (!strings.empty())

@@ -66,7 +66,7 @@ def main():
     raw=step("target",[exe],42)
     # Actual selected C allocator maps one owned block at a time. Match
     # successful physical map/unmap events by address and exact extent,
-    # allowing only the separately verified one process-lifetime EH arena.
+    # including every temporary owned by the exception runtime.
     live={};mapped=0;released=0
     for line in raw.splitlines():
         m=re.search(r"\bmmap\(NULL, (\d+), PROT_READ\|PROT_WRITE, MAP_PRIVATE\|MAP_ANONYMOUS, -1, 0\)\s+= (0x[0-9a-f]+)",line)
@@ -77,7 +77,7 @@ def main():
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==17 and mapped==18 and list(live.values())==[1048576],(mapped,released,live)
+    assert released==mapped==19 and not live,(mapped,released,live)
     for label in ("foreign_allocator","array_element","throwing_destructor","sort_unavailable","position_unavailable"):
         obj=out/(label+".obj");diag=out/(label+".diagnostic.json")
         step(label,[*flags,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)

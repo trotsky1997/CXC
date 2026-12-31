@@ -52,7 +52,7 @@ FRONTEND_OBJ_BASENAMES_abimangle := $(FRONTEND_PHASE_BASENAMES_abi) abi/facts/ab
 FRONTEND_OBJ_BASENAMES_pptoken := $(FRONTEND_PHASE_BASENAMES_pplex) preprocess/tokens/pp_token_emitter
 FRONTEND_OBJ_BASENAMES_posttoken := $(FRONTEND_PHASE_BASENAMES_pplex) $(FRONTEND_PHASE_BASENAMES_literals) $(FRONTEND_PHASE_BASENAMES_posttoken) lex/post_token_writer
 FRONTEND_OBJ_BASENAMES_ppexpr := $(FRONTEND_PHASE_BASENAMES_pplex) $(FRONTEND_PHASE_BASENAMES_literals) $(FRONTEND_PHASE_BASENAMES_ppexpr)
-FRONTEND_OBJ_BASENAMES_preproc := $(FRONTEND_PHASE_BASENAMES_pplex) $(FRONTEND_PHASE_BASENAMES_literals) $(FRONTEND_PHASE_BASENAMES_posttoken) $(FRONTEND_PHASE_BASENAMES_ppexpr) $(FRONTEND_PHASE_BASENAMES_preprocess) lex/post_token_writer
+FRONTEND_OBJ_BASENAMES_preproc := $(FRONTEND_PHASE_BASENAMES_pplex) $(FRONTEND_PHASE_BASENAMES_literals) $(FRONTEND_PHASE_BASENAMES_posttoken) $(FRONTEND_PHASE_BASENAMES_ppexpr) $(FRONTEND_PHASE_BASENAMES_preprocess) lex/post_token_writer driver/native_cpp2_source_map
 # PA10's procedural lowering: the typed LowIR program built from the
 # semantic facts (symbols through the PA9 encoder); the LowIR text writer is
 # the --emit-lowir view.
@@ -73,9 +73,10 @@ FRONTEND_OBJ_BASENAMES_lowir2native := $(FRONTEND_PHASE_BASENAMES_lowir) lowir/t
 # encoding and the object back end (native/object), the linker and its
 # runtime library (native/link), and the driver that runs them.
 FRONTEND_PHASE_BASENAMES_object := native/object/object_file native/object/coff_object_writer native/object/coff_object_reader native/object/coff_archive_reader native/object/elf_object_writer native/object/elf_object_reader native/object/macho_sections native/object/macho_relocations native/object/macho_object_writer native/object/macho_object_reader native/object/macho_input_relocations native/object/host_unwind native/object/function_census native/object/dwarf_bytes native/object/dwarf_lines native/object/dwarf_types native/object/dwarf_scopes native/object/object_compiler
-FRONTEND_PHASE_BASENAMES_link := native/link/routine_builder native/link/runtime_support native/link/runtime_library native/link/linker native/link/link_input_validation
+FRONTEND_PHASE_BASENAMES_link := native/link/routine_builder native/link/runtime_support native/link/runtime_library native/link/linker native/link/elf_shared native/link/link_input_validation
 # lowir2native links an executable needing link mode's runtime library.
 FRONTEND_OBJ_BASENAMES_lowir2native += $(FRONTEND_PHASE_BASENAMES_object) $(FRONTEND_PHASE_BASENAMES_link)
+FRONTEND_OBJ_BASENAMES_lowir2native += native/object/native_strict_abi native/object/native_strict_allocation_machine native/link/native_strict_runtime_obligation
 FRONTEND_OBJ_BASENAMES_cppgm += $(FRONTEND_PHASE_BASENAMES_native) $(FRONTEND_PHASE_BASENAMES_object) $(FRONTEND_PHASE_BASENAMES_link) native/object/native_strict_machine native/object/native_strict_abi driver/host_environment driver/host_link driver/integer_predefines driver/aarch64_environment driver/wasm_environment driver/native_assembly driver/make_dependencies driver/source_options driver/toolchain
 # PA33: the optimizer, and the LowIR reader for LowIR object inputs.
 FRONTEND_OBJ_BASENAMES_cppgm += lowir/text_lexer lowir/text_parser lowir/text_parser_debug lowir/text_parser_debug_scopes lowir/text_parser_body lowir/text_parser_assembly lowir/text_reader $(FRONTEND_PHASE_BASENAMES_opt)
@@ -117,7 +118,8 @@ CXC_NATIVE_ANALYSIS_IDS += gpu_compile/lowir_phi_edge_range_join gpu_compile/low
 FRONTEND_OBJ_BASENAMES_cppgm += $(filter-out $(CXC_NATIVE_LEX_HINT_IDS),$(CXC_NATIVE_ANALYSIS_IDS))
 FRONTEND_OBJ_BASENAMES_cppgm += driver/native_sdk_discovery driver/native_sdk_archive_validation driver/native_sdk_module_validation driver/native_module_bmi driver/native_module_import driver/native_module_batch driver/native_module_batch_registry driver/native_diagnostic_facts driver/native_cpp2 driver/native_cpp2_source_map
 FRONTEND_OBJ_BASENAMES_cppgm += sema/native_strict_allocation_source gpu_compile/native_strict_allocation_lifetime native/object/native_strict_allocation_machine native/object/native_runtime_obligation_record native/link/native_strict_runtime_obligation
-CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm)
+# Freestanding allocation belongs to the CXC driver executable only.
+CXC_NATIVE_SOURCE_IDS := $(FRONTEND_OBJ_BASENAMES_cppgm) support/memory/compiler_heap
 
 # Execution components reuse the actual typed LowIR model and reader. They do
 # not link a native emitter, an optimizer, a host compiler entry or a test runner.

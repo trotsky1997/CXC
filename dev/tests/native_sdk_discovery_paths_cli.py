@@ -96,7 +96,13 @@ def main():
         wrong=json.loads(data);wrong["files"]["bin/cxc"]["kind"]="hosted-driver"
         meta.write_text(json.dumps(wrong))
         run("wrong-driver-kind",error="native SDK component kind mismatch: bin/cxc")
-        meta.write_bytes(b" "*16385)
+        for size in (16383,16384,16385,20479,20480,20481):
+            assert len(data)<=size
+            meta.write_bytes(data.ljust(size))
+            run(f"manifest-{size}")
+        meta.write_bytes(data.ljust(32*1024))
+        run("manifest-at-limit")
+        meta.write_bytes(data.ljust(32*1024+1))
         run("manifest-too-large",error="manifest exceeds its bounded size")
         meta.write_bytes(MANIFEST)
         run("old-driver-only-incomplete",error="native SDK files are missing required components")

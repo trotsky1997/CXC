@@ -23,7 +23,7 @@ def main():
         assert n>=0 and pos+n<=len(installed)
         members.append((name,installed[pos:pos+n]));pos+=n+(n&1)
     assert pos==len(installed)
-    assert [m[0] for m in members]==[b"/",b"paths.obj/",b"canonical.obj/",b"pinnedread.obj/"]
+    assert [m[0] for m in members]==[b"/",b"paths.obj/",b"canonical.obj/",b"directory.obj/",b"pinnedread.obj/"]
     assert members[-1][1]==expected,"installed member differs from actual retained provider"
     header=sdk/"sysroot/usr/lib/cxc/freestanding-fs-paths/include/cx/native_pinned_regular_read_linux.hpp"
     assert header.read_bytes()==(repo/"sdk/runtime/include/cx/native_pinned_regular_read_linux.hpp").read_bytes()
@@ -72,7 +72,7 @@ def main():
         "-fno-exceptions","--linker=cxclinker","--link-facts",out/"link.json",
         out/"consumer.obj","-o",exe]):return 1
     proof=json.loads((out/"link.json").read_bytes())["proof"]
-    assert proof["accepted"] and proof["sdkFsPathsMembersDecoded"]==3 and proof["sdkFsPathsMembersSelected"]==1
+    assert proof["accepted"] and proof["sdkFsPathsMembersDecoded"]==4 and proof["sdkFsPathsMembersSelected"]==1
     assert proof["sdkFsPathsArchive"]==str(archive)
     fixture=out/"controlled";fixture.mkdir();(fixture/"sub").mkdir()
     for name,data in {"bytes":b"a\0\xffz","empty":b"","swap":b"old!","replacement":b"new?",

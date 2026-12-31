@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __cplusplus >= 202002L
+#include <cx/numbers.hpp>
+#endif

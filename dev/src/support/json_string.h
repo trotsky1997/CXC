@@ -32,7 +32,10 @@ public:
 };
 #endif
 
-inline void write_json_string(JsonWriter& out, const std::string& value)
+// Native callers use either the checked byte sink or a standard output
+// stream. Keep both on this single escaping and short-write path.
+template<class Writer>
+inline void write_json_string(Writer& out, const std::string& value)
 {
     auto emit = [&](const char* bytes,std::size_t count) {
 #if __STDC_HOSTED__

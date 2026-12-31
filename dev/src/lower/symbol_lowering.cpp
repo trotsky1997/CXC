@@ -2292,6 +2292,10 @@ AbiNode ProgramLowering::declared_argument(
 		const sema::TemplateHead* head = nullptr;
 		if (templ->kind == sema::TypeKind::Template && templ->entity->kind == sema::EntityKind::AliasTemplate)
 			head = static_cast<const sema::AliasTemplateEntity*>(templ->entity)->head;
+		else if (templ->kind == sema::TypeKind::Template && templ->entity->kind == sema::EntityKind::Concept)
+			head = static_cast<const sema::ConceptEntity*>(templ->entity)->head;
+		else if (templ->kind == sema::TypeKind::Template && templ->entity->kind == sema::EntityKind::Variable)
+			head = static_cast<const sema::VariableEntity*>(templ->entity)->templ->head;
 		else if (templ->kind == sema::TypeKind::Template)
 			head = static_cast<const sema::ClassEntity*>(templ->entity)->templ->head;
 		else if (templ->kind == sema::TypeKind::TemplateTemplateParameter)

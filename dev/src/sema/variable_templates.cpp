@@ -34,6 +34,7 @@ void Analyzer::declare_variable_template(
 	{
 		facts->initializer = initializer;
 		facts->parameters = scope;
+		if (ordinary_module_) facts->definition_ordinal = graph_.bindings;
 		facts->scope = lookup;
 		facts->location = location;
 	}
@@ -245,6 +246,7 @@ void Analyzer::variable_partial_specialization(const Specifiers& specifiers, con
 	facts->argument_count = static_cast<uint32_t>(arguments.size());
 	facts->initializer = initializer;
 	facts->parameters = scope;
+	if (ordinary_module_) facts->definition_ordinal = graph_.bindings;
 	facts->scope = scope;
 	facts->location = location;
 	if (holds_auto(info.type))
@@ -417,7 +419,10 @@ bool Analyzer::instantiate_variable_specialization(VariableEntity* variable)
 	const syntax::Initializer* initializer = cloner.initializer(source->initializer);
     const size_t value_demand_begin=demanded_variables_.size();
 	{
-		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, source->location));
+		// An ordinary imported variable template is initialized in the
+		// namespace view of its primary or matched partial definition.
+		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, source->location),
+			false, ordinary_module_ ? source->definition_ordinal : 0);
 		// An auto declaration's specialization: its type deduced from the
 		// copy (see variable_specialization).
 		if (variable->type == nullptr)

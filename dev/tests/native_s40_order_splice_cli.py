@@ -26,6 +26,7 @@ def main():
         ("splice", CASES / "splice_matrix.cpp", ["cx/native_char_string.hpp"]),
         ("containers", CASES / "containers.cpp", ["cx/native_vector.hpp", "cx/native_map.hpp"]),
         ("edges", CASES / "container_edges.cpp", ["cx/native_vector.hpp", "cx/native_map.hpp"]),
+        ("map_emplace", CASES / "map_emplace.cpp", ["cx/native_map.hpp", "cx/native_char_string.hpp"]),
         ("lookup", CASES / "lookup.cpp", ["cx/native_functional.hpp", "cx/native_char_string.hpp"]),
     ):
         obj = check.compile_source(source, name, required=[check.order_header(h) for h in required])

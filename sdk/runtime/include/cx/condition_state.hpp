@@ -23,7 +23,8 @@ struct wait_queue
 };
 
 using ticks = unsigned long long;
-inline constexpr ticks max_time = 0x7fffffffffffffffULL;
+// An arithmetic limit, with no per-member address or archive export.
+enum : ticks { max_time = 0x7fffffffffffffffULL };
 struct wait_timer
 {
 	bool (*block)(const unsigned*, unsigned, ticks) noexcept = nullptr;

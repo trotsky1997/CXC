@@ -4,7 +4,7 @@
 import argparse,json,os,re,shutil,struct,subprocess,tempfile,time
 from pathlib import Path
 def elf_sections(data,wanted):
-    # This archive has exactly two real ordered members. The historical
+    # This archive has exactly four real ordered members. The historical
     # process/memory control reader intentionally admits only one.
     assert data[:8]==b"!<arch>\n"
     cursor=8;members=[]
@@ -14,7 +14,7 @@ def elf_sections(data,wanted):
         assert data[cursor+58:cursor+60]==b"\x60\n" and 0<size<=len(data)-cursor-60
         if name!=b"/":members.append((name,cursor+60,size))
         cursor+=60+size+size%2
-    assert cursor==len(data) and [m[0] for m in members]==[b"worker.obj/",b"tls.obj/"]
+    assert cursor==len(data) and [m[0] for m in members]==[b"worker.obj/",b"tls.obj/",b"condition.obj/",b"timer.obj/"]
     start,size=next((pos,n) for name,pos,n in members if name==wanted+b"/")
     elf=data[start:start+size]
     assert elf[:6]==b"\x7fELF\x02\x01" and struct.unpack_from("<HH",elf,16)==(1,62)
@@ -56,13 +56,25 @@ def changes(data):
     assert data[pos:pos+4]==b"\x08\0\0\0"
     b=bytearray(data);b[pos]=9
     yield "wrong-control-offset",b,"unexpected immutable control offset bytes"
+    _,_,_,info,index,value,size,start,secs=sym(data,b"timer.obj",b"_ZN2cx6detail12_GLOBAL__N_17billionE")
+    assert info==1 and value==0 and size==8
+    pos=start+secs[index][4]
+    assert struct.unpack_from("<Q",data,pos)==(1000000000,)
+    b=bytearray(data);b[pos]=1
+    yield "wrong-timer-scale",b,"unexpected monotonic timer scale"
+    _,_,_,info,index,value,size,start,secs=sym(data,b"condition.obj",b"_ZN2cx6detail12_GLOBAL__N_15gatesE")
+    assert info==1 and value==0 and size==2048 and secs[index][8]==64
+    _,shoff,_=elf_sections(data,b"condition.obj")
+    b=bytearray(data);struct.pack_into("<Q",b,start+shoff+64*index+48,32)
+    yield "wrong-wait-gates",b,"unexpected wait gate storage"
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler",type=Path,required=True);p.add_argument("--directory",type=Path,required=True)
     p.add_argument("--install-receipt",type=Path,required=True);p.add_argument("--strace",default="strace")
     a=p.parse_args();sdk=a.compiler.resolve().parent.parent;archive=sdk/"sysroot/usr/lib/cxc/freestanding-worker/libcxrt-worker.a"
     original=archive.read_bytes();receipt=json.loads(a.install_receipt.read_text());components=receipt["discovery"]["selectedComponents"]
-    assert components[-1]=="freestanding-worker" and receipt["workerArchiveMembers"]==2
+    assert components[-3:]==["freestanding-worker","freestanding-system-error","freestanding-fs-paths"]
+    assert receipt["workerHeaderFiles"]==17 and receipt["workerArchiveMembers"]==4
     assert receipt["workerArchiveBytes"]==len(original)
     out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start=time.monotonic();events=[]
     def probe(label,root,selected,expected):
@@ -82,7 +94,8 @@ def main():
             assert all(result["work"]["worker"+x]==0 for x in ("HeaderFiles","HeaderBytes","ArchiveBytes","ArchiveMembers"))
             assert "freestanding-worker" not in result["components"]
         else:
-            assert result["work"]["workerHeaderFiles"]==1 and result["work"]["workerArchiveMembers"]==2
+            assert result["work"]["workerHeaderFiles"]==17 and result["work"]["workerArchiveMembers"]==4
+            assert result["components"]["freestanding-worker"]["scope"]=="native-joinable-worker-v4"
         return result
     with tempfile.TemporaryDirectory(prefix=".worker-controls-",dir=sdk.parent) as tmp:
         root=Path(tmp)/"installed";shutil.copytree(sdk,root,copy_function=os.link)

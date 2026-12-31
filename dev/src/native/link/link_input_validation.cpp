@@ -228,8 +228,9 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
 {
     using namespace object;
     const auto reject = [&](const std::string& message) { return fail(error, "linked ELF image: ", message); };
-    const unsigned expected_count = 2 + (rodata_bytes != 0) + (data_bytes != 0 || bss_bytes != 0) + layout.has_tls;
-    const uint64_t header_bytes = kElfHeaderBytes + expected_count * kProgramHeaderBytes;
+    const unsigned expected_count = 2 + (rodata_bytes != 0) + (data_bytes != 0 || bss_bytes != 0) + layout.has_tls + (layout.shared?4:0);
+    const uint64_t ph_end = kElfHeaderBytes + expected_count * kProgramHeaderBytes;
+    const uint64_t header_bytes=ph_end+(layout.shared?sizeof(linux_x64_interpreter):0);
     if (layout.target != Target::Linux || layout.headers != expected_count ||
         layout.has_rodata != (rodata_bytes != 0) ||
         layout.has_data != (data_bytes != 0 || bss_bytes != 0) ||
@@ -251,6 +252,20 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
         return reject("entry is outside placed executable text");
 
     unsigned row = 0;
+    const auto view=[&](uint32_t kind,uint32_t flags,uint64_t offset,uint64_t bytes,uint64_t alignment) {
+        const auto pos=kElfHeaderBytes+row++*kProgramHeaderBytes;
+        uint64_t address=0;
+        return add(kBase,offset,address)&&offset<=file_bytes&&bytes<=file_bytes-offset&&
+            word(pos,4)==kind&&word(pos+4,4)==flags&&word(pos+8,8)==offset&&word(pos+16,8)==address&&
+            word(pos+24,8)==address&&word(pos+32,8)==bytes&&word(pos+40,8)==bytes&&word(pos+48,8)==alignment;
+    };
+    if(layout.shared) {
+        if(!view(6,4,kElfHeaderBytes,ph_end-kElfHeaderBytes,8)||
+           !view(3,4,ph_end,sizeof(linux_x64_interpreter),1))
+            return reject("invalid shared program headers or interpreter extent");
+        for(uint64_t i=0;i<sizeof(linux_x64_interpreter);++i)
+            if(header[ph_end+i]!=static_cast<uint8_t>(linux_x64_interpreter[i]))return reject("invalid shared interpreter");
+    }
     uint64_t previous_mem_end = 0, previous_file_end = 0;
     const auto load = [&](uint32_t flags, uint64_t offset, uint64_t address,
         uint64_t filesz, uint64_t memsz)
@@ -309,6 +324,16 @@ bool validate_x86_link_image_header(const std::vector<uint8_t>& header, uint64_t
            word(at+48,8)!=layout.tls_align)
             return reject("invalid PT_TLS initialization template");
     }
+    if(layout.shared) {
+        if(!layout.has_data||rw_filesz!=data_bytes||!layout.dynamic_bytes||layout.dynamic_bytes%16||
+           !layout.relro_bytes||layout.relro_offset%kPage||layout.relro_bytes%kPage||
+           layout.relro_offset<layout.data_offset||layout.dynamic_offset<layout.relro_offset||
+           !contains(layout.relro_offset-layout.data_offset,layout.relro_bytes,rw_filesz)||
+           !contains(layout.dynamic_offset-layout.relro_offset,layout.dynamic_bytes,layout.relro_bytes)||
+           !view(2,6,layout.dynamic_offset,layout.dynamic_bytes,8)||
+           !view(0x6474e552,4,layout.relro_offset,layout.relro_bytes,1))
+            return reject("invalid dynamic table or read-only relocation extent");
+    }
     const auto stack = kElfHeaderBytes + row++ * kProgramHeaderBytes;
     if (row != expected_count || word(stack, 4) != 0x6474e551 || word(stack + 4, 4) != 6 ||
         word(stack + 8, 8) || word(stack + 16, 8) || word(stack + 24, 8) ||
@@ -326,10 +351,11 @@ bool validate_x86_link_image(const std::string& path, const ExecutableLayout& la
     executable_bytes = 0;
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const auto end = input.tellg();
-    if (!input || end < 0 || layout.headers < 2 || layout.headers > 5)
+    if (!input || end < 0 || layout.headers < 2 || layout.headers > (layout.shared?9u:5u))
         return fail(error, path + ": ", "cannot read linked ELF image");
     const auto file_bytes = static_cast<uint64_t>(end);
-    const auto header_bytes = object::kElfHeaderBytes + layout.headers * object::kProgramHeaderBytes;
+    const auto header_bytes = object::kElfHeaderBytes + layout.headers * object::kProgramHeaderBytes +
+        (layout.shared?sizeof(linux_x64_interpreter):0);
     if (file_bytes < header_bytes)
         return fail(error, path + ": ", "truncated linked ELF image");
     std::vector<uint8_t> header(header_bytes);

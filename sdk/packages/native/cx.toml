@@ -22,7 +22,7 @@ modules = true
 directory = "dev"
 kind = "app"
 output = "cxc-native"
-sources = ["dev/cxc.cpp"]
+sources = ["dev/cxc.cpp", "dev/src/support/memory/compiler_heap.cpp"]
 # Archive references between the object readers and target linkers are cyclic.
 link-order = ["libcxc", "cxclinker", "libcxc"]
 link = ["-s", "-no-pie", "-static-libstdc++", "-static-libgcc"]

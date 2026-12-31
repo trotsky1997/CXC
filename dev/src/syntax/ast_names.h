@@ -125,6 +125,9 @@ struct Name
 	mutable bool dependent_qualifier = false;
 	// `typename_keyword` was set by a C++20 type-only context, not written.
 	bool typename_implied = false;
+	// A bare ^^name denotes an alias itself if lookup finds one, unlike
+	// an alias used inside a larger type-id such as ^^const Alias*.
+	bool reflected_name = false;
 
 	const NameComponent& last() const { return components[components.size - 1]; }
 	bool qualified() const { return global || components.size > 1; }

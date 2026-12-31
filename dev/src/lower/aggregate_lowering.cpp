@@ -908,12 +908,14 @@ void FunctionLowering::drop_member_cleanups(size_t first)
 	// The members leave the chain; the temporaries their initializers made
 	// stay until the full-expression ends (12.2p3), or as long as the
 	// object (12.2p5), their chain blocks made again where they led to a
-	// member's.
+	// member's. A tracked list's counted temporary must stay here too:
+	// finish_tracking still needs it for throws before list completion.
 	size_t kept = first;
 	bool below = false;
 	for (size_t i = first; i < cleanups_.size(); ++i)
 	{
-		if (cleanups_[i].member || cleanups_[i].counted || cleanups_[i].deallocator != nullptr)
+		if (cleanups_[i].member || (cleanups_[i].counted && !cleanups_[i].temporary) ||
+			cleanups_[i].deallocator != nullptr)
 		{
 			below = true;
 			continue;

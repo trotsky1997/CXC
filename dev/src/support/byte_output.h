@@ -3,7 +3,7 @@
 #include <string>
 #if __STDC_HOSTED__
 #include <iostream>
-#include <limits>
+#include "ostream_byte_output.h"
 #else
 #include <cx/native_output_api.hpp>
 #endif
@@ -17,24 +17,6 @@ inline bool write_data(std::string& sink,const char* data,std::size_t count) {
 #if __STDC_HOSTED__
 inline std::ostream& stdout_sink() { return std::cout; }
 inline std::ostream& stderr_sink() { return std::cerr; }
-inline bool good(std::ostream& sink) { return static_cast<bool>(sink); }
-inline bool write_data(std::ostream& sink,const char* data,std::size_t count) {
-    const auto maximum=static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max());
-    while(count) {
-        const auto chunk=count>maximum?maximum:count;
-        sink.write(data,static_cast<std::streamsize>(chunk));
-        if(!sink)return false;
-        data+=chunk;count-=chunk;
-    }
-    return good(sink);
-}
-inline bool write_number(std::ostream& sink,unsigned long long value) {
-    sink<<value;return good(sink);
-}
-inline bool write_number(std::ostream& sink,long long value) {
-    sink<<value;return good(sink);
-}
-inline bool flush(std::ostream& sink) {sink.flush();return good(sink);}
 #else
 inline cx::native::OutputStream& stdout_sink() { return cx::native::standard_output(); }
 inline cx::native::OutputStream& stderr_sink() { return cx::native::standard_error(); }

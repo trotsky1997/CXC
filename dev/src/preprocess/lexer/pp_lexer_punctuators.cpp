@@ -16,7 +16,7 @@ struct PunctuatorSpelling
 // [lex.operators] 2.13 preprocessing-op-or-punc spellings made of
 // punctuation, grouped by first character and ordered longest first so the
 // first match is the longest one. Lists end with a null spelling.
-const PunctuatorSpelling* PunctuatorCandidates(int32_t first, bool cxx20, bool digraphs)
+const PunctuatorSpelling* PunctuatorCandidates(int32_t first, bool cxx20, bool cxx26, bool digraphs)
 {
 	static const PunctuatorSpelling kLeftBrace[] = { CPPGM_PUNCTUATOR("{", OP_LBRACE), { nullptr, 0 } };
 	static const PunctuatorSpelling kRightBrace[] = { CPPGM_PUNCTUATOR("}", OP_RBRACE), { nullptr, 0 } };
@@ -49,7 +49,8 @@ const PunctuatorSpelling* PunctuatorCandidates(int32_t first, bool cxx20, bool d
 		CPPGM_PUNCTUATOR("%>", OP_RBRACE), { "%:", kHashPunctuator }, CPPGM_PUNCTUATOR("%", OP_MOD), { nullptr, 0 } };
 	static const PunctuatorSpelling kC90Percent[] = { CPPGM_PUNCTUATOR("%=", OP_MODASS), CPPGM_PUNCTUATOR("%", OP_MOD),
 		{ nullptr, 0 } };
-	static const PunctuatorSpelling kCaret[] = { CPPGM_PUNCTUATOR("^=", OP_XORASS), CPPGM_PUNCTUATOR("^", OP_XOR),
+	static const PunctuatorSpelling kCaret[] = { CPPGM_PUNCTUATOR("^^", OP_REFLECT),
+		CPPGM_PUNCTUATOR("^=", OP_XORASS), CPPGM_PUNCTUATOR("^", OP_XOR),
 		{ nullptr, 0 } };
 	static const PunctuatorSpelling kAmpersand[] = { CPPGM_PUNCTUATOR("&&", OP_LAND),
 		CPPGM_PUNCTUATOR("&=", OP_BANDASS), CPPGM_PUNCTUATOR("&", OP_AMP), { nullptr, 0 } };
@@ -112,7 +113,7 @@ const PunctuatorSpelling* PunctuatorCandidates(int32_t first, bool cxx20, bool d
 	case '%':
 		return digraphs ? kPercent : kC90Percent;
 	case '^':
-		return kCaret;
+		return cxx26 ? kCaret : kCaret + 1;
 	case '&':
 		return kAmpersand;
 	case '|':
@@ -290,7 +291,7 @@ unsigned PlainPunctuator(const PlainBytes& bytes, const PunctuatorSpelling*& can
 
 uint8_t PPLexer::try_lex_punctuator()
 {
-	const PunctuatorSpelling* candidates = PunctuatorCandidates(cur_.code_point, cxx20_, digraphs_);
+	const PunctuatorSpelling* candidates = PunctuatorCandidates(cur_.code_point, cxx20_, cxx26_, digraphs_);
 	if (candidates == nullptr)
 		return kNoPunctuator;
 

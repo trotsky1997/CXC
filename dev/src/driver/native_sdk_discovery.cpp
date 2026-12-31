@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_sdk_discovery.h"
+#include "driver/native_sdk_manifest_budget.h"
 #include "driver/native_sdk_archive_validation.h"
 #include "driver/native_sdk_module_validation.h"
 
@@ -15,7 +16,6 @@
 namespace driver {
 namespace {
 #if defined(__linux__) && defined(__x86_64__)
-constexpr size_t kManifestLimit = 16 * 1024;
 constexpr uint64_t kHeaderLimit = 64 * 1024;
 constexpr uint64_t kArchiveLimit = 1 * 1024 * 1024;
 constexpr std::string_view kIncludePrefix = "sysroot/usr/include/";
@@ -533,7 +533,7 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
     PinnedReadMetadata metadata{};
     auto manifest=pin_regular(config,"sdk.json",metadata,result);
     if(!manifest.pinned())return reject("native SDK manifest share/cxc/sdk.json is missing, linked or not a regular file");
-    const int manifest_open=open_verified(manifest,metadata,result,kManifestLimit);
+    const int manifest_open=open_verified(manifest,metadata,result,kNativeSdkManifestLimit);
     if(manifest_open==-27)return reject("native SDK manifest exceeds its bounded size");
     if(manifest_open!=0)return reject("native SDK manifest share/cxc/sdk.json is missing, linked or not a regular file");
     std::string bytes(static_cast<size_t>(metadata.size),'\0');
@@ -818,11 +818,28 @@ NativeSdkDiscovery discover_native_sdk(const std::string& root,
         auto cx=directory(include,"cx",result);
         if(!cx.valid())return false;
         for(size_t i=0;i<count;++i) {
-            const std::string_view name(names[i]);
+            std::string_view name(names[i]);
             const bool nested=name.starts_with("cx/");
-            const auto leaf=own_sdk_text(nested?name.substr(3):name);
+            if(nested)name.remove_prefix(3);
+            // Names come from the selected component table. Pin each
+            // subdirectory individually, without following symlinks or
+            // handing a compound path to the single-component ABI.
+            const PinnedReadDirectory* parent=nested?&cx:&include;
+            PinnedReadDirectory owned;
+            for(;;) {
+                const size_t slash=name.find('/');
+                if(slash==std::string_view::npos)break;
+                const auto piece=name.substr(0,slash);
+                if(piece.empty()||piece=="."||piece=="..")return false;
+                auto next=directory(*parent,own_sdk_text(piece),result);
+                if(!next.valid())return false;
+                owned=std::move(next);
+                parent=&owned;
+                name.remove_prefix(slash+1);
+            }
+            if(name.empty()||name=="."||name=="..")return false;
             PinnedReadMetadata st{};
-            auto pinned=pin_regular(nested?cx:include,leaf,st,result);
+            auto pinned=pin_regular(*parent,own_sdk_text(name),st,result);
             if(!pinned.pinned()||st.size<=0||uint64_t(st.size)>kHeaderLimit)
                 return false;
             if(consume) {

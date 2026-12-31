@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native memory resources require -ffreestanding"
+#endif
+#include <memory>
+#include <cstdint>
+#include <stdexcept>
+
+// Selected ordinary Native PMR support. Resources are borrowed by their
+// allocators. Allocation refusal propagates as an exception; no operation
+// retries with a different resource.
+namespace std::pmr {
+class memory_resource {
+public:
+    memory_resource() = default;
+    memory_resource(const memory_resource&) = default;
+    memory_resource& operator=(const memory_resource&) = default;
+    virtual ~memory_resource() = default;
+    [[nodiscard]] void* allocate(size_t bytes, size_t alignment = alignof(max_align_t)) {
+        if (!alignment || (alignment & (alignment - 1))) throw bad_alloc();
+        void* block = do_allocate(bytes, alignment);
+        if (!block) throw bad_alloc();
+        return block;
+    }
+    void deallocate(void* block, size_t bytes, size_t alignment = alignof(max_align_t)) {
+        do_deallocate(block, bytes, alignment);
+    }
+    bool is_equal(const memory_resource& other) const noexcept { return do_is_equal(other); }
+private:
+    virtual void* do_allocate(size_t, size_t) = 0;
+    virtual void do_deallocate(void*, size_t, size_t) = 0;
+    virtual bool do_is_equal(const memory_resource&) const noexcept = 0;
+};
+inline bool operator==(const memory_resource& left, const memory_resource& right) noexcept {
+    return &left == &right || left.is_equal(right);
+}
+inline bool operator!=(const memory_resource& left, const memory_resource& right) noexcept {
+    return !(left == right);
+}
+}
+
+namespace cx::rt::native_pmr_detail {
+class heap final : public std::pmr::memory_resource {
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        // The selected scalar operator new provides fundamental alignment.
+        if (alignment > 16) throw std::bad_alloc();
+        return ::operator new(bytes);
+    }
+    void do_deallocate(void* block, std::size_t, std::size_t) override {
+        ::operator delete(block);
+    }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+        return this == &other;
+    }
+};
+class null final : public std::pmr::memory_resource {
+    void* do_allocate(std::size_t, std::size_t) override { throw std::bad_alloc(); }
+    void do_deallocate(void*, std::size_t, std::size_t) override {}
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+        return this == &other;
+    }
+};
+inline std::pmr::memory_resource* selected = nullptr;
+}
+
+namespace std::pmr {
+inline memory_resource* new_delete_resource() noexcept {
+    static cx::rt::native_pmr_detail::heap resource;
+    return &resource;
+}
+inline memory_resource* null_memory_resource() noexcept {
+    static cx::rt::native_pmr_detail::null resource;
+    return &resource;
+}
+inline memory_resource* get_default_resource() noexcept {
+    auto* value = __atomic_load_n(&cx::rt::native_pmr_detail::selected, __ATOMIC_SEQ_CST);
+    return value ? value : new_delete_resource();
+}
+inline memory_resource* set_default_resource(memory_resource* resource) noexcept {
+    auto* prior = __atomic_exchange_n(&cx::rt::native_pmr_detail::selected, resource, __ATOMIC_SEQ_CST);
+    return prior ? prior : new_delete_resource();
+}
+
+// Each growing block records the exact byte count and alignment passed to
+// its upstream. Release restores the caller-owned initial buffer as well.
+class monotonic_buffer_resource : public memory_resource {
+    struct block {
+        block* previous;
+        size_t bytes;
+        size_t alignment;
+    };
+    memory_resource* upstream_;
+    unsigned char* initial_;
+    size_t initial_size_;
+    size_t initial_next_;
+    unsigned char* cursor_;
+    size_t remaining_;
+    size_t next_;
+    block* blocks_ = nullptr;
+
+    static size_t grow(size_t n) noexcept {
+        constexpr size_t maximum = static_cast<size_t>(-1);
+        return n > maximum / 2 ? maximum : n * 2;
+    }
+    void* take(size_t bytes, size_t alignment) noexcept {
+        if (!cursor_) return nullptr;
+        const auto address = reinterpret_cast<uintptr_t>(cursor_);
+        const size_t padding = (0 - address) & (alignment - 1);
+        if (padding > remaining_ || bytes > remaining_ - padding) return nullptr;
+        auto* result = cursor_ + padding;
+        cursor_ = result + bytes;
+        remaining_ -= padding + bytes;
+        return result;
+    }
+protected:
+    void* do_allocate(size_t bytes, size_t alignment) override {
+        if (!bytes) bytes = 1;
+        if (void* available = take(bytes, alignment)) return available;
+        const size_t payload = bytes > next_ ? bytes : next_;
+        constexpr size_t maximum = static_cast<size_t>(-1);
+        if (payload > maximum - sizeof(block) || alignment - 1 > maximum - sizeof(block) - payload)
+            throw bad_alloc();
+        const size_t total = sizeof(block) + payload + (alignment - 1);
+        const size_t aligned = alignment > alignof(block) ? alignment : alignof(block);
+        void* memory = upstream_->allocate(total, aligned);
+        blocks_ = cx::rt::native_allocator_detail::construct(static_cast<block*>(memory),
+                                                              block{blocks_, total, aligned});
+        cursor_ = static_cast<unsigned char*>(memory) + sizeof(block);
+        remaining_ = total - sizeof(block);
+        next_ = grow(payload);
+        return take(bytes, alignment);
+    }
+    void do_deallocate(void*, size_t, size_t) override {}
+    bool do_is_equal(const memory_resource& other) const noexcept override { return this == &other; }
+public:
+    explicit monotonic_buffer_resource(memory_resource* upstream)
+        : monotonic_buffer_resource(1024, upstream) {}
+    monotonic_buffer_resource(size_t initial_size, memory_resource* upstream)
+        : upstream_(upstream), initial_(nullptr), initial_size_(0), initial_next_(initial_size),
+          cursor_(nullptr), remaining_(0), next_(initial_next_) {}
+    monotonic_buffer_resource(void* buffer, size_t size, memory_resource* upstream)
+        : upstream_(upstream), initial_(static_cast<unsigned char*>(buffer)), initial_size_(size),
+          initial_next_(grow(size ? size : 1)), cursor_(initial_), remaining_(size), next_(initial_next_) {}
+    monotonic_buffer_resource() : monotonic_buffer_resource(get_default_resource()) {}
+    explicit monotonic_buffer_resource(size_t initial_size)
+        : monotonic_buffer_resource(initial_size, get_default_resource()) {}
+    monotonic_buffer_resource(void* buffer, size_t size)
+        : monotonic_buffer_resource(buffer, size, get_default_resource()) {}
+    monotonic_buffer_resource(const monotonic_buffer_resource&) = delete;
+    monotonic_buffer_resource& operator=(const monotonic_buffer_resource&) = delete;
+    ~monotonic_buffer_resource() override { release(); }
+    void release() {
+        while (blocks_) {
+            auto* current = blocks_;
+            blocks_ = current->previous;
+            const auto bytes = current->bytes;
+            const auto alignment = current->alignment;
+            std::destroy_at(current);
+            upstream_->deallocate(current, bytes, alignment);
+        }
+        cursor_ = initial_;
+        remaining_ = initial_size_;
+        next_ = initial_next_;
+    }
+    memory_resource* upstream_resource() const noexcept { return upstream_; }
+};
+
+template<class T = byte> class polymorphic_allocator {
+    memory_resource* resource_;
+public:
+    using value_type = T;
+    polymorphic_allocator() noexcept : resource_(get_default_resource()) {}
+    polymorphic_allocator(memory_resource* resource) noexcept : resource_(resource) {}
+    polymorphic_allocator(const polymorphic_allocator&) noexcept = default;
+    template<class U>
+    polymorphic_allocator(const polymorphic_allocator<U>& other) noexcept : resource_(other.resource()) {}
+    polymorphic_allocator& operator=(const polymorphic_allocator&) = delete;
+    [[nodiscard]] T* allocate(size_t count) {
+        if (count > static_cast<size_t>(-1) / sizeof(T)) throw bad_array_new_length();
+        return static_cast<T*>(resource_->allocate(count * sizeof(T), alignof(T)));
+    }
+    void deallocate(T* block, size_t count) {
+        resource_->deallocate(block, count * sizeof(T), alignof(T));
+    }
+    memory_resource* resource() const noexcept { return resource_; }
+    polymorphic_allocator select_on_container_copy_construction() const noexcept { return {}; }
+};
+template<class T, class U>
+bool operator==(const polymorphic_allocator<T>& left, const polymorphic_allocator<U>& right) noexcept {
+    return *left.resource() == *right.resource();
+}
+template<class T, class U>
+bool operator!=(const polymorphic_allocator<T>& left, const polymorphic_allocator<U>& right) noexcept {
+    return !(left == right);
+}
+}
+
+namespace std {
+template<class T, class Alloc> class vector;
+
+// The unrestricted allocator<T> implementation retains its own layout and
+// lifetime checks. This specialization covers integral and byte buffers with
+// a borrowed resource. Element construction and destruction cannot throw.
+template<class T> class vector<T, pmr::polymorphic_allocator<T>> {
+    static_assert((__is_integral(T) || cx::rt::is_same<T,byte>::value) &&
+                  !cx::rt::is_same<T,bool>::value && cx::rt::is_same<T,cx::rt::remove_cv_t<T>>::value,
+                  "selected PMR vector requires a byte or non-Boolean integer");
+public:
+    using value_type = T;
+    using allocator_type = pmr::polymorphic_allocator<T>;
+    using size_type = size_t;
+    using iterator = T*;
+    using const_iterator = const T*;
+private:
+    allocator_type allocator_;
+    T* data_ = nullptr;
+    size_t size_ = 0;
+    size_t capacity_ = 0;
+
+    void shrink(size_t n) noexcept {
+        while (size_ > n) std::destroy_at(data_ + --size_);
+    }
+    void release() noexcept {
+        clear();
+        if (data_) allocator_.deallocate(data_, capacity_);
+        data_ = nullptr;
+        capacity_ = 0;
+    }
+    void take(vector& other) noexcept {
+        data_ = other.data_;
+        size_ = other.size_;
+        capacity_ = other.capacity_;
+        other.data_ = nullptr;
+        other.size_ = other.capacity_ = 0;
+    }
+public:
+    vector() noexcept = default;
+    explicit vector(const allocator_type& allocator) noexcept : allocator_(allocator) {}
+    vector(const vector& other) : allocator_(other.allocator_.select_on_container_copy_construction()) {
+        assign(other.begin(), other.end());
+    }
+    vector(vector&& other) noexcept : allocator_(other.allocator_) { take(other); }
+    vector& operator=(const vector& other) {
+        if (this != &other) assign(other.begin(), other.end());
+        return *this;
+    }
+    vector& operator=(vector&& other) {
+        if (this == &other) return *this;
+        if (allocator_ == other.allocator_) {
+            release();
+            take(other);
+        } else {
+            assign(other.begin(), other.end());
+            other.clear();
+        }
+        return *this;
+    }
+    ~vector() { release(); }
+    allocator_type get_allocator() const noexcept { return allocator_; }
+    T* data() noexcept { return data_; }
+    const T* data() const noexcept { return data_; }
+    iterator begin() noexcept { return data_; }
+    const_iterator begin() const noexcept { return data_; }
+    iterator end() noexcept { return size_ ? data_ + size_ : data_; }
+    const_iterator end() const noexcept { return size_ ? data_ + size_ : data_; }
+    T& operator[](size_t i) noexcept { return data_[i]; }
+    const T& operator[](size_t i) const noexcept { return data_[i]; }
+    bool empty() const noexcept { return size_ == 0; }
+    size_t size() const noexcept { return size_; }
+    size_t capacity() const noexcept { return capacity_; }
+    size_t max_size() const noexcept { return static_cast<size_t>(__PTRDIFF_MAX__) / sizeof(T); }
+    void clear() noexcept { shrink(0); }
+    void reserve(size_t n) {
+        if (n <= capacity_) return;
+        if (n > max_size()) throw length_error("selected PMR vector capacity exceeds max_size");
+        T* next = allocator_.allocate(n);
+        const auto live = size_;
+        for (size_t i = 0; i != live; ++i) cx::rt::native_allocator_detail::construct(next + i, data_[i]);
+        release();
+        data_ = next;
+        size_ = live;
+        capacity_ = n;
+    }
+    void resize(size_t n) {
+        reserve(n);
+        shrink(n);
+        while (size_ < n) {
+            cx::rt::native_allocator_detail::construct(data_ + size_);
+            ++size_;
+        }
+    }
+    void assign(const T* first, const T* last) {
+        const auto n = first == last ? size_t(0) : static_cast<size_t>(last - first);
+        reserve(n);
+        clear();
+        while (size_ < n) {
+            cx::rt::native_allocator_detail::construct(data_ + size_, first[size_]);
+            ++size_;
+        }
+    }
+};
+namespace pmr {
+template<class T> using vector = std::vector<T, polymorphic_allocator<T>>;
+}
+}

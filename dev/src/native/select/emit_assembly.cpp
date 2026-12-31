@@ -119,7 +119,7 @@ void FunctionSelector::emit_assembly_effect(
 	using lowir::TypeKind;
 	const lowir::AssemblyTemplate& definition = program_.assembly->templates[plan->definition];
 	if (!out_->assembly)
-		out_->assembly.reset(new AssemblySites());
+		out_->assembly = std::make_shared<AssemblySites>();
 	const uint32_t site = static_cast<uint32_t>(out_->assembly->plans.size());
 	out_->assembly->plans.push_back(plan);
 	Inst& effect = plan->exit_operand == lowir::kNoId

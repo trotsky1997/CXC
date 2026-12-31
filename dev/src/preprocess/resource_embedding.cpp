@@ -2,9 +2,13 @@
 #include "preprocess/source/tu_dependency_facts.h"
 #include "preprocess/source/embedded_resource.h"
 
+#if __STDC_HOSTED__
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#include <cx/filesystem_path_native.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -16,7 +20,7 @@ namespace {
 
 #ifdef _WIN32
 const int kResourceFlags = O_RDONLY | O_BINARY;
-#else
+#elif __STDC_HOSTED__
 const int kResourceFlags = O_RDONLY | O_NONBLOCK;
 #endif
 
@@ -160,11 +164,72 @@ std::vector<PPToken> CopyTokens(const std::vector<PPToken>& tokens, TokenRange r
 
 bool ResourceSize(const std::string& path, uint64_t& size)
 {
+#if __STDC_HOSTED__
 	struct stat info;
 	if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
 		return false;
 	size = static_cast<uint64_t>(info.st_size);
+#else
+	cx_fs_info info{};
+	if (cx_fs_status(path.c_str(), path.size(), true, &info) != 0 || info.type != CX_FS_REGULAR)
+		return false;
+	size = info.size;
+#endif
 	return true;
+}
+
+// The full file is the invalidation unit, even for limit/offset and
+// __has_embed. Use the opened descriptor's identity and hand exactly
+// those bytes to tokenization. Larger inputs retain the streaming path
+// and can compile, but cannot produce reusable dependency evidence.
+bool ReadEmbedSnapshot(const std::string& path, uint64_t extent, std::string& snapshot,
+                       NativeTuDependencyFacts& facts)
+{
+    if (extent > 16u * 1024 * 1024)
+        return false;
+    std::string bytes(static_cast<std::size_t>(extent), '\0');
+#if __STDC_HOSTED__
+#ifdef _WIN32
+    // This identity must be volume/file-index based on Windows.
+    return false;
+#else
+    const int fd = open(path.c_str(), kResourceFlags);
+    if (fd < 0)
+        return false;
+    struct Close { int fd; ~Close() { close(fd); } } owner{fd};
+    struct stat st{};
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || static_cast<uint64_t>(st.st_size) != extent)
+        return false;
+    const uint64_t device = st.st_dev, inode = st.st_ino;
+    std::size_t at = 0;
+    while (at < bytes.size()) {
+        const auto n = read(fd, bytes.data() + at, bytes.size() - at);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return false;
+        at += static_cast<std::size_t>(n);
+    }
+    char trailing;
+    if (read(fd, &trailing, 1) != 0)
+        return false;
+#endif
+#else
+    cxc::support::NativeRegularInput input(path);
+    if (!input.file() || input.info().size != extent)
+        return false;
+    const uint64_t device = input.info().device, inode = input.info().inode;
+    char trailing;
+    if ((!bytes.empty() && std::fread(bytes.data(), 1, bytes.size(), input.file()) != bytes.size()) ||
+        std::fread(&trailing, 1, 1, input.file()) != 0 || !std::feof(input.file()) || std::ferror(input.file()))
+        return false;
+#endif
+#if !defined(_WIN32)
+    facts.content(device, inode, bytes);
+    facts.input(path, device, inode, true);
+    snapshot = std::move(bytes);
+    return true;
+#endif
 }
 
 struct DecimalByte
@@ -245,19 +310,28 @@ Preprocessor::EmbedOperand Preprocessor::parse_embed(const std::vector<PPToken>&
 	return result;
 }
 
-bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, uint64_t& size)
+bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, uint64_t& size, std::string& snapshot)
 {
+    const auto available = [&](const std::string& candidate) {
+        const bool found = ResourceSize(candidate, size);
+        if (dependency_facts_ && dependency_facts_->complete) {
+            dependency_facts_->probe(candidate, found);
+            if (found && !ReadEmbedSnapshot(candidate, size, snapshot, *dependency_facts_))
+                dependency_facts_->complete = false;
+        }
+        return found;
+    };
 	if (operand.name.find('\0') != std::string::npos)
 		return false;
 	if (operand.name.front() == '/')
-		return ResourceSize(path = operand.name, size);
+		return available(path = operand.name);
 	if (!operand.angle)
 	{
 		const std::string& current = source_.current_inclusion().entry_name();
 		const std::size_t slash = current.rfind('/');
 		path.assign(current, 0, slash == std::string::npos ? 0 : slash + 1);
 		path += operand.name;
-		if (ResourceSize(path, size))
+		if (available(path))
 			return true;
 	}
 	for (const std::string& directory : embed_paths_)
@@ -266,7 +340,7 @@ bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, ui
 		if (!path.empty() && path.back() != '/')
 			path.push_back('/');
 		path += operand.name;
-		if (ResourceSize(path, size))
+		if (available(path))
 			return true;
 	}
 	return false;
@@ -274,19 +348,22 @@ bool Preprocessor::find_embed(const EmbedOperand& operand, std::string& path, ui
 
 unsigned Preprocessor::has_embed(const std::vector<PPToken>& tokens, uint32_t location)
 {
-    if(dependency_facts_){dependency_facts_->resource_embed=true;dependency_facts_->complete=false;}
+    if (dependency_facts_) dependency_facts_->resource_embed = true;
 	const EmbedOperand operand = parse_embed(tokens, location);
-	std::string path;
+	std::string path, snapshot;
 	uint64_t size;
-	if (!operand.supported || !find_embed(operand, path, size))
+	if (!operand.supported || !find_embed(operand, path, size, snapshot)) {
+        // An unsupported operand or a failed search is not proof of absence.
+        if (dependency_facts_) dependency_facts_->complete = false;
 		return 0;
+    }
 	embed_dependencies_.emplace_back(std::move(path), in_system_header(location));
 	return operand.count(size) == 0 ? 2 : 1;
 }
 
 void Preprocessor::run_embed(const PPToken& directive)
 {
-    if(dependency_facts_){dependency_facts_->resource_embed=true;dependency_facts_->complete=false;}
+    if (dependency_facts_) dependency_facts_->resource_embed = true;
 	if (modes_.language == 0 && !allow_c_extension(directive.begin, CEdition::C23, "#embed is a C23 extension"))
 		throw PreprocessError(directive.begin, "#embed requires C23");
 
@@ -306,9 +383,9 @@ void Preprocessor::run_embed(const PPToken& directive)
 	const EmbedOperand operand = parse_embed(line_tokens_, directive.begin);
 	if (!operand.supported)
 		throw PreprocessError(directive.begin, "unsupported embed parameter");
-	std::string path;
+	std::string path, snapshot;
 	uint64_t size;
-	if (!find_embed(operand, path, size))
+	if (!find_embed(operand, path, size, snapshot))
 		throw PreprocessError(directive.begin, "embed resource not found");
 
 	size = operand.count(size);
@@ -319,15 +396,27 @@ void Preprocessor::run_embed(const PPToken& directive)
 		suffix = CopyTokens(line_tokens_, operand.range(Parameter::Suffix));
 	if (size != 0 || !prefix.empty())
 		source_.embed(std::unique_ptr<EmbeddedResource>(
-			new EmbeddedResource(path, operand.offset, size, directive.begin, std::move(prefix), std::move(suffix))));
+			new EmbeddedResource(path, operand.offset, size, directive.begin, std::move(prefix), std::move(suffix), std::move(snapshot))));
 	embed_dependencies_.emplace_back(std::move(path), in_system_header(directive.begin));
 }
 
 EmbeddedResource::EmbeddedResource(const std::string& path, uint64_t offset, uint64_t size, uint32_t location,
-	std::vector<PPToken> prefix, std::vector<PPToken> suffix)
-	: prefix_(std::move(prefix)), suffix_(std::move(suffix)), fd_(size == 0 ? -1 : open(path.c_str(), kResourceFlags)),
-	  unread_(size), location_(location)
+	std::vector<PPToken> prefix, std::vector<PPToken> suffix, std::string snapshot)
+	: prefix_(std::move(prefix)), suffix_(std::move(suffix)),
+#if __STDC_HOSTED__
+	  fd_(size == 0 || !snapshot.empty() ? -1 : open(path.c_str(), kResourceFlags)),
+#else
+	  input_(path, size != 0 && snapshot.empty()),
+#endif
+	  snapshot_(std::move(snapshot)), unread_(size), location_(location)
 {
+    if (!snapshot_.empty()) {
+        if (size && (offset > snapshot_.size() || size > snapshot_.size() - offset))
+            throw PreprocessError(location_, "inconsistent embed resource extent");
+        snapshot_cursor_ = static_cast<std::size_t>(offset);
+        return;
+    }
+#if __STDC_HOSTED__
 	if (size != 0 && fd_ < 0)
 		throw PreprocessError(location_, "cannot open embed resource");
 	if (size != 0 && offset != 0 && lseek(fd_, static_cast<off_t>(offset), SEEK_SET) == -1)
@@ -335,25 +424,43 @@ EmbeddedResource::EmbeddedResource(const std::string& path, uint64_t offset, uin
 		close(fd_);
 		throw PreprocessError(location_, "cannot seek in embed resource");
 	}
+#else
+	if (size != 0 && !input_.file())
+		throw PreprocessError(location_, "cannot open embed resource");
+	if (size != 0 && offset != 0 && (offset > 0x7fffffffffffffffULL ||
+		::cx_fseek64(input_.file(), static_cast<long long>(offset), SEEK_SET) != 0))
+		throw PreprocessError(location_, "cannot seek in embed resource");
+#endif
 }
 
 EmbeddedResource::~EmbeddedResource()
 {
+#if __STDC_HOSTED__
 	if (fd_ >= 0)
 		close(fd_);
+#endif
 }
 
 unsigned char EmbeddedResource::read_byte()
 {
+    if (!snapshot_.empty()) {
+        --unread_;
+        return static_cast<unsigned char>(snapshot_[snapshot_cursor_++]);
+    }
 	if (byte_cursor_ == bytes_buffered_)
 	{
 		const std::size_t count = static_cast<std::size_t>(std::min<uint64_t>(bytes_.size(), unread_));
+#if __STDC_HOSTED__
 		ssize_t received;
 		do
 		{
 			received = read(fd_, bytes_.data(), count);
 		} while (received < 0 && errno == EINTR);
 		if (received <= 0)
+#else
+		const auto received = std::fread(bytes_.data(), 1, count, input_.file());
+		if (received == 0)
+#endif
 			throw PreprocessError(location_, "cannot read embed resource");
 		bytes_buffered_ = static_cast<std::size_t>(received);
 		unread_ -= bytes_buffered_;

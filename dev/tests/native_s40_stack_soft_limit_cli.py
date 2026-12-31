@@ -66,7 +66,7 @@ def main():
     exe=out/"budget.app";facts=out/"link.json"
     run("link",[*flags,*objs,obj,"--linker=cxclinker","--link-facts",facts,"-o",exe],0)
     proof=json.loads(facts.read_text())["proof"]
-    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==1
+    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==4
     assert proof["sdkPlatformMembersSelected"]==(1 if a.installed else 0)
     assert proof["sdkOutputMembersSelected"]==1
     targets=[]

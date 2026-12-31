@@ -36,7 +36,8 @@ public:
     // Internal syntax-only subset: one named module interface followed by
     // named imports and namespace declarations. Does not return a TranslationUnit.
     // Unsupported forms fail; ordinary parse_translation_unit keeps its gate.
-    bool parse_module_intent_document(ModuleIntentDocument&, bool scan = false, bool provider = false);
+    bool parse_module_intent_document(ModuleIntentDocument&, bool scan = false, bool provider = false,
+                                      struct OrdinaryModuleSyntax* ordinary = nullptr);
 	void set_c_contract_default(bool enabled) { c_contract_by_default_ = enabled; }
 	void set_c_edition(CEdition edition)
 	{
@@ -476,6 +477,7 @@ private:
 	Expr* parse_unary_expression();
 	Expr* parse_postfix_expression();
 	Expr* parse_postfix_suffixes(Expr* expr);
+	Expr* parse_match_expression();
 	Expr* parse_primary_expression();
 	Expr* parse_requires_expression();
 	Expr* parse_constraint_expression(bool conjunction = false);

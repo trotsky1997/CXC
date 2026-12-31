@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual selected fixed array aggregate ABI and element lifetimes."""
+"""Selected fixed array ABI, lifetimes, equality and integral lexicographic ordering."""
 import argparse,json,os,re,subprocess,time
 from pathlib import Path
 
@@ -56,12 +56,26 @@ def main():
     assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
     assert proof["executableBytes"]==exe.stat().st_size and exe.read_bytes().startswith(b"\x7fELF")
     step("target",[exe],42)
-    for label in ("at_unavailable","get_unavailable","reverse_unavailable","comparison_unavailable","too_many"):
+    checked=out/"checked.obj";app=out/"checked.app"
+    step("at-compile",[*flags,"-c",fixture/"at.cpp","-o",checked],0)
+    step("at-link",[*flags,checked,"--linker=cxclinker","-o",app],0)
+    step("at-target",[app],42)
+    # The original get<0> case is now admitted. Preserve its exact input
+    # and test the first out-of-range index separately.
+    first=out/"first.obj";first_app=out/"first.app"
+    step("get-compile",[*flags,"-c",fixture/"get_unavailable.cpp","-o",first],0)
+    step("get-link",[*flags,first,"--linker=cxclinker","-o",first_app],0)
+    step("get-target",[first_app],1)
+    for label in ("at_unavailable","get_out_of_bounds","reverse_unavailable","comparison_unavailable","too_many"):
         obj=out/(label+".obj");diag=out/(label+".diagnostic.json")
-        step(label,[*flags,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)
+        # No implicit trapping fallback in the no-exception profile.
+        limited=["-fno-exceptions"] if label=="at_unavailable" else []
+        step(label,[*flags,*limited,f"--diagnostic-facts={diag}","-c",fixture/(label+".cpp"),"-o",obj],1)
         assert not obj.exists()
         d=json.loads(diag.read_text());assert not d["accepted"] and d["complete"]
         assert any(row["stage"]=="semantic" for row in d["diagnostics"]),d
+        if label=="comparison_unavailable":
+            assert any("comparison" in row["message"] for row in d["diagnostics"]),d
     strict=out/"strict.obj";safety=out/"strict.safety.jsonl";diag=out/"strict.diagnostic.json"
     step("strict-wrapper",[*flags,"--strict",f"--safety-report={safety}",f"--diagnostic-facts={diag}","-c",fixture/"strict_wrapper.cpp","-o",strict],1)
     assert not strict.exists()

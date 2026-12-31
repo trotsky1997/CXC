@@ -1,3 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/native_expected.hpp>
+
+// Owning alternatives use placement construction and propagate failures.
+// The standalone headers and no-exception profiles keep the trivial subset.
+#if defined(__cpp_exceptions) && __has_include(<cx/native_placement_new.hpp>)
+#include <cx/native_expected_owner.hpp>
+#endif

@@ -1,4 +1,5 @@
 #include "native/object/dwarf_scopes.h"
+#include <algorithm>
 #include "native/object/dwarf_format.h"
 
 namespace native {

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/type_traits_core.hpp>
+
+namespace std {
+// Selected unsigned integer overloads. Do not promote a signed argument
+// or count padding bits from a wider integer.
+template<class T> concept selected_unsigned_bits =
+    cx::rt::is_same<T,unsigned char>::value || cx::rt::is_same<T,unsigned short>::value ||
+    cx::rt::is_same<T,unsigned>::value || cx::rt::is_same<T,unsigned long>::value ||
+    cx::rt::is_same<T,unsigned long long>::value;
+template<selected_unsigned_bits T>
+constexpr T rotl(T bits,int shift) noexcept {
+    constexpr int width=sizeof(T)*8;
+    const int n=(shift%width+width)%width;
+    if(!n)return bits;
+    // In particular do not shift a promoted unsigned short as a signed int.
+    const auto value=static_cast<unsigned long long>(bits);
+    return static_cast<T>((value<<n)|(value>>(width-n)));
+}
+template<selected_unsigned_bits T>
+constexpr T rotr(T bits,int shift) noexcept {
+    return std::rotl(bits,-(shift%static_cast<int>(sizeof(T)*8)));
+}
+template<selected_unsigned_bits T>
+constexpr int popcount(T bits) noexcept {
+    int count=0;
+    while(bits!=0) {
+        bits=static_cast<T>(bits & (bits-1));
+        ++count;
+    }
+    return count;
+}
+}
+
+namespace std {
+template<selected_unsigned_bits T>
+constexpr int bit_width(T bits) noexcept {
+    int count=0;
+    while(bits){++count;bits=static_cast<T>(bits>>1);}
+    return count;
+}
+template<class To,class From> requires (sizeof(To)==sizeof(From) &&
+    __is_trivially_copyable(To) && __is_trivially_copyable(From))
+constexpr To bit_cast(const From& value) noexcept {return __builtin_bit_cast(To,value);}
+}

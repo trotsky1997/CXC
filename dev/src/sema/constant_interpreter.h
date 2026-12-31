@@ -422,16 +422,19 @@ private:
 	// ------------------------------------------------ calls and bodies
 	bool call(const syntax::CallExpr& expr, Result& result);
 	bool operator_call(const syntax::Expr& expr, Result& result);
+	bool operator_object(
+		const FunctionEntity* function, const syntax::Expr& expr, ConstPlace& object, uint32_t location);
 	bool user_literal(const syntax::LiteralExpr& expr, Result& result);
 	bool conversion_call(
 		const syntax::Expr& expr, const ExprFacts* facts, const FunctionEntity* function, Result& result);
 	bool call_value(const syntax::Expr& expr, ConstValue& out);
 	bool call_place(const syntax::Expr& expr, ConstPlace& out);
 	bool invoke(const FunctionEntity* function, const ConstPlace* object, const Argument* arguments, uint32_t count,
-		Result& result, uint32_t location);
+		Result& result, uint32_t location, const syntax::Expr* assignment_lhs = nullptr);
 	bool builtin(
 		const FunctionEntity* function, const Argument* arguments, uint32_t count, Result& result, uint32_t location);
-	bool bind_parameters(const FunctionEntity* function, const Argument* arguments, uint32_t count, uint32_t location);
+	bool bind_parameters(const FunctionEntity* function, const Argument* arguments, uint32_t count, uint32_t location,
+		const syntax::Expr* assignment_lhs = nullptr, ConstPlace* receiver = nullptr);
 	bool evaluable(const FunctionEntity* function, uint32_t location);
 	bool body(const FunctionEntity* function, Result& result, uint32_t location);
 	bool invoke_body(const FunctionEntity* function, const ConstPlace* object, size_t first_local, Result& result,

@@ -147,6 +147,34 @@ inline bool emit_link_facts(std::ostream& out, RelocationDevice requested,
                << ",\"runtimeThreadStateTls\":" << (stats.runtime.thread_state_tls?"true":"false")
                << ",\"runtimeMappedAllocation\":" << (stats.runtime.mapped_allocation?"true":"false")
                << ",\"runtimeWorkerLease\":" << (stats.runtime.worker_lease?"true":"false");
+        if (!stats.shared.providers.empty()) {
+            out << ",\"sharedReadback\":" << (stats.shared.readback?"true":"false")
+                << ",\"sharedRuntimePath\":";
+            write_string(out,stats.shared.runtime_path);
+            out << ",\"sharedLibraries\":[";
+            bool first=true;
+            for (const auto& lib : stats.shared.providers) {
+                if (!first) out.put(',');
+                first=false;
+                out << "{\"path\":"; write_string(out,lib.path);
+                out << ",\"soname\":"; write_string(out,lib.soname);
+                out << ",\"sha256\":"; write_string(out,lib.sha256);
+                out << ",\"bytes\":"; write_count(out,lib.bytes);
+                out << ",\"exports\":"; write_count(out,lib.exports);
+                out.put('}');
+            }
+            out << "],\"sharedImports\":[";
+            first=true;
+            for (const auto& fn : stats.shared.functions) {
+                if (!first) out.put(',');
+                first=false;
+                out << "{\"name\":"; write_string(out,fn.name);
+                out << ",\"version\":"; write_string(out,fn.version);
+                out << ",\"provider\":"; write_count(out,fn.provider);
+                out.put('}');
+            }
+            out.put(']');
+        }
         struct Field {const char* name;uint64_t count;};
         const Field fields[]={
             {"objects",stats.objects},{"archiveInputs",stats.archive_inputs},

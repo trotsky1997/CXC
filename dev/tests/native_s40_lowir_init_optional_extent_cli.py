@@ -46,17 +46,22 @@ def main():
     for l in q.stdout.decode().splitlines():
         fields=l.split()
         if len(fields)==8 and fields[3]=="OBJECT" and fields[4]=="GLOBAL" and fields[-1] in (
-            "lowir_init_record_extent","lowir_init_record_alignment","lowir_scalar_optional_extent"):
+            "lowir_owned_record_extent","lowir_init_record_extent","lowir_init_record_alignment","lowir_scalar_optional_extent"):
             symbols[fields[-1]]=int(fields[2])
-    assert len(symbols)==3,symbols
+    assert len(symbols)==4,symbols
     result["physical"]=symbols
-    if symbols["lowir_init_record_extent"]<=64 and symbols["lowir_init_record_alignment"]<=16:
-        save("actual-record-fits");print(json.dumps(result));return 2
-    q=compile("negative")
-    if q.returncode==0:save("unexpected-record-optional-accepted");print(json.dumps(result));return 2
-    d=json.loads((out/"negative.diagnostics.json").read_text())
-    rows=d["diagnostics"]
-    assert any(r["message"]=="static assertion failed" and r["location"]["file"].endswith("/cx/native_optional.hpp")
-               and r["location"]["line"]==39 for r in rows),rows
+    extent=symbols["lowir_init_record_extent"]
+    align=symbols["lowir_init_record_alignment"]
+    assert 0<extent<=1024 and 0<align<=16
+    assert symbols["lowir_owned_record_extent"]==extent+align
+    header=sdk/"sysroot/usr/lib/cxc/freestanding-memory/include/cx/native_optional.hpp"
+    checks=[i for i,line in enumerate(header.read_text().splitlines(),1) if "static_assert(sizeof(T)" in line]
+    assert len(checks)==1
+    for stem in ("negative","overaligned"):
+        q=compile(stem)
+        if q.returncode==0:save("unexpected-"+stem+"-accepted");print(json.dumps(result));return 2
+        rows=json.loads((out/(stem+".diagnostics.json")).read_text())["diagnostics"]
+        assert any(r["message"]=="static assertion failed" and Path(r["location"]["file"]).resolve()==header.resolve()
+                   and r["location"]["line"]==checks[0] for r in rows),rows
     save("accepted-boundary");print(json.dumps(result));return 0
 if __name__=="__main__":raise SystemExit(main())

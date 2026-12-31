@@ -86,6 +86,7 @@ static_assert(sizeof(void*) == 4 || sizeof(CompoundItems) == sizeof(Slice<Stmt*>
 
 struct ExpressionStmt : Stmt
 {
+	bool contract_assertion = false;
 	Expr* expression;
 };
 

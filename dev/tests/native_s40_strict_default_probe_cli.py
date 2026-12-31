@@ -7,7 +7,7 @@ from pathlib import Path
 from native_s40_check import require
 from native_s40_current_posttoken_weak_exact_roles import Elf, exact_body
 from native_s40_strict_check import StrictCheck
-from native_s40_strict_reference_cast_cli import REFUSED, unit
+from native_s40_strict_reference_cast_cli import REFUSED, unit, utility_header
 
 
 OBSERVER = "template<class U> void receive(const U&);"
@@ -41,13 +41,13 @@ int main() {
 
 
 def main():
-    check = StrictCheck(__doc__)
+    parser = StrictCheck.parser(__doc__)
+    parser.add_argument("--before-pair", action="store_true", help="Verify the SDK4/5 one-refusal gate")
+    args = parser.parse_args()
+    check = StrictCheck(__doc__, args)
     ordinary(check)
-    _, summary, rows = check.compile_source("sdk", "#include <cx/utility_core.hpp>\nint main(){return 42;}", REFUSED)
-    require(len(rows) == 1 and Path(rows[0]["file"]).resolve() == check.headers / "cx/utility_core.hpp"
-            and rows[0]["line"] == 68 and rows[0]["message"] == REFUSED, rows)
-    if check.sysroot:
-        require(summary["sdkHeaderInputs"] == 13, "installed utility header inputs")
+    remaining = [68] if args.before_pair else []
+    utility_header(check, remaining)
 
     required = (check.headers / "cx/type_traits_core.hpp",)
     baseline, control, _ = check.compile_source("control", unit(""), required=required)
@@ -144,7 +144,7 @@ def main():
     require(any(Path(r["file"]).resolve() == check.work / "grouped.cpp" and r["line"] == 4
                 and r["message"] == REFUSED for r in rows), "grouped probe admitted")
     print(f"Native default probe checks passed, {len(bad)+len(uses)+3} targeted refusals, "
-          "ordinary and Strict targets returned 42, utility_core.hpp refusal at line 68")
+          f"ordinary and Strict targets returned 42, remaining utility_core.hpp lines {remaining}")
 
 
 if __name__ == "__main__":

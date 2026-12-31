@@ -1,3 +1,4 @@
+#include "sema/ordinary_module_events.h"
 #include "sema/analyzer.h"
 
 #include <cstdint>
@@ -991,7 +992,10 @@ LookupResult Analyzer::global_allocation_functions(const Identifier* key)
 	// <new>'s operator new); elsewhere those declared before (3.4.1p7: a
 	// non-template class member's noexcept-specification, evaluated
 	// later).
-	if (lexical_limit_)
+	// The allocation operators reachable in an imported template's
+	// definition may be private to that provider. A lookup in just
+	// the current namespace view would drop those candidates.
+	if (lexical_limit_ || (ordinary_module_ && names_.limit() <= ordinary_module_->last_closed_ordinal))
 		return names_.qualified(graph_.global, key, LookupFilter::Ordinary);
 	const uint32_t limit = names_.limit();
 	names_.set_limit(NameLookup::kNoLimit);
@@ -1516,7 +1520,8 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
     // [dcl.init.general]: each supplied aggregate element is copy-
     // initialized, in sequence; omitted elements use their default
     // member initializer or value-initialization. This finite route has
-    // only ordinary flat arithmetic fields and no default-member init.
+    // ordinary scalar and class members. Omitted elements reuse the aggregate
+    // default-member analysis and lowering, in declaration order.
     // No brace elision, reference lifetime extension, or narrowing rule.
     // These observers only read existing facts on the hard-error
     // routes below. Never complete/lay out a class to print a note.
@@ -1556,7 +1561,7 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
         if(shown<init.arguments.size)note+="; omittedArguments="+std::to_string(init.arguments.size-shown);
     };
     const auto field_error=[&](const DataMember* member,uint32_t index,bool structural) {
-        const char* message="Native parenthesized aggregate requires ordinary public nonoverlapping arithmetic fields";
+        const char* message="Native parenthesized aggregate requires ordinary public nonoverlapping scalar or class fields";
         if(imaginary_trait()) {
             std::string note=trait_context();
             const Entity* variable=member->variable;
@@ -1635,13 +1640,18 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
             if(entity->member_count>64)note+="over-64-members,";
             append_arguments(note);
             throw SemanticError(location!=0?location:substitution_location_,
-                "Native parenthesized aggregate requires 1 to 64 flat arithmetic fields",note);
+                "Native parenthesized aggregate requires 1 to 64 direct aggregate members",note);
         }
-        error(location,"Native parenthesized aggregate requires 1 to 64 flat arithmetic fields");
+        error(location,"Native parenthesized aggregate requires 1 to 64 direct aggregate members");
     }
     if(init.arguments.size>entity->member_count) {
         substitution_error(location,"too many parenthesized initializers for the aggregate");return;
     }
+    // Retain only the successfully typed actual arguments for the existing
+    // ordinary aggregate field-store sequence. Do not change written syntax.
+    auto* list=static_cast<syntax::BracedInitList*>(arena_.allocate(sizeof(syntax::BracedInitList),alignof(syntax::BracedInitList)));
+    *list=syntax::BracedInitList();
+    list->kind=syntax::ExprKind::BracedInit;list->location=location;list->elements=init.arguments;
     uint32_t count=0;
     for(const auto* member=entity->members;member;member=member->next) {
         if(!member->variable||member->variable->kind!=EntityKind::Variable||
@@ -1649,12 +1659,30 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
             field_error(member,count,true);
         const auto* variable=static_cast<const VariableEntity*>(member->variable);
         const auto* field=variable->type;
-        if(!field||field->kind!=TypeKind::Fundamental||!IsArithmetic(field)||field->is_reference()||
+        ClassEntity* object=field&&field->unqualified->kind==TypeKind::Class?ObjectClass(field):nullptr;
+        if(!field||(!IsScalar(field)&&!object)||field->kind==TypeKind::MemberPointer||field->is_reference()||
            (field->cv&(kAtomic|kVolatile))||!variable->name)
             field_error(member,count,false);
-        if(variable->member_initializer)
-            error(location,"Native parenthesized aggregate default member initializers are outside this finite scope");
-        if(count<init.arguments.size) {
+        // A supplied expression suppresses the declaration's initializer,
+        // including deferred template instantiation and its throwing effects.
+        if(count>=init.arguments.size) {
+            if(!aggregate_default_member(member)&&object)
+                value_initialize(object,location);
+            if(failed())return;
+        } else if(object) {
+            // Exactly one expression copy-initializes this class member.
+            // The existing aggregate path records conversions and the
+            // selected copy/move operation for both traits and lowering.
+            if(!init.arguments[count]||init.arguments[count]->kind==syntax::ExprKind::BracedInit)
+                error(location,"Native parenthesized aggregate requires expression initializers");
+            uint32_t next=count;
+            const auto* saved=aggregate_arguments_;
+            aggregate_arguments_=list;
+            aggregate_element(*list,next,field,scope);
+            aggregate_arguments_=saved;
+            if(failed())return;
+            if(next!=count+1)error(location,"parenthesized class member consumed the wrong number of operands");
+        } else {
             const auto* expression=init.arguments[count];
             if(!expression||expression->kind==syntax::ExprKind::BracedInit)
                 error(location,"Native parenthesized aggregate requires expression initializers");
@@ -1663,21 +1691,16 @@ void Analyzer::initialize_flat_parenthesized_aggregate(
             const auto* source=facts->type;
             const auto* sequence=convert(*expression,field,false);
             if(!sequence||failed())return;
-            if(!source||source->kind!=TypeKind::Fundamental||!IsArithmetic(source)||
+            if(!source||!IsScalar(source)||source->kind==TypeKind::MemberPointer||
                sequence->form!=ConversionForm::Standard||sequence->constructor||sequence->argument||sequence->after||
                sequence->ambiguous||!sequence->result||!sequence->result->unqualified||
                sequence->result->unqualified->canonical!=field->unqualified->canonical)
-                error(location,"Native parenthesized aggregate supports standard arithmetic field conversions only");
+                error(location,"Native parenthesized aggregate supports standard scalar field conversions only");
         }
         ++count;
     }
     if(count!=entity->member_count)
         error(location,"Native parenthesized aggregate member extent mismatch");
-    // Retain only the successfully typed actual arguments for the existing
-    // ordinary aggregate field-store sequence. Do not change written syntax.
-    auto* list=static_cast<syntax::BracedInitList*>(arena_.allocate(sizeof(syntax::BracedInitList),alignof(syntax::BracedInitList)));
-    *list=syntax::BracedInitList();
-    list->kind=syntax::ExprKind::BracedInit;list->location=location;list->elements=init.arguments;
     new_facts(*list,type->unqualified,ValueCategory::PRValue);
     init.parenthesized_aggregate=list;
 }

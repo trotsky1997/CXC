@@ -9,6 +9,8 @@ import re
 import subprocess
 import time
 
+from native_s40_string_contract import selected_archives, string_inputs
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -58,19 +60,8 @@ def main():
     selected = json.loads(run("inspect-runtime", [*inspect, "--component", "freestanding-runtime"], 0)[0].stdout)
     assert default["selectedComponents"] == ["core"] and "freestanding-string" not in default["components"]
     assert default["work"]["stringHeaderFiles"] == default["work"]["stringHeaderBytes"] == 0
-    assert set(selected["selectedComponents"]) == {"core", "freestanding-errno", "freestanding-stdio",
-            "freestanding-headers", "freestanding-cstdlib", "freestanding-output", "freestanding-string",
-            "freestanding-functional", "freestanding-vector"}, selected
+    expected = {str(path) for path in string_inputs(sdk, selected)}
     report = selected["components"]["freestanding-string"]
-    root = sdk / "sysroot/usr/lib/cxc/freestanding-string/include"
-    expected = {str(root / h) for h in (
-        "string", "cx/string.hpp", "cx/native_char_string.hpp",
-        "cx/owned_char_storage.hpp", "cx/char_traits_core.hpp", "cx/base64_bytes_core.hpp")}
-    assert report["kind"] == "native-freestanding-char-string-headers", report
-    assert report["scope"] == "native-owned-char-string-v1" and report["available"] is True
-    assert report["includePath"] == str(root) and report["headerFiles"] == 6
-    assert report["headerExtentBytes"] == sum(Path(h).stat().st_size for h in expected)
-    assert selected["work"]["stringHeaderFiles"] == 6 and selected["work"]["stringHeaderBytes"] == 0
 
     obj, app = out / "witness.obj", out / "witness.app"
     typed, deps, facts = out / "typed.json", out / "deps.json", out / "link.json"
@@ -87,9 +78,7 @@ def main():
     run("internal-link", [*base, "--linker=cxclinker", "--link-facts", facts, obj, "-o", app], 0)
     proof = json.loads(facts.read_text())["proof"]
     assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
-    assert proof["sdkCstdlibMembersDecoded"] == 3 and proof["sdkCstdlibMembersSelected"] >= 1, proof
-    assert proof["sdkRuntimeMembersDecoded"] == proof["sdkRuntimeMembersSelected"] == 2, proof
-    assert proof["sdkOutputMembersDecoded"] == proof["sdkOutputMembersSelected"] == 1, proof
+    selected_archives(selected, proof)
     assert proof["executableBytes"] == app.stat().st_size
     assert obj.read_bytes()[:6] == app.read_bytes()[:6] == b"\x7fELF\x02\x01"
     result, raw = run("actual-target", [app], 42, "execve,execveat,connect,mmap,munmap,write")
@@ -110,8 +99,27 @@ def main():
             unmaps += 1
     assert maps == unmaps and maps > 0 and not active, (maps, unmaps, active, raw)
 
+    # Preserve the original wide-string fixture and validate the new
+    # selected specialization through ordinary compilation, link and run.
+    for name, status in (("unsupported_wide", 0), ("code_units", 42)):
+        unit = fixture / (name + ".cpp")
+        unit_obj, unit_image = out / (name + ".obj"), out / (name + ".app")
+        inputs, linked = out / (name + ".deps.json"), out / (name + ".link.json")
+        run(name, [*base, "--dependency-facts=" + str(inputs), "-c", unit, "-o", unit_obj], 0)
+        dep = json.loads(inputs.read_bytes())
+        paths = {row["path"] for row in dep["inputs"]}
+        assert dep["accepted"] and dep["complete"] and dep["source"] == str(unit)
+        assert dep["objectBytes"] == unit_obj.stat().st_size and expected <= paths
+        assert all(path == str(unit) or Path(path).is_relative_to(sdk / "sysroot") for path in paths)
+        run(name + "-link", [*base, "--linker=cxclinker", "--link-facts", linked, unit_obj, "-o", unit_image], 0)
+        link = json.loads(linked.read_bytes())["proof"]
+        assert link["accepted"] and link["validatedInputs"] and link["validatedImage"]
+        assert link["executableBytes"] == unit_image.stat().st_size
+        actual, _ = run(name + "-run", [unit_image], status)
+        assert not actual.stdout and not actual.stderr
+
     invalid = {}
-    for name in ("unsupported_wide", "unsupported_constexpr"):
+    for name in ("unsupported_allocator", "unsupported_constexpr"):
         bad = fixture / (name + ".cpp")
         bad_obj, diag = out / (name + ".obj"), out / (name + ".diag.json")
         run(name, [*base, "--diagnostic-facts=" + str(diag), "-c", bad, "-o", bad_obj], 1)

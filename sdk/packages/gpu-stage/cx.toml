@@ -27,7 +27,6 @@ sources = [
   "dev/src/gpu_compile/native_source_positions_gpu.cpp",
   "dev/src/gpu_compile/semantic_type_query_columns.cpp",
   "dev/src/gpu_compile/resident_lowir_analysis_jobs.cpp",
-  "dev/src/gpu_compile/native_archive_resolution.cpp",
   "dev/src/gpu_compile/resident_stage_dependencies.cpp",
   "dev/src/gpu_compile/qualified_type_queries.cpp",
   "dev/src/gpu_compile/aarch64_shift_leaf.cpp",
@@ -36,6 +35,12 @@ sources = [
   "dev/src/gpu_compile/native_utf8_columns_cpu.cpp",
   "dev/src/gpu_compile/native_numeric_token_runs_cpu.cpp",
   "dev/src/gpu_compile/native_raw_literal_regions_cpu.cpp",
+  "dev/src/native/link/coff_pe_link.cpp",
+  "dev/src/native/image/pe_executable.cpp",
+  "dev/src/native/image/pe_imports.cpp",
+  "dev/src/gpu_compile/elf_lowir_leaf.cpp",
+  "dev/src/gpu_compile/elf_direct_forward_call.cpp",
+  "dev/src/gpu_compile/direct_call_codegen.cpp",
 ]
 
 [native.common]

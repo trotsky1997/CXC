@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/native_map.hpp>
+#include <iterator>
 
 namespace std {
 // Finite selected node-owning ordered unique set; actual shared AVL link
 // machinery and typed allocator guard, no dummy mapped value or flat
-// relocation of keys. No multiset, node transfer or arbitrary allocator.
+// relocation of keys. No cross-type merge or arbitrary allocator.
+template<class Key,class Compare,class Allocator> class multiset;
 template<class Key,class Compare=less<Key>,class Allocator=allocator<Key>>
 class set {
 public:
@@ -51,10 +53,14 @@ private:
         // Constructor rollback is the genuine shared linked raw guard.
         // No parent/child link or size is changed before full key lifetime.
         node* created=cx::detail::linked::create<node>(std::forward<K>(key));
+        attach(position,created);
+        return created;
+    }
+    void attach(const spot& position,link* created) noexcept{
+        created->left=nullptr;created->right=nullptr;created->height=1;
         created->parent=position.parent;
         if(position.left)position.parent->left=created;else position.parent->right=created;
         ++size_;cx::rt::native_map_detail::rebalance(position.parent);
-        return created;
     }
     link* bound(const Key& key,bool upper)const{
         link* p=header_.left;link* result=sentinel();unsigned steps=0;
@@ -86,6 +92,17 @@ private:
     };
 public:
     using iterator=cursor;using const_iterator=cursor;
+    using reverse_iterator=std::reverse_iterator<iterator>;
+    using const_reverse_iterator=std::reverse_iterator<const_iterator>;
+private:
+    template<class,class,class> friend class multiset;
+    template<class K> iterator insert_equivalent(K&& key) {
+        auto* after=bound(key,true);
+        const bool left=!after->left;
+        auto* parent=left?after:cx::rt::native_map_detail::maximum(after->left);
+        return iterator(add(spot{parent,nullptr,left},std::forward<K>(key)));
+    }
+public:
     set()=default;
     explicit set(const Compare& compare):compare_(compare){}
     set(initializer_list<Key> init,const Compare& compare=Compare()):compare_(compare){
@@ -121,6 +138,12 @@ public:
     iterator end()const noexcept{return iterator(sentinel());}
     const_iterator cbegin()const noexcept{return begin();}
     const_iterator cend()const noexcept{return end();}
+    reverse_iterator rbegin()noexcept{return reverse_iterator(end());}
+    const_reverse_iterator rbegin()const noexcept{return const_reverse_iterator(end());}
+    const_reverse_iterator crbegin()const noexcept{return const_reverse_iterator(end());}
+    reverse_iterator rend()noexcept{return reverse_iterator(begin());}
+    const_reverse_iterator rend()const noexcept{return const_reverse_iterator(begin());}
+    const_reverse_iterator crend()const noexcept{return const_reverse_iterator(begin());}
     bool empty()const noexcept{return size_==0;}
     size_type size()const noexcept{return size_;}
     size_type max_size()const noexcept{return cx::detail::linked::max_nodes<node>();}
@@ -143,6 +166,41 @@ public:
     template<class... Args>pair<iterator,bool> emplace(Args&&... args){
         Key staged(std::forward<Args>(args)...);return insert(std::move(staged));
     }
+private:
+    template<class K>iterator insert_at(const_iterator hint,K&& key){
+        bool left=false;
+        auto* parent=cx::rt::native_map_detail::hinted_parent(sentinel(),hint.position_,left,
+            [&](link* p){return compare_(key,element(p));},
+            [&](link* p){return compare_(element(p),key);});
+        if(!parent)return insert(std::forward<K>(key)).first;
+        const spot position{parent,nullptr,left};
+        return iterator(add(position,std::forward<K>(key)));
+    }
+public:
+    iterator insert(const_iterator hint,const Key& key){return insert_at(hint,key);}
+    iterator insert(const_iterator hint,Key&& key){return insert_at(hint,std::move(key));}
+    template<class... Args>iterator emplace_hint(const_iterator hint,Args&&... args){
+        Key staged(std::forward<Args>(args)...);
+        return insert_at(hint,std::move(staged));
+    }
+    // The two containers have the same node type and interchangeable
+    // std::allocator storage. Search with the destination comparator
+    // before unlinking, so a throw cannot strand the current node.
+    void merge(set& source){
+        if(this==&source)return;
+        auto pos=source.begin();
+        while(pos!=source.end()){
+            link* current=pos.position_;
+            ++pos;
+            const auto target=locate(element(current));
+            if(target.existing)continue;
+            if(size_==max_size())throw bad_array_new_length{};
+            cx::rt::native_map_detail::detach(current);
+            --source.size_;
+            attach(target,current);
+        }
+    }
+    void merge(set&& source){merge(source);}
     iterator erase(const_iterator where)noexcept {
         link* p=where.position_;
         if(!p||!p->height)__builtin_trap();
@@ -179,6 +237,53 @@ public:
             if(*i<*j)return true;if(*j<*i)return false;++i;++j;
         }
         return i==a.end()&&j!=b.end();
+    }
+};
+
+template<class Key,class Compare=less<Key>,class Allocator=allocator<Key>>
+class multiset : private set<Key,Compare,Allocator> {
+    using tree=set<Key,Compare,Allocator>;
+public:
+    using key_type=Key;using value_type=Key;using key_compare=Compare;
+    using allocator_type=Allocator;using size_type=size_t;using difference_type=ptrdiff_t;
+    using iterator=typename tree::iterator;using const_iterator=typename tree::const_iterator;
+    using tree::begin;using tree::end;using tree::cbegin;using tree::cend;
+    using tree::size;using tree::empty;using tree::clear;using tree::contains;
+    using tree::key_comp;using tree::get_allocator;using tree::max_size;
+    using tree::lower_bound;using tree::upper_bound;using tree::equal_range;
+    multiset()=default;
+    explicit multiset(const Compare& compare):tree(compare){}
+    multiset(initializer_list<Key> init,const Compare& compare=Compare()):tree(compare) {
+        for(const auto& value:init)insert(value);
+    }
+    multiset(const multiset& other):tree(other.key_comp()) {
+        for(const auto& value:other)insert(value);
+    }
+    multiset(multiset&&)=default;
+    multiset& operator=(multiset&&)=default;
+    multiset& operator=(const multiset& other) {
+        if(this!=&other)*this=multiset(other);
+        return *this;
+    }
+    iterator insert(const Key& key){return this->insert_equivalent(key);}
+    iterator insert(Key&& key){return this->insert_equivalent(std::move(key));}
+    template<class... Args> iterator emplace(Args&&... args) {
+        return insert(Key(std::forward<Args>(args)...));
+    }
+    iterator find(const Key& key)const {
+        auto it=lower_bound(key);
+        return it!=end()&&!this->compare_(key,*it)?it:end();
+    }
+    size_type count(const Key& key)const {
+        auto range=equal_range(key);size_type n=0;
+        for(auto it=range.first;it!=range.second;++it)++n;
+        return n;
+    }
+    iterator erase(const_iterator it)noexcept{return tree::erase(it);}
+    iterator erase(const_iterator first,const_iterator last)noexcept{return tree::erase(first,last);}
+    size_type erase(const Key& key) {
+        const auto prior=size();auto range=equal_range(key);
+        tree::erase(range.first,range.second);return prior-size();
     }
 };
 }

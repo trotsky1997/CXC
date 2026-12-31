@@ -1,4 +1,5 @@
 #include "sema/native_module_import.h"
+#include "sema/ordinary_module_events.h"
 #include "driver/native_module_bmi.h"
 #include "native/link/runtime_library.h"
 #include "sema/analyzer.h"
@@ -179,7 +180,14 @@ void Analyzer::analyze(const syntax::TranslationUnit& unit,
         imported_calls->clear();imported_bindings->clear();
         predeclare_native_imports(*imports,*imported_bindings,scope);
     }
-	declarations(unit.declarations, scope);
+    if(ordinary_module_) {
+        uint32_t index=0;
+        for(const auto* d:unit.declarations) {
+            ordinary_module_->boundary(index++,graph_);
+            declaration(*d,scope);
+        }
+        ordinary_module_->boundary(index,graph_);
+    } else declarations(unit.declarations, scope);
 	if (c_source_)
 	{
 		finish_c_tentative_definitions();
@@ -446,6 +454,8 @@ void Analyzer::declarations(const syntax::Slice<syntax::Decl*>& list, Scope* sco
 
 void Analyzer::declaration(const syntax::Decl& decl, Scope* scope)
 {
+    OrdinaryModuleEvents::Frame frame(ordinary_module_ && scope->kind==ScopeKind::Namespace
+                                      ? ordinary_module_ : nullptr,decl);
 	check_stack(decl.location);
 	switch (decl.kind)
 	{
@@ -968,6 +978,8 @@ void Analyzer::introduce(Binding* target, Scope* scope, uint32_t location)
 	// The declaration a using-declaration introduces has the same entity and
 	// prints as the declaration it names (7.3.3p1).
 	Scope* where = declaration_scope(scope);
+    if(ordinary_module_ && where->kind==ScopeKind::Namespace)
+        ordinary_module_->introduce(*where,*target,location);
 	check_template_parameter_name(scope, target->name, location);
 	if (const NameEntry* entry = names_.find(where, target->name))
 	{
@@ -1217,7 +1229,16 @@ void Analyzer::template_parameters(const syntax::TemplateParameterList& list, Sc
 			own->dumped = false;
 			std::vector<TemplateParameterEntity*> inner;
 			template_parameters(*parameter->parameters, own, false, &inner, base_depth >= 0 ? base_depth + 1 : -1);
-			own_head = template_head(*parameter->parameters, own, inner);
+			auto* nested = template_head(*parameter->parameters, own, inner);
+			if (parameter->key == TokenKind::KW_CONCEPT || parameter->key == TokenKind::KW_AUTO)
+			{
+				if (cxx_edition_ < 26 || parameter->pack || parameter->default_type ||
+					parameter->default_value || !nested->count || HasTypeConstraints(*parameter->parameters))
+					error(parameter->location, "unsupported concept or variable template parameter head");
+				nested->target = parameter->key == TokenKind::KW_CONCEPT
+					? TemplateTarget::Concept : TemplateTarget::Variable;
+			}
+			own_head = nested;
 		}
 		const Identifier* name = parameter->name;
 		const Type* value_type = nullptr;

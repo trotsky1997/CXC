@@ -137,7 +137,7 @@ public:
 
     friend bool operator==(const recursive_directory_iterator& a,const recursive_directory_iterator& b)noexcept{
         if(a.ended()||b.ended())return a.ended()&&b.ended();
-        return a.state_==b.state_;
+        return a.state_.get()==b.state_.get();
     }
 };
 
@@ -145,7 +145,9 @@ inline recursive_directory_iterator begin(recursive_directory_iterator value)noe
 inline recursive_directory_iterator end(const recursive_directory_iterator&)noexcept{return {};}
 }
 
+#if !defined(CX_NATIVE_SELECTED_DIRECTORY)
 namespace std::ranges {
 template<>inline constexpr bool enable_borrowed_range<std::filesystem::recursive_directory_iterator> = true;
 template<>inline constexpr bool enable_view<std::filesystem::recursive_directory_iterator> = true;
 }
+#endif

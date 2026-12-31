@@ -37,7 +37,7 @@ exe=d/'actual-filesystem-path';linkfacts=d/'actual-filesystem-path.link.json'
 run('link',[*base,'--linker=cxclinker','--link-facts',linkfacts,obj,'-o',exe])
 proof=json.loads(linkfacts.read_text())['proof'];assert proof['accepted'] and proof['validatedInputs'] and proof['validatedImage']
 assert proof['sdkFsPathsArchive']==str(selected/'libcxrt-fs-paths.a')
-assert proof['sdkFsPathsMembersDecoded']==proof['sdkFsPathsMembersSelected']==2
+assert proof['sdkFsPathsMembersDecoded']==4 and proof['sdkFsPathsMembersSelected']==2
 assert proof['sdkSystemErrorMembersDecoded']==proof['sdkSystemErrorMembersSelected']==1
 assert proof['sdkStdexceptMembersDecoded']==proof['sdkStdexceptMembersSelected']==1
 seen['link']['proof']=proof;save()

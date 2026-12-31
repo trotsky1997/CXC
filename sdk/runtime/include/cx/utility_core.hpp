@@ -54,6 +54,11 @@ constexpr void swap(T& left,T& right) noexcept
 }
 
 namespace pair_detail {
+// Internal node construction for a missing map key. This tag keeps
+// pair(key) ill-formed and avoids a temporary mapped object.
+struct default_mapped_t {};
+struct mapped_args_t {};
+
 // The default form is implicit only if both elements accept an empty
 // initializer list in a copy-initialization context. Never define or
 // evaluate the observation function.
@@ -76,6 +81,21 @@ template<class First, class Second> struct pair {
         requires (__is_constructible(First) && __is_constructible(Second))
         :first(),second() {}
 
+    template<class A>
+    constexpr explicit pair(pair_detail::default_mapped_t, A&& a)
+        requires (__is_constructible(First,A) && __is_constructible(Second) &&
+                  !__reference_constructs_from_temporary(First,A&&))
+        :first(cx::rt::forward<A>(a)),second() {}
+
+    // A missing map node constructs both members in their final
+    // storage. Multiple mapped arguments never materialize a temporary.
+    template<class A,class... Args>
+    constexpr explicit pair(pair_detail::mapped_args_t, A&& a,Args&&... args)
+        requires (sizeof...(Args)>1 && __is_constructible(First,A&&) &&
+                  __is_constructible(Second,Args&&...) &&
+                  !__reference_constructs_from_temporary(First,A&&))
+        :first(cx::rt::forward<A>(a)),second(cx::rt::forward<Args>(args)...) {}
+
     template<class A=First,class B=Second>
     constexpr explicit(!__is_convertible(A,First) || !__is_convertible(B,Second))
     pair(A&& a,B&& b)
@@ -83,6 +103,57 @@ template<class First, class Second> struct pair {
                   !__reference_constructs_from_temporary(First,A&&) &&
                   !__reference_constructs_from_temporary(Second,B&&))
         :first(cx::rt::forward<A>(a)),second(cx::rt::forward<B>(b)) {}
+
+    // Cross-type value pairs, including null and cv pointer conversions.
+    // Leave same-type special members implicit. No reference into a
+    // source pair is retained when the source lifetime ends.
+    template<class A,class B>
+    constexpr explicit(!__is_convertible(const A&,First) || !__is_convertible(const B&,Second))
+    pair(const pair<A,B>& source)
+        requires ((!is_same<A,First>::value || !is_same<B,Second>::value) &&
+                  !is_reference<First>::value && !is_reference<Second>::value &&
+                  __is_constructible(First,const A&) && __is_constructible(Second,const B&))
+        :first(source.first),second(source.second) {}
+
+    template<class A,class B>
+    constexpr explicit(!__is_convertible(A&&,First) || !__is_convertible(B&&,Second))
+    pair(pair<A,B>&& source)
+        requires ((!is_same<A,First>::value || !is_same<B,Second>::value) &&
+                  !is_reference<First>::value && !is_reference<Second>::value &&
+                  __is_constructible(First,A&&) && __is_constructible(Second,B&&))
+        :first(cx::rt::forward<A>(source.first)),second(cx::rt::forward<B>(source.second)) {}
+
+    // Same-type comparisons. Decide on the first component before
+    // touching the second. Ordering needs only the element less-than.
+    constexpr bool operator==(const pair& other) const {
+        if (first == other.first) return static_cast<bool>(second == other.second);
+        return false;
+    }
+
+    constexpr bool operator<(const pair& other) const {
+        if (first < other.first) return true;
+        if (other.first < first) return false;
+        if constexpr (__is_floating_point(remove_cvref_t<First>))
+            if (first != other.first) return false;
+        return static_cast<bool>(second < other.second);
+    }
+
+    constexpr bool operator>(const pair& other) const {
+        return other < *this;
+    }
+    constexpr bool operator<=(const pair& other) const {
+        if (first < other.first) return true;
+        if (other.first < first) return false;
+        if constexpr (__is_floating_point(remove_cvref_t<First>))
+            if (first != other.first) return false;
+        if constexpr (__is_floating_point(remove_cvref_t<Second>))
+            return second <= other.second;
+        else return !(other.second < second);
+    }
+    constexpr bool operator>=(const pair& other) const {return other <= *this;}
 };
+
+// By-value deduction decays arrays and functions and strips top-level cv.
+template<class A,class B> pair(A,B)->pair<A,B>;
 
 } // namespace cx::rt

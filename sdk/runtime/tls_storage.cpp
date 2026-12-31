@@ -42,7 +42,7 @@ extern const TlsDirectory cxcrt_tls_directory __attribute__((used)) =
 #elif defined(__linux__) && defined(__x86_64__)
 using uptr = __UINTPTR_TYPE__;
 #include "include/cx/native_thread_control_abi.hpp"
-#include <new>
+#include "include/cx/native_placement_new.hpp"
 extern "C" void* cxcrt_allocate(usize,usize) noexcept;
 extern "C" void cxcrt_deallocate(void*) noexcept;
 

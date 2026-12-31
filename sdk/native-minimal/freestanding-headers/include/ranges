@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native ranges requires -ffreestanding"
+#endif
+#include <cstddef>
+#include <span>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+// Selected common pointer ranges. An array has its declared extent.
+// A member range must supply matching pointers to complete objects.
+// The owner's contract still governs pointer validity and reachability.
+namespace std::ranges {
+namespace selected_detail {
+template<class T,size_t N> constexpr T* first(T (&a)[N]) noexcept { return a; }
+template<class T,size_t N> constexpr T* last(T (&a)[N]) noexcept { return a+N; }
+template<class R> constexpr auto first(R& r) noexcept(noexcept(r.begin())) -> decltype(r.begin()) {
+    return r.begin();
+}
+template<class R> constexpr auto last(R& r) noexcept(noexcept(r.end())) -> decltype(r.end()) {
+    return r.end();
+}
+template<class R> using start_t=decltype(selected_detail::first(declval<R&>()));
+template<class R> using finish_t=decltype(selected_detail::last(declval<R&>()));
+template<class R> concept pointer_range = requires(R& r) {
+    selected_detail::first(r);
+    selected_detail::last(r);
+    *selected_detail::first(r);
+    selected_detail::last(r)-selected_detail::first(r);
+} && is_pointer_v<start_t<R>> && is_same_v<start_t<R>,finish_t<R>>
+  && is_object_v<remove_pointer_t<start_t<R>>>;
+}
+
+template<class T> inline constexpr bool enable_borrowed_range=false;
+template<class T,size_t N> inline constexpr bool enable_borrowed_range<span<T,N>> = true;
+template<> inline constexpr bool enable_borrowed_range<string_view> = true;
+
+template<class R> concept range=selected_detail::pointer_range<R>;
+template<class R> concept borrowed_range=range<R> &&
+    (is_lvalue_reference_v<R> || enable_borrowed_range<remove_cvref_t<R>>);
+template<range R> using iterator_t=selected_detail::start_t<R>;
+template<range R> using sentinel_t=selected_detail::finish_t<R>;
+template<range R> using range_reference_t=decltype(*declval<iterator_t<R>&>());
+template<range R> using range_value_t=remove_cvref_t<range_reference_t<R>>;
+template<range R> using range_difference_t=decltype(declval<iterator_t<R>>() - declval<iterator_t<R>>());
+
+// Matching object pointers support random access, sized subtraction and
+// contiguous storage. Proxy and nonpointer iterators are outside this subset.
+template<class R> concept common_range=range<R> && is_same_v<iterator_t<R>,sentinel_t<R>>;
+template<class R> concept input_range=range<R> && is_lvalue_reference_v<range_reference_t<R>>;
+template<class R> concept forward_range=input_range<R> && common_range<R>;
+template<class R> concept bidirectional_range=forward_range<R> && requires(iterator_t<R> i) { --i; };
+template<class R> concept random_access_range=bidirectional_range<R> &&
+    requires(iterator_t<R> i,range_difference_t<R> n) { i+n; i-n; i[n]; };
+template<class R> concept sized_range=range<R> && requires(R& r) {
+    selected_detail::last(r)-selected_detail::first(r);
+};
+
+namespace selected_detail {
+struct Begin {
+    template<class R> requires borrowed_range<R>
+    constexpr auto operator()(R&& r) const noexcept(noexcept(selected_detail::first(r))) -> iterator_t<R> {
+        return selected_detail::first(r);
+    }
+};
+struct End {
+    template<class R> requires borrowed_range<R>
+    constexpr auto operator()(R&& r) const noexcept(noexcept(selected_detail::last(r))) -> sentinel_t<R> {
+        return selected_detail::last(r);
+    }
+};
+template<class R> concept member_size=requires(R& r) { r.size(); } &&
+    is_integral_v<decltype(declval<R&>().size())> &&
+    !is_same_v<remove_cv_t<decltype(declval<R&>().size())>,bool>;
+struct Size {
+    template<class R> requires (sized_range<R> && member_size<R>)
+    constexpr auto operator()(R&& r) const noexcept(noexcept(r.size())) { return r.size(); }
+    template<class R> requires (sized_range<R> && !member_size<R>)
+    constexpr size_t operator()(R&& r) const noexcept(noexcept(selected_detail::first(r)) && noexcept(selected_detail::last(r))) {
+        const auto first_position=selected_detail::first(r);
+        const auto last_position=selected_detail::last(r);
+        return first_position==last_position ? 0 : static_cast<size_t>(last_position-first_position);
+    }
+};
+template<class R> concept member_data=requires(R& r) { r.data(); } &&
+    is_pointer_v<decltype(declval<R&>().data())> &&
+    is_object_v<remove_pointer_t<decltype(declval<R&>().data())>>;
+struct Data {
+    template<class R> requires (borrowed_range<R> && member_data<R>)
+    constexpr auto operator()(R&& r) const noexcept(noexcept(r.data())) { return r.data(); }
+    template<class R> requires (borrowed_range<R> && !member_data<R>)
+    constexpr auto operator()(R&& r) const noexcept(noexcept(selected_detail::first(r))) { return selected_detail::first(r); }
+};
+}
+inline constexpr selected_detail::Begin begin{};
+inline constexpr selected_detail::End end{};
+inline constexpr selected_detail::Size size{};
+inline constexpr selected_detail::Data data{};
+template<class R> concept contiguous_range=random_access_range<R> &&
+    is_same_v<decltype(ranges::data(declval<R&>())),iterator_t<R>>;
+}

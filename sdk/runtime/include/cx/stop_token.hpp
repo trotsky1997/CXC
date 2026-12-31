@@ -6,13 +6,27 @@
 #ifndef _GLIBCXX_STOP_TOKEN
 #define _GLIBCXX_STOP_TOKEN 1
 #endif
+#ifdef CX_NATIVE_SELECTED_STOP_TOKEN
+#include <memory>
+#include <mutex>
+#include <cx/native_worker.hpp>
+#include <cx/condition_state.hpp>
+#else
 #include "memory.hpp"
 #include "mutex.hpp"
 #include "condition_state.hpp"
+#endif
 #include <limits>
 #include <type_traits>
 #include <utility>
 namespace cx::detail::stop{
+[[noreturn]] inline void fail_stop() noexcept {
+#ifdef CX_NATIVE_SELECTED_STOP_TOKEN
+    __builtin_trap();
+#else
+    std::terminate();
+#endif
+}
 struct callback_node{
     callback_node* previous=nullptr;
     callback_node* next=nullptr;
@@ -35,17 +49,17 @@ class state{
     }
     void wait_once(std::unique_lock<std::mutex>& lock)noexcept{
         cx::detail::wait_node pending;
-        if(!cx::detail::enqueue(completed_,pending,&gate_))std::terminate();
+        if(!cx::detail::enqueue(completed_,pending,&gate_))fail_stop();
         lock.unlock();cx::detail::park(pending,{});lock.lock();
     }
 public:
     state()noexcept=default;
     state(const state&)=delete;state& operator=(const state&)=delete;
     void add_source()noexcept{
-        if(__atomic_fetch_add(&sources_,std::size_t(1),__ATOMIC_RELAXED)==std::numeric_limits<std::size_t>::max())std::terminate();
+        if(__atomic_fetch_add(&sources_,std::size_t(1),__ATOMIC_RELAXED)==std::numeric_limits<std::size_t>::max())fail_stop();
     }
     void remove_source()noexcept{
-        if(!__atomic_fetch_sub(&sources_,std::size_t(1),__ATOMIC_ACQ_REL))std::terminate();
+        if(!__atomic_fetch_sub(&sources_,std::size_t(1),__ATOMIC_ACQ_REL))fail_stop();
     }
     bool requested()const noexcept{return __atomic_load_n(&requested_,__ATOMIC_ACQUIRE)!=0;}
     bool possible()const noexcept{
@@ -53,7 +67,7 @@ public:
         return __atomic_load_n(&sources_,__ATOMIC_ACQUIRE)!=0 || requested();
     }
     bool attach(callback_node& node)noexcept{
-        std::unique_lock lock(gate_);
+        std::unique_lock<std::mutex> lock(gate_);
         if(requested()){
             auto invoke=node.invoke;lock.unlock();invoke(&node);return false;
         }
@@ -62,7 +76,7 @@ public:
         first_=&node;node.linked=true;return true;
     }
     void detach(callback_node& node)noexcept{
-        std::unique_lock lock(gate_);
+        std::unique_lock<std::mutex> lock(gate_);
         if(node.linked)unlink(node);
         if(!node.executing)return;
         if(node.executor==cxcrt_thread_id()){
@@ -72,7 +86,7 @@ public:
         while(node.executing)wait_once(lock);
     }
     bool request()noexcept{
-        std::unique_lock lock(gate_);
+        std::unique_lock<std::mutex> lock(gate_);
         if(requested())return false;
         __atomic_store_n(&requested_,1u,__ATOMIC_RELEASE);
         while(first_){
@@ -134,7 +148,12 @@ public:
 };
 inline void swap(stop_source& left,stop_source& right)noexcept{left.swap(right);}
 template<class Callback>class stop_callback:private cx::detail::stop::callback_node{
+#ifdef CX_NATIVE_SELECTED_STOP_TOKEN
+    static_assert(requires(Callback&& cb){std::forward<Callback>(cb)();} &&
+                  is_nothrow_destructible_v<Callback>,
+#else
     static_assert(is_invocable_v<Callback> && is_nothrow_destructible_v<Callback>,
+#endif
                   "a stop callback must be invocable and nothrow destructible");
     Callback callback_;
     shared_ptr<cx::detail::stop::state> state_;
@@ -143,9 +162,13 @@ template<class Callback>class stop_callback:private cx::detail::stop::callback_n
 #if defined(__cpp_exceptions)
         try{
 #endif
+#ifdef CX_NATIVE_SELECTED_STOP_TOKEN
+            std::forward<Callback>(self->callback_)();
+#else
             std::__invoke(std::forward<Callback>(self->callback_));
+#endif
 #if defined(__cpp_exceptions)
-        }catch(...){terminate();}
+        }catch(...){cx::detail::stop::fail_stop();}
 #endif
     }
     void attach()noexcept{
@@ -154,10 +177,10 @@ template<class Callback>class stop_callback:private cx::detail::stop::callback_n
     }
 public:
     using callback_type=Callback;
-    template<class Initializer>requires is_constructible_v<Callback,Initializer>
+    template<class Initializer>requires (is_constructible<Callback,Initializer>::value)
     explicit stop_callback(const stop_token& token,Initializer&& value)noexcept(is_nothrow_constructible_v<Callback,Initializer>)
         :callback_(std::forward<Initializer>(value)),state_(token.state_){attach();}
-    template<class Initializer>requires is_constructible_v<Callback,Initializer>
+    template<class Initializer>requires (is_constructible<Callback,Initializer>::value)
     explicit stop_callback(stop_token&& token,Initializer&& value)noexcept(is_nothrow_constructible_v<Callback,Initializer>)
         :callback_(std::forward<Initializer>(value)),state_(std::move(token.state_)){attach();}
     ~stop_callback(){if(state_)state_->detach(*this);}

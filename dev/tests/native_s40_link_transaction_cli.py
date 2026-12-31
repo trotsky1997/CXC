@@ -58,8 +58,8 @@ def main():
     argv = ["sdk", "inspect", "--root", sdk, "--target", "linux-x64", "--json", "--component", "freestanding-runtime"]
     report = json.loads(check.run("inspect", [check.compiler, *argv]).stdout)
     component = report["components"]["freestanding-platform"]
-    require(report["accepted"] and component["scope"] == "native-linux-platform-paths-v2" and
-            component["headerFiles"] == component["archiveMembers"] == 2, "incorrect selected platform")
+    require(report["accepted"] and component["scope"] == "native-linux-platform-paths-v13" and
+            component["headerFiles"] == 49 and component["archiveMembers"] == 4, "incorrect selected platform")
     copy = base / "invalid-sdk"
     shutil.copytree(sdk, copy)
     archive = copy / Path(component["archive"]).relative_to(sdk)
@@ -68,7 +68,7 @@ def main():
     refused = check.run("wrong-backup-export", [copy / "bin/cxc", *argv], expected=2)
     require(not refused.stdout.strip() and b"unexpected or non-callable export" in refused.stderr,
             "modified backup export was accepted or misdiagnosed")
-    print("installed platform v2 and modified-export rejection passed")
+    print("installed platform v13 and modified-export rejection passed")
 
 
 if __name__ == "__main__":

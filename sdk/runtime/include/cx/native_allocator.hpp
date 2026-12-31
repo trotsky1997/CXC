@@ -33,6 +33,23 @@ T* construct(T* destination,Args&&... args) {
 }
 
 namespace std {
+#if __cplusplus >= 202002L
+template<class T,class... Args>
+constexpr T* construct_at(T* destination,Args&&... args) {
+    return cx::rt::native_allocator_detail::construct<T>(destination,cx::rt::forward<Args>(args)...);
+}
+#endif
+#if __cplusplus >= 201703L
+template<class T>
+constexpr void destroy_at(T* value) {
+#if __cplusplus >= 202002L
+    if constexpr (__is_array(T)) {
+        for (auto& element : *value) std::destroy_at(__builtin_addressof(element));
+    } else
+#endif
+        value->~T();
+}
+#endif
 template<class T> class allocator {
     static_assert(cx::rt::is_same<T,cx::rt::remove_cv_t<T>>::value,
                   "allocator requires cv-unqualified element");
@@ -54,8 +71,13 @@ public:
     // operator new checks its additional allocation extent and maps a
     // failed allocation to its real typed bad_alloc.
     [[nodiscard]] T* allocate(size_type count) {
-        if (count>cx::rt::native_allocator_detail::maximum_count<T>())
+        if (count>cx::rt::native_allocator_detail::maximum_count<T>()) {
+#if defined(__cpp_exceptions)
             throw bad_array_new_length();
+#else
+            __builtin_trap();
+#endif
+        }
         return static_cast<T*>(::operator new(count*sizeof(T)));
     }
     void deallocate(T* memory,size_type) noexcept {

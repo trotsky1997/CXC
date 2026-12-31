@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../support/ostream_byte_output.h"
 #include "../support/byte_output.h"
 #include "../support/quoted_byte_runs.h"
 namespace sema::editor_dump_detail {

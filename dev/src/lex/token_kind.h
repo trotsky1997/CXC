@@ -146,7 +146,8 @@
 	X(OP_SPACESHIP) \
 	X(KW_RESTRICT) \
 	X(KW_TYPEOF) \
-	X(KW_TYPEOF_UNQUAL)
+	X(KW_TYPEOF_UNQUAL) \
+	X(OP_REFLECT)
 // clang-format on
 
 enum class TokenKind : uint8_t

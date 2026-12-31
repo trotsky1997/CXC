@@ -64,7 +64,7 @@ def main():
     raw=step("target",[exe],42)
     # Actual selected C allocator maps one owned block at a time. Match
     # successful physical map/unmap events by address and exact extent,
-    # allowing only the separately verified one process-lifetime EH arena.
+    # including every temporary owned by the exception runtime.
     live={};mapped=0;released=0
     for line in raw.splitlines():
         m=re.search(r"\bmmap\(NULL, (\d+), PROT_READ\|PROT_WRITE, MAP_PRIVATE\|MAP_ANONYMOUS, -1, 0\)\s+= (0x[0-9a-f]+)",line)
@@ -75,7 +75,7 @@ def main():
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==11 and mapped==12 and list(live.values())==[1048576],(mapped,released,live)
+    assert released==mapped==12 and not live,(mapped,released,live)
     # Direct gate owns semantic/Strict controls; installed reruns only affected positive actions.
     if not a.installed:
         for label in ("unsupported_type","const_type","unsupported_slice","unsupported_sum"):

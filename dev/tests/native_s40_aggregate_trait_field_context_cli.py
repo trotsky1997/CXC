@@ -30,12 +30,12 @@ def run(label,argv,rc,expected):
     rows.append(obs);save()
     assert result.returncode==rc and actual==[str(expected)] and "execveat(" not in raw and "connect(" not in raw,obs
     return obs
-primary="Native parenthesized aggregate requires ordinary public nonoverlapping arithmetic fields"
+primary="Native parenthesized aggregate requires ordinary public nonoverlapping scalar or class fields"
 for label,path,tokens in [
-    ("nested",prior/"nested.cpp",["target=Flat;","memberCount=2; argumentCount=2;","fieldIndex=0;","fieldName=a; fieldType=Inner; fieldAccess=public;","bitField=false; overlapping=false; packed=false;","fieldOffsetBits=","unsupportedField=nonfundamental,","arg[0] requested=Inner; expression=Inner; valueCategory=xvalue"]),
+    ("volatile",fixture/"volatile.cpp",["target=Device;","memberCount=1; argumentCount=1;","fieldIndex=0;","fieldName=value;","bitField=false; overlapping=false; packed=false;","fieldOffsetBits=","unsupportedField=volatile,","arg[0] requested=int; expression=int; valueCategory=xvalue"]),
     ("reference",fixture/"reference.cpp",["target=Ref;","memberCount=1; argumentCount=1;","fieldIndex=0;","fieldName=value; fieldType=int &; fieldAccess=public;","fieldOffsetBits=0;","unsupportedField=nonfundamental,reference,","arg[0] requested=int &; expression=int; valueCategory=lvalue"]),
     ("bitfield",fixture/"bitfield.cpp",["target=Bits;","memberCount=1; argumentCount=1;","fieldIndex=0;","fieldName=value;","fieldAccess=public; bitField=true; bitWidth=3;","overlapping=false; packed=false;","fieldOffsetBits=0;","unsupportedField=bit-field,"]),
-    ("ordinary-nested",fixture/"ordinary-nested.cpp",None),
+    ("ordinary-volatile",fixture/"ordinary-volatile.cpp",None),
 ]:
     out=d/(label+".obj");facts=d/(label+".diagnostics.json")
     row=run(label,[*base,"--diagnostic-facts="+str(facts),"-c",path,"-o",out],1,driver)
@@ -48,4 +48,9 @@ for label,path,tokens in [
     else:
         assert len(notes)==1 and notes[0]["stage"]=="semantic" and notes[0]["location"]==errors[0]["location"],report
         assert all(t in notes[0]["message"] for t in tokens),report
+for label,path in [("nested",prior/"nested.cpp"),("ordinary-nested",fixture/"ordinary-nested.cpp")]:
+    out=d/(label+".obj");facts=d/(label+".diagnostics.json")
+    row=run(label,[*base,"--diagnostic-facts="+str(facts),"-c",path,"-o",out],0,driver)
+    report=json.loads(facts.read_text());row["diagnostics"]=report;row["objectExists"]=out.exists();save()
+    assert out.is_file() and report["accepted"] and report["complete"] and not report["diagnosticCount"]
 print("S40_NATIVE_AGGREGATE_TRAIT_FIELD_DIAGNOSTIC_ACTUAL_PASS",len(rows))

@@ -51,6 +51,9 @@ struct LambdaFrame
 	// A templated lambda's call operator specialization's body: its
 	// captures were fixed with its closure (no more are added).
 	bool sealed = false;
+    // Only during the non-instantiating capture walk of a nested
+    // lambda inside the pattern of a fold or pack expansion.
+    bool scanning_expansion = false;
 	SmallList<const Entity*, 8> captures;
 };
 
@@ -58,6 +61,7 @@ struct LambdaFrame
 // semantics mode.
 struct BodyContext
 {
+	bool contract_predicate = false;
 	FunctionEntity* function;
 	// The declared return type; the type of `this` in a non-static member
 	// function (9.3.2p1).

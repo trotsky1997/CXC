@@ -4,13 +4,17 @@
 #error "cx/charconv_integer.hpp requires the freestanding SDK; use <charconv> when hosted"
 #endif
 
-#include <bits/error_constants.h>
 #include <limits>
 #include <type_traits>
+#if defined(CX_NATIVE_SELECTED_CHARCONV)
+#include <system_error>
+#else
+#include <bits/error_constants.h>
 #define __glibcxx_want_to_chars
 #define __glibcxx_want_constexpr_charconv
 #define __glibcxx_want_freestanding_charconv
 #include <bits/version.h>
+#endif
 
 namespace std {
 struct to_chars_result

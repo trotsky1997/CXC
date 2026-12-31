@@ -5,10 +5,12 @@ import argparse,json,os,re,shutil,struct,subprocess,tempfile,time
 from pathlib import Path
 
 COMPONENTS=["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib",
-            "freestanding-output","freestanding-string","freestanding-functional","freestanding-vector"]
-FUNCTIONAL=("functional","cx/native_functional.hpp","cx/native_exception_base.hpp","cx/copyable_enum_callback.hpp",
+            "freestanding-output","freestanding-string","freestanding-functional","freestanding-vector",
+            "freestanding-platform","freestanding-process","freestanding-memory","freestanding-stdexcept",
+            "freestanding-worker","freestanding-system-error","freestanding-fs-paths"]
+FUNCTIONAL=("functional","exception","cx/native_functional.hpp","cx/native_exception_base.hpp","cx/copyable_enum_callback.hpp",
             "cx/inline_object_slot.hpp","cx/functional_core.hpp","cx/floating_hash_core.hpp","cx/scalar_hash_core.hpp","cx/text_hash_core.hpp")
-VECTOR=("vector","cx/vector.hpp","cx/native_vector.hpp")
+VECTOR=("vector","random","cx/random_engines.hpp","cx/vector.hpp","cx/native_vector.hpp","cx/native_vector_bool.hpp")
 
 def actual_member(data):
     assert data[:8]==b"!<arch>\n"
@@ -103,7 +105,7 @@ def main():
     report=run("combined",sdk,"freestanding-runtime",True)
     assert report["selectedComponents"]==COMPONENTS
     work=report["work"]
-    for key,names,scope,kind in (("functional",FUNCTIONAL,"native-bounded-functional-v1","native-freestanding-functional-runtime"),
+    for key,names,scope,kind in (("functional",FUNCTIONAL,"native-owning-functional-v2","native-freestanding-functional-runtime"),
                                   ("vector",VECTOR,"native-finite-vector-v1","native-freestanding-finite-vector-headers")):
         comp=report["components"]["freestanding-"+key];inc=Path(comp["includePath"])
         files=[inc/name for name in names]

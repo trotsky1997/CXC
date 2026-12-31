@@ -68,6 +68,10 @@ struct PreprocessorOptions
 	bool c_freestanding = false;
     // Explicit selected Native C++ freestanding header environment; independent of hosted parser extension support.
     bool cxx_freestanding = false;
+    // The complete compiler dialect includes inline variables, constexpr
+    // static members, builtin syntax and modern template deduction. Those
+    // language rules also apply with no hosted headers or runtime.
+    bool driver_language() const { return hosted || cxx_freestanding; }
 	bool c_contract_by_default = false;
 	bool atomics_enabled = true;
 	// __CPPGM_AUTHOR__'s string contents.
@@ -365,7 +369,7 @@ private:
 	void run_embed(const PPToken& directive);
 	struct EmbedOperand;
 	EmbedOperand parse_embed(const std::vector<PPToken>& tokens, uint32_t location);
-	bool find_embed(const EmbedOperand& operand, std::string& path, uint64_t& size);
+	bool find_embed(const EmbedOperand& operand, std::string& path, uint64_t& size, std::string& snapshot);
 	void run_pragma_operator(const PPToken& pragma);
 	void run_pragma(const char* text, uint32_t length, uint32_t location);
 	void mark_once();

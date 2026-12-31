@@ -666,6 +666,14 @@ void AstDumper::declarator_suffix(const DeclaratorSuffix& suffix)
 			type_id(*qualifier.trailing);
 			close();
 			break;
+		case FunctionQualifierKind::Precondition:
+		case FunctionQualifierKind::Postcondition:
+			open(qualifier.kind == FunctionQualifierKind::Precondition ? "precondition" : "postcondition");
+			if (qualifier.virt != nullptr)
+				line("result-binding", "TT_IDENTIFIER:" + Spelling(qualifier.virt));
+			expression(*qualifier.noexcept_operand);
+			close();
+			break;
 		case FunctionQualifierKind::Requires:
 			open("requires-clause");
 			expression(*qualifier.noexcept_operand);
@@ -809,7 +817,7 @@ void AstDumper::statement(const Stmt& stmt)
 		close();
 		break;
 	case StmtKind::Expression:
-		open("expression-statement");
+		open(static_cast<const ExpressionStmt&>(stmt).contract_assertion ? "contract-assertion" : "expression-statement");
 		if (static_cast<const ExpressionStmt&>(stmt).expression != nullptr)
 			expression(*static_cast<const ExpressionStmt&>(stmt).expression);
 		close();

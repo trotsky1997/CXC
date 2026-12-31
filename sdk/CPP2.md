@@ -12,6 +12,12 @@ provenance are in `sdk/frontends/cpp2`. `source.json` pins every input, includin
 The source has inherited upstream and CX-fork revisions; its installed version
 is the main CXC SDK version, not an independently upgraded extension version.
 
+The fork revision identifies the base tree. The vendored `source/cx_language.h`
+also preserves the consumed state of an `out` argument on exceptional return.
+`localChanges` records its base digest and `files` pins the effective bytes.
+`sdk/tests/cpp2_out_exceptions.py` exercises the normal, exceptional,
+reassignment and nested move paths for the hosted translator.
+
 The root CX workspace includes the internal `cxc-cpp2` target. Normal
 `sdk/bootstrap.py` generations compile it alongside the driver, native engine
 and runtime using C++29 plus the workspace's experimental profile. Generation

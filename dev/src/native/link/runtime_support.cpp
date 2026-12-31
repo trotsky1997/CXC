@@ -53,6 +53,10 @@ const SupportName kSupportNames[] = {
 	{ "__cxa_end_catch", kExceptions },
 	{ "__cxa_rethrow", kExceptions },
 	{ "__cxa_get_exception_ptr", kExceptions },
+    { "__cppgm_exception_current", kExceptions },
+    { "__cppgm_exception_retain", kExceptions },
+    { "__cppgm_exception_drop", kExceptions },
+    { "__cppgm_exception_rethrow", kExceptions },
 	{ kEhCatchSymbol, kExceptions },
 	{ "__dynamic_cast", kDynamicCast },
 	{ "__cxa_bad_cast", kBadCast },
@@ -104,7 +108,7 @@ const int64_t kHeaderBytes = 16;
 const int64_t kSizeLimit = int64_t(1) << 47;
 
 // The exception header (Itanium 2.4.2's role, this runtime's layout).
-const int64_t kExceptionHeader = 64;
+const int64_t kExceptionHeader = 80;
 enum : int64_t
 {
 	kNextCaught = 0,
@@ -113,7 +117,9 @@ enum : int64_t
 	kDestructor = 24,
 	kAdjusted = 32,
 	kHandlers = 40,
-	kSelector = 48
+	kSelector = 48,
+    kPrimary = 56,
+    kOwners = 64
 };
 
 // Itanium 2.9.5: type_info {vptr, name}; __si_class_type_info adds the base;
@@ -163,7 +169,7 @@ class Support
 public:
 	explicit Support(RuntimeProgram& runtime) : runtime_(runtime) {}
 
-	void allocation();
+	void allocation(bool system_abi);
 	void exit_handlers();
     void thread_safe_guards();
     void process_leases();
@@ -292,11 +298,21 @@ void Support::mapped_allocators(SymbolId allocate_symbol,SymbolId release_symbol
     }
 }
 
-void Support::allocation()
+void Support::allocation(bool system_abi)
 {
     const SymbolId allocate_symbol = fn("__cppgm_allocate", Kind::Ptr, { Kind::I64 }, true);
     const SymbolId release_symbol = fn("__cppgm_release", Kind::Void, { Kind::Ptr }, true);
-    if (runtime_.mapped_allocation()) mapped_allocators(allocate_symbol,release_symbol);
+    if (system_abi) {
+        // The generated default C++ operators, exception storage and
+        // process callbacks must use the same heap as SDK new/delete.
+        const auto alloc=fn("malloc",Kind::Ptr,{Kind::I64},false);
+        const auto release=fn("free",Kind::Void,{Kind::Ptr},false);
+        RoutineBuilder a(runtime_.program(),allocate_symbol);
+        a.ret(Kind::Ptr,a.call(Kind::Ptr,alloc,{a.param(0)}));
+        RoutineBuilder d(runtime_.program(),release_symbol);
+        d.call(Kind::Void,release,{d.param(0)});
+        d.ret();
+    } else if (runtime_.mapped_allocation()) mapped_allocators(allocate_symbol,release_symbol);
     else {
     // Existing non-Linux single-thread pool; not used by Linux native links.
     const SymbolId next = runtime_.global("__cppgm_heap_next", 8);
@@ -445,6 +461,7 @@ void Support::allocation()
 		else
 			r.ret();
 	}
+	if (system_abi) return;
 	runtime_.alias("malloc", allocate_symbol);
 	runtime_.alias("free", release_symbol);
 	c_allocation(allocate_symbol, release_symbol);
@@ -706,6 +723,7 @@ void Support::process_leases()
 
 void Support::exit_handlers()
 {
+    // Linux process services apply to both standalone and libc heaps.
     if(runtime_.mapped_allocation()) {thread_safe_guards();process_leases();}
     else {
     // Itanium 3.3.3 guards (non-Linux single-threaded): acquire answers whether the
@@ -1091,6 +1109,90 @@ void Support::exceptions()
 	const SymbolId dispatch = fn(kEhDispatchSymbol, Kind::Void, {}, false);
 	const SymbolId kind = fn("__cppgm_type_kind", Kind::I64, { Kind::Ptr }, false);
 	const SymbolId matches = fn("__cppgm_do_catch", Kind::I64, { Kind::Ptr, Kind::Ptr, Kind::Ptr, Kind::I64 }, false);
+    // A primary owns the thrown object. Its original activation owns one
+    // reference. Each exception_ptr and each dependent rethrow owns another.
+    // Only the counter is shared mutable state between handler stacks.
+    const SymbolId retain=fn("__cppgm_exception_retain",Kind::Void,{Kind::Ptr},true);
+    const SymbolId drop=fn("__cppgm_exception_drop",Kind::Void,{Kind::Ptr},true);
+    for(int delta : {1,-1}) {
+        RoutineBuilder r(runtime_.program(),delta>0?retain:drop);
+        const SlotId expected=r.local(Kind::I64);
+        const BlockId retry=r.block(),change=r.block(),invalid=r.block(),done=r.block();
+        const Value primary=r.param(0);
+        const Value address=r.at(primary,kOwners);
+        r.jump(retry);
+        r.enter(retry);
+        const Value count=r.atomic_acquire(Kind::I64,address);
+        r.branch(r.compare(ComparePredicate::Lt,Kind::I64,r.integer(0),count),change,invalid);
+        r.enter(change);
+        const Value next=r.add(Kind::I64,count,r.integer(delta));
+        if(delta>0) {
+            const BlockId increment=r.block();
+            r.branch(r.equal(Kind::I64,count,r.integer(0x7fffffffffffffffLL)),invalid,increment);
+            r.enter(increment);
+        }
+        r.write(Kind::I64,expected,count);
+        r.branch(r.atomic_compare_exchange(Kind::I64,address,expected,next),done,retry);
+        r.enter(invalid);
+        r.call(Kind::Void,terminate(),{});
+        r.unreachable();
+        r.enter(done);
+        if(delta<0) {
+            const BlockId destroy=r.block(),call=r.block(),free_block=r.block(),keep=r.block();
+            r.branch(r.equal(Kind::I64,next,r.integer(0)),destroy,keep);
+            r.enter(destroy);
+            const Value destructor=r.load(Kind::Ptr,primary,kDestructor);
+            r.branch(r.equal(Kind::Ptr,destructor,r.integer(0)),free_block,call);
+            r.enter(call);
+            r.call_indirect(Kind::Void,destructor,runtime_.signature(Kind::Void,{Kind::Ptr}),
+                            {r.at(primary,kExceptionHeader)});
+            r.jump(free_block);
+            r.enter(free_block);
+            r.call(Kind::Void,release(),{primary});
+            r.jump(keep);
+            r.enter(keep);
+        }
+        r.ret();
+    }
+    {
+        RoutineBuilder r(runtime_.program(),fn("__cppgm_exception_current",Kind::Ptr,{},true));
+        const Value header=r.load(Kind::Ptr,r.address(caught));
+        const BlockId none=r.block(),some=r.block();
+        r.branch(r.equal(Kind::Ptr,header,r.integer(0)),none,some);
+        r.enter(none);
+        r.ret(Kind::Ptr,r.integer(0));
+        r.enter(some);
+        const Value primary=r.load(Kind::Ptr,header,kPrimary);
+        r.call(Kind::Void,retain,{primary});
+        r.ret(Kind::Ptr,primary);
+    }
+    {
+        // Do not reuse another thread's caught/in-flight links or adjusted
+        // pointer. The dispatch token refers to a new activation only.
+        RoutineBuilder r(runtime_.program(),fn("__cppgm_exception_rethrow",Kind::Void,{Kind::Ptr},true));
+        const Value primary=r.param(0);
+        const BlockId valid=r.block(),ready=r.block(),failed=r.block();
+        r.branch(r.equal(Kind::Ptr,primary,r.integer(0)),failed,valid);
+        r.enter(valid);
+        const Value header=r.call(Kind::Ptr,allocate(),{r.integer(kExceptionHeader)});
+        r.branch(r.equal(Kind::Ptr,header,r.integer(0)),failed,ready);
+        r.enter(failed);
+        r.call(Kind::Void,terminate(),{});
+        r.unreachable();
+        r.enter(ready);
+        r.call(Kind::Void,retain,{primary});
+        r.store(Kind::Ptr,primary,header,kPrimary);
+        r.store(Kind::Ptr,r.load(Kind::Ptr,primary,kThrownType),header,kThrownType);
+        r.store(Kind::Ptr,r.at(primary,kExceptionHeader),header,kAdjusted);
+        r.store(Kind::I64,r.integer(0),header,kHandlers);
+        r.store(Kind::I64,r.integer(0),header,kSelector);
+        r.store(Kind::Ptr,r.integer(0),header,kNextCaught);
+        r.store(Kind::Ptr,r.load(Kind::Ptr,r.address(in_flight)),header,kNextInFlight);
+        r.store(Kind::Ptr,header,r.address(in_flight));
+        r.store(Kind::Ptr,r.at(header,kExceptionHeader),r.address(payload));
+        r.call(Kind::Void,dispatch,{});
+        r.unreachable();
+    }
 	{
 		// __cxa_allocate_exception(size): a zeroed header, then the object.
 		RoutineBuilder r(runtime_.program(), fn("__cxa_allocate_exception", Kind::Ptr, { Kind::I64 }, true));
@@ -1115,6 +1217,8 @@ void Support::exceptions()
 		// __cxa_throw(object, type, destructor): in flight, then dispatch.
 		RoutineBuilder r(runtime_.program(), fn("__cxa_throw", Kind::Void, { Kind::Ptr, Kind::Ptr, Kind::Ptr }, true));
 		const Value header = r.at(r.param(0), -kExceptionHeader);
+        r.store(Kind::Ptr,header,header,kPrimary);
+        r.store(Kind::I64,r.integer(1),header,kOwners);
 		r.store(Kind::Ptr, r.param(1), header, kThrownType);
 		r.store(Kind::Ptr, r.param(2), header, kDestructor);
 		r.store(Kind::Ptr, r.param(0), header, kAdjusted);
@@ -1134,8 +1238,9 @@ void Support::exceptions()
 		const BlockId pointer = r.block();
 		r.branch(r.load(Kind::I64, r.address(selector)), done, open);
 		r.enter(open);
-		const Value object = r.load(Kind::Ptr, r.address(payload));
-		const Value header = r.at(object, -kExceptionHeader);
+        const Value token=r.load(Kind::Ptr,r.address(payload));
+        const Value header=r.at(token,-kExceptionHeader);
+        const Value object=r.at(r.load(Kind::Ptr,header,kPrimary),kExceptionHeader);
 		r.write(Kind::Ptr, adjusted, object);
 		r.branch(r.equal(Kind::Ptr, r.param(0), r.integer(0)), matched, typed);
 		r.enter(typed);
@@ -1221,10 +1326,9 @@ void Support::exceptions()
 		// __cxa_end_catch(): the innermost caught exception loses a handler;
 		// its last one destroys it unless it was rethrown.
 		RoutineBuilder r(runtime_.program(), fn("__cxa_end_catch", Kind::Void, {}, true));
-		const lowir::SignatureId destructor_signature = runtime_.signature(Kind::Void, { Kind::Ptr });
 		const BlockId some = r.block(), none = r.block(), rethrown = r.block(), handled = r.block();
 		const BlockId still_rethrown = r.block(), uncaught = r.block(), keep = r.block(), destroy = r.block();
-		const BlockId call = r.block(), free_block = r.block();
+        const BlockId dependent=r.block(),unref=r.block();
 		const Value header = r.load(Kind::Ptr, r.address(caught));
 		r.branch(r.equal(Kind::Ptr, header, r.integer(0)), none, some);
 		r.enter(none);
@@ -1251,13 +1355,13 @@ void Support::exceptions()
 		r.enter(destroy);
 		const Value below = r.load(Kind::Ptr, header, kNextCaught);
 		r.store(Kind::Ptr, below, r.address(caught));
-		const Value destructor = r.load(Kind::Ptr, header, kDestructor);
-		r.branch(r.equal(Kind::Ptr, destructor, r.integer(0)), free_block, call);
-		r.enter(call);
-		r.call_indirect(Kind::Void, destructor, destructor_signature, { r.at(header, kExceptionHeader) });
-		r.jump(free_block);
-		r.enter(free_block);
-		r.call(Kind::Void, release(), { header });
+        const Value primary=r.load(Kind::Ptr,header,kPrimary);
+        r.branch(r.equal(Kind::Ptr,header,primary),unref,dependent);
+        r.enter(dependent);
+        r.call(Kind::Void,release(),{header});
+        r.jump(unref);
+        r.enter(unref);
+        r.call(Kind::Void,drop,{primary});
 		r.ret();
 	}
 	{
@@ -1802,13 +1906,13 @@ SupportMember support_member_of(const char* name)
 	return kSupportMembers;
 }
 
-void build_support_member(RuntimeProgram& program, SupportMember member)
+void build_support_member(RuntimeProgram& program, SupportMember member, bool system_abi)
 {
 	Support support(program);
 	switch (member)
 	{
 	case kAllocation:
-		support.allocation();
+		support.allocation(system_abi);
 		break;
 	case kExitHandlers:
 		support.exit_handlers();

@@ -66,17 +66,19 @@ STDIO_INCLUDE=STDIO_BASE+"/include"
 STDIO_ARCHIVE=STDIO_BASE+"/libcxrt-stdio.a"
 STDIO_HEADERS=(("native-minimal/freestanding-stdio/include/cstdio","cstdio"),)+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("stdio.hpp","stdio_text.hpp","stdio_position.hpp","mbstate.hpp","error_text.hpp","error_string_buffer.hpp"))
+    ("stdio.hpp","stdio_text.hpp","stdio_position.hpp","mbstate.hpp","error_text.hpp","error_string_buffer.hpp",
+     "integer_format.hpp","stdio_format.hpp"))
 STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sync.obj"),
                ("wide_multibyte.cpp","wide.obj"),("utf8.cpp","utf8.obj"),("utf32.cpp","utf32.obj"),
                ("stdio_text.cpp","stdio_text.obj"),("stdio_position.cpp","stdio_pos.obj"),
-               ("strerror.cpp","strerror.obj"),("error_string_buffer.cpp","error_buf.obj"))
+               ("strerror.cpp","strerror.obj"),("error_string_buffer.cpp","error_buf.obj"),
+               ("integer_format.cpp","intformat.obj"),("stdio_format.cpp","format.obj"))
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","tuple","string_view","concepts","compare","numeric"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","numbers","tuple","string_view","concepts","complex","typeinfo","typeindex","compare","numeric","atomic","coroutine","ratio","cctype","bit","ranges","source_location","meta"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("algorithm_primitives.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp","type_identity_patterns.hpp","native_compare.hpp","native_accumulate.hpp","char_int_traits_core.hpp","value_identity_patterns.hpp","bool_selector_patterns.hpp","same_type_patterns.hpp","cv_composition_patterns.hpp","unary_type_predicates.hpp","reference_or_patterns.hpp","pointer_predicate_patterns.hpp","remove_pointer_patterns.hpp","trivial_copy_patterns.hpp","declval_core.hpp","native_expected_alternative.hpp","native_expected_storage.hpp","native_expected_primary.hpp","native_unexpected.hpp"))
+    ("source_location.hpp","algorithm_primitives.hpp","ratio.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","math_sqrt.hpp","math_scale.hpp","basic_math.hpp","math_roundeven.hpp","math_exp.hpp","math_log.hpp","math_near_zero.hpp","math_hyperbolic.hpp","math_geometry.hpp","math_next.hpp","math_error_functions.hpp","math_reduced_trig.hpp","math_power_extended.hpp","numbers.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp","type_identity_patterns.hpp","native_compare.hpp","native_accumulate.hpp","char_int_traits_core.hpp","value_identity_patterns.hpp","bool_selector_patterns.hpp","same_type_patterns.hpp","cv_composition_patterns.hpp","unary_type_predicates.hpp","reference_or_patterns.hpp","pointer_predicate_patterns.hpp","remove_pointer_patterns.hpp","trivial_copy_patterns.hpp","declval_core.hpp","native_expected_alternative.hpp","native_expected_storage.hpp","native_expected_primary.hpp","native_unexpected.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -84,7 +86,14 @@ CSTDLIB_HEADERS=(("native-minimal/freestanding-cstdlib/include/cstdlib","cstdlib
                  ("runtime/include/cx/freestanding_cstdlib.hpp","cx/freestanding_cstdlib.hpp"),
                  ("runtime/include/cx/float_parse.hpp","cx/float_parse.hpp"),
                  ("runtime/include/cx/native_allocation_api.hpp","cx/native_allocation_api.hpp"))
-CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"),("float_parse.cpp","float_parse.obj"))
+CSTDLIB_MEMBERS=(("mkdtemp.cpp","mkdtemp.obj"),("alloc.cpp","alloc.obj"),("strto.cpp","strto.obj"),("float_parse.cpp","float_parse.obj"),
+                 ("basic_math.cpp","basicmath.obj"),("math_scale.cpp","scale.obj"),
+                 ("math_sqrt.cpp","sqrt.obj"),("math_roundeven.cpp","roundeven.obj"),
+                 ("math_exp.cpp","exp.obj"),("math_log.cpp","log.obj"),
+                 ("math_near_zero.cpp","nearzero.obj"),("math_hyperbolic.cpp","hyperbolic.obj"),
+                 ("math_geometry.cpp","geometry.obj"),("math_next.cpp","next.obj"),
+                 ("math_error_functions.cpp","erf.obj"),("math_reduced_trig.cpp","trigs.obj"),
+                 ("math_power_extended.cpp","power80.obj"),("native_abort.cpp","abort.obj"))
 OUTPUT_BASE="sysroot/usr/lib/cxc/freestanding-output"
 OUTPUT_INCLUDE=OUTPUT_BASE+"/include"
 OUTPUT_ARCHIVE=OUTPUT_BASE+"/libcxrt-output.a"
@@ -93,9 +102,19 @@ OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),
                 ("runtime/include/cx/native_assert.hpp","cx/native_assert.hpp"),
                 ("runtime/include/cx/native_output_api.hpp","cx/native_output_api.hpp"))
 STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
-STRING_HEADERS=(("native-minimal/freestanding-string/include/string","string"),)+tuple(
+STRING_HEADERS=tuple(("native-minimal/freestanding-string/include/"+name,name) for name in
+    ("string","ios","streambuf","ostream","istream","fstream","sstream","iostream","locale","iomanip"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in (
-        "string.hpp","native_char_string.hpp","owned_char_storage.hpp","native_decimal_tail.hpp","base64_bytes_core.hpp"))
+        "string.hpp","native_char_string.hpp","native_code_unit_string.hpp","owned_char_storage.hpp","native_decimal_tail.hpp","base64_bytes_core.hpp",
+        "native_stream_position.hpp","stream_value_ops.hpp","native_ios.hpp","streambuf.hpp",
+        "ostream.hpp","istream.hpp","fstream.hpp","sstream.hpp","iostream.hpp","iomanip.hpp","quoted.hpp",
+        "native_stream_number.hpp","decimal_digits_core.hpp","decimal_representation.hpp"))+(
+    ("../dev/src/support/content_sha256.h","cx/content_sha256.hpp"),
+    ("native-minimal/freestanding-headers/include/charconv","charconv"),
+    ("native-minimal/freestanding-string/include/bitset","bitset"),
+    ("runtime/include/cx/charconv_integer.hpp","cx/charconv_integer.hpp"),
+    ("runtime/include/cx/charconv_float.hpp","cx/charconv_float.hpp"),
+    ("runtime/include/cx/decimal.hpp","cx/decimal.hpp"))
 MAX_OBJECT=1024*1024
 
 def ordinary(path,directory=False):
@@ -153,7 +172,11 @@ def ar_header(name,size):
 
 def archive_bytes(members):
     names=[(i,n) for i,(_,data) in enumerate(members) for n in elf_symbols(data)]
-    if len({n for _,n in names})!=len(names):raise ValueError("duplicate runtime archive providers")
+    providers={}
+    for index,symbol in names:
+        if symbol in providers:
+            raise ValueError(f"duplicate runtime archive providers for {symbol[:128]!r} in {providers[symbol]} and {members[index][0]}")
+        providers[symbol]=members[index][0]
     index_size=4+4*len(names)+sum(len(n)+1 for _,n in names)
     cursor=8+60+index_size+(index_size%2)
     offsets=[]
@@ -188,15 +211,31 @@ FUNCTIONAL_HEADERS=(("native-minimal/freestanding-functional/include/functional"
         "copyable_enum_callback.hpp","inline_object_slot.hpp","functional_core.hpp","floating_hash_core.hpp",
         "scalar_hash_core.hpp","text_hash_core.hpp"))
 VECTOR_INCLUDE="sysroot/usr/lib/cxc/freestanding-vector/include"
-VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),)+tuple(
+VECTOR_HEADERS=(("native-minimal/freestanding-vector/include/vector","vector"),
+                ("native-minimal/freestanding-vector/include/random","random"),
+                ("runtime/include/cx/random_engines.hpp","cx/random_engines.hpp"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in ("vector.hpp","native_vector.hpp","native_vector_bool.hpp"))
 
 PLATFORM_BASE="sysroot/usr/lib/cxc/freestanding-platform"
 PLATFORM_INCLUDE=PLATFORM_BASE+"/include"
 PLATFORM_ARCHIVE=PLATFORM_BASE+"/libcxrt-platform.a"
 PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_platform_linux.hpp"),
-                  ("runtime/include/cx/native_physical_memory.hpp","cx/native_physical_memory.hpp"))
-PLATFORM_MEMBERS=(("native_platform_linux.cpp","platform.obj"),("native_physical_memory.cpp","physmem.obj"))
+                  ("runtime/include/cx/native_physical_memory.hpp","cx/native_physical_memory.hpp"),
+                  ("native-minimal/freestanding-platform/include/chrono","chrono"),
+                  ("runtime/include/cx/native_chrono.hpp","cx/native_chrono.hpp"),
+                  ("runtime/include/cx/native_linux_io.hpp","cx/native_linux_io.hpp"),
+                  ("runtime/include/cx/native_spawn_actions.hpp","cx/native_spawn_actions.hpp"),
+                  ("runtime/include/cx/native_linux_calendar.hpp","cx/native_linux_calendar.hpp"),
+                  ("runtime/include/cx/calendar_civil.hpp","cx/calendar_civil.hpp"),
+                  *((f"native-minimal/freestanding-platform/include/{name}",name)
+                    for name in ("sys/types.h","sys/stat.h","fcntl.h","unistd.h","sys/file.h","sys/mman.h","sys/random.h","sys/wait.h","signal.h","csignal","poll.h","spawn.h","ctime","dirent.h","sys/inotify.h","sys/prctl.h","stdarg.h","stdio.h","stdlib.h","time.h","inttypes.h","pthread.h","sys/time.h","errno.h","sys/socket.h","sys/uio.h","sys/un.h","netinet/in.h","netinet/tcp.h","arpa/inet.h","netdb.h","sched.h","semaphore.h","dlfcn.h","elf.h","sys/user.h","sys/ptrace.h","sys/syscall.h")),
+                  ("runtime/include/cx/native_linux_system.hpp","cx/native_linux_system.hpp"),
+                  ("native-minimal/system/include/cxc/system.h","cxc/system.h"),
+                  ("native-minimal/network/include/cxc/network.h","cxc/network.h"))
+# CX filesystem and event-loop modules import the original bounded C ABI.
+# Keep each implementation independently extractable by the real linker.
+PLATFORM_MEMBERS=(("native_platform_linux.cpp","platform.obj"),("native_physical_memory.cpp","physmem.obj"),
+                  ("system_foundation.cpp","system.obj"),("loopback_foundation.cpp","loopback.obj"))
 
 PROCESS_BASE="sysroot/usr/lib/cxc/freestanding-process"
 PROCESS_INCLUDE=PROCESS_BASE+"/include"
@@ -209,6 +248,8 @@ MEMORY_ARCHIVE=MEMORY_BASE+"/libcxrt-memory.a"
 MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/native_allocator.hpp","cx/native_allocator.hpp"),
                 ("runtime/include/cx/native_unique_ptr.hpp","cx/native_unique_ptr.hpp"),
+                ("native-minimal/freestanding-headers/include/list","list"),
+                ("runtime/include/cx/list.hpp","cx/list.hpp"),
                 ("native-minimal/freestanding-headers/include/forward_list","forward_list"),
                 ("runtime/include/cx/forward_list.hpp","cx/forward_list.hpp"),
                 ("runtime/include/cx/linked_container.hpp","cx/linked_container.hpp"),
@@ -216,6 +257,9 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("runtime/include/cx/native_map.hpp","cx/native_map.hpp"),
                 ("native-minimal/freestanding-memory/include/new","new"),
                 ("runtime/include/cx/native_placement_new.hpp","cx/native_placement_new.hpp"),
+                ("runtime/include/cx/native_expected_owner.hpp","cx/native_expected_owner.hpp"),
+                ("native-minimal/freestanding-memory/include/variant","variant"),
+                ("runtime/include/cx/native_variant.hpp","cx/native_variant.hpp"),
                 ("native-minimal/freestanding-memory/include/optional","optional"),
                 ("runtime/include/cx/optional.hpp","cx/optional.hpp"),
                 ("runtime/include/cx/native_optional.hpp","cx/native_optional.hpp"),
@@ -227,19 +271,47 @@ MEMORY_HEADERS=(("native-minimal/freestanding-memory/include/memory","memory"),
                 ("native-minimal/freestanding-memory/include/valarray","valarray"),
                 ("runtime/include/cx/valarray.hpp","cx/valarray.hpp"),
                 ("native-minimal/freestanding-memory/include/set","set"),
-                ("runtime/include/cx/native_set.hpp","cx/native_set.hpp"))
+                ("runtime/include/cx/native_set.hpp","cx/native_set.hpp"),
+                ("native-minimal/freestanding-memory/include/queue","queue"),
+                ("native-minimal/freestanding-memory/include/stack","stack"),
+                ("native-minimal/freestanding-memory/include/deque","deque"),
+                ("native-minimal/freestanding-memory/include/memory_resource","memory_resource"))
 
 STDEXCEPT_BASE="sysroot/usr/lib/cxc/freestanding-stdexcept"
 STDEXCEPT_INCLUDE=STDEXCEPT_BASE+"/include"
 STDEXCEPT_ARCHIVE=STDEXCEPT_BASE+"/libcxrt-stdexcept.a"
 STDEXCEPT_HEADERS=(("native-minimal/freestanding-stdexcept/include/stdexcept","stdexcept"),
                    ("runtime/include/cx/native_stdexcept.hpp","cx/native_stdexcept.hpp"),
-                   ("runtime/include/cx/native_stdexcept_abi.hpp","cx/native_stdexcept_abi.hpp"))
+                   ("runtime/include/cx/native_stdexcept_abi.hpp","cx/native_stdexcept_abi.hpp"),
+                   ("native-minimal/freestanding-stdexcept/include/regex","regex"),
+                   ("runtime/include/cx/regex.hpp","cx/native_regex/regex.hpp"),
+                   ("runtime/include/cx/regex_constants.hpp","cx/native_regex/regex_constants.hpp"),
+                   ("runtime/include/cx/regex_compile.hpp","cx/native_regex/regex_compile.hpp"),
+                   ("runtime/include/cx/regex_execute.hpp","cx/native_regex/regex_execute.hpp"),
+                   ("runtime/include/cx/regex_iteration.hpp","cx/native_regex/regex_iteration.hpp"),
+                   ("runtime/include/cx/regex_token.hpp","cx/native_regex/regex_token.hpp"))
 WORKER_BASE="sysroot/usr/lib/cxc/freestanding-worker"
 WORKER_INCLUDE=WORKER_BASE+"/include"
 WORKER_ARCHIVE=WORKER_BASE+"/libcxrt-worker.a"
-WORKER_HEADERS=(("runtime/include/cx/native_worker.hpp","cx/native_worker.hpp"),)
-WORKER_MEMBERS=(("threads.cpp","worker.obj"),("tls_storage.cpp","tls.obj"))
+WORKER_HEADERS=(("runtime/include/cx/native_worker.hpp","cx/native_worker.hpp"),
+                ("runtime/include/cx/native_worker_lease_abi.hpp","cx/native_worker_lease_abi.hpp"),
+                ("runtime/include/cx/native_system_worker.hpp","cx/native_system_worker.hpp"),
+                ("native-minimal/freestanding-worker/include/thread","thread"),
+                ("native-minimal/freestanding-worker/include/syncstream","syncstream"),
+                ("runtime/include/cx/syncstream.hpp","cx/syncstream.hpp"),
+                ("native-minimal/freestanding-worker/include/mutex","mutex"),
+                ("runtime/include/cx/mutex.hpp","cx/mutex.hpp"),
+                ("native-minimal/freestanding-worker/include/condition_variable","condition_variable"),
+                ("runtime/include/cx/condition_state.hpp","cx/condition_state.hpp"),
+                ("runtime/include/cx/condition_variable.hpp","cx/condition_variable.hpp"),
+                ("native-minimal/freestanding-worker/include/stop_token","stop_token"),
+                ("runtime/include/cx/stop_token.hpp","cx/stop_token.hpp"),
+                ("runtime/include/cx/jthread.hpp","cx/jthread.hpp"),
+                ("native-minimal/freestanding-worker/include/future","future"),
+                ("native-minimal/freestanding-worker/include/semaphore","semaphore"),
+                ("runtime/include/cx/semaphore.hpp","cx/semaphore.hpp"))
+WORKER_MEMBERS=(("threads.cpp","worker.obj"),("tls_storage.cpp","tls.obj"),
+                ("condition.cpp","condition.obj"),("condition_time.cpp","timer.obj"))
 SYSTEM_ERROR_BASE="sysroot/usr/lib/cxc/freestanding-system-error"
 SYSTEM_ERROR_INCLUDE=SYSTEM_ERROR_BASE+"/include"
 SYSTEM_ERROR_ARCHIVE=SYSTEM_ERROR_BASE+"/libcxrt-system-error.a"
@@ -253,10 +325,16 @@ FS_PATHS_HEADERS=(("runtime/include/cx/filesystem_path_native.hpp","cx/filesyste
                   ("native-minimal/freestanding-fs-paths/include/filesystem","filesystem"),
                   ("runtime/include/cx/native_filesystem.hpp","cx/native_filesystem.hpp"),
                   ("runtime/include/cx/native_filesystem_path.hpp","cx/native_filesystem_path.hpp"),
+                  ("runtime/include/cx/filesystem_directory.hpp","cx/filesystem_directory.hpp"),
+                  ("runtime/include/cx/filesystem_recursive_directory.hpp","cx/filesystem_recursive_directory.hpp"),
+                  ("runtime/include/cx/filesystem_remove_tree.hpp","cx/filesystem_remove_tree.hpp"),
+                  ("runtime/include/cx/filesystem_links.hpp","cx/filesystem_links.hpp"),
+                  ("runtime/include/cx/filesystem_copy_tree.hpp","cx/filesystem_copy_tree.hpp"),
                   ("runtime/include/cx/native_shared_ptr.hpp","cx/native_shared_ptr.hpp"),
                   ("runtime/include/cx/native_shared_count.hpp","cx/native_shared_count.hpp"),
                   ("runtime/include/cx/native_pinned_regular_read_linux.hpp","cx/native_pinned_regular_read_linux.hpp"))
 FS_PATHS_MEMBERS=(("filesystem.cpp","paths.obj"),("filesystem_links.cpp","canonical.obj"),
+                  ("filesystem_directory.cpp","directory.obj"),
                   ("native_pinned_regular_read_linux.cpp","pinnedread.obj"))
 
 def component_selection(values):
@@ -326,15 +404,15 @@ def main():
         raise ValueError("compiler lacks exact Native freestanding memory scope")
     if freestanding_stdexcept and version.get("freestandingStdexceptScope")!="native-finite-stdexcept-v1":
         raise ValueError("compiler lacks exact Native freestanding stdexcept scope")
-    if freestanding_worker and version.get("freestandingWorkerScope")!="native-joinable-worker-v1":
+    if freestanding_worker and version.get("freestandingWorkerScope")!="native-joinable-worker-v4":
         raise ValueError("compiler lacks exact Native freestanding worker scope")
     if freestanding_system_error and version.get("freestandingSystemErrorScope")!="native-selected-system-error-v1":
         raise ValueError("compiler lacks exact Native freestanding system_error scope")
-    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v2":
+    if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v4":
         raise ValueError("compiler lacks exact Native freestanding fs_paths scope")
-    if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v2":
+    if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v13":
         raise ValueError("compiler lacks exact Native freestanding platform scope")
-    if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
+    if freestanding_functional and version.get("freestandingFunctionalScope")!="native-owning-functional-v2":
         raise ValueError("compiler lacks exact Native freestanding functional scope")
     if freestanding_vector and version.get("freestandingVectorScope")!="native-finite-vector-v1":
         raise ValueError("compiler lacks exact Native freestanding vector scope")
@@ -383,7 +461,7 @@ def main():
         for name in ("memory","string"):
             src=SDK/"runtime"/(name+".cpp");ordinary(src)
             obj=build/(name+".obj")
-            _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+            _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-ffreestanding","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
             build_elapsed+=elapsed
             size=ordinary(obj).st_size
             if not 0<size<=MAX_OBJECT:raise ValueError("invalid actual SDK runtime object")
@@ -402,7 +480,7 @@ def main():
             module_bmi=stage/(module_base+".bmi")
             provider_facts=build/"module.json"; safety=build/"module.jsonl"
             _,module_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
-                "-std=c++23","-O0","-nostdinc","-nostdinc++","--strict","-c",module_source,
+                "-std=c++23","-ffreestanding","-O0","-nostdinc","-nostdinc++","--strict","-c",module_source,
                 "--module-provider="+name,"--module-bmi="+str(module_bmi),
                 "--module-facts="+str(provider_facts),"--safety-report="+str(safety),"-o",module_obj])
             for path in (module_bmi,module_obj,provider_facts,safety):
@@ -443,7 +521,7 @@ def main():
             ordinary(src);ordinary(SDK/"runtime/kernel.hpp")
             member="loopback.obj" if network else "system.obj"
             obj=build/member
-            _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+            _,elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux","-std=c++23","-ffreestanding","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
             object_bytes=ordinary(obj).st_size
             if not 0<object_bytes<=MAX_OBJECT:raise ValueError("invalid actual native selected runtime object")
             image=archive_bytes([(member,obj.read_bytes())])
@@ -468,7 +546,7 @@ def main():
             src=SDK/"runtime/errno.cpp";ordinary(src)
             obj=build/"errno.obj"
             _,errno_elapsed=actual([driver,"--backend=native","--compile-device=cpu","--target=linux",
-                "-std=c++23","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
+                "-std=c++23","-ffreestanding","-O0","-nostdinc","-nostdinc++","-c",src,"-o",obj])
             errno_object_bytes=ordinary(obj).st_size
             if not 0<errno_object_bytes<=MAX_OBJECT:raise ValueError("invalid actual errno runtime object")
             image=archive_bytes([("errno.obj",obj.read_bytes())])

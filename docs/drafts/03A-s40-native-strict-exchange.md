@@ -58,8 +58,10 @@ need launchers. The regression first exercises the actual SDK overloads
 in ordinary Native mode. It verifies both exchanged values for an enum
 and an eight-byte union and returns 42. The complete header is then
 checked in Strict mode. Pass `--before-default` for the two refusals in
-the third installation. The current default requires only the pair
-refusal described by the [default probe check](03A-s40-native-strict-default-probe.md).
+the third installation or `--before-pair` for the one refusal in the
+[default probe check](03A-s40-native-strict-default-probe.md).
+Omitting both options requires the complete utility header to compile
+under the [template record check](03A-s40-native-strict-template-record.md).
 
 Independent Strict tests rename the functions and variables and use the
 actual type trait headers. The control, enum, union and combined cases

@@ -2,7 +2,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#if __STDC_HOSTED__
 #include "../../../sdk/runtime/include/cx/decimal_digits_core.hpp"
+#else
+#include <cx/decimal_digits_core.hpp>
+#endif
 
 namespace cxc::support {
 // This is the prior default general precision-six spelling of a real

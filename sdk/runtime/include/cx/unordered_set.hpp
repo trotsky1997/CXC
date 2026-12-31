@@ -23,6 +23,9 @@ public:
     unordered_set()=default;
     explicit unordered_set(size_type count,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
         :base(count,hash,equal,a){}
+    template<class It> requires requires(It i){*i;++i;}
+    unordered_set(It first,It last,size_type count=0,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
+        :base(count,hash,equal,a){insert(first,last);}
     unordered_set(initializer_list<Key> values,size_type count=0,const Hash& hash=Hash(),const Equal& equal=Equal(),const Allocator& a=Allocator())
         :base(count,hash,equal,a){insert(values.begin(),values.end());}
     unordered_set(const unordered_set&)=default;
@@ -46,6 +49,14 @@ public:
     iterator erase(const_iterator where)noexcept{return base::erase(where);}
     iterator erase(const_iterator first,const_iterator last)noexcept{return base::erase(first,last);}
     size_type erase(const Key& key){return base::erase_key(key);}
+    friend bool operator==(const unordered_set& a,const unordered_set& b) {
+        if(a.size()!=b.size())return false;
+        for(const auto& key:a) {
+            auto found=b.find(key);
+            if(found==b.end()||!(key==*found))return false;
+        }
+        return true;
+    }
 };
 #else
 template<class Key,class Hash=hash<Key>,class Equal=equal_to<Key>,class Allocator=allocator<Key>>

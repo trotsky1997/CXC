@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include "sema/template_target.h"
 
 #include "lex/identifier_table.h"
 #include "preprocess/preprocessor.h"
@@ -839,6 +840,18 @@ LookupResult Analyzer::lookup_name(const syntax::Name& name, Scope* scope, Looku
 		substitution_error(name.location, "ambiguous name");
 		return LookupResult();
 	}
+	// Type reflection uses the canonical type for cv-qualified and derived
+	// types. A bare alias has a separate declaration identity (expr.reflect).
+	// Reject it before specialization can erase that identity. An actual
+	// type template parameter, also stored in a TypeAlias binding, names
+	// its substituted type and does not introduce an alias.
+	if (name.reflected_name && result.binding->kind == BindingKind::TypeAlias &&
+		result.binding->entity != nullptr && (result.binding->entity->kind == EntityKind::Typedef ||
+			result.binding->entity->kind == EntityKind::AliasTemplate))
+	{
+		substitution_error(name.location, "reflection of a type alias is not supported");
+		return LookupResult();
+	}
 	// 11.2p5: a member named through its class (or a derived class) is
 	// accessible where the name appears; a function's access waits for
 	// overload resolution.
@@ -879,7 +892,7 @@ LookupResult Analyzer::lookup_name(const syntax::Name& name, Scope* scope, Looku
 	// A template-id (14.2) names a class template specialization (a
 	// function template's is resolved by its use).
 	if (last.has_arguments && last_prefix_.dependent == nullptr && result.binding->kind != BindingKind::Function &&
-		result.binding->kind != BindingKind::Concept)
+		result.binding->kind != BindingKind::Concept && !ParameterConcept(result.binding))
 	{
 		// The arguments' own lookups leave this name's prefix as it was.
 		const NamePrefix prefix = last_prefix_;
@@ -1212,6 +1225,7 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 	// The last array suffix applied, unless a ptr-operator followed.
 	const syntax::DeclaratorSuffix* array = nullptr;
 	const syntax::DeclaratorSuffix* c_parameter_array = nullptr;
+	const syntax::DeclaratorSuffix* contracted = nullptr;
 	// 9.2, 9.2p9: virt-specifiers only after the whole declarator (the
 	// outermost declarator's last suffix) of a function.
 	const syntax::DeclaratorSuffix* last = declarator != nullptr && declarator->suffixes.size != 0
@@ -1257,6 +1271,15 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 					error(current->location, "C array qualifiers require the outermost parameter array");
 				c_parameter_array = &suffix;
 			}
+			if (cxx_edition_ >= 26 && suffix.kind == syntax::DeclaratorSuffixKind::Function)
+				for (const auto& part : suffix.qualifiers)
+					if (part.kind == syntax::FunctionQualifierKind::Precondition ||
+						part.kind == syntax::FunctionQualifierKind::Postcondition)
+					{
+						if (contracted && contracted != &suffix)
+							error(part.location, "contract assertion on a nested function type");
+						contracted = &suffix;
+					}
 			if (&suffix != last && HasVirtSpecifier(suffix))
 				error(current->location, "a virt-specifier inside a declarator");
 			// A qualified namespace friend looks up names in the granting
@@ -1381,6 +1404,9 @@ DeclaratorInfo Analyzer::declarator(const syntax::Declarator* declarator, const 
 	if (info.virt_suffix != nullptr && type->kind != TypeKind::Function)
 		error(info.location, "a virt-specifier in a declaration of no function");
 	info.parameters = info.function_suffix != nullptr ? info.function_suffix->parameters : nullptr;
+	if (contracted && (contracted != info.function_suffix || use != DeclaratorUse::Declaration ||
+		!info.name || (specifiers && specifiers->is_typedef)))
+		error(info.location, "contract assertions require a function declaration");
 	// 8.3.6p3: only the declared function's own clause may carry defaults;
 	// a parameter declarator, type-id or typedef declares no such function.
 	if (defaults != nullptr &&

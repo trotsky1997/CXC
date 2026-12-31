@@ -246,6 +246,8 @@ void FunctionLowering::lower_definition()
 		}
 	}
 	closure_captures();
+	if (function_->contracts)
+		check_contracts(*function_, false);
 	if (coroutine != nullptr)
 		return lower_coroutine(*coroutine, *body->body);
 	const uint32_t location = body != nullptr ? body->body->location : 0;
@@ -928,12 +930,115 @@ lowir::InstId FunctionLowering::emit(const lowir::Instruction& inst)
 	return builder_.append(inst);
 }
 
+void FunctionLowering::check_contract_predicate(const syntax::Expr& predicate)
+{
+	const auto pass = new_block(lowir::BlockKind::IfEnd);
+	const auto fail = new_block(lowir::BlockKind::IfThen);
+	// Under enforce, an exception that escapes the predicate is a
+	// violation too. Keep the protected region inside the predicate:
+	// exceptions from the function body still propagate normally.
+	const bool protect = lowering_.exceptions() && may_throw(&predicate);
+	if (protect)
+		emit_marker(lowir::Opcode::EhTry, cleanup_terminate(false));
+	const size_t first = cleanups_.size();
+	hidden_context_ = true;
+	const bool region = begin_full_expression(&predicate);
+	const syntax::Expr* saved = full_root(&predicate);
+	const RValue accepted = truth(predicate);
+	choice_root_ = saved;
+	destroy_temporaries(first);
+	end_full_expression(region);
+	if (protect)
+		emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
+	branch(accepted, pass, fail);
+	place(fail);
+	emit_call(lowir::Type::scalar(lowir::TypeKind::Void), lowir::Value::symbol(lowering_.trap_function()),
+		arguments_.size(), lowir::kNoId, false);
+	terminate(lowir::make_instruction(lowir::Opcode::Unreachable, lowir::Type::scalar(lowir::TypeKind::Void)));
+	place(pass);
+}
+
+void FunctionLowering::check_contracts(
+	const sema::FunctionEntity& target, bool post, const lowir::Value* arguments, const lowir::Value* result)
+{
+	const sema::FunctionContracts& contracts = *target.contracts;
+	if (!(post ? contracts.has_post : contracts.has_pre))
+		return;
+	// An indirect virtual dispatch also checks the statically selected
+	// declaration. Its arguments are already evaluated at this point.
+	const auto saved_class = initializer_class_;
+	const auto saved_object = initializer_class_ ? initializer_object_ : lowir::Value::none();
+	auto bind = [&](lowir::Type type, lowir::Value value) {
+		Place place = Place();
+		const auto slot = generated_slot(lowir::SlotKind::Arg, type);
+		place.storage = lowir::Value::slot(slot);
+		RValue incoming;
+		incoming.value = value;
+		incoming.type = type;
+		store(type, incoming, place);
+		return slot;
+	};
+	if (arguments)
+	{
+		initializer_class_ = sema::ClassOf(target.owner->entity->type);
+		initializer_object_ = *arguments++;
+	}
+	const sema::Binding* parameter = target.scope ? target.scope->bindings : nullptr;
+	for (const sema::Binding* key = contracts.parameters->bindings; key; key = key->next)
+	{
+		if (key->kind != sema::BindingKind::Parameter)
+			continue;
+		if (arguments)
+		{
+			Local local = Local();
+			local.address = lowir::Value::none();
+			local.slot = bind(lowering_.storage_type(key->type), *arguments++);
+			local_index_.set(key->entity, static_cast<uint32_t>(locals_.size()));
+			locals_.push_back(local);
+		}
+		else
+		{
+			while (parameter && parameter->kind != sema::BindingKind::Parameter)
+				parameter = parameter->next;
+			if (!parameter || local_index_.find(parameter->entity) == PointerMap::kMissing)
+				throw LoweringError(0, "missing contracted parameter");
+			local_index_.set(key->entity, local_index_.find(parameter->entity));
+			parameter = parameter->next;
+		}
+	}
+	for (uint32_t i = 0; i < contracts.count; ++i)
+	{
+		const auto& part = contracts.assertions[i];
+		if (part.post != post)
+			continue;
+		if (part.result)
+		{
+			if (!result || result->kind == lowir::ValueKind::None)
+				throw LoweringError(part.predicate->location, "postcondition without result value");
+			Local local = Local();
+			local.address = lowir::Value::none();
+			local.reference = target.type->canonical->element->is_reference();
+			local.slot = bind(result_type(&target), *result);
+			local_index_.set(part.result, static_cast<uint32_t>(locals_.size()));
+			locals_.push_back(local);
+		}
+		check_contract_predicate(*part.predicate);
+	}
+	initializer_class_ = saved_class;
+	initializer_object_ = saved_object;
+}
+
 void FunctionLowering::terminate(const lowir::Instruction& inst)
 {
 	// A full-expression's region ends before its control flow does; a
 	// return leaves a terminate guard's region.
+	if (inst.op == lowir::Opcode::Return && function_ != nullptr && function_->contracts)
+		check_contracts(*function_, true, nullptr, &inst.ops[0]);
 	paused_call_region(inst.op);
-	if (region_segment_)
+	// A nested initializer-list element owns the top unwind record.
+	// A branch in that element must not pop it as the enclosing
+	// full-expression's segment. Its explicit owner closes it at the join.
+	if (region_segment_ && explicit_regions_ == 0)
 		close_region();
 	if (inst.op == lowir::Opcode::Return && terminate_landing_ != lowir::kNoId && guard_returns_)
 		emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);

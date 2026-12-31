@@ -67,7 +67,7 @@ def main():
             if q.returncode:return save("blocked",{"phase":"link","rc":q.returncode,"stderr":q.stderr.decode(errors="replace")})
             proof=json.loads(facts.read_text())["proof"];assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"] and proof["executableBytes"]==app.stat().st_size
             if a.installed:
-                assert proof["sdkFsPathsMembersDecoded"]==2 and proof["sdkFsPathsMembersSelected"]==2 and Path(proof["sdkFsPathsArchive"])==sdk/"sysroot/usr/lib/cxc/freestanding-fs-paths/libcxrt-fs-paths.a"
+                assert proof["sdkFsPathsMembersDecoded"]==4 and proof["sdkFsPathsMembersSelected"]==2 and Path(proof["sdkFsPathsArchive"])==sdk/"sysroot/usr/lib/cxc/freestanding-fs-paths/libcxrt-fs-paths.a"
             result["link"]=proof
         leaf=root/"leaf.bin"
         with leaf.open("wb") as f:f.write(b"owned!\n");f.truncate(4294967303)

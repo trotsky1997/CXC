@@ -2,11 +2,13 @@
 #pragma once
 #include <string>
 #include <initializer_list>
+#include <iterator>
 #include <stdexcept>
 #include <cx/inline_object_slot.hpp>
 #include <cstddef>
 #include <cstdlib>
 #include <cx/utility_core.hpp>
+#include <cx/algorithm_primitives.hpp>
 
 namespace cx::rt::finite_vector_detail {
 
@@ -22,20 +24,73 @@ template<class T> struct element_shape : bool_constant<
     is_same<T,remove_cv_t<T>>::value && !is_same<T,bool>::value &&
     !is_reference<T>::value && !array_type<T>::value && __is_object(T)> {};
 
-// Actual operation admission, never a declaration-only completeness
-// test. Every callable vector/owner body below demands these same
-// complete-type, alignment, nonthrowing move and destruction facts.
-// Copy may genuinely throw; existing publication/rollback is unchanged.
+// An ordered object stores pair<const Key,Value>. Its implicit move
+// copies Key and can throw. Admit these records only when a genuine
+// const copy can preserve the source throughout a failed relocation.
+template<class T> struct keyed_copy : false_type {};
+template<class K,class V> struct keyed_copy<pair<const K,V>>
+    : bool_constant<__is_constructible(pair<const K,V>,const pair<const K,V>&)> {};
+template<class T> struct moves_safely : bool_constant<noexcept(T(cx::rt::declval<T&&>()))> {};
 template<class T> struct supported : bool_constant<
     element_shape<T>::value &&
-    alignof(T)<=16 && noexcept(T(cx::rt::declval<T&&>())) &&
+    alignof(T)<=16 && (moves_safely<T>::value || keyed_copy<T>::value) &&
     noexcept(cx::rt::declval<T&>().~T())> {};
 
-// Only the separately selected foreign const-wrapper constructor route.
-// The ordinary copy paths remain exact-element (or owned char string).
+// Typed pointer conversion adjusts base addresses and preserves cv.
+// ELF string tables and binary input preserve each byte, including NUL.
+template<class T,class U> struct copy_range_element : bool_constant<
+    is_same<T,U>::value ||
+    (is_same<T,unsigned char>::value && is_same<U,char>::value) ||
+    (is_same<T,char>::value && is_same<U,unsigned char>::value) ||
+    (is_pointer<T>::value && is_pointer<U>::value && __is_convertible(U,T))> {};
+
+// Counted string sources must be genuine const lvalues on both the
+// contiguous and node-container paths. Explicit conversions are permitted
+// because each destination object is direct-initialized from its source.
+template<class T,class Ref> struct counted_string_input : false_type {};
+template<class T> struct counted_string_input<T,const std::string&>
+    : bool_constant<__is_class(T) && __is_constructible(T,const std::string&)> {};
+
+// Genuine node-container lvalues and the selected pointer move adapter.
+// Do not infer a contract for proxies or single-pass cursors.
+template<class T,class It,class=void> struct forward_range : false_type {};
+template<class T,class It>
+struct forward_range<T,It,void_t<typename It::iterator_category,decltype(*declval<It&>())>>
+    : bool_constant<
+          (is_same<typename It::iterator_category,std::forward_iterator_tag>::value ||
+           is_same<typename It::iterator_category,std::bidirectional_iterator_tag>::value ||
+           is_same<typename It::iterator_category,std::random_access_iterator_tag>::value) &&
+          (is_same<decltype(*declval<It&>()),const T&>::value ||
+           is_same<decltype(*declval<It&>()),T&>::value ||
+           counted_string_input<T,decltype(*declval<It&>())>::value ||
+           is_same<It,std::move_iterator<T*>>::value ||
+           is_same<It,std::move_iterator<const T*>>::value)> {};
+
+// Selected const-wrapper and counted-string range constructors.
+// Counted collections of 32/64-bit unsigned identifiers may directly
+// construct a distinct class in each slot. Do not convert between
+// arithmetic element types or accept mutable sources on this path.
 template<class T,class U,class=void> struct wrapped_range_element : false_type {};
+template<class T> struct wrapped_range_element<T,unsigned,void>
+    : bool_constant<__is_class(T) && __is_constructible(T,const unsigned&)> {};
+template<class T> struct wrapped_range_element<T,unsigned long,void>
+    : bool_constant<__is_class(T) && __is_constructible(T,const unsigned long&)> {};
+// JSON's array conversion constructs each value directly from a timing sample.
+template<class T> struct wrapped_range_element<T,double,void>
+    : bool_constant<__is_class(T) && __is_constructible(T,const double&)> {};
+// A const string range can directly construct a distinct owning class.
+// Every source remains live until the new owner has been committed.
+template<class T> struct wrapped_range_element<T,std::string,void>
+    : counted_string_input<T,const std::string&> {};
+// Recursive value containers (such as ordered and sorted JSON) expose
+// themselves as value_type. Cross-owner construction converts each
+// array element through its actual const source constructor.
+template<class T,class U,class=void> struct recursive_values : false_type {};
+template<class T,class U> struct recursive_values<T,U,void_t<typename T::value_type,typename U::value_type>>
+    : bool_constant<is_same<T,typename T::value_type>::value &&
+                    is_same<U,typename U::value_type>::value> {};
 template<class T,class U> struct wrapped_range_element<T,U,void_t<typename U::value_type>>
-    : bool_constant<is_same<T,typename U::value_type>::value &&
+    : bool_constant<(is_same<T,typename U::value_type>::value || recursive_values<T,U>::value) &&
                     __is_constructible(T,const U&)> {};
 
 template<class T> constexpr std::size_t maximum_count() noexcept {
@@ -106,8 +161,8 @@ template<class T> class owner {
             if (!copy_value(*result,value)) { destroy(result); return nullptr; }
             return result;
         } else {
-            static_assert(is_same<T,remove_cv_t<U>>::value,
-                          "selected vector range requires the exact element type");
+            static_assert(copy_range_element<T,remove_cv_t<U>>::value,
+                          "unsupported selected vector range element conversion");
             // Actual copy construction (not default+assignment or raw
             // copying); a failed constructor starts no element lifetime.
             return ::new (placement{destination}) T(value);
@@ -129,9 +184,54 @@ template<class T> class owner {
         }
         return next;
     }
-    bool ensure(std::size_t required) noexcept {
+    bool ensure(std::size_t required) {
         if (required > maximum_count<T>()) return false;
         return required <= cap_ || try_reserve(growth(required));
+    }
+    void publish_relocation(unsigned char* fresh,std::size_t requested,bool tail=false) {
+        static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if constexpr(moves_safely<T>::value) {
+            for (std::size_t i=0;i<size_;++i) {
+                move_at(address(fresh,i),*slot(i));
+                destroy(slot(i));
+            }
+            if (bytes_) std::free(bytes_);
+            bytes_=fresh; cap_=requested;
+        } else {
+            owner staged;
+            staged.bytes_=fresh;
+            staged.cap_=requested;
+            try {
+                for(std::size_t i=0;i<size_;++i)staged.copy_tail(*slot(i));
+            } catch(...) {
+                // This slot was constructed before any prefix copies to
+                // protect aliases. It is outside the staged live prefix.
+                if(tail)destroy(staged.slot(size_));
+                throw;
+            }
+            swap(staged);
+        }
+    }
+    // Never leave holes in a live sequence when a key copy may throw.
+    bool replace_records(std::size_t at,std::size_t removed,const owner& inserted) {
+        owner next;
+        const auto count=size_-removed+inserted.size_;
+        if(!next.try_reserve(count>cap_ ? growth(count) : cap_))return false;
+        for(std::size_t i=0;i<at;++i)next.copy_tail(*slot(i));
+        for(std::size_t i=0;i<inserted.size_;++i)next.copy_tail(*inserted.slot(i));
+        for(std::size_t i=at+removed;i<size_;++i)next.copy_tail(*slot(i));
+        swap(next);
+        return true;
+    }
+    // Allocate before relocating the live prefix. Both reserve and
+    // shrink_to_fit retain all old addresses if allocation is refused.
+    bool relocate(std::size_t requested) {
+        static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if (requested < size_) return false;
+        unsigned char* fresh=allocate_bytes<T>(requested);
+        if (!fresh) return false;
+        publish_relocation(fresh,requested);
+        return true;
     }
     // Move/destroy backwards into known vacant positions. No assignment
     // over a live destination and no overlapping raw representation move.
@@ -218,18 +318,16 @@ public:
         return false;
     }
 
-    bool try_reserve(std::size_t requested) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+    bool try_reserve(std::size_t requested) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (requested > maximum_count<T>()) return false;
-        if (requested <= cap_) return true;
-        unsigned char* fresh=allocate_bytes<T>(requested);
-        if (!fresh) return false;
-        for (std::size_t i=0;i<size_;++i) {
-            move_at(address(fresh,i),*slot(i));
-            destroy(slot(i));
+        return requested <= cap_ || relocate(requested);
+    }
+    void shrink_to_fit() noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if (!size_) release();
+        else if (size_ < cap_) {
+            if constexpr(moves_safely<T>::value) (void)relocate(size_);
+            else try {(void)relocate(size_);}catch(...){} // non-binding request
         }
-        if (bytes_) std::free(bytes_);
-        bytes_=fresh; cap_=requested;
-        return true;
     }
 
     bool try_push_back(const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
@@ -247,14 +345,32 @@ public:
                 std::free(fresh); return false;
             }
         } catch(...) { std::free(fresh); throw; }
-        for(std::size_t i=0;i<size_;++i) {
-            move_at(address(fresh,i),*slot(i)); destroy(slot(i));
-        }
-        if(bytes_)std::free(bytes_);
-        bytes_=fresh;cap_=requested;++size_;
+        publish_relocation(fresh,requested,true);
+        ++size_;
         return true;
     }
-    bool try_push_back(T&& value) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+    template<class... Args> bool try_emplace_back(Args&&... args) {
+        static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if (size_==maximum_count<T>()) return false;
+        // Arguments may refer to live elements or their subobjects.
+        // Construct in the final tail slot while every old address is
+        // still valid. A failed key copy rolls this tail back too.
+        const bool growing=size_==cap_;
+        const std::size_t requested=growing ? growth(size_+1) : cap_;
+        unsigned char* destination=growing ? allocate_bytes<T>(requested) : bytes_;
+        if (!destination) return false;
+        try {
+            ::new (placement{address(destination,size_)}) T(cx::rt::forward<Args>(args)...);
+        } catch (...) {
+            if (growing) std::free(destination);
+            throw;
+        }
+        if (growing) publish_relocation(destination,requested,true);
+        ++size_;
+        return true;
+    }
+    bool try_push_back(T&& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if constexpr(!moves_safely<T>::value)return try_emplace_back(cx::rt::move(value));
         if (size_==maximum_count<T>()) return false;
         std::size_t alias=size_;
         bool same=false;
@@ -289,8 +405,7 @@ public:
             while(tail.size_<extra) {
                 default_at(address(tail.bytes_,tail.size_));++tail.size_;
             }
-            if(!ensure(n))return false;
-            publish_insert(size_,tail);
+            return try_insert_staged(size_,tail);
         }
         return true;
     }
@@ -301,8 +416,7 @@ public:
         const std::size_t extra=n-size_;
         if (!staged.try_reserve(extra)) return false;
         for (std::size_t i=0;i<extra;++i) if (!staged.copy_tail(value)) return false;
-        if (!ensure(n)) return false;
-        publish_insert(size_,staged); return true;
+        return try_insert_staged(size_,staged);
     }
 
     bool try_copy_from(const owner& source) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
@@ -348,6 +462,7 @@ public:
     bool try_insert(std::size_t at,const T& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || size_==maximum_count<T>()) return false;
         if(at==size_)return try_push_back(value);
+        if constexpr(!moves_safely<T>::value)return try_insert_copies(at,1,value);
         if constexpr(is_same<T,std::string>::value) {
             T staged{};
             if (!copy_value(staged,value) || !ensure(size_+1)) return false;
@@ -361,8 +476,13 @@ public:
         }
         ++size_; return true;
     }
-    bool try_insert(std::size_t at,T&& value) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+    bool try_insert(std::size_t at,T&& value) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || size_==maximum_count<T>()) return false;
+        if constexpr(!moves_safely<T>::value) {
+            if(at==size_)return try_emplace_back(cx::rt::move(value));
+            owner staged;
+            return staged.try_emplace_back(cx::rt::move(value)) && replace_records(at,0,staged);
+        }
         std::size_t alias=0;
         bool same=false;
         const T* pointer=__builtin_addressof(value);
@@ -371,6 +491,24 @@ public:
         if (!ensure(size_+1)) return false;
         T staged(cx::rt::move(same ? *slot(alias) : value));
         shift_right(at,1); move_at(address(bytes_,at),staged); ++size_; return true;
+    }
+    bool try_insert_copies(std::size_t at,std::size_t n,const T& value) {
+        static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if (at>size_ || n>maximum_count<T>()-size_) return false;
+        if (!n) return true;
+        // The value can alias a live element. Complete all potentially
+        // throwing copies before relocating or shifting that element.
+        owner staged;
+        return staged.try_assign(n,value) && try_insert_staged(at,staged);
+    }
+    bool try_insert_staged(std::size_t at,owner& staged) {
+        static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+        if (at>size_ || staged.size_>maximum_count<T>()-size_) return false;
+        if (!staged.size_) return true;
+        if constexpr(!moves_safely<T>::value)return replace_records(at,0,staged);
+        if (!ensure(size_+staged.size_)) return false;
+        publish_insert(at,staged);
+        return true;
     }
     template<class Input>
     bool try_insert(std::size_t at,Input first,Input last) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
@@ -393,12 +531,14 @@ public:
             return true;
         }
         owner staged;
-        if (!staged.build_range(first,last) || !ensure(size_+n)) return false;
-        publish_insert(at,staged); return true;
+        return staged.build_range(first,last) && try_insert_staged(at,staged);
     }
-    bool try_erase(std::size_t at,std::size_t n) noexcept { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
+    bool try_erase(std::size_t at,std::size_t n) { static_assert(supported<T>::value,"unsupported selected vector element lifetime");
         if (at>size_ || n>size_-at) return false;
         if (!n) return true;
+        if constexpr(!moves_safely<T>::value) {
+            if(at+n<size_)return replace_records(at,n,owner{});
+        }
         for (std::size_t i=at;i<at+n;++i) destroy(slot(i));
         for (std::size_t i=at+n;i<size_;++i) {
             move_at(address(bytes_,i-n),*slot(i));
@@ -435,15 +575,26 @@ public:
     using value_type=T; using allocator_type=allocator<T>; using size_type=size_t;
     using difference_type=ptrdiff_t; using reference=T&; using const_reference=const T&;
     using pointer=T*; using const_pointer=const T*; using iterator=T*; using const_iterator=const T*;
+    using reverse_iterator=std::reverse_iterator<iterator>;
+    using const_reverse_iterator=std::reverse_iterator<const_iterator>;
     vector() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
     ~vector() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");}
     explicit vector(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); resize(n); }
     vector(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(n,value); }
     vector(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); assign(elements); }
+    template<class It> requires (cx::rt::finite_vector_detail::forward_range<T,It>::value)
+    vector(It first,It last) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        for (;first!=last;++first) {
+            if constexpr (cx::rt::is_same<decltype(*first),const std::string&>::value &&
+                          !cx::rt::is_same<T,std::string>::value) emplace_back(*first);
+            else push_back(*first);
+        }
+    }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     vector(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         using U=cx::rt::remove_cv_t<cx::rt::remove_pointer_t<Input>>;
-        if constexpr (cx::rt::is_same<T,U>::value || cx::rt::is_same<T,std::string>::value)
+        if constexpr (cx::rt::finite_vector_detail::copy_range_element<T,U>::value || cx::rt::is_same<T,std::string>::value)
             assign(first,last);
         else {
             constexpr bool admitted=cx::rt::is_same<Input,const U*>::value &&
@@ -471,6 +622,12 @@ public:
     const_iterator begin() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return data(); }
     iterator end() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return at_position(size()); }
     const_iterator end() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return size() ? data()+size() : data(); }
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
     const_iterator cbegin() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return begin(); }
     const_iterator cend() const noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); return end(); }
     reference operator[](size_type i) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(i<size()); return storage_.at(i); }
@@ -488,15 +645,20 @@ public:
     reference back() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); return storage_.at(size()-1); }
     const_reference back() const { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); return storage_.at(size()-1); }
     void reserve(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_reserve(n)); }
+    void shrink_to_fit() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_.shrink_to_fit(); }
     void resize(size_type n) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_resize(n)); }
     void resize(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_resize(n,value)); }
     void clear() noexcept { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); storage_.clear(); }
     void push_back(const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(value)); }
     void push_back(T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_append(1);require_storage(storage_.try_push_back(cx::rt::move(value))); }
-    // Selected finite same-value rvalue append, not variadic emplacement.
-    // Reuse the guarded genuine alias-aware push and return the new live
-    // element reference only after success; old borrows may be invalidated.
+    // Keep the exact-value path for direct rvalues and braced elements.
     reference emplace_back(T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); push_back(cx::rt::move(value)); return back(); }
+    template<class... Args> reference emplace_back(Args&&... args) requires (__is_constructible(T,Args&&...)) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        check_append(1);
+        require_storage(storage_.try_emplace_back(cx::rt::forward<Args>(args)...));
+        return back();
+    }
     void pop_back() { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); require(!empty()); require(storage_.try_erase(size()-1,1)); }
     void assign(size_type n,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(n);require_storage(storage_.try_assign(n,value)); }
     // The real compiler-created const backing array lives through this
@@ -505,6 +667,12 @@ public:
     void assign(initializer_list<T> elements) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         assign(elements.begin(),elements.end());
     }
+    template<class It> requires (cx::rt::finite_vector_detail::forward_range<T,It>::value)
+    void assign(It first,It last) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        vector staged(first,last);
+        swap(staged);
+    }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     void assign(Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime"); check_length(checked_range(first,last));require_storage(storage_.try_assign(first,last)); }
     iterator insert(const_iterator position,const T& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
@@ -512,6 +680,26 @@ public:
     }
     iterator insert(const_iterator position,T&& value) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
         const size_type i=index(position); check_append(1);require_storage(storage_.try_insert(i,cx::rt::move(value))); return at_position(i);
+    }
+    iterator insert(const_iterator position,size_type count,const T& value) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        const size_type i=index(position);
+        check_append(count);
+        require_storage(storage_.try_insert_copies(i,count,value));
+        return at_position(i);
+    }
+    iterator insert(const_iterator position,initializer_list<T> elements) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        return insert(position,elements.begin(),elements.end());
+    }
+    template<class It> requires (cx::rt::finite_vector_detail::forward_range<T,It>::value)
+    iterator insert(const_iterator position,It first,It last) {
+        static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
+        const size_type i=index(position);
+        vector staged(first,last);
+        check_append(staged.size());
+        require_storage(storage_.try_insert_staged(i,staged.storage_));
+        return at_position(i);
     }
     template<class Input,class = cx::rt::enable_if_t<cx::rt::is_pointer<Input>::value>>
     iterator insert(const_iterator position,Input first,Input last) { static_assert(cx::rt::finite_vector_detail::supported<T>::value,"unsupported selected Native vector element lifetime");
@@ -531,6 +719,24 @@ public:
 } // namespace std
 
 namespace std {
+// The ordinary vector has a real contiguous erase range. Compact once
+// before destroying the suffix. Its packed bool sibling has no such erase.
+template<class T,class Predicate> requires (!cx::rt::is_same<T,bool>::value)
+size_t erase_if(vector<T,allocator<T>>& values,Predicate predicate) {
+    if(values.empty())return 0;
+    auto first=cx::rt::algorithm::remove_if(values.begin(),values.end(),
+                                           [&](T& value){return predicate(value);});
+    const size_t removed=static_cast<size_t>(values.end()-first);
+    values.erase(first,values.end());
+    return removed;
+}
+
+template<class T,class U=T>
+    requires (!cx::rt::is_same<T,bool>::value && requires(T& element,const U& x) { bool(element==x); })
+size_t erase(vector<T,allocator<T>>& values,const U& target) {
+    return std::erase_if(values,[&](T& element){return static_cast<bool>(element==target);});
+}
+
 // Exact selected byte owner equality required by the binary tuple
 // consumer. Ordinary live elements only, never unused capacity, owner
 // addresses or object representation.
@@ -548,7 +754,7 @@ inline bool operator==(const vector<unsigned char,allocator<unsigned char>>& lef
 // No ordering by address. Compare only the common live prefix, then
 // lengths. The binary payload compares unsigned bytes including NUL.
 template<class T>
-    requires (cx::rt::is_same<T,unsigned char>::value ||
+    requires ((__is_integral(T) && !cx::rt::is_same<T,bool>::value) ||
               (__is_class(T) && requires(const T& a, const T& b) { bool(a < b); }))
 inline bool operator<(const vector<T,allocator<T>>& a, const vector<T,allocator<T>>& b)
     noexcept(cx::rt::is_same<T,unsigned char>::value) {
@@ -560,11 +766,21 @@ inline bool operator<(const vector<T,allocator<T>>& a, const vector<T,allocator<
     return a.size() < b.size();
 }
 
-// Class-valued arrays must compare their live elements directly. Allowing
+template<class T>
+    requires ((__is_integral(T) && !cx::rt::is_same<T,bool>::value) ||
+              (__is_class(T) && requires(const T& a, const T& b) { bool(a < b); }))
+inline bool operator>(const vector<T,allocator<T>>& a, const vector<T,allocator<T>>& b)
+    noexcept(cx::rt::is_same<T,unsigned char>::value) {
+    return b < a;
+}
+
+// Compare live integer elements, excluding the distinct packed bool
+// specialization. Class-valued arrays also compare directly. Allowing
 // an implicit conversion of both arrays to their element (e.g. a JSON
 // value) instead can recurse without ever comparing an element.
 template<class T>
-    requires (__is_class(T) && requires(const T& a, const T& b) { bool(a == b); })
+    requires ((__is_class(T) || __is_enum(T) || (__is_integral(T) && !cx::rt::is_same<T,bool>::value)) &&
+              requires(const T& a, const T& b) { bool(a == b); })
 inline bool operator==(const vector<T,allocator<T>>& left, const vector<T,allocator<T>>& right) {
     if (left.size() != right.size()) return false;
     for (size_t i = 0; i < left.size(); ++i)

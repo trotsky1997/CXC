@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <string>
+namespace std {
+// The installed byte streams support the C locale only. No facet
+// installation or environment-dependent locale construction is exposed.
+class locale {
+public:
+    locale() noexcept=default;
+    static const locale& classic() noexcept {
+        static const locale instance;
+        return instance;
+    }
+    string name() const {return "C";}
+    bool operator==(const locale&) const noexcept {return true;}
+};
+}

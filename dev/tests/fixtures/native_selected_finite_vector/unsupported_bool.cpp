@@ -2,5 +2,7 @@
 #include <vector>
 int main() {
     std::vector<bool> unavailable;
-    return unavailable.empty() ? 0 : 1;
+    // Packed bit references cannot grant mutable contiguous bool storage.
+    bool* elements = unavailable.data();
+    return elements ? 0 : 1;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Actual positional insertion adapter, vector only on current selected SDK."""
+"""Selected positional insertion adapter for vectors, ordered maps and sets."""
 import argparse,json,os,re,shutil,subprocess,time
 from pathlib import Path
 def main():
@@ -70,26 +70,29 @@ def main():
     observations["target"].update(verifiedIntegerValues=41,verifiedStringValues=3,
         minimumGrowths=2,verifiedTypedCopyFailure=1,verifiedSuccessfulRetry=2,
         actualMappings=maps,actualUnmaps=unmaps,unmatchedMappings=active);save()
-    if active:
-        # Existing known small EH process-lifetime arena, not a vector owner.
-        runtime=(repo/"dev/src/native/link/runtime_support.cpp").read_text()
-        assert "const int64_t kChunkBytes = 1048576;" in runtime
-        assert "r.call(Kind::Ptr, mmap, { r.integer(kChunkBytes) })" in runtime
-        assert proof["runtimeSupportObjects"]==1 and proof["runtimeEhMembers"]>=1
-        symbols=subprocess.run(["readelf","-Ws",str(obj)],capture_output=True,text=True,check=True).stdout
-        (out/"witness-symbols.txt").write_text(symbols)
-        assert re.search(r"\bUND\s+__cxa_allocate_exception\s*$",symbols,re.M)
-        assert len(active)==1 and list(active.values())==[1048576] and maps==unmaps+1
-    else:assert maps==unmaps
+    assert maps==unmaps==13 and not active,(maps,unmaps,active)
+    assert proof["runtimeSupportObjects"]==1 and proof["runtimeEhMembers"]>=1
+    symbols=subprocess.run(["readelf","-Ws",str(obj)],capture_output=True,text=True,check=True).stdout
+    (out/"witness-symbols.txt").write_text(symbols)
+    assert re.search(r"\bUND\s+__cxa_allocate_exception\s*$",symbols,re.M)
+    for kind in ("map","set"):
+        role=kind+"-hint"
+        obj=out/(role+".obj");image=out/(role+".app");proof_path=out/(role+".link.json")
+        step(role+"-compile",[*base,"-c",fixture/(role+".cpp"),"-o",obj],0)
+        step(role+"-link",[*base,obj,"--linker=cxclinker","--link-facts",proof_path,"-o",image],0)
+        linked=json.loads(proof_path.read_text())["proof"]
+        assert linked["accepted"] and linked["validatedInputs"] and linked["validatedImage"]
+        assert linked["executableBytes"]==image.stat().st_size
+        step(role+"-run",[image],42,True)
+        # A positional insertion still returns a read-only key.
+        role=kind+"-key-write"
+        obj=out/(role+".obj");diag=out/(role+".diagnostic.json")
+        step(role+"-refusal",[*base,"--diagnostic-facts="+str(diag),"-c",fixture/(role+".cpp"),"-o",obj],1)
+        assert not obj.exists()
+        report=json.loads(diag.read_text());assert not report["accepted"] and report["complete"]
+        assert any(row["stage"]=="semantic" and "not a modifiable lvalue" in row["message"] and Path(row["location"]["file"]).name==role+".cpp"
+                   for row in report["diagnostics"]),report
     if not a.installed:
-        for role in ("map-hint","set-hint"):
-            obj=out/(role+".obj");diag=out/(role+".diagnostic.json")
-            step(role+"-refusal",[*base,"--diagnostic-facts="+str(diag),"-c",fixture/(role+".cpp"),"-o",obj],1)
-            assert not obj.exists()
-            report=json.loads(diag.read_text());assert not report["accepted"] and report["complete"]
-            calls=[row for row in report["diagnostics"] if row["stage"]=="semantic" and "no viable function for the call" in row["message"]]
-            assert calls,report
-            assert any(Path(row["location"]["file"]).name=="iterator" and "position_=container_->insert" in header.read_text().splitlines()[row["location"]["line"]-1] for row in calls),report
         obj=out/"strict.obj";safety=out/"strict.safety.jsonl";diag=out/"strict.diagnostic.json"
         step("strict-refusal",[*base,"--strict","--safety-report="+str(safety),"--diagnostic-facts="+str(diag),
                               "-c",fixture/"main.cpp","-o",obj],1)

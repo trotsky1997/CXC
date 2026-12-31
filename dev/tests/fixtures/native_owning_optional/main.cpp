@@ -66,5 +66,30 @@ int main(int argc,char**) {
         if(!target||!original||target->value!=42||original->value!=-1||live!=3)return 20;
     }
     if(live!=0||destroyed!=4)return 21;
+    if(scalar.value_or(short(27))!=27||number.value_or(11)!=42)return 22;
+    if(&number.value()!=&*number||std::move(number).value()!=42)return 23;
+    try { scalar.value();return 24; }
+    catch(const std::bad_optional_access& e) {if(!e.what()||!e.what()[0])return 25;}
+    try { std::move(scalar).value();return 26; }
+    catch(const std::exception&) {}
+    scalar.emplace(33);
+    scalar.value()=42;
+    if(std::move(scalar).value()!=42||!scalar)return 27;
+    {
+        Probe fallback(13);
+        std::optional<Probe> original;
+        if(original.value_or(fallback).value!=13||fallback.value!=13)return 28;
+        original.emplace(42);
+        if(original.value_or(std::move(fallback)).value!=42||fallback.value!=13)return 29;
+        Probe got=std::move(original).value_or(std::move(fallback));
+        if(got.value!=42||fallback.value!=13||!original||original->value!=-1)return 30;
+        original.reset();
+        Probe other=std::move(original).value_or(std::move(fallback));
+        if(other.value!=13||fallback.value!=-1||original)return 31;
+    }
+    if(live!=0)return 32;
+    const std::optional<int> none,small(12);
+    if(none<none||number<number||none>small||small>number||number<=small||none>=number)return 33;
+    if(!(none<=none)||!(small>=none)||!(number>small)||!(small<number)||!(none<number))return 34;
     return 42;
 }

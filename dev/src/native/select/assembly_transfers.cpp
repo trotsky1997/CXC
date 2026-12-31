@@ -11,8 +11,8 @@ void FunctionSelector::assembly_transfer(Reg reg, const Operand& memory, bool st
 			  : (bytes != 4 && bytes != 8 && bytes != 16 && bytes != 32 && bytes != 64)))
 		throw BackendError("invalid wide assembly transfer location");
 	if (!out_->assembly)
-		out_->assembly.reset(new AssemblySites());
-	std::shared_ptr<AssemblyPlan> plan(new AssemblyPlan());
+		out_->assembly = std::make_shared<AssemblySites>();
+	auto plan = std::make_shared<AssemblyPlan>();
 	plan->transfer_bytes = static_cast<uint16_t>(bytes);
 	plan->transfer_store = store;
 	plan->transfer_register = asm_model::Register{ mask ? asm_model::RegisterBank::Mask

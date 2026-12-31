@@ -156,10 +156,15 @@ Analyzer::ClassDeductionSet& Analyzer::class_deduction_set(ClassEntity* cls)
 void Analyzer::class_deduction_candidates(ClassEntity* cls, std::vector<FunctionEntity*>& out)
 {
 	ClassDeductionSet& set = class_deduction_set(cls);
-	if (set.implicit.empty())
+	// A forward-declared primary has no member scope yet. Its declared
+	// guides can still select a complete specialization. Keep the notional
+	// default and copy candidates local until the primary is defined so
+	// subsequent deductions see its actual constructors.
+	std::vector<FunctionEntity*> provisional;
+	std::vector<FunctionEntity*>& guides = cls->scope != nullptr ? set.implicit : provisional;
+	if (guides.empty())
 	{
-		std::vector<FunctionEntity*>& guides = set.implicit;
-		const NameEntry* entry = names_.find(cls->scope, constructor_key_);
+		const NameEntry* entry = cls->scope != nullptr ? names_.find(cls->scope, constructor_key_) : nullptr;
 		for (const FunctionList* node = entry != nullptr ? entry->functions : nullptr; node != nullptr;
 			node = node->next)
 			guides.push_back(
@@ -168,7 +173,7 @@ void Analyzer::class_deduction_candidates(ClassEntity* cls, std::vector<Function
 			guides.push_back(class_deduction_guide(cls, nullptr, false));
 		guides.push_back(class_deduction_guide(cls, nullptr, true));
 	}
-	out = set.implicit;
+	out = guides;
 	out.insert(out.end(), set.declared.begin(), set.declared.end());
 }
 

@@ -13,7 +13,7 @@ utility_core pair is an aggregate, move/forward real casts,
 type traits actual finite transforms. Selected source uses
 these actual ingredients, not host include_next or dummy tuple.
 
-Selected tuple owns real nested object slots up to eight values,
+The original selected tuple owned nested object slots up to eight values,
 with actual default/copy/move and reverse destruction, partial
 constructor unwind, no allocation by tuple itself. T& slots
 bind actual live lvalues and assignment writes through them;
@@ -117,3 +117,17 @@ No source overlay in canonical installed gate; direct negatives
 not repeated. Raw /evidence/S40/receipts/tuple-installed-canonical.
 Actual original root source crossed tuple to <unordered_map>
 nlohmann/json.hpp:182:2. Full self-bootstrap still blocked.
+
+## Ordinary Native deduction and a ninth slot
+
+The current limit is nine. The PDB lookup implementation uses a
+nine-field value key and the regression checks its lifetime, ordering
+and indexed access. The former nine-element refusal now has a positive
+counterpart. The boundary test instantiates ten elements. The dedicated
+declaration test also covers a class template with a declared primary,
+an explicit guide and a definition available only for its specialization.
+A later primary definition must still contribute its actual constructors.
+
+```sh
+python3 dev/tests/native_s40_ctad_declaration_cli.py --compiler "$SDK/bin/cxc" --directory "$OUT/ctad" --cx-root "$CX" --installed
+```

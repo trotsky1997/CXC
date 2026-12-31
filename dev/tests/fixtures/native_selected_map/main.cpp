@@ -25,7 +25,21 @@ struct Recursive {
     Children::iterator previous;
     int payload;
 };
-int main(){
+int main(int argc,char**){
+    // Isolate the exception path from the allocation-counted ownership run.
+    if(argc==2){
+        std::map<int,int> values;
+        const auto& read=values;
+        try { values.at(1); return 1; }
+        catch(const std::out_of_range&) {}
+        if(!values.empty())return 2;
+        auto item=values.emplace(1,7);
+        values.at(1)=42;
+        if(read.at(1)!=42||&read.at(1)!=&item.first->second)return 3;
+        try { read.at(2); return 4; }
+        catch(const std::out_of_range&) {}
+        return values.size()==1&&values.at(1)==42?42:5;
+    }
     {
         std::map<int,int,Counting> m;
         if(!m.empty()||m.begin()!=m.end()||m.size()!=0)return 1;

@@ -12,7 +12,7 @@ def elf(data):
         assert data[cursor+58:cursor+60]==b"\x60\n" and 0<size<=len(data)-cursor-60
         if name!=b"/":rows.append((name,cursor+60,size))
         cursor+=60+size+size%2
-    assert cursor==len(data) and [r[0] for r in rows]==[b"platform.obj/",b"physmem.obj/"]
+    assert cursor==len(data) and [r[0] for r in rows]==[b"platform.obj/",b"physmem.obj/", b"system.obj/", b"loopback.obj/"]
     _,start,size=rows[1];image=data[start:start+size]
     assert image[:6]==b"\x7fELF\x02\x01" and struct.unpack_from("<HH",image,16)==(1,62)
     shoff=struct.unpack_from("<Q",image,40)[0];ents,num=struct.unpack_from("<HH",image,58)
@@ -60,7 +60,7 @@ def main():
         else:
             j=json.loads(r.stdout);assert j["accepted"]
             if selected:
-                c=j["components"]["freestanding-platform"];assert c["archiveMembers"]==2 and c["archiveBytes"]==len(original) and c["headerFiles"]==2
+                c=j["components"]["freestanding-platform"];assert c["archiveMembers"]==4 and c["archiveBytes"]==len(original) and c["headerFiles"]==49
             else:
                 assert j["selectedComponents"]==["core"] and "libcxrt-platform.a" not in tr
                 assert all(j["work"]["platform"+k]==0 for k in ("HeaderFiles","HeaderBytes","ArchiveBytes","ArchiveMembers"))

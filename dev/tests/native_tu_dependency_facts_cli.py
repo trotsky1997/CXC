@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Actual opt-in CXC TU dependency observations and transactional refusal."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -76,8 +77,37 @@ def main():
         run("actual-resource-probe",cxx26+["-c",str(source),"-o",str(object_),"--dependency-facts="+str(facts)],0)
         resource=json.loads(facts.read_text());rows["actual-resource-probe"]["facts"]=resource
         assert resource["resourceEmbed"] and not resource["cacheable"] and not resource["complete"]
+        # The bytes fed to #embed are from the same physical resource
+        # reported to an incremental consumer. Preserve binary zero, high
+        # bytes and full-file identity even for a selected subrange.
+        blob=r/"resource.bin"
+        blob.write_bytes(b"\xff\x00\x2a\x19\x80")
+        source.write_text('#if __has_embed("resource.bin") != 1\n#error missing resource\n#endif\n'
+                          'constexpr unsigned char data[]={\n#embed "resource.bin" offset(1) limit(2) suffix(, )\n99};\n'
+                          'static_assert(sizeof(data)==3 && data[0]==0 && data[2]==99);\nint main(){return data[1];}\n')
+        cxx29=[("-std=c++29" if x=="-std=c++23" else x) for x in common]
+        def selected(label,expected):
+            run(label,cxx29+["-c",str(source),"-o",str(object_),"--dependency-facts="+str(facts)],0)
+            d=json.loads(facts.read_text());rows[label]["facts"]=d
+            assert d["resourceEmbed"] and d["complete"] and d["cacheable"] and not d["volatileTime"]
+            assert len(d["resourceInputs"])==1
+            row=d["inputs"][d["resourceInputs"][0]]
+            assert row=={"path":str(blob),"device":blob.stat().st_dev,"inode":blob.stat().st_ino,
+                         "bytes":blob.stat().st_size,"sha256":hashlib.sha256(blob.read_bytes()).hexdigest()}
+            assert observed(d)[1][str(blob)]
+            run(label+"-link",cxx29+["--linker=cxclinker",str(object_),"-o",str(exe)],0)
+            run(label+"-run",[str(exe)],expected)
+            return row["sha256"]
+        before=selected("actual-embed",42)
+        ts=blob.stat()
+        blob.write_bytes(b"\xff\x00\x2b\x19\x80")
+        os.utime(blob,ns=(ts.st_atime_ns,ts.st_mtime_ns))
+        assert selected("actual-embed-edited",43)!=before
+        blob.write_bytes(b"")
+        source.write_text('constexpr int value=\n#embed "resource.bin" if_empty(42)\n;\nint main(){return value;}\n')
+        selected("actual-empty-embed",42)
         source.write_bytes(original)
     (evidence/"observations.json").write_text(json.dumps(rows,indent=2)+"\n")
-    print("CX_S26_NATIVE_TU_DEPENDENCY_FACTS_CLI_PASS 8")
+    print("CX_S26_NATIVE_TU_DEPENDENCY_FACTS_CLI_PASS",len(rows))
 
 if __name__=="__main__":main()

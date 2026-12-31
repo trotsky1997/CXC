@@ -2,7 +2,11 @@
 
 #include <cstdio>
 #include <cstring>
+#if __STDC_HOSTED__
 #include <sys/stat.h>
+#else
+#include <cx/native_platform_linux.hpp>
+#endif
 
 #include "native/object/elf_format.h"
 #include "native/object/native_runtime_obligation_record.h"
@@ -201,7 +205,9 @@ bool Decoder::add_sections()
 			return fail("malformed section name");
 		const char* name = reinterpret_cast<const char*>(at(table.offset + header.name));
 		section_of_[i] = object_.add_section("", SectionKind::Null, 1);
-		object_.sections[section_of_[i]].name = object_.add_string(name, strnlen(name, table.size - header.name));
+		const size_t available = static_cast<size_t>(table.size - header.name);
+		const char* end = static_cast<const char*>(std::memchr(name, 0, available));
+		object_.sections[section_of_[i]].name = object_.add_string(name, end ? static_cast<size_t>(end - name) : available);
         if(obligation)runtime_obligation_section_=section_of_[i];
 	}
 	return true;
@@ -426,9 +432,15 @@ bool read_object_bytes(const std::string& path, std::vector<uint8_t>& image, std
 	}
 	// The file is read into a buffer of its size (a FIFO or a file that
 	// grows meanwhile is read to its end in chunks).
+#if __STDC_HOSTED__
 	struct stat status;
 	if (fstat(fileno(file), &status) == 0 && S_ISREG(status.st_mode))
 		image.reserve(static_cast<size_t>(status.st_size));
+#else
+	cx::native::RegularInputInfo status{};
+	if (cx::native::regular_input_info(::fileno(file), status) == 0)
+		image.reserve(static_cast<size_t>(status.size));
+#endif
 	uint8_t buffer[65536];
 	size_t count;
 	while ((count = std::fread(buffer, 1, sizeof buffer, file)) != 0)

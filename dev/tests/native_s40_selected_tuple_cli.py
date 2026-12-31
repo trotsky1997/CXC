@@ -73,7 +73,8 @@ def main():
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==9 and mapped==10 and list(live.values())==[1048576],(mapped,released,live)
+    # The runtime allocates and releases the thrown object's own block.
+    assert released==mapped==10 and not live,(mapped,released,live)
     if not a.installed:
         for label in ("too_many","bad_index","rvalue_tie","array_decay","wrong_extent","sequence_cap"):
             obj=out/(label+".obj");diag=out/(label+".diagnostic.json")

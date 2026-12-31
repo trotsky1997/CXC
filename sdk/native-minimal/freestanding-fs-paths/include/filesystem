@@ -1,3 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cx/native_filesystem.hpp>
+#define CX_NATIVE_SELECTED_DIRECTORY 1
+#include <cx/filesystem_directory.hpp>
+#include <vector>
+#include <cx/filesystem_recursive_directory.hpp>
+#include <cx/filesystem_remove_tree.hpp>
+#include <cx/filesystem_copy_tree.hpp>
+#undef CX_NATIVE_SELECTED_DIRECTORY

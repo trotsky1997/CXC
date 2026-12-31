@@ -681,6 +681,9 @@ private:
 	void branch(const RValue& condition, lowir::BlockId if_true, lowir::BlockId if_false,
 		lowir::BranchPrediction prediction = lowir::BranchPrediction::None);
 	void terminate(const lowir::Instruction& inst);
+	void check_contract_predicate(const syntax::Expr& predicate);
+	void check_contracts(const sema::FunctionEntity& target, bool post, const lowir::Value* arguments = nullptr,
+		const lowir::Value* result = nullptr);
 	lowir::InstId emit(const lowir::Instruction& inst);
 	// An index or copy of an address reached through a union member is one
 	// too (mark_untyped).

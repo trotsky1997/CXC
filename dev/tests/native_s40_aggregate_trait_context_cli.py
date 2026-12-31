@@ -38,10 +38,10 @@ exe=d/"flat.app";link=d/"flat.link.json"
 linkrow=run("link",[*base,"--linker=cxclinker","--link-facts",link,obj,"-o",exe],0,driver)
 proof=json.loads(link.read_text())["proof"];assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"]
 linkrow["proof"]=proof;save();run("target",[exe],42,exe)
-primary="Native parenthesized aggregate requires 1 to 64 flat arithmetic fields"
+primary="Native parenthesized aggregate requires 1 to 64 direct aggregate members"
 for label,path,tokens in [
     ("bound65",prior/"bound65.cpp",["target=Large;","category=struct; memberCount=65; argumentCount=1;","unsupportedShape=over-64-members,","arg[0] requested=int; expression=int; valueCategory=xvalue"]),
-    ("empty-trait",fixture/"empty-trait.cpp",["target=probe::Empty<unsigned long>;","category=struct; memberCount=0; argumentCount=2;","unsupportedShape=zero-members,","arg[0] requested=const int &; expression=const int; valueCategory=lvalue","arg[1] requested=double &&; expression=double; valueCategory=xvalue"]),
+    ("empty-trait",fixture/"empty-trait.cpp",None),
     ("ordinary-empty",fixture/"ordinary-empty.cpp",None),
 ]:
     out=d/(label+".obj");facts=d/(label+".diagnostics.json")
@@ -50,7 +50,10 @@ for label,path,tokens in [
     assert not out.exists() and report["accepted"] is False and report["complete"] and report["omittedDiagnostics"]==0
     errors=[x for x in report["diagnostics"] if x["severity"]=="error"]
     notes=[x for x in report["diagnostics"] if x["severity"]=="note" and x["message"].startswith("parenthesized aggregate trait context: ")]
-    assert len(errors)==1 and errors[0]["message"]==primary and errors[0]["stage"]=="semantic",report
+    # Empty aggregates with excess operands are ill-formed in the
+    # immediate context. The trait yields false, so the assertion fails.
+    expected="static assertion failed" if label=="empty-trait" else primary
+    assert len(errors)==1 and errors[0]["message"]==expected and errors[0]["stage"]=="semantic",report
     if tokens is None:assert not notes,report
     else:
         assert len(notes)==1 and notes[0]["stage"]=="semantic" and notes[0]["location"]==errors[0]["location"],report

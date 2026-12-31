@@ -149,6 +149,21 @@ inline bool create_directory(const path& p,error_code& code)noexcept{
     bool created=false;cx::detail::fs::error(code,cx_fs_create_directory(p.c_str(),p.native().size(),&created));return created;
 }
 inline bool create_directory(const path& p){error_code code;bool result=create_directory(p,code);if(code)cx::detail::fs::raise("create_directory",p,code);return result;}
+inline bool create_directory(const path& p,const path& existing,error_code& code)noexcept{
+    auto attrs=status(existing,code);
+    if(code)return false;
+    if(!is_directory(attrs)){cx::detail::fs::error(code,CX_ENOTDIR);return false;}
+    bool created=false;
+    cx::detail::fs::error(code,cx_fs_create_directory_mode(
+        p.c_str(),p.native().size(),unsigned(attrs.permissions()),&created));
+    return created;
+}
+inline bool create_directory(const path& p,const path& existing){
+    error_code code;
+    bool created=create_directory(p,existing,code);
+    if(code)cx::detail::fs::raise("create_directory",p,existing,code);
+    return created;
+}
 inline bool create_directories(const path& p,error_code& code){
     if(p.empty()){cx::detail::fs::error(code,CX_ENOENT);return false;}
     auto existing=status(p,code);if(existing.type()==file_type::not_found)code.clear();else if(code)return false;if(is_directory(existing))return false;

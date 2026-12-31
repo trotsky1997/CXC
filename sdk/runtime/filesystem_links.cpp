@@ -96,7 +96,6 @@ extern "C" int cx_fs_canonical(const cx_fs_char* p,usize size,cx_fs_char** out,u
     return result;
 #endif
 }
-#if !defined(CX_NATIVE_SELECTED_FS_PATHS)
 extern "C" int cx_fs_read_symlink(const cx_fs_char* p,usize size,cx_fs_char** out,usize* length) noexcept {
     if(!out||!length)return CX_EINVAL;*out=nullptr;*length=0;
     if(auto error=validate_counted_path(p,size))return error;
@@ -144,4 +143,3 @@ extern "C" int cx_fs_create_link(const cx_fs_char* target,usize target_size,cons
     return result<0?cx_errno_from_os(-result):0;
 #endif
 }
-#endif

@@ -19,6 +19,17 @@ int main() {
     assert(text.str().find("\"inputIdentities\":1")!=std::string::npos);
     assert(text.str().find("/work/alias.hpp")!=std::string::npos);
     assert(text.str().find("\"opened\":false")!=std::string::npos);
+    NativeTuDependencyFacts resource;
+    resource.source=observed.source;resource.object=observed.object;resource.object_bytes=128;
+    resource.resource_embed=true;
+    resource.content(4,5,"data");
+    resource.input("/work/data.bin",4,5,true);
+    resource.probe("/work/data.bin",true);
+    assert(resource.cacheable());
+    resource.content(4,5,"data");
+    assert(resource.cacheable()&&resource.input_bytes==4);
+    resource.content(4,5,"edit");
+    assert(!resource.complete&&!resource.cacheable());
     // Contradictory actual path/probe observation cannot authorize reuse.
     observed.probe("/work/absent.hpp",true);
     assert(!observed.complete&&!observed.cacheable());

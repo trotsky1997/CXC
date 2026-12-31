@@ -104,6 +104,25 @@ public:
         append_bytes(value_,value,char_traits<char>::length(value));
     }
     path(string_view value,format=auto_format){append_bytes(value_,value.data(),value.size());}
+#if __cplusplus >= 202002L
+    // Linux paths retain their byte spelling. The native char representation
+    // may be observed directly through char, including counted NULs.
+    path(const std::u8string& value,format=auto_format){
+        append_bytes(value_,reinterpret_cast<const char*>(value.data()),value.size());
+    }
+    path(const char8_t* value,format=auto_format){
+        if(!value)throw invalid_argument("null filesystem path");
+        append_bytes(value_,reinterpret_cast<const char*>(value),char_traits<char8_t>::length(value));
+    }
+    std::u8string u8string()const{return std::u8string(value_.begin(),value_.end());}
+    std::u8string generic_u8string()const{
+        const auto generic=generic_string();
+        return std::u8string(generic.begin(),generic.end());
+    }
+#else
+    string_type u8string()const{return string();}
+    string_type generic_u8string()const{return generic_string();}
+#endif
     path& operator=(const char* value){path staged(value);swap(staged);return *this;}
     path& operator=(const string_type& value){path staged(value);swap(staged);return *this;}
     path& operator=(string_type&& value)noexcept{value_=std::move(value);return *this;}
@@ -272,4 +291,13 @@ public:
 inline path::iterator path::begin()const{return iterator(this,false);}
 inline path::iterator path::end()const{return iterator(this,true);}
 inline void swap(path& a,path& b)noexcept{a.swap(b);}
+inline path u8path(const char* value){return path(value);}
+inline path u8path(const std::string& value){return path(value);}
+inline path u8path(std::string_view value){return path(value);}
+inline path u8path(const char* first,const char* last){return path(std::string(first,last));}
+#if __cplusplus >= 202002L
+inline path u8path(const char8_t* value){return path(value);}
+inline path u8path(const std::u8string& value){return path(value);}
+inline path u8path(const char8_t* first,const char8_t* last){return path(std::u8string(first,last));}
+#endif
 }

@@ -73,7 +73,7 @@ def main():
     (out/"map-work.json").write_text(json.dumps({"actions":actions,"comparisons":total,"peak":peak,"constructed":created,"destroyed":destroyed},indent=2))
     # Actual selected C allocator maps one owned block at a time. Match
     # successful physical map/unmap events by address and exact extent,
-    # allowing only the separately verified one process-lifetime EH arena.
+    # including every temporary owned by the exception runtime.
     live={};mapped=0;released=0
     for line in raw.splitlines():
         m=re.search(r"\bmmap\(NULL, (\d+), PROT_READ\|PROT_WRITE, MAP_PRIVATE\|MAP_ANONYMOUS, -1, 0\)\s+= (0x[0-9a-f]+)",line)
@@ -84,7 +84,8 @@ def main():
         if u:
             address,extent=u[1],int(u[2]);assert live.pop(address,None)==extent;released+=1
     (out/"allocation-ownership.json").write_text(json.dumps({"mapped":mapped,"released":released,"remaining":live},indent=2))
-    assert released==117 and mapped==118 and list(live.values())==[1048576],(mapped,released,live)
+    assert released==mapped==119 and not live,(mapped,released,live)
+    step("checked-lookup",[exe,"checked-lookup"],42)
     # Direct gate owns semantic/Strict controls; installed reruns only affected positive actions.
     if not a.installed:
         for label in ("foreign_allocator","const_key","unsupported_extract","unsupported_at"):
@@ -93,6 +94,10 @@ def main():
             assert not obj.exists()
             report=json.loads(diag.read_text());assert not report["accepted"] and report["complete"]
             assert any(row["stage"]=="semantic" for row in report["diagnostics"]),report
+            if label=="unsupported_at":
+                assert any(row["stage"]=="semantic" and "not a modifiable lvalue" in row["message"]
+                           and row["location"]["file"]==str(fixture/(label+".cpp"))
+                           for row in report["diagnostics"]),report
         strict=out/"strict.obj";safety=out/"strict.safety.jsonl";diag=out/"strict.diagnostic.json"
         step("strict-refusal",[*flags,"--strict",f"--safety-report={safety}",f"--diagnostic-facts={diag}","-c",fixture/"strict_owner.cpp","-o",strict],1)
         assert not strict.exists()

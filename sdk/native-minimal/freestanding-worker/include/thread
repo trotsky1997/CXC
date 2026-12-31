@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/native_worker.hpp>
+#include <condition_variable>
+#include <new>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace cx::rt::native_thread_detail {
+struct identity;
+// The start record holds the decayed call state. Publish the Linux tid
+// before letting the launching thread finish publishing the handle.
+// The child's acquire of ready transfers exclusive ownership to it.
+template<class F, class... Args> struct invocation {
+    unsigned published;
+    unsigned ready;
+    std::tuple<F,Args...> values;
+
+    template<std::size_t... I> void call(std::index_sequence<I...>) {
+        std::get<0>(std::move(values))(std::get<I+1>(std::move(values))...);
+    }
+    static void enter(void* address) {
+        auto* state = static_cast<invocation*>(address);
+        __atomic_store_n(&state->published, cxcrt_thread_id(), __ATOMIC_RELEASE);
+        while (!__atomic_load_n(&state->ready, __ATOMIC_ACQUIRE)) cxcrt_thread_yield();
+        // An exception must never cross the C worker trampoline.
+        try {
+            state->call(std::index_sequence_for<Args...>{});
+        } catch (...) {
+            __builtin_trap();
+        }
+        delete state;
+    }
+};
+}
+
+namespace std {
+// Selected joinable workers. No detach or foreign native-handle ownership.
+class thread {
+public:
+    class id {
+        unsigned value_ = 0;
+        explicit constexpr id(unsigned value) noexcept : value_(value) {}
+        friend class thread;
+        friend struct cx::rt::native_thread_detail::identity;
+    public:
+        constexpr id() noexcept = default;
+        friend constexpr bool operator==(id a, id b) noexcept { return a.value_ == b.value_; }
+        friend constexpr bool operator<(id a, id b) noexcept { return a.value_ < b.value_; }
+    };
+
+    thread() noexcept = default;
+    thread(const thread&) = delete;
+    thread& operator=(const thread&) = delete;
+    thread(thread&& other) noexcept { swap(other); }
+    thread& operator=(thread&& other) noexcept {
+        if (joinable()) __builtin_trap();
+        swap(other);
+        return *this;
+    }
+    ~thread() { if (joinable()) __builtin_trap(); }
+
+    template<class F, class... A> requires (!is_same<remove_cvref_t<F>,thread>::value)
+    explicit thread(F&& fn, A&&... args) {
+        using State = cx::rt::native_thread_detail::invocation<decay_t<F>,decay_t<A>...>;
+        auto* state = new State{0, 0, {std::forward<F>(fn),std::forward<A>(args)...}};
+        handle_ = cxcrt_launch(&State::enter, state, 0);
+        if (!handle_) {
+            delete state;
+            throw system_error(CX_EAGAIN, generic_category());
+        }
+        unsigned tid;
+        while (!(tid = __atomic_load_n(&state->published, __ATOMIC_ACQUIRE))) cxcrt_thread_yield();
+        id_ = id(tid);
+        __atomic_store_n(&state->ready, 1u, __ATOMIC_RELEASE);
+    }
+    bool joinable() const noexcept { return handle_ != nullptr; }
+    id get_id() const noexcept { return id_; }
+    static unsigned hardware_concurrency() noexcept { return cxcrt_hardware_concurrency(); }
+    void join() {
+        if (!handle_) throw system_error(CX_EINVAL, generic_category());
+        if (!cxcrt_join(handle_))
+            throw system_error(id_.value_ == cxcrt_thread_id() ? CX_EDEADLK : CX_EINVAL, generic_category());
+        handle_ = nullptr;
+        id_ = id{};
+    }
+    void swap(thread& other) noexcept {
+        std::swap(handle_, other.handle_);
+        std::swap(id_, other.id_);
+    }
+private:
+    void* handle_ = nullptr;
+    id id_{};
+};
+inline void swap(thread& a, thread& b) noexcept { a.swap(b); }
+}
+namespace cx::rt::native_thread_detail {
+struct identity {
+    static std::thread::id current() noexcept { return std::thread::id(cxcrt_thread_id()); }
+};
+}
+namespace std::this_thread {
+inline thread::id get_id() noexcept { return cx::rt::native_thread_detail::identity::current(); }
+inline void yield() noexcept { cxcrt_thread_yield(); }
+// Use the same absolute monotonic wait as condition_variable. No external
+// notifier owns this stack word. Kernel interrupts and spurious wakes retry.
+template<class Rep,class Period> void sleep_for(const chrono::duration<Rep,Period>& interval) {
+    if(!(interval.count()>0))return;
+    const auto timer=cx::detail::timer_for(interval);
+    unsigned word=0;
+    while(timer.block(&word,0,timer.end)){}
+}
+template<class Clock,class Duration> void sleep_until(const chrono::time_point<Clock,Duration>& end) {
+    for(;;) {
+        const auto now=Clock::now();
+        if(cx::detail::deadline_reached(end,now))return;
+        const auto timer=cx::detail::timer_until(end,now);
+        unsigned word=0;
+        while(timer.block(&word,0,timer.end)){}
+    }
+}
+}
+
+#define CX_NATIVE_SELECTED_JTHREAD 1
+#include <cx/jthread.hpp>
+#undef CX_NATIVE_SELECTED_JTHREAD

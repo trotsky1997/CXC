@@ -3,7 +3,7 @@
 #include "regex_iteration.hpp"
 
 namespace std {
-template<bidirectional_iterator I,class C=iter_value_t<I>,class Traits=regex_traits<C>>class regex_token_iterator {
+template<cx::detail::regex::match_position I,class C=cx::detail::regex::code_unit_t<I>,class Traits=regex_traits<C>>class regex_token_iterator {
     using position_iterator=regex_iterator<I,C,Traits>;
     position_iterator position_;
     vector<int> selectors_;
@@ -62,17 +62,21 @@ public:
         return a.position_==b.position_&&a.selected_==b.selected_&&a.selectors_==b.selectors_;
     }
 };
-using cregex_token_iterator=regex_token_iterator<const char*>;using wcregex_token_iterator=regex_token_iterator<const wchar_t*>;
-using sregex_token_iterator=regex_token_iterator<string::const_iterator>;using wsregex_token_iterator=regex_token_iterator<wstring::const_iterator>;
+using cregex_token_iterator=regex_token_iterator<const char*>;
+using sregex_token_iterator=regex_token_iterator<string::const_iterator>;
+#if !defined(CX_RT_NATIVE_REGEX)
+using wcregex_token_iterator=regex_token_iterator<const wchar_t*>;
+using wsregex_token_iterator=regex_token_iterator<wstring::const_iterator>;
+#endif
 }
 namespace cx::regex {
-template<std::bidirectional_iterator I,class C,class Traits>
+template<cx::detail::regex::match_position I,class C,class Traits>
 std::expected<std::regex_token_iterator<I,C,Traits>,std::regex_constants::error_type> try_tokens(I first,I last,const std::basic_regex<C,Traits>& expression,const std::vector<int>& selectors,std::regex_constants::match_flag_type flags=std::regex_constants::match_default){
     std::regex_token_iterator<I,C,Traits> result;auto initialized=result.__try_initialize(first,last,expression,selectors,flags);
     if(!initialized)return std::unexpected(initialized.error());return result;
 }
-template<std::bidirectional_iterator I,class C,class Traits>
+template<cx::detail::regex::match_position I,class C,class Traits>
 auto try_tokens(I first,I last,const std::basic_regex<C,Traits>& expression,int selector=0,std::regex_constants::match_flag_type flags=std::regex_constants::match_default){return try_tokens(first,last,expression,std::vector<int>(1,selector),flags);}
-template<std::bidirectional_iterator I,class C,class Traits>
+template<cx::detail::regex::match_position I,class C,class Traits>
 auto try_advance(std::regex_token_iterator<I,C,Traits>& iterator){return iterator.__try_increment();}
 }

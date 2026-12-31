@@ -1,6 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Actual selected exception base and existing ABI leaf declarations.
-// No exception_ptr, current_exception, terminate handler or uncaught
-// query facade: their ownership/runtime contracts are not selected.
 #include <cx/native_exception_base.hpp>
+
+#if defined(__cpp_exceptions) && defined(__linux__) && defined(__x86_64__)
+// Private Native EH ABI. A handle owns one reference to the primary
+// exception object, independently of the current thread's handler stack.
+extern "C" {
+void* __cppgm_exception_current() noexcept;
+void __cppgm_exception_retain(void*) noexcept;
+void __cppgm_exception_drop(void*) noexcept;
+[[noreturn]] void __cppgm_exception_rethrow(void*);
+}
+namespace std {
+class exception_ptr {
+    void* primary_=nullptr;
+    explicit exception_ptr(void* held) noexcept:primary_(held){}
+    friend exception_ptr current_exception() noexcept;
+    friend void rethrow_exception(exception_ptr);
+public:
+    exception_ptr() noexcept=default;
+    exception_ptr(decltype(nullptr)) noexcept {}
+    exception_ptr(const exception_ptr& other) noexcept:primary_(other.primary_) {
+        if(primary_)__cppgm_exception_retain(primary_);
+    }
+    exception_ptr(exception_ptr&& other) noexcept:primary_(other.primary_) {other.primary_=nullptr;}
+    ~exception_ptr() noexcept {if(primary_)__cppgm_exception_drop(primary_);}
+    exception_ptr& operator=(const exception_ptr& other) noexcept {
+        if(this!=&other){exception_ptr copy(other);swap(copy);}
+        return *this;
+    }
+    exception_ptr& operator=(exception_ptr&& other) noexcept {
+        if(this!=&other){exception_ptr moved(static_cast<exception_ptr&&>(other));swap(moved);}
+        return *this;
+    }
+    void swap(exception_ptr& other) noexcept {
+        void* t=primary_;primary_=other.primary_;other.primary_=t;
+    }
+    explicit operator bool() const noexcept {return primary_!=nullptr;}
+    friend bool operator==(const exception_ptr& a,const exception_ptr& b) noexcept {
+        return a.primary_==b.primary_;
+    }
+};
+inline void swap(exception_ptr& a,exception_ptr& b) noexcept {a.swap(b);}
+inline exception_ptr current_exception() noexcept {
+    return exception_ptr(__cppgm_exception_current());
+}
+inline void rethrow_exception(exception_ptr p) {
+    __cppgm_exception_rethrow(p.primary_);
+}
+template<class E> exception_ptr make_exception_ptr(E value) noexcept {
+    try {throw static_cast<const E&>(value);}
+    catch(...){return current_exception();}
+}
+}
+#endif
+
+#if defined(__CX_NATIVE_SYSTEM_ABI__) && defined(__linux__) && defined(__x86_64__)
+// Existing Native non-returning termination provider (_ZSt9terminatev).
+namespace std { [[noreturn]] void terminate() noexcept; }
+#endif

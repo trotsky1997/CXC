@@ -283,7 +283,7 @@ std::shared_ptr<AssemblyPlan> prepare_assembly_source(const lowir::AssemblyModul
 	const lowir::Program* kernel_memory)
 {
 	const lowir::AssemblyTemplate& definition = module.templates[id];
-	std::shared_ptr<AssemblyPlan> plan(new AssemblyPlan());
+	auto plan = std::make_shared<AssemblyPlan>();
 	plan->definition = id;
 	for (uint32_t i = 0; i < definition.operand_count; ++i)
 		if ((module.operands[definition.first_operand + i].flags & AO_EXIT_TAG) != 0)

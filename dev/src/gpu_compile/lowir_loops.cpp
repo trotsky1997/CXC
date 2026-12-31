@@ -1,7 +1,6 @@
 #include "lowir_loops.hpp"
 
 #include <algorithm>
-#include <functional>
 #include <limits>
 #include <numeric>
 
@@ -157,14 +156,14 @@ LowirLoopForest lowir_loops(const LowirCfg& cfg,
     std::vector<std::uint32_t> stack;
     std::vector<std::uint8_t> on_stack(n, 0);
     int next_index = 0;
-    std::function<void(std::uint32_t)> visit = [&](std::uint32_t v) {
+    const auto visit = [&](const auto& self, std::uint32_t v) -> void {
         index[v] = low[v] = next_index++;
         stack.push_back(v);
         on_stack[v] = 1;
         for (std::uint32_t w : successors[v]) {
             if (!dominance.reachable[w]) continue;
             if (index[w] == -1) {
-                visit(w);
+                self(self,w);
                 low[v] = std::min(low[v], low[w]);
             } else if (on_stack[w]) {
                 low[v] = std::min(low[v], index[w]);
@@ -202,7 +201,7 @@ LowirLoopForest lowir_loops(const LowirCfg& cfg,
         if (entries.size() > 1) result.irreducible_regions.push_back({component, entries});
     };
     for (std::uint32_t node = 0; node < n; ++node)
-        if (dominance.reachable[node] && index[node] == -1) visit(node);
+        if (dominance.reachable[node] && index[node] == -1) visit(visit,node);
     std::sort(result.irreducible_regions.begin(), result.irreducible_regions.end(),
               [](const LowirIrreducibleRegion& a, const LowirIrreducibleRegion& b) {
                   return a.members.front() < b.members.front();

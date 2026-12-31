@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Explicit selected fixed ownership profile. Unsupported tuple,
-// comparison/reverse and throwing at operations are not declared.
+// Selected fixed ownership and lexicographic less-than for integral
+// coordinates. Checked access additionally needs typed range exceptions.
+#if defined(__cpp_exceptions) && __has_include(<cx/native_stdexcept_abi.hpp>)
+#include <cx/native_stdexcept_abi.hpp>
+#define CX_NATIVE_SELECTED_ARRAY_AT 1
+#endif
 #define CX_NATIVE_SELECTED_ARRAY 1
 #include <cx/array.hpp>
 #undef CX_NATIVE_SELECTED_ARRAY
+#undef CX_NATIVE_SELECTED_ARRAY_AT

@@ -29,7 +29,7 @@ public:
     constexpr tuple() noexcept=default;
 };
 template<class T,class... R> class tuple<T,R...> {
-    static_assert(sizeof...(R)<8,"selected tuple has at most eight elements");
+    static_assert(sizeof...(R)<16,"selected tuple has at most sixteen elements");
     static_assert(!cx::rt::is_rvalue_reference<T>::value &&
                   !cx::rt::selected_tuple_detail::array_type<cx::rt::remove_cvref_t<T>>::value &&
                   !cx::rt::selected_tuple_detail::function_type<cx::rt::remove_cvref_t<T>>::value &&
@@ -50,7 +50,8 @@ public:
     constexpr tuple& operator=(const tuple& other){
         head_=other.head_;tail_=other.tail_;return *this;
     }
-    constexpr tuple& operator=(tuple&& other){
+    constexpr tuple& operator=(tuple&& other)
+        noexcept(__is_nothrow_assignable(T&,T&&) && __is_nothrow_assignable(tuple<R...>&,tuple<R...>&&)) {
         head_=std::forward<T>(other.head_);tail_=std::move(other.tail_);return *this;
     }
     template<class U,class... V> constexpr tuple& operator=(const tuple<U,V...>& other)
@@ -93,12 +94,20 @@ public:
     }
 };
 
+template<class... U> tuple(U...)->tuple<U...>;
+
 template<class T> struct tuple_size;
 template<class... T> struct tuple_size<tuple<T...>>:integral_constant<size_t,sizeof...(T)>{};
 template<class A,class B> struct tuple_size<pair<A,B>>:integral_constant<size_t,2>{};
-template<class T> struct tuple_size<const T>:tuple_size<T>{};
-template<class T> struct tuple_size<volatile T>:tuple_size<T>{};
-template<class T> struct tuple_size<const volatile T>:tuple_size<T>{};
+// Leave the primary incomplete for records without a tuple protocol.
+// Inheriting unconditionally from tuple_size<T> breaks substitution
+// and ordinary member decomposition of const records.
+namespace selected_tuple_detail {
+template<class T> concept sized=requires { tuple_size<T>::value; };
+}
+template<class T> requires selected_tuple_detail::sized<T> struct tuple_size<const T>:tuple_size<T>{};
+template<class T> requires selected_tuple_detail::sized<T> struct tuple_size<volatile T>:tuple_size<T>{};
+template<class T> requires selected_tuple_detail::sized<T> struct tuple_size<const volatile T>:tuple_size<T>{};
 template<class T> inline constexpr size_t tuple_size_v=tuple_size<T>::value;
 template<size_t I,class T> struct tuple_element;
 template<size_t I,class... T> struct tuple_element<I,tuple<T...>>{
@@ -118,18 +127,25 @@ template<size_t I,class... T> constexpr decltype(auto) get(tuple<T...>& t) noexc
 template<size_t I,class... T> constexpr decltype(auto) get(const tuple<T...>& t) noexcept{return t.template access<I>();}
 template<size_t I,class... T> constexpr decltype(auto) get(tuple<T...>&& t) noexcept{return std::move(t).template access<I>();}
 template<size_t I,class... T> constexpr decltype(auto) get(const tuple<T...>&& t) noexcept{return std::move(t).template access<I>();}
-template<size_t I,class A,class B> constexpr decltype(auto) get(pair<A,B>& p) noexcept{
+} // namespace std
+// The selected pair is defined in cx::rt. Tuple-like decomposition
+// looks up get by ADL only; qualified std::get names the same functions.
+namespace cx::rt {
+template<std::size_t I,class A,class B> constexpr decltype(auto) get(pair<A,B>& p) noexcept{
     static_assert(I<2,"pair index outside extent");if constexpr(I==0)return(p.first);else return(p.second);
 }
-template<size_t I,class A,class B> constexpr decltype(auto) get(const pair<A,B>& p) noexcept{
+template<std::size_t I,class A,class B> constexpr decltype(auto) get(const pair<A,B>& p) noexcept{
     static_assert(I<2,"pair index outside extent");if constexpr(I==0)return(p.first);else return(p.second);
 }
-template<size_t I,class A,class B> constexpr decltype(auto) get(pair<A,B>&& p) noexcept{
+template<std::size_t I,class A,class B> constexpr decltype(auto) get(pair<A,B>&& p) noexcept{
     static_assert(I<2,"pair index outside extent");if constexpr(I==0)return static_cast<A&&>(p.first);else return static_cast<B&&>(p.second);
 }
-template<size_t I,class A,class B> constexpr decltype(auto) get(const pair<A,B>&& p) noexcept{
+template<std::size_t I,class A,class B> constexpr decltype(auto) get(const pair<A,B>&& p) noexcept{
     static_assert(I<2,"pair index outside extent");if constexpr(I==0)return static_cast<const A&&>(p.first);else return static_cast<const B&&>(p.second);
 }
+} // namespace cx::rt
+namespace std {
+using cx::rt::get;
 template<class... T> constexpr auto make_tuple(T&&... value){
     static_assert((!cx::rt::selected_tuple_detail::array_type<cx::rt::remove_cvref_t<T>>::value&&...),
                   "selected make_tuple rejects implicit array decay");
@@ -140,6 +156,22 @@ template<class... T> constexpr auto make_tuple(T&&... value){
     return tuple<cx::rt::remove_cvref_t<T>...>(std::forward<T>(value)...);
 }
 template<class... T> constexpr tuple<T&...> tie(T&... value) noexcept{return tuple<T&...>(value...);}
+// Apply the selected tuple or pair to a direct callable. Keep the same
+// argument categories as get and preserve both references and void.
+namespace selected_tuple_detail {
+template<class F,class Tuple,size_t... I>
+constexpr decltype(auto) apply_impl(F&& fn,Tuple&& values,index_sequence<I...>)
+    noexcept(noexcept(std::forward<F>(fn)(std::get<I>(std::forward<Tuple>(values))...))) {
+    return std::forward<F>(fn)(std::get<I>(std::forward<Tuple>(values))...);
+}
+}
+template<class F,class Tuple>
+constexpr decltype(auto) apply(F&& fn,Tuple&& values)
+    noexcept(noexcept(selected_tuple_detail::apply_impl(std::forward<F>(fn),std::forward<Tuple>(values),
+        make_index_sequence<tuple_size_v<remove_cvref_t<Tuple>>>{}))) {
+    return selected_tuple_detail::apply_impl(std::forward<F>(fn),std::forward<Tuple>(values),
+        make_index_sequence<tuple_size_v<remove_cvref_t<Tuple>>>{});
+}
 namespace selected_tuple_detail {
 template<size_t I,size_t N,class A,class B> constexpr bool equal(const A& a,const B& b){
     if constexpr(I==N)return true;
@@ -158,4 +190,6 @@ template<class... A,class... B> constexpr bool operator==(const tuple<A...>& a,c
     requires(sizeof...(A)==sizeof...(B)){return selected_tuple_detail::equal<0,sizeof...(A)>(a,b);}
 template<class... A,class... B> constexpr bool operator<(const tuple<A...>& a,const tuple<B...>& b)
     requires(sizeof...(A)==sizeof...(B)){return selected_tuple_detail::less<0,sizeof...(A)>(a,b);}
+template<class... A,class... B> constexpr bool operator>(const tuple<A...>& a,const tuple<B...>& b)
+    requires(sizeof...(A)==sizeof...(B)){return selected_tuple_detail::less<0,sizeof...(A)>(b,a);}
 } // namespace std

@@ -77,6 +77,7 @@ const Provided kProvided[] = {
     { "__cppgm_worker_reserve", kSupportOffset + kExitHandlers },
     { "__cppgm_worker_release", kSupportOffset + kExitHandlers },
 	{ "__dso_handle", kEntry },
+    { "environ", kEntry },
 	{ kEhTopSymbol, kEhCore },
 	{ kEhPayloadSymbol, kEhCore },
 	{ kEhSelectorSymbol, kEhCore },
@@ -332,7 +333,7 @@ void emit_syscall(Assembler& a)
 // then the exit handlers (atexit's and __cxa_atexit's), each a list of
 // {function, next, argument} nodes, most recent first; the finalization
 // arrays last to first, then exit_group(status).
-void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit)
+void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit,bool environment,bool system_abi)
 {
 	Image& image = core.image;
 	Assembler a(image.text());
@@ -349,7 +350,35 @@ void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit)
 	const uint32_t init_loop = a.new_label();
 	const uint32_t init_done = a.new_label();
 	a.mov_rr(R12, RSP);
-    if(static_tls) {
+    if (system_abi) {
+        // Linux x86-64 process entry. Forward ld.so's finalizer, the
+        // original argv and stack boundary to libc before any user code.
+        const auto launch=core.named("__cppgm_system_main");
+        a.mov_rr(R9,RDX);
+        a.mov_ri(R8,0);
+        a.mov_ri(RCX,0);
+        a.mov_load(RSI,RM::m(R12,0),8,false);
+        a.lea(RDX,RM::m(R12,8));
+        a.lea(RDI,RM::rip(launch,0));
+        a.alu_ri(4,RM::r(RSP),-16,8);
+        a.push(RAX);
+        a.push(RSP);
+        a.call_symbol(core.named("__libc_start_main"));
+        a.byte(0x0f);a.byte(0x0b);
+        begin(core,launch);
+        a.lea(R12,RM::m(RSI,-8));
+        a.alu_ri(4,RM::r(RSP),-16,8);
+    }
+    if(environment) {
+        // Linux lays envp immediately after argv[argc]. Publish the
+        // original pointers before the first dynamic initializer.
+        const uint32_t symbol=core.named("environ");
+        core.define_data(symbol, Section::Bss, 8, 8);
+        a.mov_load(RDX,RM::m(R12,0),8,false);
+        a.lea(RAX,RM::m(R12,16,RDX,8));
+        a.mov_store(RM::rip(symbol,0),RAX,8);
+    }
+    if(static_tls && !system_abi) {
         // The initial native thread owns a separate zero-filled TLS block.
         // Copy the real ELF template, establish its Variant II thread pointer,
         // and fail before entering user code if the kernel cannot install FS.
@@ -435,7 +464,11 @@ void emit_entry(CoreBuilder& core,bool static_tls,bool thread_exit)
 	a.call_rm(RM::m(RBX, 0));
 	a.jmp_short(fini_loop);
 	a.bind(done);
-	emit_exit(a, R12, core.image.target);
+    if (system_abi) {
+        a.mov_rr(RDI,R12);
+        a.call_symbol(core.named("exit"));
+        a.byte(0x0f);a.byte(0x0b);
+    } else emit_exit(a,R12,core.image.target);
 	a.resolve_labels();
 	image.add_code_fixups(a.fixups(), 0);
 }
@@ -722,13 +755,13 @@ void emit_runtime_type(CoreBuilder& core, const std::string& code)
 }
 
 void build_core(
-	const std::vector<uint8_t>& members, const std::vector<std::string>& names, ObjectFile& out, Target target,bool static_tls)
+	const std::vector<uint8_t>& members, const std::vector<std::string>& names, ObjectFile& out, Target target,bool static_tls,bool system_abi)
 {
 	CoreBuilder core;
 	core.image.target = target;
     const bool thread_exit=members[kSupportOffset+kExitHandlers]!=0;
     if (members[kEntry])
-        emit_entry(core,static_tls,thread_exit);
+        emit_entry(core,static_tls,thread_exit,std::find(names.begin(),names.end(),"environ")!=names.end(),system_abi);
     if(target==Target::Linux && thread_exit) {
         emit_finish_thread(core,members[kEhCore]!=0,members[kSupportOffset+kExceptions]!=0);
         emit_guard_syscalls(core);
@@ -792,10 +825,14 @@ bool runtime_provides(const char* name)
 }
 
 bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile>& out, std::string& error,
-	Target target, bool startup,bool static_tls,RuntimeBuildStats* stats)
+	Target target, bool startup,bool static_tls,RuntimeBuildStats* stats,bool system_abi)
 {
     RuntimeBuildStats local;auto& work_stats=stats?*stats:local;
     if(static_tls && (!startup || target!=Target::Linux)) {error="static TLS requires generated Linux startup";return false;}
+    if((target!=Target::Linux||!startup)&&std::find(names.begin(),names.end(),"environ")!=names.end()) {
+        error="process environment requires generated Linux startup";
+        return false;
+    }
     if(target!=Target::Linux)
         for(const auto& name:names) if(name==kFinishThreadSymbol || name=="__cppgm_worker_reserve" || name=="__cppgm_worker_release") {
             error="native thread finish requires Linux x86-64 startup";return false;
@@ -830,11 +867,11 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
     static_tls=static_tls || thread_state;
     if(static_tls && !startup) {error="native thread-local runtime requires generated Linux startup";return false;}
     work_stats.thread_state_tls=thread_state;
-    work_stats.mapped_allocation=target==Target::Linux && members[kSupportOffset+kAllocation];
+    work_stats.mapped_allocation=target==Target::Linux && !system_abi && members[kSupportOffset+kAllocation];
     work_stats.worker_lease=target==Target::Linux && members[kSupportOffset+kExitHandlers];
     out.push_back(ObjectFile());
     out.back().path = "<runtime library>";
-	build_core(members, names, out.back(), target,static_tls);
+	build_core(members, names, out.back(), target,static_tls,system_abi);
     ++work_stats.core_objects;work_stats.tls_startup=static_tls && members[kEntry];
 	bool support = false;
 	for (uint32_t member = kSupport; member < kMembers; ++member)
@@ -846,7 +883,7 @@ bool build_runtime(const std::vector<std::string>& names, std::vector<ObjectFile
 	for (uint32_t member = kSupport; member < kMembers; ++member)
 	{
 		if (members[member])
-			build_support_member(runtime, static_cast<SupportMember>(member - kSupport));
+			build_support_member(runtime, static_cast<SupportMember>(member - kSupport),system_abi);
 	}
 	out.push_back(ObjectFile());
 	ObjectFile& object = out.back();

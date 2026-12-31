@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Selected lexer and parser queries in the C locale. EOF and non-ASCII
+// input cannot belong to these classes. No process locale is consulted.
+namespace std {
+inline int isupper(int c) noexcept { return c >= 'A' && c <= 'Z'; }
+inline int islower(int c) noexcept { return c >= 'a' && c <= 'z'; }
+inline int isalpha(int c) noexcept { return std::isupper(c) || std::islower(c); }
+inline int isdigit(int c) noexcept { return c >= '0' && c <= '9'; }
+inline int isalnum(int c) noexcept { return std::isalpha(c) || std::isdigit(c); }
+inline int ispunct(int c) noexcept { return c >= '!' && c <= '~' && !std::isalnum(c); }
+inline int isspace(int c) noexcept { return c == ' ' || (c >= '\t' && c <= '\r'); }
+inline int tolower(int c) noexcept { return c >= 'A' && c <= 'Z' ? c+('a'-'A') : c; }
+inline int toupper(int c) noexcept { return c >= 'a' && c <= 'z' ? c-('a'-'A') : c; }
+}

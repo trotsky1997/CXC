@@ -49,15 +49,43 @@ public:
     template<class K,class V>pair<iterator,bool> emplace(K&& key,V&& value){
         return base::emplace_key(key,std::forward<K>(key),std::forward<V>(value));
     }
+    // Construct the actual pair<const Key,T> first. Its converted key
+    // drives both equality and hashing, even for a differing source key.
+    template<class K,class V>pair<iterator,bool> emplace(const pair<K,V>& value){
+        return base::emplace(value);
+    }
+    template<class K,class V>pair<iterator,bool> emplace(pair<K,V>&& value){
+        return base::emplace(std::move(value));
+    }
     template<class K>pair<iterator,bool> try_emplace(K&& key){
-        return base::emplace_key(key,std::forward<K>(key));
+        return base::emplace_key(key,cx::rt::pair_detail::default_mapped_t{},std::forward<K>(key));
     }
     template<class K,class V>pair<iterator,bool> try_emplace(K&& key,V&& value){
         return emplace(std::forward<K>(key),std::forward<V>(value));
     }
+    // The table hashes and probes before forwarding any argument.
+    // A duplicate never moves the key or constructs a mapped object.
+    template<class... Args> requires (sizeof...(Args)>1 && __is_constructible(T,Args&&...))
+    pair<iterator,bool> try_emplace(const Key& key,Args&&... args) {
+        return base::emplace_key(key,cx::rt::pair_detail::mapped_args_t{},key,std::forward<Args>(args)...);
+    }
+    template<class... Args> requires (sizeof...(Args)>1 && __is_constructible(T,Args&&...))
+    pair<iterator,bool> try_emplace(Key&& key,Args&&... args) {
+        return base::emplace_key(key,cx::rt::pair_detail::mapped_args_t{},std::move(key),std::forward<Args>(args)...);
+    }
     pair<iterator,bool> insert(const value_type& value){return emplace(value.first,value.second);}
     pair<iterator,bool> insert(value_type&& value){return emplace(value.first,std::move(value.second));}
     template<class It>void insert(It first,It last){while(first!=last){insert(*first);++first;}}
+    T& at(const Key& key){
+        auto found=find(key);
+        if(found==end())throw out_of_range("selected unordered map key not found");
+        return found->second;
+    }
+    const T& at(const Key& key)const{
+        auto found=find(key);
+        if(found==end())throw out_of_range("selected unordered map key not found");
+        return found->second;
+    }
     T& operator[](const Key& key){return try_emplace(key).first->second;}
     T& operator[](Key&& key){return try_emplace(std::move(key)).first->second;}
     iterator erase(iterator where)noexcept{return base::erase(const_iterator(where));}

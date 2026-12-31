@@ -71,6 +71,16 @@ class NameLookup
 {
 public:
 	explicit NameLookup(Arena& arena);
+	// Only source-backed modules can change which namespace names are
+	// visible between definition and instantiation. The ordinary lookup
+	// limit continues to enforce point-of-declaration inside that view.
+	struct DefinitionView {
+		virtual const NameEntry* at(uint32_t ordinal,uint64_t key,const NameEntry*) const=0;
+		static uint64_t key(const Scope* scope,const Identifier* name) { return NameLookup::key_of(scope,name); }
+	protected:
+		~DefinitionView()=default;
+	};
+	void set_definition_view(const DefinitionView* view) { definition_view_=view; }
 	void set_c_source(bool on) { c_source_ = on; }
 
 	// Sizes the name table for about `names` (scope, name) pairs.
@@ -414,6 +424,7 @@ private:
 	uint32_t base_visit_;
 	// The mark of the function set being united (see function_union).
 	uint32_t union_visit_;
+	const DefinitionView* definition_view_=nullptr;
 };
 
 } // namespace sema

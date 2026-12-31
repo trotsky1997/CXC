@@ -585,6 +585,18 @@ void InstallationDirectories(const GccInstallation& built, const GccInstallation
 bool add_host_environment(PreprocessorOptions& options, native::Target target, StandardIncludes includes,
 	const std::string& gcc_install_dir, std::string& error)
 {
+    // The seed and a self-built compiler must derive the same Linux
+    // freestanding ABI. Never import the maintenance compiler's predefined
+    // macros into a selected freestanding C++ translation unit.
+    if (options.cxx_freestanding && options.language == SourceLanguage::Cxx &&
+        target == native::Target::Linux && includes == StandardIncludes::None && gcc_install_dir.empty()) {
+        options.modes.language = options.cxx_edition;
+        options.hosted = false;
+        options.host_predefines.clear();
+        options.builtin_declarations = kBuiltinDeclarations;
+        options.builtin_declarations += builtin_template_declarations();
+        return true;
+    }
 #if __STDC_HOSTED__
 	options.modes.language = options.cxx_edition;
 	options.hosted = true;
@@ -648,21 +660,8 @@ bool add_host_environment(PreprocessorOptions& options, native::Target target, S
 				 : "\nnote: pass the header directories with -nostdinc -isystem <dir>");
 	return true;
 #else
-	// The Native driver requests this profile for an explicit freestanding
-	// SDK and appends its validated include directories afterwards. Leave the
-	// Linux LP64 ABI predefines to PredefinedText, without a host probe.
-	if (!options.cxx_freestanding || options.language != SourceLanguage::Cxx || target != native::Target::Linux ||
-		includes != StandardIncludes::None || !gcc_install_dir.empty())
-	{
-		error = "the freestanding driver requires Linux x64 C++ without host headers or a GCC installation";
-		return false;
-	}
-	options.modes.language = options.cxx_edition;
-	options.hosted = false;
-	options.host_predefines.clear();
-	options.builtin_declarations = kBuiltinDeclarations;
-	options.builtin_declarations += builtin_template_declarations();
-	return true;
+	error = "the freestanding driver requires Linux x64 C++ without host headers or a GCC installation";
+	return false;
 #endif
 }
 

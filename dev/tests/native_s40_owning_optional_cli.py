@@ -57,7 +57,7 @@ def main():
     if not a.installed:
         raw,_=run("empty-deref",[exe,"empty"],-4,"execve")
         assert "SIGILL" in raw
-        for name in ("unsupported_value","throwing_move"):
+        for name in ("incompatible_fallback","throwing_move"):
             bad=out/(name+".obj");diag=out/(name+".diagnostic.json")
             run(name,[*flags,"--diagnostic-facts="+str(diag),"-c",fixture/(name+".cpp"),"-o",bad],1)
             report=json.loads(diag.read_text())

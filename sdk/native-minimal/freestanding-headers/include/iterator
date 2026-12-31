@@ -14,6 +14,57 @@ using cx::rt::next;
 using cx::rt::prev;
 using cx::rt::distance;
 
+// Pointers and segmented random access cursors both yield genuine lvalues.
+// Preserve their cv qualification and reject proxies that an xvalue cast
+// would leave dangling.
+template<class Iterator> class move_iterator {
+    using traits=iterator_traits<Iterator>;
+    using source_reference=decltype(*cx::rt::declval<const Iterator&>());
+    static_assert(cx::rt::is_lvalue_reference<source_reference>::value &&
+                  cx::rt::is_same<source_reference,typename traits::reference>::value &&
+                  cx::rt::is_same<typename traits::iterator_category,random_access_iterator_tag>::value,
+                  "selected move iterator requires a random access lvalue range");
+    Iterator current_{};
+public:
+    using iterator_type=Iterator;
+    using iterator_category=random_access_iterator_tag;
+    using iterator_concept=iterator_category;
+    using value_type=typename traits::value_type;
+    using difference_type=typename traits::difference_type;
+    using pointer=Iterator;
+    using reference=cx::rt::remove_reference_t<source_reference>&&;
+    constexpr move_iterator()=default;
+    explicit constexpr move_iterator(Iterator base) noexcept(noexcept(Iterator(cx::rt::move(base))))
+        : current_(cx::rt::move(base)) {}
+    constexpr const iterator_type& base() const & noexcept { return current_; }
+    constexpr iterator_type base() && noexcept(noexcept(Iterator(cx::rt::move(current_)))) { return cx::rt::move(current_); }
+    constexpr reference operator*() const noexcept(noexcept(*current_)) { return static_cast<reference>(*current_); }
+    constexpr pointer operator->() const noexcept(noexcept(Iterator(current_))) { return current_; }
+    constexpr reference operator[](difference_type n) const noexcept(noexcept(current_[n])) { return static_cast<reference>(current_[n]); }
+    constexpr move_iterator& operator++() { ++current_; return *this; }
+    constexpr move_iterator operator++(int) { auto old=*this; ++*this; return old; }
+    constexpr move_iterator& operator--() { --current_; return *this; }
+    constexpr move_iterator operator--(int) { auto old=*this; --*this; return old; }
+    constexpr move_iterator& operator+=(difference_type n) { if (n) current_+=n; return *this; }
+    constexpr move_iterator& operator-=(difference_type n) { if (n) current_-=n; return *this; }
+    constexpr move_iterator operator+(difference_type n) const { auto it=*this; return it+=n; }
+    constexpr move_iterator operator-(difference_type n) const { auto it=*this; return it-=n; }
+    friend constexpr move_iterator operator+(difference_type n,move_iterator it) { return it+=n; }
+    constexpr difference_type operator-(const move_iterator& other) const {
+        return current_==other.current_ ? 0 : current_-other.current_;
+    }
+    constexpr bool operator==(const move_iterator& other) const { return current_==other.current_; }
+    constexpr bool operator!=(const move_iterator& other) const { return current_!=other.current_; }
+    constexpr bool operator<(const move_iterator& other) const { return current_<other.current_; }
+    constexpr bool operator>(const move_iterator& other) const { return current_>other.current_; }
+    constexpr bool operator<=(const move_iterator& other) const { return current_<=other.current_; }
+    constexpr bool operator>=(const move_iterator& other) const { return current_>=other.current_; }
+};
+template<class It> constexpr move_iterator<It> make_move_iterator(It position)
+    noexcept(noexcept(move_iterator<It>(cx::rt::move(position)))) {
+    return move_iterator<It>(cx::rt::move(position));
+}
+
 // Finite member range access. The trailing expression is an actual
 // substitution requirement, preserving mutable/const member selection.
 // A temporary owner may bind the const overload in an unevaluated
@@ -164,4 +215,42 @@ template<class Container> constexpr insert_iterator<Container> inserter(
     Container& container,typename Container::iterator position) {
     return insert_iterator<Container>(container,position);
 }
+}
+
+#include <iosfwd>
+namespace std {
+// Single-pass input. Copies observe their streambuf's current get position.
+// An end comparison inspects the next byte without consuming it.
+template<class C,class Traits=char_traits<C>> class istreambuf_iterator {
+    basic_streambuf<C,Traits>* buffer_=nullptr;
+    bool ended() const {
+        return !buffer_ || Traits::eq_int_type(buffer_->sgetc(),Traits::eof());
+    }
+    class proxy {
+        C value_;
+    public:
+        explicit proxy(C value):value_(value){}
+        C operator*() const {return value_;}
+    };
+public:
+    using iterator_category=input_iterator_tag;
+    using value_type=C;
+    using difference_type=typename Traits::off_type;
+    using pointer=void;
+    using reference=C;
+    using char_type=C;
+    using traits_type=Traits;
+    using int_type=typename Traits::int_type;
+    using streambuf_type=basic_streambuf<C,Traits>;
+    using istream_type=basic_istream<C,Traits>;
+    constexpr istreambuf_iterator() noexcept=default;
+    istreambuf_iterator(istream_type& input) noexcept:buffer_(input.rdbuf()){}
+    istreambuf_iterator(streambuf_type* source) noexcept:buffer_(source){}
+    C operator*() const {return Traits::to_char_type(buffer_->sgetc());}
+    istreambuf_iterator& operator++(){buffer_->sbumpc();return *this;}
+    proxy operator++(int){return proxy(Traits::to_char_type(buffer_->sbumpc()));}
+    bool equal(const istreambuf_iterator& other) const {return ended()==other.ended();}
+    bool operator==(const istreambuf_iterator& other) const {return equal(other);}
+    bool operator!=(const istreambuf_iterator& other) const {return !equal(other);}
+};
 }

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_STREAMBUF
+#include <ios>
+#else
 #include "ios.hpp"
+#endif
+#include "stream_value_ops.hpp"
 namespace std {
 template<class C,class Traits> class basic_streambuf {
     C* get_begin_=nullptr; C* get_current_=nullptr; C* get_end_=nullptr;
@@ -40,8 +45,9 @@ protected:
     basic_streambuf(const basic_streambuf&)=default;
     basic_streambuf& operator=(const basic_streambuf&)=default;
     void swap(basic_streambuf& other)noexcept{
-        std::swap(get_begin_,other.get_begin_);std::swap(get_current_,other.get_current_);std::swap(get_end_,other.get_end_);
-        std::swap(put_begin_,other.put_begin_);std::swap(put_current_,other.put_current_);std::swap(put_end_,other.put_end_);std::swap(locale_,other.locale_);
+        ::cx::detail::streams::swap_value(get_begin_,other.get_begin_);::cx::detail::streams::swap_value(get_current_,other.get_current_);::cx::detail::streams::swap_value(get_end_,other.get_end_);
+        ::cx::detail::streams::swap_value(put_begin_,other.put_begin_);::cx::detail::streams::swap_value(put_current_,other.put_current_);::cx::detail::streams::swap_value(put_end_,other.put_end_);
+        std::swap(locale_,other.locale_);
     }
     virtual void imbue(const std::locale&){}
     C* eback()const noexcept{return get_begin_;} C* gptr()const noexcept{return get_current_;} C* egptr()const noexcept{return get_end_;}

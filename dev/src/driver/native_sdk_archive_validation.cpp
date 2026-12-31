@@ -57,6 +57,78 @@ const std::set<std::string_view> kSystemExports={
 const std::set<std::string_view> kStringExports={
     "strlen","strnlen","strncmp","strcmp","strchr","strrchr","memchr",
     "wcslen","wmemcpy","wmemmove","wmemset","wmemcmp","wmemchr"};
+
+// The standalone system/network profiles and the selected runtime package
+// share exactly the same object, export, relocation and lifetime checks.
+// Archive order and the full symbol index remain the caller's obligation.
+bool validate_foundation_member(const std::vector<uint8_t>& bytes,const archive::Member& member,
+                                size_t i,const std::set<std::string_view>& expected,bool freestanding_errno,
+                                std::map<std::string,size_t>& definitions,std::string& error)
+{
+    const auto reject=[&](std::string why){error=std::move(why);return false;};
+    std::string material_error;
+    if(!member.size)return reject(member.name+": empty member");
+    // members() already checked representable contained spans. Repeat
+    // the cheap span predicate at this independent consumer boundary.
+    if(member.offset>bytes.size()||member.size>bytes.size()-member.offset)
+        return reject("member span exceeds the archive");
+    ObjectFile object;
+    object.path=member.name;
+    const auto first=bytes.begin()+member.offset;
+    if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),
+                                          object,material_error))
+        return reject(member.name+": "+material_error);
+    if(object.architecture!=target_model::Architecture::X86_64)
+        return reject(member.name+": expected Linux x86-64 ELF object");
+    native::link::LinkInputValidationStats checked;
+    if(!native::link::validate_x86_link_input(object,checked,material_error))
+        return reject(member.name+": "+material_error);
+    uint32_t tls_index=0;size_t tls_sections=0;
+    for(uint32_t j=0;j<object.sections.size();++j) {
+        const auto& section=object.sections[j];
+        if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
+            return reject(member.name+": unexpected process lifecycle material");
+        if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss) {
+            if(!freestanding_errno||section.size!=4||section.align!=4||!section.relocations.empty()||
+               std::any_of(section.bytes.begin(),section.bytes.end(),[](uint8_t b){return b!=0;}))
+                return reject(member.name+": unexpected TLS material");
+            tls_index=j;++tls_sections;
+        }
+        if(freestanding_errno&&(section.kind==SectionKind::Data||section.kind==SectionKind::Bss)&&section.size)
+            return reject(member.name+": unexpected non-TLS writable state");
+    }
+    if(freestanding_errno&&tls_sections!=1)return reject(member.name+": requires exactly one four-byte initial-thread TLS slot");
+    if(!object.groups.empty())
+        return reject(member.name+": unexpected COMDAT material");
+    size_t exported=0,tls_symbols=0;
+    for(size_t n=1;n<object.symbols.size();++n) {
+        const auto& symbol=object.symbols[n];
+        if(symbol.binding==Binding::Local) {
+            if(symbol.type==SymbolType::Tls) {
+                if(!freestanding_errno||symbol.section!=tls_index||symbol.value||symbol.size!=4)
+                    return reject(member.name+": unexpected local TLS symbol");
+                ++tls_symbols;
+            }
+            continue;
+        }
+        const std::string_view name=object.symbol_name(static_cast<uint32_t>(n));
+        if(symbol.section==native::object::kUndefinedSection)
+            return reject(member.name+": unresolved nonlocal symbol "+std::string(name));
+        if(symbol.binding!=Binding::Global||symbol.visibility!=Visibility::Default||
+           symbol.type!=SymbolType::Function||!expected.count(name)||
+           symbol.section>=object.sections.size()||
+           object.sections[symbol.section].kind!=SectionKind::Text||
+           symbol.size==0||symbol.value>=object.sections[symbol.section].size)
+            return reject(member.name+": unexpected or non-callable export "+std::string(name));
+        if(!definitions.emplace(std::string(name),i).second)
+            return reject(member.name+": duplicate export "+std::string(name));
+        ++exported;
+    }
+    if(freestanding_errno&&tls_symbols!=1)return reject(member.name+": missing unique local TLS identity");
+    if(exported!=expected.size())
+        return reject(member.name+": required exports are missing");
+    return true;
+}
 }
 
 bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
@@ -80,66 +152,9 @@ bool validate_native_sdk_archive(const std::vector<uint8_t>& bytes,
         const auto& member=members[i];
         if(member.name!=(freestanding_errno?std::string_view("errno.obj"):network?std::string_view("loopback.obj"):system?std::string_view("system.obj"):kMembers[i])||member.size==0)
             return reject("member identity/order must be memory.obj then string.obj");
-        // members() already checked representable contained spans. Repeat
-        // the cheap span predicate at this independent consumer boundary.
-        if(member.offset>bytes.size()||member.size>bytes.size()-member.offset)
-            return reject("member span exceeds the archive");
-        ObjectFile object;
-        object.path=member.name;
-        const auto first=bytes.begin()+member.offset;
-        if(!native::object::decode_elf_object(std::vector<uint8_t>(first,first+member.size),
-                                              object,material_error))
-            return reject(member.name+": "+material_error);
-        if(object.architecture!=target_model::Architecture::X86_64)
-            return reject(member.name+": expected Linux x86-64 ELF object");
-        native::link::LinkInputValidationStats checked;
-        if(!native::link::validate_x86_link_input(object,checked,material_error))
-            return reject(member.name+": "+material_error);
-        uint32_t tls_index=0;size_t tls_sections=0;
-        for(uint32_t j=0;j<object.sections.size();++j) {
-            const auto& section=object.sections[j];
-            if(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray)
-                return reject(member.name+": unexpected process lifecycle material");
-            if(section.kind==SectionKind::TlsData||section.kind==SectionKind::TlsBss) {
-                if(!freestanding_errno||section.size!=4||section.align!=4||!section.relocations.empty()||
-                   std::any_of(section.bytes.begin(),section.bytes.end(),[](uint8_t b){return b!=0;}))
-                    return reject(member.name+": unexpected TLS material");
-                tls_index=j;++tls_sections;
-            }
-            if(freestanding_errno&&(section.kind==SectionKind::Data||section.kind==SectionKind::Bss)&&section.size)
-                return reject(member.name+": unexpected non-TLS writable state");
-        }
-        if(freestanding_errno&&tls_sections!=1)return reject(member.name+": requires exactly one four-byte initial-thread TLS slot");
-        if(!object.groups.empty())
-            return reject(member.name+": unexpected COMDAT material");
         const auto& expected=freestanding_errno?kErrnoExports:network?kNetworkExports:system?kSystemExports:i==0?kMemoryExports:kStringExports;
-        size_t exported=0,tls_symbols=0;
-        for(size_t n=1;n<object.symbols.size();++n) {
-            const auto& symbol=object.symbols[n];
-            if(symbol.binding==Binding::Local) {
-                if(symbol.type==SymbolType::Tls) {
-                    if(!freestanding_errno||symbol.section!=tls_index||symbol.value||symbol.size!=4)
-                        return reject(member.name+": unexpected local TLS symbol");
-                    ++tls_symbols;
-                }
-                continue;
-            }
-            const std::string_view name=object.symbol_name(static_cast<uint32_t>(n));
-            if(symbol.section==native::object::kUndefinedSection)
-                return reject(member.name+": unresolved nonlocal symbol "+std::string(name));
-            if(symbol.binding!=Binding::Global||symbol.visibility!=Visibility::Default||
-               symbol.type!=SymbolType::Function||!expected.count(name)||
-               symbol.section>=object.sections.size()||
-               object.sections[symbol.section].kind!=SectionKind::Text||
-               symbol.size==0||symbol.value>=object.sections[symbol.section].size)
-                return reject(member.name+": unexpected or non-callable export "+std::string(name));
-            if(!definitions.emplace(std::string(name),i).second)
-                return reject(member.name+": duplicate export "+std::string(name));
-            ++exported;
-        }
-        if(freestanding_errno&&tls_symbols!=1)return reject(member.name+": missing unique local TLS identity");
-        if(exported!=expected.size())
-            return reject(member.name+": required exports are missing");
+        if(!validate_foundation_member(bytes,member,i,expected,freestanding_errno,definitions,material_error))
+            return reject(material_error);
     }
     const auto index=archive::symbol_index(bytes,members);
     if(!index.supported||index.format!="gnu32"||index.offset_bits!=32)
@@ -161,9 +176,9 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
     member_count=0;error.clear();
     const auto reject=[&](std::string why) {error="native freestanding stdio archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
-    const std::array<std::string_view,10> names={"stdio.obj","host.obj","sync.obj","wide.obj","utf8.obj","utf32.obj",
-        "stdio_text.obj","stdio_pos.obj","strerror.obj","error_buf.obj"};
-    const std::array<std::set<std::string_view>,10> expected={{
+    const std::array<std::string_view,12> names={"stdio.obj","host.obj","sync.obj","wide.obj","utf8.obj","utf32.obj",
+        "stdio_text.obj","stdio_pos.obj","strerror.obj","error_buf.obj","intformat.obj","format.obj"};
+    const std::array<std::set<std::string_view>,12> expected={{
         {"cx_stdio_init","cx_stdio_stdin","cx_stdio_stdout","cx_stdio_stderr","cx_stdio_adopt_native",
          "fdopen","fileno","fopen","fclose","ungetc","fread","fwrite","fflush","cx_fseek64","fseek",
          "cx_ftell64","ftell","rewind","feof","ferror","clearerr","cx_stdio_set_error",
@@ -177,11 +192,13 @@ bool validate_native_sdk_stdio_archive(const std::vector<uint8_t>& bytes,
         {"fgetc","getc","getchar","fputc","putc","putchar","fgets","fputs","puts"},
         {"fgetpos","fsetpos"},
         {"cx_strerror","strerror"},
-        {"cx_strerror_r","cx_perror","perror"}
+        {"cx_strerror_r","cx_perror","perror"},
+        {"vsnprintf","snprintf"},
+        {"vfprintf","fprintf","vprintf","printf"}
     }};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
-    if(members.size()!=names.size())return reject("requires exactly ten actual stdio closure members");
+    if(members.size()!=names.size())return reject("requires exactly twelve actual stdio closure members");
     std::map<std::string,size_t> definitions;
     std::set<std::string> imports;
     for(size_t i=0;i<members.size();++i) {
@@ -492,14 +509,26 @@ bool validate_native_sdk_cstdlib_archive(const std::vector<uint8_t>& bytes,
     member_count=0;error.clear();
     const auto reject=[&](std::string why){error="native freestanding cstdlib archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
-    const std::array<std::string_view,4> names={"mkdtemp.obj","alloc.obj","strto.obj","float_parse.obj"};
-    const std::array<std::set<std::string_view>,3> expected={{{"mkdtemp"},
+    const std::array<std::string_view,18> names={"mkdtemp.obj","alloc.obj","strto.obj","float_parse.obj",
+        "basicmath.obj","scale.obj","sqrt.obj","roundeven.obj",
+        "exp.obj","log.obj","nearzero.obj","hyperbolic.obj","geometry.obj","next.obj","erf.obj","trigs.obj","power80.obj","abort.obj"};
+    const std::array<std::set<std::string_view>,18> expected={{{"mkdtemp"},
         {"malloc","calloc","aligned_alloc","realloc","free"},
-        {"strtol","strtoul","strtoll","strtoull","atoi","atol","atoll"}}};
+        {"strtol","strtoul","strtoll","strtoull","atoi","atol","atoll"},
+        {}, // float_parse has a separate physical/COMDAT contract below.
+        {"ceil","ceilf","copysign","copysignf","fabs","fabsf","floor","floorf","round","roundf","trunc","truncf"},
+        {"frexp","frexpf","ldexp","ldexpf","modf","modff","scalbn","scalbnf"},
+        {"sqrt","sqrtf"},{"roundeven","roundevenf"},
+        {"exp","expf","exp2","exp2f"},{"log","logf","log2","log2f"},
+        {"expm1","expm1f","log1p","log1pf"},{"sinh","sinhf","cosh","coshf","tanh","tanhf"},
+        {"hypot","hypotf","pow","powf"},{"nextafter","nextafterf","logb","logbf"},
+        {"erf","erff","erfc","erfcf"},
+        {"cx_native_sin","cx_native_sinf","cx_native_sinl","cx_native_cos","cx_native_cosf","cx_native_cosl"},
+        {"cx_native_powl"},{"abort"}}};
     const std::set<std::string_view> allocator_imports={"cxcrt_allocate","cxcrt_deallocate","cxcrt_allocation_size"};
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
-    if(members.size()!=names.size())return reject("requires exactly four actual cstdlib closure members");
+    if(members.size()!=names.size())return reject("requires exactly eighteen actual cstdlib closure members");
     std::map<std::string,size_t> definitions;std::set<std::string> imports;
     for(size_t i=0;i<members.size();++i) {
         const auto& member=members[i];
@@ -795,17 +824,112 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
     member_count=0;error.clear();
     const auto reject=[&](std::string why){error="native freestanding platform archive: "+std::move(why);return false;};
     if(bytes.empty()||bytes.size()>kArchiveLimit)return reject("size outside bounded profile");
-    const std::set<std::string_view> expected={
+    // Each selected descriptor/metadata wrapper makes exactly one call to
+    // the private Linux kernel trampoline with a fixed syscall number.
+    struct LinuxOperation {
+        std::string_view name;
+        uint32_t number, extent, load_offset, call_offset;
+    };
+    static constexpr LinuxOperation operations[]={
+        {"cx_linux_openat",257,46,20,36},
+        {"cx_linux_fcntl",72,98,55,83},
+        {"cx_linux_flock",73,45,14,35},
+        {"cx_linux_fstat",5,45,14,35},
+        {"cx_linux_fstatat",262,46,20,36},
+        {"cx_linux_fchmod",91,45,14,35},
+        {"cx_linux_memfd_create",319,45,14,35},
+        {"cx_linux_read",0,43,17,33},
+        {"cx_linux_write",1,46,17,36},
+        {"cx_linux_pread",17,46,20,36},
+        {"cx_linux_close",3,44,11,34},
+        {"cx_linux_lseek",8,46,17,36},
+        {"cx_linux_fsync",74,44,11,34},
+        {"cx_linux_ftruncate",77,45,14,35},
+        {"cx_linux_access",21,45,14,35},
+        {"cx_linux_getcwd",79,45,14,35},
+        {"cx_linux_chdir",80,44,11,34},
+        {"cx_linux_unlink",87,44,11,34},
+        {"cx_linux_readlink",89,46,17,36},
+        {"cx_linux_pipe2",293,45,14,35},
+        {"cx_linux_dup2",33,45,14,35},
+        {"cx_linux_isatty",16,53,19,43},
+        {"cx_linux_getpid",39,43,8,33},
+        {"cx_linux_getppid",110,43,8,33},
+        {"cx_linux_getuid",102,43,8,33},
+        {"cx_linux_geteuid",107,43,8,33},
+        {"cx_linux_getgid",104,43,8,33},
+        {"cx_linux_getegid",108,43,8,33},
+        {"cx_linux_getrandom",318,46,17,36},
+        {"cx_linux_waitpid",61,46,17,36},
+        {"cx_linux_kill",62,45,14,35},
+        {"cx_linux_gettid",186,43,8,33},
+        {"cx_linux_tgkill",234,46,17,36},
+        {"cx_linux_signal",13,184,121,146},
+        {"cx_linux_poll",7,46,17,36},
+        {"cx_linux_execve",59,46,17,36},
+        {"cx_linux_getdents64",217,46,17,36},
+        {"cx_linux_chmod",90,45,14,35},
+        {"cx_linux_chmod_nofollow",452,53,11,43},
+        {"cx_linux_inotify_init1",294,44,11,34},
+        {"cx_linux_inotify_add_watch",254,46,17,36},
+        {"cx_linux_set_parent_signal",157,47,16,37},
+        {"cx_linux_setpgid",109,45,14,35},
+        {"cx_linux_fork",57,43,8,33},
+        {"cx_linux_exit_group",231,44,11,34},
+        {"cx_linux_map_file",9,93,66,83},
+        {"cx_linux_unmap_file",11,45,14,35},
+        {"cx_linux_sync_file",26,48,14,38},
+        {"cx_linux_willneed",221,49,17,39},
+        {"cx_linux_socket",41,178,135,163},
+        {"cx_linux_socketpair",53,139,94,122},
+        {"cx_linux_connect",42,46,17,36},
+        {"cx_linux_bind",49,46,17,36},
+        {"cx_linux_listen",50,45,14,35},
+        {"cx_linux_accept4",288,46,20,36},
+        {"cx_linux_getsockname",51,46,17,36},
+        {"cx_linux_getsockopt",55,143,104,133},
+        {"cx_linux_setsockopt",54,143,104,133},
+        {"cx_linux_shutdown",48,45,14,35},
+        {"cx_linux_sendto",44,43,27,33},
+        {"cx_linux_recvfrom",45,43,27,33},
+        {"cx_linux_recvmsg",47,46,17,36},
+    };
+    std::set<std::string_view> expected={
       "_ZN2cx6native20read_executable_pathEPcm","_ZN2cx6native13is_executableEPKcm",
+      "_ZN2cx6native15open_read_inputEPKcm","_ZN2cx6native19set_executable_modeEPKcm",
+      "_ZN2cx6native18regular_input_infoEiRNS0_16RegularInputInfoE",
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
       "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
       "_ZN2cx6native20retain_output_backupEPKcmS2_m",
       "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy",
+      "_ZN2cx6native16read_realtime_nsERy",
       "_ZN2cx6native21read_realtime_secondsERx","_ZN2cx6native17read_peak_rss_kibERy"};
+    for(const auto& op:operations)expected.insert(op.name);
+    // Spawn consists of the public entry and eight private helpers. Each
+    // call names either kernel (0) or a one-based entry in this table.
+    struct SpawnCall { uint16_t offset; uint8_t target; };
+    struct SpawnPart { std::string_view name; uint16_t extent, count; SpawnCall calls[10]; };
+    static constexpr SpawnPart spawn[]={
+        {"_ZN12_GLOBAL__N_18conflictEPKN2cx6native12spawn_detail6actionEi", 92, 0, {}},
+        {"_ZN12_GLOBAL__N_114reserve_writerEPKN2cx6native12spawn_detail6actionEi", 213, 3, {{37,1},{116,0},{168,0}}},
+        {"_ZN12_GLOBAL__N_18redirectEii", 176, 3, {{53,0},{96,0},{163,0}}},
+        {"_ZN12_GLOBAL__N_113apply_actionsEPKN2cx6native12spawn_detail6actionE", 503, 7, {{59,3},{118,0},{185,0},{244,0},{330,0},{373,0},{429,0}}},
+        {"_ZN12_GLOBAL__N_114reset_handlersEv", 236, 2, {{113,0},{191,0}}},
+        {"_ZN12_GLOBAL__N_117execute_candidateEPKcS1_PKPcS4_", 657, 2, {{142,0},{539,0}}},
+        {"_ZN12_GLOBAL__N_113failed_launchEll", 115, 2, {{51,0},{105,0}}},
+        {"_ZN12_GLOBAL__N_112launch_childEPKcS1_PKN2cx6native12spawn_detail6actionEPKPcSA_il", 387, 9, {{87,0},{144,0},{198,0},{207,5},{227,4},{279,0},{315,6},{332,7},{373,0}}},
+        {"cx_linux_spawn", 623, 10, {{84,0},{121,2},{173,0},{219,0},{273,8},{316,0},{362,0},{412,0},{465,0},{520,0}}},
+    };
+    constexpr std::string_view spawn_export="cx_linux_spawn";
+    constexpr std::string_view trampoline="_ZN12_GLOBAL__N_16kernelElllllll";
+    expected.insert(spawn_export);
+    unsigned spawn_parts=0;
     std::vector<archive::Member> members;std::string why;
     if(!archive::members(bytes,members,why))return reject(why);
-    if(members.size()!=2||members[0].name!="platform.obj"||members[1].name!="physmem.obj")return reject("requires actual platform.obj then physmem.obj");
+    if(members.size()!=4 || members[0].name!="platform.obj" || members[1].name!="physmem.obj" ||
+       members[2].name!="system.obj" || members[3].name!="loopback.obj")
+        return reject("requires platform.obj, physmem.obj, system.obj then loopback.obj");
     const auto& member=members[0];
     if(!member.size||member.offset>bytes.size()||member.size>bytes.size()-member.offset)return reject("invalid member extent");
     ObjectFile object;object.path=member.name;
@@ -826,12 +950,63 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
     }
     std::set<std::string_view> definitions;
     unsigned literal_mask=0;
+    constexpr std::string_view restorer="_ZN12_GLOBAL__N_120restore_signal_frameEv";
+    uint32_t signal_text=0,frame_text=0,frame_symbol=0;
     for(uint32_t n=1;n<object.symbols.size();++n) {
         const auto& sym=object.symbols[n];const std::string_view name=object.symbol_name(n);
         if(sym.section==native::object::kUndefinedSection||sym.section>=object.sections.size())
             return reject("unproved external or unbounded symbol "+std::string(name));
         const auto& section=object.sections[sym.section];
+        // The naked restorer emits one unnamed local .text section symbol
+        // for its unwind row. The ELF reader leaves unwind data nonloaded.
+        if(sym.type==SymbolType::Section) {
+            if(frame_text || sym.binding!=Binding::Local || sym.visibility!=Visibility::Default ||
+               !name.empty() || sym.value || sym.size || section.kind!=SectionKind::Text ||
+               std::string_view(object.string(section.name))!=".text")
+                return reject("unexpected signal frame section symbol");
+            frame_text=sym.section;
+            continue;
+        }
         if(!sym.size||sym.value>section.size||sym.size>section.size-sym.value)return reject("unbounded symbol extent");
+        for(unsigned i=0;i<std::size(spawn);++i)if(name==spawn[i].name) {
+            const auto& part=spawn[i];
+            const auto binding=name==spawn_export?Binding::Global:Binding::Local;
+            if((spawn_parts&(1u<<i)) || sym.binding!=binding || sym.visibility!=Visibility::Default ||
+               sym.type!=SymbolType::Function || section.kind!=SectionKind::Text || sym.size!=part.extent ||
+               sym.value>section.bytes.size() || sym.size>section.bytes.size()-sym.value)
+                return reject("unexpected spawn symbol identity/extent "+std::string(name));
+            spawn_parts|=1u<<i;
+            unsigned seen=0;
+            for(const auto& rel:section.relocations) {
+                if(rel.offset<sym.value || rel.offset-sym.value>=sym.size)continue;
+                unsigned k=0;
+                while(k<part.count && part.calls[k].offset!=rel.offset-sym.value)++k;
+                if(k==part.count || (seen&(1u<<k)) || rel.type!=native::object::R_X86_64_PLT32 ||
+                   rel.addend!=-4 || rel.symbol>=object.symbols.size() || section.bytes[rel.offset-1]!=0xe8)
+                    return reject("unexpected spawn callsite "+std::string(name));
+                const auto target=part.calls[k].target;
+                const auto wanted=target?spawn[target-1].name:trampoline;
+                const auto& callee=object.symbols[rel.symbol];
+                if(callee.section!=sym.section || callee.binding!=Binding::Local ||
+                   callee.type!=SymbolType::Function || object.symbol_name(rel.symbol)!=wanted)
+                    return reject("unexpected spawn call target "+std::string(name));
+                seen|=1u<<k;
+            }
+            if(seen!=(1u<<part.count)-1)return reject("incomplete spawn operations "+std::string(name));
+        }
+        if(name==restorer) {
+            // mov $15,%rax; syscall; ud2. No prologue, stack adjustment or return.
+            constexpr uint8_t code[]={0x48,0xc7,0xc0,15,0,0,0,0x0f,0x05,0x0f,0x0b};
+            if(frame_symbol || sym.binding!=Binding::Local || sym.type!=SymbolType::Function ||
+               sym.visibility!=Visibility::Default || section.kind!=SectionKind::Text ||
+               sym.size!=sizeof(code) || sym.value>section.bytes.size() || sym.size>section.bytes.size()-sym.value ||
+               !std::equal(std::begin(code),std::end(code),section.bytes.begin()+sym.value))
+                return reject("unexpected Linux signal restorer");
+            for(const auto& rel:section.relocations)
+                if(rel.offset>=sym.value && rel.offset-sym.value<sym.size)
+                    return reject("unexpected Linux signal restorer relocation");
+            frame_symbol=n;
+        }
         if(sym.binding==Binding::Local) {
             if((sym.type!=SymbolType::Function||section.kind!=SectionKind::Text)&&
                (sym.type!=SymbolType::Object||section.kind!=SectionKind::Rodata))
@@ -866,7 +1041,98 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
         if(sym.binding!=Binding::Global||sym.visibility!=Visibility::Default||sym.type!=SymbolType::Function||
            section.kind!=SectionKind::Text||!expected.count(name)||!definitions.insert(name).second)
             return reject("unexpected or non-callable export "+std::string(name));
+        for(const auto& op:operations)if(name==op.name) {
+            if(sym.size!=op.extent || sym.value>section.bytes.size() || sym.size>section.bytes.size()-sym.value)
+                return reject("unexpected Linux operation extent "+std::string(name));
+            const auto* text=section.bytes.data()+sym.value;
+            const auto* load=text+op.load_offset;
+            // mov edi, imm32, except read (xor edi, edi).
+            if(op.number==0 ? (load[0]!=0x33 || load[1]!=0xff) :
+                (load[0]!=0xbf || load[1]!=(op.number&255u) || load[2]!=(op.number>>8) || load[3] || load[4]))
+                return reject("unexpected Linux operation number "+std::string(name));
+            // Pin syscall suboperations with narrower contracts. The map
+            // provider checks the protection mask and both sharing modes
+            // before calling the kernel with a null address hint.
+            static constexpr uint8_t map_guard[]={
+                0x48,0x83,0xe6,0xfc,0x85,0xf6,0x75,0x0b,0x83,0xfa,0x01,0x74,0x0f,
+                0x83,0x7d,0xe8,0x02,0x74,0x09,0x48,0xc7,0xc0,0xea,0xff,0xff,0xff,0xeb,0x26};
+            static constexpr uint8_t nofollow[]={0x41,0xb8,0,1,0,0};
+            static constexpr uint8_t willneed[]={0x41,0xb8,3,0,0,0};
+            static constexpr uint8_t parent_signal[]={0xbe,1,0,0,0};
+            static constexpr uint8_t sync[]={0xb9,4,0,0,0};
+            if((op.number==9 && (!std::equal(std::begin(map_guard),std::end(map_guard),text+25) ||
+                                 text[61]!=0x33 || text[62]!=0xf6)) ||
+               (op.number==452 && !std::equal(std::begin(nofollow),std::end(nofollow),text+26)) ||
+               (op.number==221 && !std::equal(std::begin(willneed),std::end(willneed),text+22)) ||
+               (op.number==157 && !std::equal(std::begin(parent_signal),std::end(parent_signal),text+8)) ||
+               (op.number==26 && !std::equal(std::begin(sync),std::end(sync),text+19)))
+                return reject("unexpected Linux suboperation "+std::string(name));
+            // Linux x86-64 socket creation validates AF_UNIX/INET/INET6,
+            // stream/datagram types and protocol before calling the kernel.
+            // The pair variant accepts only AF_UNIX and protocol zero.
+            static constexpr uint8_t socket_family[]={
+                0x83,0xfb,1,0x74,0x16,0x83,0xfb,2,0x74,0x11,0x83,0xfb,10,0x74,0x0c,
+                0x48,0xc7,0xc0,0x9f,0xff,0xff,0xff,0xe9,0x7a,0,0,0};
+            static constexpr uint8_t pair_family[]={
+                0x83,0xfb,1,0x74,9,0x48,0xc7,0xc0,0x9f,0xff,0xff,0xff,0xeb,0x59};
+            static constexpr uint8_t socket_type[]={
+                0x4d,0x8b,0xc4,0x49,0x81,0xe0,0xff,0xf7,0xf7,0xff,0x44,0x89,0x45,0xf8,
+                0x83,0x7d,0xf8,1,0x74,15,0x83,0x7d,0xf8,2,0x74,9,
+                0x48,0xc7,0xc0,0xa2,0xff,0xff,0xff,0xeb};
+            static constexpr uint8_t socket_protocol[]={
+                0x57,0x45,0x85,0xed,0x74,0x2a,0x83,0xfb,1,0x74,0x1c,0x83,0x7d,0xf8,1,
+                0x75,9,0xc7,0x45,0xf0,6,0,0,0,0xeb,7,0xc7,0x45,0xf0,17,0,0,0,
+                0x44,0x3b,0x6d,0xf0,0x74,9,0x48,0xc7,0xc0,0xa3,0xff,0xff,0xff,0xeb,0x28};
+            static constexpr uint8_t pair_protocol[]={
+                0x36,0x45,0x85,0xed,0x74,9,0x48,0xc7,0xc0,0xa3,0xff,0xff,0xff,0xeb,0x28};
+            // The option guard bounds the shift, then checks the allowed
+            // SOL_SOCKET bit mask. The only TCP-level option is TCP_NODELAY.
+            static constexpr uint8_t option_range[]={
+                0x83,0xfe,1,0x75,0x2f,0x8b,0xd2,0x83,0xfa,21,0x77,0x1f,0x44,0x8b,0x45,0xe8,
+                0x49,0x8b,0xc8,0x41,0xb8,1,0,0,0,0x49,0xd3,0xe0,0x45,0x8b,0xc0,0x41,0x81,0xe0};
+            static constexpr uint8_t option_test[]={
+                0x45,0x85,0xc0,0x75,0x1d,0x48,0xc7,0xc0,0xa4,0xff,0xff,0xff,0xeb,0x40,
+                0x83,0x7d,0xf0,6,0x75,5,0x83,0xfa,1,0x74,9,0x48,0xc7,0xc0,0xa4,0xff,0xff,0xff,0xeb,0x2c};
+            if((op.number==41 && (!std::equal(std::begin(socket_family),std::end(socket_family),text+22) ||
+                                  !std::equal(std::begin(socket_type),std::end(socket_type),text+49) ||
+                                  !std::equal(std::begin(socket_protocol),std::end(socket_protocol),text+83))) ||
+               (op.number==53 && (!std::equal(std::begin(pair_family),std::end(pair_family),text+27) ||
+                                  !std::equal(std::begin(socket_type),std::end(socket_type),text+41) ||
+                                  !std::equal(std::begin(pair_protocol),std::end(pair_protocol),text+75))) ||
+               ((op.number==54 || op.number==55) &&
+                (!std::equal(std::begin(option_range),std::end(option_range),text+25) ||
+                 text[59]!=(op.number==54?4:0x14) || text[60] ||
+                 text[61]!=(op.number==54?0x30:0x32) || text[62] ||
+                 !std::equal(std::begin(option_test),std::end(option_test),text+63))))
+                return reject("unexpected Linux socket policy "+std::string(name));
+            unsigned calls=0,frames=0;
+            if(op.number==13)signal_text=sym.section;
+            for(const auto& rel:section.relocations) {
+                if(rel.offset<sym.value || rel.offset-sym.value>=sym.size)continue;
+                if(op.number==13 && rel.offset-sym.value==76) {
+                    if(rel.type!=native::object::R_X86_64_PC32 || rel.addend!=-4 ||
+                       !frame_symbol || rel.symbol!=frame_symbol ||
+                       text[73]!=0x4c || text[74]!=0x8d || text[75]!=0x05)
+                        return reject("unexpected Linux signal restorer reference");
+                    ++frames;
+                    continue;
+                }
+                if(rel.offset-sym.value!=op.call_offset || rel.type!=native::object::R_X86_64_PLT32 ||
+                   rel.addend!=-4 || rel.symbol>=object.symbols.size() ||
+                   std::string_view(object.symbol_name(rel.symbol))!="_ZN12_GLOBAL__N_16kernelElllllll" ||
+                   object.symbols[rel.symbol].binding!=Binding::Local ||
+                   object.symbols[rel.symbol].type!=SymbolType::Function ||
+                   object.symbols[rel.symbol].section!=sym.section || text[op.call_offset-1]!=0xe8)
+                    return reject("unexpected Linux operation callsite "+std::string(name));
+                ++calls;
+            }
+            if(calls!=1 || frames!=(op.number==13?1u:0u))
+                return reject("missing Linux operation call or reference "+std::string(name));
+        }
     }
+    if(spawn_parts!=(1u<<std::size(spawn))-1)return reject("missing spawn operation");
+    if(!signal_text || signal_text!=frame_text || !frame_symbol || object.symbols[frame_symbol].section!=signal_text)
+        return reject("missing Linux signal frame");
     if(definitions!=expected||literal_mask!=15)return reject("exact platform callable/literal closure is missing");
     // The second member is the actual finite Linux x64 RAM query, not
     // a new general sysinfo/POSIX facility. Exact private helper identities,
@@ -922,14 +1188,23 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
                   section.size||!section.relocations.empty()||section.group!=native::object::kNoGroup)
             return reject("unexpected physical memory other material");
     }
+    std::map<std::string,size_t> providers;
+    for(const auto& name:definitions)providers.emplace(std::string(name),0);
+    if(!providers.emplace(std::string(ram_export),1).second)
+        return reject("duplicate physical memory export");
+    if(!validate_foundation_member(bytes,members[2],2,kSystemExports,false,providers,why) ||
+       !validate_foundation_member(bytes,members[3],3,kNetworkExports,false,providers,why))
+        return reject(why);
     const auto index=archive::symbol_index(bytes,members);
-    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=definitions.size()+1)
+    if(!index.supported||index.format!="gnu32"||index.offset_bits!=32||index.entries.size()!=providers.size())
         return reject("required GNU32 index does not cover actual definitions");
-    std::set<std::string_view> indexed;
-    for(const auto& entry:index.entries)
-        if((entry.member==0?!definitions.count(entry.name):entry.member!=1||entry.name!=ram_export)||!indexed.insert(entry.name).second)
+    for(const auto& entry:index.entries) {
+        auto pos=providers.find(entry.name);
+        if(pos==providers.end()||pos->second!=entry.member)
             return reject("index/member definition mismatch: "+entry.name);
-    member_count=2;return true;
+        providers.erase(pos);
+    }
+    member_count=members.size();return true;
 }
 bool validate_native_sdk_process_archive(const std::vector<uint8_t>& bytes,
                                         uint64_t& member_count,std::string& error)

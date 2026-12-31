@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_sdk_discovery.h"
+#include "driver/native_sdk_manifest_budget.h"
 
 #include <chrono>
 #include <filesystem>
@@ -104,7 +105,7 @@ int main(int argc,char** argv)
             good.manifest_bytes==manifest.size() && good.driver_bytes==64 &&
             good.path_probes>0 && good.headers_dir && good.libraries_dir &&
             good.include_dir==f.include.string() && good.runtime_archive==f.runtime.string() &&
-            good.header_files==8 && good.archive_members==2 && good.archive_bytes==fs::file_size(f.runtime) &&
+            good.header_files==driver::kNativeSdkHeaderCount && good.archive_members==2 && good.archive_bytes==fs::file_size(f.runtime) &&
             good.header_bytes==0 && good.header_inputs.empty() && good.archive_image.empty(),
             "actual-same-file-minimal");
         const auto consumed=driver::discover_native_sdk(f.root.string(),"0.1.0",true);
@@ -175,7 +176,11 @@ int main(int argc,char** argv)
         f.manifest_rejected("nonstring-value",replace(manifest,"\"host\":\"linux\"","\"host\":true"),"not a valid minimal JSON object");
         f.manifest_rejected("trailing-json",manifest+"{}","trailing content");
         f.manifest_rejected("malformed-json",manifest.substr(0,manifest.size()-1),"not a valid minimal JSON object");
-        f.manifest_rejected("manifest-size-bound",std::string(16385,' '),"bounded size");
+        const auto at_limit=manifest+std::string(driver::kNativeSdkManifestLimit-manifest.size(),' ');
+        write(f.meta,at_limit);
+        const auto limit_ok=f.discover();
+        require(limit_ok.accepted() && limit_ok.manifest_bytes==driver::kNativeSdkManifestLimit,"manifest-at-limit");
+        f.manifest_rejected("manifest-size-bound",at_limit+" ","bounded size");
         fs::rename(f.meta,arena.path/"manifest-outside");
         f.rejected("missing-manifest","manifest share/cxc/sdk.json is missing");
         fs::create_symlink(arena.path/"manifest-outside",f.meta);
@@ -232,7 +237,7 @@ int main(int argc,char** argv)
         const auto recovered=f.discover();
         require(recovered.accepted() && recovered.manifest_bytes==good.manifest_bytes &&
             recovered.driver_bytes==64 && recovered.path_probes==good.path_probes &&
-            recovered.archive_bytes==good.archive_bytes && recovered.header_files==8 &&
+            recovered.archive_bytes==good.archive_bytes && recovered.header_files==driver::kNativeSdkHeaderCount &&
             recovered.archive_members==2,"valid-recovery");
         std::cout<<"NATIVE_SDK_DISCOVERY_UNIT_PASS cases="<<passed<<" manifestBytes="<<good.manifest_bytes
             <<" driverBytes="<<good.driver_bytes<<" pathProbes="<<good.path_probes

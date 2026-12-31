@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#define CX_NATIVE_SELECTED_FSTREAM 1
+#include <cx/fstream.hpp>
+#undef CX_NATIVE_SELECTED_FSTREAM

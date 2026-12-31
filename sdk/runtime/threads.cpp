@@ -27,7 +27,7 @@ __declspec(dllimport) unsigned long __stdcall GetActiveProcessorCount(unsigned s
 #elif defined(__linux__) && defined(__x86_64__)
 #include "kernel.hpp"
 #include "include/cx/native_worker_lease_abi.hpp"
-#include <new>
+#include "include/cx/native_placement_new.hpp"
 extern "C" void* cxcrt_make_tls() noexcept;
 extern "C" void cxcrt_free_tls(void*) noexcept;
 extern "C" void cxcrt_stack_bounds(void*, usize, usize) noexcept;
