@@ -4154,10 +4154,22 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto* v:unmaterialized_constants)
                     if(lowering.existing_variable_symbol(v)!=lowir::kNoId)
                         object_error("declaration-only numeric trait acquired a physical symbol");
-                for(const auto* v:value_only_constants)
-                    if(!strict_constant_initializer(program,lowering.existing_variable_symbol(v),
-                            v->type->fundamental==FundamentalType::UnsignedInt,uint32_t(v->value.bits),*strict))
+                for(const auto* v:value_only_constants) {
+                    if(!v||!v->type||v->type->kind!=sema::TypeKind::Fundamental||v->type->cv!=sema::kConst) {
+                        object_error("value-only constant lacks an exact source type");continue;
+                    }
+                    const auto id=lowering.existing_variable_symbol(v);
+                    const auto kind=v->type->fundamental;
+                    if(!v->is_inline) {
+                        if(kind!=FundamentalType::UnsignedLongInt||v->type->target!=target_model::Target::Linux||
+                           FundamentalTypeSize(kind,v->type->target)!=8||
+                           !strict_private_mask_initializer(program,id,v->value.bits,*strict))
+                            object_error("private mask lacks the checked read-only LowIR initializer");
+                    } else if((kind!=FundamentalType::Int&&kind!=FundamentalType::UnsignedInt)||
+                              !strict_constant_initializer(program,id,kind==FundamentalType::UnsignedInt,
+                                                           uint32_t(v->value.bits),*strict))
                         object_error("inline constant lacks the checked read-only LowIR initializer");
+                }
                 for(const auto& tls:checked_tls) {
                     const auto sym=lowering.existing_variable_symbol(tls.variable);
                     if(sym>=program.symbols.size()) {object_error("checked private TLS identity has no actual LowIR symbol");continue;}
@@ -5554,13 +5566,15 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 strict.provisional_machine=true;
             }
             if(!strict_constant_objects(object,strict))
-                return fail("inline constant differs from placed read-only definition");
+                return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            if(!strict_elf_roundtrip(object,image,error,strict.inline_constants.empty()?nullptr:&readback))
+            const bool constants=!strict.inline_constants.empty()||!strict.private_masks.empty();
+            if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
-                return fail("inline constant differs from decoded read-only definition");
+                return fail("constant differs from decoded read-only definition");
             strict.inline_constants_verified=strict.inline_constants.size();
+            strict.private_masks_verified=strict.private_masks.size();
             if(strict.empty_translation_unit) {
                 native::object::ObjectFile empty;
                 std::vector<uint8_t> reference;

@@ -229,6 +229,10 @@ struct NativeStrictReport {
     struct InlineConstant { std::string name; uint32_t bits; };
     std::vector<InlineConstant> inline_constants;
     std::size_t inline_constants_verified=0;
+    // LOCAL, ungrouped, unsigned LP64 constants, separate from weak COMDAT.
+    struct PrivateMask { std::string name; uint64_t bits; };
+    std::vector<PrivateMask> private_masks;
+    std::size_t private_masks_verified=0;
     std::uint64_t machine_functions=0, machine_instructions=0, machine_code_bytes=0, machine_branch_checks=0;
     std::uint64_t machine_relocation_checks=0, machine_section_checks=0, machine_symbol_checks=0;
     std::uint64_t machine_mir_instructions=0, machine_pruned_functions=0, object_bytes=0;
@@ -445,6 +449,7 @@ struct NativeStrictReport {
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
         inline_constants_verified==inline_constants.size() && inline_constants_verified<=constant_value_checks &&
+        private_masks_verified==private_masks.size() && private_masks_verified<=constant_value_checks-inline_constants_verified &&
         tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         (empty_translation_unit ? empty_machine_proved() :
         (machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
@@ -542,6 +547,18 @@ struct NativeStrictReport {
             << ",\"pairMachineCopies\":" << pair.machine_copies
             << ",\"pairPhysicalVerified\":" << (pair.verified?"true":"false");
 
+        if(!private_masks.empty()) {
+            out << ",\"privateMasksVerified\":" << private_masks_verified << ",\"privateMasks\":[";
+            bool comma=false;
+            for(const auto& c:private_masks) {
+                if(comma)out << ',';
+                out << "{\"name\":";
+                support::write_json_string(out,c.name);
+                out << ",\"bits\":" << c.bits << '}';
+                comma=true;
+            }
+            out << ']';
+        }
         if(!inline_constants.empty()) {
             out << ",\"inlineConstantsVerified\":" << inline_constants_verified << ",\"inlineConstants\":[";
             bool comma=false;

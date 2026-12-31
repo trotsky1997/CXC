@@ -137,12 +137,41 @@
         return write?!e->facts->conversion:pair_conversion(e,LvalueTransform::LvalueToRvalue,init);
     }
 
+    bool pair_mask_operand(const Expr* e) {
+        if(!pair_node(e)||!wide_unsigned(e->facts->type))return false;
+        if(e->kind==ExprKind::Unary) {
+            const auto& u=static_cast<const UnaryExpr&>(*e);
+            if(u.op!=TokenKind::OP_COMPL||!plain_prvalue(e)||
+               !pair_conversion(e,LvalueTransform::None,false)||!pair_node(u.operand))return false;
+            e=u.operand;
+        }
+        const auto* v=named(e);
+        return v&&private_masks_.contains(v)&&constant_read(e,v)&&
+            !e->facts->conversion->initialization&&wide_unsigned(arithmetic_operand_type(e));
+    }
+
+    bool pair_word_operand(const PairFrame& frame,const Expr* e) {
+        if(!e||!e->facts||!wide_unsigned(e->facts->type)||e->facts->type->cv)return false;
+        if(e->kind==ExprKind::Member)return pair_member(frame,e,false,false);
+        if(!pair_node(e)||e->kind!=ExprKind::Paren||!plain_prvalue(e)||
+           !pair_conversion(e,LvalueTransform::None,false))return false;
+        const auto* inner=static_cast<const ParenExpr*>(e)->inner;
+        if(!pair_node(inner)||inner->kind!=ExprKind::Binary||!plain_prvalue(inner)||
+           !same_type(e->facts->type,inner->facts->type)||!pair_conversion(inner,LvalueTransform::None,false))
+            return false;
+        const auto& op=static_cast<const BinaryExpr&>(*inner);
+        return op.op==TokenKind::OP_AMP&&pair_member(frame,op.left,false,false)&&
+            same_type(e->facts->type,op.left->facts->type)&&pair_mask_operand(op.right);
+    }
+
     bool pair_comparison(const PairFrame& frame,const Expr* e,bool init) {
         if(!pair_node(e)||!plain_prvalue(e)||e->kind!=ExprKind::Binary||!pair_bool(e->facts->type)||
            !pair_conversion(e,LvalueTransform::None,init))return false;
         const auto& b=static_cast<const BinaryExpr&>(*e);
-        if((b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)||!pair_member(frame,b.left,false,false)||
-           !wide_unsigned(b.left->facts->type)||!pair_node(b.right)||!plain_prvalue(b.right)||
+        if((b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)||!pair_word_operand(frame,b.left)||!b.right)
+            return false;
+        if(b.right->kind==ExprKind::Id)return pair_mask_operand(b.right);
+        if(!pair_node(b.right)||!plain_prvalue(b.right)||
            b.right->kind!=ExprKind::Literal||!int32(b.right->facts->type)||b.right->facts->value>INT32_MAX)return false;
         const auto& l=static_cast<const LiteralExpr&>(*b.right);
         const auto* c=l.facts->conversion;
@@ -152,10 +181,51 @@
             same_type(c->target,c->result);
     }
 
+    // Each condition is pure. Keep evaluation order and short circuiting
+    // in the actual LowIR CFG, with a bounded independent source walk.
+    bool pair_truth(const PairFrame& frame,const Expr* root) {
+        std::vector<const Expr*> pending{root};
+        unsigned nodes=0;
+        while(!pending.empty()) {
+            const auto* e=pending.back();
+            pending.pop_back();
+            if(++nodes>63||!e||!e->facts||!pair_bool(e->facts->type))return false;
+            const bool init=e==root;
+            if(e->kind==ExprKind::Call) {
+                if(!pair_call(frame,e,false,init))return false;
+                continue;
+            }
+            if(e->kind==ExprKind::Member) {
+                if(!pair_member(frame,e,false,init))return false;
+                continue;
+            }
+            if(e->kind==ExprKind::Binary) {
+                const auto& b=static_cast<const BinaryExpr&>(*e);
+                if(b.op==TokenKind::OP_LAND||b.op==TokenKind::OP_LOR) {
+                    pending.push_back(b.right);pending.push_back(b.left);
+                } else {
+                    if(!pair_comparison(frame,e,init))return false;
+                    continue;
+                }
+            } else if(e->kind==ExprKind::Unary) {
+                const auto& u=static_cast<const UnaryExpr&>(*e);
+                if(u.op!=TokenKind::OP_LNOT)return false;
+                pending.push_back(u.operand);
+            } else if(e->kind==ExprKind::Paren)pending.push_back(static_cast<const ParenExpr*>(e)->inner);
+            else return false;
+            if(!pair_node(e)||!plain_prvalue(e)||!pair_conversion(e,LvalueTransform::None,init))return false;
+        }
+        return true;
+    }
+
     bool pair_store(const PairFrame& frame,const Expr* e) {
         if(!pair_node(e)||e->kind!=ExprKind::Assign||e->facts->conversion||
            e->facts->category!=ValueCategory::LValue)return false;
         const auto& a=static_cast<const BinaryExpr&>(*e);
+        if(a.op==TokenKind::OP_XORASS)
+            return wide_unsigned(e->facts->type)&&!e->facts->type->cv&&
+                same_type(e->facts->target,e->facts->type)&&pair_member(frame,a.left,true,false)&&
+                same_type(a.left->facts->type,e->facts->type)&&pair_mask_operand(a.right);
         if(a.op!=TokenKind::OP_ASS||!pair_bool(e->facts->type)||!pair_member(frame,a.left,true,false)||
            !same_type(a.left->facts->type,e->facts->type)||!pair_node(a.right)||
            !plain_prvalue(a.right)||a.right->kind!=ExprKind::KeywordLiteral||
@@ -182,8 +252,7 @@
         if(!e||!e->facts||!same_type(e->facts->type,result_))return false;
         ++out_.statements;
         ++out_.returns;
-        if(e->kind==ExprKind::Call)return pair_call(frame,e,!pair_bool(result_),true);
-        if(!pair_bool(result_))return pair_parameter(frame,e,true,true);
-        if(e->kind==ExprKind::Member)return pair_member(frame,e,false,true);
-        return pair_comparison(frame,e,true);
+        if(pair_bool(result_))return pair_truth(frame,e);
+        if(e->kind==ExprKind::Call)return pair_call(frame,e,true,true);
+        return pair_parameter(frame,e,true,true);
     }

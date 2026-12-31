@@ -1272,6 +1272,7 @@ class Check {
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
+#include "sema/native_strict_mask.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3234,7 +3235,8 @@ class Check {
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
-                        if(!namespace_constant(s,i,item.lexical)&&!expected_provider_layout_declaration(s,i,item.lexical))
+                        if(!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
+                           !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
                     else if(!explicit_abi_supported(function(i.declared)))
