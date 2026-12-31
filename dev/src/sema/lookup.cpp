@@ -565,14 +565,12 @@ LookupResult NameLookup::own(const Scope* scope, const Identifier* name, LookupF
 	return own_declarations(scope, name, filter);
 }
 
-LookupResult NameLookup::own_declarations(const Scope* scope, const Identifier* name, LookupFilter filter) const
+namespace {
+LookupResult DirectDeclaration(const NameEntry* entry, LookupFilter filter)
 {
 	LookupResult result = LookupResult();
-	const NameEntry* entry = find(scope, name);
 	if (entry == nullptr)
 		return result;
-	if (limit_ != kNoLimit && scope->kind == ScopeKind::Namespace)
-		return limited(*entry, filter);
 	Binding* type = Visible(entry->type);
 	switch (filter)
 	{
@@ -603,13 +601,24 @@ LookupResult NameLookup::own_declarations(const Scope* scope, const Identifier* 
 	return result;
 }
 
+} // namespace
+
+LookupResult NameLookup::own_declarations(const Scope* scope, const Identifier* name, LookupFilter filter) const
+{
+	const NameEntry* entry = find(scope, name);
+	if (entry != nullptr && limit_ != kNoLimit && scope->kind == ScopeKind::Namespace)
+		return limited(*entry, filter);
+	return DirectDeclaration(entry, filter);
+}
+
 LookupResult NameLookup::declared(const Scope* scope, const Identifier* name, LookupFilter filter)
 {
-	const uint32_t limit = limit_;
-	limit_ = kNoLimit;
-	const LookupResult result = own(scope, name, filter);
-	limit_ = limit;
-	return result;
+	// A redeclaration ignores the ordinal cutoff within the definition
+	// context. Keep the ordinal for find(): it also selects the module
+	// view in which a copied friend declaration must find its class.
+	if (scope->default_parameters)
+		return default_parameter_lookup(scope, name, filter);
+	return DirectDeclaration(find(scope, name), filter);
 }
 
 bool NameLookup::designates_one(const Binding* a, const Binding* b)

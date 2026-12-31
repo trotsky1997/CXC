@@ -73,6 +73,18 @@ public:
     pair<iterator,bool> try_emplace(Key&& key,Args&&... args) {
         return base::emplace_key(key,cx::rt::pair_detail::mapped_args_t{},std::move(key),std::forward<Args>(args)...);
     }
+    // Only transfer the mapped value on a successful insert or an
+    // assignment. A duplicate retains its existing node and const key.
+    template<class M> pair<iterator,bool> insert_or_assign(const Key& key,M&& value){
+        auto result=try_emplace(key,std::forward<M>(value));
+        if(!result.second)result.first->second=std::forward<M>(value);
+        return result;
+    }
+    template<class M> pair<iterator,bool> insert_or_assign(Key&& key,M&& value){
+        auto result=try_emplace(std::move(key),std::forward<M>(value));
+        if(!result.second)result.first->second=std::forward<M>(value);
+        return result;
+    }
     pair<iterator,bool> insert(const value_type& value){return emplace(value.first,value.second);}
     pair<iterator,bool> insert(value_type&& value){return emplace(value.first,std::move(value.second));}
     template<class It>void insert(It first,It last){while(first!=last){insert(*first);++first;}}
@@ -92,7 +104,10 @@ public:
     iterator erase(const_iterator where)noexcept{return base::erase(where);}
     iterator erase(const_iterator first,const_iterator last)noexcept{return base::erase(first,last);}
     size_type erase(const Key& key){return base::erase_key(key);}
+    void swap(unordered_map& other)noexcept{base::swap(other);}
 };
+template<class K,class T,class H,class E,class A>
+void swap(unordered_map<K,T,H,E,A>& a,unordered_map<K,T,H,E,A>& b)noexcept{a.swap(b);}
 #else
 template<class Key,class T,class Hash=hash<Key>,class Equal=equal_to<Key>,
          class Allocator=allocator<pair<const Key,T>>>

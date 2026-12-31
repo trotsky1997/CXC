@@ -323,3 +323,56 @@ constexpr year_month operator/(year y,int m) noexcept {return y/month(static_cas
 constexpr year_month_day operator/(year_month ym,day d) noexcept {return {ym.year(),ym.month(),d};}
 constexpr year_month_day operator/(year_month ym,int d) noexcept {return ym/day(static_cast<unsigned>(d));}
 }
+
+namespace std::chrono::detail {
+template<class D>
+constexpr D literal_ticks(unsigned long long ticks) {
+    if (ticks > static_cast<unsigned long long>(numeric_limits<typename D::rep>::max()))
+        __builtin_trap();
+    return D(static_cast<typename D::rep>(ticks));
+}
+}
+
+namespace std {
+inline namespace literals {
+inline namespace chrono_literals {
+constexpr chrono::hours operator""h(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::hours>(n);
+}
+constexpr chrono::duration<long double,ratio<3600>> operator""h(long double n) {
+    return chrono::duration<long double,ratio<3600>>(n);
+}
+constexpr chrono::minutes operator""min(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::minutes>(n);
+}
+constexpr chrono::duration<long double,ratio<60>> operator""min(long double n) {
+    return chrono::duration<long double,ratio<60>>(n);
+}
+constexpr chrono::seconds operator""s(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::seconds>(n);
+}
+constexpr chrono::duration<long double> operator""s(long double n) {
+    return chrono::duration<long double>(n);
+}
+constexpr chrono::milliseconds operator""ms(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::milliseconds>(n);
+}
+constexpr chrono::duration<long double,milli> operator""ms(long double n) {
+    return chrono::duration<long double,milli>(n);
+}
+constexpr chrono::microseconds operator""us(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::microseconds>(n);
+}
+constexpr chrono::duration<long double,micro> operator""us(long double n) {
+    return chrono::duration<long double,micro>(n);
+}
+constexpr chrono::nanoseconds operator""ns(unsigned long long n) {
+    return chrono::detail::literal_ticks<chrono::nanoseconds>(n);
+}
+constexpr chrono::duration<long double,nano> operator""ns(long double n) {
+    return chrono::duration<long double,nano>(n);
+}
+}
+}
+namespace chrono { using namespace literals::chrono_literals; }
+}

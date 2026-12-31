@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <iosfwd>
+#include <version>
 #include <cx/native_stream_position.hpp>
 #include <cx/stream_value_ops.hpp>
 #include <type_traits>
@@ -9,8 +10,8 @@
 #include <locale>
 #include <system_error>
 
-// Classic byte-stream formatting and state. No locale facets, exception
-// mask, callback registry or per-stream extension storage in this selection.
+// Classic byte-stream formatting and state. No locale facets, callback
+// registry or per-stream extension storage in this selection.
 namespace std {
 enum class io_errc {stream=1};
 template<> struct is_error_code_enum<io_errc>:true_type {};
@@ -80,20 +81,28 @@ template<class C,class Traits> class basic_ios : public ios_base {
                   "selected Native streams require byte characters with standard traits");
     basic_streambuf<C,Traits>* buffer_=nullptr;
     basic_ostream<C,Traits>* tied_=nullptr;
-    iostate state_=badbit;
+    iostate state_=badbit, exceptions_=goodbit;
     C fill_=C(' ');
 protected:
+    // A guarded operation can throw from the buffer or from clear().
+    // Preserve a masked failure already recorded by clear(). Otherwise
+    // record the buffer error without replacing its original exception.
+    bool record_exception(iostate error) noexcept {
+        if(!(state_&exceptions_))state_|=error;
+        return (state_&exceptions_)!=0;
+    }
     basic_ios()=default;
     void init(basic_streambuf<C,Traits>* buffer) {
-        buffer_=buffer; state_=buffer?goodbit:badbit; tied_=nullptr; fill_=widen(' ');
+        buffer_=buffer; state_=buffer?goodbit:badbit; tied_=nullptr; exceptions_=goodbit; fill_=widen(' ');
     }
     void set_rdbuf(basic_streambuf<C,Traits>* buffer) noexcept { buffer_=buffer; }
     void move(basic_ios& other) noexcept {
-        move_format(other); state_=other.state_; fill_=other.fill_;
+        move_format(other); state_=other.state_; exceptions_=other.exceptions_; fill_=other.fill_;
         tied_=::cx::detail::streams::replace_value(other.tied_,nullptr);
     }
     void swap(basic_ios& other) noexcept {
         swap_format(other); ::cx::detail::streams::swap_value(state_,other.state_);
+        ::cx::detail::streams::swap_value(exceptions_,other.exceptions_);
         ::cx::detail::streams::swap_value(fill_,other.fill_); ::cx::detail::streams::swap_value(tied_,other.tied_);
     }
 public:
@@ -111,8 +120,17 @@ public:
     iostate rdstate() const noexcept { return state_; }
     void clear(iostate state=goodbit) {
         state_=state|(buffer_?goodbit:badbit);
+        if(state_&exceptions_){
+#if defined(__cpp_exceptions)
+            throw ios_base::failure("stream state error");
+#else
+            __builtin_trap();
+#endif
+        }
     }
     void setstate(iostate state) { clear(state_|state); }
+    iostate exceptions() const noexcept { return exceptions_; }
+    void exceptions(iostate mask) { exceptions_=mask; clear(state_); }
     basic_streambuf<C,Traits>* rdbuf() const noexcept { return buffer_; }
     basic_streambuf<C,Traits>* rdbuf(basic_streambuf<C,Traits>* buffer) { auto* old=buffer_; buffer_=buffer; clear(); return old; }
     basic_ostream<C,Traits>* tie() const noexcept { return tied_; }

@@ -9,6 +9,28 @@ using cx::rt::algorithm::min;
 using cx::rt::algorithm::max;
 using cx::rt::algorithm::clamp;
 using cx::rt::algorithm::find;
+// Forward iterators need neither subtraction nor a common element type.
+// Retry from the next starting position so overlapping matches are kept.
+template<class First, class Pattern, class Predicate>
+constexpr First search(First first, First last, Pattern begin, Pattern end, Predicate match) {
+    if (begin == end) return first;
+    for (; first != last; ++first) {
+        auto position = first;
+        auto pattern = begin;
+        for (;;) {
+            if (position == last) return last;
+            if (!match(*position, *pattern)) break;
+            if (++pattern == end) return first;
+            ++position;
+        }
+    }
+    return last;
+}
+template<class First, class Pattern>
+constexpr First search(First first, First last, Pattern begin, Pattern end) {
+    return std::search(first, last, begin, end, cx::rt::algorithm::equal_values{});
+}
+
 using cx::rt::algorithm::replace;
 using cx::rt::algorithm::count;
 using cx::rt::algorithm::count_if;

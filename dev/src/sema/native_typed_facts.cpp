@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_typed_facts.h"
+#include "sema/native_definition_facts.hpp"
+#include "sema/native_observed_declarations.hpp"
+#include "sema/native_borrow_facts.hpp"
 #include "sema/editor_walk.h"
 #include "sema/editor_location.h"
 #include "sema/editor_type_kind_name.hpp"
@@ -126,6 +129,12 @@ public:
             }
         }
         exprs_.push_back(std::move(x));++r_.work.expressions;
+    }
+    void definitions(std::ostream& out,const SemanticGraph* graph,bool imported) const {
+        native_definition_detail::write_definition_facts(out,unit_,graph,entity_ids_,imported,r_.work.direct_calls);
+    }
+    void borrows(std::ostream& out,const SemanticGraph& graph) const {
+        native_borrow_detail::write_borrow_facts(out,unit_,graph,entity_ids_,entities_);
     }
     bool finish(std::ostream& out,const std::vector<std::string>& deps,const std::vector<NativeTypedImport>& imports)
     {
@@ -280,12 +289,35 @@ bool NativeTypedFactsReport::collect(const syntax::SyntaxUnit& unit,const std::s
                                     const std::vector<NativeTypedImport>& imports,const std::vector<NativeTypedImportOrigin>& origins,const SemanticGraph* graph)
 {
     source=src;edition=ed;safety=strict?"strict":"ordinary-native";
+    if(impact_only) {
+        if(strict||!imports.empty()||!origins.empty()||!graph) {
+            error="impact facts require an ordinary non-module semantic graph";
+            return false;
+        }
+        BoundedBuffer buffer;std::ostream stream(&buffer);
+        native_definition_detail::write_impact_facts(stream,unit,graph,work,source);
+        native_impact_detail::write_declaration_observations(stream,unit,graph,source);
+        if(!stream){error="native impact facts serialization budget exceeded";return false;}
+        semantic_json=std::move(buffer.bytes);
+        collected=true;
+        return true;
+    }
     Collector collector(unit,*this,origins,graph);
     const auto result=WalkEditorFacts(unit.tree(),collector,{kWalkLimit});
     work.walk_nodes=result.visited;
     if(!result.complete){error="native typed facts walk budget exceeded";return false;}
     BoundedBuffer buffer;std::ostream stream(&buffer);
     if(!collector.finish(stream,unit.dependency_headers(true),imports))return false;
+    // Keep the additive observation inside the existing report budget.
+    // Older reports or no extension must be treated as a full TU invalidation.
+    BoundedBuffer extra;std::ostream details(&extra);
+    collector.definitions(details,graph,!imports.empty()||!origins.empty());
+    if(details&&extra.bytes.size()<=kReportLimit-buffer.bytes.size())buffer.bytes+=extra.bytes;
+    if(!strict&&graph&&imports.empty()&&origins.empty()) {
+        BoundedBuffer view;std::ostream observations(&view);
+        collector.borrows(observations,*graph);
+        if(observations&&view.bytes.size()<=kReportLimit-buffer.bytes.size())buffer.bytes+=view.bytes;
+    }
     semantic_json=std::move(buffer.bytes);collected=true;return true;
 }
 void NativeTypedFactsReport::observe_lowering(const lowir::Program& program){
@@ -316,6 +348,14 @@ void NativeTypedFactsReport::observe_lowering(const lowir::Program& program){
     lowered=true;
 }
 bool NativeTypedFactsReport::write(std::ostream& o)const{
+    if(impact_only) {
+        if(!collected||!error.empty()||safety!="ordinary-native")return false;
+        o<<"{\"schema\":\"cxc.native-impact-facts.v1\",\"scope\":\"ordinary-tu-v1\","
+             "\"frontend\":\"CXCfronted\",\"accepted\":true,\"target\":\"linux-x64\","
+             "\"safety\":\"ordinary-native\",\"source\":";
+        WriteString(o,source);o<<",\"cxxEdition\":"<<edition<<semantic_json<<"}\n";
+        return bool(o);
+    }
     if(!complete())return false;
     o<<"{\"schema\":\"cxc.native-typed-facts.v1\",\"scope\":\"native-typed-facts-v1\",\"frontend\":\"CXCfronted\","
        "\"accepted\":true,\"target\":\"linux-x64\",\"columnUnit\":\"byte\",\"source\":";

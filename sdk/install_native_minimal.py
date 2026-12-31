@@ -76,9 +76,9 @@ STDIO_MEMBERS=(("stdio.cpp","stdio.obj"),("host.cpp","host.obj"),("sync.cpp","sy
 FREESTANDING_HEADERS_BASE="sysroot/usr/lib/cxc/freestanding-headers"
 FREESTANDING_HEADERS_INCLUDE=FREESTANDING_HEADERS_BASE+"/include"
 FREESTANDING_HEADERS=tuple(("native-minimal/freestanding-headers/include/"+name,name) for name in
-    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","numbers","tuple","string_view","concepts","complex","typeinfo","typeindex","compare","numeric","atomic","coroutine","ratio","cctype","bit","ranges","source_location","meta"))+tuple(
+    ("algorithm","utility","type_traits","iterator","initializer_list","iosfwd","limits","array","expected","span","cmath","numbers","tuple","string_view","concepts","complex","typeinfo","typeindex","compare","numeric","atomic","coroutine","ratio","cctype","bit","ranges","source_location","meta","any"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in
-    ("source_location.hpp","algorithm_primitives.hpp","ratio.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","math_sqrt.hpp","math_scale.hpp","basic_math.hpp","math_roundeven.hpp","math_exp.hpp","math_log.hpp","math_near_zero.hpp","math_hyperbolic.hpp","math_geometry.hpp","math_next.hpp","math_error_functions.hpp","math_reduced_trig.hpp","math_power_extended.hpp","numbers.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp","type_identity_patterns.hpp","native_compare.hpp","native_accumulate.hpp","char_int_traits_core.hpp","value_identity_patterns.hpp","bool_selector_patterns.hpp","same_type_patterns.hpp","cv_composition_patterns.hpp","unary_type_predicates.hpp","reference_or_patterns.hpp","pointer_predicate_patterns.hpp","remove_pointer_patterns.hpp","trivial_copy_patterns.hpp","declval_core.hpp","native_expected_alternative.hpp","native_expected_storage.hpp","native_expected_primary.hpp","native_unexpected.hpp"))
+    ("any.hpp","source_location.hpp","algorithm_primitives.hpp","ratio.hpp","utility_core.hpp","type_traits_core.hpp","iterator_core.hpp","iosfwd_declarations.hpp","native_numeric_limits.hpp","array.hpp","native_expected.hpp","native_span.hpp","native_floating_classification.hpp","math_sqrt.hpp","math_scale.hpp","basic_math.hpp","math_roundeven.hpp","math_exp.hpp","math_log.hpp","math_near_zero.hpp","math_hyperbolic.hpp","math_geometry.hpp","math_next.hpp","math_error_functions.hpp","math_reduced_trig.hpp","math_power_extended.hpp","numbers.hpp","native_bounded_sine.hpp","math_trig_reduction.hpp","native_tuple.hpp","native_string_view.hpp","native_char_traits.hpp","char_traits_core.hpp","native_concepts.hpp","native_string_fwd.hpp","type_identity_patterns.hpp","native_compare.hpp","native_accumulate.hpp","char_int_traits_core.hpp","value_identity_patterns.hpp","bool_selector_patterns.hpp","same_type_patterns.hpp","cv_composition_patterns.hpp","unary_type_predicates.hpp","reference_or_patterns.hpp","pointer_predicate_patterns.hpp","remove_pointer_patterns.hpp","trivial_copy_patterns.hpp","declval_core.hpp","native_expected_alternative.hpp","native_expected_storage.hpp","native_expected_primary.hpp","native_unexpected.hpp"))
 CSTDLIB_BASE="sysroot/usr/lib/cxc/freestanding-cstdlib"
 CSTDLIB_INCLUDE=CSTDLIB_BASE+"/include"
 CSTDLIB_ARCHIVE=CSTDLIB_BASE+"/libcxrt-cstdlib.a"
@@ -103,7 +103,7 @@ OUTPUT_HEADERS=(("runtime/include/cx/native_output.hpp","cx/native_output.hpp"),
                 ("runtime/include/cx/native_output_api.hpp","cx/native_output_api.hpp"))
 STRING_INCLUDE="sysroot/usr/lib/cxc/freestanding-string/include"
 STRING_HEADERS=tuple(("native-minimal/freestanding-string/include/"+name,name) for name in
-    ("string","ios","streambuf","ostream","istream","fstream","sstream","iostream","locale","iomanip"))+tuple(
+    ("string","version","ios","streambuf","ostream","istream","fstream","sstream","iostream","locale","iomanip"))+tuple(
     ("runtime/include/cx/"+name,"cx/"+name) for name in (
         "string.hpp","native_char_string.hpp","native_code_unit_string.hpp","owned_char_storage.hpp","native_decimal_tail.hpp","base64_bytes_core.hpp",
         "native_stream_position.hpp","stream_value_ops.hpp","native_ios.hpp","streambuf.hpp",
@@ -228,7 +228,7 @@ PLATFORM_HEADERS=(("runtime/include/cx/native_platform_linux.hpp","cx/native_pla
                   ("runtime/include/cx/native_linux_calendar.hpp","cx/native_linux_calendar.hpp"),
                   ("runtime/include/cx/calendar_civil.hpp","cx/calendar_civil.hpp"),
                   *((f"native-minimal/freestanding-platform/include/{name}",name)
-                    for name in ("sys/types.h","sys/stat.h","fcntl.h","unistd.h","sys/file.h","sys/mman.h","sys/random.h","sys/wait.h","signal.h","csignal","poll.h","spawn.h","ctime","dirent.h","sys/inotify.h","sys/prctl.h","stdarg.h","stdio.h","stdlib.h","time.h","inttypes.h","pthread.h","sys/time.h","errno.h","sys/socket.h","sys/uio.h","sys/un.h","netinet/in.h","netinet/tcp.h","arpa/inet.h","netdb.h","sched.h","semaphore.h","dlfcn.h","elf.h","sys/user.h","sys/ptrace.h","sys/syscall.h")),
+                    for name in ("sys/types.h","sys/stat.h","fcntl.h","unistd.h","sys/file.h","sys/mman.h","sys/random.h","sys/wait.h","signal.h","csignal","poll.h","spawn.h","ctime","cwchar","dirent.h","sys/inotify.h","sys/prctl.h","stdarg.h","stdio.h","stdlib.h","time.h","inttypes.h","pthread.h","sys/time.h","errno.h","sys/socket.h","sys/uio.h","sys/un.h","netinet/in.h","netinet/tcp.h","arpa/inet.h","netdb.h","sched.h","semaphore.h","dlfcn.h","elf.h","sys/user.h","sys/ptrace.h","sys/syscall.h")),
                   ("runtime/include/cx/native_linux_system.hpp","cx/native_linux_system.hpp"),
                   ("native-minimal/system/include/cxc/system.h","cxc/system.h"),
                   ("native-minimal/network/include/cxc/network.h","cxc/network.h"))
@@ -309,7 +309,9 @@ WORKER_HEADERS=(("runtime/include/cx/native_worker.hpp","cx/native_worker.hpp"),
                 ("runtime/include/cx/jthread.hpp","cx/jthread.hpp"),
                 ("native-minimal/freestanding-worker/include/future","future"),
                 ("native-minimal/freestanding-worker/include/semaphore","semaphore"),
-                ("runtime/include/cx/semaphore.hpp","cx/semaphore.hpp"))
+                ("runtime/include/cx/semaphore.hpp","cx/semaphore.hpp"),
+                ("native-minimal/freestanding-worker/include/latch","latch"),
+                ("runtime/include/cx/latch.hpp","cx/latch.hpp"))
 WORKER_MEMBERS=(("threads.cpp","worker.obj"),("tls_storage.cpp","tls.obj"),
                 ("condition.cpp","condition.obj"),("condition_time.cpp","timer.obj"))
 SYSTEM_ERROR_BASE="sysroot/usr/lib/cxc/freestanding-system-error"

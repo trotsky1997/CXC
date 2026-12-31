@@ -35,6 +35,9 @@ extern "C" char** environ;
 #if defined(__CX_NATIVE_SYSTEM_ABI__)
 #include <cx/native_linux_system.hpp>
 #include <dlfcn.h>
+// Normal process exit is provided by the explicitly selected Linux C ABI.
+extern "C" [[noreturn]] void exit(int) noexcept;
+namespace std { using ::exit; }
 extern "C" char* getenv(const char*) noexcept;
 extern "C" int cx_system_setenv(const char*,const char*,int) noexcept asm("setenv");
 extern "C" int cx_system_unsetenv(const char*) noexcept asm("unsetenv");

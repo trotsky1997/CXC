@@ -169,18 +169,27 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
             for (uint32_t n = intent->recognized_tokens; n; --n) next();
             continue;
         }
-        if (scan && !pending.introducer.name.empty() &&
-            (!pending.imports.empty() || pending.introducer.kind=="module-implementation"))
+        if (scan && (!pending.imports.empty() || pending.introducer.kind=="module-implementation"))
         {
             // Dependency scanning precedes loading any imported declaration.
             // In a named module, imports precede ordinary declarations in
             // each purview. Their bodies may contain types known only after
             // those imports are resolved. Skip balanced ordinary tokens, but
             // continue with the dependency prefix of a private fragment.
+            // An ordinary consumer has no named purview. Further imports
+            // between its declarations must return to the same import parser.
+            const bool consumer=pending.introducer.name.empty();
+            const auto begin=tokens_.position();
             bool boundary=true;
             while (!tok().is_end()) {
                 if (boundary && native_module_introducer(tok())) {
                     const auto late=inspect_native_module_intent(tokens_);
+                    if(late && consumer) {
+                        if(tokens_.position()==begin ||
+                           (late->kind!="module-import" && late->kind!="standard-library-import"))
+                            return fail();
+                        break;
+                    }
                     if(late && late->kind=="private-module-fragment") break;
                     if(late && late->kind!="export-block" && late->kind!="export-declaration") return fail();
                     if(!late && (tokens_.peek(1).is_identifier() ||

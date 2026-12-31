@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__ || !defined(__linux__) || !defined(__x86_64__)
+#error "selected cwchar requires the Native Linux x86-64 freestanding SDK"
+#endif
+#include <cx/mbstate.hpp>
+
+// The selected stdio archive owns the UTF-8 codec and the conversion
+// state shared with fpos. Never pass that state to a host locale API.
+extern "C" {
+int mbsinit(const mbstate_t*) noexcept;
+size_t mbrtowc(wchar_t*,const char*,size_t,mbstate_t*) noexcept;
+size_t mbrlen(const char*,size_t,mbstate_t*) noexcept;
+size_t wcrtomb(char*,wchar_t,mbstate_t*) noexcept;
+size_t mbsrtowcs(wchar_t*,const char**,size_t,mbstate_t*) noexcept;
+size_t wcsrtombs(char*,const wchar_t**,size_t,mbstate_t*) noexcept;
+}
+namespace std {
+using ::mbsinit;
+using ::mbrtowc;
+using ::mbrlen;
+using ::wcrtomb;
+using ::mbsrtowcs;
+using ::wcsrtombs;
+}

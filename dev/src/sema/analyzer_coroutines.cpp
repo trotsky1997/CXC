@@ -180,8 +180,13 @@ bool Analyzer::coroutine_promise_initializer(
 	}
 	// Fall back only when no parameter-based candidate is viable (N4861
 	// [dcl.fct.def.coroutine]). A deleted or inaccessible winner is an error.
+	// Default-initialize the promise as a class object. Selecting an empty
+	// call alone would leave an explicitly defaulted constructor without
+	// its base and member initializer plan when only coroutines use it.
 	expression_scope_ = scope;
-	promise->constructor = select_constructor(cls, {}, ConstructionKind::Direct, location);
+	default_initialize(promise, promise->type, location);
+	if (promise->constructor != nullptr && !promise->constructor->nothrow)
+		++potentially_throwing_;
 	return promise->constructor != nullptr && !failed();
 }
 

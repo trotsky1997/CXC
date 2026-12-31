@@ -1160,6 +1160,11 @@ bool Analyzer::explicit_value(const syntax::Expr& condition, Scope* scope, bool 
 bool Analyzer::specialized_explicit(
 	const PendingExplicit& pending, const TypeList& arguments, const FunctionEntity* primary)
 {
+	// A module consumer may instantiate explicit(condition) after the
+	// provider's private namespace bindings have been hidden. Look up the
+	// condition at its template declaration, including for joined guides.
+	const TemplateHead* declaration = ordinary_module_ && primary ? HeadOf(primary) : nullptr;
+	const uint32_t limit = declaration ? declaration->ordinal : 0;
 	// A synthesized deduction guide joins the class and constructor
 	// template heads. The condition still names the original parameters
 	// at their respective lexical depths, not the joined guide indices.
@@ -1180,7 +1185,7 @@ bool Analyzer::specialized_explicit(
 			combined != nullptr ? combined->inner : nullptr };
 		const syntax::Expr* condition = pending.condition;
 		Scope* scope = pending.scope;
-		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, condition->location), true);
+		InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, condition->location), true, limit);
 		Scope* frame = enclosing_frame(scope, substitution_of(origins.outer, arguments.data()));
 		if (origins.inner != nullptr)
 			frame = enclosing_frame(frame, substitution_of(origins.inner, arguments.data() + origins.outer->count));
@@ -1200,7 +1205,7 @@ bool Analyzer::specialized_explicit(
 	// Part of the specialization's substitution: an invalid condition (an
 	// inaccessible or missing conversion) is its failure.
 	const syntax::Expr* copy = cloner.expr(pending.condition);
-	InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, copy->location), true);
+	InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, copy->location), true, limit);
 	return explicit_value(*copy, frame, true);
 }
 

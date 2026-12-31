@@ -3,6 +3,18 @@
 #include <cx/type_traits_core.hpp>
 
 namespace std {
+enum class endian {
+    little = 1234,
+    big = 4321,
+#if defined(_WIN32) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    native = little
+#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    native = big
+#else
+#error "native endian is not defined for this target"
+#endif
+};
+
 // Selected unsigned integer overloads. Do not promote a signed argument
 // or count padding bits from a wider integer.
 template<class T> concept selected_unsigned_bits =

@@ -6,6 +6,7 @@
 #include <cx/native_allocator.hpp>
 #include <cx/native_decimal_tail.hpp>
 #include <cx/decimal_representation.hpp>
+#include <cx/native_floating_classification.hpp>
 #if __cplusplus >= 202002L && !__STDC_HOSTED__ && __has_include(<cx/native_compare.hpp>)
 #include <cx/native_compare.hpp>
 #endif
@@ -264,6 +265,12 @@ public:
     basic_string& replace(size_type position,size_type count,const char* source,size_type length) {
         return replace(position,count,basic_string(source,length));
     }
+    template<class View>
+    requires (__is_convertible(const View&,string_view) && !__is_convertible(const View&,const char*))
+    basic_string& replace(size_type position,size_type count,const View& source) {
+        const string_view view(source);
+        return replace(position,count,view.data(),view.size());
+    }
     basic_string& replace(size_type position,size_type count,const basic_string& replacement) {
         const size_type removed=slice(position,count);
         require(replacement.size()<=max_size()-(size()-removed));
@@ -520,14 +527,14 @@ struct native_char_string_access {
         const auto bits=static_cast<unsigned long long>(value);
         return from_decimal(negative?0ULL-bits:bits,negative);
     }
-    template<class T> static std::string from_floating(T value) {
+    template<class Body=cx::detail::fp::representation,class T> static std::string from_floating(T value) {
         // C++23 and earlier use the default %f precision. C++26 and
         // later use the shortest round-trip spelling of the source
         // type. In particular, do not promote binary32 to binary64.
 #if __cplusplus > 202302L
-        const cx::detail::fp::representation body(value);
+        const Body body(value);
 #else
-        const cx::detail::fp::representation body(value,cx::detail::fp::decimal_style::fixed,6);
+        const Body body(value,cx::detail::fp::decimal_style::fixed,6);
 #endif
         const std::size_t count=body.length()+body.negative;
         std::string result(count,'\0');
@@ -554,7 +561,7 @@ struct native_char_string_access {
 }
 
 namespace std {
-// Selected integer and binary32/binary64 overloads in the C locale.
+// Selected integer, binary32, binary64 and x87 overloads in the C locale.
 inline string to_string(int value) { return cx::rt::native_char_string_access::from_signed_decimal(value); }
 inline string to_string(unsigned int value) { return cx::rt::native_char_string_access::from_decimal(value,false); }
 inline string to_string(long value) { return cx::rt::native_char_string_access::from_signed_decimal(value); }
@@ -563,6 +570,10 @@ inline string to_string(long long value) { return cx::rt::native_char_string_acc
 inline string to_string(unsigned long long value) { return cx::rt::native_char_string_access::from_decimal(value,false); }
 inline string to_string(float value) { return cx::rt::native_char_string_access::from_floating(value); }
 inline string to_string(double value) { return cx::rt::native_char_string_access::from_floating(value); }
+inline string to_string(long double value) {
+    return cx::rt::native_char_string_access::from_floating<cx::detail::fp::extended_representation>(
+        cx::rt::native_float_detail::bits(value));
+}
 }
 
 #include <cx/native_code_unit_string.hpp>

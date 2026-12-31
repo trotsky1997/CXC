@@ -14,13 +14,33 @@
 #endif
 namespace std {
 template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,Traits> {
-    template<class F> void guarded(F&& operation) {
+    template<class F> void guarded(F&& operation,ios_base::iostate error=ios_base::badbit) {
 #if defined(__cpp_exceptions)
-        try { operation(); } catch(...) { this->setstate(ios_base::badbit); }
+        try { operation(); } catch(...) {
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+            if(this->record_exception(error))throw;
 #else
-        operation();
+            this->setstate(error);
+#endif
+        }
+#else
+        (void)error;operation();
 #endif
     }
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+    // The sentry destructor must not propagate sync failures, including
+    // those for which explicit flush() would rethrow a buffer exception.
+    void sync_unitbuf() noexcept {
+#if defined(__cpp_exceptions)
+        try {
+#endif
+            if(this->rdbuf()->pubsync()!=-1)return;
+#if defined(__cpp_exceptions)
+        }catch(...){}
+#endif
+        this->record_exception(ios_base::badbit);
+    }
+#endif
     void raw(const C* text,streamsize count) {
         if(this->good()&&this->rdbuf()->sputn(text,count)!=count)this->setstate(ios_base::badbit);
     }
@@ -59,7 +79,7 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
         return field(prefix,used,count,[&]{raw(text,static_cast<streamsize>(count));});
     }
     template<class I> basic_ostream& integer(I value) {
-        if(!this->good()){this->width(0);return *this;}
+        if(!this->good()){this->width(0);sentry guard(*this);return *this;}
         auto flags=this->flags();
         const auto selected=flags&ios_base::basefield;
         const unsigned base=selected==ios_base::hex?16:selected==ios_base::oct?8:10;
@@ -78,7 +98,7 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
         return digits(magnitude,base,prefix,used,upper);
     }
     basic_ostream& floating(double value) {
-        if(!this->good()){this->width(0);return *this;}
+        if(!this->good()){this->width(0);sentry guard(*this);return *this;}
         const auto flags=this->flags();
         const auto mode=flags&ios_base::floatfield;
         const char style=mode==ios_base::floatfield?'a':mode==ios_base::scientific?'e':mode==ios_base::fixed?'f':'g';
@@ -94,7 +114,7 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
     }
 #else
     template<class I> basic_ostream& integer(I value) {
-        if(!this->good()){this->width(0);return *this;}
+        if(!this->good()){this->width(0);sentry guard(*this);return *this;}
         using U=make_unsigned_t<I>;
         const auto base_flags=this->flags()&ios_base::basefield;
         const int base=base_flags==ios_base::hex?16:base_flags==ios_base::oct?8:10;
@@ -118,7 +138,7 @@ template<class C,class Traits> class basic_ostream : virtual public basic_ios<C,
         return field(prefix,used,localized.size(),[&]{raw(localized.data(),static_cast<streamsize>(localized.size()));});
     }
     template<class F> basic_ostream& floating(F value) {
-        if(!this->good()){this->width(0);return *this;}
+        if(!this->good()){this->width(0);sentry guard(*this);return *this;}
         const auto style_flags=this->flags()&ios_base::floatfield;
         const auto style=style_flags==ios_base::fixed?chars_format::fixed:style_flags==ios_base::scientific?chars_format::scientific:
             style_flags==ios_base::floatfield?chars_format::hex:chars_format::general;
@@ -150,12 +170,19 @@ public:
     public:
         explicit sentry(basic_ostream& stream):stream_(stream),ready_(stream.good()){
             if(ready_&&stream.tie()&&stream.tie()!=&stream)stream.tie()->flush();
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+            if(stream.bad())stream.setstate(ios_base::failbit);
+#endif
             ready_=stream.good();
         }
         explicit operator bool()const noexcept{return ready_;}
         ~sentry()noexcept{
             if(ready_&&stream_.good()&&(stream_.flags()&ios_base::unitbuf))
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+                stream_.sync_unitbuf();
+#else
                 stream_.guarded([&]{if(stream_.rdbuf()->pubsync()==-1)stream_.setstate(ios_base::badbit);});
+#endif
         }
     };
     basic_ostream& operator<<(basic_ostream&(*manipulator)(basic_ostream&)){return manipulator(*this);}
@@ -169,7 +196,7 @@ public:
     // The self scalar conversion ABI currently supports binary32/binary64.
     basic_ostream& operator<<(long double)=delete;
     basic_ostream& operator<<(bool value){
-        if(!this->good()){this->width(0);return *this;}
+        if(!this->good()){this->width(0);sentry guard(*this);return *this;}
         if(!(this->flags()&ios_base::boolalpha))return integer(int(value));
 #ifdef CX_NATIVE_SELECTED_OSTREAM
         return value?__formatted("true",4):__formatted("false",5);
@@ -223,7 +250,11 @@ public:
                 if(Traits::eq_int_type(this->rdbuf()->sputc(Traits::to_char_type(next)),Traits::eof()))break;
                 inserted=true;source->sbumpc();
             }
+#ifdef CX_NATIVE_SELECTED_OSTREAM
+        },ios_base::failbit); // An exception during streambuf extraction.
+#else
         });
+#endif
         if(!inserted)this->setstate(ios_base::failbit);
         return *this;
     }

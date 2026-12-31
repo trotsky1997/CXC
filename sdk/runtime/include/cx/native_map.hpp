@@ -380,7 +380,7 @@ public:
     iterator erase(const_iterator first,const_iterator last) noexcept{
         while(first!=last)first=erase(first);return iterator(last.position_);
     }
-    template<class K> size_type erase(const K& key){auto s=locate(key);if(!s.existing)return 0;erase(const_iterator(s.existing));return 1;}
+    template<class K=Key> size_type erase(const K& key){auto s=locate(key);if(!s.existing)return 0;erase(const_iterator(s.existing));return 1;}
     template<class It> void insert(It first,It last){while(first!=last){insert(*first);++first;}}
     void clear()noexcept{
         link* p=header_.left;

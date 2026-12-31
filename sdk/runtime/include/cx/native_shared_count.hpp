@@ -39,4 +39,28 @@ public:
     }
 };
 static_assert(sizeof(strong_count)==8 && alignof(strong_count)==8);
+
+struct control {
+    using action=void (*)(control*) noexcept;
+    strong_count strong;
+    // One implicit observer belongs to the group of live strong owners.
+    // Keep it until destruction completes. An embedded weak_ptr may itself
+    // drop the final explicit observer during the object's destructor.
+    strong_count observers;
+    action dispose;
+    action reclaim;
+    control(action destroy,action free) noexcept : dispose(destroy),reclaim(free) {}
+    void observe() noexcept {
+        if(!observers.try_retain())__builtin_trap();
+    }
+    void unobserve() noexcept {
+        if(observers.release_one()==1)reclaim(this);
+    }
+    void release() noexcept {
+        if(strong.release_one()==1){
+            dispose(this);
+            unobserve();
+        }
+    }
+};
 }

@@ -2,7 +2,7 @@
 #pragma once
 #include <type_traits>
 
-// Selected naturally aligned Linux x86-64 counters, flags and enum states. Every
+// Selected naturally aligned Linux x86-64 counters, flags, enums and pointers. Every
 // operation lowers to a compiler atomic primitive; no lock table or
 // assumption that a volatile access is synchronized.
 namespace std {
@@ -22,9 +22,9 @@ template<class T,bool=is_enum<T>::value> struct storage { using type=T; };
 template<class T> struct storage<T,true> { using type=underlying_type_t<T>; };
 }
 template<class T> class atomic {
-    static_assert((is_integral<T>::value || is_enum<T>::value) && is_same<T,remove_cv_t<T>>::value &&
+    static_assert((is_integral<T>::value || is_enum<T>::value || is_pointer<T>::value) && is_same<T,remove_cv_t<T>>::value &&
                   sizeof(T) <= 8 && __atomic_always_lock_free(sizeof(T),nullptr),
-                  "selected atomic requires a lock-free integer, bool or enum");
+                  "selected atomic requires a lock-free integer, bool, enum or pointer");
     using representation=typename selected_atomic_detail::storage<T>::type;
     alignas(sizeof(T)) representation value_{};
     bool compare(T& expected,T desired,bool weak,memory_order success,memory_order failure) noexcept {

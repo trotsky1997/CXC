@@ -198,7 +198,7 @@ public:
     template<class F,class D=__decay(F)>
         requires(!cx::rt::is_same<D,function>::value &&
                  !cx::rt::is_same<D,decltype(nullptr)>::value &&
-                 __is_constructible(D,const D&) && __is_constructible(D,F&&) && compatible<D>())
+                 compatible<D>() && __is_constructible(D,const D&) && __is_constructible(D,F&&))
     function(F&& target) {
         static_assert(alignof(D)<=16,"selected callback target is over-aligned");
         if constexpr(cx::rt::is_pointer<D>::value) {

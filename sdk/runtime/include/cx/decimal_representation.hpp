@@ -37,7 +37,8 @@ struct binary
 	constexpr int scale() const { return (exponent() ? exponent() : 1) - bias() - fraction(); }
 };
 
-constexpr int compare(const digits<20>& candidate, const full& limit)
+template<size_t Capacity>
+constexpr int compare(const digits<21>& candidate, const digits<Capacity>& limit)
 {
 	if (candidate.point != limit.point)
 		return candidate.point - limit.point;
@@ -50,24 +51,26 @@ constexpr int compare(const digits<20>& candidate, const full& limit)
 // Intersect the decimal grid at each precision with the exact rounding
 // interval. At powers of two the lower half-interval can be smaller. Check
 // both neighbors, preferring nearest-even when both round-trip.
-template<class T>
-constexpr int shortest(const full& exact, binary<T> x)
+template<size_t Capacity>
+constexpr int shortest(const digits<Capacity>& exact, uint64_t m, int scale, bool close, int max_digits)
 {
 	if (exact.count == 1)
 		return 1;
-	auto m = x.mantissa();
-	bool close = x.exponent() > 1 && m == binary<T>::implicit();
-	full lower, upper;
-	expand(lower, 4 * m - (close ? 1 : 2), x.scale() - 2);
-	expand(upper, 4 * m + 2, x.scale() - 2);
+	digits<Capacity> lower, upper;
+	// Build the two exact midpoints in quarter-ULPs. For x87, 4*m can
+	// have 66 bits. Subtracting the lower offset borrows on a zero low word.
+	const uint64_t low = m << 2;
+	const uint32_t high = uint32_t(m >> 62);
+	expand_binary(lower, low - (close ? 1 : 2), scale - 2, high - (low == 0));
+	expand_binary(upper, low + 2, scale - 2, high);
 	bool even = (m & 1) == 0;
-	for (int i = 1; i < exact.count && i <= std::numeric_limits<T>::max_digits10; ++i)
+	for (int i = 1; i < exact.count && i <= max_digits; ++i)
 	{
 		bool round_up = exact.up(i);
 		for (int alt = 0; alt < 2; ++alt)
 		{
 			bool raised = round_up != bool(alt);
-			digits<20> sample;
+			digits<21> sample;
 			sample.point = exact.point;
 			for (int j = 0; j < i; ++j)
 				sample.text[j] = exact.text[j];
@@ -105,9 +108,10 @@ constexpr void zeros(Out& out, size_t count)
 enum class decimal_style { shortest, fixed, scientific, general, hex };
 
 // Keep long runs of zeros implicit, even for caller-selected precision.
-struct representation
+template<size_t Capacity>
+struct basic_representation
 {
-	full mant;
+	digits<Capacity> mant;
 	int exponent = 0;
 	size_t places = 0;
 	char mark = 0;
@@ -202,33 +206,58 @@ struct representation
 	}
 
 	template<class T,class Format=decimal_style>
-	constexpr representation(T value, Format style = {}, int precision = -1, bool upper = false,
+	constexpr basic_representation(T value, Format style = {}, int precision = -1, bool upper = false,
 							 bool alt = false)
 		: alternate(alt)
 	{
 		using fmt = Format;
-		binary<T> x(value);
-		negative = x.negative();
-		if (!x.finite())
+		uint64_t m;
+		int scale, max_digits;
+		bool close, nan;
+		if constexpr (Capacity == 11520)
 		{
-			const char* label = x.magnitude() > x.infinity() ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
-			special = true;
+			// Selected x87 supplies the ten meaningful bytes, including
+			// the explicit integer bit. There is no conversion to double.
+			const int exponent = value.sign_exponent & 0x7fff;
+			negative = (value.sign_exponent & 0x8000) != 0;
+			m = value.significand;
+			constexpr uint64_t integer_bit = uint64_t(1) << 63;
+			special = exponent == 0x7fff;
+			nan = m != integer_bit;
+			close = exponent > 1 && m == integer_bit;
+			scale = (exponent ? exponent : 1) - 16383 - 63;
+			max_digits = 21;
+		}
+		else
+		{
+			binary<T> x(value);
+			negative = x.negative();
+			special = !x.finite();
+			nan = x.magnitude() > x.infinity();
+			if (!special && style == fmt::hex)
+			{
+				hex(x, precision, upper);
+				return;
+			}
+			m = x.mantissa();
+			close = x.exponent() > 1 && m == binary<T>::implicit();
+			scale = x.scale();
+			max_digits = std::numeric_limits<T>::max_digits10;
+		}
+		if (special)
+		{
+			const char* label = nan ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
 			alternate = false;
 			mant.point = mant.count = 3;
 			for (int i = 0; i < 3; ++i)
 				mant.text[i] = label[i];
 			return;
 		}
-		if (style == fmt::hex)
-		{
-			hex(x, precision, upper);
-			return;
-		}
-		expand(mant, x.mantissa(), x.scale());
+		expand_binary(mant, m, scale);
 		bool scientific = style == fmt::scientific;
 		if (precision < 0)
 		{
-			int keep = shortest(mant, x);
+			int keep = shortest(mant, m, scale, close, max_digits);
 			int n = keep < 0 ? -keep : keep;
 			int point = mant.point;
 			if (keep < 0)
@@ -249,17 +278,23 @@ struct representation
 			else if (style == fmt{})
 			{
 #if __cpp_lib_to_chars >= 202606L
-				constexpr auto min = binary<T>(T(1e-4)).magnitude();
-				constexpr auto max = binary<T>(sizeof(T) == 4 ? T(1e7) : T(1e16)).magnitude();
-				scientific = x.magnitude() < min || x.magnitude() >= max;
-#else
-				const auto sl = n + (n != 1) + exp_length(point - 1);
-				const auto fl = mant.point >= mant.count ? mant.point
-					: point <= 0                         ? 2 - point + n
-					: point >= n                         ? point
-														 : 1 + n;
-				scientific = sl < fl;
+				if constexpr (Capacity == 792)
+				{
+					const binary<T> x(value);
+					constexpr auto min = binary<T>(T(1e-4)).magnitude();
+					constexpr auto max = binary<T>(sizeof(T) == 4 ? T(1e7) : T(1e16)).magnitude();
+					scientific = x.magnitude() < min || x.magnitude() >= max;
+				}
+				else
 #endif
+				{
+					const auto sl = n + (n != 1) + exp_length(point - 1);
+					const auto fl = mant.point >= mant.count ? mant.point
+						: point <= 0                         ? 2 - point + n
+						: point >= n                         ? point
+															 : 1 + n;
+					scientific = sl < fl;
+				}
 			}
 			// For an integer printed in fixed notation all integer digits
 			// are required anyway. Its exact expansion is the closest.
@@ -295,5 +330,8 @@ struct representation
 			places = size_t(mant.count - mant.point);
 	}
 };
+
+using representation = basic_representation<792>;
+using extended_representation = basic_representation<11520>;
 
 } // namespace cx::detail::fp

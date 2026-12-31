@@ -4,6 +4,7 @@
 #error "selected Native shared ownership requires -ffreestanding"
 #endif
 #include <cx/native_allocator.hpp>
+#include <cx/native_exception_base.hpp>
 #include "native_shared_count.hpp"
 
 // A make_shared block hosts both the concrete object and its control.
@@ -16,30 +17,6 @@ template<class T> struct array_type<T[]> : cx::rt::true_type {};
 template<class To> void accepts_pointer(To*) noexcept;
 template<class To,class From>
 using implicit_pointer = decltype(accepts_pointer<To>(cx::rt::declval<From*>()));
-
-struct control {
-    using action=void (*)(control*) noexcept;
-    strong_count strong;
-    // One implicit observer belongs to the group of live strong owners.
-    // Keep it until destruction completes. An embedded weak_ptr may itself
-    // drop the final explicit observer during the object's destructor.
-    strong_count observers;
-    action dispose;
-    action reclaim;
-    control(action destroy,action free) noexcept : dispose(destroy),reclaim(free) {}
-    void observe() noexcept {
-        if(!observers.try_retain())__builtin_trap();
-    }
-    void unobserve() noexcept {
-        if(observers.release_one()==1)reclaim(this);
-    }
-    void release() noexcept {
-        if(strong.release_one()==1){
-            dispose(this);
-            unobserve();
-        }
-    }
-};
 
 // When adoption starts from new U, retain U even when an adjusted base
 // pointer or a const/void view is exposed. Weak handles hold only this
@@ -88,6 +65,11 @@ template<class T> struct block : control {
 }
 
 namespace std {
+class bad_weak_ptr : public exception {
+public:
+    const char* what() const noexcept override { return "bad_weak_ptr"; }
+};
+template<class T> class enable_shared_from_this;
 template<class T> class shared_ptr;
 template<class T> class weak_ptr;
 template<class T,class... Args> shared_ptr<T> make_shared(Args&&... args);
@@ -105,6 +87,13 @@ template<class T> class shared_ptr {
     struct adopt {};
     shared_ptr(T* view,control* group,adopt) noexcept : view_(view),group_(group) {}
 
+    // Invoke the hidden friend only for an accessible, unambiguous base.
+    // Copies and aliasing views never establish a second association.
+    template<class U> void bind_self(U* source) noexcept {
+        if constexpr(requires { __cx_shared_base(source); }) {
+            if(source)__cx_shared_base(source)->bind_owner(*this,source);
+        }
+    }
     void retain() noexcept {
         if(group_ && !group_->strong.try_retain())__builtin_trap();
     }
@@ -125,6 +114,7 @@ public:
     explicit shared_ptr(U* source) : view_(source) {
         try {
             group_=new cx::rt::native_shared_detail::external<U>(source);
+            bind_self(source);
         } catch(...) {
             delete source;
             throw;
@@ -256,6 +246,36 @@ public:
     }
 };
 
+template<class T> class enable_shared_from_this {
+    mutable weak_ptr<T> weak_;
+    template<class> friend class shared_ptr;
+    friend const enable_shared_from_this* __cx_shared_base(const enable_shared_from_this* base) noexcept {
+        return base;
+    }
+    template<class U,class V>
+    void bind_owner(const shared_ptr<U>& owner,V* object) const noexcept {
+        using Raw=cx::rt::remove_cv_t<V>;
+        if constexpr(__is_convertible(Raw*,T*)) {
+            if(weak_.expired())weak_=shared_ptr<T>(owner,const_cast<Raw*>(object));
+        }
+    }
+    shared_ptr<T> acquire() const {
+        auto result=weak_.lock();
+        if(!result)throw bad_weak_ptr();
+        return result;
+    }
+protected:
+    constexpr enable_shared_from_this() noexcept=default;
+    constexpr enable_shared_from_this(const enable_shared_from_this&) noexcept {}
+    enable_shared_from_this& operator=(const enable_shared_from_this&) noexcept {return *this;}
+    ~enable_shared_from_this()=default;
+public:
+    shared_ptr<T> shared_from_this() {return acquire();}
+    shared_ptr<const T> shared_from_this() const {return acquire();}
+    weak_ptr<T> weak_from_this() noexcept {return weak_;}
+    weak_ptr<const T> weak_from_this() const noexcept {return weak_;}
+};
+
 template<class T,class... Args> shared_ptr<T> make_shared(Args&&... args) {
     // Construct unqualified storage once, exposing only the requested view.
     using block=cx::rt::native_shared_detail::block<typename cx::rt::remove_const<T>::type>;
@@ -271,7 +291,9 @@ template<class T,class... Args> shared_ptr<T> make_shared(Args&&... args) {
         traits::deallocate(allocator,owned,1);
         throw;
     }
-    return shared_ptr<T>(owned->object,owned,typename shared_ptr<T>::adopt{});
+    shared_ptr<T> result(owned->object,owned,typename shared_ptr<T>::adopt{});
+    result.bind_self(owned->object);
+    return result;
 }
 // Native pointer equality performs the required base adjustment, including
 // a nonzero second base. Comparing raw integer addresses would lose it.

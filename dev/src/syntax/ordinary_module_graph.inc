@@ -97,7 +97,9 @@ bool SyntaxUnit::parse_ordinary_graph(OrdinaryModuleGraph& graph,const Preproces
                     }
                 }
                 auto& signature=files[file];
-                module_field(whole,tok.location);
+                // Only the digest uses this coordinate. Parser, diagnostics
+                // and typed export locations retain their original offsets.
+                module_field(whole,positions.module_digest_location(tok.location));
                 module_field(whole,static_cast<uint32_t>(signature.size()));
                 signature+=char(tok.kind);
                 signature+=char(tok.flags);

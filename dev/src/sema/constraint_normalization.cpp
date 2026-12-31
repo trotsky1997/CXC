@@ -312,7 +312,7 @@ const ConstraintNode* Analyzer::normalized_constraint(const ConstraintPredicate*
 		arguments.push_back(parameter->pack ? types_.pack(&argument, 1) : argument);
 	}
 	InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, predicate->location), false,
-		predicate->head != nullptr ? predicate->head->ordinal : NameLookup::kNoLimit);
+		predicate->definition_ordinal());
 	// These are symbolic mappings, not evaluations of actual arguments.
 	template_depth_ = 1;
 	Scope* frame = predicate->head != nullptr ? instantiation_frame(predicate->parameters, arguments.data(),

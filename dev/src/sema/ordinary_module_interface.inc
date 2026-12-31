@@ -41,7 +41,11 @@ void OrdinaryModuleAnalysis::expose(const Exposed& item) {
 }
 void OrdinaryModuleAnalysis::publish(Scope& scope,Binding& b,uint32_t at) {
     const auto* label=ordinary_kind(b.kind);
-    if(!label||!b.name||!b.entity||b.invisible||b.hidden)return;
+    if(!label||!b.name||!b.entity||b.invisible)return;
+    // declare_alias_template suppresses the dump line for its lookup
+    // binding. The declared template itself is exportable. The synthetic
+    // typedefs for individual specializations remain hidden.
+    if(b.hidden && !(b.kind==BindingKind::TypeAlias && b.entity->kind==EntityKind::AliasTemplate))return;
     auto qualified=ordinary_qualified(&scope,*b.name);
     if(qualified.empty()||ordinary_internal(*b.entity))
         throw SemanticError(at,"ordinary module cannot export an internal entity");
@@ -63,6 +67,15 @@ void OrdinaryModuleAnalysis::bind(Scope& scope,Binding& b) {
     // all units. A declaration of an overload in a private header must
     // not hide those predeclared functions from another unit.
     if(!started&&!index&&b.entity)predeclared.insert(b.entity);
+    // GNU builtins have the same global lifetime but are materialized
+    // on first use. The enclosing source declaration does not own the
+    // compiler's hidden binding, even when it first uses it in a module.
+    if(!scope.parent && b.hidden && !b.introduced_by_using && b.kind==BindingKind::Function &&
+       b.entity && b.entity->kind==EntityKind::Function &&
+       static_cast<const FunctionEntity*>(b.entity)->gnu_builtin!=GnuBuiltin::None) {
+        predeclared.insert(b.entity);
+        return;
+    }
     if(!started||!active||!b.name||!b.entity||b.kind==BindingKind::Namespace)return;
     if(declarations.size()>=262144)throw SemanticError(active->location,"ordinary module declaration budget exceeded");
     declarations.push_back({&scope,&b,index,sources.file_of(active->location)});
