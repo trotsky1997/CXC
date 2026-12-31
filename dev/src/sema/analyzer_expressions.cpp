@@ -244,7 +244,7 @@ void Analyzer::odr_use(FunctionEntity* function, bool call, const syntax::Expr* 
         const auto* caller=body_&&!body_->pattern&&!body_->contract_predicate&&
             !default_argument_demand_&&(!demanding_||demanding_==body_->function)?body_->function:nullptr;
         if(native_uses_.size()>=(1u<<19))native_use_overflow_=true;
-        else native_uses_.push_back({caller,function,call});
+        else native_uses_.push_back({caller,function,call,designation});
     }
 	// Keep multiplicity even if another expression in this epoch already
 	// called this function. A second use may even be an address escape.

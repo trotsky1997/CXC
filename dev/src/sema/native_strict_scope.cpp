@@ -768,6 +768,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!rounding_finish())unknown(UINT32_MAX,"unproved decimal rounding demand");
         if(!expansion_finish())unknown(UINT32_MAX,"unproved decimal expansion demand");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
@@ -1408,6 +1409,7 @@ class Check {
 #include "sema/native_strict_decimal_formatter.inc"
 #include "sema/native_strict_decimal_digits.inc"
 #include "sema/native_strict_decimal_expansion.inc"
+#include "sema/native_strict_decimal_rounding.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3383,6 +3385,7 @@ class Check {
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
+                   rounding_root(f,entity,item.lexical)||
                    expansion_root(f,entity,item.lexical)||
                    decimal_root(f,entity,item.lexical)||
                    writer_root(f,entity,item.lexical))break;

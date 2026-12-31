@@ -473,7 +473,7 @@ ExprFacts* Analyzer::call_form(const syntax::CallExpr& expr, Scope* scope, ExprF
 			facts->flags |= kDirectCall;
 			if (static_cast<const FunctionEntity*>(callee->entity)->is_virtual && !QualifiedCallee(*expr.callee))
 				facts->flags |= kVirtualCall;
-			odr_use(static_cast<FunctionEntity*>(const_cast<Entity*>(callee->entity)), true);
+			odr_use(static_cast<FunctionEntity*>(const_cast<Entity*>(callee->entity)), true, &expr);
 		}
 		return facts;
 	}
@@ -733,7 +733,7 @@ ExprFacts* Analyzer::c_unprototyped_call(const syntax::CallExpr& expr, ExprFacts
 		resolve_overloaded(*expr.callee, static_cast<FunctionEntity*>(callee->functions->binding->entity));
 	potential_use(*expr.callee, nullptr);
 	if (callee->entity != nullptr && callee->entity->kind == EntityKind::Function)
-		odr_use(const_cast<FunctionEntity*>(static_cast<const FunctionEntity*>(callee->entity)), true);
+		odr_use(const_cast<FunctionEntity*>(static_cast<const FunctionEntity*>(callee->entity)), true, &expr);
 	ExprFacts* result = new_facts(expr, function->element->unqualified, ValueCategory::PRValue);
 	result->target = types_.function(
 		function->element, parameters.data(), static_cast<uint32_t>(parameters.size()), false, 0, RefQualifier::None);
@@ -1029,7 +1029,7 @@ ExprFacts* Analyzer::resolved_call(const syntax::CallExpr& expr, const FunctionL
 	for (uint32_t i = expr.arguments.size + receiver_parameter; selected->default_arguments != nullptr &&
 		i < type->param_count; ++i)
 		instantiate_default_argument(selected, i);
-	odr_use(selected, true);
+	odr_use(selected, true, &expr);
 	// The callee designates the selected function now (found by
 	// argument-dependent lookup alone, it has no facts yet).
 	if (expr.callee->facts == nullptr)

@@ -20,7 +20,7 @@
     enum class Part {
         Output, Mantissa, Exponent, High, Shift, Radix, Limbs, Used,
         Upper, Lower, Decimals, Factor, Carry, Forward, Product,
-        Length, Reverse, Chunk, Divisor, Slots,
+        Length, Reverse, Chunk, Divisor, Value, Decimal, Magnitude, Slots,
         Capacity, Text, Count, Point, PostInc, PostDec, PreInc, Negate, Not,
         Select, ToWord, ToWide, ToChar, Index
     };
@@ -31,7 +31,8 @@
         const Identifier* capacity;
         uint64_t bound;
         unsigned index;
-        bool concrete() const {return bound!=0;}
+        bool typed=false;
+        bool concrete() const {return typed||bound!=0;}
         const Entity* get(Part p) const {return slot[unsigned(p)];}
     };
     struct ExpansionTerm {
@@ -331,17 +332,27 @@
         return true;
     }
 
-    bool expansion_header(const FunctionDecl& d,const FunctionEntity* f,const Scope* owner) {
+    bool expansion_header(const FunctionDecl& d,const FunctionEntity* f,const Scope* owner,
+                          TokenKind result=TokenKind::KW_VOID,bool observed=false) {
         if(!f||!tag_mode(owner)||f->owner!=owner||!f->name||owner->directives||d.attributes||d.specifiers.size!=2||
            !search_word(d.specifiers[0],TokenKind::KW_CONSTEXPR)||
-           !search_word(d.specifiers[1],TokenKind::KW_VOID)||!probe_name(d.declarator,d.declared,owner,true)||
-           f->definition_location!=d.location+1||f->body!=&d.body||f->definition_demanded||f->demand_node||
-           f->odr_use_observations||f->instantiated||f->primary||f->instantiation!=FactState::NotStarted||
+           !search_word(d.specifiers[1],result)||!probe_name(d.declarator,d.declared,owner,true)||
+           f->definition_location!=d.location+1||f->body!=&d.body||f->definition_demanded||
+           (!observed&&(f->demand_node||f->odr_use_observations))||f->instantiated||f->primary||f->instantiation!=FactState::NotStarted||
            f->constraint_predicate||PatternOf(f)||ArgumentsOf(f)||!f->scope)return false;
         const auto& clause=d.declarator->suffixes[0];
         const auto* e=graph_.names.find(owner,f->name);
         return clause.kind==DeclaratorSuffixKind::Function&&clause.qualifiers.empty()&&clause.parameters==f->parameters&&
             e&&e->value==d.declared&&e->functions&&!e->functions->next&&e->functions->binding==d.declared;
+    }
+    bool decimal_signature(const FunctionEntity* f,unsigned statements) {
+        return !(!f->defined||!f->is_inline||!f->is_constexpr||f->is_consteval||f->nothrow||f->noexcept_pending||
+           f->is_static||f->is_operator||f->member||f->is_virtual||f->internal_linkage||f->c_linkage||
+           f->overloadable||f->unavailable||f->always_inline||f->gnu_inline||f->used||f->contracts||
+           f->deleted||f->noreturn||f->explicit_specialization||f->extern_instantiation||f->exception_spec||
+           f->explicit_instantiation||!explicit_abi_supported(f)||!f->body||!f->body->body||f->body->reserved_call||
+           f->body->try_block||f->body->ctor_initializer||f->body->body->items.size!=statements||
+           !f->scope||f->scope->entity!=f||f->scope->kind!=ScopeKind::Function||f->scope->directives);
     }
     bool expansion_signature(ExpansionFrame& env,bool root) {
         using K=TokenKind;
@@ -349,13 +360,7 @@
         const auto* t=f->type;
         const auto* args=f->parameters;
         const unsigned arity=root?3:4;
-        if(!f->defined||!f->is_inline||!f->is_constexpr||f->is_consteval||f->nothrow||f->noexcept_pending||
-           f->is_static||f->is_operator||f->member||f->is_virtual||f->internal_linkage||f->c_linkage||
-           f->overloadable||f->unavailable||f->always_inline||f->gnu_inline||f->used||f->contracts||
-           f->deleted||f->noreturn||f->explicit_specialization||f->extern_instantiation||f->exception_spec||
-           f->explicit_instantiation||!explicit_abi_supported(f)||!f->body||!f->body->body||f->body->reserved_call||
-           f->body->try_block||f->body->ctor_initializer||f->body->body->items.size!=(root?1u:15u)||
-           !f->scope||f->scope->entity!=f||f->scope->kind!=ScopeKind::Function||f->scope->directives||
+        if(!decimal_signature(f,root?1u:15u)||
            !checked_type(t)||t->kind!=TypeKind::Function||t->cv||t->function_cv||t->variadic||
            !checked_type(t->element)||!IsVoid(t->element)||t->element->cv||t->param_count!=arity||!t->params||
            !checked_type(t->params[0])||t->params[0]->kind!=TypeKind::LValueReference||

@@ -67,6 +67,10 @@ public:
         const FunctionEntity* caller;
         const FunctionEntity* target;
         bool call;
+        // For a directly resolved call, retain its source expression
+        // even if the semantic consumer is an uninstantiated pattern.
+        // An unknown origin never authorizes a dormant call.
+        const syntax::Expr* expression;
     };
     void observe_native_uses() { native_use_observer_=true; }
     // Keep the identities of external C object designations. An

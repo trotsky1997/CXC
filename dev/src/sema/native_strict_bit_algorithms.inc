@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// An implicit-int scoped enumeration may name either of two distinct
-// integer alternatives again. Do not enroll it in the byte ABI domain.
+// Check an implicit-int scoped enumeration with either a final alias
+// or a contiguous series. Neither is enrolled in the byte ABI domain.
     bool constant_choice(const EnumDecl& d,const Scope* owner) {
         const auto* s=d.enum_specifier;
+        const bool style=s&&s->enumerators.size==5&&expansion_.primary&&
+            expansion_.primary->owner==owner&&rounding_.length&&!rounding_.style;
         if(!tag_mode(owner)||!s||!s->scoped||s->underlying||!s->has_body||s->attributes||
-           !plain_name(s->name)||s->name->qualified()||s->enumerators.size!=3)return false;
+           !plain_name(s->name)||s->name->qualified()||(!style&&s->enumerators.size!=3))return false;
         const auto* key=s->name->last().identifier;
         const auto* e=graph_.names.find(owner,key);
         const auto* b=e?e->tag:nullptr;
@@ -21,20 +23,22 @@
            size!=4||align!=4)return false;
         const auto* actual=en->scope->bindings;
         const EnumeratorEntity* choices[2]{};
-        for(unsigned i=0;i<3;++i) {
+        for(unsigned i=0;i<s->enumerators.size;++i) {
             const auto& w=s->enumerators[i];
-            if(!w.name||!w.value||!w.value->facts||!step(w.location))return false;
+            if(!w.name||(style?bool(w.value):!w.value||!w.value->facts)||!step(w.location))return false;
             const auto* slot=graph_.names.find(en->scope,w.name);
             const auto* v=slot?slot->value:nullptr;
             if(!v||v!=actual||v->kind!=BindingKind::Enumerator||v->declaration!=b||v->name!=w.name||
                v->declared_in!=en->scope||!binding_identity(v)||!v->entity||v->entity->kind!=EntityKind::Enumerator)
                 return false;
             const auto* ev=static_cast<const EnumeratorEntity*>(v->entity);
-            const auto* f=w.value->facts;
+            const auto* f=w.value?w.value->facts:nullptr;
             if(ev->owner!=en->scope||ev->enumeration!=en||ev->name!=w.name||ev->argument||
                ev->value_dependent||ev->extended_value||!same_type(ev->type,en->type)||
-               !same_type(ev->value.type,en->type)||!same_type(f->type,en->underlying)||f->conversion)return false;
-            if(i<2) {
+               !same_type(ev->value.type,en->type)||(f&&(!same_type(f->type,en->underlying)||f->conversion)))return false;
+            if(style) {
+                if(ev->value.bits!=i)return false;
+            }else if(i<2) {
                 uint64_t bits=0;
                 if(f->flags||!literal_int32(w.value,bits)||bits!=ev->value.bits||
                    (i&&choices[0]->value.bits==bits))return false;
@@ -48,7 +52,8 @@
         }
         if(actual||!inert_int_enums_.insert(en).second)return false;
         ++out_.enum_declaration_checks;
-        out_.enum_enumerator_checks+=3;
+        out_.enum_enumerator_checks+=s->enumerators.size;
+        if(style)rounding_.style=en;
         return true;
     }
 
@@ -57,6 +62,8 @@
     struct BitPatterns {
         const ConceptEntity* predicate=nullptr;
         const FunctionEntity* left=nullptr;
+        const FunctionEntity* width=nullptr;
+        const FunctionEntity* cast=nullptr;
         unsigned seen=0;
     } bits_;
     bool bit_unsigned(const TypeId* t,unsigned kind) {
@@ -330,6 +337,8 @@
         }
         if((bits_.seen&role)||!inert_functions_.emplace(f,InertPattern{InertRole::BitAlgorithm,nullptr}).second)return false;
         if(role==1)bits_.left=f;
+        if(role==8)bits_.width=f;
+        if(role==16)bits_.cast=f;
         bits_.seen|=role;
         ++out_.lookup_identity_checks;
         return true;
