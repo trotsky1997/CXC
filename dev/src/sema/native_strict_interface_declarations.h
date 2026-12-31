@@ -24,6 +24,9 @@ class Declarations {
     };
     std::unordered_map<const ClassEntity*,Record> seen_;
     const FunctionEntity* later_=nullptr;
+    const FunctionEntity* delete_provider_=nullptr;
+    const ClassEntity* deletion_root_=nullptr;
+    bool deletion_observed_=false;
     bool materialized_=false;
     uint32_t demand_=UINT32_MAX;
     static bool token(const DeclSpecifier& sp,TokenKind k) {
@@ -325,9 +328,17 @@ class Declarations {
             if(!s.step(UINT32_MAX))return false;
             if(s.function(p->binding)==f)++matches;
         }
-        // A separate declaration-only new/delete facade, if any, owns
-        // its own complete, pre-deduplication provider-use audit.
-        return matches==1&&(s.inert_new_providers_.contains(f)||(!invoked(f)&&!f->odr_use_observations));
+        if(matches!=1)return false;
+        if(!invoked(f)&&!f->odr_use_observations)return true;
+        // The ordinary ABI declaration can precede or follow this leaf.
+        // Save the exact target of the single unexecuted forwarding call.
+        // finish() requires its provider identity; audit_dormant_new()
+        // independently accounts for the call body, demand and use count.
+        if(f->definition_demanded||f->demands||f->last_demand||f->odr_use_observations!=1||
+           !f->demand_node||!f->demand_node->call||f->demand_node->function!=f||
+           (delete_provider_&&delete_provider_!=f))return false;
+        delete_provider_=f;
+        return true;
     }
     bool literal_leaf(Record& r,const ClassSpecifier& w,const Record* base) {
         const auto* c=r.type;
@@ -387,6 +398,26 @@ class Declarations {
         base=&pos->second;
         return true;
     }
+    // With an alignment enum in scope, usual_deallocation queries
+    // type_size for the implicit virtual destructor. Observe the cached
+    // primary vptr layout on both endpoints; never initiate layout here.
+    // An isolated completed root or any other cached class still fails.
+    bool deletion_layout(const ClassEntity* c,const Record* base,unsigned members) {
+        if(c->layout==FactState::NotStarted)return true;
+        if(c->layout!=FactState::Done||c->size!=8||c->alignment!=8||c->nvsize!=8||
+           c->contains_empty||c->contains_volatile||c->contains_volatile_or_union||
+           c->members||c->last_member||c->member_count)return false;
+        if(!base) {
+            if(members!=4||deletion_root_)return false;
+            deletion_root_=c;
+            return true;
+        }
+        if(members>=4||deletion_root_!=base->type||!c->bases||c->bases->offset||
+           !delete_provider_||c->virtuals->deleting_deallocator!=delete_provider_||
+           !s.inert_new_providers_.contains(delete_provider_)||!s.observed_new_alignment())return false;
+        deletion_observed_=true;
+        return true;
+    }
     bool virtual_members(const Record& r) {
         const auto* v=r.type->virtuals;
         // Two destructor slots followed by the const observer in the raw
@@ -402,6 +433,10 @@ public:
     void finish() {
         // Also reject materializations recorded in bodies not reached by
         // the current runtime root walk. A deferred demand is not a proof.
+        if(delete_provider_&&!s.inert_new_providers_.contains(delete_provider_))
+            s.unknown(UINT32_MAX,"unmatched exception deallocation provider");
+        if(deletion_root_&&!deletion_observed_)
+            s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
         if(later_)s.unknown(later_->definition_location-1,"out-of-line constructor lacks an independent body proof");
         if(materialized_)s.unknown(demand_,"member demand on declaration-only interface requires a runtime proof");
     }
@@ -423,7 +458,7 @@ public:
            c->scope->entity!=c||c->not_aggregate!=(w->members.size!=2)||c->user_declared_constructor!=(w->members.size!=2)||c->empty||
            c->members_initialized||c->dependent_bases||c->inherits_constructors||
            c->has_conversion_functions||c->pack||c->packed||c->may_alias||c->alignment_request||
-           c->layout!=FactState::NotStarted||!s.checked_type(c->type)||c->type->cv||
+           !s.checked_type(c->type)||c->type->cv||
            c->type->target!=target_model::Target::Linux||ClassOf(c->type)!=c)return false;
         for(auto* m:w->members)if(!m||!s.step(m->location))return false;
         Record r{c};
@@ -434,6 +469,7 @@ public:
         }else if(w->members.size==4) {
             if(!simple_interface(r,*w,base)||!virtual_members(r))return false;
         }else if(!message_interface(r,*w,base))return false;
+        if(!deletion_layout(c,base,w->members.size))return false;
         for(const auto* f:{c->copy_constructor,c->move_constructor,c->copy_assignment,c->move_assignment})
             if(invoked(f)&&!materialized_){materialized_=true;demand_=d.location;}
         if(!seen_.emplace(c,r).second)return false;

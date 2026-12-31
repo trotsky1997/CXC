@@ -38,6 +38,8 @@ struct NativeStrictTemplateAudit {
     static uint32_t default_point(const Analyzer& a,const TemplateHead* h,unsigned i) {
         return a.added_default_ordinal(h,i);
     }
+    // A read of the actual allocation lookup cache, never a new query.
+    static const Type* new_alignment(const Analyzer& a) {return a.alignment_type_;}
     static bool descriptor(const Analyzer& a,const ClassEntity* c) {
         return a.is_initializer_list_template(c);
     }
@@ -403,6 +405,11 @@ class Check {
     using ListDeclarations=strict_range::ListDeclarations<Check,NativeStrictTemplateAudit>;
     friend ListDeclarations;
     ListDeclarations lists_{*this};
+    bool observed_new_alignment() const {
+        const auto* t=NativeStrictTemplateAudit::new_alignment(analyzer_);
+        return t&&t->kind==TypeKind::Enum&&t->entity&&t->entity->kind==EntityKind::Enum&&
+            inert_alignment_types_.contains(static_cast<const EnumEntity*>(t->entity));
+    }
     using Interfaces=strict_interface::Declarations<Check>;
     friend Interfaces;
     Interfaces interfaces_{*this};
