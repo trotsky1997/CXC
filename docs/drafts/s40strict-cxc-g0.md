@@ -91,3 +91,18 @@ python3 -B dev/tests/native_s40strict_inventory_unit.py
 | 字符串视图片段、填充回调、格式化回调 | `native_s40strict_dormant_view_cli.py`、`native_s40strict_view_writer_cli.py`、`native_s40strict_view_emitter_cli.py` | 分别 5、4、4 个正例与 34、36、43 个源码反例。最后一组在 `37b04299` 验证等价的定长字段，完整十进制转换仍有独立的模板和运算阻塞 |
 
 对象模式中的常量初始化也已移除无关的运行时构造调用。仅包含 `<string>` 并返回 42 的普通对象从 2,152 字节减到 1,784 字节，仍保留 4 个有符号的分类常量和 2 个布尔成员。严格模式下同一样例在 `37b04299` 的首个阻塞点为 `cx/decimal_digits_core.hpp` 的容量参数。
+
+### 十进制工作记录与回执复核
+
+`a8936d47` 在 Linux x86-64 使用开发驱动 `a4401cdfeae70b2e7bd32c2082eb6e18257a1d594b9151ee9adb48cc9f8fcb18`。驱动来自 S40header 的普通自举和依赖失效后的增量编译。全图生产动作都显式使用 Strict，未生成 N1。
+
+- 共 723 次尝试，720 次编译拒绝，0 次超时。原回执 SHA-256 为 `81e416a0e92f8d923ec7edde5da8ce915ba273832fac7b57e0fcb84c4891f6ba`，其中 3 项生成对象，2 项通过核验。
+- `types/fundamental_type.cpp` 的 11,272 字节对象被物理报告读取器误拒。字节记录及私有无符号常量共用只读节。读取器漏掉了新版常量元组的标签字段，并把真实的 3 个本地常量当作了互斥证据。`2444488a` 修复读取器，逐符号检查类型、可见性、尺寸、占用区间与值。在原始目录对 3 份完整产物分别调用 `verify_strict_object`，均返回真。未改写原回执。生产源码及改名版均通过调用方链接运行，各补 15 个报告变异。
+- 与 `5b412d7b` 相比，538 个动作首条错误的位置或原因发生变化。按文件统计，首拒集中于 `native_exception_base.hpp` 269 项、`decimal_representation.hpp` 238 项、`native_unique_ptr.hpp` 80 项、`native_char_traits.hpp` 34 项、`native_span.hpp` 21 项。719 项达到 64 条诊断上限。消除首拒后还要检查后续失败。
+
+| 已验证的声明范围 | 新增测试入口 | 本轮证据 |
+| --- | --- | --- |
+| 视图范围的类型转换及动态长度常量 | `native_s40strict_span_inputs_cli.py` | 6 组对照与 35 个拒绝例，另含报告和物理常量变异 |
+| 空可选值、未调用的拥有者与对象标签 | `native_strict_optional_declarations_cli.py` | 58 组。已安装 SDK 的 `<optional>`、`<array>`、`<compare>` 与 `<bit>` 可在同一单元包含 |
+| 十进制工作记录、进位与二进制展开 | `native_s40strict_decimal_digits_cli.py`、`native_s40strict_decimal_expansion_cli.py` | 7 与 5 个正例、47 与 59 个源码反例，各拒绝一组多输入。含实际 `decimal_digits_core.hpp`，仅发射 `main` |
+| 绑定真实数字工作记录的嵌套输出回调 | `native_s40strict_decimal_formatter_cli.py` | 5 个正例、24 个普通可编译反例和一组多输入拒绝。未证明浮点转换在任意运行时输入下安全 |
