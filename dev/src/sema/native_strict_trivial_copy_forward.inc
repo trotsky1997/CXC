@@ -13,6 +13,7 @@
     static bool const_bool(const Type* t) {
         return t&&t->kind==TypeKind::Fundamental&&t->fundamental==FundamentalType::Bool&&t->cv==kConst;
     }
+#include "sema/native_strict_borrow_predicate.inc"
     bool type_only_trivial_copy_forward(const TemplateDecl& t,const Scope* shape_owner=nullptr) {
         const auto* list=t.parameters;const auto* d=t.declaration;
         if(!list||(!shape_owner&&list->parameters.size!=1)||TemplateConstraint(t)||!d||d->kind!=DeclKind::Simple)return false;
@@ -25,7 +26,9 @@
         if(!w||w->abstract||w->nested||!w->pointers.empty()||!w->suffixes.empty()||w->attributes||
            w->pack!=PackPosition::None||w->c_prototype_star||w->c_nested_type_attributes||!plain_name(w->name)||
            w->name->global||w->name->components.size!=1||!init||init->kind!=InitializerKind::Assign||
-           !init->arguments.empty()||!init->expression||init->expression->kind!=ExprKind::Id)return false;
+           !init->arguments.empty()||!init->expression)return false;
+        const bool borrow=shape_owner&&list->parameters.size==2&&init->expression->kind==ExprKind::Binary;
+        if(!borrow&&init->expression->kind!=ExprKind::Id)return false;
         const auto* b=entry.declared;
         const auto* v=b&&b->kind==BindingKind::Variable&&b->entity&&b->entity->kind==EntityKind::Variable?
             static_cast<const VariableEntity*>(b->entity):nullptr;
@@ -38,6 +41,7 @@
            !f->parameters||f->parameters->parent!=v->owner||f->scope!=f->parameters||
            !shape_pattern_head(t,h,f->parameters,shape_owner,v->owner))return false;
         const auto* ve=graph_.names.find(v->owner,v->name);if(!ve||ve->value!=b)return false;
+        if(borrow)return borrow_predicate(v,b,h,init->expression);
         const auto* n=static_cast<const IdExpr*>(init->expression)->name;
         if(!n||n->global||n->typename_keyword||n->components.size!=2)return false;
         const auto& first=n->components[0];const auto& last=n->components[1];

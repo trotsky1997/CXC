@@ -53,6 +53,36 @@
         }
         return v->value.bits==term->facts->value+1;
     }
+    // A named LP64 extent sentinel can be declared without enabling
+    // general signed/unsigned conversions or reads of its global storage.
+    // Reconstruct -1 from the actual int literal, then use the defined
+    // unsigned conversion modulo 2^64. The ELF object is still required.
+    std::unordered_set<const Entity*> extent_markers_;
+    bool extent_marker(const SimpleDecl& d,const InitDeclarator& i,const VariableEntity* v) {
+        const auto* e=i.initializer->expression;
+        const auto* owner=v->owner;
+        if(!v->is_inline||!v->is_constexpr||v->internal_linkage||!owner->entity||
+           owner->entity->kind!=EntityKind::Namespace||!owner->entity->name||d.declarators.size!=1||
+           d.specifiers.size!=3||d.specifiers[0].kind!=DeclSpecKind::Keyword||
+           d.specifiers[0].keyword!=TokenKind::KW_INLINE||d.specifiers[1].kind!=DeclSpecKind::Keyword||
+           d.specifiers[1].keyword!=TokenKind::KW_CONSTEXPR||d.specifiers[2].kind!=DeclSpecKind::Name||
+           !iterator_name(i.declarator,false)||!i.initializer->arguments.empty()||!i.declared->ordinal||
+           !isolated_at(owner,i.declared->ordinal)||!wide_unsigned(v->type)||!wide_unsigned(v->value.type)||
+           !sequence_index_type(d.specifiers[2].name,owner,owner,i.declared->ordinal,v->type->unqualified,IndexKind::Storage)||
+           !mask_node(e,v->type,true)||e->kind!=ExprKind::Cast||!wide_unsigned(e->facts->type))return false;
+        const auto& cast=static_cast<const CastExpr&>(*e);
+        const auto* inner=cast.operand;
+        if(cast.cast!=TokenKind::KW_STATIC_CAST||
+           !sequence_index_type(transform_name(cast.type),owner,owner,i.declared->ordinal,e->facts->type,IndexKind::Storage)||
+           !mask_node(inner,e->facts->type,false)||inner->kind!=ExprKind::Unary||!int32(inner->facts->type))
+            return false;
+        const auto& negation=static_cast<const UnaryExpr&>(*inner);
+        uint64_t magnitude=0;
+        if(negation.op!=TokenKind::OP_MINUS||negation.alternative||
+           !mask_literal(negation.operand,inner->facts->type,magnitude)||
+           !int32(negation.operand->facts->type)||magnitude!=1)return false;
+        return v->value.bits==uint64_t(0)-magnitude&&extent_markers_.insert(v).second;
+    }
     bool namespace_constant(const SimpleDecl& d,const InitDeclarator& i,const Scope* owner) {
         const auto* b=i.declared;
         const auto* init=i.initializer;
@@ -69,11 +99,13 @@
            v->constant!=ConstantState::Value||v->constructor||v->throwing_initializer||v->initializer_pending||
            v->alignment_request||v->asm_gpr||graph_.asm_label(v)||graph_.symbol_attributes(v)||
            graph_.object_alias_index.find(v)!=PointerMap::kMissing||!checked_type(v->type)||v->type->cv!=kConst||
-           (!int32(v->type->unqualified)&&!uint32(v->type->unqualified))||
+           (!int32(v->type->unqualified)&&!uint32(v->type->unqualified)&&!wide_unsigned(v->type))||
            !value_identity(v->value.type,v->type))return false;
         int64_t number=0;
         const auto* value=bare(init->expression);
-        if(!v->is_inline) {
+        if(wide_unsigned(v->type)) {
+            if(!extent_marker(d,i,v))return false;
+        }else if(!v->is_inline) {
             if(!private_unsigned_value(value,v)||!namespace_constants_.insert(v).second)return false;
         } else if(!literal_number(value,number)||!converted_to(value,v->type)||!value_identity(value->facts->type,v->type)||
            (value->facts->flags&(kUserLiteral|kOperatorCall|kDependentUse|kValueDependentUse|kUserConverted))||

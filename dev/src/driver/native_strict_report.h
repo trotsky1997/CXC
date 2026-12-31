@@ -234,6 +234,9 @@ struct NativeStrictReport {
     struct InlineConstant { std::string name; uint32_t bits; };
     std::vector<InlineConstant> inline_constants;
     std::size_t inline_constants_verified=0;
+    struct InlineExtent { std::string name; uint64_t bits; };
+    std::vector<InlineExtent> inline_extents;
+    std::size_t inline_extents_verified=0;
     struct InlineTag { std::string name; uint32_t bits; };
     std::vector<InlineTag> inline_tags;
     std::size_t inline_tags_verified=0;
@@ -356,7 +359,7 @@ struct NativeStrictReport {
         const auto& g=byte_unit;
         if(!g.source_functions)return g==NativeByteLedger{};
         return !provisional_runtime&&!empty_translation_unit&&!pair.functions&&!integral.source_functions&&
-            inline_tags.empty()&&boolean_members.empty()&&ordering_values.empty()&&inline_constants.empty()&&private_masks.empty()&&
+            inline_tags.empty()&&boolean_members.empty()&&ordering_values.empty()&&inline_constants.empty()&&inline_extents.empty()&&private_masks.empty()&&
             g.source_functions<64&&g.source_functions+1==functions&&functions==g.lowir_functions&&
             g.source_inputs+7==g.lowir_inputs&&g.source_aggregates&&g.source_aggregates==g.lowir_aggregate_calls&&
             g.source_calls+g.source_aggregates==g.lowir_calls&&g.source_switches==g.lowir_switches&&
@@ -622,6 +625,9 @@ struct NativeStrictReport {
         boolean_members_verified==boolean_members.size()&&
         boolean_members_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-
             private_unsigned_verified-inline_tags_verified-ordering_verified&&
+        inline_extents_verified==inline_extents.size()&&
+        inline_extents_verified<=constant_value_checks-inline_constants_verified-private_masks_verified-
+            private_unsigned_verified-inline_tags_verified-ordering_verified-boolean_members_verified&&
         (boolean_members.empty()||(boolean_members.size()==2&&!boolean_members[0].bits&&boolean_members[1].bits==1&&
             inert_value_primary_checks))&&
         (!empty_storage_slots||boolean_members_verified==2)&&
@@ -794,6 +800,18 @@ struct NativeStrictReport {
             << ",\"pairMachineCopies\":" << pair.machine_copies
             << ",\"pairPhysicalVerified\":" << (pair.verified?"true":"false");
 
+        if(!inline_extents.empty()) {
+            out << ",\"inlineExtentsVerified\":" << inline_extents_verified << ",\"inlineExtents\":[";
+            bool comma=false;
+            for(const auto& c:inline_extents) {
+                if(comma)out << ',';
+                out << "{\"name\":";
+                support::write_json_string(out,c.name);
+                out << ",\"bits\":" << c.bits << '}';
+                comma=true;
+            }
+            out << ']';
+        }
         if(!private_masks.empty()) {
             out << ",\"privateMasksVerified\":" << private_masks_verified << ",\"privateMasks\":[";
             bool comma=false;

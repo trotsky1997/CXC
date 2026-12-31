@@ -782,7 +782,7 @@ def _checked_byte_evidence(s):
     fields={k[8:] for k in s if k.startswith("byteUnit")}
     if (fields!={*BYTE_UNIT_FIELDS,"PhysicalVerified","Functions","Literals","References"} or
             s["byteUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or any(k.startswith(("integral","pair")) or
-            k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineTags","privateMasks",
+            k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineExtents","inlineTags","privateMasks",
                   "privateUnsigned","orderingBytes","constantObjectBodies","booleanMembers")
             for k in s)):
         return False
@@ -1161,12 +1161,14 @@ def _constant_elf(stream,sections,proof):
     wanted={}
     private_size=0
     private_align=4
-    for key,width in (("inlineConstants",4),("privateMasks",8),("privateUnsigned",4),("inlineTags",1),
+    for key,width in (("inlineConstants",4),("inlineExtents",8),("privateMasks",8),("privateUnsigned",4),("inlineTags",1),
                       ("orderingBytes",1),("booleanMembers",1)):
         values=proof.get(key,[])
         count=proof.get(key+"Verified",0)
         if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
                 (key in proof)!=(key+"Verified" in proof)):
+            return False
+        if key=="inlineExtents" and not count and key in proof:
             return False
         local=key in ("privateMasks","privateUnsigned")
         if local and count:
@@ -1181,6 +1183,8 @@ def _constant_elf(stream,sections,proof):
                 return False
             name=name.encode("utf-8")
             if name in wanted or len(name)>1024 or (key=="inlineTags" and bits!=0):
+                return False
+            if key=="inlineExtents" and bits!=(1<<64)-1:
                 return False
             wanted[name]=(width,bits,local,key=="inlineTags")
     if wanted and (type(proof["constantValueChecks"]) is not int or len(wanted)>proof["constantValueChecks"]):
@@ -1363,7 +1367,8 @@ def physical_elf(path,proof,*,executable=False):
                     executable_entry=True
             return executable_entry
         if proof.get("emptyObject") is True:
-            constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
+            constants={"inlineExtents","inlineExtentsVerified",
+                       "inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
                        "inlineTags","inlineTagsVerified","orderingBytes","orderingBytesVerified",
                        "constantObjectBodies","constantObjectAbsent","booleanMembers","booleanMembersVerified"}
             return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit")) for k in proof)

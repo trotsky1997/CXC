@@ -46,17 +46,21 @@ inline bool strict_constant_initializer(const lowir::Program& p,lowir::SymbolId 
 // A different source and storage contract from an inline int. These
 // unsigned LP64 values have no separate U64 LowIR type. The producer
 // sign-extends the 64-bit pattern into the literal's upper carrier word.
-inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::SymbolId id,
-                                            uint64_t value,NativeStrictReport& report)
+enum class StrictWord { LocalMask,InlineExtent };
+inline bool strict_word_initializer(const lowir::Program& p,lowir::SymbolId id,
+                                    uint64_t value,NativeStrictReport& report,StrictWord storage)
 {
     using namespace lowir;
-    if(p.target!=target_model::Target::Linux||id>=p.symbols.size()||
-       !p.aliases.empty()||report.private_masks.size()>=4096)return false;
+    if(storage!=StrictWord::LocalMask&&storage!=StrictWord::InlineExtent)return false;
+    const bool local=storage==StrictWord::LocalMask;
+    if(p.target!=target_model::Target::Linux||id>=p.symbols.size()||!p.aliases.empty()||
+       (local?report.private_masks.size():report.inline_extents.size())>=4096||
+       (!local&&value!=UINT64_MAX))return false;
     const auto& sym=p.symbols[id];
     const auto& m=sym.metadata;
     if(sym.kind!=SymbolKind::GlobalDefinition||sym.detail>=p.globals.size()||
        !sym.name||sym.name>=p.names.size()||!m.object||m.object>=p.names.size()||
-       m.binding!=ir_model::SBM_INTERNAL||m.storage!=ir_model::GSM_READONLY||
+       m.binding!=(local?ir_model::SBM_INTERNAL:ir_model::SBM_WEAK)||m.storage!=ir_model::GSM_READONLY||
        m.section||m.flags||m.visibility||m.role!=ir_model::SR_NONE||m.tls_for!=kNoId)return false;
     const auto& g=p.globals[sym.detail];
     if(!g.typed||g.type!=Type::scalar(TypeKind::I64)||g.init!=GlobalInit::Constant||
@@ -64,8 +68,15 @@ inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::Symbo
        g.constant.bits.low!=value||g.constant.bits.high!=(value>>63?UINT64_MAX:0))return false;
     const char* name=p.spelling(m.object);
     if(!name||!*name||std::strlen(name)>1024)return false;
-    report.private_masks.push_back({name,value});
+    if(local)report.private_masks.push_back({name,value});
+    else report.inline_extents.push_back({name,value});
     return true;
+}
+
+inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::SymbolId id,
+                                            uint64_t value,NativeStrictReport& report)
+{
+    return strict_word_initializer(p,id,value,report,StrictWord::LocalMask);
 }
 
 inline bool strict_constant_objects(const native::object::ObjectFile& o,const NativeStrictReport& report)
@@ -74,7 +85,7 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
     struct Expected {uint64_t bits;unsigned width;bool local=false;const std::string* literal=nullptr;bool empty_tag=false;};
     std::unordered_map<std::string,Expected> values;
     if(report.inline_constants.size()>4096||report.private_masks.size()>4096||report.inline_tags.size()>4096)return false;
-    if(report.private_unsigned.size()>4096)return false;
+    if(report.private_unsigned.size()>4096||report.inline_extents.size()>4096)return false;
     auto private_bytes=8*report.private_masks.size()+4*report.private_unsigned.size();
     const unsigned private_alignment=!report.private_masks.empty()?8:!report.private_unsigned.empty()?4:1;
     for(const auto& row:report.byte_unit.literals) {
@@ -87,6 +98,8 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
         if(!values.emplace(c.name,Expected{c.bits,4,true}).second)return false;
     for(const auto& c:report.inline_constants)
         if(!values.emplace(c.name,Expected{c.bits,4}).second)return false;
+    for(const auto& c:report.inline_extents)
+        if(c.bits!=UINT64_MAX||!values.emplace(c.name,Expected{c.bits,8}).second)return false;
     for(const auto& c:report.private_masks)
         if(!values.emplace(c.name,Expected{c.bits,8,true}).second)return false;
     for(const auto& c:report.boolean_members)

@@ -4505,11 +4505,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                            FundamentalTypeSize(kind,v->type->target)!=4||
                            !strict_constant_initializer(program,id,true,uint32_t(v->value.bits),*strict,true))
                             object_error("local unsigned value lacks its exact read-only LowIR initializer");
-                    } else if(!v->is_inline) {
+                    } else if(!v->is_inline||kind==FundamentalType::UnsignedLongInt) {
                         if(kind!=FundamentalType::UnsignedLongInt||v->type->target!=target_model::Target::Linux||
                            FundamentalTypeSize(kind,v->type->target)!=8||
-                           !strict_private_mask_initializer(program,id,v->value.bits,*strict))
-                            object_error("private mask lacks the checked read-only LowIR initializer");
+                           !strict_word_initializer(program,id,v->value.bits,*strict,
+                               v->is_inline?StrictWord::InlineExtent:StrictWord::LocalMask))
+                            object_error(v->is_inline?"inline extent lacks its checked read-only LowIR initializer":
+                                                      "private mask lacks the checked read-only LowIR initializer");
                     } else if((kind!=FundamentalType::Int&&kind!=FundamentalType::UnsignedInt)||
                               !strict_constant_initializer(program,id,kind==FundamentalType::UnsignedInt,
                                                            uint32_t(v->value.bits),*strict))
@@ -5982,12 +5984,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=strict.byte_unit.source_functions||!strict.boolean_members.empty()||!strict.ordering_values.empty()||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
+            const bool constants=strict.byte_unit.source_functions||!strict.boolean_members.empty()||!strict.ordering_values.empty()||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.inline_extents.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
                 return fail("constant differs from decoded read-only definition");
             strict.inline_constants_verified=strict.inline_constants.size();
+            strict.inline_extents_verified=strict.inline_extents.size();
             strict.inline_tags_verified=strict.inline_tags.size();
             strict.ordering_verified=strict.ordering_values.size();
             strict.boolean_members_verified=strict.boolean_members.size();
