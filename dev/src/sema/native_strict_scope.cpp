@@ -952,7 +952,7 @@ class Check {
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!stream_forward_complete())unknown(UINT32_MAX,"incomplete stream alias or policy specialization");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
-        if(!projections_.primary&&!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!fold_.pattern&&!projections_.primary&&!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node,bool root) {
@@ -1626,6 +1626,7 @@ class Check {
 #include "sema/native_strict_borrowed_range.inc"
 #include "sema/native_strict_common_range.inc"
 #include "sema/native_strict_algorithm_dispatch.inc"
+#include "sema/native_strict_text_fold.inc"
 #include "sema/native_strict_facade_scalar.inc"
 #include "sema/native_strict_callable_dispatch.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3609,6 +3610,7 @@ class Check {
                    string_operator_root(f,entity,item.lexical)||
                    string_parse_root(f,entity,item.lexical)||
                    string_fp_root(f,entity,item.lexical)||string_access_root(f,entity,item.lexical)||
+                   fold_wrapper(f,entity,item.lexical)||
                    float_function(f,entity,item.lexical)||
                    rounding_root(f,entity,item.lexical)||
                    expansion_root(f,entity,item.lexical)||
@@ -3672,6 +3674,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !fold_pattern(td,item.lexical)&&
                     !projection_specialization(td,item.lexical)&&
                     !callable_declaration(td,item.lexical)&&
                     !algorithm_declaration(td,item.lexical)&&

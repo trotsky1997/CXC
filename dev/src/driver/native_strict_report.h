@@ -275,6 +275,7 @@ struct NativeStrictReport {
     std::size_t borrowed_table_uses=0;
     std::size_t unused_terminators=0,absent_terminators=0;
     std::size_t dormant_view_methods=0,absent_view_methods=0,dormant_view_failure_calls=0;
+    std::size_t dormant_text_fold_functions=0,dormant_text_fold_edges=0,dormant_text_fold_absent=0;
     std::size_t dormant_scalar_projections=0,dormant_scalar_absent=0;
     std::size_t dormant_string_functions=0,dormant_string_limits=0,dormant_string_absent=0;
     std::size_t dormant_string_edges=0,dormant_string_incoming=0,dormant_string_roots=0;
@@ -500,6 +501,9 @@ struct NativeStrictReport {
           dormant_string_absent==152&&dormant_string_edges==325&&dormant_string_incoming==273&&
           dormant_string_roots==24&&dormant_throw_helpers==1&&dormant_float_functions==20&&
           dormant_decimal_methods>=100&&dormant_view_methods>=37&&inline_owner_classes>=2)) &&
+        ((!dormant_text_fold_functions&&!dormant_text_fold_edges&&!dormant_text_fold_absent)||
+         (!empty_translation_unit&&dormant_text_fold_functions==2&&dormant_text_fold_edges==1&&
+          dormant_text_fold_absent==dormant_text_fold_functions)) &&
         ((!dormant_scalar_projections&&!dormant_scalar_absent)||
          (!empty_translation_unit&&(dormant_scalar_projections==4||dormant_scalar_projections==5)&&
           dormant_scalar_absent==dormant_scalar_projections)) &&
@@ -765,6 +769,10 @@ struct NativeStrictReport {
             << ",\"dormantStringIncoming\":" << dormant_string_incoming
             << ",\"dormantStringRoots\":" << dormant_string_roots
             << ",\"dormantStringAbsent\":" << dormant_string_absent;
+        if(dormant_text_fold_functions)out
+            << ",\"dormantTextFoldFunctions\":" << dormant_text_fold_functions
+            << ",\"dormantTextFoldEdges\":" << dormant_text_fold_edges
+            << ",\"dormantTextFoldAbsent\":" << dormant_text_fold_absent;
         if(dormant_scalar_projections)out
             << ",\"dormantScalarProjections\":" << dormant_scalar_projections
             << ",\"dormantScalarAbsent\":" << dormant_scalar_absent;

@@ -2731,6 +2731,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
+            std::vector<const sema::FunctionEntity*> dormant_text_fold;
             std::vector<const sema::FunctionEntity*> dormant_scalar;
             std::vector<const sema::FunctionEntity*> dormant_strings;
             std::vector<const sema::VariableEntity*> dormant_string_limits;
@@ -3344,6 +3345,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
+                dormant_text_fold=std::move(result.dormant_text_fold);
+                strict->dormant_text_fold_functions+=dormant_text_fold.size();
                 dormant_scalar=std::move(result.dormant_scalar_projections);
                 strict->dormant_scalar_projections+=dormant_scalar.size();
                 dormant_strings=std::move(result.dormant_string_functions);
@@ -3629,6 +3632,27 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_predicates_not_lowered+=isolated_predicates.size();
+            }
+            if(strict&&!dormant_text_fold.empty()) {
+                const auto* f=dormant_text_fold.front();
+                const auto* g=dormant_text_fold.back();
+                const auto* edge=f?f->demands:nullptr;
+                bool closed=dormant_text_fold.size()==2&&f&&g&&f!=g&&edge&&edge==f->last_demand&&
+                    edge==g->demand_node&&edge->call&&edge->function==g&&!edge->next&&
+                    !f->definition_demanded&&!f->odr_use_observations&&!f->demand_node&&
+                    g->definition_demanded&&g->odr_use_observations==1&&!g->demands&&!g->last_demand&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* fn:dormant_text_fold)
+                    if(!fn||fn->used||lowering.has_function_entry(fn)||
+                       lowering.existing_function_symbol(fn)!=lowir::kNoId)closed=false;
+                for(const auto& definition:emitted)if(definition.entity==f||definition.entity==g)closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","text recurrence requires a closed non-emitted unit",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                ++strict->dormant_text_fold_edges;
+                strict->dormant_text_fold_absent+=dormant_text_fold.size();
             }
             if(strict&&!dormant_scalar.empty()) {
                 std::unordered_set<const sema::FunctionEntity*> unique;

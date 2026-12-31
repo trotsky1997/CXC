@@ -97,7 +97,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return fold_related(f)||access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -151,7 +151,7 @@
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(access_.methods.empty()&&!decimal_.primary&&!forwards_.active()&&concepts_.identities.empty()&&sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(!fold_.pattern&&access_.methods.empty()&&!decimal_.primary&&!forwards_.active()&&concepts_.identities.empty()&&sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -230,6 +230,9 @@
         }
         for(const auto* f:analyzer_.explicit_instantiations()) {
             if(!step(UINT32_MAX))return false;
+            if(fold_related(f)) {
+                unknown(UINT32_MAX,"explicit instantiation of a declaration-only text recurrence");return false;
+            }
             if(extent_access_demand(f)) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only extent projection");return false;
             }
@@ -262,7 +265,7 @@
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             if(sh_.array&&!sh_instance(key,entity)){valid_shared=false;return false;}
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
-            if(!projection_instance(key,entity)||!callable_instance(key,entity)||!algorithm_specialization(key,entity)){valid_loan=false;return false;}
+            if(!fold_instance(key,entity)||!projection_instance(key,entity)||!callable_instance(key,entity)||!algorithm_specialization(key,entity)){valid_loan=false;return false;}
             if(access_demand(key.primary)||access_demand(entity)){valid_loan=false;return false;}
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
             if(!wide_string_instance(key,entity)){valid_forward=false;return false;}
@@ -341,6 +344,10 @@
         }
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
+        }
+        if(!fold_finish()) {
+            unknown(UINT32_MAX,"incomplete or demanded declaration-only text recurrence");
+            return false;
         }
         if(projections_.claims||callable_.claims||!access_.requests.empty()||(alg_.test&&alg_.actual!=0x38u)) {
             unknown(UINT32_MAX,"missing range formation during specialization audit");return false;

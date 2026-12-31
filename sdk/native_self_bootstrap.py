@@ -1458,6 +1458,16 @@ def checked_unique_declarations(s):
     return actual==(0,0,0,0) or ("emptyTranslationUnit" not in s and actual==(36,8,10,36))
 
 
+def checked_text_fold(s):
+    fields=("dormantTextFoldFunctions","dormantTextFoldEdges","dormantTextFoldAbsent")
+    keys={k for k in s if k.startswith("dormantTextFold")}
+    if not keys:
+        return True
+    if keys!=set(fields) or "emptyTranslationUnit" in s or any(type(s[k]) is not int for k in fields):
+        return False
+    return tuple(s[k] for k in fields)==(2,1,2)
+
+
 def checked_scalar_projections(s):
     fields=("dormantScalarProjections","dormantScalarAbsent")
     keys={k for k in s if k.startswith("dormantScalar")}
@@ -1535,6 +1545,7 @@ def checked_evidence(policy,s,diag,dep,source,obj):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
             not checked_shared_declarations(s) or not checked_throw_declarations(s) or
+            not checked_text_fold(s) or
             not checked_scalar_projections(s) or not checked_string_declarations(s) or
             not checked_unique_declarations(s) or not checked_float_predicates(s) or
             not checked_view_methods(s) or not checked_decimal_methods(s) or not checked_borrowed_table(s)):
