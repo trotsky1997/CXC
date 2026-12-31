@@ -4243,7 +4243,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     const auto id=lowering.existing_variable_symbol(v);
                     const auto kind=v->type->fundamental;
-                    if(!v->is_inline) {
+                    if(!v->is_inline&&kind==FundamentalType::UnsignedInt) {
+                        if(v->type->target!=target_model::Target::Linux||v->value.bits>UINT32_MAX||
+                           FundamentalTypeSize(kind,v->type->target)!=4||
+                           !strict_constant_initializer(program,id,true,uint32_t(v->value.bits),*strict,true))
+                            object_error("local unsigned value lacks its exact read-only LowIR initializer");
+                    } else if(!v->is_inline) {
                         if(kind!=FundamentalType::UnsignedLongInt||v->type->target!=target_model::Target::Linux||
                            FundamentalTypeSize(kind,v->type->target)!=8||
                            !strict_private_mask_initializer(program,id,v->value.bits,*strict))
@@ -5686,7 +5691,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty();
+            const bool constants=!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
@@ -5694,6 +5699,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.inline_constants_verified=strict.inline_constants.size();
             strict.inline_tags_verified=strict.inline_tags.size();
             strict.private_masks_verified=strict.private_masks.size();
+            strict.private_unsigned_verified=strict.private_unsigned.size();
             if(strict.empty_translation_unit) {
                 native::object::ObjectFile empty;
                 std::vector<uint8_t> reference;

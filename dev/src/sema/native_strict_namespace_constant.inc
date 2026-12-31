@@ -2,6 +2,57 @@
 // Only value reads of these constant definitions are in scope. Their
 // emitted read-only objects require a separate physical witness.
     std::unordered_set<const Entity*> namespace_constants_;
+    // Independently reconstruct a nonnegative LP64 unsigned value. A
+    // scoped byte enumerator may be explicitly widened then incremented by
+    // one. Never use the final folded bits as their own range proof.
+    bool private_unsigned_term(const Expr* e,uint32_t& value) {
+        if(!step(e?e->location:UINT32_MAX)||!plain_prvalue(e)||!checked_type(e->facts->type)||
+           (e->facts->flags&(kUserLiteral|kUserConverted|kDependentUse|kValueDependentUse|kSpecializationQuery)))
+            return false;
+        const auto* c=e->facts->conversion;
+        const bool from_int=int32(e->facts->type);
+        if(c&&(!pair_standard(c)||c->constructor||c->argument||c->first!=LvalueTransform::None||
+            !checked_type(c->target)||!checked_type(c->result)||!uint32(c->target->unqualified)||
+            !uint32(c->result->unqualified)||c->second!=(from_int?ValueConversion::IntegralConversion:
+                ValueConversion::None)))return false;
+        if(from_int&&!c)return false;
+        if(!from_int&&!uint32(e->facts->type))return false;
+        if(e->kind!=ExprKind::Literal)return false;
+        const auto& l=static_cast<const LiteralExpr&>(*e);
+        if(l.floating||l.imaginary||l.bit_int||l.has_string_value||
+           e->facts->value>(from_int?uint64_t(INT32_MAX):uint64_t(UINT32_MAX)))return false;
+        value=uint32_t(e->facts->value);
+        return true;
+    }
+    bool private_unsigned_value(const Expr* e,const VariableEntity* v) {
+        if(!e||!v->internal_linkage||v->type->target!=target_model::Target::Linux||
+           !uint32(v->type->unqualified)||v->value.bits>UINT32_MAX||
+           !v->owner->entity||v->owner->entity->kind!=EntityKind::Namespace||
+           !v->owner->entity->name||!converted_to(e,v->type))return false;
+        uint32_t value=0;
+        if(e->kind==ExprKind::Literal)
+            return v->is_constexpr&&private_unsigned_term(e,value)&&v->value.bits==value;
+        if(!plain_prvalue(e)||!uint32(e->facts->type)||e->kind!=ExprKind::Binary||
+           (e->facts->flags&(kUserLiteral|kUserConverted|kDependentUse|kValueDependentUse)))return false;
+        const auto& sum=static_cast<const BinaryExpr&>(*e);
+        if(sum.op!=TokenKind::OP_PLUS||!private_unsigned_term(sum.right,value)||value!=1||
+           !plain_prvalue(sum.left)||!uint32(sum.left->facts->type)||
+           !same_type(arithmetic_operand_type(sum.left),sum.left->facts->type))return false;
+        const auto* term=enum_bit_cast(sum.left);
+        if(!enumerator_value(term)||!term->facts->type->entity||
+           term->facts->type->entity->owner!=v->owner||term->facts->value>255)return false;
+        const Expr* terms[]={e,sum.left,term};
+        for(const auto* x:terms) {
+            const auto* seq=x->facts->conversion;
+            // The explicit enum cast carries the change of type on
+            // the CastExpr. Its selected operand already targets unsigned.
+            if(!seq||!pair_standard(seq)||seq->constructor||seq->argument||seq->first!=LvalueTransform::None||
+                !seq->target||!seq->result||!uint32(seq->target->unqualified)||!uint32(seq->result->unqualified)||
+                seq->second!=ValueConversion::None)
+                return false;
+        }
+        return v->value.bits==term->facts->value+1;
+    }
     bool namespace_constant(const SimpleDecl& d,const InitDeclarator& i,const Scope* owner) {
         const auto* b=i.declared;
         const auto* init=i.initializer;
@@ -14,7 +65,7 @@
         const auto* v=static_cast<const VariableEntity*>(b->entity);
         const auto* slot=graph_.names.find(owner,b->name);
         if(!slot||slot->value!=b||v->name!=b->name||v->owner!=owner||!v->defined||v->is_extern||v->is_static||
-           v->member||v->templ||v->is_thread_local||v->c_linkage||!v->is_inline||!v->is_constexpr||
+           v->member||v->templ||v->is_thread_local||v->c_linkage||(v->is_inline&&!v->is_constexpr)||
            v->constant!=ConstantState::Value||v->constructor||v->throwing_initializer||v->initializer_pending||
            v->alignment_request||v->asm_gpr||graph_.asm_label(v)||graph_.symbol_attributes(v)||
            graph_.object_alias_index.find(v)!=PointerMap::kMissing||!checked_type(v->type)||v->type->cv!=kConst||
@@ -22,7 +73,9 @@
            !value_identity(v->value.type,v->type))return false;
         int64_t number=0;
         const auto* value=bare(init->expression);
-        if(!literal_number(value,number)||!converted_to(value,v->type)||!value_identity(value->facts->type,v->type)||
+        if(!v->is_inline) {
+            if(!private_unsigned_value(value,v)||!namespace_constants_.insert(v).second)return false;
+        } else if(!literal_number(value,number)||!converted_to(value,v->type)||!value_identity(value->facts->type,v->type)||
            (value->facts->flags&(kUserLiteral|kOperatorCall|kDependentUse|kValueDependentUse|kUserConverted))||
            !scalar_constant(v->value.type,v->value.bits)||uint32_t(number)!=uint32_t(v->value.bits)||
            !namespace_constants_.insert(v).second)return false;

@@ -759,15 +759,18 @@ def inline_constant_elf(stream,sections,proof):
 
 def _constant_elf(stream,sections,proof):
     wanted={}
-    masks=0
-    for key,width in (("inlineConstants",4),("privateMasks",8),("inlineTags",1)):
+    private_size=0
+    private_align=4
+    for key,width in (("inlineConstants",4),("privateMasks",8),("privateUnsigned",4),("inlineTags",1)):
         values=proof.get(key,[])
         count=proof.get(key+"Verified",0)
         if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
                 (key in proof)!=(key+"Verified" in proof)):
             return False
-        if width==8:
-            masks=count
+        local=key in ("privateMasks","privateUnsigned")
+        if local and count:
+            private_size+=count*width
+            private_align=max(private_align,width)
         for row in values:
             if not isinstance(row,dict) or set(row)!={"name","bits"}:
                 return False
@@ -778,7 +781,7 @@ def _constant_elf(stream,sections,proof):
             name=name.encode("utf-8")
             if name in wanted or len(name)>1024 or (width==1 and bits!=0):
                 return False
-            wanted[name]=(width,bits)
+            wanted[name]=(width,bits,local)
     if wanted and (type(proof["constantValueChecks"]) is not int or len(wanted)>proof["constantValueChecks"]):
         return False
 
@@ -858,28 +861,31 @@ def _constant_elf(stream,sections,proof):
                                sections[section][1]==1 and sections[section][2]&7==2):
                 return False
             continue
-        width,bits=wanted[key]
+        width,bits,local=wanted[key]
         if (key in seen or other or not 0<section<nsec or n!=width or
-                info!=(0x01 if width==8 else 0x21)):
+                info!=(0x01 if local else 0x21)):
             return False
         seen.add(key)
         _,kind,flags,address,off,extent,link,extra,align,entry=sections[section]
         if (section_names[section]!=b".rodata" or kind!=1 or address or link or extra or entry or
-                align!=(16 if width==1 else width) or off%align):
+                align!=(private_align if local else 16 if width==1 else width) or off%align):
             return False
-        if width!=8:  # STB_WEAK / STT_OBJECT, SHF_ALLOC | SHF_GROUP
+        if not local:  # STB_WEAK / STT_OBJECT, SHF_ALLOC | SHF_GROUP
             if section in groups or addr or extent!=width or flags!=0x202:
                 return False
             groups[section]=idx
         else:  # STB_LOCAL / STT_OBJECT, one pool with disjoint full-width slots
-            if (private not in (0,section) or flags!=2 or extent!=8*masks or addr%8 or
-                    addr>=extent or addr in slots):
+            if (private not in (0,section) or flags!=2 or extent!=private_size or
+                    addr%width or addr+width>extent):
                 return False
-            slots.add(addr)
+            for cell in range(addr,addr+width,4):
+                if cell in slots:
+                    return False
+                slots.add(cell)
             private=section
         if read(off+addr,width)!=bits.to_bytes(width,"little"):
             return False
-    if len(seen)!=len(wanted):
+    if len(seen)!=len(wanted) or len(slots)*4!=private_size:
         return False
 
     tracked=set(groups)
@@ -948,7 +954,7 @@ def physical_elf(path,proof,*,executable=False):
                     executable_entry=True
             return executable_entry
         if proof.get("emptyObject") is True:
-            constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified",
+            constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
                        "inlineTags","inlineTagsVerified"}
             return (not constants.intersection(proof) and not any(k.startswith("integral") for k in proof)
                     and checked_pair_evidence(proof) and empty_elf(stream,h,size))
