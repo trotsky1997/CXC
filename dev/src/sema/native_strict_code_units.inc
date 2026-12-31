@@ -119,7 +119,7 @@
            !selector_empty_declarator(off->declarator)||!search_word(off->specifiers[0],TokenKind::KW_LONG)||
            !id||id->global||id->typename_keyword||id->dependent_qualifier||id->components.size!=1||
            !invoke_component(id->last(),1)||!pf||!unit_primary(pf->pattern,c->owner,id->last(),TokenKind::KW_CLASS)||
-           p->complete||p->scope||p->layout!=FactState::NotStarted||pf->definition_state!=FactState::NotStarted||
+           !position_declaration(p)||
            pf->specialization_location!=id->last().location||pf->explicit_specialization||
            pf->argument_count!=1||!pf->arguments||!same_type(pf->arguments[0],state->type))return false;
         const auto& a=id->last().arguments[0];
@@ -397,14 +397,14 @@
         if(!e||e->kind!=EntityKind::Class||key.count!=1||!key.arguments)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto* f=c->templ;
-        if(!f||f->role!=TemplateRole::Specialization||f->arguments!=key.arguments||f->argument_count!=1||
+        if(!f||f->dependent_repeats==UINT8_MAX||f->role!=TemplateRole::Specialization||f->arguments!=key.arguments||f->argument_count!=1||
            f->pattern!=key.primary||f->dependent||f->explicit_instantiation||f->extern_instantiation||
            f->partial||f->alias_stand_in||f->primary_arguments||
            // One default per alias. Finishing the audited narrow class also
            // forms the policy in the partial and its member alias.
            // A separately audited owner alias accounts for one more
            // request only for that same narrow explicit specialization.
-           f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)+
+           f->dependent_repeats!=position_extra(c)+unsigned(views_.primary&&key.primary==units_.policy)+
                2u*unsigned(view_complete_&&c==units_.narrow)+unsigned(forwards_.narrow_alias(c))+
                3u*unsigned(text_owner_.narrow&&c==text_owner_.policy)+
                unsigned(c==units_.position&&stream_.alias)+stream_extra(c)+wide_string_requests(c)||f->definition||

@@ -3729,7 +3729,8 @@ class Check {
                 else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 break;}
             case DeclKind::StaticAssert:
-                if(!sc_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                if(!position_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                   !sc_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !projection_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !float_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
