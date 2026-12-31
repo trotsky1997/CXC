@@ -2616,6 +2616,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<const sema::VariableEntity*> value_only_constants;
+            std::vector<const sema::VariableEntity*> inline_tags;
             std::vector<const sema::VariableEntity*> unmaterialized_constants;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
             std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
@@ -3126,6 +3127,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_objects = std::move(result.checked_objects);
                 checked_tls=std::move(result.checked_tls);
                 value_only_constants=std::move(result.value_only_constants);
+                inline_tags=std::move(result.inline_tags);
                 unmaterialized_constants=std::move(result.unmaterialized_constants);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
@@ -4154,6 +4156,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto* v:unmaterialized_constants)
                     if(lowering.existing_variable_symbol(v)!=lowir::kNoId)
                         object_error("declaration-only numeric trait acquired a physical symbol");
+                for(const auto* v:inline_tags)
+                    if(!strict_tag_initializer(program,lowering.existing_variable_symbol(v),*strict))
+                        object_error("inline tag lacks the checked empty read-only LowIR initializer");
                 for(const auto* v:value_only_constants) {
                     if(!v||!v->type||v->type->kind!=sema::TypeKind::Fundamental||v->type->cv!=sema::kConst) {
                         object_error("value-only constant lacks an exact source type");continue;
@@ -5568,12 +5573,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=!strict.inline_constants.empty()||!strict.private_masks.empty();
+            const bool constants=!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))
                 return fail("constant differs from decoded read-only definition");
             strict.inline_constants_verified=strict.inline_constants.size();
+            strict.inline_tags_verified=strict.inline_tags.size();
             strict.private_masks_verified=strict.private_masks.size();
             if(strict.empty_translation_unit) {
                 native::object::ObjectFile empty;

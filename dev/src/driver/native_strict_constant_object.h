@@ -67,13 +67,15 @@ inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::Symbo
 inline bool strict_constant_objects(const native::object::ObjectFile& o,const NativeStrictReport& report)
 {
     using namespace native::object;
-    struct Expected {uint64_t bits;bool mask;};
+    struct Expected {uint64_t bits;unsigned width;};
     std::unordered_map<std::string,Expected> values;
-    if(report.inline_constants.size()>4096||report.private_masks.size()>4096)return false;
+    if(report.inline_constants.size()>4096||report.private_masks.size()>4096||report.inline_tags.size()>4096)return false;
     for(const auto& c:report.inline_constants)
-        if(!values.emplace(c.name,Expected{c.bits,false}).second)return false;
+        if(!values.emplace(c.name,Expected{c.bits,4}).second)return false;
     for(const auto& c:report.private_masks)
-        if(!values.emplace(c.name,Expected{c.bits,true}).second)return false;
+        if(!values.emplace(c.name,Expected{c.bits,8}).second)return false;
+    for(const auto& c:report.inline_tags)
+        if(c.bits||!values.emplace(c.name,Expected{0,1}).second)return false;
     if(o.strings.empty()||o.strings.front()||o.strings.back())return false;
     std::unordered_set<uint32_t> sections;
     std::unordered_set<std::string> found;
@@ -90,14 +92,14 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
                (s.section<o.sections.size()&&o.sections[s.section].kind==SectionKind::Rodata)))return false;
             continue;
         }
-        const bool mask=it->second.mask;
-        const unsigned width=mask?8:4;
+        const unsigned width=it->second.width;
+        const bool mask=width==8;
         if(!s.name||!found.insert(it->first).second||s.binding!=(mask?Binding::Local:Binding::Weak)||
            s.type!=SymbolType::Object||s.visibility!=Visibility::Default||s.size!=width||
            s.alternate_entry||!s.section||s.section>=o.sections.size())return false;
         const auto& sec=o.sections[s.section];
         if(sec.kind!=SectionKind::Rodata||sec.name>=o.strings.size()||std::strcmp(o.string(sec.name),".rodata")||
-           sec.align!=width||sec.size!=sec.bytes.size()||!sec.relocations.empty()||
+           sec.align!=(width==1?16:width)||sec.size!=sec.bytes.size()||!sec.relocations.empty()||
            sec.merge_size||sec.merge_strings||sec.elf_note)return false;
         if(mask) {
             // The real producer pools these definitions in one ungrouped
@@ -108,7 +110,7 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
             private_section=s.section;
             sections.insert(s.section);
         } else {
-            if(!sections.insert(s.section).second||s.value||sec.size!=4||sec.group>=o.groups.size())return false;
+            if(!sections.insert(s.section).second||s.value||sec.size!=width||sec.group>=o.groups.size())return false;
             const auto& group=o.groups[sec.group];
             if(group.signature!=i||group.sections.size()!=1||group.sections.front()!=s.section)return false;
         }
@@ -135,4 +137,30 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
             if(r.symbol>=o.symbols.size()||sections.contains(o.symbols[r.symbol].section))return false;
     return true;
 }
+// Source checks establish an empty trivial type and an evaluated empty
+// object. The LP64 producer materializes its identity as one zero byte
+// of structured data. It is never a scalar constant or a runtime slot.
+inline bool strict_tag_initializer(const lowir::Program& p,lowir::SymbolId id,NativeStrictReport& report)
+{
+    using namespace lowir;
+    if(p.target!=target_model::Target::Linux||id>=p.symbols.size()||
+       !p.aliases.empty()||report.inline_tags.size()>=4096)return false;
+    const auto& sym=p.symbols[id];
+    if(sym.kind!=SymbolKind::GlobalDefinition||sym.detail>=p.globals.size()||!sym.name||sym.name>=p.names.size()||
+       sym.metadata.binding!=ir_model::SBM_WEAK||sym.metadata.storage!=ir_model::GSM_READONLY||
+       sym.metadata.section||sym.metadata.flags||sym.metadata.visibility||sym.metadata.role!=ir_model::SR_NONE||
+       sym.metadata.tls_for!=kNoId)return false;
+    const auto& g=p.globals[sym.detail];
+    if(g.typed||g.type!=Type::scalar(TypeKind::Void)||g.init!=GlobalInit::Data||
+       g.item_count!=1||g.first_item>=p.data_items.size())return false;
+    const auto& item=p.data_items[g.first_item];
+    if(item.kind!=DataItemKind::Zero||item.amount!=1)return false;
+    const auto object=sym.metadata.object;
+    if(!object||object>=p.names.size())return false;
+    const char* name=p.spelling(object);
+    if(!name||!*name||std::strlen(name)>1024)return false;
+    report.inline_tags.push_back({name,0});
+    return true;
+}
+
 } // namespace driver

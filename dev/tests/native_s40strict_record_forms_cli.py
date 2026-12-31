@@ -72,8 +72,9 @@ def run(check, public=False):
     # numerous algorithms. Demand positive closure only when requested.
     if public:
         if check.sysroot is None:
-            check.base += ["-I", ROOT / "sdk/native-minimal/freestanding-headers/include"]
-        check_inert(check, "utility", "#include <utility>" + MAIN, machine, [header])
+            check.base += ["-ffreestanding", "-I", ROOT / "sdk/native-minimal/freestanding-headers/include"]
+        from native_s40strict_dispatch_tag_cli import check_tagged
+        check_tagged(check, "utility", "#include <utility>" + MAIN, "_ZSt8in_place", machine, [header])
 
     content = header.read_text().replace("#pragma once", "")
     renamed = content.replace("pair", "Duo").replace("First", "Left").replace("Second", "Right")

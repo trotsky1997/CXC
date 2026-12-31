@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_range_declarations.h"
 #include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_strict_grouped_expected_runtime.h"
 #include "sema/native_expected_source_observer.h"
@@ -309,6 +310,9 @@ struct LoopFrame {
 };
 
 class Check {
+    using RangeDeclarations=strict_range::Declarations<Check,NativeStrictTemplateAudit>;
+    friend RangeDeclarations;
+    RangeDeclarations range_{*this};
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
     const unsigned edition_;
@@ -532,6 +536,7 @@ class Check {
 #include "sema/native_strict_integral_projection.inc"
 #include "sema/native_strict_numeric_traits.inc"
 #include "sema/native_strict_record_elements.inc"
+#include "sema/native_strict_dispatch_tag.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -666,7 +671,7 @@ class Check {
     void check_inert_demands() {
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_integral_guards()||!audit_inert_functions())return;
-        if(numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node) {
@@ -683,7 +688,7 @@ class Check {
                 if(deferred_byte_operations_.contains(f)) {
                     unknown(UINT32_MAX,"byte operation demand lacks a checked pointer extent or value proof");return;
                 }
-                if(inert_function_demand(f)) {
+                if(inert_function_demand(f)&&!range_.consume_projection(node)) {
                     unknown(UINT32_MAX,"runtime demand on a declaration-only function template");return;
                 }
                 if(!check_opaque_demand(f))return;
@@ -715,6 +720,7 @@ class Check {
             }
         };
         audit(graph_.root_demands);
+        if(!range_.complete())unknown(UINT32_MAX,"missing projected scalar initializer demand");
         for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands);
     }
     // Reuse the same exact declaration predicates and actual dependent
@@ -2302,6 +2308,9 @@ class Check {
                 if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
                 if(!summaries_&&type_only_trivial_copy_forward_value(e))break;
                 if(numeric_read(e,entity))break;
+                if(dispatch_variables_.contains(entity)) {
+                    unknown(e->location,"runtime reference to inline tag storage");continue;
+                }
                 if(namespace_constants_.contains(entity)) {
                     if(!constant_read(e,entity))unknown(e->location,"namespace constant requires an exact scalar value read");
                     break;
@@ -2542,6 +2551,8 @@ class Check {
                 }
                 const bool direct=(e->facts->flags & kDirectCall) && callee &&
                     bare(call.callee) && bare(call.callee)->kind==ExprKind::Id;
+                if(direct&&constant_initializer&&e==bare(root)&&range_.active()&&
+                   range_.constant_selection(call,callee,*constant_initializer))break;
                 const bool local_target=direct && demanded_definition(callee,e->location);
                 const bool external_target=direct && !local_target && !constant_initializer && verified_external(callee);
                 if(!local_target && !external_target) {
@@ -3158,7 +3169,9 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
                    !static_scalar_class(static_cast<const ClassDecl&>(*d)) &&
@@ -3235,7 +3248,7 @@ class Check {
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
-                        if(!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
+                        if(!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
@@ -3251,6 +3264,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !tag_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
@@ -3258,6 +3272,7 @@ class Check {
                     !inert_shape_predicate(td,item.lexical)&&
                     !integral_guard_declaration(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
+                    !range_.declaration(td,item.lexical)&&
                     !inert_template_record(td,item.lexical)&&
                     !record_guide(td,item.lexical)&&
                     !iterator_traits_declaration(td,item.lexical)&&

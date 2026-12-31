@@ -235,8 +235,8 @@ struct ClassTemplateFacts
 	ClassEntity* partial;
 	FactState definition_state;
 	// The same canonical dependent argument list can occur in unrelated
-	// declarations. Distinguish a sole formation, one permitted repeat
-	// and two or more repeats without retaining syntax or a use list.
+	// declarations. Count exact repeat hits up to saturation. Strict
+	// rejects saturated counts rather than accepting unknown extra uses.
 	uint8_t dependent_repeats;
 	TemplateHead* head;
 	const syntax::ClassSpecifier* definition;

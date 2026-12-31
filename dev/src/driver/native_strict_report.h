@@ -229,6 +229,9 @@ struct NativeStrictReport {
     struct InlineConstant { std::string name; uint32_t bits; };
     std::vector<InlineConstant> inline_constants;
     std::size_t inline_constants_verified=0;
+    struct InlineTag { std::string name; uint32_t bits; };
+    std::vector<InlineTag> inline_tags;
+    std::size_t inline_tags_verified=0;
     // LOCAL, ungrouped, unsigned LP64 constants, separate from weak COMDAT.
     struct PrivateMask { std::string name; uint64_t bits; };
     std::vector<PrivateMask> private_masks;
@@ -450,6 +453,8 @@ struct NativeStrictReport {
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
         inline_constants_verified==inline_constants.size() && inline_constants_verified<=constant_value_checks &&
         private_masks_verified==private_masks.size() && private_masks_verified<=constant_value_checks-inline_constants_verified &&
+        inline_tags_verified==inline_tags.size() &&
+        inline_tags_verified<=constant_value_checks-inline_constants_verified-private_masks_verified &&
         tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         (empty_translation_unit ? empty_machine_proved() :
         (machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
@@ -551,6 +556,18 @@ struct NativeStrictReport {
             out << ",\"privateMasksVerified\":" << private_masks_verified << ",\"privateMasks\":[";
             bool comma=false;
             for(const auto& c:private_masks) {
+                if(comma)out << ',';
+                out << "{\"name\":";
+                support::write_json_string(out,c.name);
+                out << ",\"bits\":" << c.bits << '}';
+                comma=true;
+            }
+            out << ']';
+        }
+        if(!inline_tags.empty()) {
+            out << ",\"inlineTagsVerified\":" << inline_tags_verified << ",\"inlineTags\":[";
+            bool comma=false;
+            for(const auto& c:inline_tags) {
                 if(comma)out << ',';
                 out << "{\"name\":";
                 support::write_json_string(out,c.name);

@@ -63,17 +63,20 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
+        if(!complete_tags()) {
+            unknown(UINT32_MAX,"incomplete or demanded dispatch tag declaration");return false;
+        }
         if(!complete_elements()) {
             unknown(UINT32_MAX,"incomplete declaration-only element transformation");return false;
         }
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -153,17 +156,22 @@
         const FunctionEntity* selected=nullptr;
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
-        bool valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
+        bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
+        bool valid_range=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            valid_range=!range_.active()||range_.specialization(key,entity);
+            valid_tag=tag_instance(key,entity);
             valid_elements=element_instance(key,entity);
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
-            return valid_elements&&valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
+            return valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits)) {
-            if(!valid_elements)unknown(UINT32_MAX,"specialization outside declaration-only element transformation");
+            if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");
+            else if(!valid_elements)unknown(UINT32_MAX,"specialization outside declaration-only element transformation");
+            else if(!valid_range)unknown(UINT32_MAX,"specialization outside checked iterator range declarations");
             else if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
             else if(!valid_guard)unknown(UINT32_MAX,"specialization outside declaration-only integral selector");
             else if(!valid_shape)unknown(UINT32_MAX,"specialization outside dependent type predicate forwarding");

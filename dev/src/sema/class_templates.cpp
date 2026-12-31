@@ -1560,7 +1560,7 @@ ClassEntity* Analyzer::class_specialization(
 		++graph_.class_template_hits;
 		auto* result = static_cast<ClassEntity*>(*found);
 		auto* prior = result->templ;
-		if (prior && prior->dependent && prior->dependent_repeats < 2)
+		if (prior && prior->dependent && prior->dependent_repeats < UINT8_MAX)
 			++prior->dependent_repeats;
 		return result;
 	}

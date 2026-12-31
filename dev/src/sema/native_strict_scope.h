@@ -93,6 +93,8 @@ struct NativeStrictScopeResult
     std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::vector<NativeStrictTlsIdentity> checked_tls;
     std::vector<const VariableEntity*> value_only_constants;
+    // Empty tag identities have no value-read permission and no payload.
+    std::vector<const VariableEntity*> inline_tags;
     std::vector<const VariableEntity*> unmaterialized_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
