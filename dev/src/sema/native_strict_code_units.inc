@@ -102,7 +102,8 @@
         if(!state||!offset||!pos||state->ordinal<=point||offset->ordinal<=state->ordinal||
            pos->ordinal<=offset->ordinal||!isolated_at(c->owner,pos->ordinal)||
            scope->bindings!=state||state->next!=offset||offset->next!=pos||pos->next||
-           state->type->kind!=TypeKind::Class||state->type->cv||!inert_opaque_classes_.contains(ClassOf(state->type))||
+           state->type->kind!=TypeKind::Class||state->type->cv||
+           (!inert_opaque_classes_.contains(ClassOf(state->type))&&(!mb_.forward||ClassOf(state->type)!=mb_.record))||
            !wide_signed(offset->type)||offset->type->cv||pos->type->kind!=TypeKind::Class||pos->type->cv)
             return false;
         const auto* record=ClassOf(state->type);

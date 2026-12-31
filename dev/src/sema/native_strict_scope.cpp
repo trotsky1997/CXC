@@ -821,12 +821,12 @@ class Check {
     }
     bool check_opaque_demand(const FunctionEntity* f) {
         if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
-           !interfaces_.active()&&!forwards_.active()&&!emit_.digits&&!decimal_.primary&&!floats_.extended)return true;
+           !interfaces_.active()&&!forwards_.active()&&!emit_.digits&&!decimal_.primary&&!floats_.extended&&!mb_.record)return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
             interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
-                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||
+                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
@@ -880,6 +880,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!multibyte_finish())unknown(UINT32_MAX,"unproved multibyte state definition or demand");
         if(!float_finish())unknown(UINT32_MAX,"unproved floating classifier or demand");
         if(!binary_finish())unknown(UINT32_MAX,"unaccounted dependent floating representation");
         if(!rounding_finish())unknown(UINT32_MAX,"unproved decimal rounding demand");
@@ -888,7 +889,7 @@ class Check {
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
-        if(!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node,bool root) {
@@ -1516,6 +1517,7 @@ class Check {
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
+#include "sema/native_strict_multibyte.inc"
 #include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
@@ -3458,6 +3460,7 @@ class Check {
                    !emit_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !multibyte_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !access_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3529,6 +3532,7 @@ class Check {
             }
             case DeclKind::Simple:{
                 const auto& s=static_cast<const SimpleDecl&>(*d);
+                if(multibyte_record(s,item.lexical))break;
                 for(const auto& i:s.declarators) {
                     observe_allocation_role(i.declared,i.declarator);
                     if(deleted_new(s,i,item.lexical))continue;
