@@ -13,7 +13,7 @@
         return !ns->is_inline&&nominations_after(ns->inline_members,limit)&&ns->scope&&ns->scope->parent==lexical&&
             ns->scope->entity==ns?ns->scope:nullptr;
     }
-    const FunctionEntity* invocation_operand(const Expr* expr,const Scope* scope,const Identifier* id) {
+    const FunctionEntity* invocation_operand(const Expr* expr,const Scope* scope,const Identifier* id,uint32_t limit=0) {
         if(!expr||expr->kind!=ExprKind::Call||!step(expr->location))return nullptr;
         const auto* call=static_cast<const CallExpr*>(expr);
         const auto* n=expected_id(call->callee);
@@ -21,16 +21,16 @@
            !call->arguments.empty()||!invoke_component(n->last(),1)||
            !selector_written_type_arg(n->last().arguments[0],id))return nullptr;
         for(const auto* s=scope;s!=graph_.global;s=s->parent)
-            if(!s||!step(expr->location)||s->directives||graph_.names.find(s,n->components[0].identifier))return nullptr;
-        const auto* top=invoke_namespace(graph_.global,n->components[0]);
-        const auto* ns=invoke_namespace(top,n->components[1]);
-        const auto* entry=ns&&!ns->directives?graph_.names.find(ns,n->last().identifier):nullptr;
+            if(!s||!step(expr->location)||!isolated_at(s,limit)||graph_.names.find(s,n->components[0].identifier))return nullptr;
+        const auto* top=invoke_namespace(graph_.global,n->components[0],limit);
+        const auto* ns=invoke_namespace(top,n->components[1],limit);
+        const auto* entry=isolated_at(ns,limit)?graph_.names.find(ns,n->last().identifier):nullptr;
         const auto* b=entry&&entry->functions&&!entry->functions->next?entry->functions->binding:nullptr;
         const auto* fn=function(b);
         const auto* h=fn?HeadOf(fn):nullptr;
         if(!h||h->count!=1||!h->parameters||!h->parameters[0]||!template_patterns_.contains(fn)||
            template_patterns_.at(fn)||fn->owner!=ns||fn->name!=n->last().identifier||b->introduced_by_using||
-           b->declared_in!=ns||b->hidden||b->invisible||!same_type(b->type,fn->type)||fn->defined||fn->body||
+           (limit&&(!b->ordinal||b->ordinal>limit))||b->declared_in!=ns||b->hidden||b->invisible||!same_type(b->type,fn->type)||fn->defined||fn->body||
            fn->member||fn->used||fn->definition_demanded||fn->demand_node||fn->demands||fn->last_demand||
            fn->deleted||fn->internal_linkage||fn->c_linkage||fn->is_operator||fn->default_arguments||
            !fn->nothrow||fn->noexcept_pending||graph_.throw_specification(fn)||fn->builtin!=BuiltinFunction::None||
@@ -38,7 +38,7 @@
         const auto* ret=fn->type->element;
         return ret&&ret->kind==TypeKind::RValueReference&&same_type(ret->element,h->parameters[0]->type)?fn:nullptr;
     }
-    const FunctionEntity* invoke_decltype(const TypeId* w,const Type* ty,const Scope* scope,const TemplateHead* h) {
+    const FunctionEntity* invoke_decltype(const TypeId* w,const Type* ty,const Scope* scope,const TemplateHead* h,uint32_t limit) {
         if(!w||w->specifiers.size!=1||w->specifiers[0].kind!=DeclSpecKind::Decltype||
            !selector_empty_declarator(w->declarator)||!ty||ty->cv||ty->kind!=TypeKind::TemplateParameter||
            !ty->entity||ty->entity->kind!=EntityKind::TemplateParameter||!checked_type(ty))return nullptr;
@@ -49,13 +49,13 @@
         const auto& call=static_cast<const CallExpr&>(*e);
         if(call.arguments.size!=1||!call.arguments[0]||call.arguments[0]->kind!=ExprKind::PackExpansion)return nullptr;
         const auto* expansion=static_cast<const PackExpansionExpr*>(call.arguments[0]);
-        const auto* fn=invocation_operand(call.callee,scope,h->parameters[0]->name);
-        return fn&&invocation_operand(expansion->pattern,scope,h->parameters[1]->name)==fn?fn:nullptr;
+        const auto* fn=invocation_operand(call.callee,scope,h->parameters[0]->name,limit);
+        return fn&&invocation_operand(expansion->pattern,scope,h->parameters[1]->name,limit)==fn?fn:nullptr;
     }
     bool invoke_decltypes(const ClassEntity* cls,const TypeId* w,const Type* value,const AliasDecl& alias) {
         const auto* f=cls->templ;
-        const auto* fn=invoke_decltype(w,value,f->definition_parameters,f->head);
-        if(!fn||fn!=invoke_decltype(alias.type,alias.declared->type,cls->scope,f->head))return false;
+        const auto* fn=invoke_decltype(w,value,f->definition_parameters,f->head,f->definition_ordinal);
+        if(!fn||fn!=invoke_decltype(alias.type,alias.declared->type,cls->scope,f->head,f->definition_ordinal))return false;
         invoke_probes_.insert(fn);
         return true;
     }

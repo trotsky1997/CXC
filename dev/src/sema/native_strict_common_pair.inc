@@ -28,7 +28,8 @@
     }
     bool pair_condition(const BinaryExpr* both,const ClassEntity* cls,const Scope* owner,
                         const ClassEntity*& pred,const Type* const* actual) {
-        if(!both||!owner||owner->kind!=ScopeKind::Namespace||cls->scope->directives||cls->owner->directives)return false;
+        if(!both||!owner||owner->kind!=ScopeKind::Namespace||cls->scope->directives||
+           !isolated_at(cls->owner,cls->templ->definition_ordinal))return false;
         const auto* f=cls->templ;
         for(uint32_t i=0;i<2;++i) {
             const auto* p=f->head->parameters[i];
@@ -44,7 +45,8 @@
             const auto* current=tag&&IsClassTemplate(tag)&&tag->entity&&tag->entity->kind==EntityKind::Class?
                 static_cast<const ClassEntity*>(tag->entity):nullptr;
             const auto it=inert_shape_predicates_.find(current);
-            if(it==inert_shape_predicates_.end()||current->owner!=owner||tag->declared_in!=owner||tag->introduced_by_using||
+            if(it==inert_shape_predicates_.end()||current->owner!=owner||!tag->ordinal||
+               tag->ordinal>f->definition_ordinal||tag->declared_in!=owner||tag->introduced_by_using||
                current->name!=first.identifier||last.identifier!=trivial_copy_value_member(it->second)||
                (pred&&pred!=current))return false;
             const auto* e=current->templ->definition->bases[0].name->last().arguments[0].expression;

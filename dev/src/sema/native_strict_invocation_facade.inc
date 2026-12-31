@@ -32,7 +32,7 @@
            !base->arguments[0]||!IsVoid(base->arguments[0])||base->arguments[0]->cv||
            !invoke_argument(args[1],base->arguments[1],h->parameters[0]))return false;
         const auto* primary=base->pattern;
-        const auto* owner=n->components.size==1?cls->owner:invoke_namespace(cls->owner,n->components[0]);
+        const auto* owner=n->components.size==1?cls->owner:invoke_namespace(cls->owner,n->components[0],f->definition_ordinal);
         if(!owner||!invoke_tag(primary,owner,n->last()))return false;
         const ClassEntity* predicate=nullptr;
         if(n->components.size==1) {
