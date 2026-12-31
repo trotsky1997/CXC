@@ -859,12 +859,12 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
+        if(!callable_.owner&&inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
            !interfaces_.active()&&!forwards_.active()&&!emit_.digits&&!decimal_.primary&&!floats_.extended&&!mb_.record)return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
+            interface_type=callable_class(c)||interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
                 (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||stream_class(c)||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
@@ -929,7 +929,7 @@ class Check {
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
-        if(!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node,bool root) {
@@ -1589,6 +1589,7 @@ class Check {
 #include "sema/native_strict_borrowed_range.inc"
 #include "sema/native_strict_common_range.inc"
 #include "sema/native_strict_algorithm_dispatch.inc"
+#include "sema/native_strict_callable_dispatch.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
@@ -3626,6 +3627,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !callable_declaration(td,item.lexical)&&
                     !algorithm_declaration(td,item.lexical)&&
                     !access_declaration(td,item.lexical)&&
                     !dormant_concept(td,item.lexical)&&

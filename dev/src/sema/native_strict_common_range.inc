@@ -22,7 +22,7 @@
         std::unordered_set<const FunctionEntity*> methods;
     } access_;
     bool access_demand(const Entity* e) const {
-        if(!access_.phase||!e||e->kind!=EntityKind::Function)return false;
+        if(access_.methods.empty()||!e||e->kind!=EntityKind::Function)return false;
         const auto* f=static_cast<const FunctionEntity*>(e);
         return access_.methods.contains(f)||access_.methods.contains(f->primary)||access_.methods.contains(PatternOf(f));
     }
@@ -215,6 +215,10 @@
         return false;
     }
     bool access_finish() {
+        for(const auto* f:access_.methods)
+            if(!step(f->definition_location-1)||f->used||f->definition_demanded||f->odr_use_observations||
+               f->demand_node||f->demands||f->last_demand||f->demand_mark||f->instantiated||
+               definitions_.contains(f)||template_patterns_.contains(f))return false;
         if(!access_.phase)return true;
         if((access_.phase!=6&&access_.phase!=34)||!algorithm_finish())return false;
         if(access_.phase==34) {
@@ -245,9 +249,5 @@
             const unsigned projections=access_.phase==6?0:alg_.next?(side?3:8):side?2:4;
             if(mask!=3||access_.projections[side]->head->alias_requests!=projections)return false;
         }
-        for(const auto* f:access_.methods)
-            if(!step(f->definition_location-1)||f->used||f->definition_demanded||f->odr_use_observations||
-               f->demand_node||f->demands||f->last_demand||f->demand_mark||f->instantiated||
-               definitions_.contains(f)||template_patterns_.contains(f))return false;
         return true;
     }

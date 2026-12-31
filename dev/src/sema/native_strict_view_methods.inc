@@ -47,7 +47,7 @@
                         (kind==VA::Number&&search_word(s,K::KW_INT)));
     }
     bool view_method_type(const Binding* b,const FunctionEntity* f,const Declarator* d,bool peer,
-                          const ClassEntity* range=nullptr,bool nested=false,bool ce=true,unsigned deferred=0,bool simple_default=false) {
+                          const ClassEntity* range=nullptr,bool nested=false,bool ce=true,unsigned deferred=0,bool simple_default=false,bool trailing=false) {
         if(!f||!f->name||!b||!d||!binding_identity(b)||!same_type(b->type,f->type)||
            b->introduced_by_using||b->invisible!=peer||b->hidden||b->name!=f->name||f->c_linkage||f->explicit_object||
            f->is_virtual||f->is_consteval||f->implicit||f->destructor||f->templated!=nested||f->instantiated||
@@ -67,7 +67,7 @@
         if(t->kind!=TypeKind::Function||t->cv||t->variadic||t->param_count>5||
            (t->function_cv&&!cv)||(cv&&!f->has_implicit_object())||(t->param_count&&!t->params)||
            params->parameters.size!=t->param_count||params->ellipsis||params->c_prototype_star||
-           clause.kind!=DeclaratorSuffixKind::Function||clause.parameters!=params||q.size!=unsigned(cv)+f->nothrow+unsigned(range&&f->defaulted&&!simple_default)+deferred||
+           clause.kind!=DeclaratorSuffixKind::Function||clause.parameters!=params||q.size!=unsigned(cv)+f->nothrow+unsigned(range&&f->defaulted&&!simple_default)+deferred+unsigned(trailing)||
            (cv&&(q[0].kind!=FunctionQualifierKind::Cv||q[0].token!=TokenKind::KW_CONST))||
            (f->nothrow&&(q[cv].kind!=FunctionQualifierKind::Noexcept||q[cv].has_operand||q[cv].noexcept_operand)))
             return false;

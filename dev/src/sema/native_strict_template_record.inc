@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Inert class templates use the analyzer's actual primary. Do not request
 // a layout, constraint result, specialization or implicit special member.
+    enum class CallableRecord { None, VoidDefault, Reference };
     const ClassEntity* inert_record_primary(const TemplateDecl& t,const Scope* owner,const ClassSpecifier* w,
                                             uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT,
                                             bool fixed_extent=false,const Expr* extent_default=nullptr,
-                                            bool completion=false,bool position=false) {
+                                            bool completion=false,bool position=false,
+                                            CallableRecord callable=CallableRecord::None) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
            t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
@@ -24,7 +26,8 @@
            c->scope->parent!=f->definition_parameters||c->scope->directives||c->name!=w->name->last().identifier||
            c->key!=w->key||!same_type(tag->type,c->type)||ClassOf(c->type)!=c||c->type->cv||
            c->layout!=FactState::NotStarted||!c->complete||c->anonymous||c->dynamic||c->polymorphic||
-           c->bases||c->base_count||c->dependent_bases||c->has_conversion_functions!=position||c->inherits_constructors||
+           c->bases||c->base_count||c->dependent_bases||c->has_conversion_functions!=(position||callable==CallableRecord::Reference)||
+           c->inherits_constructors||
            c->members_initialized!=bool(extent_default||position)||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
         if(fixed_extent) {
             if(count!=2||!sequence_parameters(t,h,owner,1,true,false,false,IndexKind::Storage,extent_default)||
@@ -35,7 +38,8 @@
         }
         for(uint32_t i=0;i<count;++i) {
             const auto* p=h->parameters[i];
-            if(!step(t.location)||!selector_type_head(t.parameters->parameters[i],p,f->definition_parameters,i,false,
+            if(!step(t.location)||!selector_type_head(t.parameters->parameters[i],p,f->definition_parameters,i,
+               callable==CallableRecord::VoidDefault,
                h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
                (p->owner!=f->definition_parameters&&(!completion||count!=1||!forwards_.completion_parameter(c,p)))||
                graph_.names.find(c->scope,p->name))return nullptr;

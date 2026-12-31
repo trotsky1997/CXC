@@ -14,6 +14,7 @@
     std::unordered_map<const ClassEntity*,ElementStep> element_steps_;
     std::unordered_map<const AliasTemplateEntity*,const ClassEntity*> element_aliases_;
     bool element_instance(const SpecializationKey& key,const Entity* entity) {
+        if(key.primary==callable_.reference)return true;
         if(element_steps_.empty()||key.primary->kind!=EntityKind::Class)return true;
         const auto it=element_steps_.find(static_cast<const ClassEntity*>(key.primary));
         if(it==element_steps_.end())return true;
@@ -53,7 +54,7 @@
         // may form the exact dependent argument, never authorize completion.
         // Retain the independently checked declaration-only obligation:
         // its pending definition and any extra demand still fail closed.
-        if((f->definition||f->definition_parameters||cls->complete||cls->scope)&&
+        if(cls!=callable_.reference&&(f->definition||f->definition_parameters||cls->complete||cls->scope)&&
            !forwards_.declaration(t,owner))return false;
         return element_steps_.emplace(cls,ElementStep{ElementRole::Wrapper}).second;
     }
@@ -64,7 +65,9 @@
         const auto* f=c?c->templ:nullptr;
         if(!f||!f->pattern||f->pattern->name!=id.identifier||f->role!=TemplateRole::Specialization||
            !f->dependent||f->argument_count!=1||!f->arguments||!checked_type(f->arguments[0])||
-           f->specialization_location!=id.location||f->partial||f->definition||f->definition_parameters||
+           (f->specialization_location!=id.location&&
+            !(role==ElementRole::Wrapper&&c==callable_.results[0]))||
+           f->partial||f->definition||f->definition_parameters||
            f->definition_state!=FactState::NotStarted||f->alias_stand_in||f->explicit_specialization||
            f->explicit_instantiation||f->extern_instantiation||c->complete||c->scope||
            c->layout!=FactState::NotStarted||!same_type(c->type,type))return nullptr;

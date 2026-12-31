@@ -55,16 +55,17 @@
         ++out_.lookup_identity_checks;
         return true;
     }
-    bool algorithm_method(const FunctionDecl& d,const ClassEntity* c,bool reference=false) {
+    bool algorithm_method(const FunctionDecl& d,const ClassEntity* c,bool reference=false,
+                          bool nested=true,bool trailing=false) {
         const auto* b=d.declared;
         const auto* f=function(b);
         const auto* a=d.declarator;
-        if(d.attributes||!view_method_type(b,f,a,false,c,true)||f->is_static||!f->has_implicit_object()||
+        if(d.attributes||!view_method_type(b,f,a,false,c,nested,true,0,false,trailing)||f->is_static||!f->has_implicit_object()||
            !f->is_operator||f->operator_token!=TokenKind::OP_LPAREN||f->constructor||f->defaulted||f->deleted||
            f->internal_linkage||f->body!=&d.body||!f->definition_ordinal||f->definition_ordinal!=b->ordinal||
            f->definition_location!=d.location+1||d.body.ctor_initializer||b->access!=Access::Public||
-           !explicit_abi_supported(f)||f->type->function_cv!=kConst||f->templ->definition_type||
-           f->templ->trailing_result||graph_.throw_specification(f)||!f->scope->children||
+           !explicit_abi_supported(f)||f->type->function_cv!=kConst||
+           (nested&&(f->templ->definition_type||f->templ->trailing_result!=trailing))||graph_.throw_specification(f)||!f->scope->children||
            f->scope->children->next_sibling||f->scope->children->directives||
            a->name->qualified()||a->name->components.size!=1||a->name->last().kind!=NameComponentKind::Operator||
            a->name->last().op!=f->operator_token||a->name->last().has_arguments||a->name->last().template_keyword||

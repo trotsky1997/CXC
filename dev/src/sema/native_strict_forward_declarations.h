@@ -184,6 +184,17 @@ public:
         completions_.erase(it);
         return true;
     }
+    bool transfer_callable(const ClassEntity* primary) {
+        // A verified completion accounts for every use of the forward
+        // declaration. No pending opaque alias can change hands silently.
+        const auto it=completions_.find(primary);
+        if(it==completions_.end())return !declarations_.contains(primary);
+        for(const auto* c:expected_)
+            if(!s.step(it->second->location)||!c||!c->templ||c->templ->pattern==primary)return false;
+        if(declarations_.erase(primary)!=1)return false;
+        completions_.erase(it);
+        return true;
+    }
     bool transfer_allocator() {
         const auto* primary=s.alloc_.type;
         const auto it=completions_.find(primary);
