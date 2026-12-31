@@ -1,6 +1,7 @@
 #include "gpu_compile/lowir_stack_lifetime_cfg.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -95,6 +96,115 @@ std::vector<std::uint32_t> fact_union(const std::vector<std::uint32_t>& a,
 
 bool has_fact(const std::vector<std::uint32_t>& facts, std::uint32_t id) {
     return std::binary_search(facts.begin(), facts.end(), id);
+}
+
+// Exact fixed object-frame leaf region witness. Only the demonstrated
+// four local slots/six scalar loads are considered; never treat a general
+// known pointer origin, dynamic allocation or returned borrow as proof.
+std::vector<LowirFixedFrameRead> fixed_frame_reads(const lowir::FunctionBody& body,
+    const LowirPointerOrigins& origins,const LowirCfg& cfg,const std::vector<Point>& points) {
+    using namespace lowir;
+    if(body.parameter_count||body.pointer_bytes!=8||body.slots.size()!=4||points.empty()||
+       points.size()!=body.instructions.size()||points.size()>256||body.temps.size()>256||
+       body.operands.size()>1024||cfg.block_ids.size()>64||!body.code_labels.empty())return {};
+    for(const auto& slot:body.slots)
+        if(slot.kind!=SlotKind::Plain||slot.type!=Type::object(24,3))return {};
+    // Require a known reachable CFG (ordinary Branch/Jump/Return only)
+    // with no stack epoch or opaque stack-changing action.
+    std::vector<bool> reachable(cfg.block_ids.size(),false);
+    if(cfg.entry>=reachable.size())return {};
+    reachable[cfg.entry]=true;
+    for(std::size_t round=0;round<reachable.size();++round)
+        for(std::size_t i=0;i<reachable.size();++i)
+            for(std::uint32_t e=cfg.predecessor_offsets[i];e<cfg.predecessor_offsets[i+1];++e)
+                if(reachable[cfg.predecessors[e]])reachable[i]=true;
+    if(std::find(reachable.begin(),reachable.end(),false)!=reachable.end())return {};
+    for(auto b:cfg.block_ids) {
+        auto op=body.instructions[body.blocks[b].last].op;
+        if(op!=Opcode::Branch&&op!=Opcode::Jump&&op!=Opcode::Return)return {};
+    }
+    // Bounded one-pass exact use/definition inventory, including every
+    // extra operand. A chain temporary cannot feed another access/call.
+    std::vector<std::uint32_t> position(body.instructions.size(),kNoId);
+    std::vector<std::uint32_t> uses(body.temps.size(),0),last_use(body.temps.size(),kNoId);
+    const auto use=[&](Value v,InstId id) {
+        if(!v.is(ValueKind::Temp))return true;
+        if(v.index>=uses.size())return false;
+        ++uses[v.index];last_use[v.index]=id;return true;
+    };
+    for(std::uint32_t n=0;n<points.size();++n) {
+        const auto& p=points[n];const auto& i=*p.inst;
+        if(i.op==Opcode::StackSave||i.op==Opcode::StackAlloc||i.op==Opcode::StackRestore||
+           i.op==Opcode::Asm||i.op==Opcode::IndirectJump||
+           i.extra_first>body.operands.size()||i.extra_count>body.operands.size()-i.extra_first)return {};
+        if(p.id>=position.size()||position[p.id]!=kNoId)return {};
+        position[p.id]=n;
+        for(auto v:i.ops)if(!use(v,p.id))return {};
+        for(std::uint32_t j=0;j<i.extra_count;++j)if(!use(body.operands[i.extra_first+j],p.id))return {};
+    }
+    // Actual may-origin rows are necessary but not sufficient. Confirm
+    // sorted unique temp identities rather than treating duplicates as proof.
+    for(std::size_t i=1;i<origins.rows.size();++i)
+        if(origins.rows[i-1].temp>=origins.rows[i].temp)return {};
+    const auto exact_origin=[&](TempId t,SlotId slot) {
+        const auto row=std::lower_bound(origins.rows.begin(),origins.rows.end(),t,
+            [](const LowirPointerOriginRow& r,TempId id){return r.temp<id;});
+        return row!=origins.rows.end()&&row->temp==t&&!row->unknown&&row->origins.size()==1&&
+            row->origins[0].kind==PointerOriginKind::slot&&row->origins[0].id==slot;
+    };
+    std::vector<LowirFixedFrameRead> result;
+    std::array<unsigned,4> masks{};
+    for(const auto& point:points) {
+        const auto& load=*point.inst;
+        if(load.op==Opcode::Store)return {};
+        if(load.op!=Opcode::Load)continue;
+        if(result.size()==6||load.flags||load.extra_count||load.ops[1].kind!=ValueKind::None||
+           load.ops[2].kind!=ValueKind::None||load.result>=body.temps.size()||
+           body.temps[load.result].def!=point.id||body.temps[load.result].type!=load.type)return {};
+        const auto width=load.type==Type::scalar(TypeKind::U8)?1u:
+            load.type==Type::scalar(TypeKind::I64)?8u:0u;
+        if(!width)return {};
+        Value current=load.ops[0];const auto address=current;
+        InstId use_id=point.id;std::array<TempId,4> chain{};std::array<std::uint64_t,3> offsets{};
+        std::uint32_t depth=0;SlotId slot=kNoId;
+        while(true) {
+            if(!pointer_temp(body,current)||depth>=chain.size()||uses[current.index]!=1||
+               last_use[current.index]!=use_id)return {};
+            const auto def=body.temps[current.index].def;
+            if(def>=position.size()||position[def]==kNoId||position[use_id]==kNoId||
+               position[def]>=position[use_id]||points[position[def]].block!=point.block)return {};
+            const auto& i=body.instructions[def];
+            if(i.result!=current.index||i.flags||i.extra_count||i.ops[2].kind!=ValueKind::None)return {};
+            chain[depth]=current.index;
+            if(i.op==Opcode::Addr) {
+                if(i.type!=body.pointer_type()||i.ops[1].kind!=ValueKind::None||
+                   !i.ops[0].is(ValueKind::Slot)||i.ops[0].index>=body.slots.size())return {};
+                slot=i.ops[0].index;break;
+            }
+            if(depth>=offsets.size()||i.op!=Opcode::Index||i.type!=Type::scalar(TypeKind::I8)||
+               i.sub!=ir_model::IPK_FIELD||i.index_bounds()!=IndexBounds::InBounds||
+               !i.ops[1].is(ValueKind::Integer)||i.ops[1].index>=body.literals.size())return {};
+            const auto& lit=body.literals[i.ops[1].index];
+            if(lit.high||lit.low>8)return {};
+            offsets[depth++]=lit.low;use_id=def;current=i.ops[0];
+        }
+        if(depth!=2&&depth!=3)return {};
+        // Only actual field offsets 0,0[,0/8] (walking backwards)
+        // and widths 8 or 1/8, never arbitrary in-object bytes.
+        if(offsets[1]||offsets[2])return {};
+        const auto offset=static_cast<unsigned>(offsets[0]);unsigned bit=0;
+        if(depth==2&&width==8&&offset==0)bit=1;
+        else if(depth==3&&width==1&&offset==0)bit=2;
+        else if(depth==3&&width==8&&offset==8)bit=4;
+        else return {};
+        for(std::uint32_t j=0;j<=depth;++j)if(!exact_origin(chain[j],slot))return {};
+        if(masks[slot]&bit)return {};
+        masks[slot]|=bit;result.push_back({point.id,address.index,slot,offset,width,depth});
+    }
+    unsigned values=0,errors=0;
+    for(auto mask:masks){if(mask==1)++values;else if(mask==6)++errors;else return {};}
+    if(values!=2||errors!=2||result.size()!=6)return {};
+    return result;
 }
 
 } // namespace
@@ -221,6 +331,7 @@ Outcome<LowirStackLifetimeResult> analyze_lowir_stack_lifetimes(
     const LifetimeFlowResult flow = solve_lifetime_flow(graph, maximum_rounds);
     if(!flow.converged)return {{},Device::cpu,"stack lifetime flow reached its round limit"};
     result.rounds = flow.rounds;
+    if(result.unsupported.empty())result.fixed_frame_reads=fixed_frame_reads(body,pointer_origins,cfg,points);
     for (std::uint32_t n = 0; n < points.size(); ++n) {
         const auto& point = points[n];
         const auto& inst = *point.inst;
@@ -232,6 +343,11 @@ Outcome<LowirStackLifetimeResult> analyze_lowir_stack_lifetimes(
             return a.temp == address.index;
         });
         if (found == allocations.end()) {
+            // This exact independent row proves fixed frame storage,
+            // outside dynamic checkpoint invalidation only.
+            const auto covered=std::find_if(result.fixed_frame_reads.begin(),result.fixed_frame_reads.end(),
+                [&](const LowirFixedFrameRead& r){return r.instruction==point.id&&r.address_temp==address.index;});
+            if(covered!=result.fixed_frame_reads.end())continue;
             const auto origin = std::find_if(pointer_origins.rows.begin(), pointer_origins.rows.end(),
                 [&](const LowirPointerOriginRow& row) { return row.temp == address.index; });
             if (origin != pointer_origins.rows.end() && (origin->unknown || !origin->origins.empty()))

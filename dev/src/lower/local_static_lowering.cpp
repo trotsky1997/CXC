@@ -356,7 +356,7 @@ void FunctionLowering::local_static_variable(const sema::VariableEntity* variabl
 	// The Itanium guard protocol (6.7p4): test the first byte, then acquire;
 	// an exception leaving initialization aborts it, under the initializer's
 	// temporary cleanups. Serialized LowIR carries the same calls. The host
-	// runtime synchronizes them; the standalone runtime is single-threaded.
+	// runtime synchronizes them; Linux x64 Course objects use actual acquire/CAS ownership.
 	// A thread-local object's guard is already private to its thread.
 	const bool guard_api = !variable->is_thread_local;
 	size_t aborting = SIZE_MAX;
@@ -367,7 +367,13 @@ void FunctionLowering::local_static_variable(const sema::VariableEntity* variabl
 		const lowir::BlockId acquire = new_block(lowir::BlockKind::LocalStaticCtorRun);
 		Place first = Place();
 		first.storage = address_of(flag);
-		branch(compare(lowir::ComparePredicate::Ne, i8, load(i8, first), integer(i8, 0)), ready, acquire);
+        if(program_.target==target_model::Target::Linux && lowering_.object_mode()) {
+            lowir::Instruction test=lowir::make_instruction(lowir::Opcode::AtomicLoad,i8);
+            test.ops[0]=first.storage;test.order=lowir::MemoryOrder::Acquire;
+            RValue loaded;loaded.type=i8;loaded.value=emit_value(test,i8);
+            branch(compare(lowir::ComparePredicate::Ne,i8,loaded,integer(i8,0)),ready,acquire);
+        } else
+            branch(compare(lowir::ComparePredicate::Ne, i8, load(i8, first), integer(i8, 0)), ready, acquire);
 		place(acquire);
 		const RValue acquired = guard_call(ProgramLowering::GuardCall::Acquire, guard);
 		branch(compare(lowir::ComparePredicate::Ne, i32, acquired, integer(i32, 0)), initialize, ready);

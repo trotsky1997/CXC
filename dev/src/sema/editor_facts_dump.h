@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ostream>
+#include "support/dump_output_fwd.h"
 #include <string>
 
 class SourcePositions;
@@ -15,13 +15,12 @@ struct ExprFacts;
 struct SemanticGraph;
 struct Type;
 
-void PrintEditorFacts(const syntax::TranslationUnit&, const SourcePositions&,
-                      const std::string& unit_id, std::ostream&,
+bool PrintEditorFacts(const syntax::TranslationUnit&, const SourcePositions&,
+                      const std::string& unit_id, cxc::support::DumpOutput&,
                       const SemanticGraph* graph = nullptr, const std::string& device = "cpu",
                       const SourceLexicalUsage* lexical_usage = nullptr);
 
 namespace editor_dump_detail {
-void WriteString(std::ostream&, const std::string&);
 const Type* ExpectedType(const ExprFacts&);
 }
 } // namespace sema

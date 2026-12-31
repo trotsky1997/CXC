@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native freestanding stdio requires -ffreestanding"
+#endif
+// Explicit Native scoped FILE surface: genuine owning unbuffered streams,
+// byte text, stream positions, error text and integer/string formatting.
+// Unsupported conversions produce a real format error.
+#include <cx/stdio.hpp>
+#include <cx/stdio_text.hpp>
+#include <cx/stdio_position.hpp>
+#include <cx/error_text.hpp>
+#include <cx/error_string_buffer.hpp>
+#include <cx/stdio_format.hpp>

@@ -3,11 +3,10 @@
 #include "lowir_literal_fold_rewrite.hpp"
 #include "lowir_dead_value_rewrite.hpp"
 #include "lowir_known_branch_rewrite.hpp"
-#include "support/path_identity.h"
-#include <filesystem>
+#include "support/compile_facts_path.h"
 
 namespace cxc { namespace gpu_compile {
-bool emit_native_compile_facts(std::ostream& output, const lowir::Program& program,
+bool emit_native_compile_facts(cxc::support::DumpOutput& output, const lowir::Program& program,
     Device requested, const std::string& input) {
     return write_lowir_facts_json(output,analyze_lowir_facts(program,requested),input);
 }
@@ -42,19 +41,6 @@ NativeLiteralFoldRun fold_native_program_literals(lowir::Program& program,Device
     return report;
 }
 bool same_compile_facts_path(const std::string& first, const std::string& second) {
-    if (first == second) return true;
-    path_identity::Key a, b;
-    if (path_identity::read(first,a) && path_identity::read(second,b) && a == b)
-        return true;
-    std::error_code a_error, b_error;
-    // weakly_canonical can keep a relative path relative if no prefix
-    // exists (e.g. "new.o"), but resolve "./new.o" against an existing
-    // current directory. Compare both in the same absolute frame first.
-    auto a_absolute = std::filesystem::absolute(first,a_error);
-    auto b_absolute = std::filesystem::absolute(second,b_error);
-    if (a_error || b_error) return false;
-    auto a_path = std::filesystem::weakly_canonical(a_absolute,a_error);
-    auto b_path = std::filesystem::weakly_canonical(b_absolute,b_error);
-    return !a_error && !b_error && a_path == b_path;
+    return cxc::support::compile_paths_alias(first, second);
 }
 } }

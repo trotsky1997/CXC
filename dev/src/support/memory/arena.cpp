@@ -26,15 +26,18 @@ void* Arena::allocate_slow(std::size_t size, std::size_t alignment)
 	std::size_t block_size = bytes_reserved_ == 0 ? kFirstBlockSize : bytes_reserved_;
 	if (block_size > kMaxBlockGrowth)
 		block_size = kMaxBlockGrowth;
+	if (size > maximum_extent - sizeof(Block) ||
+		alignment > maximum_extent - sizeof(Block) - size)
+		throw std::bad_alloc{};
 	const std::size_t needed = sizeof(Block) + size + alignment;
 	if (block_size < needed)
 		block_size = needed;
-
-	Block* block = static_cast<Block*>(std::malloc(block_size));
-	if (block == nullptr)
-		throw std::bad_alloc();
-	block->next = head_;
-	block->size = block_size;
+	if (bytes_reserved_ > maximum_extent - block_size)
+		throw std::bad_alloc{};
+	void* raw = std::malloc(block_size);
+	if (raw == nullptr)
+		throw std::bad_alloc{};
+	Block* block = new (raw) Block{ head_, block_size };
 	head_ = block;
 	bytes_reserved_ += block_size;
 	next_ = reinterpret_cast<char*>(block + 1);
@@ -42,7 +45,7 @@ void* Arena::allocate_slow(std::size_t size, std::size_t alignment)
 	return allocate(size, alignment);
 }
 
-void Arena::rewind(const Mark& mark)
+void Arena::rewind(const Mark& mark) noexcept
 {
 	while (head_ != mark.head)
 	{

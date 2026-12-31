@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#define CX_NATIVE_SELECTED_OPTIONAL 1
+#include <cx/optional.hpp>
+#undef CX_NATIVE_SELECTED_OPTIONAL

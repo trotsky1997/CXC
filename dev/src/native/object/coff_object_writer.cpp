@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
+#include "support/file_bytes.h"
 #include <limits>
 #include <map>
 #include <utility>
@@ -330,11 +330,9 @@ bool write_coff_object(const ObjectFile& object, const std::string& path, std::s
 {
     std::vector<uint8_t> bytes;
     if (!encode_coff_object(object, bytes, error)) return false;
-    std::ofstream file(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!file) return fail(error, "cannot open " + path);
-    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    file.close();
-    if (!file) return fail(error, "cannot write " + path);
+    const auto status=cxc::support::file_bytes::write(path.c_str(),bytes.data(),bytes.size());
+    if(status==cxc::support::file_bytes::Status::open_failed)return fail(error,"cannot open "+path);
+    if(status!=cxc::support::file_bytes::Status::ok)return fail(error,"cannot write "+path);
     return true;
 }
 

@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/native_floating_classification.hpp>
+
+// The standalone headers component exposes classification only. These
+// operations also require the selected runtime and its errno service.
+#if __has_include(<cx/errno.hpp>)
+#include <cx/errno.hpp>
+#include <cx/basic_math.hpp>
+#include <cx/math_scale.hpp>
+#include <cx/math_sqrt.hpp>
+#include <cx/math_roundeven.hpp>
+#include <cx/math_exp.hpp>
+#include <cx/math_log.hpp>
+#include <cx/math_near_zero.hpp>
+#include <cx/math_hyperbolic.hpp>
+#include <cx/math_geometry.hpp>
+#include <cx/math_next.hpp>
+#include <cx/math_error_functions.hpp>
+#include <cx/math_reduced_trig.hpp>
+#include <cx/math_power_extended.hpp>
+
+namespace cx::rt::native_float_detail {
+// Linux x86-64 x87 has an explicit integer bit and six padding bytes.
+// Read and write just the ten meaningful bytes, with no narrowing to double.
+constexpr u64 integer_bit=0x8000000000000000ul;
+constexpr int bias=16383;
+static inline long double extended(u64 significand,unsigned short sign_exponent) noexcept {
+    long double value=0;
+    auto* raw=reinterpret_cast<unsigned char*>(&value);
+    std::memcpy(raw,&significand,8);
+    std::memcpy(raw+8,&sign_exponent,2);
+    return value;
+}
+// A nonzero finite input. Normal and subnormal values share one exponent
+// adjustment after the significand has been normalized.
+static inline int normalize(extended_bits& b) noexcept {
+    int e=b.sign_exponent&0x7fff;
+    if (!e) e=1;
+    while (!(b.significand&integer_bit)) {
+        b.significand<<=1;
+        --e;
+    }
+    return e-bias;
+}
+static inline long double scale(long double x,int amount) noexcept {
+    auto b=bits(x);
+    const unsigned short sign=b.sign_exponent&0x8000;
+    if (!b.significand || (b.sign_exponent&0x7fff)==0x7fff) return x;
+    const long target=static_cast<long>(normalize(b))+amount+bias;
+    if (target>=0x7fff) {
+        *cx_errno_location()=CX_ERANGE;
+        return extended(integer_bit,sign|0x7fff);
+    }
+    if (target>0) return extended(b.significand,sign|target);
+    // Gradual underflow with one round-to-nearest, ties-to-even. Handle
+    // the entire 64-bit shift separately so no shift is out of bounds.
+    const long shift=1-target;
+    if (shift>=64) {
+        *cx_errno_location()=CX_ERANGE;
+        return extended(shift==64 && b.significand>integer_bit ? 1 : 0,sign);
+    }
+    u64 q=b.significand>>shift;
+    const u64 rem=b.significand&((1ul<<shift)-1);
+    const u64 half=1ul<<(shift-1);
+    if (rem>half || (rem==half && (q&1))) ++q;
+    if (rem) *cx_errno_location()=CX_ERANGE;
+    return extended(q,sign|(q==integer_bit ? 1 : 0));
+}
+enum class rounding {toward_zero,down,nearest_even};
+static inline long double integral(long double x,rounding mode) noexcept {
+    auto b=bits(x);
+    const unsigned short sign=b.sign_exponent&0x8000;
+    const int exponent=(b.sign_exponent&0x7fff)-bias;
+    if (!b.significand || exponent>=63) return x;
+    const bool down=mode==rounding::down && sign;
+    const bool nearest=mode==rounding::nearest_even;
+    if (exponent<0) {
+        if (down || (nearest && exponent==-1 && b.significand>integer_bit))
+            return extended(integer_bit,sign|bias);
+        return extended(0,sign);
+    }
+    const u64 unit=1ul<<(63-exponent);
+    const u64 rem=b.significand&(unit-1);
+    if (!rem) return x;
+    b.significand-=rem;
+    if (down || (nearest && (rem>unit/2 || (rem==unit/2 && (b.significand&unit))))) {
+        b.significand+=unit;
+        if (!b.significand) {
+            b.significand=integer_bit;
+            ++b.sign_exponent;
+        }
+    }
+    return extended(b.significand,b.sign_exponent);
+}
+template<class T>
+static inline T extreme(T a,T b,bool maximum) noexcept {
+    if (std::isnan(a)) return b;
+    if (std::isnan(b)) return a;
+    if (a==b) return std::signbit(a)==maximum ? b : a;
+    return (a>b)==maximum ? a : b;
+}
+}
+namespace std {
+// Only the binary32 and binary64 implementations are selected for these
+// families. Do not silently reduce a long double argument to double.
+#define CX_NATIVE_UNARY(NAME, F32) \
+using ::NAME; using ::F32; \
+inline float NAME(float x) noexcept {return ::F32(x);} \
+template<class T> requires (__is_integral(T)) \
+inline double NAME(T x) noexcept {return ::NAME(static_cast<double>(x));}
+CX_NATIVE_UNARY(exp,expf)
+CX_NATIVE_UNARY(exp2,exp2f)
+CX_NATIVE_UNARY(expm1,expm1f)
+CX_NATIVE_UNARY(log,logf)
+CX_NATIVE_UNARY(logb,logbf)
+CX_NATIVE_UNARY(erf,erff)
+CX_NATIVE_UNARY(erfc,erfcf)
+CX_NATIVE_UNARY(log2,log2f)
+CX_NATIVE_UNARY(log1p,log1pf)
+CX_NATIVE_UNARY(sinh,sinhf)
+CX_NATIVE_UNARY(cosh,coshf)
+CX_NATIVE_UNARY(tanh,tanhf)
+CX_NATIVE_UNARY(round,roundf)
+CX_NATIVE_UNARY(ceil,ceilf)
+#undef CX_NATIVE_UNARY
+
+inline float sin(float x) noexcept { return ::cx_native_sinf(x); }
+inline float sinf(float x) noexcept { return ::cx_native_sinf(x); }
+inline double sin(double x) noexcept { return ::cx_native_sin(x); }
+inline long double sin(long double x) noexcept { return ::cx_native_sinl(x); }
+inline long double sinl(long double x) noexcept { return ::cx_native_sinl(x); }
+template<class T> requires (__is_integral(T))
+inline double sin(T x) noexcept { return ::cx_native_sin(static_cast<double>(x)); }
+inline float cos(float x) noexcept { return ::cx_native_cosf(x); }
+inline float cosf(float x) noexcept { return ::cx_native_cosf(x); }
+inline double cos(double x) noexcept { return ::cx_native_cos(x); }
+inline long double cos(long double x) noexcept { return ::cx_native_cosl(x); }
+inline long double cosl(long double x) noexcept { return ::cx_native_cosl(x); }
+template<class T> requires (__is_integral(T))
+inline double cos(T x) noexcept { return ::cx_native_cos(static_cast<double>(x)); }
+
+namespace selected_math_detail {
+template<class T> concept binary_argument=__is_integral(T) || __is_same(T,float) || __is_same(T,double);
+}
+using ::nextafter;using ::nextafterf;
+inline float nextafter(float from,float to) noexcept {return ::nextafterf(from,to);}
+template<selected_math_detail::binary_argument A,selected_math_detail::binary_argument B>
+inline double nextafter(A from,B to) noexcept {return ::nextafter(static_cast<double>(from),static_cast<double>(to));}
+using ::pow;using ::powf;using ::hypot;using ::hypotf;
+inline float pow(float x,float y) noexcept {return ::powf(x,y);}
+inline long double powl(long double x,long double y) noexcept {return ::cx_native_powl(x,y);}
+inline long double pow(long double x,long double y) noexcept {return ::cx_native_powl(x,y);}
+template<class A,class B> requires (
+    (__is_same(A,long double) && selected_math_detail::binary_argument<B>) ||
+    (__is_same(B,long double) && selected_math_detail::binary_argument<A>))
+inline long double pow(A x,B y) noexcept {return ::cx_native_powl(static_cast<long double>(x),static_cast<long double>(y));}
+inline float hypot(float x,float y) noexcept {return ::hypotf(x,y);}
+template<selected_math_detail::binary_argument A,selected_math_detail::binary_argument B>
+inline double pow(A x,B y) noexcept { return ::pow(static_cast<double>(x),static_cast<double>(y)); }
+template<selected_math_detail::binary_argument A,selected_math_detail::binary_argument B>
+inline double hypot(A x,B y) noexcept { return ::hypot(static_cast<double>(x),static_cast<double>(y)); }
+using ::sqrt;
+using ::fabs;
+using ::copysign;
+using ::floor;
+using ::trunc;
+using ::frexp;
+using ::ldexp;
+using ::scalbn;
+using ::modf;
+inline float sqrt(float x) noexcept { return ::sqrtf(x); }
+inline float fabs(float x) noexcept { return ::fabsf(x); }
+inline float copysign(float x,float y) noexcept { return ::copysignf(x,y); }
+inline float floor(float x) noexcept { return ::floorf(x); }
+inline float trunc(float x) noexcept { return ::truncf(x); }
+inline float frexp(float x,int* e) noexcept { return ::frexpf(x,e); }
+inline float ldexp(float x,int e) noexcept { return ::ldexpf(x,e); }
+inline float scalbn(float x,int e) noexcept { return ::scalbnf(x,e); }
+inline float modf(float x,float* i) noexcept { return ::modff(x,i); }
+inline long double fabs(long double x) noexcept {
+    const auto b=cx::rt::native_float_detail::bits(x);
+    return cx::rt::native_float_detail::extended(b.significand,b.sign_exponent&0x7fff);
+}
+inline float abs(float x) noexcept { return ::fabsf(x); }
+inline double abs(double x) noexcept { return ::fabs(x); }
+inline long double abs(long double x) noexcept { return std::fabs(x); }
+// As in the standard signed overloads the magnitude must be representable.
+constexpr int abs(int x) noexcept { return x<0 ? -x : x; }
+constexpr long abs(long x) noexcept { return x<0 ? -x : x; }
+constexpr long long abs(long long x) noexcept { return x<0 ? -x : x; }
+inline long double copysign(long double x,long double y) noexcept {
+    const auto b=cx::rt::native_float_detail::bits(x);
+    return cx::rt::native_float_detail::extended(b.significand,
+        (b.sign_exponent&0x7fff)|(std::signbit(y) ? 0x8000 : 0));
+}
+inline long double frexp(long double x,int* e) noexcept {
+    using namespace cx::rt::native_float_detail;
+    auto b=bits(x);
+    *e=0;
+    if (!b.significand || (b.sign_exponent&0x7fff)==0x7fff) return x;
+    *e=normalize(b)+1;
+    return extended(b.significand,(b.sign_exponent&0x8000)|(bias-1));
+}
+inline long double ldexp(long double x,int amount) noexcept {
+    return cx::rt::native_float_detail::scale(x,amount);
+}
+template<class T> requires (__is_integral(T))
+inline double ldexp(T x,int amount) noexcept {
+    return ::ldexp(static_cast<double>(x),amount);
+}
+inline long double floor(long double x) noexcept {
+    using namespace cx::rt::native_float_detail;
+    return cx::rt::native_float_detail::integral(x,rounding::down);
+}
+inline long double ceil(long double x) noexcept {
+    // The sign reversal also preserves negative zero for -1 < x < 0.
+    return -std::floor(-x);
+}
+inline long double ceill(long double x) noexcept { return std::ceil(x); }
+inline long double trunc(long double x) noexcept {
+    using namespace cx::rt::native_float_detail;
+    return cx::rt::native_float_detail::integral(x,rounding::toward_zero);
+}
+// The selected Native process uses the default nearest-even mode.
+// Changing the floating-point environment is outside this component.
+inline float nearbyint(float x) noexcept { return ::roundevenf(x); }
+inline double nearbyint(double x) noexcept { return ::roundeven(x); }
+inline long double nearbyint(long double x) noexcept {
+    using namespace cx::rt::native_float_detail;
+    return cx::rt::native_float_detail::integral(x,rounding::nearest_even);
+}
+#define CX_NATIVE_EXTREMA(T) \
+inline T fmin(T a,T b) noexcept { return cx::rt::native_float_detail::extreme(a,b,false); } \
+inline T fmax(T a,T b) noexcept { return cx::rt::native_float_detail::extreme(a,b,true); }
+CX_NATIVE_EXTREMA(float)
+CX_NATIVE_EXTREMA(double)
+CX_NATIVE_EXTREMA(long double)
+#undef CX_NATIVE_EXTREMA
+}
+#endif

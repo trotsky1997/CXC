@@ -2,13 +2,13 @@
 #include "stages.hpp"
 #include "lowir/program.h"
 #include <cstddef>
-#include <iosfwd>
+#include "support/dump_output_fwd.h"
 #include <string>
 
 namespace cxc { namespace gpu_compile {
 // Materialize the same owning advisory facts consumed by cxc-gpu-stage and
 // CXLINT directly from the native compiler's pre-optimization LowIR.
-bool emit_native_compile_facts(std::ostream& output, const lowir::Program& program,
+bool emit_native_compile_facts(cxc::support::DumpOutput& output, const lowir::Program& program,
     Device requested, const std::string& input);
 struct NativeLiteralFoldRun {
     // rewritten/skipped retain their literal-fold meanings. Batch counters

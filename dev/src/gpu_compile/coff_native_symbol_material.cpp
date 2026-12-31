@@ -1,4 +1,5 @@
 #include "coff_native_symbol_material.hpp"
+#include "target_model.h"
 #include <limits>
 #include <unordered_map>
 #include <utility>

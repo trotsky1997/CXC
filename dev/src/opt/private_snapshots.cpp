@@ -238,7 +238,7 @@ void load_snapshot_arguments(FunctionBody& body, const SnapshotSite& site, const
 
 } // namespace
 
-bool scalarize_private_snapshots(Program& program, const std::function<void(SymbolId)>& simplify)
+bool scalarize_private_snapshots(Program& program, const Simplifier& simplify)
 {
 	if (program.assembly)
 		return false;

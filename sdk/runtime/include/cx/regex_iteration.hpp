@@ -3,7 +3,7 @@
 #include "regex.hpp"
 
 namespace std {
-template<bidirectional_iterator I,class C=iter_value_t<I>,class Traits=regex_traits<C>>class regex_iterator {
+template<cx::detail::regex::match_position I,class C=cx::detail::regex::code_unit_t<I>,class Traits=regex_traits<C>>class regex_iterator {
     shared_ptr<const cx::detail::regex::input<I,C>> input_;
     shared_ptr<const cx::detail::regex::program<C>> program_;
     const basic_regex<C,Traits>* expression_=nullptr;
@@ -63,10 +63,14 @@ public:
         return a.expression_==b.expression_&&a.flags_==b.flags_&&a.input_->first==b.input_->first&&a.input_->last==b.input_->last&&a.first_==b.first_&&a.last_==b.last_;
     }
 };
-using cregex_iterator=regex_iterator<const char*>;using wcregex_iterator=regex_iterator<const wchar_t*>;
-using sregex_iterator=regex_iterator<string::const_iterator>;using wsregex_iterator=regex_iterator<wstring::const_iterator>;
+using cregex_iterator=regex_iterator<const char*>;
+using sregex_iterator=regex_iterator<string::const_iterator>;
+#if !defined(CX_RT_NATIVE_REGEX)
+using wcregex_iterator=regex_iterator<const wchar_t*>;
+using wsregex_iterator=regex_iterator<wstring::const_iterator>;
+#endif
 
-template<class Out,bidirectional_iterator I,class C,class Traits>
+template<class Out,cx::detail::regex::match_position I,class C,class Traits>
 Out regex_replace(Out out,I first,I last,const basic_regex<C,Traits>& expression,const C* format_first,const C* format_last,regex_constants::match_flag_type flags){
     if(unsigned(flags)&~2047u)cx::detail::regex::fail(regex_constants::error_ctype);
     const auto match_flags=static_cast<regex_constants::match_flag_type>(unsigned(flags)&255u);
@@ -81,9 +85,9 @@ Out regex_replace(Out out,I first,I last,const basic_regex<C,Traits>& expression
     if(copy)for(auto cursor=written;cursor!=last;++cursor)*out++=*cursor;
     return out;
 }
-template<class Out,bidirectional_iterator I,class C,class Traits>
+template<class Out,cx::detail::regex::match_position I,class C,class Traits>
 Out regex_replace(Out out,I first,I last,const basic_regex<C,Traits>& expression,const C* format,regex_constants::match_flag_type flags=regex_constants::match_default){return regex_replace(std::move(out),first,last,expression,format,format+char_traits<C>::length(format),flags);}
-template<class Out,bidirectional_iterator I,class C,class Traits,class ST,class SA>
+template<class Out,cx::detail::regex::match_position I,class C,class Traits,class ST,class SA>
 Out regex_replace(Out out,I first,I last,const basic_regex<C,Traits>& expression,const basic_string<C,ST,SA>& format,regex_constants::match_flag_type flags=regex_constants::match_default){return regex_replace(std::move(out),first,last,expression,format.data(),format.data()+format.size(),flags);}
 template<class C,class ST,class SA,class Traits,class FT,class FA>
 basic_string<C,ST,SA> regex_replace(const basic_string<C,ST,SA>& input,const basic_regex<C,Traits>& expression,const basic_string<C,FT,FA>& format,regex_constants::match_flag_type flags=regex_constants::match_default){basic_string<C,ST,SA> out;regex_replace(std::back_inserter(out),input.begin(),input.end(),expression,format,flags);return out;}
@@ -95,12 +99,12 @@ template<class C,class Traits>
 basic_string<C> regex_replace(const C* input,const basic_regex<C,Traits>& expression,const C* format,regex_constants::match_flag_type flags=regex_constants::match_default){basic_string<C> out;regex_replace(std::back_inserter(out),input,input+char_traits<C>::length(input),expression,format,flags);return out;}
 }
 namespace cx::regex {
-template<std::bidirectional_iterator I,class C,class Traits>
+template<cx::detail::regex::match_position I,class C,class Traits>
 std::expected<std::regex_iterator<I,C,Traits>,std::regex_constants::error_type> try_begin(I first,I last,const std::basic_regex<C,Traits>& expression,std::regex_constants::match_flag_type flags=std::regex_constants::match_default){
     std::regex_iterator<I,C,Traits> result;auto initialized=result.__try_initialize(first,last,expression,flags);
     if(!initialized)return std::unexpected(initialized.error());return result;
 }
-template<std::bidirectional_iterator I,class C,class Traits>
+template<cx::detail::regex::match_position I,class C,class Traits>
 auto try_advance(std::regex_iterator<I,C,Traits>& iterator){return iterator.__try_increment();}
 }
 #include "regex_token.hpp"

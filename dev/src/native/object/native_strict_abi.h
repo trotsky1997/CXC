@@ -6,6 +6,7 @@
 namespace lowir { struct Program; }
 namespace native {
 struct Function;
+class NativeProgramCandidateAbiBoundary;
 struct NativeStrictAbiResult {
     std::string unsupported;
     uint32_t instruction=UINT32_MAX;
@@ -15,6 +16,16 @@ struct NativeStrictAbiResult {
 };
 // Read actual final selected MIR, not a second call-classification pass.
 // Only the closed Linux x86-64 fixed direct scalar profile is admitted.
+struct NativeStrictAllocationAbiIdentity {
+    uint32_t function=UINT32_MAX,allocate=UINT32_MAX,release=UINT32_MAX;
+};
+// Only the exact finalized source-backed provider diagnostic route supplies
+// this numeric identity. Own entry only; never an outgoing call contract.
+struct NativeStrictExpectedProviderAbiIdentity {
+    uint32_t function=UINT32_MAX;
+};
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program&,uint32_t symbol,
-                                                const Function&);
+                                                const Function&,const NativeStrictAllocationAbiIdentity* allocation=nullptr,
+                                                const NativeStrictExpectedProviderAbiIdentity* provider=nullptr,
+                                                const NativeProgramCandidateAbiBoundary* candidate=nullptr);
 }

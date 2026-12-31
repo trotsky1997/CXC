@@ -1,7 +1,7 @@
 #include "native/object/coff_object.h"
 
 #include <algorithm>
-#include <fstream>
+#include "support/file_bytes.h"
 #include <limits>
 #include <map>
 #include <string>
@@ -454,17 +454,11 @@ bool decode_coff_object(const std::vector<uint8_t>& image, ObjectFile& out, std:
 
 bool read_coff_object(const std::string& path, ObjectFile& out, std::string& error)
 {
-    std::ifstream file(path.c_str(), std::ios::binary | std::ios::ate);
-    if (!file) return fail(error, "cannot open " + path);
-    const std::streamoff length = file.tellg();
-    if (length < 0 || static_cast<uint64_t>(length) > std::numeric_limits<uint32_t>::max() ||
-        static_cast<uint64_t>(length) > std::numeric_limits<size_t>::max() ||
-        static_cast<uint64_t>(length) > static_cast<uint64_t>(std::numeric_limits<std::streamsize>::max()))
-        return fail(error, "unsupported file size for " + path);
-    std::vector<uint8_t> image(static_cast<size_t>(length));
-    file.seekg(0, std::ios::beg);
-    if (!file || (length && !file.read(reinterpret_cast<char*>(image.data()), static_cast<std::streamsize>(length))))
-        return fail(error, "cannot read " + path);
+    std::vector<uint8_t> image;
+    const auto status=cxc::support::file_bytes::read(path.c_str(),image,std::numeric_limits<uint32_t>::max());
+    if(status==cxc::support::file_bytes::Status::open_failed)return fail(error,"cannot open "+path);
+    if(status==cxc::support::file_bytes::Status::size_failed)return fail(error,"unsupported file size for "+path);
+    if(status!=cxc::support::file_bytes::Status::ok)return fail(error,"cannot read "+path);
     ObjectFile decoded;
     if (!decode_coff_object(image, decoded, error))
     {

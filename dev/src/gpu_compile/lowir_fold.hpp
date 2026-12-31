@@ -35,6 +35,16 @@ struct LowirFoldResult {
 // Extracts independent integer literal binary operations. A missing value
 // means unsupported or ambiguous semantics; the body is never modified.
 LowirFoldPlan plan_lowir_folds(const lowir::FunctionBody& body);
+// Facts-only plan: stronger IR flags are not represented by the shared
+// scalar fold input. Keep only unflagged originally planned instructions.
+LowirFoldPlan plan_unflagged_lowir_folds(const lowir::FunctionBody& body);
+// The facts role owns the actual plan and the omitted binary ordinals.
+// Both retain original instruction order; no caller-owned bitmap/plan.
+struct LowirFoldFactsPlan {
+    LowirFoldPlan plan;
+    std::vector<lowir::InstId> skipped;
+};
+LowirFoldFactsPlan plan_lowir_fold_facts(const lowir::FunctionBody& body);
 LowirFoldResult fold_lowir(const LowirFoldPlan& plan, Device requested);
 LowirFoldResult fold_lowir(const lowir::FunctionBody& body, Device requested);
 

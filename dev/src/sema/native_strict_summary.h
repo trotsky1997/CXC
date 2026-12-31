@@ -23,6 +23,9 @@ struct NativeStrictSummarySet {
     std::vector<Edge> edges;
     std::unordered_map<std::string,uint32_t> external;
     std::unordered_map<uint32_t,uint32_t> ids;
+    // Temporary, exact imported entities from the current live semantic graph.
+    // Null preserves the ordinary S20 combined source contract.
+    const std::unordered_set<const FunctionEntity*>* admitted_module_bindings=nullptr;
     size_t units=0,cross_edges=0,reuses=0,borrow_params=0,borrow_args=0,borrow_forward=0,borrow_reads=0;
     static uint8_t type_tag(const Type* t,bool result=false) {
         if(!t || t->dependence==2 || t->target!=target_model::Target::Linux)return 255;
@@ -60,7 +63,7 @@ struct NativeStrictSummarySet {
     }
     bool match_external(const FunctionEntity& f,const SemanticGraph& graph) const {
         std::string name; Signature sig;
-        if(f.defined||!external_name(f,graph,name)||!signature(f,sig))return false;
+        if((admitted_module_bindings&&!admitted_module_bindings->count(&f))||f.defined||!external_name(f,graph,name)||!signature(f,sig))return false;
         auto it=external.find(name);
         return it!=external.end() && functions[it->second].signature==sig;
     }

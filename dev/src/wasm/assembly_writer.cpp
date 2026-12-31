@@ -1,8 +1,9 @@
 #include "wasm/object.h"
 
 #include <algorithm>
-#include <iomanip>
+#if __STDC_HOSTED__
 #include <locale>
+#endif
 #include <sstream>
 
 namespace wasm {
@@ -74,7 +75,10 @@ std::string floating(uint64_t bits, bool single)
 	const uint64_t mask = (uint64_t(1) << precision) - 1;
 	const uint64_t exponent = (bits >> precision) & (single ? 255 : 2047);
 	std::ostringstream out;
-	out.imbue(std::locale::classic());
+#if __STDC_HOSTED__
+    out.imbue(std::locale::classic());
+#endif
+    // The freestanding stream implements the classic locale directly.
 	if (exponent == (single ? 255u : 2047u))
 	{
 		if ((bits >> (single ? 31 : 63)) != 0)

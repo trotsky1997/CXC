@@ -8,6 +8,22 @@
 #endif
 #include "regex_execute.hpp"
 
+namespace cx::detail::regex {
+#if defined(CX_RT_NATIVE_REGEX)
+// String iterators in the selected SDK are char pointers. No incomplete
+// iterator concepts are exposed in std or used to accept other iterators.
+template<class I> concept pattern_position=std::is_same_v<I,char*>||std::is_same_v<I,const char*>;
+template<class I> concept match_position=pattern_position<I>;
+template<class I> using code_unit_t=typename std::iterator_traits<I>::value_type;
+template<class I> using difference_t=typename std::iterator_traits<I>::difference_type;
+#else
+template<class I> concept pattern_position=std::input_iterator<I>;
+template<class I> concept match_position=std::bidirectional_iterator<I>;
+template<class I> using code_unit_t=std::iter_value_t<I>;
+template<class I> using difference_t=std::iter_difference_t<I>;
+#endif
+}
+
 namespace std {
 template<class C>class regex_traits {
 public:
@@ -33,7 +49,11 @@ public:
 };
 
 template<class C,class Traits=regex_traits<C>>class basic_regex {
+#if defined(CX_RT_NATIVE_REGEX)
+    static_assert(is_same_v<C,char>,"selected regex supports char code units");
+#else
     static_assert(is_same_v<C,char>||is_same_v<C,wchar_t>,"native regex supports char and wchar_t code units");
+#endif
     static_assert(is_same_v<Traits,regex_traits<C>>,"native regex uses its classic traits profile");
     shared_ptr<const cx::detail::regex::program<C>> program_;
 public:
@@ -48,7 +68,7 @@ public:
     explicit basic_regex(const C* pattern,flag_type flags=ECMAScript){assign(pattern,flags);}
     basic_regex(const C* pattern,size_t size,flag_type flags=ECMAScript){assign(pattern,size,flags);}
     template<class T,class A>explicit basic_regex(const basic_string<C,T,A>& pattern,flag_type flags=ECMAScript){assign(pattern,flags);}
-    template<input_iterator I>basic_regex(I first,I last,flag_type flags=ECMAScript){assign(first,last,flags);}
+    template<cx::detail::regex::pattern_position I>basic_regex(I first,I last,flag_type flags=ECMAScript){assign(first,last,flags);}
     basic_regex(initializer_list<C> pattern,flag_type flags=ECMAScript){assign(pattern.begin(),pattern.end(),flags);}
     basic_regex& operator=(const C* pattern){return assign(pattern);}
     template<class T,class A>basic_regex& operator=(const basic_string<C,T,A>& pattern){return assign(pattern);}
@@ -60,7 +80,7 @@ public:
         regex_constants::error_type error;if(!__try_assign(basic_string_view<C>(pattern,size),error,flags))cx::detail::regex::fail(error);return *this;
     }
     template<class T,class A>basic_regex& assign(const basic_string<C,T,A>& pattern,flag_type flags=ECMAScript){return assign(pattern.data(),pattern.size(),flags);}
-    template<input_iterator I>basic_regex& assign(I first,I last,flag_type flags=ECMAScript){string_type text(first,last);return assign(text,flags);}
+    template<cx::detail::regex::pattern_position I>basic_regex& assign(I first,I last,flag_type flags=ECMAScript){string_type text(first,last);return assign(text,flags);}
     unsigned mark_count()const noexcept{return program_?static_cast<unsigned>(program_->groups):0;}
     flag_type flags()const noexcept{return program_?program_->flags:ECMAScript;}
     void swap(basic_regex& other)noexcept{program_.swap(other.program_);}
@@ -72,11 +92,13 @@ public:
 };
 template<class C,class T>void swap(basic_regex<C,T>& a,basic_regex<C,T>& b)noexcept{a.swap(b);}
 using regex=basic_regex<char>;
+#if !defined(CX_RT_NATIVE_REGEX)
 using wregex=basic_regex<wchar_t>;
+#endif
 
 template<class I>class sub_match:public pair<I,I> {
 public:
-    using value_type=iter_value_t<I>;using difference_type=iter_difference_t<I>;using iterator=I;using string_type=basic_string<value_type>;
+    using value_type=cx::detail::regex::code_unit_t<I>;using difference_type=cx::detail::regex::difference_t<I>;using iterator=I;using string_type=basic_string<value_type>;
     bool matched=false;
     sub_match()=default;
     difference_type length()const{return matched?std::distance(this->first,this->second):difference_type(0);}
@@ -99,8 +121,8 @@ template<class I,class Allocator=allocator<sub_match<I>>>class match_results {
 public:
     using value_type=sub_match<I>;using const_reference=const value_type&;using reference=const_reference;
     using const_iterator=typename vector<value_type>::const_iterator;using iterator=const_iterator;
-    using difference_type=iter_difference_t<I>;using size_type=size_t;using allocator_type=Allocator;
-    using char_type=iter_value_t<I>;using string_type=basic_string<char_type>;
+    using difference_type=cx::detail::regex::difference_t<I>;using size_type=size_t;using allocator_type=Allocator;
+    using char_type=cx::detail::regex::code_unit_t<I>;using string_type=basic_string<char_type>;
     explicit match_results(const Allocator& = {}){}
     bool ready()const noexcept{return ready_;}
     bool empty()const noexcept{return values_.empty();}
@@ -163,14 +185,20 @@ public:
     }
 };
 template<class I,class A>void swap(match_results<I,A>& a,match_results<I,A>& b)noexcept{a.swap(b);}
-using csub_match=sub_match<const char*>;using wcsub_match=sub_match<const wchar_t*>;
-using ssub_match=sub_match<string::const_iterator>;using wssub_match=sub_match<wstring::const_iterator>;
-using cmatch=match_results<const char*>;using wcmatch=match_results<const wchar_t*>;
-using smatch=match_results<string::const_iterator>;using wsmatch=match_results<wstring::const_iterator>;
+using csub_match=sub_match<const char*>;
+using ssub_match=sub_match<string::const_iterator>;
+using cmatch=match_results<const char*>;
+using smatch=match_results<string::const_iterator>;
+#if !defined(CX_RT_NATIVE_REGEX)
+using wcsub_match=sub_match<const wchar_t*>;
+using wssub_match=sub_match<wstring::const_iterator>;
+using wcmatch=match_results<const wchar_t*>;
+using wsmatch=match_results<wstring::const_iterator>;
+#endif
 }
 
 namespace cx::detail::regex {
-template<std::bidirectional_iterator I,class A,class C,class T>
+template<cx::detail::regex::match_position I,class A,class C,class T>
 std::expected<bool,error_type> match(I first,I last,std::match_results<I,A>& results,const std::basic_regex<C,T>& expression,bool full,match_flag_type flags){
     results.__reset(first,last);if(!expression.__program())return false;
     if(unsigned(flags)&~255u)return std::unexpected(error_ctype);
@@ -182,11 +210,11 @@ std::expected<bool,error_type> match(I first,I last,std::match_results<I,A>& res
 }
 }
 namespace std {
-template<bidirectional_iterator I,class A,class C,class T>
+template<cx::detail::regex::match_position I,class A,class C,class T>
 bool regex_match(I first,I last,match_results<I,A>& result,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){
     auto matched=cx::detail::regex::match(first,last,result,expression,true,flags);if(!matched)cx::detail::regex::fail(matched.error());return *matched;
 }
-template<bidirectional_iterator I,class C,class T>
+template<cx::detail::regex::match_position I,class C,class T>
 bool regex_match(I first,I last,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){match_results<I> result;return regex_match(first,last,result,expression,flags);}
 template<class C,class A,class T>
 bool regex_match(const C* text,match_results<const C*,A>& result,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){return regex_match(text,text+char_traits<C>::length(text),result,expression,flags);}
@@ -198,11 +226,11 @@ template<class C,class ST,class SA,class T>
 bool regex_match(const basic_string<C,ST,SA>& text,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){return regex_match(text.begin(),text.end(),expression,flags);}
 template<class C,class ST,class SA,class A,class T>
 bool regex_match(basic_string<C,ST,SA>&&,match_results<typename basic_string<C,ST,SA>::const_iterator,A>&,const basic_regex<C,T>&,regex_constants::match_flag_type=regex_constants::match_default)=delete;
-template<bidirectional_iterator I,class A,class C,class T>
+template<cx::detail::regex::match_position I,class A,class C,class T>
 bool regex_search(I first,I last,match_results<I,A>& result,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){
     auto matched=cx::detail::regex::match(first,last,result,expression,false,flags);if(!matched)cx::detail::regex::fail(matched.error());return *matched;
 }
-template<bidirectional_iterator I,class C,class T>
+template<cx::detail::regex::match_position I,class C,class T>
 bool regex_search(I first,I last,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){match_results<I> result;return regex_search(first,last,result,expression,flags);}
 template<class C,class A,class T>
 bool regex_search(const C* text,match_results<const C*,A>& result,const basic_regex<C,T>& expression,regex_constants::match_flag_type flags=regex_constants::match_default){return regex_search(text,text+char_traits<C>::length(text),result,expression,flags);}
@@ -221,9 +249,9 @@ std::expected<std::basic_regex<C>,std::regex_constants::error_type> try_compile(
     std::basic_regex<C> result;std::regex_constants::error_type error;
     if(!result.__try_assign(pattern,error,flags,budget))return std::unexpected(error);return result;
 }
-template<std::bidirectional_iterator I,class A,class C,class T>
+template<cx::detail::regex::match_position I,class A,class C,class T>
 auto try_match(I first,I last,std::match_results<I,A>& result,const std::basic_regex<C,T>& expression,std::regex_constants::match_flag_type flags=std::regex_constants::match_default){return cx::detail::regex::match(first,last,result,expression,true,flags);}
-template<std::bidirectional_iterator I,class A,class C,class T>
+template<cx::detail::regex::match_position I,class A,class C,class T>
 auto try_search(I first,I last,std::match_results<I,A>& result,const std::basic_regex<C,T>& expression,std::regex_constants::match_flag_type flags=std::regex_constants::match_default){return cx::detail::regex::match(first,last,result,expression,false,flags);}
 }
 #include "regex_iteration.hpp"

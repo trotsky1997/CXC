@@ -1,3 +1,4 @@
+#include "sema/ordinary_module_events.h"
 #include "sema/analyzer.h"
 
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include "sema/aggregates.h"
 #include "sema/constant_interpreter.h"
 #include "sema/instantiation_context.h"
+#include "sema/pretty_function.h"
 #include "support/small_list.h"
 
 // Class object construction and destruction for the non-polymorphic object
@@ -990,7 +992,10 @@ LookupResult Analyzer::global_allocation_functions(const Identifier* key)
 	// <new>'s operator new); elsewhere those declared before (3.4.1p7: a
 	// non-template class member's noexcept-specification, evaluated
 	// later).
-	if (lexical_limit_)
+	// The allocation operators reachable in an imported template's
+	// definition may be private to that provider. A lookup in just
+	// the current namespace view would drop those candidates.
+	if (lexical_limit_ || (ordinary_module_ && names_.limit() <= ordinary_module_->last_closed_ordinal))
 		return names_.qualified(graph_.global, key, LookupFilter::Ordinary);
 	const uint32_t limit = names_.limit();
 	names_.set_limit(NameLookup::kNoLimit);
@@ -1182,7 +1187,7 @@ FunctionEntity* Analyzer::value_initialize(ClassEntity* entity, uint32_t locatio
 }
 
 FunctionEntity* Analyzer::initialize_class(ClassEntity* entity, const Type* type, const syntax::Initializer& init,
-	Scope* scope, uint32_t location, bool complete_object)
+	Scope* scope, uint32_t location, bool complete_object, bool finite_parenthesized)
 {
 	// 8.5p16 for a class object.
 	expression_scope_ = scope;
@@ -1325,6 +1330,22 @@ FunctionEntity* Analyzer::initialize_class(ClassEntity* entity, const Type* type
 			if (failed())
 				return nullptr;
 		}
+        // C++20 direct aggregate initialization follows real constructor
+        // selection, not a brace-list substitution. Only callers with an
+        // actual finite ordinary local/imaginary trait route opt in.
+        // C++20 [dcl.init.aggr] excludes user-declared constructors,
+        // including nonexplicit first-declaration =delete/=default. The
+        // existing aggregate flag predates that edition; inherited
+        // constructors are already excluded by IsAggregateClass.
+        if(finite_parenthesized&&cxx20_&&!entity->user_declared_constructor&&IsAggregateClass(entity)) {
+            const bool aggregate=parenthesized_aggregate(entity,init.arguments,scope);
+            if(failed())return nullptr;
+            expression_scope_=scope;
+            if(aggregate) {
+                initialize_flat_parenthesized_aggregate(entity,type,init,scope,location);
+                return nullptr;
+            }
+        }
 		return direct_initialization(entity, init.arguments, location, complete_object);
 	}
 	if (init.kind != syntax::InitializerKind::Assign)
@@ -1493,6 +1514,197 @@ bool Analyzer::parenthesized_aggregate(ClassEntity* entity, const syntax::Slice<
 	return resolution == Resolution::NoViable;
 }
 
+void Analyzer::initialize_flat_parenthesized_aggregate(
+    ClassEntity* entity,const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location)
+{
+    // [dcl.init.general]: each supplied aggregate element is copy-
+    // initialized, in sequence; omitted elements use their default
+    // member initializer or value-initialization. This finite route has
+    // ordinary scalar and class members. Omitted elements reuse the aggregate
+    // default-member analysis and lowering, in declaration order.
+    // No brace elision, reference lifetime extension, or narrowing rule.
+    // These observers only read existing facts on the hard-error
+    // routes below. Never complete/lay out a class to print a note.
+    const auto imaginary_trait=[&]() {
+        if(unevaluated_==0||soft_substitution_==0||init.arguments.empty())return false;
+        for(const auto* argument:init.arguments) {
+            if(!argument||argument->kind!=syntax::ExprKind::BuiltinTrait||!argument->facts||
+               static_cast<const syntax::BuiltinTraitExpr*>(argument)->trait!=GnuTrait::Declval)
+                return false;
+        }
+        return true;
+    };
+    const auto trait_context=[&]() {
+        std::string note="parenthesized aggregate trait context: target=";
+        note+=PrettyConstructionDiagnosticType(type);
+        note+="; category=";
+        note+=entity->key==TokenKind::KW_UNION?"union":entity->key==TokenKind::KW_STRUCT?"struct":"class";
+        note+="; memberCount="+std::to_string(entity->member_count);
+        note+="; argumentCount="+std::to_string(init.arguments.size);
+        return note;
+    };
+    const auto append_arguments=[&](std::string& note) {
+        const uint32_t shown=init.arguments.size>8?8:init.arguments.size;
+        for(uint32_t i=0;i<shown;++i) {
+            const auto* argument=static_cast<const syntax::BuiltinTraitExpr*>(init.arguments[i]);
+            note+="; arg["+std::to_string(i)+"] requested=";
+            note+=PrettyConstructionDiagnosticType(argument->type);
+            note+="; expression=";
+            note+=PrettyConstructionDiagnosticType(argument->facts->type);
+            note+="; valueCategory=";
+            switch(argument->facts->category) {
+            case ValueCategory::LValue:note+="lvalue";break;
+            case ValueCategory::XValue:note+="xvalue";break;
+            case ValueCategory::PRValue:note+="prvalue";break;
+            }
+        }
+        if(shown<init.arguments.size)note+="; omittedArguments="+std::to_string(init.arguments.size-shown);
+    };
+    const auto field_error=[&](const DataMember* member,uint32_t index,bool structural) {
+        const char* message="Native parenthesized aggregate requires ordinary public nonoverlapping scalar or class fields";
+        if(imaginary_trait()) {
+            std::string note=trait_context();
+            const Entity* variable=member->variable;
+            const Type* field=variable?variable->type:nullptr;
+            note+="; fieldIndex="+std::to_string(index);
+            note+="; fieldOrdinal="+std::to_string(member->ordinal);
+            note+="; fieldName=";
+            if(variable&&variable->name&&variable->name->spelling&&variable->name->length<=64)
+                note+=std::string(variable->name->spelling,variable->name->length);
+            else note+="<name unavailable>";
+            note+="; fieldType="+PrettyConstructionDiagnosticType(field);
+            note+="; fieldAccess=";
+            switch(member->access) {
+            case Access::Public:note+="public";break;
+            case Access::Protected:note+="protected";break;
+            case Access::Private:note+="private";break;
+            }
+            note+="; bitField=";note+=member->bit_field?"true":"false";
+            if(member->bit_field)note+="; bitWidth="+std::to_string(member->width);
+            note+="; overlapping=";note+=member->overlapping?"true":"false";
+            note+="; packed=";note+=member->packed?"true":"false";
+            note+="; fieldOffsetBits=";
+            if(entity->layout==FactState::Done)note+=std::to_string(member->offset);
+            else note+="unavailable (layout not done)";
+            note+="; unsupportedField=";
+            if(structural) {
+                if(!variable)note+="missing-variable,";
+                else if(variable->kind!=EntityKind::Variable)note+="non-variable,";
+                if(member->bit_field)note+="bit-field,";
+                if(member->overlapping)note+="overlapping,";
+                if(member->packed)note+="packed,";
+                if(member->access!=Access::Public)note+="nonpublic,";
+            } else {
+                if(!field)note+="missing-type,";
+                else {
+                    if(field->kind!=TypeKind::Fundamental)note+="nonfundamental,";
+                    else if(!IsArithmetic(field))note+="nonarithmetic,";
+                    if(field->is_reference())note+="reference,";
+                    if(field->cv&kAtomic)note+="atomic,";
+                    if(field->cv&kVolatile)note+="volatile,";
+                }
+                if(!variable->name)note+="unnamed,";
+            }
+            append_arguments(note);
+            throw SemanticError(location!=0?location:substitution_location_,message,note);
+        }
+        error(location,message);
+    };
+    if(entity->key==TokenKind::KW_UNION||entity->bases||entity->dynamic||
+       !entity->member_count||entity->member_count>64) {
+        // Diagnostic context only: the existing hard unsupported result
+        // remains hard. Select only the actual imaginary trait operands
+        // (synthetic declval in a soft, unevaluated initialization).
+        const bool imaginary=imaginary_trait();
+        // The actual constructor selection above found no viable
+        // constructor. [dcl.init.general]: more expressions than
+        // aggregate elements makes this imaginary initialization
+        // ill-formed; [meta.unary.prop] observes that immediate failure.
+        // A complete unbased nonunion aggregate with no data members
+        // has exactly zero elements. Keep all other unsupported shapes
+        // and ordinary runtime initialization on their prior hard route.
+        if(imaginary&&entity->complete&&entity->key!=TokenKind::KW_UNION&&
+           !entity->bases&&!entity->base_count&&!entity->dynamic&&
+           !entity->member_count&&!entity->members&&!entity->user_declared_constructor&&
+           IsAggregateClass(entity)) {
+            substitution_error(location,"too many parenthesized initializers for the aggregate");
+            return;
+        }
+        if(imaginary) {
+            std::string note=trait_context();
+            note+="; unsupportedShape=";
+            if(entity->key==TokenKind::KW_UNION)note+="union,";
+            if(entity->bases)note+="bases,";
+            if(entity->dynamic)note+="dynamic,";
+            if(!entity->member_count)note+="zero-members,";
+            if(entity->member_count>64)note+="over-64-members,";
+            append_arguments(note);
+            throw SemanticError(location!=0?location:substitution_location_,
+                "Native parenthesized aggregate requires 1 to 64 direct aggregate members",note);
+        }
+        error(location,"Native parenthesized aggregate requires 1 to 64 direct aggregate members");
+    }
+    if(init.arguments.size>entity->member_count) {
+        substitution_error(location,"too many parenthesized initializers for the aggregate");return;
+    }
+    // Retain only the successfully typed actual arguments for the existing
+    // ordinary aggregate field-store sequence. Do not change written syntax.
+    auto* list=static_cast<syntax::BracedInitList*>(arena_.allocate(sizeof(syntax::BracedInitList),alignof(syntax::BracedInitList)));
+    *list=syntax::BracedInitList();
+    list->kind=syntax::ExprKind::BracedInit;list->location=location;list->elements=init.arguments;
+    uint32_t count=0;
+    for(const auto* member=entity->members;member;member=member->next) {
+        if(!member->variable||member->variable->kind!=EntityKind::Variable||
+           member->bit_field||member->overlapping||member->packed||member->access!=Access::Public)
+            field_error(member,count,true);
+        const auto* variable=static_cast<const VariableEntity*>(member->variable);
+        const auto* field=variable->type;
+        ClassEntity* object=field&&field->unqualified->kind==TypeKind::Class?ObjectClass(field):nullptr;
+        if(!field||(!IsScalar(field)&&!object)||field->kind==TypeKind::MemberPointer||field->is_reference()||
+           (field->cv&(kAtomic|kVolatile))||!variable->name)
+            field_error(member,count,false);
+        // A supplied expression suppresses the declaration's initializer,
+        // including deferred template instantiation and its throwing effects.
+        if(count>=init.arguments.size) {
+            if(!aggregate_default_member(member)&&object)
+                value_initialize(object,location);
+            if(failed())return;
+        } else if(object) {
+            // Exactly one expression copy-initializes this class member.
+            // The existing aggregate path records conversions and the
+            // selected copy/move operation for both traits and lowering.
+            if(!init.arguments[count]||init.arguments[count]->kind==syntax::ExprKind::BracedInit)
+                error(location,"Native parenthesized aggregate requires expression initializers");
+            uint32_t next=count;
+            const auto* saved=aggregate_arguments_;
+            aggregate_arguments_=list;
+            aggregate_element(*list,next,field,scope);
+            aggregate_arguments_=saved;
+            if(failed())return;
+            if(next!=count+1)error(location,"parenthesized class member consumed the wrong number of operands");
+        } else {
+            const auto* expression=init.arguments[count];
+            if(!expression||expression->kind==syntax::ExprKind::BracedInit)
+                error(location,"Native parenthesized aggregate requires expression initializers");
+            const auto* facts=expression->facts?expression->facts:typed(*expression,scope);
+            if(!facts)return;
+            const auto* source=facts->type;
+            const auto* sequence=convert(*expression,field,false);
+            if(!sequence||failed())return;
+            if(!source||!IsScalar(source)||source->kind==TypeKind::MemberPointer||
+               sequence->form!=ConversionForm::Standard||sequence->constructor||sequence->argument||sequence->after||
+               sequence->ambiguous||!sequence->result||!sequence->result->unqualified||
+               sequence->result->unqualified->canonical!=field->unqualified->canonical)
+                error(location,"Native parenthesized aggregate supports standard scalar field conversions only");
+        }
+        ++count;
+    }
+    if(count!=entity->member_count)
+        error(location,"Native parenthesized aggregate member extent mismatch");
+    new_facts(*list,type->unqualified,ValueCategory::PRValue);
+    init.parenthesized_aggregate=list;
+}
+
 bool Analyzer::same_class_source(const ClassEntity* entity, const syntax::Expr& source)
 {
 	// An expression of the class or of a class derived from it (8.5p16:
@@ -1591,8 +1803,55 @@ FunctionEntity* Analyzer::initialize_decomposition_array(
 	return constructor;
 }
 
+bool Analyzer::initialize_parenthesized_scalar_array(
+    const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location)
+{
+    // C++20 [dcl.init.general]: parenthesized array elements are
+    // copy-initialized, in order; omitted arithmetic elements are value-
+    // initialized to zero. Keep this bounded source/ordinary lowering
+    // path separate from brace narrowing, class/array nesting and strings.
+    if(c_source_||!cxx20_||!type||type->kind!=TypeKind::Array||init.kind!=syntax::InitializerKind::Parenthesized||
+       init.arguments.empty()||!type->element||type->element->kind!=TypeKind::Fundamental||!IsArithmetic(type->element))return false;
+    if(init.arguments.size==1) {
+        // Preserve the existing single character-array string initializer
+        // even when its extent lies outside this new finite path.
+        const auto* single=WithoutParentheses(init.arguments[0]);
+        if(single->kind==syntax::ExprKind::Literal) {
+            const auto* f=typed(*init.arguments[0],scope);
+            if(!f)return true;
+            if(f->type&&f->type->kind==TypeKind::Array&&(f->flags&kUserLiteral)==0)return false;
+        }
+    }
+    if(!type->has_array_bound()||!type->bound||type->runtime_array())
+        error(location,"Native parenthesized scalar array initialization requires a known positive bound");
+    if(init.arguments.size>type->bound) {
+        substitution_error(location,"too many parenthesized initializers for the array");return true;
+    }
+    // Bound the explicit per-element ordinary lowering work just as the
+    // existing bounded scalar array object route does; do not return a
+    // false semantic predicate for an otherwise potentially valid shape.
+    if(type->bound>64)error(location,"Native parenthesized scalar array initialization exceeds bounded extent 64");
+    for(const auto* expression:init.arguments) {
+        if(!expression||expression->kind==syntax::ExprKind::BracedInit)
+            error(location,"Native parenthesized scalar array requires expression initializers");
+        const auto* facts=expression->facts?expression->facts:typed(*expression,scope);
+        if(!facts)return true;
+        const auto* source=facts->type;
+        // Actual copy-initialization, not a recursive direct construction.
+        // An explicit-only conversion is an actual failed substitution.
+        const auto* sequence=convert(*expression,type->element,false);
+        if(!sequence||failed())return true;
+        if(!source||source->kind!=TypeKind::Fundamental||!IsArithmetic(source)||
+           sequence->form!=ConversionForm::Standard||sequence->constructor||sequence->argument||sequence->after||
+           sequence->ambiguous||!sequence->result||!sequence->result->unqualified||
+           sequence->result->unqualified->canonical!=type->element->unqualified->canonical)
+            error(location,"Native parenthesized scalar array supports standard arithmetic element conversions only");
+    }
+    return true;
+}
+
 FunctionEntity* Analyzer::initialize_object(
-	const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location)
+	const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location, bool finite_parenthesized)
 {
 	// 8.5: an object (or reference) of `type` from its initializer; the
 	// constructor a class object runs is returned.
@@ -1600,7 +1859,7 @@ FunctionEntity* Analyzer::initialize_object(
 		return initialize_decomposition_array(type, init, scope, location);
 	if (!c_source_ && !type->is_reference() && type->kind != TypeKind::Array)
 		if (ClassEntity* entity = ObjectClass(type))
-			return initialize_class(entity, type, init, scope, location);
+			return initialize_class(entity, type, init, scope, location,true,finite_parenthesized);
 	const syntax::Expr* single = nullptr;
 	bool direct = false;
 	switch (init.kind)

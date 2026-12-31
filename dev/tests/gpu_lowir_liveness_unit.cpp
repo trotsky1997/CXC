@@ -14,6 +14,24 @@ template<class T> void require(const T& value)
     if (!static_cast<bool>(value)) std::abort();
 }
 
+// Compare the existing expected rows without depending on a general vector
+// relational operator in the selected finite Native SDK.
+using Ids = std::vector<std::uint32_t>;
+bool same_ids(const Ids& a, const Ids& b)
+{
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+bool same_rows(const std::vector<Ids>& a, const std::vector<Ids>& b)
+{
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (!same_ids(a[i], b[i])) return false;
+    return true;
+}
+
 lowir::NameId name(lowir::Program& p, const char* text)
 {
     return p.names.intern(text, static_cast<std::uint32_t>(std::strlen(text)));
@@ -91,12 +109,12 @@ void branch_loop_phi()
     const auto result = analyze_lowir_liveness(body, Device::cpu, 64);
     require(result);
     require(result.used == Device::cpu && result.value.rounds > 0);
-    require((result.value.block_ids == std::vector<lowir::BlockId>{entry, right, left, merge, loop, exit}));
+    require(same_ids(result.value.block_ids, {entry, right, left, merge, loop, exit}));
     using Set = std::vector<lowir::TempId>;
-    const std::vector<Set> expected_in = {{0}, {}, {}, {}, {0}, {carried}};
-    const std::vector<Set> expected_out = {{0}, {}, {x}, {merged}, {0, carried}, {}};
-    require(result.value.live_in == expected_in);
-    require(result.value.live_out == expected_out);
+    const std::vector<Set> expected_in = {{0}, {0}, {0}, {0}, {0}, {carried}};
+    const std::vector<Set> expected_out = {{0}, {0}, {0, x}, {0, merged}, {0, carried}, {}};
+    require(same_rows(result.value.live_in, expected_in));
+    require(same_rows(result.value.live_out, expected_out));
     const auto limited = analyze_lowir_liveness(body, Device::cpu, 0);
     require(!limited && !limited.error.empty());
 }
@@ -129,9 +147,36 @@ void slices_and_kills()
     const auto result = analyze_lowir_liveness(body, Device::cpu, 256);
     require(result);
     require(result.value.live_in[0].empty());
-    require(result.value.live_out[0] == temps);
-    require(result.value.live_in[1] == temps);
+    require(same_ids(result.value.live_out[0], temps));
+    require(same_ids(result.value.live_in[1], temps));
     require(result.value.live_out[1].empty());
+    // Actual synchronous CPU waves: exit generation, edge propagation,
+    // and final unchanged entry transfer killed by the definitions.
+    require(result.value.rounds == 3);
+    const auto limited = analyze_lowir_liveness(body, Device::cpu, 2);
+    require(!limited && !limited.error.empty());
+}
+
+void zero_temp_slice()
+{
+    lowir::Program p;
+    const auto symbol = make_function(p, false);
+    lowir::FunctionBuilder b(p, symbol);
+    const auto entry = b.add_block(name(p, "entry"));
+    b.place_block(entry);
+    b.set_insertion_block(entry);
+    const auto i32 = lowir::Type::scalar(lowir::TypeKind::I32);
+    b.ret(i32, b.integer(0));
+    b.finish();
+    const auto& body = *p.functions[p.symbols[symbol].detail].body;
+    require(body.temps.empty());
+    const auto result = analyze_lowir_liveness(body, Device::cpu, 1);
+    require(result && result.used == Device::cpu && result.value.rounds == 1);
+    require(same_ids(result.value.block_ids, {entry}));
+    require(result.value.live_in.size() == 1 && result.value.live_in[0].empty());
+    require(result.value.live_out.size() == 1 && result.value.live_out[0].empty());
+    const auto limited = analyze_lowir_liveness(body, Device::cpu, 0);
+    require(!limited && !limited.error.empty());
 }
 
 void indirect_rejected()
@@ -154,5 +199,6 @@ int main()
 {
     branch_loop_phi();
     slices_and_kills();
+    zero_temp_slice();
     indirect_rejected();
 }

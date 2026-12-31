@@ -39,7 +39,7 @@ def main():
         meta.write_bytes(data)
         include=sysroot/"usr/include";include.mkdir(parents=True)
         lib=sysroot/"usr/lib";lib.mkdir(parents=True)
-        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring"):
+        for name in ("limits.h","stdint.h","stddef.h","string.h","climits","cstdint","cstddef","cstring","float.h","cfloat"):
             shutil.copyfile(installed/"sysroot/usr/include"/name,include/name)
         runtime=lib/"libcxrt-minimal.a"
         shutil.copyfile(installed/"sysroot/usr/lib/libcxrt-minimal.a",runtime)
@@ -65,7 +65,7 @@ def main():
             assert doc["work"]["manifestBytes"]==len(meta.read_bytes()) and doc["work"]["driverBytes"]==64,doc
             assert doc["components"]["headers"]["available"] and doc["components"]["headers"]["path"]==str(include),doc
             assert doc["components"]["libraries"]["available"],doc
-            assert doc["work"]["headerFiles"]==8 and doc["work"]["archiveMembers"]==2 and doc["work"]["archiveBytes"]==runtime.stat().st_size,doc
+            assert doc["work"]["headerFiles"]==10 and doc["work"]["archiveMembers"]==2 and doc["work"]["archiveBytes"]==runtime.stat().st_size,doc
             assert doc["work"].get("headerBytes",0)==0,doc
             results[label]["actual"]=doc
             print(label+" PASS")
@@ -96,7 +96,13 @@ def main():
         wrong=json.loads(data);wrong["files"]["bin/cxc"]["kind"]="hosted-driver"
         meta.write_text(json.dumps(wrong))
         run("wrong-driver-kind",error="native SDK component kind mismatch: bin/cxc")
-        meta.write_bytes(b" "*16385)
+        for size in (16383,16384,16385,20479,20480,20481):
+            assert len(data)<=size
+            meta.write_bytes(data.ljust(size))
+            run(f"manifest-{size}")
+        meta.write_bytes(data.ljust(32*1024))
+        run("manifest-at-limit")
+        meta.write_bytes(data.ljust(32*1024+1))
         run("manifest-too-large",error="manifest exceeds its bounded size")
         meta.write_bytes(MANIFEST)
         run("old-driver-only-incomplete",error="native SDK files are missing required components")

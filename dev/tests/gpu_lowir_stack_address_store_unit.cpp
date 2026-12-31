@@ -1,6 +1,7 @@
 #include "gpu_compile/lowir_stack_address_store.hpp"
 
 #include <cassert>
+#include <utility>
 
 namespace {
 using namespace cxc::gpu_compile;
@@ -96,6 +97,63 @@ void only_stored_pointer_values()
     body.temps[0].type = lowir::Type{};
     assert(lowir_stack_address_stores(body, origins).empty());
 }
+void reverse_and_equal_metadata()
+{
+    constexpr lowir::InstId count = 70;
+    lowir::FunctionBody body;
+    body.temps.resize(2 * count);
+    for (auto& t : body.temps) t.type = body.pointer_type();
+    body.slots.resize(2);
+    body.instructions.resize(count);
+    body.blocks.resize(1);
+    body.layout = {0, 0}; // Duplicate placement must not duplicate rows.
+    body.blocks[0].first = count - 1;
+    body.blocks[0].last = 0;
+    LowirPointerOrigins origins;
+    for (lowir::InstId i = 0; i < count; ++i) {
+        auto& inst = body.instructions[i];
+        inst.op = lowir::Opcode::Store;
+        inst.next = i ? i - 1 : lowir::kNoId;
+        body.locations.push_back({i + 1, i + 100, i + 7, i + 10});
+        inst.location = i + 1;
+        inst.ops[0] = temp(2 * i);
+        inst.ops[1] = temp(2 * i + 1);
+        // Actual supplied advisory origin rows are in ascending TempId.
+        // Their member order is reversed, with duplicate equal globals.
+        LowirPointerOriginRow value;
+        value.temp = 2 * i;
+        value.origins = {{PointerOriginKind::slot, 1}, {PointerOriginKind::slot, 0}};
+        origins.rows.push_back(std::move(value));
+        LowirPointerOriginRow address;
+        address.temp = 2 * i + 1;
+        address.unknown = true;
+        address.origins = {{PointerOriginKind::global, 9}, {PointerOriginKind::global, 5},
+                           {PointerOriginKind::global, 5}};
+        origins.rows.push_back(std::move(address));
+    }
+    const auto rows = lowir_stack_address_stores(body, origins);
+    assert(rows.size() == count * 8);
+    for (lowir::InstId i = 0; i < count; ++i) {
+        for (lowir::SlotId slot = 0; slot < 2; ++slot) {
+            for (unsigned k = 0; k < 4; ++k) {
+                const auto& r = rows[i * 8 + slot * 4 + k];
+                assert(r.instruction == i && r.slot == slot);
+                assert(r.value_temp == 2 * i && r.address_temp == 2 * i + 1);
+                assert(!r.definite_slot_origin);
+                assert(r.location.file == i + 1 && r.location.line == i + 100 &&
+                       r.location.column == i + 7 && r.location.scope == i + 10);
+                if (k < 3) {
+                    assert(r.destination == StackAddressStoreDestination::global);
+                    assert(r.symbol == (k < 2 ? 5u : 9u));
+                } else {
+                    assert(r.destination == StackAddressStoreDestination::unknown);
+                    assert(r.symbol == lowir::kNoId);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -103,4 +161,5 @@ int main()
     global_and_unknown_destinations();
     mixed_and_missing_origins();
     only_stored_pointer_values();
+    reverse_and_equal_metadata();
 }

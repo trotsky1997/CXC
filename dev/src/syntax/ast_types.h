@@ -197,7 +197,9 @@ enum class FunctionQualifierKind : uint8_t
 	Throw,
 	Virt,
 	TrailingReturn,
-	Requires
+	Requires,
+	Precondition,
+	Postcondition
 };
 
 // One suffix of a function declarator after its parameter clause, in
@@ -211,9 +213,10 @@ struct FunctionQualifier
 	// Noexcept with a parenthesized constant expression.
 	bool has_operand;
 	uint32_t location;
-	// Virt: `final` or `override`.
+	// Virt: `final` or `override`. Postcondition: optional result binding.
 	const Identifier* virt;
 	// Noexcept: its optional operand; Requires: its constraint-expression.
+	// Precondition or Postcondition: the contract predicate.
 	Expr* noexcept_operand;
 	// Throw: the dynamic-exception-specification's type-ids.
 	Slice<TypeId*> throw_types;
@@ -343,6 +346,9 @@ struct Initializer
 	Slice<Expr*> arguments;
 	// The typed operand for an element constructor.
 	mutable const Expr* array_element = nullptr;
+	// Typed, finite parenthesized aggregate plan. Original syntax stays
+	// Parenthesized; do not reuse it across template instantiations.
+	mutable const BracedInitList* parenthesized_aggregate = nullptr;
 };
 
 struct ParameterDeclaration

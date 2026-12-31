@@ -1,6 +1,7 @@
 #include "preprocess/lexer/char_classes.h"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace {
 

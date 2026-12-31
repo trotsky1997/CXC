@@ -1,4 +1,5 @@
 #include "native/asm/encoding.h"
+#include <algorithm>
 
 #include "native/asm/forms.h"
 #include "native/asm/control_forms.h"

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <signal.h>
+namespace std {
+using ::sig_atomic_t;
+using ::signal;
+using ::raise;
+}

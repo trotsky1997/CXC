@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "driver/native_output_transaction.h"
+#include "driver/native_grouped_expected_ownership.hpp"
 #include "support/json_string.h"
+#include "gpu_compile/native_strict_allocation_lifetime.hpp"
+#include "native/object/native_runtime_obligation_record.h"
+#include "sema/native_strict_allocation_source.h"
 #include <cstdint>
-#include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace driver {
@@ -15,14 +19,196 @@ struct NativeStrictDiagnostic {
 };
 
 struct NativeStrictReport {
+    bool provisional_runtime=false;
+    cxc::gpu_compile::NativeAllocationLifetimeIdentity provisional_allocation;
+    cxc::gpu_compile::NativeAllocationLifetimeLowir provisional_lowir;
+    native::NativeRuntimeAllocationRecord provisional_record;
+    uint32_t provisional_function_index=UINT32_MAX;
+    uint64_t provisional_extent=0;
+    std::size_t provisional_role_declarations=0;
+    bool provisional_machine=false;
     std::size_t functions = 0;
     unsigned cxx_edition = 0;
     std::size_t edition_feature_checks = 0;
     std::size_t loop_proof_checks = 0, control_transfer_checks = 0;
     std::size_t object_layout_checks=0, object_lifetime_checks=0, member_access_checks=0, object_call_checks=0;
+    std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;
+    std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
+    std::size_t mixed_union_value_regions=0,mixed_union_error_enum_regions=0,mixed_union_error_u64_regions=0,mixed_union_nested_projections=0;
+    std::size_t wide_record_layout_checks=0,wide_record_lifetime_checks=0,wide_record_enum_fields=0,wide_record_u64_fields=0,wide_record_reads=0,wide_record_writes=0,wide_record_enum_regions=0,wide_record_u64_regions=0;
     std::size_t object_memory_regions=0, object_field_reads=0, object_field_writes=0;
     std::size_t union_layout_checks=0,union_lifetime_checks=0,union_read_checks=0,union_write_checks=0,union_merge_checks=0,union_physical_regions=0;
     std::size_t byte_read_checks=0,byte_write_checks=0,byte_physical_regions=0;
+    std::size_t wide_comparisons=0,wide_subtractions=0,wide_lowir_comparisons=0,wide_lowir_subtractions=0;
+    std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
+    std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
+    std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
+    std::size_t type_only_selector_empty_primary_checks=0;
+    std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
+    std::size_t cv_composition_pattern_checks=0,cv_composition_forward_checks=0,cv_composition_concrete_checks=0,cv_composition_result_checks=0;
+    std::size_t unary_type_primary_checks=0,unary_type_partial_checks=0,unary_type_concrete_checks=0,unary_type_value_checks=0;
+    std::size_t unary_const_checks=0,unary_lvalue_checks=0,unary_rvalue_checks=0;
+    std::size_t unary_pointer_checks=0;
+    std::size_t pointer_delegate_pattern_checks=0,pointer_delegate_concrete_checks=0,pointer_delegate_cv_checks=0,pointer_delegate_impl_checks=0,pointer_delegate_value_checks=0;
+    std::size_t remove_pointer_pattern_checks=0,remove_pointer_forward_checks=0,remove_pointer_concrete_checks=0,remove_pointer_cv_checks=0,remove_pointer_predicate_checks=0,remove_pointer_impl_checks=0,remove_pointer_selector_checks=0,remove_pointer_result_checks=0;
+    std::size_t trivial_copy_pattern_checks=0,trivial_copy_concrete_checks=0,trivial_copy_fold_checks=0,trivial_copy_value_checks=0;
+    std::size_t trivial_copy_forward_pattern_checks=0,trivial_copy_forward_value_checks=0,trivial_copy_forward_fold_checks=0,trivial_copy_forward_member_checks=0;
+    std::size_t expected_alternative_pattern_checks=0,expected_alternative_concrete_checks=0,expected_alternative_assert_checks=0,expected_alternative_value_checks=0;
+    std::size_t expected_alternative_assert_demands=0,expected_alternative_value_demands=0;
+    std::size_t expected_alternative_assert_consumed=0,expected_alternative_value_consumed=0;
+    std::size_t expected_primary_constraint_observations=0,expected_primary_constraint_value_sites=0,expected_primary_constraint_error_sites=0;
+    std::size_t expected_primary_constraint_complete_suffixes=0,expected_primary_constraint_new_demands=0,expected_primary_constraint_new_selected=0,expected_primary_constraint_new_other=0;
+    std::size_t expected_primary_constraint_prior_demands=0,expected_primary_constraint_prior_storage_reads=0,expected_primary_constraint_final_demands=0,expected_primary_constraint_final_storage_reads=0;
+    std::size_t expected_primary_constraint_value_new_selected=0,expected_primary_constraint_error_new_selected=0;
+    std::size_t expected_primary_constraint_value_final_demands=0,expected_primary_constraint_error_final_demands=0;
+    std::size_t expected_primary_constraint_linked_unexpected_prior=0,expected_primary_constraint_linked_unexpected_error=0;
+    std::size_t expected_primary_constraint_consumed=0,expected_primary_constraint_remaining=0;
+    std::size_t expected_primary_constraint_value_consumed=0,expected_primary_constraint_error_consumed=0;
+    std::size_t expected_return_source_rows=0,expected_return_source_enrollments=0,expected_return_source_errors=0,expected_return_source_values=0;
+    std::size_t expected_caller_source_rows=0,expected_caller_source_enrollments=0,expected_caller_source_reads=0,expected_source_pending=0;
+    std::size_t expected_provider_unexpected_primaries=0,expected_provider_unexpected_guides=0,expected_provider_unexpected_selections=0;
+    std::size_t expected_provider_primary_declarations=0,expected_provider_primary_constraints=0;
+    std::size_t expected_provider_void_forward_observed=0,expected_provider_void_forward_declarations=0;
+    std::size_t expected_provider_declaration_aliases=0,expected_provider_alias_prototypes=0;
+    std::size_t expected_provider_identity_assertions=0;
+    std::size_t expected_provider_layout_objects=0,expected_provider_layout_queries=0;
+    std::size_t expected_provider_source_functions=0,expected_provider_source_returns=0,expected_provider_source_errors=0,expected_provider_source_values=0;
+    // Diagnostic-only backend outcome, not a validated physical proof.
+    std::size_t expected_provider_selection_sealed=0,expected_provider_selection_structural=0,
+        expected_provider_selection_attempts=0,expected_provider_selection_completed=0,
+        expected_provider_selection_refused=0,expected_provider_selection_mir_instructions=0,
+        expected_provider_selection_retained=0,expected_provider_selection_pruned=0,
+        expected_provider_selection_own_abi_entries=0;
+    // Diagnostic machine observations only; final machine/object flags stay false.
+    std::size_t expected_provider_generic_machine_functions=0,expected_provider_generic_machine_instructions=0,
+        expected_provider_generic_machine_bytes=0,expected_provider_generic_machine_branches=0,
+        expected_provider_generic_machine_relocations=0,expected_provider_generic_machine_sections=0,
+        expected_provider_generic_machine_symbols=0;
+    std::size_t expected_provider_exact_machine_functions=0,expected_provider_exact_machine_instructions=0,
+        expected_provider_exact_machine_bytes=0,expected_provider_exact_machine_stores=0,
+        expected_provider_exact_machine_returns=0;
+    // In-memory placed and decoded layout observations only.
+    std::size_t expected_provider_placed_layout_objects=0,expected_provider_placed_layout_items=0,
+        expected_provider_placed_layout_bytes=0,expected_provider_placed_layout_alignment=0;
+    std::size_t expected_provider_decoded_layout_objects=0,expected_provider_decoded_layout_items=0,
+        expected_provider_decoded_layout_bytes=0,expected_provider_decoded_layout_alignment=0;
+    std::size_t expected_provider_diagnostic_elf_roundtrips=0,expected_provider_diagnostic_elf_bytes=0;
+    // Diagnostic provider-local normal full-expression/cleanup observation.
+    std::size_t expected_provider_lifetime_closures=0,expected_provider_lifetime_destructors=0,
+        expected_provider_lifetime_returns=0,expected_provider_lifetime_regions=0,
+        expected_provider_lifetime_materialized=0,expected_provider_lifetime_cleanup_entries=0;
+    bool expected_provider_preopt_pending=false;
+    std::size_t expected_provider_preopt_functions=0,expected_provider_preopt_data_objects=0,
+        expected_provider_preopt_data_items=0,expected_provider_preopt_data_bytes=0,expected_provider_preopt_data_alignment=0;
+    std::size_t expected_provider_preopt_return_functions=0,expected_provider_preopt_return_regions=0,
+        expected_provider_preopt_return_instructions=0,expected_provider_preopt_return_uses=0,
+        expected_provider_preopt_return_cfg_blocks=0,expected_provider_preopt_return_errors=0,expected_provider_preopt_return_values=0;
+    std::size_t unexpected_constraint_observations=0,unexpected_constraint_complete_suffixes=0,unexpected_constraint_new_demands=0,unexpected_constraint_new_selected=0,unexpected_constraint_new_other=0;
+    std::size_t unexpected_constraint_prior_demands=0,unexpected_constraint_prior_storage_reads=0,unexpected_constraint_final_demands=0,unexpected_constraint_final_storage_reads=0;
+    std::size_t unexpected_constraint_consumed=0,unexpected_constraint_remaining=0;
+    std::size_t unexpected_source_layouts=0,unexpected_source_constructors=0,unexpected_source_getters=0,unexpected_source_initialized=0;
+    std::size_t unexpected_source_guides=0,unexpected_source_destinations=0,unexpected_source_reads=0,unexpected_source_enrollments=0;
+    std::size_t unexpected_source_guide_declarations=0,unexpected_source_guide_selections=0,unexpected_source_demands=0;
+    std::size_t unexpected_source_rule_primaries=0,unexpected_source_rule_guides=0,unexpected_source_rule_aliases=0,unexpected_source_rule_owners=0,unexpected_source_rule_reads=0;
+    bool unexpected_lowir_pending=false;
+    std::size_t unexpected_lowir_plans=0,unexpected_lowir_regions=0,unexpected_lowir_loads=0,unexpected_lowir_stores=0;
+    std::size_t unexpected_lowir_getter_reads=0,unexpected_lowir_compares=0;
+    // Internal exact emitted symbol and bit contract from the verified
+    // same-unit source/LowIR witness. No semantic pointer survives here.
+    uint32_t unexpected_machine_symbol=UINT32_MAX;
+    uint64_t unexpected_machine_initial[2]={},unexpected_machine_compare[2]={};
+    uint32_t unexpected_machine_returns[3]={};
+    bool unexpected_machine_verified=false;
+    std::size_t unexpected_machine_functions=0,unexpected_machine_regions=0,unexpected_machine_loads=0,
+        unexpected_machine_stores=0,unexpected_machine_compares=0,unexpected_machine_branches=0,
+        unexpected_machine_returns_checked=0,unexpected_machine_bytes=0,unexpected_machine_instructions=0;
+    std::size_t reference_or_pattern_checks=0,reference_or_concrete_checks=0,reference_or_operand_checks=0,reference_or_value_checks=0;
+    std::size_t type_only_forward_alias_checks=0;
+    std::size_t type_only_void_pack_alias_checks=0;
+    std::size_t inert_value_primary_checks=0,inert_value_alias_template_checks=0,inert_boolean_value_alias_checks=0,inert_value_demand_checks=0;
+    // Separate report-only source declaration identity evidence. Never
+    // contributes to runtime enum/record admission or accepted().
+    std::size_t grouped_expected_provider_declaration_witnesses=0,grouped_expected_caller_declaration_witnesses=0,
+        grouped_expected_enum_declarations=0,grouped_expected_enum_enumerators=0,
+        grouped_expected_record_declarations=0,grouped_expected_record_fields=0,grouped_expected_record_bytes=0,
+        grouped_independent_record_declarations=0,grouped_independent_record_fields=0,grouped_independent_record_bytes=0,
+        grouped_inert_template_declarations=0,grouped_inert_alias_declarations=0;
+    std::size_t grouped_expected_provider_storage_declarations=0,grouped_expected_provider_storage_members=0,grouped_expected_provider_unexpected_primaries=0,
+        grouped_expected_provider_unexpected_guides=0,grouped_expected_provider_unexpected_selections=0,grouped_expected_provider_primary_declarations=0,
+        grouped_expected_provider_primary_constraints=0,grouped_expected_provider_void_forward_observed=0,grouped_expected_provider_void_forward_declarations=0,
+        grouped_expected_provider_declaration_aliases=0,grouped_expected_provider_alias_prototypes=0,grouped_expected_provider_identity_assertions=0,
+        grouped_expected_provider_layout_objects=0,grouped_expected_provider_layout_queries=0;
+    std::string grouped_expected_provider_source_status="not-applicable",grouped_expected_provider_source_failure="no-provider-source-role";
+    bool grouped_expected_provider_source_demand_observed=false;
+    std::size_t grouped_expected_provider_source_pending_rows=0,grouped_expected_diagnostic_collection_lowered_units=0;
+    bool grouped_expected_diagnostic_collection_provider_pending=false,
+        grouped_expected_diagnostic_collection_caller_attempted=false,
+        grouped_expected_diagnostic_collection_caller_source_checked=false;
+    std::size_t grouped_expected_provider_source_definitions=0,grouped_expected_provider_source_roles=0,grouped_expected_provider_source_external_providers=0,
+        grouped_expected_provider_source_root_demands=0,grouped_expected_provider_source_member_demands=0,grouped_expected_provider_source_distinct_demands=0,
+        grouped_expected_provider_source_lists=0,grouped_expected_provider_source_guard_trap_edges=0,grouped_expected_provider_source_functions=0,grouped_expected_provider_source_returns=0,
+        grouped_expected_provider_source_errors=0,grouped_expected_provider_source_values=0;
+    std::size_t grouped_expected_caller_storage_declarations=0,grouped_expected_caller_storage_members=0,grouped_expected_caller_unexpected_primaries=0,
+        grouped_expected_caller_unexpected_guides=0,grouped_expected_caller_unexpected_selections=0,grouped_expected_caller_primary_declarations=0,
+        grouped_expected_caller_primary_constraints=0,grouped_expected_caller_void_forward_observed=0,grouped_expected_caller_void_forward_declarations=0,
+        grouped_expected_caller_declaration_aliases=0,grouped_expected_caller_alias_prototypes=0;
+    std::string grouped_expected_caller_source_status="not-applicable",grouped_expected_caller_source_failure="no-caller-source-role";
+    bool grouped_expected_caller_source_demand_observed=false;
+    std::size_t grouped_expected_caller_source_pending_rows=0;
+    bool grouped_expected_candidate_attempted=false,grouped_expected_candidate_provider_captured=false,
+        grouped_expected_candidate_caller_captured=false,grouped_expected_candidate_bridge_observed=false,
+        grouped_expected_candidate_preopt_observed=false;
+    std::string grouped_expected_candidate_failure="no-candidate";
+    bool grouped_expected_candidate_machine_attempted=false,grouped_expected_candidate_machine_completed=false;
+    std::string grouped_expected_candidate_machine_failure="no-candidate-machine";
+    std::size_t grouped_expected_candidate_machine_abi_functions=0,grouped_expected_candidate_machine_abi_calls=0,grouped_expected_candidate_machine_abi_parameters=0,
+        grouped_expected_candidate_machine_abi_returns=0,grouped_expected_candidate_machine_register_arguments=0,grouped_expected_candidate_machine_stack_arguments=0,
+        grouped_expected_candidate_machine_stack_argument_bytes=0,grouped_expected_candidate_machine_provider_own_entries=0,grouped_expected_candidate_machine_mir_instructions=0,
+        grouped_expected_candidate_machine_retained=0,grouped_expected_candidate_machine_pruned=0;
+    bool grouped_expected_candidate_physical_attempted=false,grouped_expected_candidate_physical_observed=false,
+        grouped_expected_candidate_physical_exact_image_retained=false;
+    std::string grouped_expected_candidate_physical_failure="no-candidate-physical";
+    std::size_t grouped_expected_candidate_physical_generic_functions=0,
+        grouped_expected_candidate_physical_generic_instructions=0,
+        grouped_expected_candidate_physical_generic_bytes=0,
+        grouped_expected_candidate_physical_control_hypotheses=0,
+        grouped_expected_candidate_physical_provider_functions=0,
+        grouped_expected_candidate_physical_provider_echoes=0,
+        grouped_expected_candidate_physical_placed_items=0,
+        grouped_expected_candidate_physical_decoded_items=0,
+        grouped_expected_candidate_physical_elf_bytes=0,
+        grouped_expected_candidate_physical_entry_definitions=0,
+        grouped_expected_candidate_physical_target_definitions=0,
+        grouped_expected_candidate_physical_target_calls=0;
+    std::size_t grouped_expected_candidate_provider_definitions=0,grouped_expected_candidate_caller_definitions=0,
+        grouped_expected_candidate_owners=0,grouped_expected_candidate_reads=0,grouped_expected_candidate_calls=0;
+    std::size_t grouped_expected_caller_source_definitions=0,grouped_expected_caller_source_roles=0,grouped_expected_caller_source_external_providers=0,
+        grouped_expected_caller_source_root_demands=0,grouped_expected_caller_source_member_demands=0,grouped_expected_caller_source_distinct_demands=0,
+        grouped_expected_caller_source_lists=0,grouped_expected_caller_source_guard_trap_edges=0,grouped_expected_caller_source_functions=0,
+        grouped_expected_caller_source_owners=0,grouped_expected_caller_source_guards=0,grouped_expected_caller_source_reads=0,
+        grouped_expected_caller_source_returns=0;
+    std::size_t enum_declaration_checks=0,enum_enumerator_checks=0,enum_parameter_checks=0,enum_argument_checks=0,enum_comparison_checks=0,enum_lowir_comparisons=0,enum_abi_parameter_checks=0;
+    std::size_t wide_range_additions=0,wide_range_lowir_additions=0,wide_range_guard_edges=0;
+    std::size_t wide_signed_comparisons=0,wide_signed_lowir_comparisons=0,wide_signed_narrowings=0,wide_signed_lowir_narrowings=0;
+    std::size_t wide_signed_literal_negations=0,wide_signed_lowir_literal_negations=0,wide_signed_guard_edges=0;
+    std::vector<uint32_t> mutable_bool_symbols;
+    struct MutableBoolCall {uint32_t caller,callee,owner;};
+    std::vector<MutableBoolCall> mutable_bool_calls;
+    std::size_t mutable_bool_parameter_checks=0,mutable_bool_argument_checks=0,mutable_bool_read_checks=0,mutable_bool_write_checks=0;
+    std::size_t mutable_bool_lowir_calls=0,mutable_bool_lowir_reads=0,mutable_bool_lowir_writes=0;
+    std::vector<uint32_t> array_view_symbols;
+    struct ArrayViewCall {uint32_t caller,callee,owner;};
+    std::vector<ArrayViewCall> array_view_calls;
+    std::vector<std::pair<uint32_t,uint32_t>> array_view_reads;
+    std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
+    std::size_t array_view_lowir_calls=0,array_view_lowir_reads=0,array_view_owner_cells=0;
+    struct TlsIdentity {uint32_t symbol,initial_bits;bool unsigned_value;std::string object_name;std::size_t reads,writes;};
+    struct TlsUse {uint32_t function,symbol;std::size_t reads,writes;};
+    std::vector<TlsIdentity> tls_identities;
+    std::vector<TlsUse> tls_uses;
+    std::size_t tls_declaration_checks=0,tls_read_checks=0,tls_write_checks=0,tls_lowir_reads=0,tls_lowir_writes=0;
+    std::size_t tls_address_checks=0,tls_physical_regions=0,tls_relocation_checks=0;
     std::size_t array_alias_checks=0,array_layout_checks=0,array_lifetime_checks=0,array_bounds_checks=0,array_read_checks=0,array_write_checks=0,array_physical_regions=0;
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
@@ -56,9 +242,25 @@ struct NativeStrictReport {
     std::size_t constant_value_checks = 0, constant_call_checks = 0;
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
+    std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
+    std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
+        static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
+        static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
     uint64_t integer_rule_functions=0,integer_rule_checks=0,integer_rule_proved=0,integer_rule_work_steps=0,integer_rule_state_cells=0;
     uint64_t shared_loan_checks=0,exclusive_loan_checks=0,lexical_loan_ends=0,mutable_alias_writes=0;
     std::vector<NativeStrictDiagnostic> findings;
+    // Distinct actual same-Program scoped authority, never scalar summaries.
+    NativeProgramGroupedOwnership grouped_expected_ownership;
+    std::vector<NativeStrictDiagnostic> grouped_expected_discharged;
+    bool grouped_expected_final_accepted() const {
+        return !provisional_runtime&&grouped_expected_ownership.observed()&&findings.empty()&&
+            grouped_expected_discharged.size()==7&&grouped_expected_candidate_preopt_observed&&
+            grouped_expected_candidate_machine_completed&&grouped_expected_candidate_physical_observed&&
+            grouped_expected_candidate_physical_exact_image_retained&&
+            validated_lowir&&validated_machine&&validated_object&&validated_abi&&
+            object_bytes==grouped_expected_ownership.bytes();
+    }
 
     bool source_accepted() const { return findings.empty() && functions != 0 &&
         initialized_functions == functions &&
@@ -66,14 +268,125 @@ struct NativeStrictReport {
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
+        wide_record_enum_regions+wide_record_u64_regions<=object_memory_regions &&
+        wide_record_layout_checks<=object_layout_checks && wide_record_lifetime_checks<=object_lifetime_checks &&
+        (!mixed_union_concrete_checks||mixed_union_pattern_checks)&&(!mixed_union_lifetime_checks||mixed_union_concrete_checks)&&
+        mixed_union_lifetime_checks<=object_lifetime_checks&&mixed_union_value_lifetimes<=mixed_union_lifetime_checks&&
+        mixed_union_error_lifetimes==mixed_union_lifetime_checks-mixed_union_value_lifetimes&&
+        mixed_union_value_regions==mixed_union_value_lifetimes&&mixed_union_error_enum_regions==mixed_union_error_lifetimes&&
+        mixed_union_error_u64_regions==mixed_union_error_lifetimes&&mixed_union_reads<=object_field_reads&&
+        mixed_union_value_regions<=object_memory_regions&&
+        mixed_union_error_enum_regions<=object_memory_regions-mixed_union_value_regions&&
+        mixed_union_error_u64_regions<=object_memory_regions-mixed_union_value_regions-mixed_union_error_enum_regions&&
+        mixed_union_nested_projections>=mixed_union_error_enum_regions&&
+        mixed_union_nested_projections-mixed_union_error_enum_regions>=mixed_union_error_u64_regions&&
+        wide_record_reads+wide_record_writes<=member_access_checks &&
         union_physical_regions<=object_memory_regions && array_physical_regions<=object_memory_regions &&
         array_bounds_checks==array_read_checks+array_write_checks &&
+        tls_read_checks==tls_lowir_reads && tls_write_checks==tls_lowir_writes &&
+        tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool accepted() const { return source_accepted() &&
+    bool checked_body_and_object() const { return !unexpected_lowir_pending && !expected_provider_preopt_pending &&
+        ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
+         (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
+          unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
+          unexpected_machine_functions==1&&unexpected_machine_regions==4&&unexpected_machine_loads==2&&
+          unexpected_machine_stores==4&&unexpected_machine_compares==2&&unexpected_machine_branches==4&&
+          unexpected_machine_returns_checked==3&&unexpected_machine_bytes==machine_code_bytes&&
+          unexpected_machine_instructions==machine_instructions&&validated_lowir&&validated_machine&&validated_abi&&validated_object&&
+          abi_functions==1&&machine_functions==1&&functions==1)) && source_accepted() &&
+        array_view_symbols.size()==array_view_parameter_checks&&array_view_calls.size()==array_view_argument_checks&&
+        array_view_reads.size()==array_view_read_checks&&array_view_lowir_calls==array_view_argument_checks&&
+        array_view_lowir_reads==array_view_read_checks&&array_view_owner_cells/4==array_view_argument_checks&&array_view_owner_cells%4==0&&
+        mutable_bool_symbols.size()==mutable_bool_parameter_checks&&
+        mutable_bool_calls.size()==mutable_bool_argument_checks&&mutable_bool_lowir_calls==mutable_bool_argument_checks&&
+        mutable_bool_lowir_reads==mutable_bool_read_checks&&mutable_bool_lowir_writes==mutable_bool_write_checks &&
+        wide_comparisons==wide_lowir_comparisons&&wide_subtractions==wide_lowir_subtractions &&
+        wide_narrowings==wide_lowir_narrowings&&(!wide_narrowings||wide_narrow_guard_edges) &&
+        wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
+        inert_record_bytes==inert_record_field_checks&&inert_record_declaration_checks<=inert_record_field_checks&&
+        (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
+        byte_service_class_checks<=static_member_class_checks&&byte_service_class_checks<=byte_service_declaration_checks&&
+        byte_service_declaration_checks<=static_member_declaration_checks&&
+        static_member_class_checks<=static_member_declaration_checks&&static_member_body_checks<=static_member_declaration_checks&&
+        static_member_body_checks==static_member_abi_checks+static_member_constant_only_checks&&static_member_runtime_calls==static_member_lowir_calls&&
+        type_only_template_alias_checks<=type_only_template_checks&&
+        type_only_template_checks-type_only_template_alias_checks==type_only_selector_empty_primary_checks&&
+        type_only_template_partial_checks<=type_only_template_checks&&
+        same_type_partial_checks<=same_type_primary_checks&&same_type_concrete_checks==same_type_value_checks&&
+        (!same_type_concrete_checks||same_type_partial_checks)&&
+        cv_composition_result_checks<=cv_composition_concrete_checks&&
+        (!(cv_composition_concrete_checks||cv_composition_forward_checks)||cv_composition_pattern_checks)&&
+        unary_type_primary_checks==unary_type_partial_checks&&unary_type_concrete_checks==unary_type_value_checks&&
+        (!unary_type_concrete_checks||unary_type_primary_checks)&&unary_const_checks<=unary_type_concrete_checks&&
+        unary_lvalue_checks<=unary_type_concrete_checks-unary_const_checks&&
+        unary_rvalue_checks<=unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks&&
+        unary_pointer_checks==unary_type_concrete_checks-unary_const_checks-unary_lvalue_checks-unary_rvalue_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_cv_checks&&pointer_delegate_concrete_checks==pointer_delegate_impl_checks&&
+        pointer_delegate_concrete_checks==pointer_delegate_value_checks&&(!pointer_delegate_concrete_checks||pointer_delegate_pattern_checks)&&
+        remove_pointer_concrete_checks==remove_pointer_cv_checks&&remove_pointer_concrete_checks==remove_pointer_predicate_checks&&
+        remove_pointer_concrete_checks==remove_pointer_impl_checks&&remove_pointer_concrete_checks==remove_pointer_selector_checks&&
+        remove_pointer_result_checks<=remove_pointer_concrete_checks&&(!remove_pointer_forward_checks||remove_pointer_pattern_checks)&&
+        (!remove_pointer_concrete_checks||remove_pointer_pattern_checks)&&
+        trivial_copy_concrete_checks==trivial_copy_fold_checks&&trivial_copy_concrete_checks==trivial_copy_value_checks&&
+        (!trivial_copy_concrete_checks||trivial_copy_pattern_checks)&&
+        trivial_copy_forward_value_checks==trivial_copy_forward_fold_checks&&trivial_copy_forward_value_checks==trivial_copy_forward_member_checks&&
+        (!trivial_copy_forward_value_checks||trivial_copy_forward_pattern_checks)&&
+        expected_alternative_assert_checks/5==expected_alternative_concrete_checks&&expected_alternative_assert_checks%5==0&&
+        expected_alternative_value_checks==expected_alternative_concrete_checks&&
+        (!expected_alternative_concrete_checks||expected_alternative_pattern_checks)&&
+        expected_alternative_assert_consumed/2+expected_alternative_assert_consumed%2<=expected_alternative_concrete_checks&&
+        expected_alternative_value_consumed<=expected_alternative_concrete_checks&&
+        !expected_alternative_assert_demands&&!expected_alternative_value_demands&&
+        unexpected_constraint_complete_suffixes==unexpected_constraint_observations&&
+        unexpected_constraint_consumed<=unexpected_constraint_observations&&
+        unexpected_constraint_new_demands==unexpected_constraint_consumed&&
+        unexpected_constraint_new_selected==unexpected_constraint_consumed&&
+        !unexpected_constraint_new_other&&!unexpected_constraint_remaining&&
+        !unexpected_constraint_prior_demands&&!unexpected_constraint_prior_storage_reads&&
+        !unexpected_constraint_final_demands&&!unexpected_constraint_final_storage_reads&&
+        // The former diagnostic-only enrollment remained forbidden even
+        // after exact preopt and physical witness verification. Only that
+        // complete one-owner source/LowIR/machine/ABI/ELF path can now
+        // reconcile a nonzero enrollment. The zero case and every other
+        // final acceptance conjunct remain unchanged.
+        (!unexpected_source_enrollments||
+         (unexpected_source_enrollments==1&&unexpected_constraint_observations==1&&
+          unexpected_constraint_consumed==1&&unexpected_source_layouts==1&&
+          unexpected_source_constructors==1&&unexpected_source_getters==1&&unexpected_source_initialized==1&&
+          unexpected_source_guides==1&&unexpected_source_destinations==1&&unexpected_source_reads==2&&
+          unexpected_source_guide_declarations==1&&unexpected_source_guide_selections==1&&unexpected_source_demands==2&&
+          unexpected_source_rule_primaries==1&&unexpected_source_rule_guides==1&&unexpected_source_rule_aliases==2&&
+          unexpected_source_rule_owners==1&&unexpected_source_rule_reads==2&&
+          !unexpected_lowir_pending&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
+          unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
+          source_functions_checked==1&&functions==1&&initialized_functions==1&&!constant_only_functions&&
+          object_memory_regions==4&&object_field_reads==4&&object_field_writes==4&&
+          wide_record_layout_checks==1&&wide_record_lifetime_checks==1&&wide_record_enum_fields==1&&
+          wide_record_u64_fields==1&&wide_record_enum_regions==1&&wide_record_u64_regions==1&&mixed_union_nested_projections==4&&
+          cfg_blocks==7&&cfg_instructions==38&&cfg_nodes==39&&cfg_edges==38&&
+          cfg_work_steps>=cfg_nodes&&cfg_edge_work_steps>=cfg_edges&&
+          integer_rule_functions==1&&integer_rule_checks==2&&integer_rule_proved==2&&
+          enum_comparison_checks==1&&enum_lowir_comparisons==1&&wide_comparisons==1&&wide_lowir_comparisons==1&&
+          unexpected_machine_verified&&unexpected_machine_symbol!=UINT32_MAX&&
+          unexpected_machine_functions==1&&unexpected_machine_regions==4&&unexpected_machine_loads==2&&
+          unexpected_machine_stores==4&&unexpected_machine_compares==2&&unexpected_machine_branches==4&&
+          unexpected_machine_returns_checked==3&&unexpected_machine_bytes==machine_code_bytes&&
+          unexpected_machine_instructions==machine_instructions&&machine_functions==1&&machine_branch_checks==4&&
+          abi_functions==1&&abi_symbol_checks==1&&!abi_calls&&!abi_parameter_checks&&
+          validated_lowir&&validated_machine&&validated_abi&&validated_object))&&
+        reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
+        reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
+        enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
+        (!enum_parameter_checks||enum_declaration_checks)&&
+        wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
+        wide_signed_comparisons==wide_signed_lowir_comparisons&&wide_signed_narrowings==wide_signed_lowir_narrowings&&
+        wide_signed_literal_negations==wide_signed_lowir_literal_negations&&(!wide_signed_narrowings||wide_signed_guard_edges>=2) &&
         integer_rule_functions<=functions && integer_rule_checks==integer_rule_proved &&
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
+        tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
         machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
         machine_section_checks && machine_symbol_checks>=machine_functions &&
@@ -83,9 +396,49 @@ struct NativeStrictReport {
         abi_stack_argument_bytes%8==0 && abi_stack_argument_bytes/8==abi_stack_arguments &&
         abi_symbol_checks>=abi_mangled_symbols && abi_symbol_checks-abi_mangled_symbols>=abi_c_linkage_symbols; }
 
-    bool write(std::ostream& out) const {
+    bool accepted() const {
+        if(grouped_expected_ownership.observed()||grouped_expected_candidate_attempted)
+            return grouped_expected_final_accepted();
+        return !provisional_runtime&&checked_body_and_object();
+    }
+    bool provisional_complete() const {
+        return provisional_runtime&&checked_body_and_object()&&provisional_role_declarations==2&&
+            provisional_function_index!=UINT32_MAX&&provisional_lowir.covered()&&
+            provisional_extent==provisional_lowir.extent&&provisional_machine&&
+            provisional_record.lowir_correlation==provisional_allocation.function&&
+            provisional_record.extent==provisional_extent;
+    }
+    bool write_provisional(support::JsonSink& sink,const std::string& source,const std::string& object,
+                           const std::string& archive,const sema::NativeAllocationRoleSource& role) const {
+        support::JsonWriter out(sink);
+        if(!provisional_complete())return false;
+        out<<"{\"schema\":\"cxc.native-runtime-obligations.v1\",\"scope\":\"native-selected-runtime-obligations-v1\","
+              "\"provisional\":true,\"accepted\":false,\"compileProofComplete\":true,\"source\":";
+        support::write_json_string(out,source);out<<",\"object\":";
+        support::write_json_string(out,object);out<<",\"objectBytes\":"<<object_bytes<<",\"cxxEdition\":"<<cxx_edition
+            <<",\"roleHeader\":";
+        support::write_json_string(out,role.path);out<<",\"roleDevice\":"<<role.device<<",\"roleInode\":"<<role.inode
+            <<",\"selectedArchive\":";support::write_json_string(out,archive);
+        out<<",\"providerMember\":\"alloc.obj\",\"sourceFunctions\":"<<source_functions_checked
+            <<",\"initializedFunctions\":"<<initialized_functions<<",\"machineFunctions\":"<<machine_functions
+            <<",\"validatedLowIR\":true,\"validatedABI\":true,\"validatedMachine\":true,\"validatedObject\":true,"
+              "\"obligations\":[{\"kind\":\"allocation-lifecycle\",\"function\":";
+        support::write_json_string(out,provisional_record.function);out<<",\"section\":";
+        support::write_json_string(out,provisional_record.section);
+        out<<",\"offset\":"<<provisional_record.offset<<",\"size\":"<<provisional_record.size
+            <<",\"extent\":"<<provisional_extent<<",\"lowirCorrelation\":"<<provisional_record.lowir_correlation
+            <<",\"binding\":"<<unsigned(provisional_record.binding)<<",\"visibility\":"<<unsigned(provisional_record.visibility)
+            <<",\"allocationField\":15,\"releaseField\":35,\"privateCells\":"<<provisional_lowir.cells
+            <<",\"loads\":"<<provisional_lowir.loads<<",\"stores\":"<<provisional_lowir.stores
+            <<",\"uses\":"<<provisional_lowir.uses<<",\"exitPaths\":"<<provisional_lowir.exit_paths
+            <<",\"work\":"<<provisional_lowir.work<<"}]}\n";
+        return bool(out);
+    }
+
+    bool write(support::JsonSink& sink) const {
+        support::JsonWriter out(sink);
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
-               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"fullStrict\":false,\"cxxEdition\":"
+               "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";
         for (const auto& d : findings) {
             out << "{\"kind\":\"diagnostic\",\"code\":"; support::write_json_string(out,d.code);
@@ -93,6 +446,13 @@ struct NativeStrictReport {
             out << ",\"line\":" << d.line << ",\"column\":" << d.column;
             out << ",\"message\":"; support::write_json_string(out,d.message);
             out << ",\"unsupported\":" << (d.unsupported ? "true" : "false") << "}\n";
+        }
+        for(const auto& d:grouped_expected_discharged) {
+            out << "{\"kind\":\"discharged\",\"code\":";support::write_json_string(out,d.code);
+            out << ",\"file\":";support::write_json_string(out,d.file);
+            out << ",\"line\":" << d.line << ",\"column\":" << d.column << ",\"message\":";
+            support::write_json_string(out,d.message);
+            out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions
             << ",\"sourceFunctionsChecked\":" << source_functions_checked
@@ -120,6 +480,387 @@ struct NativeStrictReport {
             << ",\"runtimeCallChecks\":" << runtime_call_checks
             << ",\"noexceptFunctionChecks\":" << noexcept_function_checks
             << ",\"noexceptExpressionChecks\":" << noexcept_expression_checks
+            << ",\"wideComparisonChecks\":" << wide_comparisons
+            << ",\"wideSubtractionChecks\":" << wide_subtractions
+            << ",\"wideLowirComparisons\":" << wide_lowir_comparisons
+            << ",\"wideLowirSubtractions\":" << wide_lowir_subtractions
+            << ",\"wideNarrowingChecks\":" << wide_narrowings
+            << ",\"wideLowirNarrowings\":" << wide_lowir_narrowings
+            << ",\"wideNarrowingGuardEdges\":" << wide_narrow_guard_edges
+            << ",\"wideAdditionChecks\":" << wide_additions
+            << ",\"wideLowirAdditions\":" << wide_lowir_additions
+            << ",\"wideAdditionGuardEdges\":" << wide_addition_guard_edges
+            << ",\"inertRecordDeclarationChecks\":" << inert_record_declaration_checks
+            << ",\"inertRecordFieldChecks\":" << inert_record_field_checks
+            << ",\"inertRecordBytes\":" << inert_record_bytes
+            << ",\"inertRecordDemandChecks\":" << inert_record_demand_checks
+            << ",\"inertValuePrimaryChecks\":" << inert_value_primary_checks
+            << ",\"inertValueAliasTemplateChecks\":" << inert_value_alias_template_checks
+            << ",\"inertBooleanValueAliasChecks\":" << inert_boolean_value_alias_checks
+            << ",\"inertValueDemandChecks\":" << inert_value_demand_checks
+            << ",\"typeOnlyVoidPackAliasChecks\":" << type_only_void_pack_alias_checks
+            << ",\"typeOnlyForwardAliasChecks\":" << type_only_forward_alias_checks
+            << ",\"typeOnlyTemplateChecks\":" << type_only_template_checks
+            << ",\"typeOnlyTemplateAliasChecks\":" << type_only_template_alias_checks
+            << ",\"typeOnlySelectorEmptyPrimaryChecks\":" << type_only_selector_empty_primary_checks
+            << ",\"sameTypePrimaryChecks\":" << same_type_primary_checks
+            << ",\"sameTypePartialChecks\":" << same_type_partial_checks
+            << ",\"sameTypeConcreteChecks\":" << same_type_concrete_checks
+            << ",\"sameTypeValueChecks\":" << same_type_value_checks
+            << ",\"cvCompositionPatternChecks\":" << cv_composition_pattern_checks
+            << ",\"cvCompositionForwardChecks\":" << cv_composition_forward_checks
+            << ",\"cvCompositionConcreteChecks\":" << cv_composition_concrete_checks
+            << ",\"cvCompositionResultChecks\":" << cv_composition_result_checks
+            << ",\"unaryTypePrimaryChecks\":" << unary_type_primary_checks
+            << ",\"unaryTypePartialChecks\":" << unary_type_partial_checks
+            << ",\"unaryTypeConcreteChecks\":" << unary_type_concrete_checks
+            << ",\"unaryTypeValueChecks\":" << unary_type_value_checks
+            << ",\"unaryConstChecks\":" << unary_const_checks
+            << ",\"unaryLvalueChecks\":" << unary_lvalue_checks
+            << ",\"unaryRvalueChecks\":" << unary_rvalue_checks
+            << ",\"unaryPointerChecks\":" << unary_pointer_checks
+            << ",\"pointerDelegatePatternChecks\":" << pointer_delegate_pattern_checks
+            << ",\"pointerDelegateConcreteChecks\":" << pointer_delegate_concrete_checks
+            << ",\"pointerDelegateCvChecks\":" << pointer_delegate_cv_checks
+            << ",\"pointerDelegateImplChecks\":" << pointer_delegate_impl_checks
+            << ",\"pointerDelegateValueChecks\":" << pointer_delegate_value_checks
+            << ",\"removePointerPatternChecks\":" << remove_pointer_pattern_checks
+            << ",\"removePointerForwardChecks\":" << remove_pointer_forward_checks
+            << ",\"removePointerConcreteChecks\":" << remove_pointer_concrete_checks
+            << ",\"removePointerCvChecks\":" << remove_pointer_cv_checks
+            << ",\"removePointerPredicateChecks\":" << remove_pointer_predicate_checks
+            << ",\"removePointerImplChecks\":" << remove_pointer_impl_checks
+            << ",\"removePointerSelectorChecks\":" << remove_pointer_selector_checks
+            << ",\"removePointerResultChecks\":" << remove_pointer_result_checks
+            << ",\"trivialCopyPatternChecks\":" << trivial_copy_pattern_checks
+            << ",\"trivialCopyConcreteChecks\":" << trivial_copy_concrete_checks
+            << ",\"trivialCopyFoldChecks\":" << trivial_copy_fold_checks
+            << ",\"trivialCopyValueChecks\":" << trivial_copy_value_checks
+            << ",\"trivialCopyForwardPatternChecks\":" << trivial_copy_forward_pattern_checks
+            << ",\"trivialCopyForwardValueChecks\":" << trivial_copy_forward_value_checks
+            << ",\"trivialCopyForwardFoldChecks\":" << trivial_copy_forward_fold_checks
+            << ",\"trivialCopyForwardMemberChecks\":" << trivial_copy_forward_member_checks
+            << ",\"expectedAlternativePatternChecks\":" << expected_alternative_pattern_checks
+            << ",\"expectedAlternativeConcreteChecks\":" << expected_alternative_concrete_checks
+            << ",\"expectedAlternativeAssertChecks\":" << expected_alternative_assert_checks
+            << ",\"expectedAlternativeValueChecks\":" << expected_alternative_value_checks
+            << ",\"expectedAlternativeAssertDemands\":" << expected_alternative_assert_demands
+            << ",\"expectedAlternativeValueDemands\":" << expected_alternative_value_demands
+            << ",\"expectedAlternativeAssertConsumed\":" << expected_alternative_assert_consumed
+            << ",\"expectedAlternativeValueConsumed\":" << expected_alternative_value_consumed
+            << ",\"expectedPrimaryConstraintObservations\":" << expected_primary_constraint_observations
+            << ",\"expectedPrimaryConstraintValueSites\":" << expected_primary_constraint_value_sites
+            << ",\"expectedPrimaryConstraintErrorSites\":" << expected_primary_constraint_error_sites
+            << ",\"expectedPrimaryConstraintCompleteSuffixes\":" << expected_primary_constraint_complete_suffixes
+            << ",\"expectedPrimaryConstraintNewDemands\":" << expected_primary_constraint_new_demands
+            << ",\"expectedPrimaryConstraintNewSelected\":" << expected_primary_constraint_new_selected
+            << ",\"expectedPrimaryConstraintNewOther\":" << expected_primary_constraint_new_other
+            << ",\"expectedPrimaryConstraintPriorDemands\":" << expected_primary_constraint_prior_demands
+            << ",\"expectedPrimaryConstraintPriorStorageReads\":" << expected_primary_constraint_prior_storage_reads
+            << ",\"expectedPrimaryConstraintFinalDemands\":" << expected_primary_constraint_final_demands
+            << ",\"expectedPrimaryConstraintFinalStorageReads\":" << expected_primary_constraint_final_storage_reads
+            << ",\"expectedPrimaryConstraintValueNewSelected\":" << expected_primary_constraint_value_new_selected
+            << ",\"expectedPrimaryConstraintErrorNewSelected\":" << expected_primary_constraint_error_new_selected
+            << ",\"expectedPrimaryConstraintValueFinalDemands\":" << expected_primary_constraint_value_final_demands
+            << ",\"expectedPrimaryConstraintErrorFinalDemands\":" << expected_primary_constraint_error_final_demands
+            << ",\"expectedPrimaryConstraintLinkedUnexpectedPrior\":" << expected_primary_constraint_linked_unexpected_prior
+            << ",\"expectedPrimaryConstraintLinkedUnexpectedError\":" << expected_primary_constraint_linked_unexpected_error
+            << ",\"expectedPrimaryConstraintConsumed\":" << expected_primary_constraint_consumed
+            << ",\"expectedPrimaryConstraintRemaining\":" << expected_primary_constraint_remaining
+            << ",\"expectedPrimaryConstraintValueConsumed\":" << expected_primary_constraint_value_consumed
+            << ",\"expectedPrimaryConstraintErrorConsumed\":" << expected_primary_constraint_error_consumed
+            << ",\"expectedReturnSourceRows\":" << expected_return_source_rows
+            << ",\"expectedReturnSourceEnrollments\":" << expected_return_source_enrollments
+            << ",\"expectedReturnSourceErrors\":" << expected_return_source_errors
+            << ",\"expectedReturnSourceValues\":" << expected_return_source_values
+            << ",\"expectedCallerSourceRows\":" << expected_caller_source_rows
+            << ",\"expectedCallerSourceEnrollments\":" << expected_caller_source_enrollments
+            << ",\"expectedCallerSourceReads\":" << expected_caller_source_reads
+            << ",\"expectedSourcePending\":" << expected_source_pending
+            << ",\"expectedProviderUnexpectedPrimaries\":" << expected_provider_unexpected_primaries
+            << ",\"expectedProviderUnexpectedGuides\":" << expected_provider_unexpected_guides
+            << ",\"expectedProviderUnexpectedSelections\":" << expected_provider_unexpected_selections
+            << ",\"expectedProviderPrimaryDeclarations\":" << expected_provider_primary_declarations
+            << ",\"expectedProviderPrimaryConstraints\":" << expected_provider_primary_constraints
+            << ",\"expectedProviderVoidForwardObserved\":" << expected_provider_void_forward_observed
+            << ",\"expectedProviderVoidForwardDeclarations\":" << expected_provider_void_forward_declarations
+            << ",\"expectedProviderDeclarationAliases\":" << expected_provider_declaration_aliases
+            << ",\"expectedProviderAliasPrototypes\":" << expected_provider_alias_prototypes
+            << ",\"expectedProviderIdentityAssertions\":" << expected_provider_identity_assertions
+            << ",\"expectedProviderLayoutObjects\":" << expected_provider_layout_objects
+            << ",\"expectedProviderLayoutQueries\":" << expected_provider_layout_queries
+            << ",\"expectedProviderSourceFunctions\":" << expected_provider_source_functions
+            << ",\"expectedProviderSourceReturns\":" << expected_provider_source_returns
+            << ",\"expectedProviderSourceErrors\":" << expected_provider_source_errors
+            << ",\"expectedProviderSourceValues\":" << expected_provider_source_values
+            << ",\"expectedProviderSelectionSealed\":" << expected_provider_selection_sealed
+            << ",\"expectedProviderSelectionStructural\":" << expected_provider_selection_structural
+            << ",\"expectedProviderSelectionAttempts\":" << expected_provider_selection_attempts
+            << ",\"expectedProviderSelectionCompleted\":" << expected_provider_selection_completed
+            << ",\"expectedProviderSelectionRefused\":" << expected_provider_selection_refused
+            << ",\"expectedProviderSelectionMirInstructions\":" << expected_provider_selection_mir_instructions
+            << ",\"expectedProviderSelectionRetained\":" << expected_provider_selection_retained
+            << ",\"expectedProviderSelectionPruned\":" << expected_provider_selection_pruned
+            << ",\"expectedProviderSelectionOwnAbiEntries\":" << expected_provider_selection_own_abi_entries
+            << ",\"expectedProviderGenericMachineFunctions\":" << expected_provider_generic_machine_functions
+            << ",\"expectedProviderGenericMachineInstructions\":" << expected_provider_generic_machine_instructions
+            << ",\"expectedProviderGenericMachineBytes\":" << expected_provider_generic_machine_bytes
+            << ",\"expectedProviderGenericMachineBranches\":" << expected_provider_generic_machine_branches
+            << ",\"expectedProviderGenericMachineRelocations\":" << expected_provider_generic_machine_relocations
+            << ",\"expectedProviderGenericMachineSections\":" << expected_provider_generic_machine_sections
+            << ",\"expectedProviderGenericMachineSymbols\":" << expected_provider_generic_machine_symbols
+            << ",\"expectedProviderExactMachineFunctions\":" << expected_provider_exact_machine_functions
+            << ",\"expectedProviderExactMachineInstructions\":" << expected_provider_exact_machine_instructions
+            << ",\"expectedProviderExactMachineBytes\":" << expected_provider_exact_machine_bytes
+            << ",\"expectedProviderExactMachineStores\":" << expected_provider_exact_machine_stores
+            << ",\"expectedProviderExactMachineReturns\":" << expected_provider_exact_machine_returns
+            << ",\"expectedProviderPlacedLayoutObjects\":" << expected_provider_placed_layout_objects
+            << ",\"expectedProviderPlacedLayoutItems\":" << expected_provider_placed_layout_items
+            << ",\"expectedProviderPlacedLayoutBytes\":" << expected_provider_placed_layout_bytes
+            << ",\"expectedProviderPlacedLayoutAlignment\":" << expected_provider_placed_layout_alignment
+            << ",\"expectedProviderDecodedLayoutObjects\":" << expected_provider_decoded_layout_objects
+            << ",\"expectedProviderDecodedLayoutItems\":" << expected_provider_decoded_layout_items
+            << ",\"expectedProviderDecodedLayoutBytes\":" << expected_provider_decoded_layout_bytes
+            << ",\"expectedProviderDecodedLayoutAlignment\":" << expected_provider_decoded_layout_alignment
+            << ",\"expectedProviderDiagnosticElfRoundtrips\":" << expected_provider_diagnostic_elf_roundtrips
+            << ",\"expectedProviderDiagnosticElfBytes\":" << expected_provider_diagnostic_elf_bytes
+            << ",\"expectedProviderLifetimeClosures\":" << expected_provider_lifetime_closures
+            << ",\"expectedProviderLifetimeDestructors\":" << expected_provider_lifetime_destructors
+            << ",\"expectedProviderLifetimeReturns\":" << expected_provider_lifetime_returns
+            << ",\"expectedProviderLifetimeRegions\":" << expected_provider_lifetime_regions
+            << ",\"expectedProviderLifetimeMaterialized\":" << expected_provider_lifetime_materialized
+            << ",\"expectedProviderLifetimeCleanupEntries\":" << expected_provider_lifetime_cleanup_entries
+            << ",\"expectedProviderPreoptPending\":" << (expected_provider_preopt_pending?"true":"false")
+            << ",\"expectedProviderPreoptFunctions\":" << expected_provider_preopt_functions
+            << ",\"expectedProviderPreoptDataObjects\":" << expected_provider_preopt_data_objects
+            << ",\"expectedProviderPreoptDataItems\":" << expected_provider_preopt_data_items
+            << ",\"expectedProviderPreoptDataBytes\":" << expected_provider_preopt_data_bytes
+            << ",\"expectedProviderPreoptDataAlignment\":" << expected_provider_preopt_data_alignment
+            << ",\"expectedProviderPreoptReturnFunctions\":" << expected_provider_preopt_return_functions
+            << ",\"expectedProviderPreoptReturnRegions\":" << expected_provider_preopt_return_regions
+            << ",\"expectedProviderPreoptReturnInstructions\":" << expected_provider_preopt_return_instructions
+            << ",\"expectedProviderPreoptReturnUses\":" << expected_provider_preopt_return_uses
+            << ",\"expectedProviderPreoptReturnCfgBlocks\":" << expected_provider_preopt_return_cfg_blocks
+            << ",\"expectedProviderPreoptReturnErrors\":" << expected_provider_preopt_return_errors
+            << ",\"expectedProviderPreoptReturnValues\":" << expected_provider_preopt_return_values
+            << ",\"unexpectedConstraintObservations\":" << unexpected_constraint_observations
+            << ",\"unexpectedConstraintCompleteSuffixes\":" << unexpected_constraint_complete_suffixes
+            << ",\"unexpectedConstraintNewDemands\":" << unexpected_constraint_new_demands
+            << ",\"unexpectedConstraintNewSelected\":" << unexpected_constraint_new_selected
+            << ",\"unexpectedConstraintNewOther\":" << unexpected_constraint_new_other
+            << ",\"unexpectedConstraintPriorDemands\":" << unexpected_constraint_prior_demands
+            << ",\"unexpectedConstraintPriorStorageReads\":" << unexpected_constraint_prior_storage_reads
+            << ",\"unexpectedConstraintFinalDemands\":" << unexpected_constraint_final_demands
+            << ",\"unexpectedConstraintFinalStorageReads\":" << unexpected_constraint_final_storage_reads
+            << ",\"unexpectedConstraintConsumed\":" << unexpected_constraint_consumed
+            << ",\"unexpectedConstraintRemaining\":" << unexpected_constraint_remaining
+            << ",\"unexpectedSourceLayouts\":" << unexpected_source_layouts
+            << ",\"unexpectedSourceConstructors\":" << unexpected_source_constructors
+            << ",\"unexpectedSourceGetters\":" << unexpected_source_getters
+            << ",\"unexpectedSourceInitialized\":" << unexpected_source_initialized
+            << ",\"unexpectedSourceGuides\":" << unexpected_source_guides
+            << ",\"unexpectedSourceDestinations\":" << unexpected_source_destinations
+            << ",\"unexpectedSourceReads\":" << unexpected_source_reads
+            << ",\"unexpectedSourceEnrollments\":" << unexpected_source_enrollments
+            << ",\"unexpectedSourceGuideDeclarations\":" << unexpected_source_guide_declarations
+            << ",\"unexpectedSourceGuideSelections\":" << unexpected_source_guide_selections
+            << ",\"unexpectedSourceDemands\":" << unexpected_source_demands
+            << ",\"unexpectedSourceRulePrimaries\":" << unexpected_source_rule_primaries
+            << ",\"unexpectedSourceRuleGuides\":" << unexpected_source_rule_guides
+            << ",\"unexpectedSourceRuleAliases\":" << unexpected_source_rule_aliases
+            << ",\"unexpectedSourceRuleOwners\":" << unexpected_source_rule_owners
+            << ",\"unexpectedSourceRuleReads\":" << unexpected_source_rule_reads
+            << ",\"unexpectedLowirPending\":" << (unexpected_lowir_pending?"true":"false")
+            << ",\"unexpectedLowirPlans\":" << unexpected_lowir_plans
+            << ",\"unexpectedLowirRegions\":" << unexpected_lowir_regions
+            << ",\"unexpectedLowirLoads\":" << unexpected_lowir_loads
+            << ",\"unexpectedLowirStores\":" << unexpected_lowir_stores
+            << ",\"unexpectedLowirGetterReads\":" << unexpected_lowir_getter_reads
+            << ",\"unexpectedLowirCompares\":" << unexpected_lowir_compares
+            << ",\"unexpectedMachineVerified\":" << (unexpected_machine_verified?"true":"false")
+            << ",\"unexpectedMachineFunctions\":" << unexpected_machine_functions
+            << ",\"unexpectedMachineRegions\":" << unexpected_machine_regions
+            << ",\"unexpectedMachineLoads\":" << unexpected_machine_loads
+            << ",\"unexpectedMachineStores\":" << unexpected_machine_stores
+            << ",\"unexpectedMachineCompares\":" << unexpected_machine_compares
+            << ",\"unexpectedMachineBranches\":" << unexpected_machine_branches
+            << ",\"unexpectedMachineReturns\":" << unexpected_machine_returns_checked
+            << ",\"unexpectedMachineBytes\":" << unexpected_machine_bytes
+            << ",\"unexpectedMachineInstructions\":" << unexpected_machine_instructions
+            << ",\"referenceOrPatternChecks\":" << reference_or_pattern_checks
+            << ",\"referenceOrConcreteChecks\":" << reference_or_concrete_checks
+            << ",\"referenceOrOperandChecks\":" << reference_or_operand_checks
+            << ",\"referenceOrValueChecks\":" << reference_or_value_checks
+            << ",\"typeOnlyTemplatePartialChecks\":" << type_only_template_partial_checks
+            << ",\"typeOnlyTemplateDemandChecks\":" << type_only_template_demand_checks
+            << ",\"groupedExpectedProviderDeclarationWitnesses\":" << grouped_expected_provider_declaration_witnesses
+            << ",\"groupedExpectedCallerDeclarationWitnesses\":" << grouped_expected_caller_declaration_witnesses
+            << ",\"groupedExpectedEnumDeclarations\":" << grouped_expected_enum_declarations
+            << ",\"groupedExpectedEnumEnumerators\":" << grouped_expected_enum_enumerators
+            << ",\"groupedExpectedRecordDeclarations\":" << grouped_expected_record_declarations
+            << ",\"groupedExpectedRecordFields\":" << grouped_expected_record_fields
+            << ",\"groupedExpectedRecordBytes\":" << grouped_expected_record_bytes
+            << ",\"groupedIndependentRecordDeclarations\":" << grouped_independent_record_declarations
+            << ",\"groupedIndependentRecordFields\":" << grouped_independent_record_fields
+            << ",\"groupedIndependentRecordBytes\":" << grouped_independent_record_bytes
+            << ",\"groupedInertTemplateDeclarations\":" << grouped_inert_template_declarations
+            << ",\"groupedInertAliasDeclarations\":" << grouped_inert_alias_declarations
+            << ",\"groupedExpectedProviderStorageDeclarations\":" << grouped_expected_provider_storage_declarations
+            << ",\"groupedExpectedProviderStorageMembers\":" << grouped_expected_provider_storage_members
+            << ",\"groupedExpectedProviderUnexpectedPrimaries\":" << grouped_expected_provider_unexpected_primaries
+            << ",\"groupedExpectedProviderUnexpectedGuides\":" << grouped_expected_provider_unexpected_guides
+            << ",\"groupedExpectedProviderUnexpectedSelections\":" << grouped_expected_provider_unexpected_selections
+            << ",\"groupedExpectedProviderPrimaryDeclarations\":" << grouped_expected_provider_primary_declarations
+            << ",\"groupedExpectedProviderPrimaryConstraints\":" << grouped_expected_provider_primary_constraints
+            << ",\"groupedExpectedProviderVoidForwardObserved\":" << grouped_expected_provider_void_forward_observed
+            << ",\"groupedExpectedProviderVoidForwardDeclarations\":" << grouped_expected_provider_void_forward_declarations
+            << ",\"groupedExpectedProviderDeclarationAliases\":" << grouped_expected_provider_declaration_aliases
+            << ",\"groupedExpectedProviderAliasPrototypes\":" << grouped_expected_provider_alias_prototypes
+            << ",\"groupedExpectedProviderIdentityAssertions\":" << grouped_expected_provider_identity_assertions
+            << ",\"groupedExpectedProviderLayoutObjects\":" << grouped_expected_provider_layout_objects
+            << ",\"groupedExpectedProviderLayoutQueries\":" << grouped_expected_provider_layout_queries
+            << ",\"groupedExpectedProviderSourceStatus\":";
+        support::write_json_string(out,grouped_expected_provider_source_status);
+        out << ",\"groupedExpectedProviderSourceFailure\":";
+        if(grouped_expected_provider_source_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_provider_source_failure);
+        out << ",\"groupedExpectedProviderSourceDemandObserved\":" << (grouped_expected_provider_source_demand_observed?"true":"false")
+            << ",\"groupedExpectedProviderSourceDefinitions\":" << grouped_expected_provider_source_definitions
+            << ",\"groupedExpectedProviderSourceRoles\":" << grouped_expected_provider_source_roles
+            << ",\"groupedExpectedProviderSourceExternalProviders\":" << grouped_expected_provider_source_external_providers
+            << ",\"groupedExpectedProviderSourceRootDemands\":" << grouped_expected_provider_source_root_demands
+            << ",\"groupedExpectedProviderSourceMemberDemands\":" << grouped_expected_provider_source_member_demands
+            << ",\"groupedExpectedProviderSourceDistinctDemands\":" << grouped_expected_provider_source_distinct_demands
+            << ",\"groupedExpectedProviderSourceLists\":" << grouped_expected_provider_source_lists
+            << ",\"groupedExpectedProviderSourceGuardTrapEdges\":" << grouped_expected_provider_source_guard_trap_edges
+            << ",\"groupedExpectedProviderSourcePendingRows\":" << grouped_expected_provider_source_pending_rows
+            << ",\"groupedExpectedDiagnosticCollectionProviderPending\":" << (grouped_expected_diagnostic_collection_provider_pending?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionCallerAttempted\":" << (grouped_expected_diagnostic_collection_caller_attempted?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionCallerSourceChecked\":" << (grouped_expected_diagnostic_collection_caller_source_checked?"true":"false")
+            << ",\"groupedExpectedDiagnosticCollectionLoweredUnits\":" << grouped_expected_diagnostic_collection_lowered_units
+            << ",\"groupedExpectedProviderSourceFunctions\":" << grouped_expected_provider_source_functions
+            << ",\"groupedExpectedProviderSourceReturns\":" << grouped_expected_provider_source_returns
+            << ",\"groupedExpectedProviderSourceErrors\":" << grouped_expected_provider_source_errors
+            << ",\"groupedExpectedProviderSourceValues\":" << grouped_expected_provider_source_values
+            << ",\"groupedExpectedCallerStorageDeclarations\":" << grouped_expected_caller_storage_declarations
+            << ",\"groupedExpectedCallerStorageMembers\":" << grouped_expected_caller_storage_members
+            << ",\"groupedExpectedCallerUnexpectedPrimaries\":" << grouped_expected_caller_unexpected_primaries
+            << ",\"groupedExpectedCallerUnexpectedGuides\":" << grouped_expected_caller_unexpected_guides
+            << ",\"groupedExpectedCallerUnexpectedSelections\":" << grouped_expected_caller_unexpected_selections
+            << ",\"groupedExpectedCallerPrimaryDeclarations\":" << grouped_expected_caller_primary_declarations
+            << ",\"groupedExpectedCallerPrimaryConstraints\":" << grouped_expected_caller_primary_constraints
+            << ",\"groupedExpectedCallerVoidForwardObserved\":" << grouped_expected_caller_void_forward_observed
+            << ",\"groupedExpectedCallerVoidForwardDeclarations\":" << grouped_expected_caller_void_forward_declarations
+            << ",\"groupedExpectedCallerDeclarationAliases\":" << grouped_expected_caller_declaration_aliases
+            << ",\"groupedExpectedCallerAliasPrototypes\":" << grouped_expected_caller_alias_prototypes
+            << ",\"groupedExpectedCallerSourceStatus\":";
+        support::write_json_string(out,grouped_expected_caller_source_status);
+        out << ",\"groupedExpectedCallerSourceFailure\":";
+        if(grouped_expected_caller_source_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_caller_source_failure);
+        out << ",\"groupedExpectedCallerSourceDemandObserved\":" << (grouped_expected_caller_source_demand_observed?"true":"false")
+            << ",\"groupedExpectedCallerSourceDefinitions\":" << grouped_expected_caller_source_definitions
+            << ",\"groupedExpectedCallerSourceRoles\":" << grouped_expected_caller_source_roles
+            << ",\"groupedExpectedCallerSourceExternalProviders\":" << grouped_expected_caller_source_external_providers
+            << ",\"groupedExpectedCallerSourceRootDemands\":" << grouped_expected_caller_source_root_demands
+            << ",\"groupedExpectedCallerSourceMemberDemands\":" << grouped_expected_caller_source_member_demands
+            << ",\"groupedExpectedCallerSourceDistinctDemands\":" << grouped_expected_caller_source_distinct_demands
+            << ",\"groupedExpectedCallerSourceLists\":" << grouped_expected_caller_source_lists
+            << ",\"groupedExpectedCallerSourceGuardTrapEdges\":" << grouped_expected_caller_source_guard_trap_edges
+            << ",\"groupedExpectedCallerSourceFunctions\":" << grouped_expected_caller_source_functions
+            << ",\"groupedExpectedCallerSourceOwners\":" << grouped_expected_caller_source_owners
+            << ",\"groupedExpectedCallerSourceGuards\":" << grouped_expected_caller_source_guards
+            << ",\"groupedExpectedCallerSourceReads\":" << grouped_expected_caller_source_reads
+            << ",\"groupedExpectedCallerSourceReturns\":" << grouped_expected_caller_source_returns
+            << ",\"groupedExpectedCallerSourcePendingRows\":" << grouped_expected_caller_source_pending_rows
+            << ",\"groupedExpectedCandidateAttempted\":" << (grouped_expected_candidate_attempted?"true":"false")
+            << ",\"groupedExpectedCandidateProviderCaptured\":" << (grouped_expected_candidate_provider_captured?"true":"false")
+            << ",\"groupedExpectedCandidateCallerCaptured\":" << (grouped_expected_candidate_caller_captured?"true":"false")
+            << ",\"groupedExpectedCandidateBridgeObserved\":" << (grouped_expected_candidate_bridge_observed?"true":"false")
+            << ",\"groupedExpectedCandidatePreoptObserved\":" << (grouped_expected_candidate_preopt_observed?"true":"false")
+            << ",\"groupedExpectedCandidateFailure\":";
+        if(grouped_expected_candidate_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_failure);
+        out << ",\"groupedExpectedCandidateProviderDefinitions\":" << grouped_expected_candidate_provider_definitions
+            << ",\"groupedExpectedCandidateCallerDefinitions\":" << grouped_expected_candidate_caller_definitions
+            << ",\"groupedExpectedCandidateOwners\":" << grouped_expected_candidate_owners
+            << ",\"groupedExpectedCandidateReads\":" << grouped_expected_candidate_reads
+            << ",\"groupedExpectedCandidateCalls\":" << grouped_expected_candidate_calls
+            << ",\"groupedExpectedCandidateMachineAttempted\":" << (grouped_expected_candidate_machine_attempted?"true":"false")
+            << ",\"groupedExpectedCandidateMachineCompleted\":" << (grouped_expected_candidate_machine_completed?"true":"false")
+            << ",\"groupedExpectedCandidateMachineFailure\":";
+        if(grouped_expected_candidate_machine_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_machine_failure);
+        out
+            << ",\"groupedExpectedCandidateMachineAbiFunctions\":" << grouped_expected_candidate_machine_abi_functions
+            << ",\"groupedExpectedCandidateMachineAbiCalls\":" << grouped_expected_candidate_machine_abi_calls
+            << ",\"groupedExpectedCandidateMachineAbiParameters\":" << grouped_expected_candidate_machine_abi_parameters
+            << ",\"groupedExpectedCandidateMachineAbiReturns\":" << grouped_expected_candidate_machine_abi_returns
+            << ",\"groupedExpectedCandidateMachineRegisterArguments\":" << grouped_expected_candidate_machine_register_arguments
+            << ",\"groupedExpectedCandidateMachineStackArguments\":" << grouped_expected_candidate_machine_stack_arguments
+            << ",\"groupedExpectedCandidateMachineStackArgumentBytes\":" << grouped_expected_candidate_machine_stack_argument_bytes
+            << ",\"groupedExpectedCandidateMachineProviderOwnEntries\":" << grouped_expected_candidate_machine_provider_own_entries
+            << ",\"groupedExpectedCandidateMachineMirInstructions\":" << grouped_expected_candidate_machine_mir_instructions
+            << ",\"groupedExpectedCandidateMachineRetained\":" << grouped_expected_candidate_machine_retained
+            << ",\"groupedExpectedCandidateMachinePruned\":" << grouped_expected_candidate_machine_pruned
+            << ",\"groupedExpectedCandidatePhysicalAttempted\":" << (grouped_expected_candidate_physical_attempted?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalObserved\":" << (grouped_expected_candidate_physical_observed?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalExactImageRetained\":" << (grouped_expected_candidate_physical_exact_image_retained?"true":"false")
+            << ",\"groupedExpectedCandidatePhysicalFailure\":";
+        if(grouped_expected_candidate_physical_failure.empty())out << "null";
+        else support::write_json_string(out,grouped_expected_candidate_physical_failure);
+        out
+            << ",\"groupedExpectedCandidatePhysicalGenericFunctions\":" << grouped_expected_candidate_physical_generic_functions
+            << ",\"groupedExpectedCandidatePhysicalGenericInstructions\":" << grouped_expected_candidate_physical_generic_instructions
+            << ",\"groupedExpectedCandidatePhysicalGenericBytes\":" << grouped_expected_candidate_physical_generic_bytes
+            << ",\"groupedExpectedCandidatePhysicalControlHypotheses\":" << grouped_expected_candidate_physical_control_hypotheses
+            << ",\"groupedExpectedCandidatePhysicalProviderFunctions\":" << grouped_expected_candidate_physical_provider_functions
+            << ",\"groupedExpectedCandidatePhysicalProviderEchoes\":" << grouped_expected_candidate_physical_provider_echoes
+            << ",\"groupedExpectedCandidatePhysicalPlacedItems\":" << grouped_expected_candidate_physical_placed_items
+            << ",\"groupedExpectedCandidatePhysicalDecodedItems\":" << grouped_expected_candidate_physical_decoded_items
+            << ",\"groupedExpectedCandidatePhysicalElfBytes\":" << grouped_expected_candidate_physical_elf_bytes
+            << ",\"groupedExpectedCandidatePhysicalEntryDefinitions\":" << grouped_expected_candidate_physical_entry_definitions
+            << ",\"groupedExpectedCandidatePhysicalTargetDefinitions\":" << grouped_expected_candidate_physical_target_definitions
+            << ",\"groupedExpectedCandidatePhysicalTargetCalls\":" << grouped_expected_candidate_physical_target_calls
+            << ",\"groupedExpectedFinalAdmission\":" << (grouped_expected_final_accepted()?"true":"false")
+            << ",\"groupedExpectedFinalAdmissionScope\":";
+        if(grouped_expected_final_accepted())support::write_json_string(out,NativeProgramGroupedOwnership::scope);
+        else out << "null";
+        out << ",\"groupedExpectedDischargedSourceRows\":" << grouped_expected_discharged.size()
+            << ",\"groupedExpectedDischargedPendingRows\":" << (grouped_expected_final_accepted()?grouped_expected_discharged.size()+3:0)
+            << ",\"groupedExpectedDischargedStageClasses\":"
+            << (grouped_expected_final_accepted()?"[\"preopt\",\"machine\",\"physical\"]":"[]")
+        
+            << ",\"enumDeclarationChecks\":" << enum_declaration_checks
+            << ",\"enumEnumeratorChecks\":" << enum_enumerator_checks
+            << ",\"enumParameterChecks\":" << enum_parameter_checks
+            << ",\"enumAbiParameterChecks\":" << enum_abi_parameter_checks
+            << ",\"enumArgumentChecks\":" << enum_argument_checks
+            << ",\"enumComparisonChecks\":" << enum_comparison_checks
+            << ",\"enumLowirComparisons\":" << enum_lowir_comparisons
+            << ",\"wideRangeAdditionChecks\":" << wide_range_additions
+            << ",\"wideRangeLowirAdditions\":" << wide_range_lowir_additions
+            << ",\"wideRangeGuardEdges\":" << wide_range_guard_edges
+            << ",\"wideSignedComparisonChecks\":" << wide_signed_comparisons
+            << ",\"wideSignedLowirComparisons\":" << wide_signed_lowir_comparisons
+            << ",\"wideSignedNarrowingChecks\":" << wide_signed_narrowings
+            << ",\"wideSignedLowirNarrowings\":" << wide_signed_lowir_narrowings
+            << ",\"wideSignedGuardEdges\":" << wide_signed_guard_edges
+            << ",\"wideSignedLiteralNegationChecks\":" << wide_signed_literal_negations
+            << ",\"wideSignedLowirLiteralNegations\":" << wide_signed_lowir_literal_negations
+            << ",\"mutableBoolParameterChecks\":" << mutable_bool_parameter_checks
+            << ",\"mutableBoolArgumentChecks\":" << mutable_bool_argument_checks
+            << ",\"mutableBoolReadChecks\":" << mutable_bool_read_checks
+            << ",\"mutableBoolWriteChecks\":" << mutable_bool_write_checks
+            << ",\"mutableBoolLowirCalls\":" << mutable_bool_lowir_calls
+            << ",\"mutableBoolLowirReads\":" << mutable_bool_lowir_reads
+            << ",\"mutableBoolLowirWrites\":" << mutable_bool_lowir_writes
+            << ",\"arrayViewParameterChecks\":" << array_view_parameter_checks
+            << ",\"arrayViewArgumentChecks\":" << array_view_argument_checks
+            << ",\"arrayViewReadChecks\":" << array_view_read_checks
+            << ",\"arrayViewLowirCalls\":" << array_view_lowir_calls
+            << ",\"arrayViewLowirReads\":" << array_view_lowir_reads
+            << ",\"arrayViewOwnerCells\":" << array_view_owner_cells
             << ",\"integerRuleFunctions\":" << integer_rule_functions
             << ",\"integerRuleChecks\":" << integer_rule_checks
             << ",\"integerRuleProved\":" << integer_rule_proved
@@ -129,11 +870,44 @@ struct NativeStrictReport {
             << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
             << ",\"lexicalLoanEnds\":" << lexical_loan_ends
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
+            << ",\"byteBridgeDeclarationChecks\":" << byte_bridge_declaration_checks
+            << ",\"byteServiceClassChecks\":" << byte_service_class_checks
+            << ",\"byteServiceDeclarationChecks\":" << byte_service_declaration_checks
+            << ",\"staticMemberClassChecks\":" << static_member_class_checks
+            << ",\"staticMemberDeclarationChecks\":" << static_member_declaration_checks
+            << ",\"staticMemberBodyChecks\":" << static_member_body_checks
+            << ",\"staticMemberRuntimeCalls\":" << static_member_runtime_calls
+            << ",\"staticMemberDemandChecks\":" << static_member_demand_checks
+            << ",\"staticMemberAbiChecks\":" << static_member_abi_checks
+            << ",\"staticMemberConstantOnlyChecks\":" << static_member_constant_only_checks
+            << ",\"staticMemberLowirCalls\":" << static_member_lowir_calls
+            << ",\"staticMemberLowirWork\":" << static_member_lowir_work
+            << ",\"sdkInertOpaqueAliasChecks\":" << sdk_inert_opaque_alias_checks
+            << ",\"sdkInertOpaqueForwardChecks\":" << sdk_inert_opaque_forward_checks
+            << ",\"sdkInertOpaqueDemandChecks\":" << sdk_inert_opaque_demand_checks
             << ",\"sdkInertTypeAliasChecks\":" << sdk_inert_type_alias_checks
             << ",\"sdkHeaderInputs\":" << sdk_header_inputs
             << ",\"editionFeatureChecks\":" << edition_feature_checks
             << ",\"loopProofChecks\":" << loop_proof_checks
             << ",\"controlTransferChecks\":" << control_transfer_checks
+            << ",\"mixedUnionPatternChecks\":" << mixed_union_pattern_checks
+            << ",\"mixedUnionConcreteChecks\":" << mixed_union_concrete_checks
+            << ",\"mixedUnionLifetimeChecks\":" << mixed_union_lifetime_checks
+            << ",\"mixedUnionReads\":" << mixed_union_reads
+            << ",\"mixedUnionValueLifetimes\":" << mixed_union_value_lifetimes
+            << ",\"mixedUnionErrorLifetimes\":" << mixed_union_error_lifetimes
+            << ",\"mixedUnionValueRegions\":" << mixed_union_value_regions
+            << ",\"mixedUnionErrorEnumRegions\":" << mixed_union_error_enum_regions
+            << ",\"mixedUnionErrorU64Regions\":" << mixed_union_error_u64_regions
+            << ",\"mixedUnionNestedProjections\":" << mixed_union_nested_projections
+            << ",\"wideRecordLayoutChecks\":" << wide_record_layout_checks
+            << ",\"wideRecordLifetimeChecks\":" << wide_record_lifetime_checks
+            << ",\"wideRecordEnumFields\":" << wide_record_enum_fields
+            << ",\"wideRecordU64Fields\":" << wide_record_u64_fields
+            << ",\"wideRecordReads\":" << wide_record_reads
+            << ",\"wideRecordWrites\":" << wide_record_writes
+            << ",\"wideRecordEnumRegions\":" << wide_record_enum_regions
+            << ",\"wideRecordU64Regions\":" << wide_record_u64_regions
             << ",\"objectLayoutChecks\":" << object_layout_checks
             << ",\"objectLifetimeChecks\":" << object_lifetime_checks
             << ",\"memberAccessChecks\":" << member_access_checks
@@ -154,6 +928,11 @@ struct NativeStrictReport {
             << ",\"byteReadChecks\":" << byte_read_checks
             << ",\"byteWriteChecks\":" << byte_write_checks
             << ",\"bytePhysicalRegions\":" << byte_physical_regions
+            << ",\"tlsDeclarationChecks\":" << tls_declaration_checks
+            << ",\"tlsReadChecks\":" << tls_read_checks << ",\"tlsWriteChecks\":" << tls_write_checks
+            << ",\"tlsLowirReads\":" << tls_lowir_reads << ",\"tlsLowirWrites\":" << tls_lowir_writes
+            << ",\"tlsAddressChecks\":" << tls_address_checks << ",\"tlsPhysicalRegions\":" << tls_physical_regions
+            << ",\"tlsRelocationChecks\":" << tls_relocation_checks
             << ",\"objectMemoryRegions\":" << object_memory_regions
             << ",\"objectFieldReads\":" << object_field_reads
             << ",\"objectFieldWrites\":" << object_field_writes

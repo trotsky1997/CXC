@@ -276,7 +276,7 @@ bool group_queries(Program& program, FunctionBody& body, SymbolId owner)
 
 } // namespace
 
-bool share_query_misses(Program& program, const std::function<void(SymbolId)>& simplify)
+bool share_query_misses(Program& program, const Simplifier& simplify)
 {
 	bool changed = false;
 	for (SymbolId symbol = 0; symbol < program.symbols.size(); ++symbol)

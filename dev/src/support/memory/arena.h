@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <type_traits>
 
@@ -22,11 +23,23 @@ public:
 
 	void* allocate(std::size_t size, std::size_t alignment)
 	{
-		uintptr_t start = (reinterpret_cast<uintptr_t>(next_) + alignment - 1) & ~(alignment - 1);
-		if (next_ == nullptr || start + size > reinterpret_cast<uintptr_t>(limit_))
-			return allocate_slow(size, alignment);
-		next_ = reinterpret_cast<char*>(start + size);
-		return reinterpret_cast<void*>(start);
+		if (alignment == 0 || (alignment & (alignment - 1)) != 0 ||
+			alignment > maximum_extent || size > maximum_extent)
+			throw std::bad_alloc{};
+		if (next_ != nullptr)
+		{
+			const uintptr_t current = reinterpret_cast<uintptr_t>(next_);
+			const uintptr_t end = reinterpret_cast<uintptr_t>(limit_);
+			const uintptr_t residual = current & (alignment - 1);
+			const uintptr_t pad = residual == 0 ? 0 : alignment - residual;
+			if (current <= end && pad <= end - current && size <= end - current - pad)
+			{
+				const uintptr_t start = current + pad;
+				next_ = reinterpret_cast<char*>(start + size);
+				return reinterpret_cast<void*>(start);
+			}
+		}
+		return allocate_slow(size, alignment);
 	}
 
 	// Default-initialized storage for `count` objects of a trivially
@@ -35,15 +48,33 @@ public:
 	T* allocate_array(std::size_t count)
 	{
 		static_assert(std::is_trivially_destructible<T>::value, "arena objects are not destroyed");
-		void* storage = allocate(sizeof(T) * (count == 0 ? 1 : count), alignof(T));
-		return new (storage) T[count == 0 ? 1 : count];
+		const std::size_t actual_count = count == 0 ? 1 : count;
+		if (actual_count > maximum_extent / sizeof(T))
+			throw std::bad_array_new_length{};
+		// On a real constructor failure, drop only this allocation and any
+		// newly obtained blocks. Trivial destruction is required above.
+		struct Pending
+		{
+			Arena& owner;
+			Mark before;
+			bool active;
+			~Pending() noexcept { if (active) owner.rewind(before); }
+		};
+		Pending pending{ *this, mark(), true };
+		void* storage = allocate(sizeof(T) * actual_count, alignof(T));
+		T* result = new (storage) T[actual_count];
+		pending.active = false;
+		return result;
 	}
 
 	template<typename T>
 	T* copy_array(const T* source, std::size_t count)
 	{
 		static_assert(std::is_trivially_copyable<T>::value, "arena copies are bitwise");
-		T* target = static_cast<T*>(allocate(sizeof(T) * (count == 0 ? 1 : count), alignof(T)));
+		const std::size_t actual_count = count == 0 ? 1 : count;
+		if (actual_count > maximum_extent / sizeof(T))
+			throw std::bad_array_new_length{};
+		T* target = static_cast<T*>(allocate(sizeof(T) * actual_count, alignof(T)));
 		if (count != 0)
 			std::memcpy(target, source, sizeof(T) * count);
 		return target;
@@ -52,8 +83,11 @@ public:
 	// A copy of `length` bytes followed by a null byte.
 	const char* copy_string(const char* text, std::size_t length)
 	{
+		if (length >= maximum_extent)
+			throw std::bad_array_new_length{};
 		char* target = static_cast<char*>(allocate(length + 1, 1));
-		std::memcpy(target, text, length);
+		if (length != 0)
+			std::memcpy(target, text, length);
 		target[length] = '\0';
 		return target;
 	}
@@ -81,9 +115,11 @@ public:
 	};
 
 	Mark mark() const { return Mark{ head_, next_, limit_ }; }
-	void rewind(const Mark& mark);
+	void rewind(const Mark& mark) noexcept;
 
 private:
+	static constexpr std::size_t maximum_extent =
+		static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
 	[[gnu::cold]] void* allocate_slow(std::size_t size, std::size_t alignment);
 
 	Block* head_;

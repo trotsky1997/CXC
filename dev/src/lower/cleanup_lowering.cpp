@@ -1914,6 +1914,11 @@ void FunctionLowering::place_blocks(const std::vector<ChainBlock>& blocks)
 			emit_resume(true);
 			continue;
 		}
+		// A shared return bypasses return_from_body(). On its normal edge
+		// all automatic objects are gone, so the constructor can now retire
+		// its last subobject cleanup. A throwing destructor still needs it.
+		if (constructor_region_)
+			emit_marker(lowir::Opcode::EhEnd, lowir::kNoId);
 		lowir::Instruction inst = lowir::make_instruction(lowir::Opcode::Return, result_type_);
 		if (!result_type_.is_void())
 			inst.ops[0] = lowir::Value::slot(return_slot_);

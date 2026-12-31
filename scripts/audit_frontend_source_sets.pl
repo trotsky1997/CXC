@@ -40,6 +40,30 @@ my %value;
 my %definition_line;
 my @error;
 
+# Resolve the list operators used by the Native and interpreter manifests.
+# Leave unsupported patterns to the undefined-expression check.
+sub source_list_operation
+{
+	my ($expression) = @_;
+	if ($expression =~ /^addprefix\s+([^,\s]+),([^,]*)$/)
+	{
+		my ($prefix, $words) = ($1, $2);
+		return join ' ', map { $prefix . $_ } split ' ', $words;
+	}
+	if ($expression =~ /^filter-out\s+([^,%]*),([^,]*)$/)
+	{
+		my ($exclude, $words) = ($1, $2);
+		my %excluded = map { $_ => 1 } split ' ', $exclude;
+		return join ' ', grep { !$excluded{$_} } split ' ', $words;
+	}
+	if ($expression =~ /^sort\s+(.+)$/)
+	{
+		my %words = map { $_ => 1 } split ' ', $1;
+		return join ' ', sort keys %words;
+	}
+	return undef;
+}
+
 sub expand_value
 {
 	my ($value, $line) = @_;
@@ -47,13 +71,14 @@ sub expand_value
 	while ($value =~ /\$\(([^()]+)\)/)
 	{
 		my $name = $1;
-		if (!exists($value{$name}))
+		my $replacement = exists($value{$name}) ? $value{$name} : source_list_operation($name);
+		if (!defined($replacement))
 		{
 			push @error, "$source_sets_path:$line references undefined variable '$name'";
 			$value =~ s/\$\(\Q$name\E\)//g;
 			next;
 		}
-		$value =~ s/\$\(\Q$name\E\)/$value{$name}/g;
+		$value =~ s/\$\(\Q$name\E\)/$replacement/g;
 		die "$source_sets_path:$line has recursive expansion\n" if ++$guard > 1000;
 	}
 	$value =~ s/^\s+|\s+$//g;
@@ -132,6 +157,13 @@ for my $target (@defined_target)
 my @set_variable = sort grep {
 	/^FRONTEND_(?:SOURCE_IDS|OBJ_BASENAMES|LIBRARY_SOURCE_IDS)_/
 } keys %value;
+my @standalone = qw(CXC_NATIVE_SOURCE_IDS CXC_INTERPRETER_MODEL_SOURCE_IDS
+	CXC_INTERPRETER_SOURCE_IDS CXC_REPL_SOURCE_IDS CXC_INTERPRETER_UNIT_SOURCE_IDS);
+for my $name (@standalone)
+{
+	push @error, "missing standalone source set $name" if !exists($value{$name});
+	push @set_variable, $name if exists($value{$name});
+}
 my %owner;
 for my $name (@set_variable)
 {
@@ -165,6 +197,10 @@ for my $library (split / /, $value{'FRONTEND_LIBRARY_SOURCE_SET_TARGETS'} // '')
 	my $key = "FRONTEND_LIBRARY_SOURCE_IDS_$library";
 	push @error, "missing library source set $key" if !exists($value{$key});
 	$owner{$_}{"<library:$library>"} = 1 for split / /, $value{$key} // '';
+}
+for my $name (@standalone)
+{
+	$owner{$_}{$name} = 1 for split / /, $value{$name} // '';
 }
 
 for my $special (qw(FRONTEND_TEST_RUNNER_SOURCE_ID

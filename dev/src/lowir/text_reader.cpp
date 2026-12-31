@@ -1,6 +1,7 @@
 #include "lowir/text_reader.h"
 
-#include <chrono>
+#include "support/phase_clock.h"
+#include <stdexcept>
 #include <cstdio>
 
 #include "lowir/text_parser.h"
@@ -42,7 +43,7 @@ bool read_program_files(
 	// every retained spelling is interned.
 	ReadStatistics ignored;
 	ReadStatistics& work = statistics != nullptr ? *statistics : ignored;
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	const auto start = cxc::support::phase_now();
 	text::Parser parser(program);
 	std::string buffer;
 	try
@@ -57,10 +58,13 @@ bool read_program_files(
 			work.source_bytes += buffer.size();
 			parser.parse(buffer.data(), buffer.data() + buffer.size(), path);
 		}
-		const std::chrono::steady_clock::time_point parsed = std::chrono::steady_clock::now();
-		work.parse_ms = std::chrono::duration<double, std::milli>(parsed - start).count();
+		const auto parsed = cxc::support::phase_now();
+		double parse_ms;
+		if (!cxc::support::phase_elapsed_ms(start, parsed, parse_ms))
+			throw std::runtime_error("monotonic phase clock moved backwards");
+		work.parse_ms = parse_ms;
 		parser.finish();
-		work.validate_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parsed).count();
+		work.validate_ms = cxc::support::milliseconds_since(parsed);
 	}
 	catch (const text::Failure& failure)
 	{

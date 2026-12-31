@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Explicit Native freestanding subset. The installed SDK advertises this
+// finite header profile; absent operations are not delegated to a host.
+#include <cx/algorithm_primitives.hpp>
+#include <initializer_list>
+namespace std {
+using cx::rt::algorithm::min;
+using cx::rt::algorithm::max;
+using cx::rt::algorithm::clamp;
+using cx::rt::algorithm::find;
+using cx::rt::algorithm::replace;
+using cx::rt::algorithm::count;
+using cx::rt::algorithm::count_if;
+using cx::rt::algorithm::find_if;
+using cx::rt::algorithm::find_if_not;
+using cx::rt::algorithm::any_of;
+using cx::rt::algorithm::all_of;
+using cx::rt::algorithm::none_of;
+using cx::rt::algorithm::equal;
+using cx::rt::algorithm::copy;
+using cx::rt::algorithm::copy_n;
+using cx::rt::algorithm::move;
+using cx::rt::algorithm::fill;
+using cx::rt::algorithm::fill_n;
+using cx::rt::algorithm::transform;
+using cx::rt::algorithm::reverse;
+using cx::rt::algorithm::rotate;
+using cx::rt::algorithm::stable_partition;
+using cx::rt::algorithm::merge;
+using cx::rt::algorithm::make_heap;
+using cx::rt::algorithm::push_heap;
+using cx::rt::algorithm::pop_heap;
+using cx::rt::algorithm::sort;
+using cx::rt::algorithm::stable_sort;
+using cx::rt::algorithm::includes;
+using cx::rt::algorithm::set_intersection;
+using cx::rt::algorithm::set_difference;
+using cx::rt::algorithm::unique;
+using cx::rt::algorithm::adjacent_find;
+using cx::rt::algorithm::is_sorted;
+using cx::rt::algorithm::max_element;
+using cx::rt::algorithm::min_element;
+using cx::rt::algorithm::minmax_element;
+using cx::rt::algorithm::lower_bound;
+using cx::rt::algorithm::upper_bound;
+using cx::rt::algorithm::equal_range;
+using cx::rt::algorithm::inplace_merge;
+using cx::rt::algorithm::binary_search;
+using cx::rt::algorithm::remove;
+using cx::rt::algorithm::remove_if;
+
+// A nonempty initializer list owns a temporary backing array. Return a
+// copy of the first equivalent extremum before the array's lifetime ends.
+template<class T,class Compare>
+constexpr T min(initializer_list<T> values,Compare comp) {
+    if (!values.size()) __builtin_trap();
+    return *std::min_element(values.begin(),values.end(),comp);
+}
+template<class T>
+constexpr T min(initializer_list<T> values) {
+    return std::min(values,cx::rt::algorithm::less_values{});
+}
+template<class T,class Compare>
+constexpr T max(initializer_list<T> values,Compare comp) {
+    if (!values.size()) __builtin_trap();
+    return *std::max_element(values.begin(),values.end(),comp);
+}
+template<class T>
+constexpr T max(initializer_list<T> values) {
+    return std::max(values,cx::rt::algorithm::less_values{});
+}
+}
+
+#include <ranges>
+
+namespace std::ranges {
+struct dangling {
+    constexpr dangling() noexcept=default;
+    template<class... T> constexpr dangling(T&&...) noexcept {}
+};
+template<class I,class O> struct in_out_result { I in; O out; };
+template<class I,class O> using unary_transform_result=in_out_result<I,O>;
+
+namespace selected_detail {
+// Algorithms accept common readable positions, including linked cursors.
+// They do not assume that a map or set has pointer-based storage.
+template<class R> concept readable=requires(R& r) {
+    selected_detail::first(r);
+    selected_detail::last(r);
+    *selected_detail::first(r);
+} && is_same_v<start_t<R>,finish_t<R>> && requires(start_t<R>& i) {
+    ++i;
+    i!=i;
+} && is_lvalue_reference_v<decltype(*declval<start_t<R>&>())>;
+
+template<class R,class I> constexpr auto result(I it) {
+    if constexpr(is_lvalue_reference_v<R> || enable_borrowed_range<remove_cvref_t<R>>)return it;
+    else return dangling{};
+}
+struct identity {
+    template<class T> constexpr T& operator()(T& x)const noexcept{return x;}
+};
+template<class F,class T> constexpr auto apply(F& f,T&& value)
+    -> decltype(f(std::forward<T>(value))) { return f(std::forward<T>(value)); }
+template<class M,class Owner,class T> constexpr auto apply(M Owner::* member,T& value)
+    -> decltype((value.*member)) { return value.*member; }
+template<class M,class Owner,class T> constexpr auto apply(M Owner::* member,T* value)
+    -> decltype((value->*member)) { return value->*member; }
+
+struct Find {
+    template<readable R,class T,class P=identity>
+    constexpr auto operator()(R&& r,const T& target,P projection={})const {
+        auto match=[&](auto& value){return selected_detail::apply(projection,value)==target;};
+        return result<R>(std::find_if(first(r),last(r),match));
+    }
+};
+struct FindIf {
+    template<readable R,class F,class P=identity>
+    constexpr auto operator()(R&& r,F fn,P projection={})const {
+        auto match=[&](auto& value){return selected_detail::apply(fn,selected_detail::apply(projection,value));};
+        return result<R>(std::find_if(first(r),last(r),match));
+    }
+};
+struct Count {
+    template<readable R,class T,class P=identity>
+    constexpr auto operator()(R&& r,const T& target,P projection={})const {
+        auto match=[&](auto& value){return selected_detail::apply(projection,value)==target;};
+        return std::count_if(first(r),last(r),match);
+    }
+};
+enum class quantifier {any,all,none};
+template<quantifier Kind> struct Test {
+    template<readable R,class F,class P=identity>
+    constexpr bool operator()(R&& r,F fn,P projection={})const {
+        auto match=[&](auto& value){return selected_detail::apply(fn,selected_detail::apply(projection,value));};
+        if constexpr(Kind==quantifier::all) return std::all_of(first(r),last(r),match);
+        else if constexpr(Kind==quantifier::any) return std::any_of(first(r),last(r),match);
+        else return std::none_of(first(r),last(r),match);
+    }
+};
+struct Sort {
+    template<random_access_range R,class C=cx::rt::algorithm::less_values,class P=identity>
+    requires (!is_const_v<remove_reference_t<range_reference_t<R>>>)
+    constexpr auto operator()(R&& r,C cmp={},P projection={})const {
+        auto less=[&](auto& a,auto& b){
+            return cmp(selected_detail::apply(projection,a),selected_detail::apply(projection,b));
+        };
+        auto end=last(r);
+        std::sort(first(r),end,less);
+        return result<R>(end);
+    }
+};
+struct Reverse {
+    template<bidirectional_range R> requires (!is_const_v<remove_reference_t<range_reference_t<R>>>)
+    constexpr auto operator()(R&& r)const {
+        auto end=last(r);
+        std::reverse(first(r),end);
+        return result<R>(end);
+    }
+};
+struct Transform {
+    template<readable R,class O,class F,class P=identity>
+    constexpr auto operator()(R&& r,O out,F fn,P projection={})const {
+        auto transform_one=[&](auto& x)->decltype(auto){
+            return selected_detail::apply(fn,selected_detail::apply(projection,x));
+        };
+        auto end=last(r);
+        auto input=result<R>(end);
+        return unary_transform_result<decltype(input),O>{
+            input,std::transform(first(r),end,std::move(out),transform_one)};
+    }
+};
+}
+inline constexpr selected_detail::Find find{};
+inline constexpr selected_detail::FindIf find_if{};
+inline constexpr selected_detail::Count count{};
+inline constexpr selected_detail::Test<selected_detail::quantifier::any> any_of{};
+inline constexpr selected_detail::Test<selected_detail::quantifier::all> all_of{};
+inline constexpr selected_detail::Test<selected_detail::quantifier::none> none_of{};
+inline constexpr selected_detail::Sort sort{};
+inline constexpr selected_detail::Reverse reverse{};
+inline constexpr selected_detail::Transform transform{};
+}

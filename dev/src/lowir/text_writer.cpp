@@ -140,7 +140,7 @@ private:
 	LocalNames names_;
 };
 
-const size_t kFlushBytes = 1 << 20;
+using detail::kFlushBytes;
 
 bool Writer::flush()
 {
@@ -1293,84 +1293,19 @@ void write_program(const Program& program, std::string& out)
 	writer.write();
 }
 
-DefinitionStream::~DefinitionStream()
-{
-	if (spill_ != nullptr)
-		std::fclose(spill_);
-}
+DefinitionStream::~DefinitionStream() = default;
 
 void DefinitionStream::append(const Program& program, SymbolId function)
 {
-	starts_.push_back(spilled_ + buffer_.size());
-	Writer writer(program, buffer_);
-	writer.function_definition(program.symbols[function]);
-	// Preview 1 has no anonymous temporary files. Its host retains the
-	// optional textual IR in memory until the output is written.
-#ifndef __wasi__
-	if (buffer_.size() < kFlushBytes)
-		return;
-	if (spill_ == nullptr)
-		spill_ = std::tmpfile();
-	failed_ = failed_ || spill_ == nullptr || std::fwrite(buffer_.data(), 1, buffer_.size(), spill_) != buffer_.size();
-	spilled_ += buffer_.size();
-	buffer_.clear();
-#endif
-}
-
-bool DefinitionStream::copy_range(std::FILE* file, uint64_t first, uint64_t last)
-{
-	// From the spill file, then from the buffer that follows it.
-	if (first < spilled_)
-	{
-		const uint64_t end = last < spilled_ ? last : spilled_;
-		if (std::fseek(spill_, static_cast<long>(first), SEEK_SET) != 0)
-			return false;
-		char chunk[1 << 16];
-		for (uint64_t left = end - first; left != 0;)
-		{
-			const size_t count = left < sizeof chunk ? static_cast<size_t>(left) : sizeof chunk;
-			if (std::fread(chunk, 1, count, spill_) != count || std::fwrite(chunk, 1, count, file) != count)
-				return false;
-			left -= count;
-		}
-		first = end;
-	}
-	if (first >= last)
-		return true;
-	const size_t at = static_cast<size_t>(first - spilled_);
-	const size_t count = static_cast<size_t>(last - first);
-	return std::fwrite(buffer_.data() + at, 1, count, file) == count;
+	text_.append([&](std::string& buffer) {
+		Writer writer(program, buffer);
+		writer.function_definition(program.symbols[function]);
+	});
 }
 
 bool DefinitionStream::copy_to(std::FILE* file)
 {
-	if (failed_)
-		return false;
-	if (!order_.empty())
-	{
-		const uint64_t total = spilled_ + buffer_.size();
-		for (const uint32_t append : order_)
-		{
-			const uint64_t last = append + 1 < starts_.size() ? starts_[append + 1] : total;
-			if (!copy_range(file, starts_[append], last))
-				return false;
-		}
-		return true;
-	}
-	if (spill_ != nullptr)
-	{
-		std::rewind(spill_);
-		char chunk[1 << 16];
-		size_t count = 0;
-		while ((count = std::fread(chunk, 1, sizeof chunk, spill_)) != 0)
-		{
-			if (std::fwrite(chunk, 1, count, file) != count)
-				return false;
-		}
-		if (std::ferror(spill_))
-			return false;
-	}
-	return std::fwrite(buffer_.data(), 1, buffer_.size(), file) == buffer_.size();
+	return text_.copy_to(file);
 }
 
 bool write_program_file(const Program& program, DefinitionStream& definitions, const std::string& path)

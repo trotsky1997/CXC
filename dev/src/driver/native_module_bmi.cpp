@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_module_bmi.h"
+#include "driver/ordinary_module.h"
+#include "preprocess/source/tu_dependency_facts.h"
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <ostream>
+#if defined(__linux__) && defined(__x86_64__)
+#include <cx/native_pinned_regular_read_linux.hpp>
+#endif
 #include <unordered_set>
 
 namespace driver {
@@ -48,17 +50,6 @@ struct Reader {
         std::string s(reinterpret_cast<const char*>(v.data()+pos),n);pos+=n;return s;
     }
 };
-void quoted(std::ostream& o,const std::string& s) {
-    const char* digits="0123456789abcdef";
-    o.put('"');
-    for(unsigned char c:s){
-        if(c=='"'||c=='\\')o.put('\\'),o.put(char(c));
-        else if(c<32)o<<"\\u00"<<digits[c>>4]<<digits[c&15];
-        else o.put(char(c));
-    }
-    o.put('"');
-}
-const char* type(uint8_t t){const char* names[]={"void","i32","u32","bool"};return t<=3?names[t]:"invalid";}
 }
 bool native_module_name(const std::string& s) {
     if(s.empty()||s.size()>string_limit)return false;
@@ -112,39 +103,72 @@ bool decode_native_module_bmi(const std::vector<uint8_t>& image,NativeModuleBmi&
     if(!r.good||r.pos!=image.size()){error="native module BMI trailing or truncated record";return false;}
     work.bytes=image.size();result=std::move(b);return true;
 }
-bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error,uint64_t max_bytes) {
-    b={};w={};std::error_code ec;
-    if(std::filesystem::symlink_status(path,ec).type()!=std::filesystem::file_type::regular||ec){error="native module BMI is not a regular file";return false;}
-    std::ifstream f(path,std::ios::binary|std::ios::ate);
-    const auto n=f.tellg();
-    if(!f||n<0||uint64_t(n)>std::min<uint64_t>(max_bytes,kNativeModuleBmiByteLimit)){error="invalid native module BMI file extent";return false;}
-    std::vector<uint8_t> v(static_cast<size_t>(n));
-    f.seekg(0);if(!f.read(reinterpret_cast<char*>(v.data()),v.size())||f.peek()!=std::char_traits<char>::eof()){
-        error="cannot read exact native module BMI extent";return false;}
-    return decode_native_module_bmi(v,b,w,error);
-}
-void write_native_module_bmi_json(std::ostream& o,const NativeModuleBmi& b,const NativeModuleBmiWork& work,
-                                  const std::string& source,const std::string& object,const std::string& bmi,
-                                  uint64_t object_bytes,uint64_t written_records){
-    const bool provider=!source.empty();
-    o<<"{\"schema\":\""<<(provider?"cxc.native-module-provider.v1":"cxc.native-module-bmi.v1")<<"\",\"scope\":\"native-module-provider-v1\",\"accepted\":true,\"validatedBmi\":true,\"module\":";
-    quoted(o,b.module);o<<",\"target\":\"linux-x64\",\"cxxEdition\":"<<b.edition<<",\"typedDeclarations\":"<<b.typed_declarations
-      <<",\"privateFunctions\":"<<b.private_functions<<",\"exportedFunctions\":"<<b.exports.size()
-      <<",\"bmiBytes\":"<<work.bytes<<",\"bmiReadRecords\":"<<work.records;
-    if(provider){o<<",\"source\":";quoted(o,source);o<<",\"object\":";quoted(o,object);o<<",\"bmi\":";quoted(o,bmi);
-        o<<",\"objectBytes\":"<<object_bytes<<",\"bmiWriteRecords\":"<<written_records<<",\"validatedObject\":true";}
-    o<<",\"exportRecords\":"; write_native_module_exports_json(o,b.exports);
-    o<<"}\n";
-}
-void write_native_module_exports_json(std::ostream& o,const std::vector<NativeModuleBmiRecord>& records){
-    o<<'[';
-    bool first=true;for(const auto& r:records){if(!first)o<<',';first=false;
-        o<<"{\"name\":";quoted(o,r.name);o<<",\"symbol\":";quoted(o,r.symbol);
-        o<<",\"returnType\":";quoted(o,type(r.result));o<<",\"parameterTypes\":[";
-        for(size_t i=0;i<r.parameters.size();++i){if(i)o<<',';quoted(o,type(r.parameters[i]));}
-        o<<"],\"file\":";quoted(o,r.file);o<<",\"line\":"<<r.line<<",\"column\":"<<r.column
-          <<",\"linkage\":\"C\",\"attachment\":\"global-module\",\"noexcept\":"<<(r.is_noexcept?"true":"false")<<'}';
+static bool read_module_image(const std::string& path,std::vector<uint8_t>& v,std::string& error,
+                              uint64_t max_bytes,NativeTuDependencyFacts* facts) {
+    v.clear();
+#if defined(__linux__) && defined(__x86_64__)
+    using cx::native::PinnedReadDirectory;
+    using cx::native::PinnedRegularRead;
+    using cx::native::PinnedReadWork;
+    const auto not_regular=[&](){error="native module BMI is not a regular file";return false;};
+    // Explicit Linux path, never ambient PATH lookup or broad stream I/O.
+    // Empty/trailing separators cannot name the regular leaf. Interior dots
+    // and repeated separators are harmless; parent traversal and linked
+    // intermediate components are deliberately refused rather than collapsed.
+    if(path.empty()||path.size()>=4096||path.back()=='/'||path.find('\0')!=std::string::npos)
+        return not_regular();
+    for(size_t pos=0;pos<path.size();) {
+        while(pos<path.size()&&path[pos]=='/')++pos;
+        const size_t start=pos;
+        while(pos<path.size()&&path[pos]!='/')++pos;
+        const size_t n=pos-start;
+        if(n>255||(n==2&&path[start]=='.'&&path[start+1]=='.')||
+           (n==1&&path[start]=='.'&&pos==path.size()))return not_regular();
     }
-    o<<']';
+    PinnedReadWork work{};
+    PinnedReadDirectory parent;
+    if((path.front()=='/'?parent.root(work):parent.cwd(work))!=0)return not_regular();
+    PinnedRegularRead file;
+    for(size_t pos=0;pos<path.size();) {
+        while(pos<path.size()&&path[pos]=='/')++pos;
+        const size_t start=pos;
+        while(pos<path.size()&&path[pos]!='/')++pos;
+        const size_t n=pos-start;
+        if(n==1&&path[start]=='.')continue;
+        char component[256];
+        for(size_t i=0;i<n;++i)component[i]=path[start+i];
+        component[n]=0;
+        if(pos==path.size()) {
+            if(file.pin(parent,component,n,work)!=0)return not_regular();
+            break;
+        }
+        PinnedReadDirectory child;
+        if(child.child(parent,component,n,work)!=0)return not_regular();
+        parent=std::move(child);
+    }
+    if(!file.pinned())return not_regular();
+    const uint64_t limit=std::min<uint64_t>(max_bytes,kNativeModuleBmiByteLimit);
+    if(file.open(static_cast<size_t>(limit),work)!=0){error="invalid native module BMI file extent";return false;}
+    v.resize(static_cast<size_t>(file.metadata().size));
+    if(file.read_exact(v.data(),v.size(),work)!=0||file.finish(work)!=0){
+        error="cannot read exact native module BMI extent";return false;}
+    if(facts) {
+        const auto& m=file.metadata();
+        facts->content(m.device,m.inode,{reinterpret_cast<const char*>(v.data()),v.size()});
+        facts->input(path,m.device,m.inode);
+        if(!facts->complete){error="incomplete ordinary module input observations";return false;}
+    }
+    return true;
+#else
+    (void)path;(void)max_bytes;
+    error="native module BMI reading requires Linux x86-64";return false;
+#endif
+}
+bool read_native_module_bmi(const std::string& path,NativeModuleBmi& b,NativeModuleBmiWork& w,std::string& error,uint64_t max_bytes) {
+    b={};w={};
+    std::vector<uint8_t> image;
+    return read_module_image(path,image,error,max_bytes,nullptr)&&decode_native_module_bmi(image,b,w,error);
 }
 }
+
+#include "driver/ordinary_module.inc"

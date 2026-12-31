@@ -1,4 +1,7 @@
 #include "lower/program_lowering.h"
+#include "sema/native_strict_scope.h"
+#include "sema/native_expected_projection_plan.h"
+#include "support/checked_u32_limit.h"
 
 #include "sema/integral_arithmetic.h"
 
@@ -77,13 +80,21 @@ void ProgramLowering::lower_unit(
 	std::vector<DefinitionIdentity>* definitions, std::vector<ObjectSlotIdentity>* object_slots,
     const std::unordered_set<const sema::VariableEntity*>* loan_slots,
     const std::unordered_set<const syntax::Expr*>* integer_candidates,
-    std::vector<IntegerOperationIdentity>* integer_operations)
+    std::vector<IntegerOperationIdentity>* integer_operations,
+    const sema::NativeStrictUnexpectedPlan* unexpected_plan,
+    const sema::NativeExpectedProjectionPlan* expected_projection,
+    const sema::NativeExpectedProviderPlan* expected_provider,
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites)
 {
 	definition_identities_ = definitions;
     strict_function_names_.clear();
     object_slot_identities_ = object_slots;
     loan_slot_entities_=loan_slots;
     integer_candidate_entities_=integer_candidates;integer_operation_identities_=integer_operations;
+    unexpected_plan_=unexpected_plan;unexpected_copy_consumed_=false;unexpected_getter_mask_=0;
+    expected_projection_=expected_projection;expected_projection_mask_=0;
+    expected_provider_=expected_provider;expected_provider_mask_=0;
+    program_sites_=program_sites;
 	// TLS initialization is tied to the translation unit that defined it.
 	define_unit_thread_local_init();
 	// Entity identities are addresses in this unit's arena: the maps keyed
@@ -315,6 +326,25 @@ void ProgramLowering::lower_unit(
     object_slot_identities_ = nullptr;
     loan_slot_entities_=nullptr;
     integer_candidate_entities_=nullptr;integer_operation_identities_=nullptr;
+    if(unexpected_plan_) {
+        if(!unexpected_copy_consumed_||unexpected_getter_mask_!=3)
+            throw LoweringError(unexpected_plan_->initializer->location,"exact local fieldwise source plan was not fully consumed");
+        ++counters_.unexpected_fieldwise_plans;
+    }
+    unexpected_plan_=nullptr;unexpected_copy_consumed_=false;unexpected_getter_mask_=0;
+    if(expected_projection_) {
+        if(expected_projection_mask_!=63)
+            throw LoweringError(expected_projection_->reads[0].leaf->location,"exact expected guarded projection was not fully consumed");
+        ++counters_.expected_projection_plans;
+    }
+    expected_projection_=nullptr;expected_projection_mask_=0;
+    if(expected_provider_) {
+        if(expected_provider_mask_!=7)
+            throw LoweringError(expected_provider_->returns[0].statement->location,"exact expected provider plan was not fully consumed");
+        ++counters_.expected_provider_plans;
+    }
+    expected_provider_=nullptr;expected_provider_mask_=0;
+    program_sites_=nullptr;
 	graph_ = nullptr;
 	analyzer_ = nullptr;
 	positions_ = nullptr;
@@ -338,11 +368,11 @@ lowir::DebugLocation ProgramLowering::debug_location(uint32_t location)
 			debug_file_name_ = intern(file.data(), static_cast<uint32_t>(file.size()));
 		debug_file_.swap(file);
 	}
-	const uint64_t line = positions_->line_of(location);
-	const uint64_t column = positions_->column_of(location);
-	if (debug_file_name_ == 0 || line == 0 || column == 0 || line > 0xffffffffu || column > 0xffffffffu)
+	const uint32_t line = checked_u32_limit(positions_->line_of(location));
+	const uint32_t column = checked_u32_limit(positions_->column_of(location));
+	if (debug_file_name_ == 0 || line == 0 || column == 0)
 		return none;
-	return lowir::DebugLocation{ debug_file_name_, static_cast<uint32_t>(line), static_cast<uint32_t>(column) };
+	return lowir::DebugLocation{ debug_file_name_, line, column };
 }
 
 void ProgramLowering::finish()
@@ -449,7 +479,7 @@ void ProgramLowering::order_completed_definitions()
 		// The stream's appends, one per completion.
 		std::vector<lowir::SymbolId> order = completed_;
 		order_special_member_families(order);
-		if (order != completed_)
+		if (order.size() != completed_.size() || !std::equal(order.begin(), order.end(), completed_.begin()))
 		{
 			std::vector<uint32_t> append_index(program_.symbols.size(), 0);
 			for (uint32_t i = static_cast<uint32_t>(completed_.size()); i-- > 0;)
@@ -1000,7 +1030,7 @@ lowir::SymbolId ProgramLowering::inline_copy(const sema::FunctionEntity* functio
 	pending.metadata = function_metadata(function, symbol);
 	pending.metadata.binding = ir_model::SBM_INTERNAL;
 	set_pending(symbol, pending);
-	pending_copies_.push_back(std::make_pair(function, symbol));
+	pending_copies_.push_back({ function, symbol });
 	return symbol;
 }
 

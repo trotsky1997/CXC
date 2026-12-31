@@ -10,7 +10,7 @@ inline uintmax_t remove_all(const path& supplied, error_code& code) noexcept {
     code.clear();
     constexpr uintmax_t failed = uintmax_t(-1);
     const auto missing = [](const error_code& value) noexcept {
-        return value.value() == CX_ENOENT || value.value() == CX_ENOTDIR;
+        return value.value() == CX_ENOENT;
     };
     auto root = symlink_status(supplied, code);
     if (code) {
@@ -25,6 +25,16 @@ inline uintmax_t remove_all(const path& supplied, error_code& code) noexcept {
     try {
 #endif
         if (is_directory(root)) {
+            // A trailing separator would force the kernel to follow a
+            // symlink even when the status call asks to inspect the leaf.
+            if (!supplied.has_filename() && supplied.has_relative_path()) {
+                const auto leaf = symlink_status(supplied.parent_path(), code);
+                if (code) return failed;
+                if (is_symlink(leaf)) {
+                    code.assign(CX_ENOTDIR, std::system_category());
+                    return failed;
+                }
+            }
             directory_iterator first(supplied, directory_options::none, code);
             if (code) return failed;
             stack.push_back(frame{supplied, std::move(first)});

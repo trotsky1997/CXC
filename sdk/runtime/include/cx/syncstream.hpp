@@ -5,12 +5,52 @@
 #endif
 #ifndef _GLIBCXX_SYNCSTREAM
 #define _GLIBCXX_SYNCSTREAM 1
+#ifdef CX_NATIVE_SELECTED_SYNCSTREAM
+#include <ostream>
+#include <vector>
+#else
 #include "ostream.hpp"
+#include <unordered_map>
+#endif
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 
 namespace cx::detail::streams {
+#ifdef CX_NATIVE_SELECTED_SYNCSTREAM
+// The selected memory profile has strong ownership. Keep one registry
+// reference per live buffer, retired under the same lock as acquisition.
+template<class C,class Traits>struct sync_registry {
+    struct entry {
+        std::basic_streambuf<C,Traits>* wrapped;
+        std::shared_ptr<std::mutex> gate;
+    };
+    std::mutex mutex;
+    std::vector<entry> gates;
+};
+template<class C,class Traits>sync_registry<C,Traits>& output_registry(){
+    static sync_registry<C,Traits> registry;
+    return registry;
+}
+template<class C,class Traits>std::shared_ptr<std::mutex> acquire_output_gate(std::basic_streambuf<C,Traits>* wrapped){
+    if(!wrapped)return {};
+    auto& registry=output_registry<C,Traits>();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    for(auto& row:registry.gates)if(row.wrapped==wrapped)return row.gate;
+    auto gate=std::make_shared<std::mutex>();
+    registry.gates.push_back(typename sync_registry<C,Traits>::entry{wrapped,gate});
+    return gate;
+}
+template<class C,class Traits>void release_output_gate(std::basic_streambuf<C,Traits>* wrapped,std::shared_ptr<std::mutex>& gate)noexcept{
+    if(!gate)return;
+    auto& registry=output_registry<C,Traits>();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    gate.reset();
+    for(auto i=registry.gates.begin();i!=registry.gates.end();++i)if(i->wrapped==wrapped){
+        if(i->gate.use_count()==1)registry.gates.erase(i);
+        break;
+    }
+}
+#else
 template<class C,class Traits>struct sync_registry {
     std::mutex mutex;
     std::unordered_map<std::basic_streambuf<C,Traits>*,std::weak_ptr<std::mutex>> gates;
@@ -32,6 +72,7 @@ template<class C,class Traits>void release_output_gate(std::basic_streambuf<C,Tr
     }
     gate.reset();
 }
+#endif
 }
 namespace std {
 template<class C,class Traits,class Alloc>class basic_syncbuf:public basic_streambuf<C,Traits>{
@@ -41,7 +82,7 @@ template<class C,class Traits,class Alloc>class basic_syncbuf:public basic_strea
     bool flush_pending_=false,emit_on_sync_=false,failed_=false;
     bool transfer(){
         if(!wrapped_||!gate_){failed_=true;return false;}
-        lock_guard lock(*gate_);
+        lock_guard<mutex> lock(*gate_);
         const auto requested=pending_.size();
         if(requested){
             const auto sent=wrapped_->sputn(pending_.data(),static_cast<streamsize>(requested));
@@ -130,9 +171,19 @@ public:
     ~basic_osyncstream()override=default;
     syncbuf_type* rdbuf()const noexcept{return const_cast<syncbuf_type*>(&buffer_);}
     streambuf_type* get_wrapped()const noexcept{return buffer_.get_wrapped();}
-    void emit(){if(!buffer_.emit())this->setstate(ios_base::badbit);}
+    void emit(){if(!buffer_.emit())this->setstate(ios_base::failbit);}
     void swap(basic_osyncstream& other)noexcept{buffer_.swap(other.buffer_);basic_ios<C,Traits>::swap(other);}
 };
+#ifdef CX_NATIVE_SELECTED_SYNCSTREAM
+// Forward insertion on temporary synchronized streams without losing
+// ownership of their buffer before the end of the full expression.
+template<class C,class Traits,class Alloc,class T>
+requires requires(basic_ostream<C,Traits>& stream,const T& value){stream << value;}
+basic_osyncstream<C,Traits,Alloc>&& operator<<(basic_osyncstream<C,Traits,Alloc>&& stream,const T& value){
+    static_cast<basic_ostream<C,Traits>&>(stream) << value;
+    return std::move(stream);
+}
+#endif
 template<class C,class Traits,class Alloc>void swap(basic_osyncstream<C,Traits,Alloc>& a,basic_osyncstream<C,Traits,Alloc>& b)noexcept{a.swap(b);}
 template<class C,class Traits>basic_ostream<C,Traits>& emit_on_flush(basic_ostream<C,Traits>& stream){if(stream.rdbuf())stream.rdbuf()->__set_emit_on_sync(true);return stream;}
 template<class C,class Traits>basic_ostream<C,Traits>& noemit_on_flush(basic_ostream<C,Traits>& stream){if(stream.rdbuf())stream.rdbuf()->__set_emit_on_sync(false);return stream;}

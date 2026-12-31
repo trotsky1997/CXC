@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native freestanding cstdlib requires -ffreestanding"
+#endif
+// Selected freestanding providers. No hosted include_next or normal
+// process shutdown callbacks.
+#include <cx/freestanding_cstdlib.hpp>
+
+// Process status values used by the selected Linux startup code.
+#ifndef EXIT_SUCCESS
+#define EXIT_SUCCESS 0
+#endif
+#ifndef EXIT_FAILURE
+#define EXIT_FAILURE 1
+#endif
+
+#if defined(__linux__) && defined(__x86_64__)
+extern "C" [[noreturn]] void abort() noexcept;
+namespace std { using ::abort; }
+#endif

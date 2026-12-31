@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
-#include <queue>
+#include <vector>
 #include <utility>
 
 namespace cxc { namespace gpu_compile {
@@ -12,9 +12,44 @@ namespace {
 using Node = std::uint32_t;
 using Adjacency = std::vector<std::vector<Node>>;
 
+// Only the real Node rows and control-dependence triples below use
+// this private in-place heap order. No dynamic scratch or STL facade.
+// root < end/2 ensures 2*root+1 is valid without overflow.
+template<class T,class Less>
+void sift_order(std::vector<T>& values, std::size_t root,
+                std::size_t end, Less less) {
+    while (root < end / 2) {
+        std::size_t child = root * 2 + 1;
+        if (child + 1 < end && less(values[child], values[child + 1]))
+            ++child;
+        if (!less(values[root], values[child])) break;
+        const T saved = values[root];
+        values[root] = values[child];
+        values[child] = saved;
+        root = child;
+    }
+}
+template<class T,class Less>
+void heap_order(std::vector<T>& values, Less less) {
+    const std::size_t n = values.size();
+    for (std::size_t root = n / 2; root != 0;)
+        sift_order(values, --root, n, less);
+    for (std::size_t end = n; end > 1;) {
+        --end;
+        const T saved = values[0];
+        values[0] = values[end];
+        values[end] = saved;
+        sift_order(values, 0, end, less);
+    }
+}
 void sort_unique(std::vector<Node>& nodes) {
-    std::sort(nodes.begin(), nodes.end());
-    nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+    heap_order(nodes, [](Node a, Node b){ return a < b; });
+    if (nodes.empty()) return;
+    std::size_t out = 1;
+    for (std::size_t i = 1; i < nodes.size(); ++i)
+        if (nodes[i] != nodes[out - 1])
+            nodes[out++] = nodes[i];
+    nodes.resize(out);
 }
 
 LowirControlDependence failure(const char* diagnostic) {
@@ -74,24 +109,32 @@ LowirControlDependence lowir_control_dependence(const LowirCfg& cfg) {
 
     LowirControlDependence result;
     result.cannot_reach_exit.assign(n, 1);
-    std::queue<Node> pending;
+    // Each node is marked before enqueue, including the real exits.
+    // At most n nodes can be appended; cursor preserves exact FIFO order.
+    std::vector<Node> pending;
+    pending.reserve(n);
+    result.work_capacity = pending.capacity();
+    std::size_t head = 0;
     for (std::size_t i = 0; i < n; ++i) {
         if (successors[i].empty()) {
             result.cannot_reach_exit[i] = 0;
-            pending.push(static_cast<Node>(i));
+            pending.push_back(static_cast<Node>(i));
         }
     }
     // Reverse reachability from all real exits.
-    while (!pending.empty()) {
-        const Node node = pending.front();
-        pending.pop();
+    while (head < pending.size()) {
+        const Node node = pending[head++];
         for (Node pred : predecessors[node]) {
             if (result.cannot_reach_exit[pred]) {
                 result.cannot_reach_exit[pred] = 0;
-                pending.push(pred);
+                pending.push_back(pred);
             }
         }
     }
+
+    result.reverse_enqueued = pending.size();
+    result.reverse_read = head;
+    result.reverse_capacity = pending.capacity();
 
     // The virtual exit is represented internally by n.
     const Node exit = static_cast<Node>(n);
@@ -116,7 +159,17 @@ LowirControlDependence lowir_control_dependence(const LowirCfg& cfg) {
                     next[j] = static_cast<std::uint8_t>(next[j] & postdom[succ][j]);
             }
             next[i] = 1;
-            if (next != postdom[i]) {
+            // Both rows have exactly n+1 bytes by construction.
+            // Compare the actual bounded bytes, stopping on the first
+            // inequality; keep the existing atomic row swap/update.
+            bool row_changed = false;
+            for (std::size_t j = 0; j <= n; ++j) {
+                if (next[j] != postdom[i][j]) {
+                    row_changed = true;
+                    break;
+                }
+            }
+            if (row_changed) {
                 postdom[i].swap(next);
                 changed = true;
             }
@@ -176,7 +229,7 @@ LowirControlDependence lowir_control_dependence(const LowirCfg& cfg) {
             }
         }
     }
-    std::sort(result.edges.begin(), result.edges.end(),
+    heap_order(result.edges,
               [](const LowirControlDependenceEdge& a,
                  const LowirControlDependenceEdge& b) {
                   if (a.controller != b.controller) return a.controller < b.controller;

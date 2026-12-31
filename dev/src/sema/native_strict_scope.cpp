@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_grouped_expected_declarations.h"
+#include "sema/native_strict_grouped_expected_runtime.h"
+#include "sema/native_expected_source_observer.h"
+#include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
 #include "sema/analyzer.h"
 #include "sema/semantic_graph.h"
@@ -12,6 +16,7 @@
 #include "sema/integral_arithmetic.h"
 #include "syntax/ast.h"
 #include "lex/identifier_table.h"
+#include "lex/gnu_builtins.h"
 #include <string_view>
 
 #include <unordered_map>
@@ -19,10 +24,94 @@
 #include <vector>
 
 namespace sema {
+// A demand list alone misses specializations formed in unevaluated
+// contexts. Inspect Analyzer::specialize's actual cache once, charging
+// its entire capacity to the same per-unit Strict work budget.
+struct NativeStrictTemplateAudit {
+    // Recover only the recorded source constraint. No satisfaction query.
+    static bool constraint(const Analyzer& a,const FunctionEntity* f,const ConstraintPredicate*& c) {
+        c=a.function_constraint(f);
+        return c==a.template_constraint(HeadOf(f));
+    }
+    static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
+        return !a.template_constraint(h);
+    }
+    // A dependent explicit-specifier is kept separately from the
+    // function entity. Read its original expression and lexical scope.
+    static const ConstraintPredicate* constructor(const Analyzer& a,const FunctionEntity* f,
+                                                   const syntax::Expr* written,const Scope* scope) {
+        const auto i=a.explicit_index_.find(f);
+        if(i>=a.explicits_.size()||a.explicits_[i].condition!=written||a.explicits_[i].scope!=scope)return nullptr;
+        const auto* predicate=a.function_constraint(f);
+        return !HeadOf(f)||predicate==a.template_constraint(HeadOf(f))?predicate:nullptr;
+    }
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance };
+    struct Pattern {
+        Role role;
+        const ClassEntity* transform;
+        const ClassEntity* projection=nullptr;
+        bool iterator() const {
+            return role==Role::Advance||role==Role::Next||role==Role::Previous||role==Role::Distance;
+        }
+        bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
+    };
+    using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
+    // Both the variable and its unevaluated observer are declaration-only.
+    using Probes=std::unordered_map<const Entity*,const VariableEntity*>;
+    using Classes=std::unordered_set<const ClassEntity*>;
+    template<class CheckClass>
+    static bool none_selected(const Analyzer& analyzer,
+                              const Patterns& patterns,const Probes& probes,const Classes& classes,
+                              std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
+                              const ClassEntity*& instance,const CheckClass& check_class) {
+        const auto& cache=analyzer.specializations_;
+        const auto slots=cache.capacity();
+        if(slots>budget)return false;
+        budget-=slots;
+        // One use can specialize both an exchange and its move helper.
+        // Diagnostics must not depend on the specialization table order.
+        const auto note_class=[&](const ClassEntity* c) {
+            if(c&&classes.contains(c)&&(!instance||c->templ->definition_ordinal<instance->templ->definition_ordinal))
+                instance=c;
+        };
+        const auto note=[&](const Entity* primary) {
+            if(!primary)return;
+            if(!classes.empty()&&primary->kind==EntityKind::Class)note_class(static_cast<const ClassEntity*>(primary));
+            if(!probes.empty()) {
+                const auto it=probes.find(primary);
+                if(it!=probes.end()&&(!probe||it->second->templ->location<probe->templ->location))probe=it->second;
+            }
+            if(primary->kind!=EntityKind::Function)return;
+            const auto* f=static_cast<const FunctionEntity*>(primary);
+            if(patterns.contains(f)&&(!selected||f->definition_location<selected->definition_location))selected=f;
+        };
+        const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
+            if(!key.primary||!entity)return false;
+            if(!check_class(key,entity))return false;
+            note(key.primary);
+            if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
+            if(!probes.empty()&&entity->kind==EntityKind::Variable) {
+                const auto* t=static_cast<const VariableEntity*>(entity)->templ;
+                if(t)note(t->pattern);
+            }
+            if(!classes.empty()&&entity->kind==EntityKind::Class) {
+                const auto* t=static_cast<const ClassEntity*>(entity)->templ;
+                if(t)note_class(t->pattern);
+            }
+            return true;
+        });
+        return complete&&!selected&&!probe&&!instance;
+    }
+};
 namespace {
 using namespace syntax;
 enum class Origin : uint8_t { unknown, automatic, temporary, stable };
 
+bool mutable_bool_reference(const Type* t) {
+    return t&&t->kind==TypeKind::LValueReference&&!t->cv&&t->element&&
+        t->element->kind==TypeKind::Fundamental&&!t->element->cv&&
+        t->element->fundamental==FundamentalType::Bool&&FundamentalTypeSize(t->element->fundamental,t->element->target)==1;
+}
 bool reference(const Type* t) {
     return t && (t->kind==TypeKind::LValueReference || t->kind==TypeKind::RValueReference);
 }
@@ -37,8 +126,26 @@ bool byte_type(const Type* t) {
         t->fundamental==FundamentalType::UnsignedChar &&
         FundamentalTypeSize(t->fundamental,t->target)==1;
 }
+// The production stack-distance helper needs the actual Native LP64
+// uintptr_t value type. Keep the existing scalar reference/class/template
+// domain unchanged: the new width is strictly a direct runtime value.
+bool wide_unsigned(const Type* t) {
+    return t&&t->kind==TypeKind::Fundamental&&!(t->cv&~kConst)&&
+        t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+        FundamentalTypeSize(t->fundamental,t->target)==8;
+}
+// Signed LP64 raw descriptor result: direct parameter and literal only;
+// no general signed wide arithmetic or local owning storage.
+bool wide_signed(const Type* t) {
+    return t&&t->kind==TypeKind::Fundamental&&!(t->cv&~kConst)&&
+        t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::LongInt&&
+        FundamentalTypeSize(t->fundamental,t->target)==8;
+}
+bool runtime_scalar(const Type* t,bool allow_void=false) {
+    return scalar(t,allow_void)||wide_unsigned(t)||wide_signed(t);
+}
 bool value_scalar(const Type* t,bool allow_void=false) {
-    return scalar(t,allow_void)||byte_type(t);
+    return runtime_scalar(t,allow_void)||byte_type(t);
 }
 const Expr* bare(const Expr* e) {
     while(e && e->kind==ExprKind::Paren) e=static_cast<const ParenExpr*>(e)->inner;
@@ -59,6 +166,98 @@ const Expr* initializer(const Initializer* init) {
         return list.elements.size==1 ? list.elements[0] : nullptr;
     }
     return init->kind==InitializerKind::Assign ? e : nullptr;
+}
+
+// Only actual selected same-graph source roles. Neither this witness
+// nor the enum/record identities escape the source checker.
+struct GroupedExpectedDeclarationWitness {
+    const EnumEntity* enumeration=nullptr;
+    const ClassEntity* record=nullptr;
+    const VariableEntity* kind=nullptr;
+    const VariableEntity* index=nullptr;
+    uint32_t location=UINT32_MAX;
+    bool provider=false;
+    NativeExpectedProviderPlan provider_plan{};
+    NativeExpectedProjectionPlan caller_plan{};
+};
+bool grouped_expected_error_fields(GroupedExpectedDeclarationWitness& out,
+    const Entity* k,const Entity* i) {
+    if(!k||!i||k->kind!=EntityKind::Variable||i->kind!=EntityKind::Variable||
+       !k->owner||k->owner!=i->owner||k->owner->kind!=ScopeKind::Class||
+       !k->owner->entity||k->owner->entity->kind!=EntityKind::Class||
+       !k->type||!k->type->canonical||k->type->cv||k->type->kind!=TypeKind::Enum||
+       !k->type->entity||k->type->entity->kind!=EntityKind::Enum||!wide_unsigned(i->type)||i->type->cv)
+        return false;
+    const auto* en=static_cast<const EnumEntity*>(k->type->entity);
+    const auto* cls=static_cast<const ClassEntity*>(k->owner->entity);
+    const auto* kind=static_cast<const VariableEntity*>(k);
+    const auto* index=static_cast<const VariableEntity*>(i);
+    if(!en->type||en->type->canonical!=k->type->canonical||!cls->complete||cls->scope!=k->owner||
+       !kind->data_member||!index->data_member||cls->members!=kind->data_member||
+       kind->data_member->next!=index->data_member||index->data_member->next||
+       kind->data_member->ordinal||index->data_member->ordinal!=1||
+       (out.enumeration&&(out.enumeration!=en||out.record!=cls||out.kind!=kind||out.index!=index)))
+        return false;
+    out.enumeration=en;out.record=cls;out.kind=kind;out.index=index;return true;
+}
+GroupedExpectedDeclarationWitness grouped_expected_declaration_witness(const TranslationUnit& tree,
+    const SemanticGraph& graph,Analyzer& analyzer,uint32_t builtin_begin,uint32_t builtin_end) {
+    GroupedExpectedDeclarationWitness out;
+    if(graph.expected_primary_constraint_observations.rows().empty())return {};
+    // Existing exact provider plan needs completed actual layout; no
+    // additional analyzer request or selected lowering here.
+    NativeExpectedProviderPlan plan;
+    if(graph.unexpected_guide_observations.selection_count()&&
+       BuildNativeExpectedProviderPlan(tree,graph,builtin_begin,builtin_end,plan)) {
+        unsigned errors=0,values=0,enumerators=0;
+        for(const auto& row:plan.returns) {
+            if(!row.enumerator){++values;continue;}
+            if(!grouped_expected_error_fields(out,row.kind,row.index)||!row.enumerator->facts||
+               !row.enumerator->facts->entity||row.enumerator->facts->entity->kind!=EntityKind::Enumerator)return {};
+            const auto* e=static_cast<const EnumeratorEntity*>(row.enumerator->facts->entity);
+            if(e->enumeration!=out.enumeration||e->value_dependent||e->extended_value||e->value.bits>1||
+               !e->type||e->type->canonical!=out.enumeration->type->canonical||
+               (enumerators&(1u<<e->value.bits)))return {};
+            enumerators|=1u<<e->value.bits;++errors;
+            if(out.location==UINT32_MAX)out.location=row.enumerator->location;
+        }
+        if(errors!=2||values!=1||enumerators!=3)return {};
+        out.provider=true;out.provider_plan=plan;return out;
+    }
+    // One existing whole caller plan: it performs the bounded complete
+    // ordinary layout request only after its genuine source shape check.
+    NativeExpectedProjectionPlan caller;
+    NativeExpectedProjectionDiagnostic diagnostic;
+    if(!BuildNativeExpectedProjectionPlan(tree,graph,builtin_begin,builtin_end,caller,diagnostic,
+        [&](const Type* type,uint64_t& size,uint64_t& align){return analyzer.object_layout(type,size,align);}))return {};
+    const auto* first=caller.reads[0].owner;
+    unsigned ordinals=0,values=0,errors=0;
+    const VariableEntity* owners[4]={};
+    unsigned counts[4]={},bits[4]={};
+    for(const auto& row:caller.reads) {
+        if(!row.owner||!first||ClassOf(row.owner->type)!=ClassOf(first->type)||
+           !row.function||row.function!=caller.reads[0].function||row.lexical_ordinal>=4||
+           row.guard_bit>1||!row.lexical_initializer||!row.lexical_scope||
+           row.lexical_scope!=caller.reads[0].lexical_scope||
+           !row.lexical_dtors[0]||!row.lexical_dtors[1]||!row.lexical_dtors[2])return {};
+        const unsigned i=row.lexical_ordinal;
+        if(owners[i]&&(owners[i]!=row.owner||bits[i]!=row.guard_bit))return {};
+        owners[i]=row.owner;bits[i]=row.guard_bit;++counts[i];ordinals|=1u<<i;
+        if(!row.guard_bit) {
+            const auto* record=row.active?ClassOf(row.active->type):nullptr;
+            if(!record||!record->members||!record->members->next||
+               !grouped_expected_error_fields(out,record->members->variable,record->members->next->variable))return {};
+            if(out.location==UINT32_MAX)out.location=row.leaf->location;
+        }
+    }
+    for(unsigned i=0;i<4;++i) {
+        if(!owners[i]||counts[i]!=(bits[i]?1u:2u))return {};
+        for(unsigned j=0;j<i;++j)if(owners[i]==owners[j])return {};
+        if(bits[i])++values;else ++errors;
+    }
+    if(values!=2||errors!=2||ordinals!=15)return {};
+    out.caller_plan=caller;
+    return out;
 }
 
 struct Local {
@@ -84,12 +283,71 @@ class Check {
     const unsigned edition_;
     Analyzer& analyzer_;
     const NativeStrictSummarySet* summaries_;
+    const GroupedExpectedDeclarationWitness* grouped_expected_=nullptr;
+    NativeStrictGroupedDeclarationObservation* grouped_observation_=nullptr;
+    NativeStrictGroupedCandidateSource* grouped_candidate_=nullptr;
+    bool grouped_provider_runtime_ready_=false,grouped_caller_runtime_ready_=false,grouped_caller_body_checked_=false;
+    std::unordered_set<const ClassEntity*> grouped_independent_records_;
+    const NativeAllocationRoleSource* allocation_role_;
+    const NativeStrictUnexpectedPlan* unexpected_enrolled_=nullptr;
+    bool unexpected_observe_lowir_=false;
+    const UnexpectedConstraintObservation* expected_provider_unexpected_=nullptr;
+    const ExpectedPrimaryConstraintObservation* expected_provider_primary_[2]={};
+    const Binding* expected_provider_task_alias_=nullptr;
+    const Binding* expected_provider_result_alias_=nullptr;
+    const FunctionEntity* expected_provider_alias_prototypes_[2]={};
+    const VariableEntity* expected_provider_layout_object_=nullptr;
+    uint32_t expected_provider_layout_location_=UINT32_MAX;
+    NativeExpectedProviderPlan expected_provider_plan_{};
+    uint8_t expected_provider_function_mask_=0;
+    std::array<uint64_t,6> expected_provider_layout_values_{};
+    const NativeStrictExpectedProviderSource* expected_provider_witness_=nullptr;
+    const UnexpectedGuideObservations::Written* expected_provider_guide_=nullptr;
+    const ClassEntity* expected_caller_unexpected_primary_=nullptr;
+    const UnexpectedGuideObservations::Selected* expected_provider_selections_[2]={};
+    uint8_t unexpected_alias_mask_=0,unexpected_read_mask_=0;
+    const FunctionEntity* allocation_provider_=nullptr;
+    const FunctionEntity* release_provider_=nullptr;
+    std::size_t allocation_declarations_=0,release_declarations_=0;
+    void observe_allocation_role(const Binding* binding,const Declarator* declarator) {
+        if(!allocation_role_||!binding||!binding->entity||
+           binding->entity->kind!=EntityKind::Function||!binding->name)return;
+        const std::string_view name(binding->name->spelling,binding->name->length);
+        if(name!="malloc"&&name!="free")return;
+        const bool allocating=name=="malloc";
+        auto& seen=allocating?allocation_declarations_:release_declarations_;
+        auto& provider=allocating?allocation_provider_:release_provider_;
+        ++seen;
+        if(seen!=1||!analyzer_.source_positions()){provider=nullptr;return;}
+        const auto role=classify_native_allocation_role(graph_,binding,declarator,*analyzer_.source_positions(),
+            allocation_role_->path,allocation_role_->text,allocation_role_->device,allocation_role_->inode);
+        if(role==(allocating?NativeAllocationRole::allocate:NativeAllocationRole::release))
+            provider=static_cast<const FunctionEntity*>(binding->entity);
+    }
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
+    std::unordered_set<const ClassEntity*> wide_record_classes_;
+    std::unordered_set<const Expr*> wide_record_read_operands_;
+    // Exact actual namespace declarations, indexed once on first written enum.
+    bool enum_indexed_=false;
+    std::unordered_map<const EnumSpecifier*,const EnumEntity*> enum_definitions_;
+    std::unordered_set<const EnumEntity*> inert_int_enums_;
+    std::unordered_set<const EnumEntity*> enum_shapes_;
+    std::unordered_set<const EnumeratorEntity*> enum_values_;
+    std::unordered_set<const ClassEntity*> type_only_patterns_;
+    std::unordered_set<const ClassEntity*> inert_value_patterns_;
+    std::unordered_map<const Binding*,const ClassEntity*> checked_boolean_aliases_;
+    std::unordered_set<const ClassEntity*> inert_byte_records_;
+    std::unordered_set<const ClassEntity*> inert_opaque_classes_;
+    std::unordered_set<const ClassEntity*> static_scalar_classes_;
+    std::unordered_map<const FunctionEntity*,Definition> static_scalar_members_;
+    std::unordered_map<const FunctionEntity*,std::unordered_set<const FunctionEntity*>> static_direct_demands_;
+    const Entity* enum_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,Definition> immediate_definitions_;
     std::unordered_map<const FunctionEntity*,Definition> definitions_;
     std::unordered_map<const FunctionEntity*,bool> template_patterns_;
     std::vector<const FunctionEntity*> order_;
     std::unordered_map<const Entity*,Local> locals_;
+    std::unordered_map<const Entity*,std::size_t> tls_;
     // A known member is the actual semantic DataMember identity; nullptr
     // means no must-active alternative survives the checked paths.
     using UnionState=std::unordered_map<const Entity*,const DataMember*>;
@@ -98,6 +356,8 @@ class Check {
     std::unordered_map<const Entity*,ActiveLoans> owner_loans_;
     bool arithmetic_in_function_=false;
     std::unordered_map<const Entity*,uint32_t> borrow_parameters_;
+    const Entity* array_view_parameter_=nullptr;
+    const Entity* mutable_bool_parameter_=nullptr;
     std::unordered_map<const FunctionEntity*,bool> external_matches_;
     std::vector<std::vector<const Entity*>> scopes_;
     std::vector<Edge> edges_;
@@ -192,10 +452,236 @@ class Check {
         }
         if(definitions_.emplace(f,Definition{f->body,d->location}).second)order_.push_back(f);
     }
-    void template_pattern(const TemplateDecl& t) {
+    // Type-only, single-parameter identity/one-wrapper-removal patterns.
+    // Prove actual semantic declarations, not template spelling or name.
+    // No pattern is added to the runtime class/object whitelist.
+#include "sema/native_strict_value_identity.inc"
+#include "sema/native_strict_forward_type_alias.inc"
+#include "sema/native_strict_void_pack_alias.inc"
+#include "sema/native_strict_bool_selector.inc"
+#include "sema/native_strict_same_type.inc"
+#include "sema/native_strict_cv_composition.inc"
+#include "sema/native_strict_unary_predicates.inc"
+#include "sema/native_strict_reference_or.inc"
+#include "sema/native_strict_pointer_delegate.inc"
+#include "sema/native_strict_remove_pointer.inc"
+#include "sema/native_strict_trivial_copy.inc"
+#include "sema/native_strict_trivial_copy_forward.inc"
+#include "sema/native_strict_expected_alternative.inc"
+#include "sema/native_strict_mixed_storage.inc"
+#include "sema/native_strict_unexpected_source.inc"
+    using InertRole=NativeStrictTemplateAudit::Role;
+    using InertPattern=NativeStrictTemplateAudit::Pattern;
+    NativeStrictTemplateAudit::Patterns inert_functions_;
+    NativeStrictTemplateAudit::Probes default_probes_;
+    NativeStrictTemplateAudit::Classes inert_class_templates_;
+#include "sema/native_strict_reference_cast.inc"
+#include "sema/native_strict_exchange.inc"
+#include "sema/native_strict_default_probe.inc"
+#include "sema/native_strict_inert_function.inc"
+#include "sema/native_strict_record_comparison.inc"
+#include "sema/native_strict_template_record.inc"
+#include "sema/native_strict_type_tags.inc"
+#include "sema/native_strict_iterator_traits.inc"
+#include "sema/native_strict_iterator_operations.inc"
+    bool type_only_template(const TemplateDecl& t) {
+        const auto* list=t.parameters;
+        const auto* d=t.declaration;
+        if(!list||list->parameters.size!=1||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return false;
+        const auto* written_param=list->parameters[0];
+        if(!written_param||written_param->kind!=TemplateParameterKind::Type||!written_param->name||
+           written_param->pack||written_param->default_type||written_param->default_value)return false;
+        const auto& declaration=static_cast<const ClassDecl&>(*d);
+        const auto* written=declaration.specifier.kind==DeclSpecKind::Class?declaration.specifier.class_specifier:nullptr;
+        if(!written||written->key!=TokenKind::KW_STRUCT||written->final||written->has_base_clause||
+           !written->bases.empty()||written->attributes||written->pack||!written->name||
+           written->name->global||written->name->dependent_qualifier||written->name->components.size!=1||
+           written->name->last().kind!=NameComponentKind::Identifier||written->name->last().template_keyword||
+           written->members.size!=1||!written->members[0]||written->members[0]->kind!=DeclKind::Alias)return false;
+        if(!step(t.location)||!step(written->members[0]->location))return false;
+        const auto& alias=static_cast<const AliasDecl&>(*written->members[0]);
+        if(alias.attributes||!alias.name||!alias.type||alias.type->specifiers.size!=1||
+           alias.type->specifiers[0].kind!=DeclSpecKind::Name)return false;
+        const auto* target_name=alias.type->specifiers[0].name;
+        const auto* declarator=alias.type->declarator;
+        if(!plain_name(target_name)||target_name->components.size!=1||target_name->global||
+           target_name->last().identifier!=written_param->name||
+           (declarator&&(!declarator->abstract||declarator->name||declarator->nested||
+              !declarator->pointers.empty()||!declarator->suffixes.empty()||declarator->attributes||
+              declarator->pack!=PackPosition::None||declarator->c_prototype_star||declarator->c_nested_type_attributes)))return false;
+        const auto* binding=alias.declared;
+        const auto* owner=binding&&binding->entity?binding->entity->owner:nullptr;
+        const auto* cls=owner&&owner->kind==ScopeKind::Class&&owner->entity&&owner->entity->kind==EntityKind::Class?
+            static_cast<const ClassEntity*>(owner->entity):nullptr;
+        const auto* facts=cls?cls->templ:nullptr;
+        const auto* head=facts?facts->head:nullptr;
+        if(!cls||!facts||!head||facts->definition!=written||
+           (facts->role!=TemplateRole::Template&&facts->role!=TemplateRole::Partial)||
+           facts->explicit_specialization||facts->explicit_instantiation||facts->extern_instantiation||facts->alias_stand_in||
+           !cls->name||cls->name!=written->name->last().identifier||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||
+           cls->scope!=owner||owner->entity!=cls||!facts->definition_parameters||
+           owner->parent!=facts->definition_parameters||facts->definition_parameters->kind!=ScopeKind::TemplateParameters||
+           !cls->type||cls->type->kind!=TypeKind::Class||cls->type->entity!=cls||!checked_type(cls->type)||
+           !cls->complete||cls->anonymous||!cls->empty||cls->dynamic||cls->polymorphic||cls->members||
+           cls->member_count||cls->bases||cls->base_count||cls->user_declared_constructor||
+           cls->has_conversion_functions||cls->dependent_bases||cls->inherits_constructors||
+           cls->members_initialized||cls->pack||cls->packed||cls->may_alias||cls->alignment_request||
+           head->count!=1||head->trailing_pack!=1||!head->parameters||
+           (head->defaults&&head->defaults[0])||(head->default_values&&head->default_values[0]))return false;
+        const auto* param=head->parameters[0];
+        if(!param||param->kind!=EntityKind::TemplateParameter||param->non_type||param->template_template||param->pack||
+           param->name!=written_param->name||param->index!=0||!param->type||
+           param->type->kind!=TypeKind::TemplateParameter||param->type->cv||!checked_type(param->type))return false;
+        const auto* param_entry=graph_.names.find(facts->definition_parameters,written_param->name);
+        const auto* param_binding=param_entry?param_entry->type:nullptr;
+        if(!param_binding||!param_binding->entity||param_binding->entity->kind!=EntityKind::TemplateParameter||
+           !same_type(param_binding->type,param->type))return false;
+        const auto* alias_entry=graph_.names.find(owner,alias.name);
+        if(!alias_entry||alias_entry->type!=binding||binding->kind!=BindingKind::TypeAlias||
+           !binding->entity||binding->entity->kind!=EntityKind::Typedef||binding->name!=alias.name||
+           binding->declared_in!=owner||binding->aligned_alias||!same_type(binding->type,binding->entity->type)||
+           !same_type(binding->type,param->type))return false;
+        const auto* name_entry=graph_.names.find(cls->owner,cls->name);
+        const auto* declared=name_entry?name_entry->tag:nullptr;
+        const bool partial=facts->role==TemplateRole::Partial;
+        if(!declared||!IsClassTemplate(declared)||declared->name!=cls->name||
+           declared->declared_in!=cls->owner)return false;
+        if(partial) {
+            const auto* primary=facts->pattern;
+            if(!primary||declared->entity!=primary||!type_only_patterns_.contains(primary)||
+               !written->name->last().has_arguments||written->name->last().arguments.size!=1||
+               facts->argument_count!=1||!facts->arguments||!facts->arguments[0])return false;
+            const auto* arg=facts->arguments[0];
+            if(!checked_type(arg))return false;
+            const bool cv=arg->kind==TypeKind::TemplateParameter&&(arg->cv==kConst||arg->cv==kVolatile)&&
+                same_type(arg->unqualified,param->type);
+            const bool wrapper=!arg->cv&&(arg->kind==TypeKind::Pointer||arg->kind==TypeKind::LValueReference||
+                arg->kind==TypeKind::RValueReference)&&same_type(arg->element,param->type);
+            if(!cv&&!wrapper)return false;
+        } else if(declared->entity!=cls||written->name->last().has_arguments)return false;
+        if(!type_only_patterns_.insert(cls).second)return false;
+        remember_simple_transform(cls,facts,alias.name,partial);
+        ++out_.type_only_template_checks;++out_.type_only_template_alias_checks;
+        if(partial)++out_.type_only_template_partial_checks;
+        return true;
+    }
+    bool check_opaque_demand(const FunctionEntity* f) {
+        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty())return true;
+        if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
+        bool declaration_only=false;
+        const auto blocked=[&](const ClassEntity* c) {
+            declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
+                (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
+            return declaration_only||inert_opaque_classes_.contains(c);
+        };
+        const auto reject=[&](){
+            unknown(UINT32_MAX,declaration_only?"runtime function demand involving a declaration-only iterator type":
+                "runtime function demand involving an inert opaque record is outside Native scope");
+            return false;
+        };
+        if(!f||!f->type||!f->type->canonical||f->type->canonical->kind!=TypeKind::Function)return reject();
+        const auto* home=f->owner;
+        if(home&&home->kind==ScopeKind::Class&&home->entity&&home->entity->kind==EntityKind::Class&&
+           blocked(static_cast<const ClassEntity*>(home->entity)))return reject();
+        std::vector<const Type*> pending{f->type->canonical};
+        while(!pending.empty()) {
+            const auto* t=pending.back();pending.pop_back();
+            if(!step(UINT32_MAX))return false;
+            if(!t)return reject();
+            switch(t->kind) {
+            case TypeKind::Class:
+                if(!t->entity||t->entity->kind!=EntityKind::Class||
+                   blocked(static_cast<const ClassEntity*>(t->entity)))return reject();
+                break;
+            case TypeKind::Pointer:case TypeKind::LValueReference:case TypeKind::RValueReference:
+            case TypeKind::Array:case TypeKind::BlockPointer:
+                pending.push_back(t->element);break;
+            case TypeKind::MemberPointer:
+                pending.push_back(t->owner);pending.push_back(t->element);break;
+            case TypeKind::Function:
+                pending.push_back(t->element);
+                for(uint32_t i=0;i<t->param_count;++i) {
+                    if(!step(UINT32_MAX))return false;
+                    if(!t->params)return reject();
+                    pending.push_back(t->params[i]);
+                }
+                break;
+            default:break;
+            }
+        }
+        return true;
+    }
+    void check_inert_demands() {
+        if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
+           !audit_inert_functions())return;
+        if(deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
+           default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
+        const auto audit=[&](const DemandList* node) {
+            while(node) {
+                if(!step(UINT32_MAX))return;
+                if(!type_only_patterns_.empty())++out_.type_only_template_demand_checks;
+                if(!inert_value_patterns_.empty())++out_.inert_value_demand_checks;
+                if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
+                const auto* f=node->function;
+                if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                if(deferred_byte_operations_.contains(f)) {
+                    unknown(UINT32_MAX,"byte operation demand lacks a checked pointer extent or value proof");return;
+                }
+                if(inert_function_demand(f)) {
+                    unknown(UINT32_MAX,"runtime demand on a declaration-only function template");return;
+                }
+                if(!check_opaque_demand(f))return;
+                const auto* scope=f->owner;
+                if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
+                    const auto* cls=static_cast<const ClassEntity*>(scope->entity);
+                    const auto* facts=cls->templ;
+                    if(inert_class_templates_.contains(cls)||(facts&&inert_class_templates_.contains(facts->pattern))) {
+                        unknown(UINT32_MAX,"runtime member demand on a declaration-only class template");return;
+                    }
+                    if(static_scalar_classes_.contains(cls)) {
+                        ++out_.static_member_demand_checks;
+                        if(!node->call||!static_scalar_members_.contains(f)||!definitions_.contains(f)) {
+                            unknown(UINT32_MAX,"static scalar class demand lacks a checked same-TU direct member body");return;
+                        }
+                    }
+                    if(inert_value_patterns_.contains(cls)||(facts&&inert_value_patterns_.contains(facts->pattern))) {
+                        unknown(UINT32_MAX,"runtime member demand from checked inert value template is outside Native scope");return;
+                    }
+                    if(inert_byte_records_.contains(cls)) {
+                        unknown(UINT32_MAX,"runtime member demand from checked inert byte record is outside Native scope");return;
+                    }
+                    if(type_only_patterns_.contains(cls)||(facts&&
+                       (type_only_patterns_.contains(facts->pattern)||type_only_patterns_.contains(facts->partial)))) {
+                        unknown(UINT32_MAX,"runtime member demand from checked type-only template is outside Native scope");return;
+                    }
+                }
+                node=node->next;
+            }
+        };
+        audit(graph_.root_demands);
+        for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands);
+    }
+    // Reuse the same exact declaration predicates and actual dependent
+    // identity maps. Mixed-union storage is NOT an inert grouped rule.
+    // The existing actual demand audits remain mandatory.
+    bool type_only_declaration(const TemplateDecl& t,bool allow_mixed_storage) {
+        return type_only_template(t)||type_only_forwarding_alias(t)||type_only_void_pack_alias(t)||
+            type_only_bool_selector(t)||type_only_bool_selector_alias(t)||type_only_same_pattern(t)||
+            type_only_unary_predicate(t)||type_only_reference_or(t)||type_only_pointer_delegate(t)||
+            type_only_remove_pointer(t)||type_only_remove_pointer_forward(t)||type_only_trivial_copy(t)||
+            type_only_trivial_copy_forward(t)||type_only_expected_alternative(t)||
+            (allow_mixed_storage&&type_only_mixed_union(t))||type_only_cv_composition(t)||
+            type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t);
+    }
+    void template_pattern(const TemplateDecl& t,const TemplateDecl*& fresh_prototype) {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
+        if((!summaries_||grouped_observation_)&&type_only_declaration(t,!summaries_)) {
+            if(summaries_)++grouped_observation_->inert_templates;
+            return;
+        }
         bool constrained=TemplateConstraint(t)!=nullptr;
         for(const auto* p:list->parameters) {
             if(!step(p?p->location:t.location))return;
@@ -240,14 +726,42 @@ class Check {
                 unknown(t.location,"semantic template head outside native basic concrete substitution");return;
             }
         }
+        if(default_probes_.contains(primary)) {
+            unknown(t.location,"redeclaration of a declaration-only default probe observer");return;
+        }
         auto [it,inserted]=template_patterns_.emplace(primary,constrained);
         if(!inserted)it->second=it->second || constrained;
+        else if(!constrained&&d->kind==DeclKind::Simple)fresh_prototype=&t;
     }
     // Called only with the actual selected typed FunctionEntity from a
     // direct call. A demanded, completed same-TU instantiation must have
     // its own typed cloned FunctionBody, distinct from the primary syntax.
+    bool direct_static_demand(const FunctionEntity* f,uint32_t loc) {
+        if(!function_)return false;
+        // Analyzer::function_body records odr-use for inline members in
+        // their own demand list; bodies always emitted use root demands.
+        // definition_demanded is an instantiation flag, not this ordinary
+        // non-template body's actual selected-call evidence.
+        const auto* owner=function_->inline_member?function_:nullptr;
+        auto [it,inserted]=static_direct_demands_.try_emplace(owner);
+        if(inserted)for(const auto* node=owner?owner->demands:graph_.root_demands;node;node=node->next) {
+            if(!step(loc))return false;
+            if(node->function&&node->call&&static_scalar_members_.contains(node->function))
+                it->second.insert(node->function);
+        }
+        return it->second.contains(f);
+    }
     bool demanded_definition(const FunctionEntity* f,uint32_t loc) {
         if(!f)return false;
+        if(const auto stored=static_scalar_members_.find(f);stored!=static_scalar_members_.end()) {
+            if(summaries_||!direct_static_demand(f,loc)||!f->defined||f->unanalyzed_body||
+               !f->scope||f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||
+               !f->body||!f->body->body||f->body->body!=stored->second.body->body||
+               f->body->try_block||f->body->ctor_initializer||f->body->reserved_call)
+                return false;
+            if(definitions_.emplace(f,stored->second).second)order_.push_back(f);
+            return true;
+        }
         if(definitions_.contains(f)) {
             if(f->instantiated)++out_.template_instance_reuses;
             return true;
@@ -300,6 +814,162 @@ class Check {
                t->element->fundamental==FundamentalType::UnsignedInt) &&
               FundamentalTypeSize(t->element->fundamental,t->element->target)==4));
     }
+    bool enum_type(const Type* t) {
+        return !summaries_&&t&&t->kind==TypeKind::Enum&&!t->cv&&t->dependence!=2&&
+            t->entity&&t->entity->kind==EntityKind::Enum&&
+            enum_shapes_.contains(static_cast<const EnumEntity*>(t->entity))&&
+            same_type(t,t->entity->type);
+    }
+    // Declaration-only exact group identity; never a runtime enum.
+    bool grouped_declaration_enum_type(const Type* t) {
+        return summaries_&&grouped_expected_&&grouped_observation_&&grouped_observation_->enum_declarations==1&&
+            t&&t->kind==TypeKind::Enum&&!t->cv&&t->dependence!=2&&t->entity==grouped_expected_->enumeration&&
+            same_type(t,grouped_expected_->enumeration->type);
+    }
+    // Unscoped enumerators are bound in the enclosing namespace. Prove a
+    // literal-only definition there without publishing runtime enum facts.
+    bool inert_int_enum(const EnumDecl& declaration,const Scope* owner) {
+        const auto* spec=declaration.enum_specifier;
+        if(summaries_||unexpected_enrolled_||expected_provider_witness_||analyzer_.c_source()||
+           !owner||owner->kind!=ScopeKind::Namespace||!spec||spec->scoped||
+           !spec->has_body||spec->attributes||!plain_name(spec->name)||spec->name->qualified()||
+           !spec->enumerators.size||spec->enumerators.size>256)return false;
+        const auto* base=spec->underlying;
+        if(!base||base->declarator||base->specifiers.size!=1||
+           base->specifiers[0].kind!=DeclSpecKind::Keyword||base->specifiers[0].keyword!=TokenKind::KW_INT)return false;
+        const auto* name=spec->name->last().identifier;
+        if(!name)return false;
+        const auto* entry=graph_.names.find(owner,name);
+        const auto* tag=entry?entry->tag:nullptr;
+        // binding_identity checks both tag->type and en->type via same_type.
+        if(!tag||tag->kind!=BindingKind::Type||tag->key!=TokenKind::KW_ENUM||tag->scoped||tag->hidden||
+           tag->declared_in!=owner||tag->name!=name||tag->invisible||tag->introduced_by_using||
+           !tag->entity||tag->entity->kind!=EntityKind::Enum||!binding_identity(tag))return false;
+        const auto* en=static_cast<const EnumEntity*>(tag->entity);
+        uint64_t size=0,align=0;
+        if(en->definition!=spec||!en->defined||en->scoped||en->scope||!en->fixed||en->negative||
+           en->definition_active||en->templ||en->owner!=owner||en->name!=name||
+           !en->type||en->type->kind!=TypeKind::Enum||en->type->entity!=en||en->type->cv||
+           en->type->dependence==2||en->type->target!=target_model::Target::Linux||
+           !int32(en->underlying)||en->underlying->cv||en->underlying->dependence==2||
+           en->underlying->target!=en->type->target||!checked_type(en->underlying)||
+           !analyzer_.object_layout(en->type,size,align)||size!=4||align!=4)return false;
+        // The tag and its enumerators form a contiguous run. Later unrelated
+        // namespace declarations may follow the final enumerator.
+        const auto* actual=tag->next;
+        for(const auto& written:spec->enumerators) {
+            uint64_t value=0;
+            if(!step(written.location)||!written.name||!literal_int32(written.value,value)||
+               (written.value->facts->flags&(kDependentUse|kValueDependentUse|kUserConverted|kUserLiteral))||
+               written.value->facts->type->dependence==2||
+               !same_type(written.value->facts->type,en->underlying))return false;
+            const auto* e=graph_.names.find(owner,written.name);
+            const auto* b=e?e->value:nullptr;
+            if(!b||b!=actual||b->kind!=BindingKind::Enumerator||b->declaration!=tag||b->hidden||
+               b->declared_in!=owner||b->name!=written.name||b->invisible||b->introduced_by_using||
+               b->value_dependent||!b->entity||b->entity->kind!=EntityKind::Enumerator||!binding_identity(b))return false;
+            const auto* v=static_cast<const EnumeratorEntity*>(b->entity);
+            if(v->enumeration!=en||v->owner!=owner||v->name!=written.name||v->argument||
+               v->value_dependent||v->extended_value||v->value.bits!=value||
+               !same_type(v->type,en->type)||!same_type(v->value.type,en->type))return false;
+            actual=actual->next;
+        }
+        if((actual&&actual->declaration==tag)||!inert_int_enums_.insert(en).second)return false;
+        ++out_.enum_declaration_checks;out_.enum_enumerator_checks+=spec->enumerators.size;
+        return true;
+    }
+    void enum_declaration(const EnumDecl& declaration) {
+        const auto* spec=declaration.enum_specifier;
+        const auto reject=[&](){unknown(declaration.location,"enumeration outside checked named scoped fixed unsigned-byte declaration");};
+        if((summaries_&&(!grouped_expected_||!grouped_observation_))||!spec||!spec->has_body||!spec->scoped||!spec->underlying||!spec->name||
+           spec->name->qualified()||spec->attributes||!spec->enumerators.size||spec->enumerators.size>256) {reject();return;}
+        if(!enum_indexed_) {
+            enum_indexed_=true;
+            std::vector<const Scope*> work{graph_.global};
+            while(!work.empty()) {
+                const auto* scope=work.back();work.pop_back();
+                if(!scope||!step(declaration.location))return;
+                for(const auto* child=scope->children;child;child=child->next_sibling) {
+                    if(!step(declaration.location))return;
+                    if(child->kind==ScopeKind::Namespace)work.push_back(child);
+                    else if(child->kind==ScopeKind::Enum&&child->entity&&child->entity->kind==EntityKind::Enum) {
+                        const auto* en=static_cast<const EnumEntity*>(child->entity);
+                        if(en->definition&&en->scope==child&&en->owner==scope) {
+                            if(!enum_definitions_.emplace(en->definition,en).second) {reject();return;}
+                        }
+                    }
+                }
+            }
+        }
+        const auto it=enum_definitions_.find(spec);
+        if(it==enum_definitions_.end()){reject();return;}
+        const auto* en=it->second;
+        if(summaries_&&(en!=grouped_expected_->enumeration||spec->enumerators.size!=2||
+           grouped_observation_->enum_declarations)){reject();return;}
+        uint64_t size=0,align=0;
+        if(!en->defined||!en->scoped||!en->fixed||en->negative||en->definition_active||en->templ||
+           !en->name||en->name!=spec->name->last().identifier||!en->owner||en->owner->kind!=ScopeKind::Namespace||
+           !en->scope||en->scope->parent!=en->owner||!en->type||en->type->kind!=TypeKind::Enum||
+           en->type->entity!=en||en->type->cv||en->type->dependence==2||
+           !checked_type(en->type)||!byte_type(en->underlying)||en->underlying->cv||
+           en->underlying->target!=target_model::Target::Linux||!checked_type(en->underlying)||
+           !analyzer_.object_layout(en->type,size,align)||size!=1||align!=1) {reject();return;}
+        const auto* entry=graph_.names.find(en->owner,en->name);
+        const auto* binding=entry?entry->tag:nullptr;
+        if(!binding||binding->kind!=BindingKind::Type||binding->entity!=en||binding->name!=en->name||
+           binding->declared_in!=en->owner||!binding->scoped||!binding_identity(binding)) {reject();return;}
+        std::vector<const EnumeratorEntity*> checked;
+        const auto* actual=en->scope->bindings;
+        for(uint32_t i=0;i<spec->enumerators.size;++i) {
+            const auto& written=spec->enumerators[i];
+            if(!step(written.location))return;
+            const auto* e=graph_.names.find(en->scope,written.name);
+            const auto* b=e?e->value:nullptr;
+            if(written.value||!b||b!=actual||b->kind!=BindingKind::Enumerator||b->declaration!=binding||
+               b->declared_in!=en->scope||b->name!=written.name||!b->entity||b->entity->kind!=EntityKind::Enumerator||
+               !binding_identity(b)) {reject();return;}
+            const auto* v=static_cast<const EnumeratorEntity*>(b->entity);
+            if(v->enumeration!=en||v->owner!=en->scope||v->name!=written.name||v->argument||
+               v->value_dependent||v->extended_value||v->value.bits!=i||
+               !same_type(v->type,en->type)||!same_type(v->value.type,en->type)) {reject();return;}
+            checked.push_back(v);actual=actual->next;
+        }
+        if(actual){reject();return;}
+        if(summaries_) {
+            ++grouped_observation_->enum_declarations;grouped_observation_->enumerators+=checked.size();
+            return; // no enum_shapes_, enum_values_, or runtime counters
+        }
+        if(!enum_shapes_.insert(en).second){reject();return;}
+        for(const auto* v:checked)enum_values_.insert(v);
+        ++out_.enum_declaration_checks;out_.enum_enumerator_checks+=checked.size();
+    }
+    bool enum_signature(const FunctionEntity* f,const Type* t) {
+        return f&&t&&t->kind==TypeKind::Function&&!t->variadic&&t->param_count==1&&
+            enum_type(t->params[0])&&scalar(t->element)&&t->element->fundamental==FundamentalType::Bool&&
+            !f->member&&!f->templated&&!f->instantiated&&!f->is_constexpr&&!f->is_consteval;
+    }
+    bool enumerator_value(const Expr* operand) {
+        const auto* e=bare(operand);const auto* entity=named(e);
+        if(!entity||entity->kind!=EntityKind::Enumerator||!e||!e->facts||
+           !enum_type(e->facts->type)||e->facts->category!=ValueCategory::PRValue)return false;
+        const auto* v=static_cast<const EnumeratorEntity*>(entity);
+        return enum_values_.contains(v)&&same_type(v->type,e->facts->type)&&
+            (e->facts->flags&kFolded)&&e->facts->value==v->value.bits;
+    }
+    void check_enum_parameter(const FunctionEntity* f,const Type* t,uint32_t loc) {
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(enum_parameter_||!e||e->kind!=EntityKind::Parameter||!b->name||b->declared_in!=f->scope||
+               e->owner!=f->scope||b->name!=e->name||!binding_identity(b)||!same_type(e->type,t->params[0])) {
+                unknown(loc,"enum parameter lacks exact by-value source binding");return;
+            }
+            enum_parameter_=e;
+        }
+        if(!enum_parameter_)unknown(loc,"enum parameter lacks exact by-value source binding");
+        else {out_.enum_parameters.push_back({f,enum_parameter_});++out_.enum_parameter_checks;}
+    }
     bool binding_identity(const Binding* b) {
         if(!b || !b->entity)return false;
         // Analyzer::declare_in conservatively marks every block binding
@@ -314,7 +984,7 @@ class Check {
             // scalar/referent shape itself proves the unknown cache case.
             constexpr uint8_t known_dependent=2;
             const bool concrete=type && type->dependence!=known_dependent &&
-                (scalar(type,true) || (reference(type) && scalar(type->element) &&
+                (runtime_scalar(type,true) || (reference(type) && scalar(type->element) &&
                     type->element->dependence!=known_dependent) || checked_class(type) || bounded_array_type(type));
             if(!function_ || function_->templated || !home || home->kind!=ScopeKind::Block ||
                home!=b->entity->owner || !enclosing_scope(function_->scope,home) || !concrete)return false;
@@ -326,6 +996,74 @@ class Check {
         const auto* cls=ClassOf(type);
         const auto it=class_shapes_.find(cls);
         return it==class_shapes_.end() ? nullptr : &it->second;
+    }
+    // Separate declaration/layout identity only. This does not add a
+    // record to the runtime class_shapes_ map, and never permits storage,
+    // field access, class return or member execution.
+    bool inert_byte_record(const ClassDecl& decl) {
+        if(summaries_)return false;
+        const auto& spec=decl.specifier;
+        const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
+        if(!written||written->key!=TokenKind::KW_STRUCT||written->final||!written->name||
+           !plain_name(written->name)||written->name->components.size!=1||written->name->global||
+           written->has_base_clause||!written->bases.empty()||written->attributes||written->pack||
+           written->members.empty()||written->members.size>64)return false;
+        const ClassEntity* cls=nullptr;
+        std::vector<const DataMember*> fields;
+        bool non_scalar_byte=false;
+        for(const auto* d:written->members) {
+            if(!d||!step(decl.location)||d->kind!=DeclKind::Simple)return false;
+            const auto& members=static_cast<const SimpleDecl&>(*d);
+            if(members.attributes||members.decomposition||members.declarators.size!=1)return false;
+            const auto& entry=members.declarators[0];
+            const auto* binding=entry.declared;
+            const auto* field=binding?binding->entity:nullptr;
+            const auto* scope=field?field->owner:nullptr;
+            if(!field||field->kind!=EntityKind::Variable||!field->name||!scope||scope->kind!=ScopeKind::Class||
+               !scope->entity||scope->entity->kind!=EntityKind::Class||binding->declared_in!=scope||
+               binding->name!=field->name||!binding_identity(binding)||entry.initializer||!field->type||field->type->cv||
+               field->type->target!=target_model::Target::Linux)return false;
+            const bool byte=byte_type(field->type)||enum_type(field->type);
+            const bool boolean=scalar(field->type)&&field->type->fundamental==FundamentalType::Bool&&
+                FundamentalTypeSize(field->type->fundamental,field->type->target)==1;
+            if(!byte&&!boolean)return false;
+            non_scalar_byte|=byte;
+            const auto* owner=static_cast<const ClassEntity*>(scope->entity);
+            const auto* variable=static_cast<const VariableEntity*>(field);
+            const auto* member=variable->data_member;
+            const auto* lookup=graph_.names.find(scope,field->name);
+            if((cls&&cls!=owner)||!lookup||lookup->value!=binding||!variable->member||variable->is_static||
+               variable->is_mutable||variable->member_initializer||variable->alignment_request||
+               !member||member->variable!=field||member->ordinal!=fields.size()||
+               member->access!=Access::Public||member->bit_field||member->packed||member->overlapping)return false;
+            cls=owner;fields.push_back(member);
+        }
+        // All-scalar records retain their existing runtime proof route.
+        if(!non_scalar_byte||!cls||!cls->name||cls->name!=written->name->last().identifier||
+           cls->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||
+           !cls->scope||cls->scope->entity!=cls||cls->member_count!=fields.size()||
+           !cls->type||!checked_type(cls->type)||ClassOf(cls->type)!=cls||
+           cls->anonymous||!cls->complete||cls->templ||cls->not_aggregate||cls->user_declared_constructor||
+           cls->members_initialized||cls->dynamic||cls->polymorphic||cls->bases||cls->base_count||
+           cls->has_conversion_functions||cls->dependent_bases||cls->inherits_constructors||
+           cls->packed||cls->may_alias||cls->pack||cls->alignment_request||
+           (cls->destructor&&(!cls->destructor->trivial||cls->destructor->deleted)))return false;
+        const auto* name=graph_.names.find(cls->owner,cls->name);
+        const auto* class_binding=name?name->tag:nullptr;
+        if(!class_binding||class_binding->kind!=BindingKind::Type||class_binding->entity!=cls||
+           class_binding->name!=cls->name||class_binding->declared_in!=cls->owner||
+           !binding_identity(class_binding))return false;
+        uint64_t size=0,alignment=0;
+        if(!analyzer_.object_layout(cls->type,size,alignment)||cls->layout!=FactState::Done||
+           size!=fields.size()||alignment!=1||cls->contains_volatile||cls->contains_volatile_or_union)return false;
+        const auto* member=cls->members;
+        for(std::size_t i=0;i<fields.size();++i) {
+            if(member!=fields[i]||member->offset!=8*i)return false;
+            member=member->next;
+        }
+        if(member||cls->last_member!=fields.back()||!inert_byte_records_.insert(cls).second)return false;
+        ++out_.inert_record_declaration_checks;out_.inert_record_field_checks+=fields.size();out_.inert_record_bytes+=size;
+        return true;
     }
     void class_declaration(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
@@ -341,6 +1079,9 @@ class Check {
         // typed field bindings, owner scope and DataMember identity recover
         // the one complete class without a second name lookup.
         const bool is_union=written->key==TokenKind::KW_UNION;
+        const bool independent_candidate=summaries_&&grouped_observation_&&!is_union&&
+            written->key==TokenKind::KW_STRUCT&&!written->final&&written->members.size==4;
+        bool wide_record=false,grouped_record=false,independent_record=false;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
         for(const auto* d:written->members) {
@@ -354,10 +1095,16 @@ class Check {
                 const auto* binding=entry.declared;
                 const auto* field=binding ? binding->entity : nullptr;
                 const auto* scope=field ? field->owner : nullptr;
+                const bool group_field=summaries_&&grouped_expected_&&grouped_observation_&&field&&scope&&
+                    scope->entity==grouped_expected_->record&&fields.size()<2&&
+                    field==(fields.empty()?grouped_expected_->kind:grouped_expected_->index)&&
+                    (fields.empty()?grouped_declaration_enum_type(field->type):wide_unsigned(field->type));
+                const bool independent_field=independent_candidate&&members.declarators.size==1&&
+                    fields.size()<4&&field&&field->type&&!field->type->cv&&wide_unsigned(field->type);
                 if(fields.size()>=1024 || !field || field->kind!=EntityKind::Variable ||
                    !scope || scope->kind!=ScopeKind::Class || !scope->entity ||
                    scope->entity->kind!=EntityKind::Class || binding->declared_in!=scope ||
-                   !binding_identity(binding) || !scalar(field->type) || field->type->cv ||
+                   !binding_identity(binding) || (!scalar(field->type)&&!group_field&&!independent_field&&!(!summaries_&&(enum_type(field->type)||wide_unsigned(field->type)))) || field->type->cv ||
                    entry.initializer) {reject();return;}
                 const auto* owner=static_cast<const ClassEntity*>(scope->entity);
                 const auto* variable=static_cast<const VariableEntity*>(field);
@@ -368,6 +1115,8 @@ class Check {
                    member->access!=Access::Public || member->bit_field || member->packed || member->overlapping) {
                     reject();return;
                 }
+                if(!scalar(field->type))wide_record=true;
+                grouped_record|=group_field;independent_record|=independent_field;
                 cls=owner;fields.push_back(member);
             }
         }
@@ -389,6 +1138,25 @@ class Check {
         }
         if(member || cls->last_member!=fields.back()) {reject();return;}
         if(class_shapes_.count(cls))return;
+        // Exact useful structural shapes, not named classes or arbitrary
+        // aggregates: scoped fixed U8 enum + U64, or four U64 fields.
+        if(wide_record) {
+            const bool pair=fields.size()==2&&(enum_type(fields[0]->variable->type)||
+                (grouped_record&&grouped_declaration_enum_type(fields[0]->variable->type)))&&wide_unsigned(fields[1]->variable->type);
+            if(grouped_record&&(cls!=grouped_expected_->record||!pair||
+               fields[0]->variable!=grouped_expected_->kind||fields[1]->variable!=grouped_expected_->index||
+               grouped_observation_->record_declarations)){reject();return;}
+            if(grouped_record||independent_record) {
+                const auto* name=cls->owner&&cls->name?graph_.names.find(cls->owner,cls->name):nullptr;
+                const auto* b=name?name->tag:nullptr;
+                if(!b||b->kind!=BindingKind::Type||b->entity!=cls||b->name!=cls->name||
+                   b->declared_in!=cls->owner||!binding_identity(b)){reject();return;}
+            }
+            bool four=fields.size()==4;
+            if(four)for(auto* field:fields)four=four&&wide_unsigned(field->variable->type);
+            if(independent_record&&(!four||grouped_record)){reject();return;}
+            if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four)) {reject();return;}
+        }
         // Ask the existing analyzer once for the actual lazy layout, only
         // after the complete shape is eligible. The same data survives into
         // lowering; prove byte bounds and nonoverlap, not guessed ABI.
@@ -399,7 +1167,7 @@ class Check {
         }
         for(auto* field:fields) {
             const auto* type=field->variable->type;
-            const uint64_t width=FundamentalTypeSize(type->fundamental,type->target);
+            const uint64_t width=wide_record&&(enum_type(type)||(grouped_record&&grouped_declaration_enum_type(type)))?1:FundamentalTypeSize(type->fundamental,type->target);
             const uint64_t offset=field->offset/8;
             // One exact equal-typed, full-width physical scalar memory
             // region, not overlapping independent initialized field facts.
@@ -410,9 +1178,142 @@ class Check {
             }
             end=offset+width;
         }
+        if(wide_record) {
+            if(alignment!=8||size!=8*fields.size()) {reject();return;}
+            for(std::size_t i=0;i<fields.size();++i)if(fields[i]->offset!=64*i) {reject();return;}
+            if(grouped_record) {
+                ++grouped_observation_->record_declarations;grouped_observation_->record_fields+=fields.size();
+                grouped_observation_->record_bytes+=size;
+                return; // no runtime class map or counters
+            }
+            if(independent_record) {
+                if(!grouped_independent_records_.insert(cls).second){reject();return;}
+                ++grouped_observation_->independent_records;grouped_observation_->independent_fields+=fields.size();
+                grouped_observation_->independent_bytes+=size;
+                return; // exact declaration layout only; no old runtime maps/counters
+            }
+            wide_record_classes_.insert(cls);++out_.wide_record_layout_checks;
+            out_.wide_record_enum_fields+=fields.size()==2?1:0;
+            out_.wide_record_u64_fields+=fields.size()==2?1:4;
+        }
         class_shapes_.emplace(cls,std::move(fields));
         ++out_.object_layout_checks;
         if(is_union)++out_.union_layout_checks;
+    }
+    // A named, still incomplete namespace record has a semantic identity
+    // but this proof neither requests layout nor admits object/pointer values.
+    // Only exact direct tag lookup, never a spelling or trusted header.
+#include "sema/native_strict_static_services.inc"
+    bool static_scalar_class(const ClassDecl& decl) {
+        const auto& spec=decl.specifier;
+        const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
+        if(summaries_||!written||written->key!=TokenKind::KW_STRUCT||!plain_name(written->name)||
+           written->name->qualified()||written->final||written->has_base_clause||
+           !written->bases.empty()||written->attributes||written->pack||written->members.empty()||
+           written->members.size>64)return false;
+        const ClassEntity* cls=nullptr;
+        std::vector<std::pair<const FunctionEntity*,Definition>> methods;
+        for(const auto* d:written->members) {
+            if(!d||!step(decl.location))return false;
+            if(d->kind==DeclKind::Access) {
+                if(static_cast<const AccessDecl&>(*d).access!=TokenKind::KW_PUBLIC)return false;
+                continue;
+            }
+            if(d->kind!=DeclKind::Function)return false;
+            const auto& m=static_cast<const FunctionDecl&>(*d);
+            const auto* b=m.declared;
+            const auto* f=function(b);
+            const auto* owner=f?f->owner:nullptr;
+            const auto* sig=f&&f->type?f->type->canonical:nullptr;
+            if(!f||!owner||owner->kind!=ScopeKind::Class||!owner->entity||owner->entity->kind!=EntityKind::Class||
+               !b||b->declared_in!=owner||b->access!=Access::Public||!binding_identity(b)||
+               !f->name||b->name!=f->name||!f->member||!f->is_static||f->has_implicit_object()||
+               f->explicit_object||f->is_virtual||f->constructor||f->destructor||f->implicit||
+               f->templated||f->instantiated||f->deleted||f->is_consteval||!f->defined||
+               f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||
+               !f->inline_member||m.attributes||!m.body.body||m.body.try_block||
+               m.body.ctor_initializer||m.body.reserved_call||!explicit_abi_supported(f)||
+               !sig||sig->kind!=TypeKind::Function||sig->variadic||sig->function_cv||
+               !scalar(sig->element,true)||!checked_type(sig->element)||sig->param_count>8)return false;
+            for(uint32_t i=0;i<sig->param_count;++i) {
+                if(!step(d->location)||!scalar(sig->params[i])||!checked_type(sig->params[i])||
+                   (f->default_arguments&&f->default_arguments[i]))return false;
+            }
+            const auto* actual=static_cast<const ClassEntity*>(owner->entity);
+            if(cls&&actual!=cls)return false;
+            cls=actual;
+            const auto* entry=graph_.names.find(owner,f->name);
+            // This first scope deliberately excludes overload sets and
+            // any inherited/using member. One exact actual binding.
+            if(!entry||!entry->functions||entry->functions->next||!entry->functions->binding||
+               entry->functions->binding->entity!=f||entry->functions->binding->declared_in!=owner||
+               !binding_identity(entry->functions->binding))return false;
+            methods.push_back({f,{&m.body,d->location}});
+        }
+        if(methods.empty()||!cls||!cls->name||cls->name!=written->name->last().identifier||
+           !cls->owner||cls->owner->kind!=ScopeKind::Namespace||!cls->scope||cls->scope->entity!=cls||
+           cls->key!=TokenKind::KW_STRUCT||!cls->complete||!cls->empty||cls->anonymous||cls->templ||
+           cls->members||cls->member_count||cls->bases||cls->base_count||cls->dynamic||cls->polymorphic||
+           cls->user_declared_constructor||cls->members_initialized||cls->has_conversion_functions||
+           cls->dependent_bases||cls->inherits_constructors||cls->alignment_request||cls->pack||cls->packed||
+           cls->may_alias||!cls->type||cls->type->kind!=TypeKind::Class||cls->type->entity!=cls||
+           cls->type->cv||cls->type->dependence==2||!checked_type(cls->type))return false;
+        const auto* entry=graph_.names.find(cls->owner,cls->name);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||tag->kind!=BindingKind::Type||tag->entity!=cls||tag->declared_in!=cls->owner||
+           tag->name!=cls->name||!binding_identity(tag)||static_scalar_classes_.contains(cls))return false;
+        for(const auto& m:methods)if(static_scalar_members_.contains(m.first))return false;
+        static_scalar_classes_.insert(cls);
+        for(const auto& m:methods)static_scalar_members_.emplace(m.first,m.second);
+        ++out_.static_member_class_checks;out_.static_member_declaration_checks+=methods.size();
+        return true; // No object layout or class_shapes_ admission.
+    }
+    bool inert_opaque_identity(const ClassEntity* cls,const Scope* owner) {
+        if(summaries_||!cls||!owner||owner->kind!=ScopeKind::Namespace||cls->owner!=owner||
+           !cls->name||cls->anonymous||cls->complete||cls->scope||cls->templ||
+           (cls->key!=TokenKind::KW_STRUCT&&cls->key!=TokenKind::KW_CLASS)||
+           cls->layout!=FactState::NotStarted||cls->members||cls->member_count||
+           cls->bases||cls->base_count||cls->dynamic||cls->polymorphic||cls->alignment_request||
+           cls->pack||cls->packed||cls->may_alias||!cls->type||cls->type->kind!=TypeKind::Class||
+           cls->type->cv||cls->type->dependence==2||cls->type->transparent_union()||
+           cls->type->target!=target_model::Target::Linux||cls->type->entity!=cls||!checked_type(cls->type))
+            return false;
+        const auto* entry=graph_.names.find(owner,cls->name);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||tag->kind!=BindingKind::Type||tag->entity!=cls||tag->name!=cls->name||
+           tag->declared_in!=owner||tag->dependent||tag->invisible||tag->introduced_by_using||
+           !binding_identity(tag))return false;
+        inert_opaque_classes_.insert(cls);
+        return true;
+    }
+    bool inert_opaque_alias(const Binding* b) {
+        const auto* owner=b->declared_in;
+        const auto* t=b->type;
+        if(!owner||b->entity->owner!=owner||!b->name||b->dependent||b->introduced_by_using||
+           !t||t->kind!=TypeKind::Class||t->cv||!t->entity||t->entity->kind!=EntityKind::Class)
+            return false;
+        const auto* alias=graph_.names.find(owner,b->name);
+        // A repeated alias may retain an earlier binding but must keep the
+        // exact same actual typedef entity and canonical class type.
+        if(!alias||!alias->type||alias->type->kind!=BindingKind::TypeAlias||
+           alias->type->entity!=b->entity||alias->type->declared_in!=owner||
+           !same_type(alias->type->type,t))return false;
+        const auto* cls=static_cast<const ClassEntity*>(t->entity);
+        if(!inert_opaque_identity(cls,owner)||!same_type(t,cls->type))return false;
+        ++out_.sdk_inert_opaque_alias_checks;
+        return true;
+    }
+    bool inert_opaque_forward(const ClassDecl& d,const Scope* scope) {
+        const auto& spec=d.specifier;
+        if(!scope||scope->kind!=ScopeKind::Namespace||spec.kind!=DeclSpecKind::Elaborated||
+           (spec.keyword!=TokenKind::KW_CLASS&&spec.keyword!=TokenKind::KW_STRUCT)||
+           !plain_name(spec.name)||spec.name->qualified()||spec.name->typename_keyword)return false;
+        const auto* entry=graph_.names.find(scope,spec.name->last().identifier);
+        const auto* tag=entry?entry->tag:nullptr;
+        if(!tag||!tag->entity||tag->entity->kind!=EntityKind::Class)return false;
+        if(!inert_opaque_identity(static_cast<const ClassEntity*>(tag->entity),scope))return false;
+        ++out_.sdk_inert_opaque_forward_checks;
+        return true;
     }
     bool alias_type(const Type* t) {
         if(scalar(t,true))return true;
@@ -441,6 +1342,13 @@ class Check {
         default:return false;
         }
     }
+    bool type_only_concrete_declaration(const Binding* binding,bool allow_mixed_storage) {
+        return inert_boolean_value_alias(binding)||type_only_same_concrete_alias(binding)||
+            type_only_unary_concrete_alias(binding)||type_only_reference_or_concrete_alias(binding)||
+            type_only_pointer_delegate_concrete_alias(binding)||type_only_remove_pointer_concrete_alias(binding)||
+            type_only_trivial_copy_concrete_alias(binding)||type_only_expected_alternative_concrete_alias(binding)||
+            (allow_mixed_storage&&type_only_mixed_union_alias(binding))||type_only_cv_concrete_alias(binding);
+    }
     bool type_alias(const Binding* binding,uint32_t loc) {
         // The actual alias/typedef binding must point to the same interned
         // type as its entity. No newly admitted runtime operand, reference,
@@ -456,10 +1364,14 @@ class Check {
             }
             ++out_.array_alias_checks;
         } else if(!alias_type(binding->type)) {
-            if(!inert_namespace_alias(binding)) {
+            if((!summaries_||grouped_observation_)&&type_only_concrete_declaration(binding,!summaries_)) {
+                if(summaries_)++grouped_observation_->inert_aliases;
+            }
+            else if(unexpected_enrolled_alias(binding)){}
+            else if(inert_namespace_alias(binding))++out_.sdk_inert_type_alias_checks;
+            else if(!inert_opaque_alias(binding)) {
                 unknown(loc,"type alias outside the checked native scalar type identity");return false;
             }
-            ++out_.sdk_inert_type_alias_checks;
         }
         ++out_.lookup_identity_checks;
         return true;
@@ -548,6 +1460,126 @@ class Check {
         }
         return false;
     }
+    bool mutable_bool_signature(const FunctionEntity* f,const Type* type) {
+        // One initialized exclusive bool referent, no second reference,
+        // pointer or cross-unit summary. This is the actual direct
+        // source qualifier state transition, not a generic loan ABI.
+        return !summaries_&&f&&type&&type->kind==TypeKind::Function&&!type->variadic&&
+            type->param_count==1&&mutable_bool_reference(type->params[0])&&
+            scalar(type->element)&&type->element->fundamental==FundamentalType::Bool&&
+            !f->member&&!f->templated&&!f->instantiated&&!f->is_constexpr&&!f->is_consteval&&
+            checked_type(type->params[0])&&checked_type(type->params[0]->element);
+    }
+    void check_mutable_bool_parameter(const FunctionEntity* f,const Type* type,uint32_t loc) {
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(mutable_bool_parameter_||!e||e->kind!=EntityKind::Parameter||!b->name||
+               b->declared_in!=f->scope||e->owner!=f->scope||b->name!=e->name||
+               !binding_identity(b)||!same_type(e->type,type->params[0])) {
+                unknown(loc,"mutable bool parameter has no unique actual typed referent");return;
+            }
+            mutable_bool_parameter_=e;
+        }
+        if(!mutable_bool_parameter_) {unknown(loc,"mutable bool parameter binding missing");return;}
+        out_.mutable_bool_parameters.push_back({f,0});++out_.mutable_bool_parameter_checks;
+    }
+    bool check_mutable_bool_argument(const Expr* arg,const FunctionEntity* callee,const Type* formal) {
+        const auto* e=bare(arg);const auto* entity=named(e);
+        if(!arg||!step(arg->location)||!e||e!=arg||!e->facts||!entity||
+           entity->kind!=EntityKind::Variable||!automatic(entity)||!entity->type||
+           !mutable_bool_reference(formal)||!same_type(entity->type,formal->element)||
+           e->facts->category!=ValueCategory::LValue||!same_type(e->facts->type,entity->type)||
+           (e->facts->flags&(kBitField|kOperatorCall))||!loops_.empty())return false;
+        const auto local=locals_.find(entity);const auto loan=owner_loans_.find(entity);
+        if(local==locals_.end()||!local->second.admitted||!local->second.borrow_owner_ready||
+           (loan!=owner_loans_.end()&&(loan->second.shared||loan->second.exclusive)))return false;
+        const auto* c=e->facts->conversion;
+        if(!c||c->form!=ConversionForm::Reference||c->rank!=ConversionRank::Exact||
+           c->rvalue_reference||c->temporary||c->function_lvalue||c->implicit_object||c->constructor||
+           c->argument||c->after||c->ambiguous||c->qualification||c->initializer_list||c->array_list||
+           c->first!=LvalueTransform::None||c->second!=ValueConversion::None||
+           !same_type(c->target,formal)||!same_type(c->result,formal->element))return false;
+        out_.mutable_bool_calls.push_back({function_,callee,static_cast<const VariableEntity*>(entity)});
+        ++out_.mutable_bool_argument_checks;++out_.lookup_identity_checks;++out_.expressions;
+        return true;
+    }
+    bool readonly_four_byte_array(const Type* t) {
+        return t&&t->kind==TypeKind::Array&&!t->cv&&!t->function_cv&&!t->owner&&
+            !t->runtime_array()&&!t->c_variably_modified&&t->bound==4&&t->dependence!=2&&
+            byte_type(t->element)&&t->element->cv==kConst&&t->element->dependence!=2&&
+            checked_type(t)&&checked_type(t->element);
+    }
+    bool readonly_array_signature(const FunctionEntity* f,const Type* t) {
+        return !summaries_&&f&&t&&t->kind==TypeKind::Function&&!t->variadic&&t->param_count==2&&
+            t->params[0]&&t->params[0]->kind==TypeKind::LValueReference&&!t->params[0]->cv&&
+            readonly_four_byte_array(t->params[0]->element)&&checked_type(t->params[0])&&
+            uint32(t->params[1])&&uint32(t->element)&&!f->member&&!f->templated&&!f->instantiated&&
+            !f->is_constexpr&&!f->is_consteval;
+    }
+    void check_array_view_parameter(const FunctionEntity* f,const Type* t,uint32_t loc) {
+        uint32_t index=0;
+        for(const auto* b=f->scope?f->scope->bindings:nullptr;b;b=b->next) {
+            if(!step(loc))return;
+            if(b->kind!=BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(index>=2||!e||e->kind!=EntityKind::Parameter||!b->name||b->declared_in!=f->scope||
+               e->owner!=f->scope||b->name!=e->name||!binding_identity(b)||!same_type(e->type,t->params[index])) {
+                unknown(loc,"readonly byte view lacks exact ordered parameter binding");return;
+            }
+            if(index==0)array_view_parameter_=e;
+            ++index;
+        }
+        uint64_t bytes=0,align=0;
+        if(index!=2||!array_view_parameter_||!analyzer_.object_layout(t->params[0]->element,bytes,align)||bytes!=4||align!=1) {
+            unknown(loc,"readonly byte view lacks exact four-byte referent layout");return;
+        }
+        out_.array_view_parameters.push_back({f,0});++out_.array_view_parameter_checks;
+    }
+    bool check_array_view_argument(const Expr* arg,const FunctionEntity* callee,const Type* formal) {
+        const auto* e=bare(arg);const auto* entity=named(e);
+        if(!arg||!step(arg->location)||!e||e!=arg||!e->facts||!entity||entity->kind!=EntityKind::Variable||
+           !automatic(entity)||!bounded_array_type(entity->type)||entity->type->bound!=4||!byte_type(entity->type->element)||
+           !readonly_four_byte_array(formal->element)||entity->type->element->unqualified!=formal->element->element->unqualified||
+           e->facts->category!=ValueCategory::LValue||!same_type(e->facts->type,entity->type)||
+           (e->facts->flags&(kBitField|kOperatorCall))||!loops_.empty())return false;
+        const auto local=locals_.find(entity);const auto loan=owner_loans_.find(entity);
+        if(local==locals_.end()||!local->second.admitted||!local->second.borrow_owner_ready||
+           (loan!=owner_loans_.end()&&(loan->second.shared||loan->second.exclusive)))return false;
+        const auto* c=e->facts->conversion;
+        if(!c||c->form!=ConversionForm::Reference||c->rank!=ConversionRank::Exact||c->rvalue_reference||
+           c->temporary||c->function_lvalue||c->implicit_object||c->constructor||c->argument||c->after||c->ambiguous||
+           c->initializer_list||c->array_list||c->first!=LvalueTransform::None||c->second!=ValueConversion::None||
+           c->c_array_extension!=CArrayPointerExtension::None||!same_type(c->target,formal)||!same_type(c->result,formal->element))return false;
+        out_.array_view_calls.push_back({function_,callee,static_cast<const VariableEntity*>(entity)});
+        ++out_.array_view_argument_checks;++out_.lookup_identity_checks;++out_.expressions;
+        return true;
+    }
+    const Type* checked_array_view_read(const Expr* root) {
+        if(!array_view_parameter_||!root||root->kind!=ExprKind::Subscript||!root->facts||
+           (root->facts->flags&(kOperatorCall|kCommuted)))return nullptr;
+        const auto& sub=static_cast<const SubscriptExpr&>(*root);
+        const auto* base=bare(sub.base);
+        if(!base||named(base)!=array_view_parameter_)return nullptr;
+        const auto* array=array_view_parameter_->type->element;
+        const auto* actual=root->facts->type;
+        const auto* c=base->facts?base->facts->conversion:nullptr;
+        if(sub.extended_subscript||sub.multi_arguments.size||!sub.index||!loops_.empty()||!base->facts||
+           base->facts->category!=ValueCategory::LValue||!same_type(base->facts->type,array)||
+           !same_type(actual,array->element)||root->facts->category!=ValueCategory::LValue||
+           !c||c->form!=ConversionForm::Standard||c->constructor||c->argument||c->after||c->temporary||
+           c->first!=LvalueTransform::ArrayToPointer||c->second!=ValueConversion::None||c->qualification||
+           c->c_array_extension!=CArrayPointerExtension::None||!c->target||!c->result||c->target->kind!=TypeKind::Pointer||c->result->kind!=TypeKind::Pointer||
+           !same_type(c->target->element,array->element)||!same_type(c->result->element,array->element))return nullptr;
+        int64_t index=0;
+        if(!literal_number(sub.index,index)) {finding(root->location,"CX3003","readonly byte view index lacks a proved constant bound",true);return nullptr;}
+        if(index<0||index>=4) {finding(root->location,"CX3001","constant readonly byte view index is outside checked extent",false);return nullptr;}
+        if(!root->facts->conversion||root->facts->conversion->first!=LvalueTransform::LvalueToRvalue)return nullptr;
+        const auto before=out_.findings.size();expr(sub.index);
+        if(exhausted_||out_.findings.size()!=before)return nullptr;
+        out_.array_view_reads.push_back({function_,static_cast<uint32_t>(index)});++out_.array_view_read_checks;return actual;
+    }
     bool readonly_reference(const Type* t) {
         return summaries_ && t && t->kind==TypeKind::LValueReference && !t->cv &&
             scalar(t->element) && t->element->cv==kConst &&
@@ -620,10 +1652,48 @@ class Check {
         external_matches_.emplace(f,matched);
         return matched;
     }
+    bool checked_tls_access(const Expr* expression,const Entity* entity,bool write) {
+        const auto it=tls_.find(entity);
+        if(it==tls_.end()||!expression||!expression->facts||!function_||function_->is_constexpr||function_->is_consteval)
+            return false;
+        const auto& facts=*expression->facts;
+        if(facts.category!=ValueCategory::LValue||!same_type(entity->type,facts.type))return false;
+        if(write) {
+            if(facts.conversion||facts.type->cv)return false;
+            ++out_.checked_tls[it->second].writes;
+        } else {
+            if(!facts.conversion||facts.conversion->form!=ConversionForm::Standard||
+               facts.conversion->first!=LvalueTransform::LvalueToRvalue)return false;
+            ++out_.checked_tls[it->second].reads;
+        }
+        ++out_.lookup_identity_checks;
+        return true;
+    }
+    void tls_declaration(const Binding* binding,const Initializer* init,uint32_t loc) {
+        const auto* v=static_cast<const VariableEntity*>(binding->entity);
+        const auto* value=initializer(init);
+        int64_t number=0;
+        // Only namespace-private exact four-byte integral storage and an
+        // independently typed literal initializer; no dynamic initializer,
+        // block lifetime, external/inline TLS, or same-program imported TLS.
+        if(summaries_||tls_.size()>=16||!v->defined||!v->internal_linkage||!v->is_static||v->is_extern||
+           v->is_inline||v->member||v->templ||v->constructor||v->throwing_initializer||v->alignment_request||
+           !v->owner||v->owner->kind!=ScopeKind::Namespace||v->owner->parent||
+           !v->type||v->type->cv||(!int32(v->type)&&!uint32(v->type))||!binding_identity(binding)||
+           !value||!literal_number(value,number)||!converted_to(value,v->type)||
+           !same_type(v->type,arithmetic_operand_type(value))||graph_.asm_label(v)) {
+            unknown(loc,"thread-local object lacks checked private constant scalar TLS coverage");return;
+        }
+        if(!tls_.emplace(v,out_.checked_tls.size()).second) {
+            unknown(loc,"duplicate private TLS definition identity");return;
+        }
+        out_.checked_tls.push_back({v,static_cast<uint32_t>(number),uint32(v->type),0,0});
+        ++out_.constant_value_checks;
+    }
     bool readable(const Entity* e) {
         if(!e || !e->type)return false;
         if(e->kind==EntityKind::Parameter)return function_ && enclosing_scope(function_->scope,e->owner) &&
-            (scalar(e->type) || borrow_parameters_.contains(e));
+            (runtime_scalar(e->type) || borrow_parameters_.contains(e) || e==mutable_bool_parameter_ || e==enum_parameter_);
         auto it=locals_.find(e);
         if(it==locals_.end() || !it->second.admitted)return false;
         if(!reference(e->type))return true;
@@ -638,6 +1708,7 @@ class Check {
     const Type* writable_type(const Entity* e) {
         if(!readable(e))return nullptr;
         if(scalar(e->type) && !e->type->cv)return e->type;
+        if(e==mutable_bool_parameter_&&mutable_bool_reference(e->type))return e->type->element;
         const auto it=locals_.find(e);
         if(it!=locals_.end() && it->second.exclusive_loan && reference(e->type) &&
            scalar(e->type->element) && !e->type->element->cv)return e->type->element;
@@ -718,16 +1789,37 @@ class Check {
         }
         return actual;
     }
+    bool wide_record_member(const Expr* e) const {
+        const auto* owner=member_owner(e);
+        return (owner&&wide_record_classes_.contains(ClassOf(owner->type)))||mixed_union_field(e).owner||unexpected_enrolled_leaf(e)<2;
+    }
+    bool wide_record_input(const Expr* e,const Type* type) {
+        const auto* v=bare(e);
+        if(!v||!v->facts||!value_identity(v->facts->type,type)||v->facts->category!=ValueCategory::PRValue)return false;
+        if(enum_type(type))return enumerator_value(v);
+        if(!wide_unsigned(type)||v->kind!=ExprKind::Literal||v->facts->entity)return false;
+        const auto& literal=static_cast<const LiteralExpr&>(*v);
+        return !literal.floating&&!literal.imaginary&&!literal.bit_int&&!literal.has_string_value;
+    }
     const Type* checked_member(const Expr* e,bool write) {
         const auto* root=bare(e);
+        const auto mixed=mixed_union_field(root);
+        if(mixed.owner)return checked_mixed_union_member(root,write,mixed);
         const auto* owner=member_owner(root);
         if(!owner)return nullptr;
         const auto* field=root->facts->entity;
         const auto* actual=root->facts->type;
-        if(!scalar(actual) || !value_identity(actual,field->type) ||
+        const bool wide_record=wide_record_classes_.contains(ClassOf(owner->type));
+        if((!scalar(actual)&&!(wide_record&&(enum_type(actual)||wide_unsigned(actual)))) || !value_identity(actual,field->type) ||
            root->facts->category!=ValueCategory::LValue ||
            actual->cv!=static_cast<uint8_t>(field->type->cv|owner->type->cv) ||
            (write && (actual->cv&kConst)) || (write && root->facts->conversion))return nullptr;
+        if(wide_record) {
+            if(!loops_.empty()||(!write&&!wide_record_read_operands_.contains(root))) {
+                unknown(root->location,"wide record member access outside checked direct comparison or write");return nullptr;
+            }
+            if(write)++out_.wide_record_writes;else ++out_.wide_record_reads;
+        }
         if(ClassOf(owner->type)->key==TokenKind::KW_UNION) {
             auto state=active_unions_.find(owner);
             if(!loops_.empty() || state==active_unions_.end()) {
@@ -778,6 +1870,7 @@ class Check {
                left<=2147483647u-right;
     }
     bool value_identity(const Type* a,const Type* b) {
+        if(enum_type(a)&&enum_type(b))return same_type(a,b);
         return value_scalar(a,true) && value_scalar(b,true) && checked_type(a) && checked_type(b) &&
                a->unqualified->canonical==b->unqualified->canonical;
     }
@@ -840,6 +1933,50 @@ class Check {
             out_.arithmetic_functions.push_back(function_);arithmetic_in_function_=true;
         }
         out_.integer_candidates.push_back({function_,expression});
+        return true;
+    }
+    static bool positive_signed_wide_literal(const Expr* operand) {
+        const auto* e=bare(operand);
+        if(!e||e->kind!=ExprKind::Literal||!e->facts||e->facts->entity||e->facts->category!=ValueCategory::PRValue||
+           !wide_signed(e->facts->type)||!wide_signed(arithmetic_operand_type(e))||e->facts->value>uint64_t(INT64_MAX))return false;
+        const auto& l=static_cast<const LiteralExpr&>(*e);
+        const auto* c=e->facts->conversion;
+        return !l.floating&&!l.imaginary&&!l.bit_int&&!l.has_string_value&&
+            (!c||(c->form==ConversionForm::Standard&&!c->constructor&&!c->argument&&!c->after&&!c->qualification&&
+                  !c->ambiguous&&c->first==LvalueTransform::None&&c->second==ValueConversion::None));
+    }
+    static bool signed_wide_literal(const Expr* operand) {
+        const auto* e=bare(operand);
+        if(positive_signed_wide_literal(e))return true;
+        return e&&e->kind==ExprKind::Unary&&e->facts&&wide_signed(e->facts->type)&&
+            static_cast<const UnaryExpr&>(*e).op==TokenKind::OP_MINUS&&positive_signed_wide_literal(static_cast<const UnaryExpr&>(*e).operand);
+    }
+    bool checked_wide_narrowing(const CastExpr& cast) {
+        // Only an actual explicit, direct LP64 unsigned scalar parameter
+        // converted to the exact unsigned int type. The actual CFG proof
+        // separately has to establish the upper bound for this origin on
+        // every path; a syntactic cast or a written guard isn't proof.
+        const auto* operand=bare(cast.operand);const auto* entity=named(operand);
+        const bool signed_narrow=cast.facts&&int32(cast.facts->type)&&entity&&wide_signed(entity->type)&&
+            function_&&function_->type&&function_->type->canonical->param_count==1&&int32(function_->type->canonical->element);
+        if(summaries_||!function_||function_->is_constexpr||function_->is_consteval||function_->instantiated||
+           cast.cast!=TokenKind::KW_STATIC_CAST||!cast.facts||(!uint32(cast.facts->type)&&!signed_narrow)||
+           cast.facts->category!=ValueCategory::PRValue||cast.facts->entity||
+           (cast.facts->flags&(kReferenceCast|kBaseCast|kDerivedCast|kRuntimeCheck|kRuntimeTypeEvaluation|kOperatorCall))||
+           !operand||operand!=cast.operand||!operand->facts||!entity||entity->kind!=EntityKind::Parameter||
+           entity->owner!=function_->scope||!readable(entity)||(!wide_unsigned(entity->type)&&!signed_narrow)||
+           !same_type(entity->type,operand->facts->type)||operand->facts->category!=ValueCategory::LValue||
+           (operand->facts->flags&(kBitField|kOperatorCall)))return false;
+        const auto* c=operand->facts->conversion;
+        if(!c||c->form!=ConversionForm::Standard||c->first!=LvalueTransform::LvalueToRvalue||
+           c->second!=ValueConversion::IntegralConversion||c->rank!=ConversionRank::Conversion||
+           c->constructor||c->argument||c->after||c->qualification||c->ambiguous||c->temporary||
+           c->rvalue_reference||c->function_lvalue||c->implicit_object||c->initializer_list||c->array_list||
+           c->c_array_extension!=CArrayPointerExtension::None||!value_identity(c->target,cast.facts->type)||
+           !value_identity(c->result,cast.facts->type)||!step(operand->location))return false;
+        if(!arithmetic_candidate(&cast))return false;
+        ++out_.expressions;++out_.lookup_identity_checks;++out_.conversion_checks;
+        if(signed_narrow)++out_.wide_signed_narrowings;else ++out_.wide_narrowings;
         return true;
     }
     bool builtin_integer_unary(const UnaryExpr& u) {
@@ -925,9 +2062,11 @@ class Check {
         if(c->form!=ConversionForm::Standard || c->constructor || c->argument || c->after ||
            c->ambiguous || c->qualification || c->temporary || c->rvalue_reference ||
            c->function_lvalue || c->implicit_object || c->initializer_list || c->array_list ||
-           c->c_array_extension!=CArrayPointerExtension::None || !value_scalar(source) ||
-           !value_scalar(target) || !value_scalar(c->result) || !value_identity(target,c->result) ||
+           c->c_array_extension!=CArrayPointerExtension::None || (!value_scalar(source)&&!enum_type(source)) ||
+           (!value_scalar(target)&&!enum_type(target)) || (!value_scalar(c->result)&&!enum_type(c->result)) || !value_identity(target,c->result) ||
            c->first!=(facts.category==ValueCategory::PRValue ? LvalueTransform::None : LvalueTransform::LvalueToRvalue))return false;
+        if(enum_type(source)||enum_type(target))
+            return c->second==ValueConversion::None&&c->rank==ConversionRank::Exact&&value_identity(source,target);
         const auto from=source->fundamental,to=target->fundamental;
         switch(c->second) {
         case ValueConversion::None:
@@ -1032,15 +2171,32 @@ class Check {
                (e->kind==ExprKind::Cast && static_cast<const CastExpr&>(*e).cast==TokenKind::KW_DYNAMIC_CAST)) {
                 unknown(e->location,"RTTI operation lacks checked Native dynamic type and lifetime coverage");continue;
             }
+            // The exact enrolled immutable projection is a scalar value
+            // consumption of the local owner, not a generic reference/call.
+            if(unexpected_enrolled_leaf(e)<2) {
+                if(!unexpected_enrolled_read(e))
+                    unknown(e->location,"unexpected local projection lacks exact live scalar value identity");
+                continue;
+            }
             const auto* base=bare(e);
             const bool byte_operand=e->facts && byte_type(e->facts->type) && base &&
                 (base->kind==ExprKind::Subscript ||
                  (base->kind==ExprKind::Assign && assignment_statement &&
                   bare(static_cast<const BinaryExpr*>(base)->left) &&
                   bare(static_cast<const BinaryExpr*>(base)->left)->kind==ExprKind::Subscript));
-            if(!e->facts || (!scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand) ||
+            const bool enum_operand=e->facts&&base&&
+                !constant_initializer&&function_&&!function_->is_constexpr&&!function_->is_consteval&&
+                !function_->instantiated&&enum_type(e->facts->type)&&
+                ((base->kind==ExprKind::Id&&(named(base)==enum_parameter_||enumerator_value(base)))||
+                 (base->kind==ExprKind::Member&&wide_record_member(base))||
+                 (base->kind==ExprKind::Assign&&assignment_statement&&wide_record_member(bare(static_cast<const BinaryExpr*>(base)->left))));
+            if(!e->facts || (!runtime_scalar(e->facts->type,e->kind==ExprKind::Call) && !byte_operand&&!enum_operand) ||
                !checked_type(e->facts->type)) {
-                unknown(e->location,"native scalar scope requires a typed int/unsigned int/bool operand");continue;
+                unknown(e->location,"native scalar scope requires a proved direct scalar operand");continue;
+            }
+            if((wide_unsigned(e->facts->type)||wide_signed(e->facts->type))&&(summaries_||constant_initializer||
+               (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated)))) {
+                unknown(e->location,"LP64 value outside checked same-TU runtime scalar scope");continue;
             }
             // Parentheses share their operand's actual ExprFacts. Check
             // that single sequence at the underlying expression, not at
@@ -1068,6 +2224,13 @@ class Check {
             }
             case ExprKind::Id:{
                 const auto* entity=named(e);
+                if(enumerator_value(e)){++out_.lookup_identity_checks;break;}
+                if(!summaries_&&type_only_trivial_copy_forward_value(e))break;
+                if(tls_.contains(entity)) {
+                    if(!checked_tls_access(e,entity,false))
+                        unknown(e->location,"private TLS read lacks exact scalar value identity");
+                    break;
+                }
                 if(owner_conflict(entity,e->location,false))break;
                 if(!readable(entity))unknown(e->location,"untracked or nonlocal scalar read");
                 else {
@@ -1076,6 +2239,9 @@ class Check {
                         unknown(e->location,"selected scalar name has no matching canonical type identity");
                     else {
                         ++out_.lookup_identity_checks;
+                        if(entity==mutable_bool_parameter_&&e->facts->conversion&&
+                           e->facts->conversion->first==LvalueTransform::LvalueToRvalue)
+                            ++out_.mutable_bool_read_checks;
                         if(borrow_parameters_.contains(entity) && e->facts->conversion &&
                            e->facts->conversion->first==LvalueTransform::LvalueToRvalue)
                             ++out_.borrow_read_checks;
@@ -1085,7 +2251,7 @@ class Check {
             }
             case ExprKind::Subscript:{
                 const auto before=out_.findings.size();
-                if(!checked_subscript(e,false) && out_.findings.size()==before)
+                if(!checked_array_view_read(e) && out_.findings.size()==before && !checked_subscript(e,false) && out_.findings.size()==before)
                     unknown(e->location,"array access lacks exact local scalar storage identity");
                 break;
             }
@@ -1099,6 +2265,15 @@ class Check {
                 const auto* inner=static_cast<const ParenExpr*>(e)->inner;
                 if(!inner || inner->facts!=e->facts)unknown(e->location,"parenthesized operand has no shared typed sequence");
                 else pending.push_back(inner);
+                break;
+            }
+            case ExprKind::Cast:{
+                const auto& cast=static_cast<const CastExpr&>(*e);
+                const auto before=out_.findings.size();
+                if(constant_initializer||!checked_wide_narrowing(cast)) {
+                    if(out_.findings.size()==before)
+                        unknown(e->location,"cast outside checked direct LP64 narrowing scope");
+                }
                 break;
             }
             case ExprKind::FunctionalCast:{
@@ -1123,6 +2298,16 @@ class Check {
             case ExprKind::Unary:{
                 const auto& u=static_cast<const UnaryExpr&>(*e);
                 const auto before=out_.findings.size();
+                if(wide_signed(arithmetic_operand_type(u.operand))) {
+                    if(u.op!=TokenKind::OP_MINUS||!wide_signed(u.facts->type)||!positive_signed_wide_literal(u.operand)||
+                       !arithmetic_candidate(&u)) {
+                        if(out_.findings.size()==before)unknown(e->location,"signed LP64 unary operation outside representable literal negation");
+                    } else {++out_.wide_signed_literal_negations;pending.push_back(u.operand);}
+                    break;
+                }
+                if(wide_unsigned(arithmetic_operand_type(u.operand))) {
+                    unknown(e->location,"unsigned LP64 unary operation outside checked runtime distance scope");break;
+                }
                 if(u.op==TokenKind::OP_LNOT || u.op==TokenKind::OP_PLUS ||
                    (constant_initializer && (u.op==TokenKind::OP_MINUS || u.op==TokenKind::OP_COMPL)) ||
                    builtin_integer_unary(u))pending.push_back(u.operand);
@@ -1156,6 +2341,8 @@ class Check {
                     } else {
                         if(!converted_to(a.right,type))
                             unknown(a.right?a.right->location:e->location,"assignment result does not match actual field type");
+                        if(wide_record_member(lhs)&&!wide_record_input(a.right,type))
+                            unknown(a.right?a.right->location:e->location,"wide record write requires same enum enumerator or U64 literal");
                         ++out_.expressions;
                         const auto* owner=member_owner(lhs);
                         if(owner && ClassOf(owner->type)->key==TokenKind::KW_UNION) {
@@ -1170,6 +2357,11 @@ class Check {
                             }
                         } else pending.push_back(a.right);
                     }
+                } else if(tls_.contains(named(a.left))) {
+                    const auto* entity=named(a.left);
+                    if(lhs!=a.left||!converted_to(a.right,entity->type)||!checked_tls_access(lhs,entity,true))
+                        unknown(e->location,"private TLS write lacks exact scalar value identity");
+                    else {++out_.expressions;pending.push_back(a.right);}
                 } else if(owner_conflict(named(a.left),e->location,true)) {
                     break;
                 } else if(!writeable(named(a.left)) || active_indices_.count(named(a.left)))
@@ -1177,6 +2369,7 @@ class Check {
                 else {
                     if(!converted_to(a.right,writable_type(named(a.left))))
                         unknown(a.right?a.right->location:e->location,"assignment result does not match actual target type");
+                    else if(named(a.left)==mutable_bool_parameter_&&mutable_bool_parameter_)++out_.mutable_bool_write_checks;
                     pending.push_back(a.right);pending.push_back(a.left);
                 }
                 break;
@@ -1184,6 +2377,65 @@ class Check {
             case ExprKind::Binary:{
                 const auto& x=static_cast<const BinaryExpr&>(*e);
                 const auto before=out_.findings.size();
+                const auto* left=arithmetic_operand_type(x.left);
+                const auto* right=arithmetic_operand_type(x.right);
+                if(enum_type(left)||enum_type(right)) {
+                    const bool record_read=wide_record_member(bare(x.left));
+                    if(constant_initializer||(!record_read&&(!enum_parameter_||named(x.left)!=enum_parameter_))||
+                       !enumerator_value(x.right)||!enum_type(left)||!enum_type(right)||!same_type(left,right)||
+                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||
+                       x.facts->type->fundamental!=FundamentalType::Bool) {
+                        unknown(x.location,"enum comparison requires actual by-value parameter and same-enum enumerator equality");break;
+                    }
+                    if(arithmetic_candidate(&x)) {
+                        if(record_read)wide_record_read_operands_.insert(bare(x.left));
+                        ++out_.enum_comparison_checks;pending.push_back(x.right);pending.push_back(x.left);
+                    }
+                    break;
+                }
+                if(wide_signed(left)||wide_signed(right)||wide_signed(x.facts->type)) {
+                    const auto* a=named(x.left);
+                    const bool cmp=x.op==TokenKind::OP_LT||x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
+                    if(summaries_||constant_initializer||!cmp||!wide_signed(left)||!wide_signed(right)||!same_type(left,right)||
+                       x.facts->type->fundamental!=FundamentalType::Bool||!a||a->kind!=EntityKind::Parameter||
+                       !function_||a->owner!=function_->scope||!wide_signed(a->type)||!readable(a)||!signed_wide_literal(x.right)) {
+                        unknown(x.location,"signed LP64 comparison requires an actual parameter and representable literal bound");break;
+                    }
+                    if(arithmetic_candidate(&x)) {++out_.wide_signed_comparisons;pending.push_back(x.right);pending.push_back(x.left);}
+                    break;
+                }
+                if(wide_unsigned(left)||wide_unsigned(right)||wide_unsigned(x.facts->type)) {
+                    const bool record_left=wide_record_member(bare(x.left)),record_right=wide_record_member(bare(x.right));
+                    if((record_left||record_right)&&(!record_left||record_right||
+                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||!wide_record_input(x.right,left))) {
+                        unknown(x.location,"wide record field read requires direct U64 literal equality");break;
+                    }
+                    const bool cmp=x.op==TokenKind::OP_EQ||x.op==TokenKind::OP_NE||x.op==TokenKind::OP_LT||
+                        x.op==TokenKind::OP_LE||x.op==TokenKind::OP_GT||x.op==TokenKind::OP_GE;
+                    const bool sub=x.op==TokenKind::OP_MINUS;
+                    // Exact distinct LP64 unsigned parameter pair, not
+                    // arbitrary computed operands or an allocation pointer.
+                    const auto* a=named(x.left);const auto* b=named(x.right);
+                    const auto* signature=function_&&function_->type?function_->type->canonical:nullptr;
+                    const bool range_signature=signature&&signature->param_count==3&&wide_unsigned(signature->params[0])&&
+                        wide_unsigned(signature->params[1])&&wide_unsigned(signature->params[2]);
+                    const bool add=x.op==TokenKind::OP_PLUS&&signature&&
+                        (signature->param_count==2||range_signature)&&wide_unsigned(signature->element)&&
+                        a&&b&&a!=b&&a->kind==EntityKind::Parameter&&b->kind==EntityKind::Parameter&&
+                        a->owner==function_->scope&&b->owner==function_->scope&&readable(a)&&readable(b)&&
+                        wide_unsigned(a->type)&&wide_unsigned(b->type);
+                    if(summaries_||constant_initializer||!wide_unsigned(left)||!wide_unsigned(right)||
+                       !value_identity(left,right)||!((cmp&&x.facts->type->fundamental==FundamentalType::Bool)||
+                         ((sub||add)&&wide_unsigned(x.facts->type)))) {
+                        unknown(x.location,"unsigned LP64 operation outside checked comparison/subtraction/guarded-addition scope");break;
+                    }
+                    if(arithmetic_candidate(&x)) {
+                        if(record_left)wide_record_read_operands_.insert(bare(x.left));
+                        if(cmp)++out_.wide_comparisons;else if(sub)++out_.wide_subtractions;else if(range_signature)++out_.wide_range_additions;else ++out_.wide_additions;
+                        pending.push_back(x.right);pending.push_back(x.left);
+                    }
+                    break;
+                }
                 if(comparison(x.op) || proven_addition(x) || (constant_initializer && constant_binary(x.op)) ||
                    builtin_integer_binary(x)) {pending.push_back(x.right);pending.push_back(x.left);}
                 else if(out_.findings.size()==before)unknown(e->location,"unproven arithmetic or other binary operation");
@@ -1219,11 +2471,27 @@ class Check {
                     else for(uint32_t i=0;i<call.arguments.size;++i) {
                         const auto* formal=signature->params[i];
                         if(reference(formal)) {
-                            if(constant_initializer || !check_borrow_argument(call.arguments[i],formal)) {
+                            if(i==0&&readonly_array_signature(callee,signature)) {
+                                if(constant_initializer||!local_target||!check_array_view_argument(call.arguments[i],callee,formal)) {
+                                    matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                        "readonly byte view requires an initialized direct local four-byte array without a live loan");
+                                }
+                            } else if(mutable_bool_signature(callee,signature)) {
+                                if(constant_initializer||!local_target||!check_mutable_bool_argument(call.arguments[i],callee,formal)) {
+                                    matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                        "mutable bool call requires a direct initialized local owner without a live loan");
+                                }
+                            } else if(constant_initializer || !check_borrow_argument(call.arguments[i],formal)) {
                                 matched=false;
                                 unknown(call.arguments[i]?call.arguments[i]->location:e->location,
                                     "borrow call requires an active initialized immutable scalar owner or checked readonly parameter");
                             }
+                        } else if(enum_type(formal)) {
+                            if(!local_target||constant_initializer||!enum_signature(callee,signature)||
+                               !enumerator_value(call.arguments[i])||!converted_to(call.arguments[i],formal)) {
+                                matched=false;unknown(call.arguments[i]?call.arguments[i]->location:e->location,
+                                    "enum argument requires an actual same-enum enumerator and same-TU by-value target");
+                            }else ++out_.enum_argument_checks;
                         } else if(!converted_to(call.arguments[i],formal)) {
                             matched=false;
                             unknown(call.arguments[i]?call.arguments[i]->location:e->location,
@@ -1243,6 +2511,10 @@ class Check {
                         if(!constant_initializer) {
                             ++out_.runtime_call_checks;
                             if(summaries_)out_.runtime_edges.push_back({function_,callee,e->location});
+                            if(static_scalar_members_.contains(callee)) {
+                                out_.static_member_calls.push_back({function_,callee,e->location});
+                                ++out_.static_member_runtime_calls;
+                            }
                         }
                         if(callee->instantiated)++out_.template_call_checks;
                         if(const auto* predicate=callee->constraint_predicate) {
@@ -1292,16 +2564,27 @@ class Check {
             expr(item);
         }
         if(exhausted_||out_.findings.size()!=before)return;
-        remember(object,{Origin::automatic,true,nullptr},loc);
+        remember(object,{Origin::automatic,true,nullptr,true},loc);
         out_.checked_objects.push_back({function_,object});
         ++out_.array_lifetime_checks;
     }
     void local_object(const VariableEntity* object,const Initializer* init,uint32_t loc) {
+        if(unexpected_enrolled_&&object==unexpected_enrolled_->destination) {
+            if(!unexpected_enrolled_owner(object,init,loc))
+                unknown(loc,"unexpected local destination lacks exact initialized source owner");
+            return;
+        }
+        const auto mixed=mixed_union_shapes_.find(ClassOf(object->type));
+        if(mixed!=mixed_union_shapes_.end()){mixed_union_local(object,init,loc,mixed->second);return;}
         const auto* shape=checked_class(object->type);
         const auto* cls=shape ? ClassOf(object->type) : nullptr;
         if(!shape || object->is_constexpr || object->is_mutable || object->alignment_request ||
            !cls || (cls->destructor && (!cls->destructor->trivial || cls->destructor->deleted))) {
             unknown(loc,"object lifetime outside checked fixed scalar-field scope");return;
+        }
+        const bool wide_record=wide_record_classes_.contains(cls);
+        if(wide_record&&(!init||object->type->cv||!loops_.empty())) {
+            unknown(loc,"wide record requires a fully initialized mutable lexical owner");return;
         }
         if(cls->key==TokenKind::KW_UNION) {
             // Only a local direct designated scalar initializer with the
@@ -1357,11 +2640,14 @@ class Check {
                 const auto* item=list.elements[i];
                 if(!converted_to(item,field->type))
                     unknown(item ? item->location : loc,"aggregate element has no actual field type conversion");
+                if(wide_record&&!wide_record_input(item,field->type))
+                    unknown(item?item->location:loc,"wide record initializer requires same enum enumerator or U64 literal");
                 expr(item);
             }
         }
         if(cls->key!=TokenKind::KW_UNION)remember(object,{Origin::automatic,true,nullptr},loc);
-        out_.checked_objects.push_back({function_,object});
+        out_.checked_objects.push_back({function_,object,wide_record});
+        if(wide_record)++out_.wide_record_lifetime_checks;
         ++out_.object_lifetime_checks;
     }
     void local(const Binding* binding,const Initializer* init,uint32_t loc) {
@@ -1435,7 +2721,10 @@ class Check {
             }
             return;
         }
-        if(!scalar(type)) {unknown(loc,"local declaration outside scalar coverage");return;}
+        if(!runtime_scalar(type)||wide_signed(type)||(wide_unsigned(type)&&(summaries_||
+            (function_&&(function_->is_constexpr||function_->is_consteval||function_->instantiated))))) {
+            unknown(loc,"local declaration outside scalar coverage");return;
+        }
         // A physical LowIR slot has no per-lifetime reset event yet.
         // Require an actual initializer on every admitted loop-local
         // scalar declaration, never use an earlier iteration's value as
@@ -1762,34 +3051,69 @@ class Check {
             graph_.object_alias_index.find(f)==PointerMap::kMissing;
     }
     void collect(const TranslationUnit& tree) {
-        std::vector<const Decl*> pending;
-        for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back(tree.declarations[i-1]);
+        struct Item {const Decl* declaration;const Scope* lexical;};
+        std::vector<Item> pending;
+        const TemplateDecl* fresh_prototype=nullptr;
+        for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back({tree.declarations[i-1],graph_.global});
         while(!pending.empty()) {
-            const auto* d=pending.back();pending.pop_back();
+            const auto* previous=fresh_prototype;
+            fresh_prototype=nullptr;
+            const auto item=pending.back();pending.pop_back();
+            const auto* d=item.declaration;
             if(!d || !step(d->location))return;
             if(builtin_begin_!=0 && d->location>=builtin_begin_ && d->location<builtin_end_) {
                 ++out_.builtin_declarations_skipped;
                 continue;
             }
             switch(d->kind) {
-            case DeclKind::Class:class_declaration(static_cast<const ClassDecl&>(*d));break;
+            case DeclKind::Enum:{
+                const auto& en=static_cast<const EnumDecl&>(*d);
+                if(!inert_int_enum(en,item.lexical))enum_declaration(en);
+                break;
+            }
+            case DeclKind::Class:
+                if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
+                   !static_scalar_class(static_cast<const ClassDecl&>(*d)) &&
+                   !static_byte_class(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
+                break;
             case DeclKind::Namespace:{
                 const auto& n=static_cast<const NamespaceDecl&>(*d);
-                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                const Scope* lexical=nullptr;
+                // Resolve only a direct named namespace, not using-directives,
+                // aliases, anonymous or ambiguous scopes. Other rules keep
+                // their existing traversal even when no opaque proof is possible.
+                if(item.lexical&&n.name) {
+                    const auto* entry=graph_.names.find(item.lexical,n.name);
+                    const auto* b=entry?entry->type:nullptr;
+                    if(b&&b->kind==BindingKind::Namespace&&b->entity&&b->entity->kind==EntityKind::Namespace&&
+                       b->declared_in==item.lexical&&b->entity->owner==item.lexical&&b->entity->name==n.name) {
+                        const auto* ns=static_cast<const NamespaceEntity*>(b->entity);
+                        if(ns->scope&&ns->scope->kind==ScopeKind::Namespace&&ns->scope->entity==ns&&
+                           ns->scope->parent==item.lexical)lexical=ns->scope;
+                    }
+                }
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back({n.declarations[i-1],lexical});
                 break;
             }
             case DeclKind::Linkage:{
                 const auto& n=static_cast<const LinkageDecl&>(*d);
-                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back(n.declarations[i-1]);
+                for(uint32_t i=n.declarations.size;i>0;--i)pending.push_back({n.declarations[i-1],item.lexical});
                 break;
             }
             case DeclKind::Function:{
                 const auto& f=static_cast<const FunctionDecl&>(*d);
+                observe_allocation_role(f.declared,f.declarator);
                 const auto* entity=function(f.declared);
                 if(entity && !explicit_abi_supported(entity)) {
                     unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");break;
                 }
-                if(!f.body.body && !f.body.try_block)break;
+                if(!f.body.body && !f.body.try_block) {
+                    if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
+                    break;
+                }
+                if(byte_bridge(f,entity))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -1802,6 +3126,9 @@ class Check {
             case DeclKind::Simple:{
                 const auto& s=static_cast<const SimpleDecl&>(*d);
                 for(const auto& i:s.declarators) {
+                    observe_allocation_role(i.declared,i.declarator);
+                    if(!i.initializer&&!s.attributes&&i.declarator)
+                        observe_expected_provider_alias_prototype(i.declared,item.lexical);
                     if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
                         type_alias(i.declared,d->location);
                     else if(i.initializer && i.initializer->kind==InitializerKind::Delete &&
@@ -1820,15 +3147,40 @@ class Check {
                         else ++out_.edition_feature_checks;
                     } else if(i.declared && i.declared->entity && i.declared->entity->kind==EntityKind::Variable &&
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
-                        unknown(d->location,"thread-local object lacks checked Native per-thread lifetime coverage");
-                    else if(i.initializer || !function(i.declared))unknown(d->location,"global object outside native scalar scope");
+                        tls_declaration(i.declared,i.initializer,d->location);
+                    else if(i.initializer || !function(i.declared)) {
+                        if(!expected_provider_layout_declaration(s,i,item.lexical))
+                            unknown(d->location,"global object outside native scalar scope");
+                    }
                     else if(!explicit_abi_supported(function(i.declared)))
                         unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
                 }
                 break;
             }
-            case DeclKind::Template:case DeclKind::ConstrainedTemplate:template_pattern(static_cast<const TemplateDecl&>(*d));break;
-            case DeclKind::Alias:type_alias(static_cast<const AliasDecl&>(*d).declared,d->location);break;
+            case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
+                const auto& td=static_cast<const TemplateDecl&>(*d);
+                if(!grouped_expected_storage_template(td,item.lexical)&&
+                    !unexpected_enrolled_template(td,item.lexical)&&
+                    !expected_provider_unexpected_template(td,item.lexical)&&
+                    !expected_provider_primary_template(td,item.lexical)&&
+                    !expected_provider_void_forward_template(td,item.lexical)&&
+                    !inert_function_template(td,item.lexical)&&
+                    !inert_template_record(td,item.lexical)&&
+                    !iterator_traits_declaration(td,item.lexical)&&
+                    !inert_default_probe(td,item.lexical,previous))template_pattern(td,fresh_prototype);
+                break;}
+            case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
+                if(!summaries_) {
+                    if(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
+                       !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
+                } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
+                    ++grouped_observation_->inert_aliases;
+                else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
+                break;}
+            case DeclKind::StaticAssert:
+                if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
+                    unknown(d->location,"declaration outside native scalar scope");
+                break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
             case DeclKind::Empty:break;
@@ -1886,15 +3238,227 @@ class Check {
             unknown(e.loc,"recursive call graph outside native scalar scope");break;
         }
     }
+    // The typed whole-source plan, all actual declaration reconciliations,
+    // and the independently audited live semantic demand closure must all
+    // agree before the existing specialized body checker can cover a group
+    // provider. Do not turn a generic scalar refusal into acceptance.
+    void prepare_grouped_provider_runtime() {
+        if(!summaries_||!grouped_observation_||!grouped_expected_||!grouped_expected_->provider)return;
+        auto& role=grouped_observation_->provider_source;
+        role.status=NativeStrictGroupedSourceStatus::Refused;
+        role.failure="provider-declarations-refused";
+        if(exhausted_||!out_.findings.empty())return;
+        role.failure="provider-declarations-incomplete";
+        if(!expected_provider_primary_[0]||!expected_provider_primary_[1]||
+           !expected_provider_unexpected_||!expected_provider_layout_object_||
+           !expected_provider_task_alias_||!expected_provider_result_alias_||
+           !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]||
+           grouped_observation_->enum_declarations!=1||grouped_observation_->enumerators!=2||
+           grouped_observation_->record_declarations!=1||grouped_observation_->record_fields!=2||
+           grouped_observation_->provider_storage_declarations!=1||grouped_observation_->provider_storage_members!=2||
+           out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
+           out_.expected_provider_unexpected_selections!=2||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_observed!=1||
+           out_.expected_provider_void_forward_declarations!=1||out_.expected_provider_declaration_aliases!=2||
+           out_.expected_provider_alias_prototypes!=2||out_.expected_provider_identity_assertions!=1||
+           out_.expected_provider_layout_objects!=1||out_.expected_provider_layout_queries!=6||
+           !(expected_provider_plan_==grouped_expected_->provider_plan))return;
+        const auto runtime=observe_grouped_expected_runtime(graph_,analyzer_,order_,&expected_provider_plan_,nullptr);
+        role.definitions=runtime.source_definitions;role.roles=runtime.roles;role.external_providers=runtime.external_providers;
+        role.root_demands=runtime.root_demands;role.member_demands=runtime.member_demands;
+        role.distinct_demands=runtime.distinct_demands;role.lists=runtime.lists;role.guard_trap_edges=runtime.guard_trap_edges;
+        role.demand_observed=runtime.observed();
+        if(!runtime.observed()) {
+            role.failure=runtime.error?runtime.error:"provider-runtime-demand-refused";
+            unknown(grouped_expected_->location,role.failure);
+            return;
+        }
+        grouped_provider_runtime_ready_=true;
+        role.failure="provider-body-reconciliation";
+    }
+    void finish_grouped_provider_runtime() {
+        if(!grouped_provider_runtime_ready_)return;
+        auto& role=grouped_observation_->provider_source;
+        if(exhausted_||!out_.findings.empty()||expected_provider_function_mask_!=7||
+           out_.expected_provider_source_functions!=3||out_.expected_provider_source_returns!=3||
+           out_.expected_provider_source_errors!=2||out_.expected_provider_source_values!=1||
+           order_.size()!=3||definitions_.size()!=3)return;
+        role.functions=out_.expected_provider_source_functions;role.returns=out_.expected_provider_source_returns;
+        role.errors=out_.expected_provider_source_errors;role.values=out_.expected_provider_source_values;
+        role.status=NativeStrictGroupedSourceStatus::VerifiedPending;role.failure=nullptr;
+        const auto before=out_.findings.size();
+        unknown(grouped_expected_->location,"grouped expected provider whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
+        role.mark_pending(NativeStrictGroupedProviderPending::WholeRole,before,out_.findings.size());
+        if(grouped_candidate_)
+            grouped_candidate_->provider={expected_provider_plan_,expected_provider_layout_object_,
+                expected_provider_layout_values_,expected_provider_layout_location_};
+    }
+    void prepare_grouped_caller_runtime() {
+        if(!summaries_||!grouped_observation_||!grouped_expected_||grouped_expected_->provider)return;
+        auto& role=grouped_observation_->caller_source;
+        role.status=NativeStrictGroupedSourceStatus::Refused;role.failure="caller-declarations-refused";
+        if(exhausted_||!out_.findings.empty())return;
+        role.failure="caller-declarations-incomplete";
+        if(!expected_provider_primary_[0]||!expected_provider_primary_[1]||!expected_caller_unexpected_primary_||
+           !expected_provider_task_alias_||!expected_provider_result_alias_||
+           !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]||
+           grouped_observation_->enum_declarations!=1||grouped_observation_->enumerators!=2||
+           grouped_observation_->record_declarations!=1||grouped_observation_->record_fields!=2||
+           grouped_observation_->caller_storage_declarations!=1||grouped_observation_->caller_storage_members!=2||
+           out_.expected_provider_unexpected_primaries!=1||out_.expected_provider_unexpected_guides!=1||
+           out_.expected_provider_unexpected_selections||out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2||out_.expected_provider_void_forward_observed!=1||
+           out_.expected_provider_void_forward_declarations!=1||out_.expected_provider_declaration_aliases!=2||
+           out_.expected_provider_alias_prototypes!=2)return;
+        const auto runtime=observe_grouped_expected_runtime(graph_,analyzer_,order_,nullptr,&grouped_expected_->caller_plan);
+        role.definitions=runtime.source_definitions;role.roles=runtime.roles;role.external_providers=runtime.external_providers;
+        role.root_demands=runtime.root_demands;role.member_demands=runtime.member_demands;role.distinct_demands=runtime.distinct_demands;
+        role.lists=runtime.lists;role.guard_trap_edges=runtime.guard_trap_edges;role.demand_observed=runtime.observed();
+        if(!runtime.observed()) {
+            role.failure=runtime.error?runtime.error:"caller-runtime-demand-refused";
+            unknown(grouped_expected_->location,role.failure);return;
+        }
+        grouped_caller_runtime_ready_=true;role.failure="caller-body-reconciliation";
+    }
+    bool grouped_caller_function_source(const FunctionEntity* f,const Definition& d) {
+        if(!grouped_caller_runtime_ready_||grouped_caller_body_checked_||!f||!global_main(f)||
+           order_.size()!=1||definitions_.size()!=1||f!=order_[0]||
+           f->owner!=graph_.global||!f->defined||f->member||f->templated||f->instantiated||
+           f->is_consteval||f->is_constexpr||f->deleted||f->internal_linkage||!f->scope||f->scope->entity!=f||
+           !f->body||d.body!=f->body||!f->body->body||f->body->body->items.size!=9||
+           !f->type||!f->type->canonical)return false;
+        const auto* sig=f->type->canonical;
+        if(sig->kind!=TypeKind::Function||sig->param_count||sig->variadic||
+           !expected_provider_int32(sig->element)||!checked_type(sig))return false;
+        const auto& rows=grouped_expected_->caller_plan.reads;
+        unsigned owners=0;
+        for(const auto& row:rows) {
+            if(row.function!=f||row.lexical_ordinal>=4||!row.owner||!row.leaf||
+               !row.lexical_initializer||!row.lexical_scope||row.lexical_scope->parent!=f->scope)return false;
+            owners|=1u<<row.lexical_ordinal;
+        }
+        if(owners!=15)return false;
+        // Existing exact whole ProjectionPlan checked all nine actual body
+        // statements, lexical owner/guard associations and selected read
+        // leaves; the independent live demand audit covered selected calls.
+        grouped_caller_body_checked_=true;return true;
+    }
+    void finish_grouped_caller_runtime() {
+        if(!grouped_caller_runtime_ready_)return;
+        auto& role=grouped_observation_->caller_source;
+        if(exhausted_||!out_.findings.empty()||!grouped_caller_body_checked_||order_.size()!=1||definitions_.size()!=1)return;
+        const auto& reads=grouped_expected_->caller_plan.reads;
+        unsigned seen=0;
+        for(const auto& row:reads) {
+            const auto bit=1u<<row.lexical_ordinal;
+            if(!(seen&bit)){seen|=bit;++role.owners;}
+        }
+        role.functions=order_.size();role.guards=(order_[0]->body->body->items.size-1)/2;
+        role.reads=reads.size();role.returns=role.guards+1;
+        role.status=NativeStrictGroupedSourceStatus::VerifiedPending;role.failure=nullptr;
+        const auto before=out_.findings.size();
+        unknown(grouped_expected_->location,"grouped expected caller whole-source role verified; physical, ABI, initialization and full Program proof remain unsupported");
+        role.mark_pending(NativeStrictGroupedCallerPending::WholeRole,before,out_.findings.size());
+    }
 public:
-    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries):graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries){}
+    explicit Check(const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,
+        const NativeAllocationRoleSource* allocation_role,const NativeStrictUnexpectedPlan* unexpected=nullptr,bool observe_lowir=false,
+        const NativeStrictExpectedProviderSource* expected_provider_witness=nullptr,
+        const GroupedExpectedDeclarationWitness* grouped_expected=nullptr,
+        NativeStrictGroupedDeclarationObservation* grouped_observation=nullptr,NativeStrictGroupedCandidateSource* grouped_candidate=nullptr)
+        :graph_(graph),edition_(edition),analyzer_(analyzer),summaries_(summaries),
+         grouped_expected_(grouped_expected),grouped_observation_(grouped_observation),grouped_candidate_(grouped_candidate),allocation_role_(allocation_role),
+         unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir),
+         expected_provider_witness_(expected_provider_witness){}
     NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
+        // Independent origin and exact selected consumption evidence.
+        // No runtime declaration admission follows from any row.
+        for(const auto& x:graph_.expected_primary_constraint_observations.rows()) {
+            if(!x.owner)continue;
+            ++out_.expected_primary_constraint_observations;
+            if(x.ordinal)++out_.expected_primary_constraint_error_sites;
+            else ++out_.expected_primary_constraint_value_sites;
+            out_.expected_primary_constraint_complete_suffixes+=x.complete_suffix;
+            out_.expected_primary_constraint_new_demands+=x.new_demands;
+            out_.expected_primary_constraint_consumed+=x.consumed;
+            out_.expected_primary_constraint_remaining+=x.new_demands-x.consumed;
+            if(x.ordinal)out_.expected_primary_constraint_error_consumed+=x.consumed;
+            else out_.expected_primary_constraint_value_consumed+=x.consumed;
+            out_.expected_primary_constraint_prior_demands+=x.prior_demands;
+            out_.expected_primary_constraint_prior_storage_reads+=x.prior_storage_read;
+            for(const auto* v:x.suffix) {
+                if(v==x.selected) {
+                    ++out_.expected_primary_constraint_new_selected;
+                    if(x.ordinal)++out_.expected_primary_constraint_error_new_selected;
+                    else ++out_.expected_primary_constraint_value_new_selected;
+                }else ++out_.expected_primary_constraint_new_other;
+            }
+            bool final=false;for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)final=true;
+            out_.expected_primary_constraint_final_demands+=final;
+            out_.expected_primary_constraint_final_storage_reads+=analyzer_.read_through_storage(x.selected);
+            if(x.ordinal)out_.expected_primary_constraint_error_final_demands+=final;
+            else out_.expected_primary_constraint_value_final_demands+=final;
+        }
+        // Exact observed value demand consumption is not a runtime
+        // declaration/body permission; any retained demand is refused.
+        for(const auto& x:graph_.unexpected_constraint_observations.rows()) {
+            if(!x.owner)continue;
+            ++out_.unexpected_constraint_observations;
+            out_.unexpected_constraint_complete_suffixes+=x.complete_suffix;
+            out_.unexpected_constraint_new_demands+=x.new_demands;
+            out_.unexpected_constraint_consumed+=x.consumed;
+            out_.unexpected_constraint_remaining+=x.new_demands-x.consumed;
+            out_.unexpected_constraint_prior_demands+=x.prior_demands;
+            out_.unexpected_constraint_prior_storage_reads+=x.prior_storage_read;
+            for(const auto* v:x.suffix) {
+                if(v==x.selected)++out_.unexpected_constraint_new_selected;
+                else ++out_.unexpected_constraint_new_other;
+            }
+            bool final=false;
+            for(const auto* v:analyzer_.demanded_variables())if(v==x.selected)final=true;
+            out_.unexpected_constraint_final_demands+=final;
+            out_.unexpected_constraint_final_storage_reads+=analyzer_.read_through_storage(x.selected);
+            if(x.prior_expected_primary) {
+                const auto* prior=graph_.expected_primary_constraint_observations.find(x.prior_expected_primary);
+                if(prior&&prior->selected==x.selected&&prior->alternative==x.alternative&&prior->argument==x.argument) {
+                    ++out_.expected_primary_constraint_linked_unexpected_prior;
+                    if(prior->ordinal)++out_.expected_primary_constraint_linked_unexpected_error;
+                }
+            }
+            if(!x.complete_suffix||x.new_demands!=x.consumed||x.prior_demands||final||
+               analyzer_.read_through_storage(x.selected))
+                unknown(x.concrete->location,"unexpected constraint retains actual static storage demand");
+        }
+        prepare_expected_provider_unexpected(tree);
         collect(tree);
+        if(expected_provider_unexpected_&&(out_.expected_provider_unexpected_primaries!=1||
+           out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections!=2))
+            unknown(UINT32_MAX,"expected provider unexpected declaration reconciliation failed");
+        if(expected_caller_unexpected_primary_&&(out_.expected_provider_unexpected_primaries!=1||
+           out_.expected_provider_unexpected_guides!=1||out_.expected_provider_unexpected_selections))
+            unknown(UINT32_MAX,"expected caller inert unexpected declaration reconciliation failed");
+        if(expected_provider_primary_[0]&&(out_.expected_provider_primary_declarations!=1||
+           out_.expected_provider_primary_constraints!=2))
+            unknown(UINT32_MAX,"expected provider primary declaration reconciliation failed");
+        if(out_.expected_provider_void_forward_declarations==1&&
+           (out_.expected_provider_declaration_aliases!=2||out_.expected_provider_alias_prototypes!=2||
+            !expected_provider_task_alias_||!expected_provider_result_alias_||
+            !expected_provider_alias_prototypes_[0]||!expected_provider_alias_prototypes_[1]))
+            unknown(UINT32_MAX,"expected provider declaration-only aliases/prototypes reconciliation failed");
+        observe_unexpected_local_source();
+        if(allocation_role_) {
+            if(summaries_||allocation_declarations_!=1||release_declarations_!=1||
+               !allocation_provider_||!release_provider_)
+                unknown(UINT32_MAX,"provisional allocation requires exact unique pinned selected role declarations");
+            else out_.provisional_allocation_role_declarations=2;
+        }
+        prepare_grouped_provider_runtime();
+        prepare_grouped_caller_runtime();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            function_=f;locals_.clear();active_unions_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();scopes_.clear();
+            function_=f;locals_.clear();active_unions_.clear();wide_record_read_operands_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;
             const auto* type=f->type->canonical;result_=type->element;
@@ -1914,19 +3478,51 @@ public:
                 else if(f->nothrow)++out_.noexcept_function_checks;
             }
             out_.checked_functions.push_back(f);
+            if(static_scalar_members_.contains(f)) {
+                out_.checked_static_members.push_back(f);++out_.static_member_body_checks;
+            }
             if(!explicit_abi_supported(f))
                 unknown(definition.loc,"explicit function ABI/interposition contract outside closed Native scope");
             if(f->instantiated)++out_.template_instance_checks;
             if(f->explicit_specialization)++out_.specialization_checks;
-            if(!scalar(result_,true) || !checked_type(result_) || type->variadic)
+            if((!summaries_||grouped_provider_runtime_ready_)&&out_.findings.empty()&&expected_provider_function_source(f,definition)) {
+                // Exact independent whole-body source checker covers this
+                // one actual Return. No runtime/ABI or machine permission:
+                // required source-pending and physical data findings below.
+                continue;
+            }
+            if(out_.findings.empty()&&grouped_caller_function_source(f,definition))continue;
+            const auto admitted_value=[&](const Type* t,bool allow_void=false) {
+                return scalar(t,allow_void)||(!summaries_&&!f->is_constexpr&&!f->is_consteval&&!f->instantiated&&(wide_unsigned(t)||wide_signed(t)));
+            };
+            if(!admitted_value(result_,true) || wide_signed(result_) || !checked_type(result_) || type->variadic)
                 unknown(definition.loc,"function result/arity outside native scalar scope");
             bool has_borrow=false;
+            const bool mutable_bool=mutable_bool_signature(f,type);
+            const bool array_view=readonly_array_signature(f,type);
+            const bool enum_value=enum_signature(f,type);
+            if(enum_value)check_enum_parameter(f,type,definition.loc);
             for(uint32_t i=0;i<type->param_count;++i) {
+                if((mutable_bool||array_view||enum_value)&&i==0)continue;
                 if(readonly_reference(type->params[i]))has_borrow=true;
-                else if(!scalar(type->params[i]) || !checked_type(type->params[i]))
+                else if(!admitted_value(type->params[i]) || !checked_type(type->params[i]))
                     unknown(definition.loc,"parameter outside native scalar scope");
             }
+            if(allocation_role_&&allocation_provider_&&release_provider_&&out_.findings.size()==before) {
+                const auto proof=check_native_allocation_source(graph_,f,*definition.body,allocation_provider_,release_provider_);
+                if(proof.function) {
+                    if(out_.provisional_allocation.function)
+                        unknown(definition.loc,"provisional allocation permits one exact lexical lifecycle");
+                    else out_.provisional_allocation=proof;
+                    // The actual exact specialized checker covers every
+                    // statement and expression of this body. All other
+                    // bodies retain ordinary Strict checks below.
+                    continue;
+                }
+            }
             if(has_borrow)check_borrow_parameters(f,type,definition.loc);
+            if(mutable_bool)check_mutable_bool_parameter(f,type,definition.loc);
+            if(array_view)check_array_view_parameter(f,type,definition.loc);
             body(definition.body->body);
             if(result_ && !IsVoid(result_) && !global_main(f) &&
                !guaranteed_return(definition.body->body))
@@ -1935,11 +3531,187 @@ public:
                out_.findings.size()==before && scalar(result_,true))
                 ++out_.borrow_summary_functions;
         }
+        for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
+            unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
+        check_inert_demands();
         deny_cycles();
+        finish_grouped_provider_runtime();
+        finish_grouped_caller_runtime();
+        if(unexpected_enrolled_) {
+            if(out_.unexpected_local_plans.size()!=1||
+               !(out_.unexpected_local_plans[0]==*unexpected_enrolled_)||
+               out_.unexpected_source_rule_primaries!=1||out_.unexpected_source_rule_guides!=1||
+               out_.unexpected_source_rule_aliases!=2||unexpected_alias_mask_!=3||
+               out_.unexpected_source_rule_owners!=1||out_.unexpected_source_rule_reads!=2||unexpected_read_mask_!=3)
+                unknown(UINT32_MAX,"unexpected local source rule reconciliation failed");
+            // Only the explicitly selected internal driver witness may
+            // advance a fully reconciled source without findings. This is
+            // never final admission; the driver must stop before machine.
+            if(unexpected_observe_lowir_&&out_.findings.empty())out_.unexpected_lowir_pending=true;
+            else unknown(unexpected_enrolled_->initializer->location,
+                "unexpected local source rules checked; physical and ABI proof remain unsupported");
+        }
+        // Only a fresh explicitly selected source observation may carry
+        // these actual obligations as pending instead of creating the
+        // diagnostic here. All ordinary source findings remain unchanged.
+        if(!summaries_&&expected_provider_function_mask_==7&&out_.findings.empty()&&
+           out_.expected_provider_source_functions==3&&out_.expected_provider_source_returns==3&&
+           out_.expected_provider_source_errors==2&&out_.expected_provider_source_values==1&&
+           out_.expected_provider_layout_objects==1&&out_.expected_provider_layout_queries==6&&expected_provider_layout_object_)
+            out_.expected_provider_source={expected_provider_plan_,expected_provider_layout_object_,
+                expected_provider_layout_values_,expected_provider_layout_location_};
+        const bool provider_witness=expected_provider_witness_&&out_.expected_provider_source.layout&&
+            out_.expected_provider_source==*expected_provider_witness_;
+        uint8_t provider_pending_mask=0;
+        if(expected_provider_layout_object_&&!provider_witness) {
+            const auto before=out_.findings.size();
+            unknown(expected_provider_layout_location_,"expected provider layout object source checked; physical data/ABI proof remains unsupported");
+            if(grouped_observation_)
+                grouped_observation_->provider_source.mark_pending(NativeStrictGroupedProviderPending::Layout,before,out_.findings.size());
+        }
+        if(allocation_role_&&!out_.provisional_allocation.function)
+            unknown(UINT32_MAX,"no complete provisional allocation source transaction");
+        // Independent actual per-TU source enrollment: no diagnostic
+        // deletion, type admission, cross-TU summary or physical permission.
+        // The same pointer-identity checker supplies requested ordinary
+        // typed facts, but Strict never consumes those JSON rows.
+        if(!summaries_&&!graph_.expected_primary_constraint_observations.rows().empty()) {
+            NativeExpectedPointerVisitor observer(graph_,builtin_begin_,builtin_end_);
+            const auto walked=WalkEditorFacts(tree,observer,{131072});
+            if(!walked.complete||observer.truncated())
+                unknown(UINT32_MAX,"expected source observation incomplete");
+            else {
+                for(const auto& row:observer.returns()) {
+                    ++out_.expected_return_source_rows;
+                    if(!row.constructor_body||!row.outer_ctor||!row.active_member||!row.source_parameter) {
+                        unknown(row.point,"expected return source enrollment not established");continue;
+                    }
+                    ++out_.expected_return_source_enrollments;
+                    if(row.error)++out_.expected_return_source_errors;
+                    else ++out_.expected_return_source_values;
+                    ++out_.expected_source_pending;
+                    bool pending=false;
+                    if(provider_witness)for(unsigned i=0;i<expected_provider_plan_.returns.size();++i) {
+                        const auto& p=expected_provider_plan_.returns[i];const uint8_t bit=uint8_t(1u<<i);
+                        if(p.statement&&p.statement->location==row.point&&row.expected_class==p.result&&
+                           row.outer_ctor==p.outer&&row.error==bool(p.enumerator)&&!(provider_pending_mask&bit)) {
+                            provider_pending_mask|=bit;pending=true;break;
+                        }
+                    }
+                    if(!pending)unknown(row.point,"expected return source enrolled; lifetime, physical and ABI proof remain unsupported");
+                }
+                for(const auto& row:observer.callers()) {
+                    ++out_.expected_caller_source_rows;
+                    if(!row.verified||!row.destination||!row.callee||!row.active_getter||!row.active_member) {
+                        unknown(row.point,"expected caller source enrollment not established");continue;
+                    }
+                    ++out_.expected_caller_source_enrollments;
+                    out_.expected_caller_source_reads+=row.read_count;
+                    ++out_.expected_source_pending;
+                    unknown(row.point,"expected caller source enrolled; lifetime, physical and ABI proof remain unsupported");
+                }
+            }
+        }
+        if(!summaries_&&expected_provider_function_mask_&&
+           (expected_provider_function_mask_!=7||out_.expected_provider_source_functions!=3||
+            out_.expected_provider_source_returns!=3||out_.expected_provider_source_errors!=2||
+            out_.expected_provider_source_values!=1||out_.expected_return_source_enrollments!=3||
+            out_.expected_source_pending!=3||out_.expected_provider_layout_objects!=1||!expected_provider_layout_object_))
+            unknown(UINT32_MAX,"expected provider function source reconciliation failed");
+        if(expected_provider_witness_) {
+            if(provider_witness&&provider_pending_mask==7&&out_.findings.empty()&&
+               out_.expected_source_pending==3&&out_.expected_return_source_enrollments==3&&
+               out_.expected_caller_source_rows==0&&out_.functions==3)
+                out_.expected_provider_lowir_pending=true;
+            else unknown(UINT32_MAX,"expected provider pending source witness reconciliation failed");
+        }
         if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
         return std::move(out_);
     }
 };
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries) {return Check(graph,edition,analyzer,summaries).run(tree,builtin_begin,builtin_end);}
+bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const SemanticGraph& graph) {
+    // Cheap same-site shape filter, based only on actual selected type
+    // identities. Unrelated ordinary units run no Strict source pass.
+    const auto& observations=graph.unexpected_constraint_observations.rows();
+    if(observations.size()!=1||!observations[0].owner||!observations[0].consumed)return false;
+    for(const auto* d:tree.declarations) {
+        if(!d||d->kind!=syntax::DeclKind::Function)continue;
+        const auto& f=static_cast<const syntax::FunctionDecl&>(*d);
+        if(!f.body.body||f.body.body->items.size!=5)continue;
+        const auto* stmt=f.body.body->items[1];
+        if(!stmt||stmt->kind!=syntax::StmtKind::Declaration)continue;
+        const auto* local=static_cast<const syntax::DeclarationStmt*>(stmt)->declaration;
+        if(!local||local->kind!=syntax::DeclKind::Simple)continue;
+        const auto& decl=static_cast<const syntax::SimpleDecl&>(*local);
+        if(decl.declarators.size!=1||!decl.declarators[0].declared)continue;
+        const auto* e=decl.declarators[0].declared->entity;
+        if(e&&e->kind==EntityKind::Variable&&e->type&&e->type->cv==kConst&&
+           ClassOf(e->type)==observations[0].owner)return true;
+    }
+    return false;
+}
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {
+    return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+}
+NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictSummarySet& summaries,NativeStrictGroupedDeclarationObservation& observation,NativeStrictGroupedCandidateSource* candidate) {
+    observation={};if(candidate)*candidate={};
+    const auto witness=grouped_expected_declaration_witness(tree,graph,analyzer,builtin_begin,builtin_end);
+    const bool expected=witness.enumeration&&witness.record;
+    if(expected) {
+        if(witness.provider)++observation.provider_witnesses;else ++observation.caller_witnesses;
+    }
+    auto result=Check(graph,edition,analyzer,&summaries,nullptr,nullptr,false,nullptr,expected?&witness:nullptr,&observation,candidate)
+        .run(tree,builtin_begin,builtin_end);
+    if(witness.provider)observation.provider_unexpected_primaries=result.expected_provider_unexpected_primaries;else observation.caller_unexpected_primaries=result.expected_provider_unexpected_primaries;result.expected_provider_unexpected_primaries=0;
+    if(witness.provider)observation.provider_unexpected_guides=result.expected_provider_unexpected_guides;else observation.caller_unexpected_guides=result.expected_provider_unexpected_guides;result.expected_provider_unexpected_guides=0;
+    if(witness.provider)observation.provider_unexpected_selections=result.expected_provider_unexpected_selections;else observation.caller_unexpected_selections=result.expected_provider_unexpected_selections;result.expected_provider_unexpected_selections=0;
+    if(witness.provider)observation.provider_primary_declarations=result.expected_provider_primary_declarations;else observation.caller_primary_declarations=result.expected_provider_primary_declarations;result.expected_provider_primary_declarations=0;
+    if(witness.provider)observation.provider_primary_constraints=result.expected_provider_primary_constraints;else observation.caller_primary_constraints=result.expected_provider_primary_constraints;result.expected_provider_primary_constraints=0;
+    if(witness.provider)observation.provider_void_forward_observed=result.expected_provider_void_forward_observed;else observation.caller_void_forward_observed=result.expected_provider_void_forward_observed;result.expected_provider_void_forward_observed=0;
+    if(witness.provider)observation.provider_void_forward_declarations=result.expected_provider_void_forward_declarations;else observation.caller_void_forward_declarations=result.expected_provider_void_forward_declarations;result.expected_provider_void_forward_declarations=0;
+    if(witness.provider)observation.provider_declaration_aliases=result.expected_provider_declaration_aliases;else observation.caller_declaration_aliases=result.expected_provider_declaration_aliases;result.expected_provider_declaration_aliases=0;
+    if(witness.provider)observation.provider_alias_prototypes=result.expected_provider_alias_prototypes;else observation.caller_alias_prototypes=result.expected_provider_alias_prototypes;result.expected_provider_alias_prototypes=0;
+    observation.provider_identity_assertions=result.expected_provider_identity_assertions;result.expected_provider_identity_assertions=0;
+    observation.provider_layout_objects=result.expected_provider_layout_objects;result.expected_provider_layout_objects=0;
+    observation.provider_layout_queries=result.expected_provider_layout_queries;result.expected_provider_layout_queries=0;
+    // Never publish the old single-provider body/lowir counters or witness
+    // on a grouped source-only observation.
+    result.expected_provider_source_functions=0;result.expected_provider_source_returns=0;
+    result.expected_provider_source_errors=0;result.expected_provider_source_values=0;
+    if(expected) {
+        const auto before=result.findings.size();
+        result.findings.push_back({"CXN0001","grouped expected declaration-only observation; runtime and full Program proof remain unsupported",
+            witness.location,true});
+        observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::ExpectedDeclarations,before,result.findings.size());
+        observation.caller_source.mark_pending(NativeStrictGroupedCallerPending::ExpectedDeclarations,before,result.findings.size());
+    }
+    if(observation.independent_records||observation.inert_templates||observation.inert_aliases) {
+        const auto before=result.findings.size();
+        result.findings.push_back({"CXN0001","grouped inert declaration-only observation; runtime and full Program proof remain unsupported",
+            UINT32_MAX,true});
+        observation.provider_source.mark_pending(NativeStrictGroupedProviderPending::InertDeclarations,before,result.findings.size());
+        observation.caller_source.mark_pending(NativeStrictGroupedCallerPending::InertDeclarations,before,result.findings.size());
+    }
+    if(candidate) {
+        if(witness.provider&&observation.provider_source.pending_only(result.findings.size())&&candidate->provider.layout)
+            candidate->provider_ready=true;
+        else if(!witness.provider&&expected&&observation.caller_source.pending_only(result.findings.size())) {
+            candidate->caller=witness.caller_plan;candidate->caller_ready=true;
+        }else *candidate={};
+    }
+    return result;
+}
+NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictUnexpectedPlan& exact,bool observe_lowir) {
+    return Check(graph,edition,analyzer,nullptr,nullptr,&exact,observe_lowir).run(tree,builtin_begin,builtin_end);
+}
+NativeStrictScopeResult CheckNativeStrictExpectedProviderSourceRules(const syntax::TranslationUnit& tree,
+    uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,
+    const NativeStrictExpectedProviderSource& exact) {
+    return Check(graph,edition,analyzer,nullptr,nullptr,nullptr,false,&exact).run(tree,builtin_begin,builtin_end);
+}
 }

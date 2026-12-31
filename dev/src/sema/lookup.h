@@ -7,7 +7,7 @@
 #include "support/flat_map.h"
 #include "support/pointer_map.h"
 #include "support/memory/arena.h"
-#include "support/memory/zeroed_allocator.h"
+#include "support/memory/zeroed_slots.h"
 #include "support/telemetry.h"
 
 namespace sema {
@@ -71,6 +71,16 @@ class NameLookup
 {
 public:
 	explicit NameLookup(Arena& arena);
+	// Only source-backed modules can change which namespace names are
+	// visible between definition and instantiation. The ordinary lookup
+	// limit continues to enforce point-of-declaration inside that view.
+	struct DefinitionView {
+		virtual const NameEntry* at(uint32_t ordinal,uint64_t key,const NameEntry*) const=0;
+		static uint64_t key(const Scope* scope,const Identifier* name) { return NameLookup::key_of(scope,name); }
+	protected:
+		~DefinitionView()=default;
+	};
+	void set_definition_view(const DefinitionView* view) { definition_view_=view; }
 	void set_c_source(bool on) { c_source_ = on; }
 
 	// Sizes the name table for about `names` (scope, name) pairs.
@@ -218,6 +228,10 @@ private:
 	{
 		uint64_t key;
 		uint32_t entry;
+		static bool zeroed_representation() noexcept {
+			const Slot zero{};
+			return cxc::support::zeroed_slot_field(zero.key)&&cxc::support::zeroed_slot_field(zero.entry);
+		}
 	};
 
 	// A nominated namespace waiting for the enclosing namespace where its
@@ -238,6 +252,11 @@ private:
 		const Identifier* name;
 		const Type* signature;
 		FunctionList* node;
+		static bool zeroed_representation() noexcept {
+			const OverloadSlot zero{};
+			return cxc::support::zeroed_slot_field(zero.scope)&&cxc::support::zeroed_slot_field(zero.name)&&
+				cxc::support::zeroed_slot_field(zero.signature)&&cxc::support::zeroed_slot_field(zero.node);
+		}
 	};
 	struct TemplateOverloadKey
 	{
@@ -295,6 +314,15 @@ private:
 		LookupFilter filter;
 		uint32_t epoch;
 		LookupResult result;
+		static bool zeroed_representation() noexcept {
+			const MemberSlot zero{};
+			return cxc::support::zeroed_slot_field(zero.scope)&&cxc::support::zeroed_slot_field(zero.name)&&
+				cxc::support::zeroed_slot_field(zero.filter)&&cxc::support::zeroed_slot_field(zero.epoch)&&
+				cxc::support::zeroed_slot_field(zero.result.binding)&&cxc::support::zeroed_slot_field(zero.result.functions)&&
+				cxc::support::zeroed_slot_field(zero.result.ambiguous)&&cxc::support::zeroed_slot_field(zero.result.injected_template)&&
+				cxc::support::zeroed_slot_field(zero.result.shared)&&cxc::support::zeroed_slot_field(zero.result.redeclared)&&
+				cxc::support::zeroed_slot_field(zero.result.virtual_base);
+		}
 	};
 
 	// A long overload set's nodes in declaration order (oldest first), for
@@ -349,7 +377,7 @@ private:
 	const ParameterPrefix* parameter_prefix_ = nullptr;
 
 	Arena& arena_;
-	std::vector<Slot, ZeroedAllocator<Slot>> slots_;
+	cxc::support::ZeroedSlots<Slot> slots_;
 	// slots_.size() - 1, the probes' index mask.
 	uint64_t slot_mask_ = 1023;
 	std::vector<NameEntry> entries_;
@@ -376,13 +404,13 @@ private:
 	// The nominated namespaces of qualified lookup's current and next level.
 	std::vector<Scope*> level_;
 	std::vector<Scope*> next_level_;
-	std::vector<OverloadSlot, ZeroedAllocator<OverloadSlot>> overloads_;
+	cxc::support::ZeroedSlots<OverloadSlot> overloads_;
 	uint32_t overload_count_;
 	FlatMap<TemplateOverloadKey, FunctionList*, TemplateOverloadHash> template_overloads_;
 	FlatMap<TemplateOverloadKey, OverloadVariant*, TemplateOverloadHash> overload_variants_;
 	FlatMap<const FunctionEntity*, OverloadVariant*, FunctionHash> variants_by_entity_;
 	FlatMap<ImportedFunctionKey, ImportedFunction*, ImportedFunctionHash> imported_functions_;
-	std::vector<MemberSlot, ZeroedAllocator<MemberSlot>> members_;
+	cxc::support::ZeroedSlots<MemberSlot> members_;
 	uint32_t member_count_;
 	// Indexed by Identifier::id (and possibly shorter): the names declared
 	// in some class scope, the only ones a search of base classes can find,
@@ -396,6 +424,7 @@ private:
 	uint32_t base_visit_;
 	// The mark of the function set being united (see function_union).
 	uint32_t union_visit_;
+	const DefinitionView* definition_view_=nullptr;
 };
 
 } // namespace sema

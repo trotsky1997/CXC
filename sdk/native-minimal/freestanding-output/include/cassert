@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Intentionally no include guard or pragma once: each inclusion
+// redefines assert according to the current NDEBUG. The enabled
+// selected vendor profile accepts one macro expression argument.
+#undef assert
+#ifdef NDEBUG
+#define assert(...) (static_cast<void>(0))
+#else
+#include <cx/native_assert.hpp>
+#define assert(expression) (static_cast<bool>(expression) ? static_cast<void>(0) : ::cx::native::assertion_failure(#expression,__FILE__,__LINE__,__func__))
+#endif

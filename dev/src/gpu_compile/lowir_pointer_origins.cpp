@@ -7,6 +7,13 @@
 namespace cxc { namespace gpu_compile {
 namespace {
 using OriginKey = std::pair<PointerOriginKind, std::uint32_t>;
+struct OriginKeyLess {
+    bool operator()(const OriginKey& a, const OriginKey& b) const noexcept {
+        const auto ak=static_cast<std::uint8_t>(a.first);
+        const auto bk=static_cast<std::uint8_t>(b.first);
+        return ak<bk || (ak==bk && a.second<b.second);
+    }
+};
 
 bool pointer_temp(const lowir::FunctionBody& body, lowir::Value value) {
     return value.is(lowir::ValueKind::Temp) && value.index < body.temps.size() &&
@@ -58,9 +65,9 @@ Outcome<LowirPointerOrigins> analyze_lowir_pointer_origins(
                     switch (inst.op) {
                     case lowir::Opcode::Addr:
                         if (inst.ops[0].is(lowir::ValueKind::Slot))
-                            seeds[result].emplace_back(PointerOriginKind::slot, inst.ops[0].index);
+                            seeds[result].push_back(OriginKey{PointerOriginKind::slot, inst.ops[0].index});
                         else if (inst.ops[0].is(lowir::ValueKind::Symbol))
-                            seeds[result].emplace_back(PointerOriginKind::global, inst.ops[0].index);
+                            seeds[result].push_back(OriginKey{PointerOriginKind::global, inst.ops[0].index});
                         else unknown[result] = true;
                         break;
                     case lowir::Opcode::Copy:
@@ -90,7 +97,7 @@ Outcome<LowirPointerOrigins> analyze_lowir_pointer_origins(
                         if (inst.ops[0].is_literal() && inst.ops[0].kind == lowir::ValueKind::Integer &&
                             inst.ops[0].index < body.literals.size() &&
                             body.literals[inst.ops[0].index].low == 0 && body.literals[inst.ops[0].index].high == 0)
-                            seeds[result].emplace_back(PointerOriginKind::nullable, lowir::kNoId);
+                            seeds[result].push_back(OriginKey{PointerOriginKind::nullable, lowir::kNoId});
                         else unknown[result] = true;
                         break;
                     default:
@@ -107,7 +114,7 @@ Outcome<LowirPointerOrigins> analyze_lowir_pointer_origins(
         }
     }
 
-    std::map<OriginKey, std::uint32_t> origin_ids;
+    std::map<OriginKey, std::uint32_t, OriginKeyLess> origin_ids;
     for (const auto& row : seeds) for (const auto& key : row) origin_ids.emplace(key, 0);
     std::uint32_t next_id = 0;
     for (auto& entry : origin_ids) entry.second = next_id++;

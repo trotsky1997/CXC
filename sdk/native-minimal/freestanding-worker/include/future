@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Selected joinable Linux workers. Futures from promise and packaged_task
+// own only the result. Only an async return object owns the join obligation.
+#include <condition_variable>
+#include <concepts>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+enum class future_errc { future_already_retrieved=1, promise_already_satisfied, no_state, broken_promise };
+enum class future_status { ready, timeout, deferred };
+enum class launch { async=1 };
+template<> struct is_error_code_enum<future_errc> : true_type {};
+template<class T> class future;
+template<class T> class promise;
+template<class Signature> class packaged_task;
+}
+namespace cx::detail::native_futures {
+struct category final : std::error_category {
+    const char* name() const noexcept override {return "future";}
+    std::string message(int code) const override {
+        switch(static_cast<std::future_errc>(code)){
+        case std::future_errc::future_already_retrieved:return "Future already retrieved";
+        case std::future_errc::promise_already_satisfied:return "Promise already satisfied";
+        case std::future_errc::no_state:return "No associated state";
+        case std::future_errc::broken_promise:return "Broken promise";
+        }
+        return "Unknown future error";
+    }
+};
+}
+namespace std {
+inline const error_category& future_category() noexcept {
+    static const cx::detail::native_futures::category instance;
+    return instance;
+}
+inline error_code make_error_code(future_errc e) noexcept {
+    return error_code(static_cast<int>(e),future_category());
+}
+inline error_condition make_error_condition(future_errc e) noexcept {
+    return error_condition(static_cast<int>(e),future_category());
+}
+class future_error:public logic_error {
+    error_code code_;
+public:
+    explicit future_error(future_errc e):logic_error(make_error_code(e).message()),code_(make_error_code(e)){}
+    const error_code& code() const noexcept {return code_;}
+};
+}
+namespace cx::detail::native_futures {
+template<class T> struct slot {
+    union storage {
+        unsigned char empty;
+        T value;
+        storage() noexcept:empty(0){}
+        ~storage() noexcept {}
+    } data;
+    bool held=false;
+    slot() noexcept=default;
+    slot(const slot&)=delete;
+    ~slot() noexcept {if(held)data.value.~T();}
+    template<class U> void store(U&& value){
+        ::new(static_cast<void*>(std::addressof(data.value))) T(std::forward<U>(value));
+        held=true;
+    }
+    T take(){return std::move(data.value);}
+};
+template<class T> struct slot<T&> {
+    T* address=nullptr;
+    void store(T& value) noexcept {address=std::addressof(value);}
+    T& take() const noexcept {return *address;}
+};
+template<> struct slot<void> {
+    void store() noexcept {}
+    void take() const noexcept {}
+};
+
+enum class phase { pending, preparing, ready, abandoned };
+template<class T> class state {
+    std::mutex gate_;
+    std::condition_variable changed_;
+    phase phase_=phase::pending;
+    bool retrieved_=false;
+    slot<T> value_;
+    std::exception_ptr error_;
+
+    bool ready() const noexcept {return phase_==phase::ready||phase_==phase::abandoned;}
+    void reserve(){
+        std::unique_lock<std::mutex> lock(gate_);
+        changed_.wait(lock,[this]{return phase_!=phase::preparing;});
+        if(phase_!=phase::pending)throw std::future_error(std::future_errc::promise_already_satisfied);
+        phase_=phase::preparing;
+    }
+    void publish(phase next) noexcept {
+        std::lock_guard<std::mutex> lock(gate_);
+        phase_=next;
+        changed_.notify_all();
+    }
+public:
+    state() noexcept=default;
+    state(const state&)=delete;
+    void claim(){
+        std::lock_guard<std::mutex> lock(gate_);
+        if(retrieved_)throw std::future_error(std::future_errc::future_already_retrieved);
+        retrieved_=true;
+    }
+    void abandon() noexcept {
+        std::lock_guard<std::mutex> lock(gate_);
+        if(phase_==phase::pending){
+            phase_=phase::abandoned;
+            changed_.notify_all();
+        }
+    }
+    template<class... U> void store(U&&... value){
+        reserve();
+        // Do not hold the mutex while executing user constructors.
+        try {value_.store(std::forward<U>(value)...);}
+        catch(...){publish(phase::pending);throw;}
+        publish(phase::ready);
+    }
+    void fail(std::exception_ptr error){
+        if(!error)throw std::invalid_argument("empty exception_ptr");
+        reserve();
+        error_=std::move(error);
+        publish(phase::ready);
+    }
+    template<class F,class... A> void run(F&& f,A&&... a){
+        reserve();
+        try {
+            if constexpr(__is_void(T))std::invoke(std::forward<F>(f),std::forward<A>(a)...);
+            else value_.store(std::invoke(std::forward<F>(f),std::forward<A>(a)...));
+        }catch(...){error_=std::current_exception();}
+        publish(phase::ready);
+    }
+    void wait(){
+        std::unique_lock<std::mutex> lock(gate_);
+        changed_.wait(lock,[this]{return ready();});
+    }
+    template<class Rep,class Period> bool wait_for(std::chrono::duration<Rep,Period> d){
+        std::unique_lock<std::mutex> lock(gate_);
+        return changed_.wait_for(lock,d,[this]{return ready();});
+    }
+    template<class Clock,class Duration> bool wait_until(std::chrono::time_point<Clock,Duration> end){
+        std::unique_lock<std::mutex> lock(gate_);
+        return changed_.wait_until(lock,end,[this]{return ready();});
+    }
+    T take(){
+        wait();
+        if(phase_==phase::abandoned)throw std::future_error(std::future_errc::broken_promise);
+        if(error_)std::rethrow_exception(error_);
+        return value_.take();
+    }
+};
+struct execution {
+    std::mutex gate;
+    std::thread worker;
+    void complete(){
+        std::lock_guard<std::mutex> lock(gate);
+        if(worker.joinable())worker.join();
+    }
+    ~execution() noexcept {complete();}
+};
+template<class T> using owner=std::shared_ptr<state<T>>;
+template<class T> state<T>& check(const owner<T>& ref){
+    if(!ref)throw std::future_error(std::future_errc::no_state);
+    return *ref;
+}
+struct access;
+template<class T,class F> struct action {
+    owner<T> result;
+    F function;
+    template<class... A> void operator()(A&&... args){
+        result->run(std::move(function),std::forward<A>(args)...);
+    }
+};
+}
+
+namespace std {
+template<class T> class future {
+    using state=cx::detail::native_futures::state<T>;
+    using execution=cx::detail::native_futures::execution;
+    shared_ptr<state> state_;
+    shared_ptr<execution> execution_;
+    friend class promise<T>;
+    template<class Signature> friend class packaged_task;
+    friend struct cx::detail::native_futures::access;
+    explicit future(shared_ptr<state> result,shared_ptr<execution> worker={}) noexcept
+        :state_(std::move(result)),execution_(std::move(worker)){}
+    state& checked() const {return cx::detail::native_futures::check<T>(state_);}
+    void complete() const {if(execution_)execution_->complete();}
+public:
+    future() noexcept=default;
+    future(future&&) noexcept=default;
+    future& operator=(future&&) noexcept=default;
+    future(const future&)=delete;
+    future& operator=(const future&)=delete;
+    bool valid() const noexcept {return bool(state_);}
+    void wait() const {checked().wait();complete();}
+    template<class Rep,class Period> future_status wait_for(const chrono::duration<Rep,Period>& d) const {
+        if(!checked().wait_for(d))return future_status::timeout;
+        complete();
+        return future_status::ready;
+    }
+    template<class Clock,class Duration> future_status wait_until(const chrono::time_point<Clock,Duration>& end) const {
+        if(!checked().wait_until(end))return future_status::timeout;
+        complete();
+        return future_status::ready;
+    }
+    T get(){
+        checked();
+        auto result=std::move(state_);
+        auto worker=std::move(execution_);
+        if(worker)worker->complete();
+        return result->take();
+    }
+};
+
+template<class T> class promise {
+    using state=cx::detail::native_futures::state<T>;
+    shared_ptr<state> state_;
+    state& checked()const{return cx::detail::native_futures::check<T>(state_);}
+public:
+    promise():state_(std::make_shared<state>()){}
+    promise(promise&&) noexcept=default;
+    promise(const promise&)=delete;
+    promise& operator=(const promise&)=delete;
+    promise& operator=(promise&& other) noexcept {
+        if(this!=&other){promise moved(std::move(other));swap(moved);}
+        return *this;
+    }
+    ~promise() noexcept {if(state_)state_->abandon();}
+    void swap(promise& other) noexcept {state_.swap(other.state_);}
+    future<T> get_future(){checked().claim();return future<T>(state_);}
+    void set_exception(exception_ptr error){checked().fail(std::move(error));}
+    void set_value() requires(__is_void(T)) {checked().store();}
+    template<class U=T> requires(!__is_void(U)&&!is_reference<U>::value)
+    void set_value(const type_identity_t<U>& value){checked().store(value);}
+    template<class U=T> requires(!__is_void(U)&&!is_reference<U>::value)
+    void set_value(type_identity_t<U>&& value){checked().store(std::move(value));}
+    template<class U=T> requires(is_lvalue_reference<U>::value)
+    void set_value(type_identity_t<U> value){checked().store(value);}
+};
+template<class T> void swap(promise<T>& a,promise<T>& b) noexcept {a.swap(b);}
+
+template<class R,class... A> class packaged_task<R(A...)> {
+    using state=cx::detail::native_futures::state<R>;
+    shared_ptr<state> state_;
+    function<R(A...)> call_;
+    state& checked() const {return cx::detail::native_futures::check<R>(state_);}
+public:
+    packaged_task() noexcept=default;
+    template<class F> requires (!is_same<decay_t<F>,packaged_task>::value)
+    explicit packaged_task(F&& callable):state_(std::make_shared<state>()){
+        auto owned=std::make_shared<decay_t<F>>(std::forward<F>(callable));
+        call_=[owned=std::move(owned)](A... a) mutable -> R {
+            if constexpr(__is_void(R))std::invoke(*owned,std::forward<A>(a)...);
+            else return std::invoke(*owned,std::forward<A>(a)...);
+        };
+    }
+    packaged_task(packaged_task&&) noexcept=default;
+    packaged_task& operator=(packaged_task&& other) noexcept {
+        if(this!=&other){packaged_task moved(std::move(other));swap(moved);}
+        return *this;
+    }
+    packaged_task(const packaged_task&)=delete;
+    packaged_task& operator=(const packaged_task&)=delete;
+    ~packaged_task() noexcept {if(state_)state_->abandon();}
+    bool valid() const noexcept {return bool(state_);}
+    void swap(packaged_task& other) noexcept {state_.swap(other.state_);call_.swap(other.call_);}
+    future<R> get_future(){checked().claim();return future<R>(state_);}
+    void operator()(A... a){checked().run(call_,std::forward<A>(a)...);}
+    void reset(){
+        checked();
+        auto next=std::make_shared<state>();
+        state_->abandon();
+        state_.swap(next);
+    }
+};
+template<class S> void swap(packaged_task<S>& a,packaged_task<S>& b) noexcept {a.swap(b);}
+}
+namespace cx::detail::native_futures {
+struct access {
+    template<class T,class F,class... A> static std::future<T> start(F&& f,A&&... a){
+        auto value=std::make_shared<state<T>>();
+        auto worker=std::make_shared<execution>();
+        using body=action<T,std::decay_t<F>>;
+        worker->worker=std::thread(body{value,std::forward<F>(f)},std::forward<A>(a)...);
+        return std::future<T>(std::move(value),std::move(worker));
+    }
+};
+}
+namespace std {
+template<class F,class... A> auto async(launch policy,F&& f,A&&... args)
+    ->future<invoke_result_t<decay_t<F>,decay_t<A>...>> {
+    if(policy!=launch::async)throw invalid_argument("unsupported launch policy");
+    using R=invoke_result_t<decay_t<F>,decay_t<A>...>;
+    return cx::detail::native_futures::access::start<R>(std::forward<F>(f),std::forward<A>(args)...);
+}
+template<class F,class... A> requires(!is_same<decay_t<F>,launch>::value)
+auto async(F&& f,A&&... args)->future<invoke_result_t<decay_t<F>,decay_t<A>...>>{
+    return std::async(launch::async,std::forward<F>(f),std::forward<A>(args)...);
+}
+}

@@ -70,6 +70,39 @@ LowirFoldPlan plan_lowir_folds(const lowir::FunctionBody& body)
     return plan;
 }
 
+LowirFoldPlan plan_unflagged_lowir_folds(const lowir::FunctionBody& body)
+{
+    auto plan=plan_lowir_folds(body);
+    // Each item was emitted for its actual ordinal in body.instructions.
+    // Stable one-pass compaction; only shrink the existing owned storage.
+    std::size_t kept=0;
+    for(std::size_t read=0;read<plan.items.size();++read) {
+        if(body.instructions[plan.items[read].instruction].flags!=0)continue;
+        if(kept!=read)plan.items[kept]=plan.items[read];
+        ++kept;
+    }
+    if(kept!=plan.items.size())plan.items.resize(kept);
+    return plan;
+}
+
+LowirFoldFactsPlan plan_lowir_fold_facts(const lowir::FunctionBody& body)
+{
+    LowirFoldFactsPlan facts;
+    facts.plan=plan_unflagged_lowir_folds(body);
+    // The original planner emits distinct increasing instruction ordinals;
+    // the stable flag compaction preserves this. Merge the owned plan with
+    // the original body, consuming each candidate once without a bitmap.
+    std::size_t candidate=0;
+    for(std::size_t id=0;id<body.instructions.size();++id) {
+        if(candidate<facts.plan.items.size()&&facts.plan.items[candidate].instruction==id) {
+            ++candidate;
+        } else if(body.instructions[id].op==lowir::Opcode::Binary) {
+            facts.skipped.push_back(static_cast<lowir::InstId>(id));
+        }
+    }
+    return facts;
+}
+
 LowirFoldResult fold_lowir(const LowirFoldPlan& plan, Device requested)
 {
     LowirFoldResult out;

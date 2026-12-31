@@ -121,7 +121,7 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 	if (options.strict)
 		text += "#define __STRICT_ANSI__ 1\n";
 	const bool freestanding = options.language == SourceLanguage::C ? options.c_freestanding
-																	: target_model::is_bare_wasm(options.target);
+																	: (options.cxx_freestanding || target_model::is_bare_wasm(options.target));
 	text += freestanding ? "#define __STDC_HOSTED__ 0\n" : "#define __STDC_HOSTED__ 1\n";
 	// The native Linux LP64 route does not load the hosted compiler's
 	// target integer predefines. Supply its pointer-width ABI roles from its
@@ -158,6 +158,23 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 		signed_max("__INT_MAX__", FundamentalType::Int, "");
 		signed_max("__LONG_MAX__", FundamentalType::LongInt, "L");
 		signed_max("__LONG_LONG_MAX__", FundamentalType::LongLongInt, "LL");
+        signed_max("__PTRDIFF_MAX__", FundamentalType::LongInt, "L");
+        signed_max("__INTPTR_MAX__", FundamentalType::LongInt, "L");
+        signed_max("__INTMAX_MAX__", FundamentalType::LongInt, "L");
+        // The x86-64 Linux ABI uses long for the widest standard integer
+        // and register-sized pointer differences. Atomic orders are the
+        // integer operands consumed by CXC's GNU-compatible builtins.
+        text += "#define __INTMAX_TYPE__ long int\n#define __UINTMAX_TYPE__ unsigned long int\n"
+                "#define __SIZE_MAX__ 18446744073709551615UL\n#define __UINTMAX_MAX__ 18446744073709551615UL\n"
+                "#define __UINTPTR_MAX__ 18446744073709551615UL\n#define __LP64__ 1\n#define _LP64 1\n"
+                "#define __ELF__ 1\n#define __linux 1\n"
+                "#define __BIGGEST_ALIGNMENT__ 16\n#define __SIZEOF_POINTER__ 8\n"
+                "#define __SIZEOF_INT__ 4\n#define __SIZEOF_LONG__ 8\n#define __SIZEOF_LONG_LONG__ 8\n"
+                "#define __SIZEOF_FLOAT__ 4\n#define __SIZEOF_DOUBLE__ 8\n#define __SIZEOF_LONG_DOUBLE__ 16\n"
+                "#define __ATOMIC_RELAXED 0\n#define __ATOMIC_CONSUME 1\n#define __ATOMIC_ACQUIRE 2\n"
+                "#define __ATOMIC_RELEASE 3\n#define __ATOMIC_ACQ_REL 4\n#define __ATOMIC_SEQ_CST 5\n";
+        if(options.language==SourceLanguage::Cxx && modes.exceptions)text+="#define __EXCEPTIONS 1\n";
+        if(options.language==SourceLanguage::Cxx && modes.rtti)text+="#define __GXX_RTTI 1\n";
 		// Exact Linux LP64 fixed-width integer ABI roles. Use the same
 		// fundamental types as target_integer_predefines; verify their
 		// target widths before emitting names. In particular, 64-bit
@@ -172,6 +189,8 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 				text += '\n';
 			}
 		};
+        fixed_type("__INT8_TYPE__", FundamentalType::SignedChar, 8);
+        fixed_type("__UINT8_TYPE__", FundamentalType::UnsignedChar, 8);
 		fixed_type("__INT16_TYPE__", FundamentalType::ShortInt, 16);
 		fixed_type("__UINT16_TYPE__", FundamentalType::UnsignedShortInt, 16);
 		fixed_type("__INT32_TYPE__", FundamentalType::Int, 32);
@@ -204,7 +223,9 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 		{
 			// All three validated floating formats have binary radix; the
 			// SDK uses this common value even for double and long double.
-			text += "#define __FLT_RADIX__ 2\n";
+			text += "#define __FLT_RADIX__ 2\n#define __FLT_EVAL_METHOD__ 0\n"
+                    "#define __FLT_DECIMAL_DIG__ 9\n#define __DBL_DECIMAL_DIG__ 17\n"
+                    "#define __LDBL_DECIMAL_DIG__ 21\n#define __DECIMAL_DIG__ 21\n";
 			floating_traits("FLT", 24, 6, -125, 128, -37, 38);
 			floating_traits("DBL", 53, 15, -1021, 1024, -307, 308);
 			floating_traits("LDBL", 64, 18, -16381, 16384, -4931, 4932);
@@ -249,9 +270,9 @@ std::string PredefinedText(const PreprocessorOptions& options, const FeatureMode
 		text += "#define __CHAR_UNSIGNED__ 1\n";
 	if (options.popcnt)
 		text += "#define __POPCNT__ 1\n";
-	if (options.sse && (options.hosted || options.sse_level != 0))
+	if (options.sse && (options.driver_language() || options.sse_level != 0))
 		text += "#define __SSE__ 1\n";
-	if (options.sse2 && (options.hosted || options.sse_level != 0))
+	if (options.sse2 && (options.driver_language() || options.sse_level != 0))
 		text += "#define __SSE2__ 1\n";
 	const char* features[] = { "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__" };
 	for (unsigned i = 0; i < options.sse_level; ++i)
@@ -319,10 +340,10 @@ Preprocessor::Preprocessor(const PreprocessorOptions& options,const std::string&
 	  files_(TranslationOptions(options)), source_(files_, identifiers_, arena_, names_, *this),
 	  expander_(arena_, identifiers_, names_, *this, macro_state_), directive_expander_(&expander_),
 	  macro_query_(identifiers_), evaluator_(macro_query_, options.literals, options.plain_char_unsigned),
-	  definition_parser_(arena_, names_.va_args, options.hosted, options.assembler), predefined_(nullptr),
+	  definition_parser_(arena_, names_.va_args, options.driver_language(), options.assembler), predefined_(nullptr),
 	  command_line_begin_(0), command_line_end_(0), host_predefines_begin_(0), host_predefines_end_(0),
 	  builtin_begin_(0), builtin_end_(0), embed_paths_(options.embed_paths),
-	  missing_headers_note_(options.missing_headers_note), hosted_(options.hosted), assembler_(options.assembler),
+	  missing_headers_note_(options.missing_headers_note), hosted_(options.driver_language()), assembler_(options.assembler),
 	  modes_(options.modes), wasm_attributes_(target_model::is_wasm(options.target)), directives_(0),
 	  skipped_directives_(0), includes_(0), guarded_skips_(0), finished_(false), pack_(0),
 	  extension_warnings_(options.language == SourceLanguage::Cxx && options.strict &&
@@ -885,6 +906,7 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 		return false;
 	const SourceInclusion& inclusion = files_.inclusion_at(location);
 	const SourceFile& file = *inclusion.file;
+    range.physical_identity=false;range.device=range.inode=0;
     if(cpp2_map_&&inclusion.file==cpp2_primary_){
         uint32_t begin=0,end=0;
         if(token->second<inclusion.base||!cpp2_map_->copied_range(location-inclusion.base,token->second-inclusion.base,begin,end)||
@@ -906,6 +928,9 @@ bool Preprocessor::written_identifier_range(uint32_t location, const std::string
 	range.file = inclusion.entry_name();
 	range.begin_byte = begin;
 	range.end_byte = end;
+    if(file.has_identity()) {
+        range.physical_identity=true;range.device=file.identity().device;range.inode=file.identity().inode;
+    }
 	return true;
 }
 

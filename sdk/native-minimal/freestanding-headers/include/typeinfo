@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#if __STDC_HOSTED__
+#error "selected Native RTTI requires -ffreestanding"
+#endif
+#include <cstddef>
+
+namespace std {
+// The selected x86-64 Native ABI emits a vptr and a pointer to a mangled
+// name at the start of every descriptor. The linker and exception matcher
+// use the same '*' prefix for names private to a translation unit.
+class type_info {
+    const char* encoded_;
+    type_info() = delete;
+    int compare(const type_info& other) const noexcept {
+        const char* left = encoded_;
+        const char* right = other.encoded_;
+        if (left == right) return 0;
+        if (*left == '*' || *right == '*') {
+            if (*left != *right) return *left == '*' ? -1 : 1;
+            return reinterpret_cast<size_t>(left) < reinterpret_cast<size_t>(right) ? -1 : 1;
+        }
+        while (*left && *left == *right) { ++left; ++right; }
+        return static_cast<unsigned char>(*left) - static_cast<unsigned char>(*right);
+    }
+public:
+    type_info(const type_info&) = delete;
+    type_info& operator=(const type_info&) = delete;
+    virtual ~type_info();
+    const char* name() const noexcept { return *encoded_ == '*' ? encoded_ + 1 : encoded_; }
+    bool before(const type_info& other) const noexcept { return compare(other) < 0; }
+    bool operator==(const type_info& other) const noexcept { return compare(other) == 0; }
+    size_t hash_code() const noexcept {
+        if (*encoded_ == '*') return reinterpret_cast<size_t>(encoded_);
+        size_t result = 14695981039346656037ULL;
+        for (auto* p = encoded_; *p; ++p) {
+            result ^= static_cast<unsigned char>(*p);
+            result *= 1099511628211ULL;
+        }
+        return result;
+    }
+};
+static_assert(sizeof(type_info) == 2 * sizeof(void*) && sizeof(size_t) == sizeof(void*));
+}

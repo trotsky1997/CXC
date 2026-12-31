@@ -169,6 +169,7 @@ const SimpleSpelling kSimpleSpellings[] = {
 	{ "co_return", TokenKind::KW_CO_RETURN },
 	{ "co_yield", TokenKind::KW_CO_YIELD },
 	{ "<=>", TokenKind::OP_SPACESHIP },
+	{ "^^", TokenKind::OP_REFLECT },
 };
 
 // "reinterpret_cast" is the longest simple spelling.

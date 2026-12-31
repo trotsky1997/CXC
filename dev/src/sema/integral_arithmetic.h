@@ -3,7 +3,7 @@
 #include <cstdint>
 
 #include "lex/token_kind.h"
-#include "sema/semantic_graph.h"
+#include "sema/semantic_types.h"
 
 namespace sema {
 

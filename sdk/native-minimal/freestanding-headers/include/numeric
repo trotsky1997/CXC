@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Selected Native numeric range operations.
+#include <cx/native_accumulate.hpp>
+
+namespace std {
+template<class ForwardIt,class T>
+constexpr void iota(ForwardIt first,ForwardIt last,T value) {
+    for(;first!=last;++first,++value)*first=value;
+}
+}

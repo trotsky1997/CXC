@@ -277,7 +277,7 @@ void Preprocessor::skip_group()
 bool Preprocessor::skip_group_directive(const PPToken& name)
 {
 	// Returns whether the skipped group ends here and a group is taken.
-	std::vector<bool>& nested = skipped_sections_;
+	SkippedSectionStack& nested = skipped_sections_;
 	const IdentifierRole role = RoleOf(name.identifier);
 	switch (role)
 	{

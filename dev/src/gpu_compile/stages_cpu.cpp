@@ -60,7 +60,7 @@ Outcome<FlowResult> flow_cpu(const FlowGraph& graph, std::uint32_t maximum_round
             }
             const auto value = graph.generate[node] | (incoming & ~graph.kill[node]);
             if (value != result.value.values[node])
-                changed.emplace_back(node,value);
+                changed.push_back(std::pair<std::uint32_t,std::uint64_t>{node,value});
         }
         result.value.rounds = round;
         // An empty active frontier is the original final unchanged

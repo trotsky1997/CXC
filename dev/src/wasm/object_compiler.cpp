@@ -1,6 +1,6 @@
 #include "wasm/backend.h"
 
-#include <chrono>
+#include "support/phase_clock.h"
 #include <iostream>
 
 #include "lowir/assembly.h"
@@ -73,7 +73,7 @@ bool build_object(
 		opt::OptimizerStats stats;
 		optimize_object_program(program, options, &stats);
 #if CPPGM_TELEMETRY_ENABLED
-		const auto object_start = std::chrono::steady_clock::now();
+		const auto object_start = cxc::support::phase_now();
 #endif
 		prepare_finalizers(program);
 		if (!machine::legalize_wide_helpers(program))
@@ -84,7 +84,7 @@ bool build_object(
 		{
 			std::cerr << opt::describe_stats(stats) << std::endl;
 			const double object_ms =
-				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - object_start).count();
+				cxc::support::milliseconds_since(object_start);
 			std::cerr << "cppgm wasm object stats: functions=" << object.functions.size()
 					  << " optimize_ms=" << stats.optimize_ms << " object_ms=" << object_ms << std::endl;
 		}

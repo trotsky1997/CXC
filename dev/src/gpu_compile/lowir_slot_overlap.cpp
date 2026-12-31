@@ -1,6 +1,5 @@
 #include "gpu_compile/lowir_slot_overlap.hpp"
 
-#include <algorithm>
 #include <limits>
 
 namespace cxc { namespace gpu_compile {
@@ -36,6 +35,47 @@ bool range_end(const LowirMemoryAccessRange& range, std::int64_t& end) noexcept 
     return true;
 }
 
+bool slot_index_before(const std::vector<LowirMemoryAccessRange>& accesses,
+                       std::size_t a, std::size_t b) noexcept {
+    const auto& first = accesses[a];
+    const auto& second = accesses[b];
+    if (first.slot_id != second.slot_id) return first.slot_id < second.slot_id;
+    if (first.byte_offset != second.byte_offset) {
+        return first.byte_offset < second.byte_offset;
+    }
+    return a < b;
+}
+
+void exchange_slot_index(std::size_t& first, std::size_t& second) noexcept {
+    const auto saved = first;
+    first = second;
+    second = saved;
+}
+
+void sift_slot_indices(const std::vector<LowirMemoryAccessRange>& accesses,
+                       std::vector<std::size_t>& order,
+                       std::size_t root, std::size_t end) {
+    // root < end / 2 bounds both the child calculation and access.
+    while (root < end / 2) {
+        std::size_t child = root * 2 + 1;
+        if (child + 1 < end && slot_index_before(accesses, order[child], order[child + 1])) ++child;
+        if (!slot_index_before(accesses, order[root], order[child])) break;
+        exchange_slot_index(order[root], order[child]);
+        root = child;
+    }
+}
+
+void order_slot_indices(const std::vector<LowirMemoryAccessRange>& accesses,
+                        std::vector<std::size_t>& order) {
+    const auto n = order.size();
+    for (std::size_t root = n / 2; root != 0;) sift_slot_indices(accesses, order, --root, n);
+    for (std::size_t end = n; end > 1;) {
+        --end;
+        exchange_slot_index(order[0], order[end]);
+        sift_slot_indices(accesses, order, 0, end);
+    }
+}
+
 } // namespace
 
 LowirSlotOverlap classify_lowir_slot_overlap(
@@ -66,15 +106,7 @@ LowirAdjacentSlotOverlaps adjacent_lowir_slot_overlaps(
             ++result.skipped;
         }
     }
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const auto& first = accesses[a];
-        const auto& second = accesses[b];
-        if (first.slot_id != second.slot_id) return first.slot_id < second.slot_id;
-        if (first.byte_offset != second.byte_offset) {
-            return first.byte_offset < second.byte_offset;
-        }
-        return a < b;
-    });
+    order_slot_indices(accesses, order);
     for (std::size_t i = 1; i < order.size(); ++i) {
         const auto& first = accesses[order[i - 1]];
         const auto& second = accesses[order[i]];

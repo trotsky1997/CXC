@@ -6,8 +6,10 @@
 
 #include "lowir/program.h"
 #include "gpu_compile/stages.hpp"
+#include "gpu_compile/native_program_caller_abi_facts.hpp"
 #include "native/object/object_file.h"
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_abi.h"
 #include "native/select/selector.h"
 #include "native/x86/emitter.h"
 
@@ -59,6 +61,7 @@
 // routines take their C library names.
 namespace native {
 
+class NativeProgramCandidateMachineGate;
 struct ObjectStats
 {
 	// Whether the phase clocks run (--stats); the counters always do.
@@ -82,6 +85,17 @@ struct ObjectStats
     // Actual post-placement code range identities. Collected only for the
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
+    NativeStrictAllocationAbiIdentity provisional_allocation_abi;
+    // Only populated by the diagnostic-only finalized provider proof.
+    NativeStrictExpectedProviderAbiIdentity expected_provider_abi[3]{};
+    uint64_t expected_provider_abi_entries=0;
+    // Only an exact requested ordinary Program report supplies a seal.
+    cxc::gpu_compile::NativeProgramCallerAbiSeal program_caller_abi;
+    // Borrowed only during the private same-live Program Builder finish.
+    const NativeProgramCandidateMachineGate* candidate_machine=nullptr;
+    cxc::gpu_compile::NativeProgramSelectedAbiObservation selected_caller_abi;
+    uint32_t program_layout_object_symbol=UINT32_MAX;
+    cxc::gpu_compile::NativeProgramEntryAbiCollection program_entry_abi;
     uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
     std::vector<MachineFunctionRange> retained_machine_ranges;

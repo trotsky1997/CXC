@@ -30,7 +30,7 @@ Outcome<NativeLexicalHints> native_lexical_hints(const std::string& source,
            !(splices.value.flags[run.begin]&token_begin)||!(splices.value.flags[run.end-1]&token_end))continue;
         std::string_view spelling;
         if(lookup.find(run.begin,spelling))
-            out.value.identifiers.emplace_back(std::uint32_t(run.begin),std::uint32_t(run.end));
+            out.value.identifiers.push_back(PhysicalLexRun{std::uint32_t(run.begin),std::uint32_t(run.end)});
     }
     auto whitespace=horizontal_whitespace_runs(source,requested);
     if(!whitespace){out.error=whitespace.error;return out;}
@@ -38,8 +38,8 @@ Outcome<NativeLexicalHints> native_lexical_hints(const std::string& source,
     for(std::size_t i=0;i<whitespace.value.flags.size();++i) {
         const auto flags=whitespace.value.flags[i];
         if(flags&horizontal_run_begin)start=i;
-        if(flags&horizontal_run_end)out.value.horizontal_whitespace.emplace_back(
-            static_cast<std::uint32_t>(start),static_cast<std::uint32_t>(i+1));
+        if(flags&horizontal_run_end)out.value.horizontal_whitespace.push_back(PhysicalLexRun{
+            static_cast<std::uint32_t>(start),static_cast<std::uint32_t>(i+1)});
     }
     auto digits=physical_decimal_runs(source,requested);
     if(!digits){out.error=digits.error;return out;}
@@ -78,7 +78,7 @@ Outcome<NativeLexicalHints> native_lexical_hints(const std::string& source,
                 simple=false;break;
             }
         }
-        if(simple) out.value.comments.emplace_back(std::uint32_t(begin),std::uint32_t(boundary.end));
+        if(simple) out.value.comments.push_back(PhysicalLexRun{std::uint32_t(begin),std::uint32_t(boundary.end)});
     }
     out.used=(runs.used==Device::gpu || states.used==Device::gpu || boundaries.used==Device::gpu || splices.used==Device::gpu || whitespace.used==Device::gpu || digits.used==Device::gpu || quoted.used==Device::gpu)
         ?Device::gpu:Device::cpu;

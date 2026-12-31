@@ -29,6 +29,13 @@ extern "C" FILE* cx_stdio_stderr() noexcept;
 
 extern "C" FILE* fopen(const char*, const char*);
 extern "C" int fclose(FILE*);
+#if defined(__linux__) && defined(__x86_64__)
+// POSIX descriptor stream bridge. fdopen consumes the caller's descriptor
+// only on success; it never duplicates or truncates it. fileno borrows the
+// actual descriptor (the stream retains sole close ownership).
+extern "C" FILE* fdopen(int, const char*);
+extern "C" int fileno(FILE*);
+#endif
 extern "C" __SIZE_TYPE__ fread(void*, __SIZE_TYPE__, __SIZE_TYPE__, FILE*);
 extern "C" __SIZE_TYPE__ fwrite(const void*, __SIZE_TYPE__, __SIZE_TYPE__, FILE*);
 extern "C" int ungetc(int, FILE*);

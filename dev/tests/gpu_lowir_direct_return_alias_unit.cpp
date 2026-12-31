@@ -1,5 +1,7 @@
 #include "gpu_compile/lowir_direct_return_alias.hpp"
+#ifndef CXC_NATIVE_DIRECT_RETURN_PROJECTION_ONLY
 #include "lowir/text_reader.h"
+#endif
 
 #include <cassert>
 #include <vector>
@@ -37,7 +39,7 @@ void projects_explicit_returns_and_keeps_unknown() {
     graph.edges.push_back(defined_edge(1, 2, 10));
     LowirCallArgumentOrigins arguments;
     auto argument = pointer_argument(1, 2, 10, 1);
-    argument.origins.emplace_back();
+    argument.origins.push_back(PointerOrigin{});
     argument.unknown = true;
     arguments.arguments.push_back(argument);
     LowirFunctionReturnPointerOrigins summary;
@@ -65,6 +67,16 @@ void projects_explicit_returns_and_keeps_unknown() {
     assert(e[5].kind == DirectReturnAliasKind::unknown);
 }
 
+void assert_default_unknown(const std::vector<LowirDirectReturnAlias>& result) {
+    assert(result.size() == 1 && result[0].evidence.size() == 1);
+    const auto& call = result[0];
+    assert(call.caller == 1 && call.callee == 2 && call.instruction == 10);
+    const auto& e = call.evidence[0];
+    assert(e.kind == DirectReturnAliasKind::unknown);
+    assert(e.id == lowir::kNoId && e.return_instruction == lowir::kNoId && e.parameter == lowir::kNoId);
+    assert(e.caller_origin.kind == PointerOriginKind::slot && e.caller_origin.id == lowir::kNoId);
+}
+
 void rejects_unresolved_and_ambiguous_evidence() {
     LowirCallGraph graph;
     graph.functions = {1, 2};
@@ -84,15 +96,22 @@ void rejects_unresolved_and_ambiguous_evidence() {
     summary.returns.push_back(observation);
     LowirCallArgumentOrigins arguments;
     auto argument = pointer_argument(1, 2, 10, 0);
-    argument.origins.emplace_back();
+    argument.origins.push_back(PointerOrigin{});
     arguments.arguments = {argument, argument};
     auto result = project_lowir_direct_return_aliases(graph, arguments, {summary});
     assert(result.size() == 1 && result[0].evidence.size() == 1);
     assert(result[0].evidence[0].kind == DirectReturnAliasKind::unknown);
     result = project_lowir_direct_return_aliases(graph, arguments, {summary, summary});
     assert(result[0].evidence[0].kind == DirectReturnAliasKind::unknown);
+    assert_default_unknown(result);
     result = project_lowir_direct_return_aliases(graph, arguments, {});
     assert(result[0].evidence[0].kind == DirectReturnAliasKind::unknown);
+    assert_default_unknown(result);
+    LowirFunctionReturnPointerOrigins empty;
+    empty.function = 2;
+    result = project_lowir_direct_return_aliases(graph, arguments, {empty});
+    assert_default_unknown(result);
+
 }
 
 void scopes_arguments_to_each_call() {
@@ -106,7 +125,7 @@ void scopes_arguments_to_each_call() {
     summary.returns.push_back(observation);
     LowirCallArgumentOrigins arguments;
     auto argument = pointer_argument(1, 2, 10, 0);
-    argument.origins.emplace_back();
+    argument.origins.push_back(PointerOrigin{});
     arguments.arguments.push_back(argument);
     auto result = project_lowir_direct_return_aliases(graph, arguments, {summary});
     assert(result.size() == 2);
@@ -117,6 +136,7 @@ void scopes_arguments_to_each_call() {
     assert(result[0].evidence[0].kind == DirectReturnAliasKind::unknown);
 }
 
+#ifndef CXC_NATIVE_DIRECT_RETURN_PROJECTION_ONLY
 void known_global_argument() {
     lowir::Program program;
     const char* source = R"ir(global @lock : i32 = 0
@@ -151,6 +171,7 @@ function @caller() -> ptr {
     assert(returns[0].evidence[0].caller_origin.id == known.argument.index);
     assert(returns[1].evidence[0].kind == DirectReturnAliasKind::unknown);
 }
+#endif
 
 } // namespace
 
@@ -158,6 +179,8 @@ int main() {
     projects_explicit_returns_and_keeps_unknown();
     rejects_unresolved_and_ambiguous_evidence();
     scopes_arguments_to_each_call();
+#ifndef CXC_NATIVE_DIRECT_RETURN_PROJECTION_ONLY
     known_global_argument();
+#endif
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "syntax/parser.h"
+#include "support/mark_once.h"
 
 #include <cstring>
 
@@ -756,7 +757,7 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 {
 	// [dcl.fct]: cv, ref, exception specification, trailing result.
 	unsigned cv_seen = 0;
-	enum class Position { Cv, Ref, Exception, Trailing, Virt };
+	enum class Position { Cv, Ref, Exception, Trailing, Virt, Contract };
 	Position position = Position::Cv;
 	bool final_seen = false, override_seen = false;
 	for (;;)
@@ -836,7 +837,7 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 		}
 		else if (cxx20_ && accept(TokenKind::KW_REQUIRES))
 		{
-			if (position == Position::Virt)
+			if (position >= Position::Virt)
 				return fail();
 			qualifier.kind = FunctionQualifierKind::Requires;
 			qualifier.noexcept_operand = parse_constraint_expression();
@@ -845,12 +846,34 @@ bool Parser::parse_function_qualifiers(ListFrame<FunctionQualifier>& qualifiers,
 			qualifiers.push(qualifier);
 			return true;
 		}
+		else if (cxx26_ && !c_source_ && at_identifier() && at(TokenKind::OP_LPAREN, 1) &&
+			(at_identifier(identifiers_.intern("pre", 3)) || at_identifier(identifiers_.intern("post", 4))))
+		{
+			position = Position::Contract;
+			qualifier.kind = at_identifier(identifiers_.intern("pre", 3)) ? FunctionQualifierKind::Precondition
+																		 : FunctionQualifierKind::Postcondition;
+			next();
+			next();
+			if (qualifier.kind == FunctionQualifierKind::Postcondition && at_identifier() && at(TokenKind::OP_COLON, 1))
+			{
+				qualifier.virt = tok().identifier;
+				next();
+				next();
+			}
+			const bool saved_angle = angle_;
+			angle_ = false;
+			qualifier.noexcept_operand = parse_expression();
+			angle_ = saved_angle;
+			if (!qualifier.noexcept_operand || !expect(TokenKind::OP_RPAREN))
+				return false;
+		}
 		else if (at_identifier(final_) || at_identifier(override_))
 		{
-			bool& seen = at_identifier(final_) ? final_seen : override_seen;
-			if (seen)
+			if (position == Position::Contract)
 				return fail();
-			seen = true;
+			bool& seen = at_identifier(final_) ? final_seen : override_seen;
+			if (!mark_once(seen))
+				return fail();
 			position = Position::Virt;
 			qualifier.kind = FunctionQualifierKind::Virt;
 			qualifier.virt = tok().identifier;

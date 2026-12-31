@@ -2,31 +2,60 @@
 #include "driver/interpret_module_report.h"
 #include "driver/native_strict_report.h"
 #include "driver/native_module_bmi.h"
+#include "driver/ordinary_module.h"
+#include "driver/native_module_bmi_json.h"
 #include "driver/native_module_import.h"
 #include "driver/native_diagnostic_facts.h"
 #include "sema/native_typed_facts.h"
+#include "native/object/native_runtime_obligation_record.h"
 #include "sema/native_module_provider.h"
 #include "driver/native_module_batch.h"
 #include "driver/native_module_batch_registry.h"
+#include "driver/native_strict_module_program.h"
 #include "driver/native_link_transaction.h"
+#include "driver/native_dump_output.h"
 #include "driver/native_sdk_discovery.h"
 #include "driver/native_cpp2.h"
 #include <filesystem>
 #include "sema/native_strict_scope.h"
+#include "sema/native_strict_grouped_expected_declarations.h"
+#include "sema/native_expected_source_observer.h"
+#include "sema/native_expected_layout_observer.h"
 #include "sema/native_strict_summary.h"
 #include "gpu_compile/native_strict_integer_rules.hpp"
+#include "gpu_compile/native_strict_unexpected_local_lowir.hpp"
+#include "gpu_compile/native_strict_expected_provider_data.hpp"
+#include "gpu_compile/native_strict_expected_provider_returns.hpp"
+#include "gpu_compile/native_strict_expected_provider_lifetime.hpp"
+#include "gpu_compile/native_program_scope_evaluation.hpp"
+#include "gpu_compile/native_program_source_bridge.hpp"
+#include "native/object/native_strict_unexpected_machine.hpp"
+#include "native/object/native_strict_expected_provider_machine.hpp"
+#include "native/object/native_strict_expected_provider_layout.hpp"
+#include "native/object/native_program_layout_elf.hpp"
+#include "native/object/native_program_entry_abi.hpp"
+#include "native/object/native_program_candidate_machine.hpp"
+#include "driver/native_grouped_expected_admission.hpp"
+#include "native/object/native_program_target_abi.hpp"
+#include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 
 #include <algorithm>
-#include <chrono>
+#include <array>
+#include "support/phase_clock.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
+#if __STDC_HOSTED__
 #include <sys/stat.h>
+#else
+#include <cx/native_platform_linux.hpp>
+#endif
 #include "support/path_identity.h"
+#include "support/file_bytes.h"
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
@@ -46,17 +75,18 @@
 #include "driver/wasm_environment.h"
 #include "driver/wasm_link_options.h"
 #include "lex/post_token_writer.h"
-#include "lex/language_mode.h"
 #include "lex/post_tokenizer.h"
 #include "lower/program_lowering.h"
 #include "lowir/text_reader.h"
 #include "lowir/text_writer.h"
 #include "lowir/validator.h"
 #include "gpu_compile/native_compile_facts.hpp"
+#include "gpu_compile/lowir_facts.hpp"
 #include "native/link/link_facts_json.h"
 #include "native/backend_error.h"
 #include "native/link/linker.h"
 #include "native/link/inputs.h"
+#include "native/link/runtime_library.h"
 #include "native/object/elf_object.h"
 #include "native/object/macho_object.h"
 #include "native/object/object_compiler.h"
@@ -73,242 +103,10 @@
 #include "wasm/assembly.h"
 
 #if CPPGM_TELEMETRY_ENABLED
-#include <sys/resource.h>
+#include "support/peak_rss.h"
 #endif
 
 namespace driver {
-
-// Source dialect and feature gates share the token tools' standard names.
-void language_standard(const std::string& standard, PreprocessorOptions& options)
-{
-	static const struct
-	{
-		const char* spelling;
-		CEdition edition;
-		bool strict;
-	} c_modes[] = { { "c90", CEdition::C90, true }, { "c89", CEdition::C90, true },
-		{ "iso9899:1990", CEdition::C90, true }, { "iso9899:199409", CEdition::C95, true },
-		{ "gnu90", CEdition::C90, false }, { "gnu89", CEdition::C90, false }, { "c99", CEdition::C99, true },
-		{ "gnu99", CEdition::C99, false }, { "c11", CEdition::C11, true }, { "gnu11", CEdition::C11, false },
-		{ "c17", CEdition::C17, true }, { "gnu17", CEdition::C17, false }, { "c18", CEdition::C17, true },
-		{ "gnu18", CEdition::C17, false }, { "iso9899:1999", CEdition::C99, true },
-		{ "iso9899:2011", CEdition::C11, true }, { "iso9899:2017", CEdition::C17, true },
-		{ "iso9899:2018", CEdition::C17, true }, { "c23", CEdition::C23, true }, { "gnu23", CEdition::C23, false },
-		{ "c2x", CEdition::C23, true }, { "gnu2x", CEdition::C23, false }, { "iso9899:2024", CEdition::C23, true } };
-	for (const auto& mode : c_modes)
-		if (standard == mode.spelling)
-		{
-			options.language = SourceLanguage::C;
-			options.cxx_edition = 0;
-			options.c_edition = mode.edition;
-			options.strict = mode.strict;
-			options.literals = mode.edition >= CEdition::C23 ? NumberDialect::GnuC : NumberDialect::GnuCBeforeC23;
-			return;
-		}
-	options.language = SourceLanguage::Cxx;
-	const LanguageMode mode = ReadLanguageMode(standard);
-	options.cxx_edition = mode.edition;
-	options.strict = mode.strict;
-}
-
-static NumberDialect hosted_number_dialect(const PreprocessorOptions& options)
-{
-	const bool pedantic = options.extension_warnings == ExtensionWarnings::Errors;
-	if (options.cxx_edition == 11)
-		return pedantic ? NumberDialect::StrictHostedCxx11 : NumberDialect::HostedCxx11;
-	if (options.cxx_edition == 14 && pedantic)
-		return NumberDialect::StrictHostedCxx14;
-	return HostedNumberDialect(options.cxx_edition);
-}
-
-bool trivial_auto_var_init_option(const std::string& option, bool& zero)
-{
-	if (option == "-ftrivial-auto-var-init=zero")
-		zero = true;
-	else if (option == "-ftrivial-auto-var-init=uninitialized")
-		zero = false;
-	else
-		return false;
-	return true;
-}
-
-bool c_environment_option(const std::string& option, CEnvironment& environment)
-{
-	if (option == "-ffreestanding" || option == "-fno-hosted")
-		environment = CEnvironment::Freestanding;
-	else if (option == "-fhosted" || option == "-fno-freestanding")
-		environment = CEnvironment::Hosted;
-	else
-		return false;
-	return true;
-}
-
-bool ms_anonymous_structs_option(const std::string& option, bool& enabled)
-{
-	if (option == "-fms-anonymous-structs" || option == "-fms-extensions")
-		enabled = true;
-	else if (option == "-fno-ms-anonymous-structs" || option == "-fno-ms-extensions")
-		enabled = false;
-	else
-		return false;
-	return true;
-}
-
-void configure_c_environment(PreprocessorOptions& options, target_model::Target target, CEnvironment environment)
-{
-	if (options.language != SourceLanguage::C)
-	{
-		if (environment == CEnvironment::Freestanding)
-			throw InvocationError("a freestanding environment is supported only for C input");
-		return;
-	}
-	const bool bare_wasm = target_model::is_bare_wasm(target);
-	if (bare_wasm && environment == CEnvironment::Hosted)
-		throw InvocationError("a hosted C environment requires WASI instead of the bare Wasm target");
-	options.c_freestanding = bare_wasm || environment == CEnvironment::Freestanding;
-}
-
-bool c_source_filename(const std::string& path)
-{
-	return path.size() >= 2 && path.compare(path.size() - 2, 2, ".c") == 0;
-}
-
-void configure_source_language(const std::string& language, const std::string& standard, SourceExceptions exceptions,
-	PreprocessorOptions& options, bool inferred_c)
-{
-	if (language == "assembler-with-cpp")
-	{
-		language_standard("gnu17", options);
-		options.assembler = true;
-		options.modes.exceptions = exceptions != SourceExceptions::Disabled;
-		return;
-	}
-
-	if (!standard.empty())
-		language_standard(standard, options);
-	else if (language == "c" || (language.empty() && inferred_c))
-		language_standard("gnu17", options);
-	if (!language.empty() && language != "c" && language != "c++")
-		throw InvocationError("unsupported language: " + language);
-	if (!language.empty() && (language == "c") != (options.language == SourceLanguage::C))
-		throw InvocationError("language standard does not match -x " + language);
-	options.modes.exceptions = exceptions == SourceExceptions::Default ? options.language == SourceLanguage::Cxx
-																	   : exceptions == SourceExceptions::Enabled;
-	if (options.language == SourceLanguage::Cxx)
-	{
-		options.literals = hosted_number_dialect(options);
-		if (options.strict)
-			options.literals = static_cast<NumberDialect>(
-				static_cast<uint16_t>(options.literals) & ~number_syntax::QuadSuffix);
-	}
-}
-
-bool diagnostic_option(
-	const std::string& arg, ExtensionWarnings& warnings, bool& system_headers, bool* ignore_narrowing)
-{
-	if (arg == "-pedantic-errors")
-		warnings = ExtensionWarnings::Errors;
-	else if (arg == "-pedantic")
-	{
-		if (warnings != ExtensionWarnings::Errors)
-			warnings = ExtensionWarnings::Pedantic;
-	}
-	else if (arg == "-Wsystem-headers" || arg == "-Wno-system-headers")
-		system_headers = arg == "-Wsystem-headers";
-	else if (ignore_narrowing != nullptr &&
-		(arg == "-Wno-narrowing" || arg == "-Wnarrowing" || arg == "-Werror=narrowing"))
-		*ignore_narrowing = arg == "-Wno-narrowing";
-	else
-		return false;
-	return true;
-}
-
-bool source_lex_option(const std::string& arg, SourceLexOptions& options)
-{
-	if (arg.compare(0, 17, "--compile-device=") == 0)
-	{
-		const std::string device = arg.substr(17);
-		if (device == "cpu") options.compile_device = cxc::gpu_compile::Device::cpu;
-		else if (device == "gpu") options.compile_device = cxc::gpu_compile::Device::gpu;
-		else if (device == "auto") options.compile_device = cxc::gpu_compile::Device::automatic;
-		else throw InvocationError("--compile-device requires cpu, gpu or auto");
-	}
-	else if (arg == "-trigraphs" || arg == "--trigraphs" || arg == "-ftrigraphs")
-		options.trigraphs = SourceOption::Enabled;
-	else if (arg == "-fno-trigraphs")
-		options.trigraphs = SourceOption::Disabled;
-	else if (arg == "-w")
-		options.suppress_warnings = true;
-	else if (arg == "-Werror" || arg == "-Wno-error")
-		options.warnings_as_errors = arg == "-Werror";
-	else if (arg == "-Wbackslash-newline-escape" || arg == "-Wno-backslash-newline-escape")
-		options.warn_spaced_splices = arg == "-Wbackslash-newline-escape";
-	else if (arg == "-Werror=backslash-newline-escape")
-	{
-		options.warn_spaced_splices = true;
-		options.splice_errors = SourceOption::Enabled;
-	}
-	else if (arg == "-Wno-error=backslash-newline-escape")
-		options.splice_errors = SourceOption::Disabled;
-	else
-		return false;
-	return true;
-}
-
-bool fixed_x18_option(const std::string& option, bool* fixed)
-{
-	if (option != "-ffixed-x18" &&
-		(option.compare(0, 11, "-fsanitize=") != 0 ||
-			("," + option.substr(11) + ",").find(",shadow-call-stack,") == std::string::npos))
-		return false;
-	if (fixed != nullptr)
-		*fixed = true;
-	return true;
-}
-
-bool float_contract_option(const std::string& option, FloatContract& mode)
-{
-	const bool fast = option == "-ffast-math" || option == "-ffp-contract=fast";
-	if (!fast && option != "-fno-fast-math" && option.compare(0, 14, "-ffp-contract=") != 0 &&
-		option != "-frounding-math" && option != "-ftrapping-math" && option != "-ffp-exception-behavior=strict" &&
-		option != "-ffp-exception-behavior=maytrap" && option != "-ffp-model=strict" && option != "-ffp-model=precise")
-		return false;
-	if (fast)
-		mode = FloatContract::Fast;
-	else if (option == "-ffp-contract=on" || option == "-ffp-contract=fast-honor-pragmas")
-		mode = FloatContract::Scoped;
-	else
-		mode = FloatContract::Off;
-	return true;
-}
-
-bool sse_option(const std::string& option, uint8_t& level)
-{
-	const bool disable = option.compare(0, 5, "-mno-") == 0;
-	if (!disable && option.compare(0, 2, "-m") != 0)
-		return false;
-	const std::string feature = option.substr(disable ? 5 : 2);
-	const char* names[] = { "sse3", "ssse3", "sse4.1", "sse4.2" };
-	for (uint8_t i = 0; i < 4; ++i)
-		if (feature == names[i] || (feature == "sse4" && i == (disable ? 2 : 3)))
-		{
-			level = disable ? std::min(level, i) : std::max(level, static_cast<uint8_t>(i + 1));
-			return true;
-		}
-	return false;
-}
-
-bool embed_directory_option(const std::string& option, std::vector<std::string>* paths)
-{
-	constexpr auto prefix_length = sizeof("--embed-dir=") - 1;
-	if (option.compare(0, prefix_length, "--embed-dir=") != 0)
-		return false;
-	if (option.size() == prefix_length)
-		throw InvocationError("missing directory after --embed-dir=");
-	if (paths != nullptr)
-		paths->push_back(option.substr(prefix_length));
-	return true;
-}
 
 namespace {
 
@@ -332,6 +130,18 @@ struct Input
     bool sdk_runtime=false;
     bool sdk_system=false;
     bool sdk_network=false;
+    bool sdk_errno=false;
+    bool sdk_stdio=false;
+    bool sdk_cstdlib=false;
+    bool sdk_output=false;
+    bool sdk_functional=false;
+    bool sdk_platform=false;
+    bool sdk_process=false;
+    bool sdk_memory=false;
+    bool sdk_stdexcept=false;
+    bool sdk_worker=false;
+    bool sdk_system_error=false;
+    bool sdk_fs_paths=false;
 };
 
 struct Invocation
@@ -347,12 +157,19 @@ struct Invocation
 	// -S -emit-llvm).
 	bool emit_lowir = false;
 	std::string compile_facts_output;
+    std::string program_facts_output;
 	bool native_strict = false;
     bool strict_program=false;
+    bool provisional_runtime=false;
+    sema::NativeAllocationRoleSource provisional_role;
+    std::string strict_module_manifest;
+    NativeStrictModuleProgram* module_program=nullptr;
     std::string ownership_facts;
     sema::NativeStrictSummarySet* ownership=nullptr;
 	std::string safety_report_output;
     std::string module_provider,module_bmi,module_facts;
+    bool ordinary_module=false;
+    OrdinaryModuleAction* ordinary_action=nullptr;
     std::string module_batch,module_batch_facts,module_original_bmi;
     NativeModuleBatchRegistry* batch_registry=nullptr;
     NativeModuleBatchUnit* batch_unit=nullptr;
@@ -372,6 +189,7 @@ struct Invocation
     bool* report_alias_invalid=nullptr;
     bool* report_strict_rejected=nullptr;
 	std::string link_facts_output;
+    native::link::SharedInputs shared_inputs;
 	// -fno-lowir-passes: the program goes to the back end (or to the text)
 	// without the LowIR optimizer; the back end still runs at the -O level.
 	// A program -S -emit-lowir wrote compiles so to the object -c gives.
@@ -417,7 +235,7 @@ struct Invocation
 	std::string output;
 	std::string sysroot;
     NativeSdkDiscovery native_sdk;
-    bool sdk_core_headers=false,sdk_system=false,sdk_network=false;
+    bool sdk_core_headers=false,sdk_system=false,sdk_network=false,sdk_errno=false,sdk_stdio=false,sdk_freestanding_headers=false,sdk_cstdlib=false,sdk_output=false,sdk_functional=false,sdk_platform=false,sdk_process=false,sdk_memory=false,sdk_stdexcept=false,sdk_worker=false,sdk_system_error=false,sdk_fs_paths=false;
 	std::string resource_directory;
 	bool no_standard_libraries = false;
 	bool no_startfiles = false;
@@ -449,20 +267,6 @@ bool machine_code_option(const std::string& option, Invocation& invocation)
 	invocation.optimizer.vectorize = false;
 	return true;
 }
-
-double milliseconds_since(std::chrono::steady_clock::time_point start)
-{
-	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
-
-#if CPPGM_TELEMETRY_ENABLED
-long peak_rss_kb()
-{
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
-	return usage.ru_maxrss;
-}
-#endif
 
 bool starts_with(const std::string& value, const char* prefix)
 {
@@ -885,11 +689,25 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
 {
 	configure_source_language(
 		invocation.source_language, invocation.standard, invocation.exceptions, options, inferred_c);
-	configure_c_environment(options, invocation.target, invocation.c_environment);
+    if(invocation.sdk_errno||invocation.sdk_freestanding_headers) {
+        if(options.language!=SourceLanguage::Cxx||invocation.c_environment!=CEnvironment::Freestanding)
+            throw InvocationError(invocation.sdk_stdio?"Native freestanding stdio component requires explicit C++ -ffreestanding":
+                invocation.sdk_freestanding_headers?"Native freestanding headers component requires explicit C++ -ffreestanding":
+                "Native freestanding errno component requires explicit C++ -ffreestanding");
+        options.cxx_freestanding=true;
+    } else if (invocation.native_sdk.root.empty() && invocation.target==native::Target::Linux &&
+               options.language==SourceLanguage::Cxx && invocation.c_environment==CEnvironment::Freestanding &&
+               includes==StandardIncludes::None && gcc_install_dir.empty() && invocation.compile_only) {
+        // Build the first runtime objects before any SDK can exist. This
+        // form admits no implicit include paths, installed components or
+        // hosted toolchain. An explicitly selected SDK still needs its
+        // matching component above.
+        options.cxx_freestanding=true;
+    } else configure_c_environment(options, invocation.target, invocation.c_environment);
 	options.c_contract_by_default = invocation.float_contract == FloatContract::Scoped;
 	std::string host_error;
     const bool sdk=!invocation.native_sdk.root.empty();
-	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty()||!invocation.module_batch.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
+	if (!add_host_environment(options, invocation.target, (sdk||!invocation.module_provider.empty()||!invocation.module_imports.empty()||!invocation.module_batch.empty()||!invocation.strict_module_manifest.empty())?StandardIncludes::None:includes, gcc_install_dir, host_error))
 		throw InvocationError(host_error);
 	configure_target_headers(invocation, options, includes);
     if(sdk) {
@@ -907,9 +725,41 @@ void configure_source_preprocessor(const Invocation& invocation, PreprocessorOpt
             options.system_include_paths.push_back(invocation.native_sdk.system_include_dir);
         if(invocation.native_sdk.network_selected)
             options.system_include_paths.push_back(invocation.native_sdk.network_include_dir);
+        if(invocation.native_sdk.errno_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.errno_include_dir);
+        if(invocation.native_sdk.stdio_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.stdio_include_dir);
+        if(invocation.native_sdk.freestanding_headers_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.freestanding_include_dir);
+        if(invocation.native_sdk.cstdlib_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.cstdlib_include_dir);
+        if(invocation.native_sdk.output_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.output_include_dir);
+        if(invocation.native_sdk.string_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.string_include_dir);
+        if(invocation.native_sdk.functional_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.functional_include_dir);
+        if(invocation.native_sdk.vector_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.vector_include_dir);
+        if(invocation.native_sdk.platform_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.platform_include_dir);
+        if(invocation.native_sdk.process_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.process_include_dir);
+        if(invocation.native_sdk.memory_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.memory_include_dir);
+        if(invocation.native_sdk.stdexcept_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.stdexcept_include_dir);
+        if(invocation.native_sdk.worker_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.worker_include_dir);
+        if(invocation.native_sdk.system_error_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.system_error_include_dir);
+        if(invocation.native_sdk.fs_paths_selected)
+            options.system_include_paths.push_back(invocation.native_sdk.fs_paths_include_dir);
     }
 	prune_include_paths(options);
-	if (preprocess_only || !invocation.module_provider.empty() || !invocation.module_imports.empty() || !invocation.module_batch.empty())
+	if (preprocess_only || (!invocation.ordinary_module &&
+        (!invocation.module_provider.empty() || !invocation.module_imports.empty())) ||
+        !invocation.module_batch.empty() || !invocation.strict_module_manifest.empty())
 		options.builtin_declarations.clear();
 }
 
@@ -1039,13 +889,33 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
         else if(arg=="--strict-program") invocation.strict_program=true;
+        else if(starts_with(arg,"--strict-module-program=")) {
+            const auto path=arg.substr(sizeof("--strict-module-program=")-1);
+            if(path.empty()||path=="-"||!invocation.strict_module_manifest.empty())
+                throw InvocationError("Strict module program requires one explicit manifest");
+            invocation.strict_module_manifest=path;invocation.strict_program=true;
+        }
         else if(starts_with(arg,"--sdk-component=")) {
-            if(invocation.sdk_core_headers || invocation.sdk_system || invocation.sdk_network ||
-               (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system" && arg!="--sdk-component=network"))
+            if(invocation.sdk_core_headers || invocation.sdk_system || invocation.sdk_network || invocation.sdk_errno || invocation.sdk_freestanding_headers ||
+               (arg!="--sdk-component=core-headers" && arg!="--sdk-component=system" && arg!="--sdk-component=network" && arg!="--sdk-component=freestanding-errno" &&
+                arg!="--sdk-component=freestanding-stdio" && arg!="--sdk-component=freestanding-headers" && arg!="--sdk-component=freestanding-runtime"))
                 throw InvocationError("unsupported or duplicate Native SDK compile component");
             invocation.sdk_core_headers=arg=="--sdk-component=core-headers";
             invocation.sdk_system=arg=="--sdk-component=system";
             invocation.sdk_network=arg=="--sdk-component=network";
+            invocation.sdk_stdio=arg=="--sdk-component=freestanding-stdio"||arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_freestanding_headers=arg=="--sdk-component=freestanding-headers"||arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_cstdlib=arg=="--sdk-component=freestanding-runtime";
+            invocation.sdk_output=invocation.sdk_cstdlib;
+            invocation.sdk_functional=invocation.sdk_cstdlib;
+            invocation.sdk_platform=invocation.sdk_cstdlib;
+            invocation.sdk_process=invocation.sdk_cstdlib;
+            invocation.sdk_memory=invocation.sdk_cstdlib;
+            invocation.sdk_stdexcept=invocation.sdk_cstdlib;
+            invocation.sdk_worker=invocation.sdk_cstdlib;
+            invocation.sdk_system_error=invocation.sdk_cstdlib;
+            invocation.sdk_fs_paths=invocation.sdk_cstdlib;
+            invocation.sdk_errno=arg=="--sdk-component=freestanding-errno"||invocation.sdk_stdio;
         }
         else if(starts_with(arg,"--ownership-facts=")) {
             if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
@@ -1075,6 +945,10 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module batch requires one explicit manifest and facts path");
             slot=value;
         }
+        else if(arg=="--module-ordinary") {
+            if(invocation.ordinary_module)throw InvocationError("duplicate --module-ordinary");
+            invocation.ordinary_module=true;
+        }
         else if(starts_with(arg,"--module-import=")) {
             const auto value=arg.substr(sizeof("--module-import=")-1);
             const auto delim=value.find('=');
@@ -1101,6 +975,19 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if(!slot.empty()||value.empty()||value=="-")throw InvocationError("native module provider requires one explicit value for each option");
             slot=value;
         }
+        else if (starts_with(arg,"--native-shared-library=") || starts_with(arg,"--native-library-path="))
+        {
+            const std::string value=arg.substr(arg.find('=')+1);
+            if (value.empty() || value[0]!='/')
+                throw InvocationError("shared ABI needs explicit absolute Linux paths");
+            if (starts_with(arg,"--native-shared-library="))
+                invocation.shared_inputs.libraries.push_back(value);
+            else {
+                if (!invocation.shared_inputs.runtime_path.empty())
+                    throw InvocationError("specify --native-library-path only once");
+                invocation.shared_inputs.runtime_path=value;
+            }
+        }
         else if (starts_with(arg, "--emit-link-facts="))
         {
             const auto file = arg.substr(sizeof("--emit-link-facts=") - 1);
@@ -1114,6 +1001,12 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if (file.empty() || file == "-" || !invocation.compile_facts_output.empty())
                 throw InvocationError("--emit-compile-facts requires one explicit output file");
             invocation.compile_facts_output = file;
+        }
+        else if (starts_with(arg, "--emit-program-facts=")) {
+            const auto file=arg.substr(sizeof("--emit-program-facts=")-1);
+            if(file.empty()||file=="-"||!invocation.program_facts_output.empty())
+                throw InvocationError("--emit-program-facts requires one explicit output file");
+            invocation.program_facts_output=file;
         }
 		else if (arg == "-flowir-passes" || arg == "-fno-lowir-passes")
 			invocation.lowir_passes = arg == "-flowir-passes";
@@ -1318,7 +1211,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			invocation.inputs.push_back(source_input(arg));
 	}
 	configure_x86_target(invocation, x86_mode, default_lto, optimize_size, inline_explicit);
-    if((invocation.sdk_core_headers||invocation.sdk_system||invocation.sdk_network) && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
+    if((invocation.sdk_core_headers||invocation.sdk_system||invocation.sdk_network||invocation.sdk_errno||invocation.sdk_freestanding_headers) && (invocation.target!=native::Target::Linux || invocation.sysroot.empty()))
         throw InvocationError("Native SDK component selection requires explicit installed Linux --sysroot");
     if(invocation.target==native::Target::Linux && !invocation.sysroot.empty()) {
         const std::string suffix="/sysroot";
@@ -1330,10 +1223,22 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
            invocation.no_standard_libraries || invocation.no_startfiles || invocation.wasm_link.requested())
             throw InvocationError("unsupported options for installed Native SDK CPU static link");
         const std::string prefix=invocation.sysroot.substr(0,invocation.sysroot.size()-suffix.size());
-        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network);
+        invocation.native_sdk=discover_native_sdk(prefix,"0.1.0",true,false,invocation.sdk_core_headers,false,invocation.sdk_system,invocation.sdk_network,invocation.sdk_errno,invocation.sdk_stdio,invocation.sdk_freestanding_headers);
         if(!invocation.native_sdk.accepted() || invocation.native_sdk.sysroot!=invocation.sysroot)
             throw InvocationError("Native SDK discovery for --sysroot: "+invocation.native_sdk.error);
-        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0) ||
+        if(invocation.native_sdk.header_inputs.size()!=kNativeSdkHeaderCount+(invocation.sdk_core_headers?kNativeSdkCoreHeaderCount:0)+(invocation.sdk_system?1:0)+(invocation.sdk_network?1:0)+(invocation.sdk_errno?kNativeSdkErrnoHeaderCount:0)+(invocation.sdk_stdio?kNativeSdkStdioHeaderCount:0)+(invocation.sdk_freestanding_headers?kNativeSdkFreestandingHeaderCount:0)+(invocation.sdk_cstdlib?kNativeSdkCstdlibHeaderCount:0)+(invocation.sdk_output?kNativeSdkOutputHeaderCount+kNativeSdkStringHeaderCount+kNativeSdkFunctionalHeaderCount+kNativeSdkVectorHeaderCount+kNativeSdkPlatformHeaderCount+kNativeSdkProcessHeaderCount+kNativeSdkMemoryHeaderCount+kNativeSdkStdexceptHeaderCount+kNativeSdkWorkerHeaderCount+kNativeSdkSystemErrorHeaderCount+kNativeSdkFsPathsHeaderCount:0) ||
+           (invocation.sdk_process && invocation.native_sdk.process_archive_image.empty()) ||
+           (invocation.sdk_memory && invocation.native_sdk.memory_archive_image.empty()) ||
+           (invocation.sdk_stdexcept && invocation.native_sdk.stdexcept_archive_image.empty()) ||
+           (invocation.sdk_worker && invocation.native_sdk.worker_archive_image.empty()) ||
+           (invocation.sdk_system_error && invocation.native_sdk.system_error_archive_image.empty()) ||
+           (invocation.sdk_fs_paths && invocation.native_sdk.fs_paths_archive_image.empty()) ||
+           (invocation.sdk_platform && invocation.native_sdk.platform_archive_image.empty()) ||
+           (invocation.sdk_functional && invocation.native_sdk.functional_archive_image.empty()) ||
+           (invocation.sdk_output && invocation.native_sdk.output_archive_image.empty()) ||
+           (invocation.sdk_cstdlib && invocation.native_sdk.cstdlib_archive_image.empty()) ||
+           (invocation.sdk_stdio && invocation.native_sdk.stdio_archive_image.empty()) ||
+           (invocation.sdk_errno && invocation.native_sdk.errno_archive_image.empty()) ||
            (invocation.sdk_network && invocation.native_sdk.network_archive_image.empty()) ||
            (invocation.sdk_system && invocation.native_sdk.system_archive_image.empty()) ||
            invocation.native_sdk.archive_image.empty())
@@ -1343,7 +1248,7 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 throw InvocationError("installed Native SDK cannot use an external system include directory");
         invocation.host_link.internal=true;
     }
-	if (invocation.inputs.empty() && invocation.module_batch.empty() && invocation.module_batch_facts.empty())
+	if (invocation.inputs.empty() && invocation.module_batch.empty() && invocation.module_batch_facts.empty() && invocation.strict_module_manifest.empty())
 		throw InvocationError("no input files");
 	configure_compile_output(invocation, assembly_output);
 	// GCC's -pthread defines _REENTRANT ahead of every -D and -U.
@@ -1384,6 +1289,49 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.system_archive,false,false,false,true});
             if(invocation.sdk_network)
                 invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.network_archive,false,false,false,false,true});
+            // Combined cstdlib has three actual providers and consumes
+            // the one shared host allocator from the following FILE archive.
+            // Its remaining errno/base dependencies follow both.
+            // The selected allocation provider must precede its actual
+            // functional exception-base and C allocator dependencies.
+            if(invocation.sdk_worker) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.worker_archive,false,false};
+                selected.sdk_worker=true;invocation.inputs.push_back(std::move(selected));
+            }
+            if(invocation.sdk_system_error) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.system_error_archive,false,false};
+                selected.sdk_system_error=true;invocation.inputs.push_back(std::move(selected));
+            }
+
+            if(invocation.sdk_fs_paths) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.fs_paths_archive,false,false};
+                selected.sdk_fs_paths=true;invocation.inputs.push_back(std::move(selected));
+            }
+
+            if(invocation.sdk_stdexcept) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.stdexcept_archive,false,false};
+                selected.sdk_stdexcept=true;invocation.inputs.push_back(std::move(selected));
+            }
+            if(invocation.sdk_memory) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.memory_archive,false,false};
+                selected.sdk_memory=true;invocation.inputs.push_back(std::move(selected));
+            }
+            if(invocation.sdk_process) {
+                Input selected{Input::Kind::Object,invocation.native_sdk.process_archive,false,false};
+                selected.sdk_process=true;invocation.inputs.push_back(std::move(selected));
+            }
+            if(invocation.sdk_platform)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.platform_archive,false,false,false,false,false,false,false,false,false,false,true});
+            if(invocation.sdk_functional)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.functional_archive,false,false,false,false,false,false,false,false,false,true});
+            if(invocation.sdk_output)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.output_archive,false,false,false,false,false,false,false,false,true});
+            if(invocation.sdk_cstdlib)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.cstdlib_archive,false,false,false,false,false,false,false,true});
+            if(invocation.sdk_stdio)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.stdio_archive,false,false,false,false,false,false,true});
+            if(invocation.sdk_errno)
+                invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.errno_archive,false,false,false,false,false,true});
             invocation.inputs.push_back({Input::Kind::Object,invocation.native_sdk.runtime_archive,false,false,true});
         }
     }
@@ -1489,6 +1437,31 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
               << " abi_stack_bytes=" << stats.select.abi_stack_bytes << " abi_sret_results=" << stats.select.abi_sret_results
               << " abi_lowered_sret_results=" << stats.select.abi_lowered_sret_results
               << " abi_result_parts=" << stats.select.abi_result_parts
+              << " unexpected_fieldwise_plans=" << lowered.unexpected_fieldwise_plans
+              << " unexpected_fieldwise_loads=" << lowered.unexpected_fieldwise_loads
+              << " unexpected_fieldwise_stores=" << lowered.unexpected_fieldwise_stores
+              << " unexpected_fieldwise_getter_reads=" << lowered.unexpected_fieldwise_getter_reads
+              << " expected_provider_plans=" << lowered.expected_provider_plans
+              << " expected_provider_returns=" << lowered.expected_provider_returns
+              << " expected_provider_stores=" << lowered.expected_provider_stores
+              << " expected_projection_plans=" << lowered.expected_projection_plans
+              << " expected_projection_reads=" << lowered.expected_projection_reads
+              << " expected_projection_layout_requests=" << lowered.expected_projection_layout_requests
+              << " expected_projection_layout_successes=" << lowered.expected_projection_layout_successes
+              << " expected_projection_attempts=" << lowered.expected_projection_attempts
+              << " expected_projection_reason=" << lowered.expected_projection_reason
+              << " expected_projection_rows=" << lowered.expected_projection_rows
+              << " expected_projection_verified=" << lowered.expected_projection_verified
+              << " expected_projection_row=" << lowered.expected_projection_row
+              << " expected_projection_layout_present=" << lowered.expected_projection_layout_present
+              << " expected_projection_layout_complete=" << lowered.expected_projection_layout_complete
+              << " expected_projection_layout_state=" << lowered.expected_projection_layout_state
+              << " expected_projection_layout_known=" << lowered.expected_projection_layout_known
+              << " expected_projection_size=" << lowered.expected_projection_size
+              << " expected_projection_align=" << lowered.expected_projection_align
+              << " expected_projection_field_known=" << lowered.expected_projection_field_known
+              << " expected_projection_field_ordinal=" << lowered.expected_projection_field_ordinal
+              << " expected_projection_field_offset_bits=" << lowered.expected_projection_field_offset_bits
               << " function_symbol_requests=" << lowered.function_symbol_requests
               << " function_symbol_hits=" << lowered.function_symbol_hits << " function_symbol_misses=" << lowered.function_symbol_misses
               << " mangled_names=" << lowered.mangled_names
@@ -1550,7 +1523,7 @@ void report_unit(const std::string& path, double front_ms, double back_ms, const
 			  << " resolutions=" << work.resolutions
 			  << " candidates=" << work.candidates << " section_bytes=" << bytes << " front_ms=" << front_ms
 			  << " lower_and_object_ms=" << back_ms << " select_ms=" << stats.select_ms
-			  << " encode_ms=" << stats.encode_ms << " peak_rss_kb=" << peak_rss_kb() << std::endl;
+			  << " encode_ms=" << stats.encode_ms << " peak_rss_kb=" << cxc::support::peak_rss_kib() << std::endl;
 #endif
 }
 
@@ -1640,7 +1613,12 @@ bool strict_result(const Invocation& invocation, const NativeStrictReport& repor
 // and actual lowering is a rejection, not an empty successful report.
 using StrictObjectRegions = std::unordered_map<uint32_t,std::vector<cxc::gpu_compile::LowirObjectFieldRegion>>;
 using StrictMutableRegions=std::unordered_map<uint32_t,cxc::gpu_compile::LowirMutableAliases>;
-using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<lowir::InstId>>;
+struct StrictIntegerOperation {
+    lowir::InstId instruction;
+    lowir::SlotId enum_record_slot=lowir::kNoId;
+    bool mixed_nested_enum=false;
+};
+using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<StrictIntegerOperation>>;
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
     NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions, const sema::NativeStrictSummarySet* summary=nullptr)
 {
@@ -1669,7 +1647,29 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         return;
     }
     report.validated_lowir = true;
+    LowirTlsRegions tls_regions;
+    std::unordered_map<uint32_t,std::pair<std::size_t,std::size_t>> tls_counts;
+    std::unordered_map<uint32_t,uint32_t> tls_function_symbols;
+    for(const auto& tls:report.tls_identities)
+        tls_regions.emplace(tls.symbol,lowir::Type::scalar(tls.unsigned_value?lowir::TypeKind::U32:lowir::TypeKind::I32));
+    if(!tls_regions.empty())
+        for(uint32_t i=0;i<program.symbols.size();++i)
+            if(program.symbols[i].kind==lowir::SymbolKind::FunctionDefinition)
+                tls_function_symbols.emplace(program.symbols[i].detail,i);
     LowirBorrowContracts borrow_contracts;
+    const LowirMutableBoolSymbols direct_mutable(report.mutable_bool_symbols.begin(),report.mutable_bool_symbols.end());
+    const bool direct_mutable_mode=!direct_mutable.empty();
+    const LowirArrayViewSymbols direct_array_views(report.array_view_symbols.begin(),report.array_view_symbols.end());
+    const bool direct_array_mode=!direct_array_views.empty();
+    std::vector<std::array<uint32_t,3>> actual_array_view_calls;
+    std::vector<std::pair<uint32_t,uint32_t>> actual_array_view_reads;
+    if(direct_array_mode&&(summary||direct_mutable_mode||!tls_regions.empty()||direct_array_views.size()!=report.array_view_parameter_checks)) {
+        report.findings.push_back(location({},"CXN0001","readonly byte view requires distinct same-TU scope",true));return;
+    }
+    std::vector<std::array<uint32_t,3>> actual_mutable_bool_calls;
+    if(direct_mutable_mode&&(summary||!tls_regions.empty()||direct_mutable.size()!=report.mutable_bool_parameter_checks)) {
+        report.findings.push_back(location({},"CXN0001","mutable bool proof requires distinct same-TU scalar context",true));return;
+    }
     std::unordered_map<uint32_t,uint32_t> borrow_symbols;
     std::unordered_set<uint64_t> source_edges;
     if(summary) {
@@ -1686,6 +1686,28 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             }
         }
         for(const auto& e:summary->edges)source_edges.insert((uint64_t(e.caller)<<32)|e.callee);
+    } else if(direct_mutable_mode||direct_array_mode) {
+        // The actual checked source ABI identities are the only admitted
+        // pointer contract. Other functions retain scalar value arguments.
+        for(const auto& abi:report.abi_source_symbols) {
+            if(abi.symbol>=program.symbols.size()) {report.findings.push_back(location({},"CXN0001","missing actual mutable bool source symbol",true));return;}
+            const auto& sym=program.symbols[abi.symbol];
+            if(sym.kind!=lowir::SymbolKind::FunctionDefinition||sym.detail>=program.functions.size()||
+               !program.functions[sym.detail].body||!borrow_symbols.emplace(sym.detail,abi.symbol).second) {
+                report.findings.push_back(location({},"CXN0001","mutable bool context lacks distinct actual function body",true));return;
+            }
+            const auto n=program.functions[sym.detail].body->parameter_count;
+            std::vector<lowir::Type> types(n,lowir::Type::scalar(lowir::TypeKind::Void));
+            if(direct_mutable.count(abi.symbol)) {
+                if(n!=1) {report.findings.push_back(location({},"CXN0001","mutable bool actual body lacks sole parameter",true));return;}
+                types[0]=lowir::Type::scalar(lowir::TypeKind::U8);
+            }
+            if(direct_array_views.count(abi.symbol)) {
+                if(n!=2) {report.findings.push_back(location({},"CXN0001","readonly byte view actual body lacks exact parameter arity",true));return;}
+                types[0]=lowir::Type::object(4,0);
+            }
+            borrow_contracts.emplace(abi.symbol,std::move(types));
+        }
     }
     std::size_t work_budget = 1u << 20;
     const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
@@ -1699,6 +1721,18 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             continue;
         }
         const auto& body = *function.body;
+        if(report.provisional_runtime&&index==report.provisional_function_index) {
+            report.provisional_lowir=check_native_allocation_lifetime_lowir(program,report.provisional_allocation);
+            if(!report.provisional_lowir.covered()||report.provisional_lowir.extent!=report.provisional_extent) {
+                report.findings.push_back(location(function.location,"CXN0001",
+                    "unsupported provisional allocation Lowered lifetime: "+report.provisional_lowir.unsupported,true));
+                continue;
+            }
+            ++report.initialized_functions;
+            // Distinct actual allocation proof counters, not fabricated
+            // scalar partition cells/nodes; other bodies use existing CFG.
+            continue;
+        }
         // Bound the materialized partition graph *before* constructing it.
         // One seed per graph, and at most one node per physical instruction.
         const auto found=objects.find(index);
@@ -1728,8 +1762,12 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         static const LowirMutableAliases no_mutable;
         const auto m=mutable_regions.find(index);
         const auto& aliases=m==mutable_regions.end()?no_mutable:m->second;
-        const auto graphs = summary ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases) :
-             lower_closed_lexical_slot_init_partitions(body,regions,aliases);
+        if((direct_mutable_mode||direct_array_mode)&&!borrow_symbols.count(index)) {
+            report.findings.push_back(location(function.location,"CXN0001","missing actual source identity for mutable bool context",true));return;
+        }
+        const auto graphs = summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
+             direct_mutable_mode?&direct_mutable:nullptr,direct_array_mode?&direct_array_views:nullptr) :
+             lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
         if (!graphs.supported()) {
             const auto loc = graphs.unsupported_inst < body.instructions.size()
                 ? body.location_of(body.instructions[graphs.unsupported_inst]) : function.location;
@@ -1737,10 +1775,35 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 "unsupported native initialization coverage: " + graphs.unsupported, true));
             continue;
         }
+        if(direct_mutable_mode) {
+            for(const auto& [callee,owner]:graphs.mutable_bool_calls)
+                actual_mutable_bool_calls.push_back({borrow_symbols.at(index),callee,owner});
+            report.mutable_bool_lowir_calls+=graphs.mutable_bool_calls.size();
+            report.mutable_bool_lowir_reads+=graphs.mutable_bool_reads;
+            report.mutable_bool_lowir_writes+=graphs.mutable_bool_writes;
+        }
+        if(direct_array_mode) {
+            for(const auto& [callee,owner]:graphs.array_view_calls)actual_array_view_calls.push_back({borrow_symbols.at(index),callee,owner});
+            for(auto offset:graphs.array_view_read_offsets)actual_array_view_reads.emplace_back(borrow_symbols.at(index),offset);
+            report.array_view_lowir_calls+=graphs.array_view_calls.size();
+            report.array_view_lowir_reads+=graphs.array_view_read_offsets.size();
+            report.array_view_owner_cells+=graphs.array_view_owner_cells;
+        }
+        report.tls_address_checks+=graphs.tls_addresses;
+        for(const auto& [sym,use]:graphs.tls_uses) {
+            const auto fn=tls_function_symbols.find(index);
+            if(fn==tls_function_symbols.end()) {
+                report.findings.push_back(location(function.location,"CXN0001","private TLS access has no checked function identity",true));return;
+            }
+            report.tls_uses.push_back({fn->second,sym,use.first,use.second});
+            auto& count=tls_counts[sym];count.first+=use.first;count.second+=use.second;
+            report.tls_lowir_reads+=use.first;report.tls_lowir_writes+=use.second;
+        }
         report.closed_alias_reads += graphs.closed_alias_reads;
         report.mutable_alias_writes+=graphs.mutable_alias_writes;
         report.object_memory_regions += graphs.object_regions;
         report.object_field_reads += graphs.object_field_reads;
+        report.mixed_union_nested_projections += graphs.mixed_nested_projections;
         report.object_field_writes += graphs.object_field_writes;
         report.cfg_blocks += body.layout.size();
         // Each partition has an identical physical node mapping, with
@@ -1784,19 +1847,72 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
     }
+    if(direct_mutable_mode) {
+        std::vector<std::array<uint32_t,3>> expected;
+        std::unordered_set<uint32_t> called;
+        for(const auto& e:report.mutable_bool_calls) {
+            expected.push_back({e.caller,e.callee,e.owner});called.insert(e.callee);
+        }
+        std::sort(expected.begin(),expected.end());std::sort(actual_mutable_bool_calls.begin(),actual_mutable_bool_calls.end());
+        if(expected!=actual_mutable_bool_calls||called!=direct_mutable||
+           report.mutable_bool_read_checks!=report.mutable_bool_lowir_reads||
+           report.mutable_bool_write_checks!=report.mutable_bool_lowir_writes)
+            report.findings.push_back(location({},"CXN0001","actual mutable bool call/owner/read/write identity differs from checked source",true));
+    }
+    if(direct_array_mode) {
+        std::vector<std::array<uint32_t,3>> expected;
+        std::unordered_set<uint32_t> called;
+        for(const auto& e:report.array_view_calls) {expected.push_back({e.caller,e.callee,e.owner});called.insert(e.callee);}
+        auto expected_reads=report.array_view_reads;
+        std::sort(expected.begin(),expected.end());std::sort(actual_array_view_calls.begin(),actual_array_view_calls.end());
+        std::sort(expected_reads.begin(),expected_reads.end());std::sort(actual_array_view_reads.begin(),actual_array_view_reads.end());
+        if(expected!=actual_array_view_calls||expected_reads!=actual_array_view_reads||called!=direct_array_views)
+            report.findings.push_back(location({},"CXN0001","actual readonly byte view call/owner/byte offset differs from checked source",true));
+    }
+    for(const auto& tls:report.tls_identities)
+        if(tls_counts[tls.symbol]!=std::make_pair(tls.reads,tls.writes))
+            report.findings.push_back(location({},"CXN0001","actual LowIR private TLS access counts disagree with checked source identity",true));
     if (report.initialized_functions != report.functions || report.functions == 0)
         report.findings.push_back(location({}, "CXN0001",
             "Native Strict requires complete source and lowered-function coverage", true));
 }
 
 void check_strict_integer_functions(const lowir::Program& program,const std::string& path,
-    NativeStrictReport& report,const StrictIntegerFunctions& functions)
+    NativeStrictReport& report,const StrictIntegerFunctions& functions,const StrictObjectRegions& objects)
 {
     uint64_t budget=1u<<20;
     for(uint32_t i=0;i<program.functions.size();++i)if(functions.count(i)) {
         const auto& f=program.functions[i];++report.integer_rule_functions;
         if(!f.body) {report.findings.push_back({"CXN0001","missing actual integer rule function",path,0,0,true});return;}
-        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget);
+        const auto& operations=functions.at(i);
+        std::unordered_set<lowir::InstId> selected;
+        std::unordered_map<lowir::InstId,lowir::SlotId> enum_records;
+        std::unordered_set<lowir::InstId> mixed_nested_enums;
+        for(const auto& op:operations) {
+            if(!selected.insert(op.instruction).second) {
+                report.findings.push_back({"CXN0001","duplicate actual integer operation",path,0,0,true});return;
+            }
+            if(op.enum_record_slot==lowir::kNoId)continue;
+            const auto region=objects.find(i);
+            // Reconcile with the independently checked source/LowerIR region
+            // table AFTER complete initialization/alias proof succeeded.
+            size_t matches=0;
+            if(region!=objects.end())for(const auto& cell:region->second)
+                if(cell.slot==op.enum_record_slot&&cell.byte_offset==0&&!cell.array_element&&
+                   cell.type==lowir::Type::scalar(lowir::TypeKind::U8)&&cell.mixed_nested==op.mixed_nested_enum)++matches;
+            if(matches!=1||!enum_records.emplace(op.instruction,op.enum_record_slot).second) {
+                report.findings.push_back({"CXN0001","enum comparison lacks exact checked local byte region",path,0,0,true});return;
+            }
+            if(op.mixed_nested_enum)mixed_nested_enums.insert(op.instruction);
+        }
+        auto r=cxc::gpu_compile::check_native_integer_rules(*f.body,budget,&selected,&enum_records,&mixed_nested_enums);
+        report.wide_lowir_comparisons+=r.wide_comparisons;report.wide_lowir_subtractions+=r.wide_subtractions;
+        report.wide_lowir_narrowings+=r.wide_narrowings;report.wide_narrow_guard_edges+=r.wide_narrow_guard_edges;
+        report.wide_lowir_additions+=r.wide_additions;report.wide_addition_guard_edges+=r.wide_addition_guard_edges;
+        report.enum_lowir_comparisons+=r.enum_comparisons;
+        report.wide_range_lowir_additions+=r.wide_range_additions;report.wide_range_guard_edges+=r.wide_range_guard_edges;
+        report.wide_signed_lowir_comparisons+=r.wide_signed_comparisons;report.wide_signed_lowir_narrowings+=r.wide_signed_narrowings;
+        report.wide_signed_lowir_literal_negations+=r.wide_signed_literal_negations;report.wide_signed_guard_edges+=r.wide_signed_guard_edges;
         budget-=r.work_steps;
         report.integer_rule_checks+=r.checks;report.integer_rule_proved+=r.proved;
         report.integer_rule_work_steps+=r.work_steps;report.integer_rule_state_cells+=r.state_cells;
@@ -1807,7 +1923,8 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         }
         if(r.findings.empty()){
             const std::unordered_set<lowir::InstId> proved(r.proved_instructions.begin(),r.proved_instructions.end());
-            for(const auto id:functions.at(i))if(!proved.count(id)) {
+            for(const auto& op:operations)if(!proved.count(op.instruction)) {
+                const auto id=op.instruction;
                 const auto loc=id<f.body->instructions.size()?f.body->location_of(f.body->instructions[id]):f.location;
                 const auto file=loc.file&&loc.file<program.names.size()?std::string(program.spelling(loc.file)):path;
                 report.findings.push_back({"CXN0001","typed integer candidate lacks actual proved physical operation",file,loc.line,loc.column,true});
@@ -1816,11 +1933,39 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
         }
         if(report.findings.size()>=64)return;
     }
+    if(report.wide_comparisons!=report.wide_lowir_comparisons||
+       report.wide_subtractions!=report.wide_lowir_subtractions||
+       report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions||
+       report.enum_comparison_checks!=report.enum_lowir_comparisons||
+       report.wide_range_additions!=report.wide_range_lowir_additions||
+       report.wide_signed_comparisons!=report.wide_signed_lowir_comparisons||report.wide_signed_narrowings!=report.wide_signed_lowir_narrowings||
+       report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
+        report.findings.push_back({"CXN0001","actual LP64 comparison/subtraction/narrowing/addition proof differs from typed source operations",path,0,0,true});
 }
+// Diagnostic-only numeric witness; no semantic entity survives lower_source.
+struct ExpectedProviderSelectionProbe {
+    lowir::SymbolId layout=lowir::kNoId;
+    std::array<uint64_t,6> values{};
+    std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
+    cxc::gpu_compile::NativeProgramUnitSites sites;
+};
+// A false return is still a refusal. Only this internal source-only
+// disposition allows the next actual input to be inspected.
+struct GroupedExpectedSourceCollection {
+    bool provider_pending=false,caller_attempted=false,caller_source_checked=false;
+    unsigned lowered_units=0;
+    bool candidate_eligible=false,candidate_attempted=false;
+    const char* candidate_failure="no-candidate";
+    std::array<cxc::gpu_compile::NativeProgramSourceUnitCapture,2> captures{};
+    std::array<NativeProgramGroupedPending,2> pending{};
+};
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
-	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
+	double& front_ms, cxc::support::PhaseMark start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
-    StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr)
+    StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr,
+    std::optional<ExpectedProviderSelectionProbe>* selection_probe=nullptr,
+    GroupedExpectedSourceCollection* expected_collection=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -1870,11 +2015,64 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                 cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr);
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
         syntax::ModuleIntentDocument provider_document;
-        const bool provider=invocation.module_result!=nullptr;
-        const bool importer=invocation.module_import_result!=nullptr;
-        const bool parsed=provider?unit.parse_module_provider(provider_document,invocation.module_provider):
+        auto* group=invocation.module_program;
+        auto* program_unit=group?group->unit(path):nullptr;
+        if(group&&!program_unit)throw InvocationError("missing Strict module program source identity");
+        NativeModuleBmi program_bmi;
+        NativeModuleImportPlan program_import;
+        std::vector<NativeModuleImportMapping> program_mappings;
+        auto* module_result=program_unit&&program_unit->provider?&program_bmi:invocation.module_result;
+        auto* module_import_result=program_unit&&!program_unit->imports.empty()?&program_import:invocation.module_import_result;
+        const auto& module_provider=program_unit?program_unit->module:invocation.module_provider;
+        if(program_unit)
+            for(const auto& name:program_unit->imports)program_mappings.push_back({name,group->sources_by_module.at(name)});
+        const auto& module_imports=group?program_mappings:invocation.module_imports;
+        const auto* module_registry=group?&group->registry:invocation.batch_registry;
+        // The summary's admission set is valid only while the graph is
+        // live. Independent providers have an empty set; actual dependent
+        // providers and consumers get only their exact imported bindings.
+        std::unordered_set<const sema::FunctionEntity*> imported_entities,support_entities,used_support_entities;
+        struct ModuleBindingGuard {
+            sema::NativeStrictSummarySet* summary;
+            const std::unordered_set<const sema::FunctionEntity*>* previous;
+            ~ModuleBindingGuard(){if(summary)summary->admitted_module_bindings=previous;}
+        } binding_guard{group?invocation.ownership:nullptr,invocation.ownership?invocation.ownership->admitted_module_bindings:nullptr};
+        if(group) {
+            if(!invocation.ownership)throw InvocationError("Strict module program needs a live source summary");
+            invocation.ownership->admitted_module_bindings=&imported_entities;
+        }
+        const bool provider=module_result!=nullptr;
+        const bool importer=module_import_result!=nullptr;
+        syntax::OrdinaryModuleGraph ordinary_syntax;
+        auto* ordinary=invocation.ordinary_action;
+        if(invocation.ordinary_module) {
+            if(!ordinary)throw InvocationError("missing ordinary module output transaction");
+            ordinary->edition=options.cxx_edition;
+            ordinary->exceptions=options.modes.exceptions;
+            std::string error;
+            if(!ordinary->load(invocation.module_imports,ordinary_syntax,module_provider,path,
+                               invocation.dependency_facts_result,error))throw InvocationError(error);
+        }
+        const bool parsed=ordinary?unit.parse_ordinary_graph(ordinary_syntax,options,invocation.dependency_facts_result,
+                                  invocation.diagnostic_result,&NativeDiagnosticReport::observe):
+                          provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
+        if(!invocation.program_facts_output.empty()) {
+            for(const auto& header:unit.dependency_headers(true))
+                if(cxc::gpu_compile::same_compile_facts_path(header,invocation.output)||
+                   cxc::gpu_compile::same_compile_facts_path(header,invocation.program_facts_output)) {
+                    std::cerr<<"ERROR: program facts output aliases a selected header\n";return false;
+                }
+        }
         if(!invocation.report_original_outputs.empty()) {
+            if(ordinary)for(const auto& node:ordinary_syntax.units)for(const auto& output:invocation.report_original_outputs) {
+                if(output.empty())continue;
+                const auto aliases=[&](const auto& source){return cxc::gpu_compile::same_compile_facts_path(source,output);};
+                if(aliases(node.source)||std::any_of(node.headers.begin(),node.headers.end(),aliases)) {
+                    if(invocation.report_alias_invalid)*invocation.report_alias_invalid=true;
+                    throw InvocationError("ordinary module output aliases a source or included declaration");
+                }
+            }
             for(const auto& header:unit.dependency_headers(true))for(const auto& output:invocation.report_original_outputs)
                 if(!output.empty()&&cxc::gpu_compile::same_compile_facts_path(header,output)) {
                     if(invocation.report_alias_invalid)*invocation.report_alias_invalid=true;
@@ -1899,22 +2097,25 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			std::cerr << "ERROR: " << unit.error() << std::endl;
 			return false;
 		}
+        if(program_unit&&program_unit->support&&!unit.dependency_headers(true).empty()) {
+            std::cerr<<"ERROR: Strict module support source does not admit included declarations\n";return false;
+        }
         if(importer) {
             uint32_t location;std::string error;
-            if(!load_native_module_imports(provider_document,invocation.module_imports,options.cxx_edition,
-                 *invocation.module_import_result,location,error,invocation.batch_registry)) {
+            if(!load_native_module_imports(provider_document,module_imports,options.cxx_edition,
+                 *module_import_result,location,error,module_registry)) {
                 std::cerr<<"ERROR: "<<unit.describe(location,error.c_str())<<'\n';
                 record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
         }
 		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
-		graph.names.reserve(unit.counters().bindings+(importer?invocation.module_import_result->specs.size():0));
+		graph.names.reserve(unit.counters().bindings+(importer?module_import_result->specs.size():0));
 		sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
 		analyzer.set_source_language(options);
 		analyzer.set_atomics_enabled(options.atomics_enabled);
 		if (options.language == SourceLanguage::Cxx)
 			analyzer.set_number_dialect(options.literals);
-		analyzer.set_hosted(options.hosted);
+		analyzer.set_hosted(options.driver_language());
 		analyzer.set_host_objects(lowering.host_objects());
 		analyzer.set_cxx_edition(options.cxx_edition, options.diagnose_cxx_extensions());
 		analyzer.set_exceptions(options.modes.exceptions);
@@ -1923,12 +2124,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		analyzer.set_source_positions(&unit.positions());
         // Keep the actual call-event sink and imported bindings alive
         // through lowering, while the semantic graph and AST are alive.
+        sema::OrdinaryModuleAnalysis ordinary_analysis(ordinary_syntax);
+        if(ordinary)analyzer.observe_ordinary_module(ordinary_analysis);
         std::vector<sema::NativeModuleImportBinding> module_bindings;
         std::vector<sema::NativeModuleImportCall> module_calls;
 		try
 		{
             if(importer) {
-                auto& plan=*invocation.module_import_result;
+                auto& plan=*module_import_result;
                 analyzer.analyze(unit.tree(),&plan.specs,&module_bindings,&module_calls);
                 plan.semantic=sema::CheckNativeModuleImport(module_bindings,module_calls,graph,options.cxx_edition);
                 if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records) {
@@ -1938,12 +2141,39 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     return false;
                 }
+                if(group)for(const auto& binding:module_bindings)
+                    imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
             } else analyzer.analyze(unit.tree());
+            if(ordinary) {
+                std::string error;
+                if(!ordinary->check(ordinary_analysis.interfaces,error)) {
+                    std::cerr<<"ERROR: "<<error<<'\n';
+                    record_native_diagnostic(invocation,"semantic",error);return false;
+                }
+            }
+            if(program_unit&&program_unit->provider&&group->source_groups) {
+                auto& own=*invocation.ownership;
+                for(const auto& entry:provider_document.declarations) {
+                    const auto* f=sema::NativeModuleSupportDeclaration(entry,graph);
+                    if(!f)continue;
+                    std::string name;sema::NativeStrictSummarySet::Signature sig;
+                    sema::NativeStrictSummarySet::external_name(*f,graph,name);
+                    const auto found=own.external.find(name);
+                    const auto* prior=found==own.external.end()?nullptr:&own.functions[found->second];
+                    if(!prior||prior->unit>=own.units||prior->unit>=group->units.size()||
+                       !group->units[prior->unit].support||group->units[prior->unit].package!=program_unit->package||
+                       !sema::NativeStrictSummarySet::signature(*f,sig)||sig!=prior->signature||
+                       !support_entities.insert(f).second||!imported_entities.insert(f).second) {
+                        const auto* why="Strict module provider support declaration has no matching prior same-package definition";
+                        std::cerr<<"ERROR: "<<unit.describe(entry.declaration->location,why)<<'\n';return false;
+                    }
+                }
+            }
             if(invocation.typed_facts_result) {
                 std::vector<sema::NativeTypedImport> imports;
                 std::vector<sema::NativeTypedImportOrigin> origins;
                 if(importer) {
-                    auto& plan=*invocation.module_import_result;
+                    auto& plan=*module_import_result;
                     std::unordered_map<const NativeModuleBmiRecord*,std::string> modules;
                     for(const auto& m:plan.modules) {
                         imports.push_back({m.name,m.path});
@@ -1956,20 +2186,110 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                 }
                 auto& facts=*invocation.typed_facts_result;
-                if(!facts.collect(unit,path,options.cxx_edition,invocation.native_strict,imports,origins)) {
+                if(!facts.collect(unit,path,options.cxx_edition,invocation.native_strict,imports,origins,&graph)) {
                     std::cerr<<"ERROR: "<<facts.error<<'\n';record_native_diagnostic(invocation,"semantic",facts.error);
                     return false;
                 }
             }
-            std::vector<const sema::FunctionEntity*> checked_functions;
+            sema::NativeAllocationSourceIdentity provisional_source;
+            std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<sema::NativeStrictCallEdge> static_member_calls;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
+            std::vector<sema::NativeStrictTlsIdentity> checked_tls;
             std::vector<sema::NativeStrictMutableReferenceIdentity> mutable_references;
+            std::vector<sema::NativeStrictMutableBoolParameter> mutable_bool_parameters;
+            std::vector<sema::NativeStrictMutableBoolCall> mutable_bool_calls;
+            std::vector<sema::NativeStrictEnumParameter> enum_parameters;
+            std::vector<sema::NativeStrictArrayViewParameter> array_view_parameters;
+            std::vector<sema::NativeStrictArrayViewCall> array_view_calls;
+            std::vector<sema::NativeStrictArrayViewRead> array_view_reads;
             std::vector<const sema::FunctionEntity*> arithmetic_functions;
             std::unordered_set<const sema::VariableEntity*> selected_loan_slots;
             std::vector<sema::NativeStrictIntegerCandidate> integer_candidates;
             std::unordered_set<const syntax::Expr*> selected_integer_candidates;
             std::vector<sema::NativeStrictCallEdge> ownership_edges;
+            std::optional<sema::NativeStrictUnexpectedPlan> unexpected_plan;
+            std::optional<sema::NativeExpectedProjectionPlan> expected_projection;
+            std::optional<sema::NativeExpectedProviderPlan> expected_provider;
+            sema::NativeExpectedLayoutSource expected_layout;
+            std::optional<sema::NativeStrictExpectedProviderSource> expected_provider_probe;
+            cxc::gpu_compile::NativeProgramUnitSites expected_provider_probe_sites;
+            // A real ordinary Native optimization only for the exact
+            // observed local shape. No instrumentation-dependent codegen,
+            // no Strict scope bypass. Unrelated units skip this pass.
+            if(!strict&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               sema::MayObserveUnexpectedLocalSource(unit.tree(),graph)) {
+                auto local=sema::CheckNativeStrictScope(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                    graph,options.cxx_edition,analyzer);
+                if(local.unexpected_source_enrollments==1&&local.unexpected_local_plans.size()==1)
+                    unexpected_plan=local.unexpected_local_plans[0];
+            }
+            // Ordinary selected route only. No Strict enrollment claim or
+            // instrumentation-dependent behavior; still use actual calls
+            // and normal cleanup, including the external result provider.
+            if(!strict&&!unexpected_plan&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               !graph.expected_primary_constraint_observations.rows().empty()) {
+                sema::NativeExpectedProjectionPlan exact;
+                sema::NativeExpectedProjectionDiagnostic diagnostic;
+                auto& observed=lowering.counters();
+                const auto actual_layout=[&](const sema::Type* type,uint64_t& size,uint64_t& alignment) {
+                    ++observed.expected_projection_layout_requests;
+                    const bool ok=analyzer.object_layout(type,size,alignment);
+                    if(ok)++observed.expected_projection_layout_successes;
+                    return ok;
+                };
+                const bool planned=sema::BuildNativeExpectedProjectionPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact,diagnostic,actual_layout);
+                if(planned)expected_projection=exact;
+                ++observed.expected_projection_attempts;
+                // The first actual rejected plan alone is a sparse diagnostic,
+                // not a sum of unrelated graph identities or layout values.
+                if(!planned&&!observed.expected_projection_reason) {
+                    observed.expected_projection_reason=uint32_t(diagnostic.reason);
+                    observed.expected_projection_rows=diagnostic.rows;
+                    observed.expected_projection_verified=diagnostic.verified;
+                    observed.expected_projection_row=diagnostic.row;
+                    observed.expected_projection_layout_present=diagnostic.layout_present;
+                    observed.expected_projection_layout_complete=diagnostic.layout_complete;
+                    observed.expected_projection_layout_state=diagnostic.layout_state;
+                    observed.expected_projection_layout_known=diagnostic.layout_known;
+                    observed.expected_projection_size=diagnostic.size;
+                    observed.expected_projection_align=diagnostic.align;
+                    observed.expected_projection_field_known=diagnostic.field_known;
+                    observed.expected_projection_field_ordinal=diagnostic.field_ordinal;
+                    observed.expected_projection_field_offset_bits=diagnostic.field_offset_bits;
+                }
+            }
+            // Exact separate ordinary provider plan; genuine selected
+            // CTAD evidence is the cheap gate. No Strict or alternate
+            // exception/ABI route is admitted by this per-site transfer.
+            if(!strict&&!unexpected_plan&&!expected_projection&&!importer&&!program_unit&&!invocation.syntax_only&&
+               lowering.object_mode()&&!lowering.host_objects()&&!lowering.exceptions()&&
+               options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+               invocation.c_environment==CEnvironment::Freestanding&&
+               !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+               options.target==target_model::Target::Linux&&
+               target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+               graph.unexpected_guide_observations.selection_count()) {
+                sema::NativeExpectedProviderPlan exact;
+                if(sema::BuildNativeExpectedProviderPlan(unit.tree(),graph,unit.builtin_begin(),unit.builtin_end(),exact)) {
+                    expected_provider=exact;
+                    if(program_sites&&!strict)
+                        expected_layout=sema::ObserveNativeExpectedProviderLayout(unit.tree(),graph,exact);
+                }
+            }
             if (strict) {
                 // Check all physically selected headers, even if their
                 // declarations become inactive, before publishing sidecars.
@@ -1987,18 +2307,193 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                          cxc::gpu_compile::same_compile_facts_path(header,side_dependencies_path(invocation,path))))
                         throw InvocationError("Native Strict output is the same as a selected header");
                 }
-                auto result = sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership);
+                sema::NativeStrictGroupedDeclarationObservation grouped_declarations;
+                sema::NativeStrictGroupedCandidateSource candidate_source;
+                const bool grouped_declaration_scope=invocation.strict_program&&invocation.ownership&&
+                    !invocation.module_program&&invocation.inputs.size()==2&&!invocation.provisional_runtime&&
+                    !importer&&!program_unit&&!invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
+                    options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                    invocation.c_environment==CEnvironment::Freestanding&&!invocation.native_sdk.root.empty()&&
+                    invocation.native_sdk.freestanding_headers_selected&&options.target==target_model::Target::Linux&&
+                    target_model::describe(options.target).architecture==target_model::Architecture::X86_64;
+                auto result = grouped_declaration_scope?
+                    sema::CheckNativeStrictGroupedDeclarations(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                        graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations,
+                        expected_collection&&expected_collection->candidate_eligible&&!options.modes.exceptions?&candidate_source:nullptr):
+                    sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
+                        invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                strict->grouped_expected_provider_declaration_witnesses+=grouped_declarations.provider_witnesses;
+                strict->grouped_expected_caller_declaration_witnesses+=grouped_declarations.caller_witnesses;
+                strict->grouped_expected_enum_declarations+=grouped_declarations.enum_declarations;
+                strict->grouped_expected_enum_enumerators+=grouped_declarations.enumerators;
+                strict->grouped_expected_record_declarations+=grouped_declarations.record_declarations;
+                strict->grouped_expected_record_fields+=grouped_declarations.record_fields;
+                strict->grouped_expected_record_bytes+=grouped_declarations.record_bytes;
+                strict->grouped_independent_record_declarations+=grouped_declarations.independent_records;
+                strict->grouped_independent_record_fields+=grouped_declarations.independent_fields;
+                strict->grouped_independent_record_bytes+=grouped_declarations.independent_bytes;
+                strict->grouped_inert_template_declarations+=grouped_declarations.inert_templates;
+                strict->grouped_inert_alias_declarations+=grouped_declarations.inert_aliases;
+                strict->grouped_expected_provider_storage_declarations+=grouped_declarations.provider_storage_declarations;
+                strict->grouped_expected_provider_storage_members+=grouped_declarations.provider_storage_members;
+                strict->grouped_expected_provider_unexpected_primaries+=grouped_declarations.provider_unexpected_primaries;
+                strict->grouped_expected_provider_unexpected_guides+=grouped_declarations.provider_unexpected_guides;
+                strict->grouped_expected_provider_unexpected_selections+=grouped_declarations.provider_unexpected_selections;
+                strict->grouped_expected_provider_primary_declarations+=grouped_declarations.provider_primary_declarations;
+                strict->grouped_expected_provider_primary_constraints+=grouped_declarations.provider_primary_constraints;
+                strict->grouped_expected_provider_void_forward_observed+=grouped_declarations.provider_void_forward_observed;
+                strict->grouped_expected_provider_void_forward_declarations+=grouped_declarations.provider_void_forward_declarations;
+                strict->grouped_expected_provider_declaration_aliases+=grouped_declarations.provider_declaration_aliases;
+                strict->grouped_expected_provider_alias_prototypes+=grouped_declarations.provider_alias_prototypes;
+                strict->grouped_expected_provider_identity_assertions+=grouped_declarations.provider_identity_assertions;
+                strict->grouped_expected_provider_layout_objects+=grouped_declarations.provider_layout_objects;
+                strict->grouped_expected_provider_layout_queries+=grouped_declarations.provider_layout_queries;
+                strict->grouped_expected_caller_storage_declarations+=grouped_declarations.caller_storage_declarations;
+                strict->grouped_expected_caller_storage_members+=grouped_declarations.caller_storage_members;
+                strict->grouped_expected_caller_unexpected_primaries+=grouped_declarations.caller_unexpected_primaries;
+                strict->grouped_expected_caller_unexpected_guides+=grouped_declarations.caller_unexpected_guides;
+                strict->grouped_expected_caller_unexpected_selections+=grouped_declarations.caller_unexpected_selections;
+                strict->grouped_expected_caller_primary_declarations+=grouped_declarations.caller_primary_declarations;
+                strict->grouped_expected_caller_primary_constraints+=grouped_declarations.caller_primary_constraints;
+                strict->grouped_expected_caller_void_forward_observed+=grouped_declarations.caller_void_forward_observed;
+                strict->grouped_expected_caller_void_forward_declarations+=grouped_declarations.caller_void_forward_declarations;
+                strict->grouped_expected_caller_declaration_aliases+=grouped_declarations.caller_declaration_aliases;
+                strict->grouped_expected_caller_alias_prototypes+=grouped_declarations.caller_alias_prototypes;
+                const auto& caller_source=grouped_declarations.caller_source;
+                if(caller_source.status!=sema::NativeStrictGroupedSourceStatus::NotApplicable) {
+                    if(strict->grouped_expected_caller_source_status!="not-applicable")
+                        throw InvocationError("duplicate grouped expected caller source role");
+                    strict->grouped_expected_caller_source_status=
+                        caller_source.status==sema::NativeStrictGroupedSourceStatus::VerifiedPending?"verified-pending":"refused";
+                    strict->grouped_expected_caller_source_failure=caller_source.failure?caller_source.failure:"";
+                    strict->grouped_expected_caller_source_demand_observed=caller_source.demand_observed;
+                    strict->grouped_expected_caller_source_definitions=caller_source.definitions;
+                    strict->grouped_expected_caller_source_roles=caller_source.roles;
+                    strict->grouped_expected_caller_source_external_providers=caller_source.external_providers;
+                    strict->grouped_expected_caller_source_root_demands=caller_source.root_demands;
+                    strict->grouped_expected_caller_source_member_demands=caller_source.member_demands;
+                    strict->grouped_expected_caller_source_distinct_demands=caller_source.distinct_demands;
+                    strict->grouped_expected_caller_source_lists=caller_source.lists;
+                    strict->grouped_expected_caller_source_guard_trap_edges=caller_source.guard_trap_edges;
+                    strict->grouped_expected_caller_source_functions=caller_source.functions;
+                    strict->grouped_expected_caller_source_owners=caller_source.owners;
+                    strict->grouped_expected_caller_source_guards=caller_source.guards;
+                    strict->grouped_expected_caller_source_reads=caller_source.reads;
+                    strict->grouped_expected_caller_source_returns=caller_source.returns;
+                    strict->grouped_expected_caller_source_pending_rows=caller_source.pending_rows;
+                }
+                const auto& provider_source=grouped_declarations.provider_source;
+                if(provider_source.status!=sema::NativeStrictGroupedSourceStatus::NotApplicable) {
+                    if(strict->grouped_expected_provider_source_status!="not-applicable") {
+                        if(!expected_collection||!expected_collection->caller_attempted)
+                            throw InvocationError("duplicate grouped expected provider source role");
+                        result.findings.push_back({"CXN0001","second grouped expected diagnostic source has provider role, not caller",kNoLocation,true});
+                    }else {
+                        strict->grouped_expected_provider_source_status=
+                            provider_source.status==sema::NativeStrictGroupedSourceStatus::VerifiedPending?
+                            "verified-pending":"refused";
+                        strict->grouped_expected_provider_source_failure=provider_source.failure?provider_source.failure:"";
+                        strict->grouped_expected_provider_source_demand_observed=provider_source.demand_observed;
+                        strict->grouped_expected_provider_source_definitions=provider_source.definitions;
+                        strict->grouped_expected_provider_source_roles=provider_source.roles;
+                        strict->grouped_expected_provider_source_external_providers=provider_source.external_providers;
+                        strict->grouped_expected_provider_source_root_demands=provider_source.root_demands;
+                        strict->grouped_expected_provider_source_member_demands=provider_source.member_demands;
+                        strict->grouped_expected_provider_source_distinct_demands=provider_source.distinct_demands;
+                        strict->grouped_expected_provider_source_lists=provider_source.lists;
+                        strict->grouped_expected_provider_source_guard_trap_edges=provider_source.guard_trap_edges;
+                        strict->grouped_expected_provider_source_functions=provider_source.functions;
+                        strict->grouped_expected_provider_source_returns=provider_source.returns;
+                        strict->grouped_expected_provider_source_errors=provider_source.errors;
+                        strict->grouped_expected_provider_source_values=provider_source.values;
+                        strict->grouped_expected_provider_source_pending_rows=provider_source.pending_rows;
+                    }
+                }
+                if(!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
+                   !invocation.syntax_only&&lowering.object_mode()&&!lowering.host_objects()&&
+                   options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                   invocation.c_environment==CEnvironment::Freestanding&&
+                   !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+                   options.target==target_model::Target::Linux&&
+                   target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+                   sema::MayObserveUnexpectedLocalSource(unit.tree(),graph)&&
+                   result.unexpected_source_enrollments==1&&result.unexpected_local_plans.size()==1) {
+                    // The first pass only observes; the fresh second pass
+                    // independently checks every declaration and body.
+                    const auto exact=result.unexpected_local_plans[0];
+                    result=sema::CheckNativeStrictUnexpectedSourceRules(unit.tree(),unit.builtin_begin(),unit.builtin_end(),
+                        graph,options.cxx_edition,analyzer,exact,true);
+                    if(result.unexpected_lowir_pending) {
+                        if(strict->unexpected_lowir_pending||!result.findings.empty()||
+                           result.unexpected_local_plans.size()!=1||!(result.unexpected_local_plans[0]==exact))
+                            throw InvocationError("unexpected local witness lacks unique reconciled source plan");
+                        strict->unexpected_lowir_pending=true;
+                        unexpected_plan=exact;
+                        // This owner is not a generic wide record: only
+                        // its actual private-parent leaves will be mapped.
+                        result.checked_objects.push_back({exact.function,exact.destination});
+                    }
+                }
+                // Exact single-unit diagnostic path, no output or final
+                // admission. Fresh typed source pass independently creates
+                // pending obligations; no filtering of original findings.
+                if(!unexpected_plan&&!invocation.ownership&&!invocation.provisional_runtime&&!importer&&!program_unit&&
+                   !program_sites&&!invocation.syntax_only&&invocation.compile_only&&invocation.inputs.size()==1&&
+                   !invocation.whole_source_lto&&invocation.optimizer.level==0&&lowering.object_mode()&&
+                   !lowering.host_objects()&&!lowering.exceptions()&&
+                   invocation.dependencies.mode==MakeDependencies::Mode::None&&invocation.typed_facts_output.empty()&&
+                   invocation.compile_facts_output.empty()&&invocation.diagnostic_facts_output.empty()&&
+                   invocation.dependency_facts_output.empty()&&options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+                   invocation.c_environment==CEnvironment::Freestanding&&!invocation.native_sdk.root.empty()&&
+                   invocation.native_sdk.freestanding_headers_selected&&options.target==target_model::Target::Linux&&
+                   target_model::describe(options.target).architecture==target_model::Architecture::X86_64&&
+                   result.expected_provider_source.layout&&result.expected_source_pending==3&&result.findings.size()==4) {
+                    const auto exact=result.expected_provider_source;
+                    result=sema::CheckNativeStrictExpectedProviderSourceRules(unit.tree(),unit.builtin_begin(),
+                        unit.builtin_end(),graph,options.cxx_edition,analyzer,exact);
+                    if(result.expected_provider_lowir_pending) {
+                        if(!result.findings.empty()||!(result.expected_provider_source==exact)||
+                           strict->expected_provider_preopt_pending)
+                            throw InvocationError("expected provider preopt source identity differs");
+                        strict->expected_provider_preopt_pending=true;
+                        expected_provider_probe=exact;expected_provider=exact.plan;
+                    }
+                }
+                if(invocation.provisional_runtime) {
+                    provisional_source=result.provisional_allocation;
+                    strict->provisional_role_declarations=result.provisional_allocation_role_declarations;
+                    if(provisional_source.private_cell)selected_loan_slots.insert(provisional_source.private_cell);
+                }
+                if(program_unit&&program_unit->support) {
+                    if(result.checked_functions.empty()) {
+                        std::cerr<<"ERROR: Strict module support requires actual checked scalar definitions\n";return false;
+                    }
+                    for(const auto* f:result.checked_functions) {
+                        std::string name;sema::NativeStrictSummarySet::Signature sig;
+                        if(!f||!sema::NativeStrictSummarySet::external_name(*f,graph,name)||name=="main"||
+                           native::runtime_provides(name.c_str())||
+                           !sema::NativeStrictSummarySet::signature(*f,sig)||sig.result>3||
+                           std::any_of(sig.parameters.begin(),sig.parameters.end(),[](uint8_t tag){return !tag||tag>3;})) {
+                            std::cerr<<"ERROR: Strict module support requires direct C-linkage scalar definitions\n";return false;
+                        }
+                    }
+                }
                 if(provider) {
                     const auto module=sema::CheckNativeModuleProvider(provider_document,unit.tree(),graph,result,
-                        unit.builtin_begin(),unit.builtin_end());
+                        unit.builtin_begin(),unit.builtin_end(),program_unit&&!program_unit->imports.empty(),
+                        program_unit&&group->source_groups?&support_entities:nullptr);
                     if(!module.accepted()) {
                         for(const auto& finding:module.findings)
                             std::cerr<<"ERROR: "<<unit.describe(finding.location,finding.message.c_str())<<'\n';
                         return false;
                     }
-                    auto& bmi=*invocation.module_result;
+                    auto& bmi=*module_result;
                     bmi.module=module.module;bmi.edition=options.cxx_edition;
-                    bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked);
+                    bmi.typed_declarations=static_cast<uint32_t>(module.declarations_checked-module.support_declarations);
+                    if(program_unit&&group->source_groups) {
+                        program_unit->support_bindings=module.support_declarations;
+                        group->support_bindings+=module.support_declarations;
+                    }
                     bmi.private_functions=static_cast<uint32_t>(module.private_functions.size());
                     for(const auto& e:module.exports) {
                         NativeModuleBmiRecord record;
@@ -2019,7 +2514,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->edition_feature_checks += result.edition_feature_checks;
                 strict->loop_proof_checks += result.loop_proof_checks;
                 strict->control_transfer_checks += result.control_transfer_checks;
+                strict->wide_record_layout_checks+=result.wide_record_layout_checks;
+                strict->wide_record_lifetime_checks+=result.wide_record_lifetime_checks;
+                strict->wide_record_enum_fields+=result.wide_record_enum_fields;
+                strict->wide_record_u64_fields+=result.wide_record_u64_fields;
+                strict->wide_record_reads+=result.wide_record_reads;
+                strict->wide_record_writes+=result.wide_record_writes;
                 strict->object_layout_checks += result.object_layout_checks;
+                strict->mixed_union_pattern_checks+=result.mixed_union_pattern_checks;
+                strict->mixed_union_concrete_checks+=result.mixed_union_concrete_checks;
+                strict->mixed_union_lifetime_checks+=result.mixed_union_lifetime_checks;
+                strict->mixed_union_reads+=result.mixed_union_reads;
+                strict->mixed_union_value_lifetimes+=result.mixed_union_value_lifetimes;
+                strict->mixed_union_error_lifetimes+=result.mixed_union_error_lifetimes;
                 strict->object_lifetime_checks += result.object_lifetime_checks;
                 strict->member_access_checks += result.member_access_checks;
                 strict->object_call_checks += result.object_call_checks;
@@ -2036,11 +2543,170 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->array_write_checks += result.array_write_checks;
                 strict->byte_read_checks += result.byte_read_checks;
                 strict->byte_write_checks += result.byte_write_checks;
+                strict->wide_comparisons+=result.wide_comparisons;strict->wide_subtractions+=result.wide_subtractions;
+                strict->wide_narrowings+=result.wide_narrowings;strict->wide_additions+=result.wide_additions;
+                strict->inert_record_declaration_checks+=result.inert_record_declaration_checks;
+                strict->inert_record_field_checks+=result.inert_record_field_checks;
+                strict->inert_record_bytes+=result.inert_record_bytes;
+                strict->inert_record_demand_checks+=result.inert_record_demand_checks;
+                strict->inert_value_primary_checks+=result.inert_value_primary_checks;
+                strict->inert_value_alias_template_checks+=result.inert_value_alias_template_checks;
+                strict->inert_boolean_value_alias_checks+=result.inert_boolean_value_alias_checks;
+                strict->inert_value_demand_checks+=result.inert_value_demand_checks;
+                strict->type_only_void_pack_alias_checks+=result.type_only_void_pack_alias_checks;
+                strict->type_only_forward_alias_checks+=result.type_only_forward_alias_checks;
+                strict->type_only_template_checks+=result.type_only_template_checks;
+                strict->type_only_template_alias_checks+=result.type_only_template_alias_checks;
+                strict->type_only_selector_empty_primary_checks+=result.type_only_selector_empty_primary_checks;
+                strict->same_type_primary_checks+=result.same_type_primary_checks;
+                strict->same_type_partial_checks+=result.same_type_partial_checks;
+                strict->same_type_concrete_checks+=result.same_type_concrete_checks;
+                strict->same_type_value_checks+=result.same_type_value_checks;
+                strict->cv_composition_pattern_checks+=result.cv_composition_pattern_checks;
+                strict->cv_composition_forward_checks+=result.cv_composition_forward_checks;
+                strict->cv_composition_concrete_checks+=result.cv_composition_concrete_checks;
+                strict->cv_composition_result_checks+=result.cv_composition_result_checks;
+                strict->unary_type_primary_checks+=result.unary_type_primary_checks;
+                strict->unary_type_partial_checks+=result.unary_type_partial_checks;
+                strict->unary_type_concrete_checks+=result.unary_type_concrete_checks;
+                strict->unary_type_value_checks+=result.unary_type_value_checks;
+                strict->unary_const_checks+=result.unary_const_checks;
+                strict->unary_lvalue_checks+=result.unary_lvalue_checks;
+                strict->unary_rvalue_checks+=result.unary_rvalue_checks;
+                strict->unary_pointer_checks+=result.unary_pointer_checks;
+                strict->pointer_delegate_pattern_checks+=result.pointer_delegate_pattern_checks;
+                strict->pointer_delegate_concrete_checks+=result.pointer_delegate_concrete_checks;
+                strict->pointer_delegate_cv_checks+=result.pointer_delegate_cv_checks;
+                strict->pointer_delegate_impl_checks+=result.pointer_delegate_impl_checks;
+                strict->pointer_delegate_value_checks+=result.pointer_delegate_value_checks;
+                strict->remove_pointer_pattern_checks+=result.remove_pointer_pattern_checks;
+                strict->remove_pointer_forward_checks+=result.remove_pointer_forward_checks;
+                strict->remove_pointer_concrete_checks+=result.remove_pointer_concrete_checks;
+                strict->remove_pointer_cv_checks+=result.remove_pointer_cv_checks;
+                strict->remove_pointer_predicate_checks+=result.remove_pointer_predicate_checks;
+                strict->remove_pointer_impl_checks+=result.remove_pointer_impl_checks;
+                strict->remove_pointer_selector_checks+=result.remove_pointer_selector_checks;
+                strict->remove_pointer_result_checks+=result.remove_pointer_result_checks;
+                strict->trivial_copy_pattern_checks+=result.trivial_copy_pattern_checks;
+                strict->trivial_copy_concrete_checks+=result.trivial_copy_concrete_checks;
+                strict->trivial_copy_fold_checks+=result.trivial_copy_fold_checks;
+                strict->trivial_copy_value_checks+=result.trivial_copy_value_checks;
+                strict->trivial_copy_forward_pattern_checks+=result.trivial_copy_forward_pattern_checks;
+                strict->trivial_copy_forward_value_checks+=result.trivial_copy_forward_value_checks;
+                strict->trivial_copy_forward_fold_checks+=result.trivial_copy_forward_fold_checks;
+                strict->trivial_copy_forward_member_checks+=result.trivial_copy_forward_member_checks;
+                strict->expected_alternative_pattern_checks+=result.expected_alternative_pattern_checks;
+                strict->expected_alternative_concrete_checks+=result.expected_alternative_concrete_checks;
+                strict->expected_alternative_assert_checks+=result.expected_alternative_assert_checks;
+                strict->expected_alternative_value_checks+=result.expected_alternative_value_checks;
+                strict->expected_alternative_assert_demands+=result.expected_alternative_assert_demands;
+                strict->expected_alternative_value_demands+=result.expected_alternative_value_demands;
+                strict->expected_alternative_assert_consumed+=result.expected_alternative_assert_consumed;
+                strict->expected_alternative_value_consumed+=result.expected_alternative_value_consumed;
+                strict->expected_primary_constraint_observations+=result.expected_primary_constraint_observations;
+                strict->expected_primary_constraint_value_sites+=result.expected_primary_constraint_value_sites;
+                strict->expected_primary_constraint_error_sites+=result.expected_primary_constraint_error_sites;
+                strict->expected_primary_constraint_complete_suffixes+=result.expected_primary_constraint_complete_suffixes;
+                strict->expected_primary_constraint_new_demands+=result.expected_primary_constraint_new_demands;
+                strict->expected_primary_constraint_new_selected+=result.expected_primary_constraint_new_selected;
+                strict->expected_primary_constraint_new_other+=result.expected_primary_constraint_new_other;
+                strict->expected_primary_constraint_prior_demands+=result.expected_primary_constraint_prior_demands;
+                strict->expected_primary_constraint_prior_storage_reads+=result.expected_primary_constraint_prior_storage_reads;
+                strict->expected_primary_constraint_final_demands+=result.expected_primary_constraint_final_demands;
+                strict->expected_primary_constraint_final_storage_reads+=result.expected_primary_constraint_final_storage_reads;
+                strict->expected_primary_constraint_value_new_selected+=result.expected_primary_constraint_value_new_selected;
+                strict->expected_primary_constraint_error_new_selected+=result.expected_primary_constraint_error_new_selected;
+                strict->expected_primary_constraint_value_final_demands+=result.expected_primary_constraint_value_final_demands;
+                strict->expected_primary_constraint_error_final_demands+=result.expected_primary_constraint_error_final_demands;
+                strict->expected_primary_constraint_linked_unexpected_prior+=result.expected_primary_constraint_linked_unexpected_prior;
+                strict->expected_primary_constraint_linked_unexpected_error+=result.expected_primary_constraint_linked_unexpected_error;
+                strict->expected_primary_constraint_consumed+=result.expected_primary_constraint_consumed;
+                strict->expected_primary_constraint_remaining+=result.expected_primary_constraint_remaining;
+                strict->expected_primary_constraint_value_consumed+=result.expected_primary_constraint_value_consumed;
+                strict->expected_primary_constraint_error_consumed+=result.expected_primary_constraint_error_consumed;
+                strict->expected_return_source_rows+=result.expected_return_source_rows;
+                strict->expected_return_source_enrollments+=result.expected_return_source_enrollments;
+                strict->expected_return_source_errors+=result.expected_return_source_errors;
+                strict->expected_return_source_values+=result.expected_return_source_values;
+                strict->expected_caller_source_rows+=result.expected_caller_source_rows;
+                strict->expected_caller_source_enrollments+=result.expected_caller_source_enrollments;
+                strict->expected_caller_source_reads+=result.expected_caller_source_reads;
+                strict->expected_source_pending+=result.expected_source_pending;
+                strict->expected_provider_unexpected_primaries+=result.expected_provider_unexpected_primaries;
+                strict->expected_provider_unexpected_guides+=result.expected_provider_unexpected_guides;
+                strict->expected_provider_unexpected_selections+=result.expected_provider_unexpected_selections;
+                strict->expected_provider_primary_declarations+=result.expected_provider_primary_declarations;
+                strict->expected_provider_primary_constraints+=result.expected_provider_primary_constraints;
+                strict->expected_provider_void_forward_observed+=result.expected_provider_void_forward_observed;
+                strict->expected_provider_void_forward_declarations+=result.expected_provider_void_forward_declarations;
+                strict->expected_provider_declaration_aliases+=result.expected_provider_declaration_aliases;
+                strict->expected_provider_alias_prototypes+=result.expected_provider_alias_prototypes;
+                strict->expected_provider_identity_assertions+=result.expected_provider_identity_assertions;
+                strict->expected_provider_layout_objects+=result.expected_provider_layout_objects;
+                strict->expected_provider_layout_queries+=result.expected_provider_layout_queries;
+                strict->expected_provider_source_functions+=result.expected_provider_source_functions;
+                strict->expected_provider_source_returns+=result.expected_provider_source_returns;
+                strict->expected_provider_source_errors+=result.expected_provider_source_errors;
+                strict->expected_provider_source_values+=result.expected_provider_source_values;
+                strict->unexpected_constraint_observations+=result.unexpected_constraint_observations;
+                strict->unexpected_constraint_complete_suffixes+=result.unexpected_constraint_complete_suffixes;
+                strict->unexpected_constraint_new_demands+=result.unexpected_constraint_new_demands;
+                strict->unexpected_constraint_new_selected+=result.unexpected_constraint_new_selected;
+                strict->unexpected_constraint_new_other+=result.unexpected_constraint_new_other;
+                strict->unexpected_constraint_prior_demands+=result.unexpected_constraint_prior_demands;
+                strict->unexpected_constraint_prior_storage_reads+=result.unexpected_constraint_prior_storage_reads;
+                strict->unexpected_constraint_final_demands+=result.unexpected_constraint_final_demands;
+                strict->unexpected_constraint_final_storage_reads+=result.unexpected_constraint_final_storage_reads;
+                strict->unexpected_constraint_consumed+=result.unexpected_constraint_consumed;
+                strict->unexpected_constraint_remaining+=result.unexpected_constraint_remaining;
+                strict->unexpected_source_layouts+=result.unexpected_source_layouts;
+                strict->unexpected_source_constructors+=result.unexpected_source_constructors;
+                strict->unexpected_source_getters+=result.unexpected_source_getters;
+                strict->unexpected_source_initialized+=result.unexpected_source_initialized;
+                strict->unexpected_source_guides+=result.unexpected_source_guides;
+                strict->unexpected_source_destinations+=result.unexpected_source_destinations;
+                strict->unexpected_source_reads+=result.unexpected_source_reads;
+                strict->unexpected_source_enrollments+=result.unexpected_source_enrollments;
+                strict->unexpected_source_guide_declarations+=result.unexpected_source_guide_declarations;
+                strict->unexpected_source_guide_selections+=result.unexpected_source_guide_selections;
+                strict->unexpected_source_demands+=result.unexpected_source_demands;
+                strict->unexpected_source_rule_primaries+=result.unexpected_source_rule_primaries;
+                strict->unexpected_source_rule_guides+=result.unexpected_source_rule_guides;
+                strict->unexpected_source_rule_aliases+=result.unexpected_source_rule_aliases;
+                strict->unexpected_source_rule_owners+=result.unexpected_source_rule_owners;
+                strict->unexpected_source_rule_reads+=result.unexpected_source_rule_reads;
+                strict->reference_or_pattern_checks+=result.reference_or_pattern_checks;
+                strict->reference_or_concrete_checks+=result.reference_or_concrete_checks;
+                strict->reference_or_operand_checks+=result.reference_or_operand_checks;
+                strict->reference_or_value_checks+=result.reference_or_value_checks;
+                strict->type_only_template_partial_checks+=result.type_only_template_partial_checks;
+                strict->type_only_template_demand_checks+=result.type_only_template_demand_checks;
+                strict->enum_declaration_checks+=result.enum_declaration_checks;
+                strict->enum_enumerator_checks+=result.enum_enumerator_checks;
+                strict->enum_parameter_checks+=result.enum_parameter_checks;
+                strict->enum_argument_checks+=result.enum_argument_checks;
+                strict->enum_comparison_checks+=result.enum_comparison_checks;
+                strict->wide_range_additions+=result.wide_range_additions;
+                strict->wide_signed_comparisons+=result.wide_signed_comparisons;strict->wide_signed_narrowings+=result.wide_signed_narrowings;
+                strict->wide_signed_literal_negations+=result.wide_signed_literal_negations;
                 checked_objects = std::move(result.checked_objects);
+                checked_tls=std::move(result.checked_tls);
                 strict->shared_loan_checks+=result.shared_loan_checks;
                 strict->exclusive_loan_checks+=result.exclusive_loan_checks;
                 strict->lexical_loan_ends+=result.lexical_loan_ends;
                 mutable_references=std::move(result.mutable_references);
+                mutable_bool_parameters=std::move(result.mutable_bool_parameters);mutable_bool_calls=std::move(result.mutable_bool_calls);
+                strict->mutable_bool_parameter_checks+=result.mutable_bool_parameter_checks;
+                strict->mutable_bool_argument_checks+=result.mutable_bool_argument_checks;
+                strict->mutable_bool_read_checks+=result.mutable_bool_read_checks;
+                strict->mutable_bool_write_checks+=result.mutable_bool_write_checks;
+                for(const auto& call:mutable_bool_calls)selected_loan_slots.insert(call.owner);
+                enum_parameters=std::move(result.enum_parameters);
+                array_view_parameters=std::move(result.array_view_parameters);array_view_calls=std::move(result.array_view_calls);
+                array_view_reads=std::move(result.array_view_reads);
+                strict->array_view_parameter_checks+=result.array_view_parameter_checks;
+                strict->array_view_argument_checks+=result.array_view_argument_checks;
+                strict->array_view_read_checks+=result.array_view_read_checks;
                 arithmetic_functions=std::move(result.arithmetic_functions);
                 integer_candidates=std::move(result.integer_candidates);
                 for(const auto& c:integer_candidates)selected_integer_candidates.insert(c.expression);
@@ -2056,6 +2722,16 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
+                checked_static_members=std::move(result.checked_static_members);
+                static_member_calls=std::move(result.static_member_calls);
+                strict->byte_bridge_declaration_checks+=result.byte_bridge_declaration_checks;
+                strict->byte_service_class_checks+=result.byte_service_class_checks;
+                strict->byte_service_declaration_checks+=result.byte_service_declaration_checks;
+                strict->static_member_class_checks+=result.static_member_class_checks;
+                strict->static_member_declaration_checks+=result.static_member_declaration_checks;
+                strict->static_member_body_checks+=result.static_member_body_checks;
+                strict->static_member_runtime_calls+=result.static_member_runtime_calls;
+                strict->static_member_demand_checks+=result.static_member_demand_checks;
                 strict->statements += result.statements;
                 strict->expressions += result.expressions;
                 strict->returns += result.returns;
@@ -2078,6 +2754,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->noexcept_function_checks += result.noexcept_function_checks;
                 strict->noexcept_expression_checks += result.noexcept_expression_checks;
                 strict->sdk_inert_type_alias_checks += result.sdk_inert_type_alias_checks;
+                strict->sdk_inert_opaque_alias_checks += result.sdk_inert_opaque_alias_checks;
+                strict->sdk_inert_opaque_forward_checks += result.sdk_inert_opaque_forward_checks;
+                strict->sdk_inert_opaque_demand_checks += result.sdk_inert_opaque_demand_checks;
                 for (const auto& d : result.findings) {
                     // SourceFiles assigns the first physical input byte the
                     // real location 0. The absence sentinel is kNoLocation,
@@ -2087,14 +2766,83 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         located ? unit.positions().line_of(d.location) : 0,
                         located ? unit.positions().column_of(d.location) : 0,d.unsupported});
                 }
+                if(expected_collection&&expected_collection->candidate_eligible&&grouped_declaration_scope&&
+                   !options.modes.exceptions&&program_sites) {
+                    const bool caller=expected_collection->caller_attempted;
+                    const bool provider_ready=!caller&&candidate_source.provider_ready&&
+                        provider_source.pending_only(result.findings.size())&&
+                        strict->findings.size()==result.findings.size()&&!expected_collection->lowered_units;
+                    const bool caller_ready=caller&&candidate_source.caller_ready&&
+                        caller_source.pending_only(result.findings.size())&&
+                        strict->findings.size()==result.findings.size()+4&&
+                        expected_collection->captures[0].observed()&&expected_collection->lowered_units==1;
+                    if(caller)expected_collection->caller_source_checked=true;
+                    if(provider_ready||caller_ready) {
+                        expected_collection->provider_pending=true;
+                        expected_collection->candidate_attempted=true;
+                        expected_collection->candidate_failure="candidate-local-lowering-incomplete";
+                        std::vector<lower::ProgramLowering::DefinitionIdentity> definitions;
+                        const auto* provider_plan=provider_ready?&candidate_source.provider.plan:nullptr;
+                        const auto* caller_plan=caller_ready?&candidate_source.caller:nullptr;
+                        // Private candidate only. Source diagnostics stay;
+                        // no scalar summary, optimizer, machine or output.
+                        lowering.lower_unit(unit.tree(),graph,analyzer,&definitions,nullptr,nullptr,nullptr,nullptr,
+                            nullptr,caller_plan,provider_plan,program_sites);
+                        ++expected_collection->lowered_units;
+                        sema::NativeExpectedLayoutSource layout;
+                        if(provider_ready) {
+                            const auto& source=candidate_source.provider;
+                            layout={nullptr,source.layout,source.values,source.location};
+                            auto& numeric=program_sites->provider_layout;
+                            const auto symbol=lowering.existing_variable_symbol(layout.variable);
+                            if(symbol==lowir::kNoId)numeric.error="layout-lowered-symbol";
+                            else {
+                                numeric.error=nullptr;numeric.symbol=symbol;numeric.values=layout.values;numeric.queries=6;
+                                numeric.line=unit.positions().line_of(layout.location);
+                                numeric.column=unit.positions().column_of(layout.location);
+                            }
+                        }
+                        const unsigned index=caller?1:0;
+                        auto& capture=expected_collection->captures[index];
+                        capture=cxc::gpu_compile::capture_native_program_source_unit(lowering,*program_sites,
+                            definitions,index,provider_plan,caller_plan,provider_ready?&layout:nullptr);
+                        if(capture.observed()) {
+                            const auto first=strict->findings.size()-result.findings.size();
+                            expected_collection->pending[index]=provider_ready?
+                                NativeProgramGroupedPending::provider(capture,provider_source,first,strict->findings.size()):
+                                NativeProgramGroupedPending::caller(capture,caller_source,first,strict->findings.size());
+                        }
+                        expected_collection->candidate_failure=capture.observed()?
+                            (caller?"candidate-preopt-pending":"candidate-caller-source-pending"):capture.error;
+                        return false;
+                    }
+                    if(caller)expected_collection->candidate_failure=caller_source.failure?
+                        caller_source.failure:"candidate-caller-pending-reconciliation";
+                    else if(provider_source.pending_only(result.findings.size())) {
+                        expected_collection->provider_pending=true;expected_collection->candidate_attempted=true;
+                        expected_collection->candidate_failure="candidate-provider-handoff-prerequisite";
+                        return false;
+                    }
+                }
+                if(expected_collection&&expected_collection->caller_attempted) {
+                    expected_collection->caller_source_checked=true;
+                    return false;
+                }
+                if(expected_collection&&grouped_declaration_scope&&!expected_collection->provider_pending&&
+                   !expected_collection->lowered_units&&provider_source.pending_only(result.findings.size())&&
+                   strict->findings.size()==result.findings.size()) {
+                    expected_collection->provider_pending=true;
+                    return false;
+                }
                 if (!strict->findings.empty()) return strict_result(invocation,*strict);
             }
+            if(expected_collection&&expected_collection->caller_attempted)return false;
 			if (invocation.dependencies.mode == MakeDependencies::Mode::SideFile) {
                 auto headers=unit.dependency_headers(invocation.dependencies.include_system);
                 if (strict_dependencies) *strict_dependencies=std::move(headers);
                 else write_side_dependencies(invocation,path,headers);
             }
-			front_ms += milliseconds_since(start);
+			front_ms += cxc::support::milliseconds_since(start);
 			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
@@ -2103,8 +2851,102 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr,
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
-                selected_integer_candidates.empty()?nullptr:&integer_operations);
-            if(importer && module_calls.size()!=invocation.module_import_result->semantic.imported_calls) {
+                selected_integer_candidates.empty()?nullptr:&integer_operations,
+                unexpected_plan?&*unexpected_plan:nullptr,
+                expected_projection?&*expected_projection:nullptr,
+                expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:(strict?nullptr:program_sites));
+            if(program_sites&&!strict&&expected_provider) {
+                auto& numeric=program_sites->provider_layout;
+                numeric.error=expected_layout.error;
+                if(expected_layout.observed()) {
+                    // Real lowering identity while the exact source graph
+                    // still lives. No textual symbol search or new demand.
+                    const auto symbol=lowering.existing_variable_symbol(expected_layout.variable);
+                    if(symbol==lowir::kNoId)numeric.error="layout-lowered-symbol";
+                    else {
+                        numeric.symbol=symbol;numeric.values=expected_layout.values;numeric.queries=6;
+                        numeric.line=unit.positions().line_of(expected_layout.location);
+                        numeric.column=unit.positions().column_of(expected_layout.location);
+                    }
+                }
+            }
+            if(strict&&expected_provider_probe) {
+                // Consume actual same-graph lowering identities now, before
+                // generic runtime/ABI validation or any object transaction.
+                // A complete numeric witness can reach the diagnostic-only
+                // selection barrier; it proves no machine/ELF/runtime property.
+                const auto& p=lowering.program();
+                const auto& exact=*expected_provider_probe;
+                bool functions=emitted.size()==3&&checked_functions.size()==3;
+                std::unordered_set<uint32_t> seen;
+                for(const auto& def:emitted) {
+                    unsigned matches=0;
+                    for(const auto& ret:exact.plan.returns)matches+=ret.function==def.entity;
+                    if(matches!=1||def.symbol!=lowering.existing_function_symbol(def.entity)||
+                       def.symbol>=p.symbols.size()||p.symbols[def.symbol].kind!=lowir::SymbolKind::FunctionDefinition||
+                       p.symbols[def.symbol].detail!=def.function_index||def.function_index>=p.functions.size()||
+                       !p.functions[def.function_index].body||!seen.insert(def.symbol).second)functions=false;
+                }
+                unsigned all_definitions=0;
+                for(const auto& sym:p.symbols)all_definitions+=sym.kind==lowir::SymbolKind::FunctionDefinition;
+                const auto& counts=lowering.counters();
+                if(functions&&seen.size()==3&&all_definitions==3&&
+                   counts.expected_provider_plans==1&&counts.expected_provider_returns==3&&counts.expected_provider_stores==8)
+                    strict->expected_provider_preopt_functions=3;
+                const auto actual=lowering.existing_variable_symbol(exact.layout);
+                const auto data=cxc::gpu_compile::observe_strict_expected_provider_data(p,actual,exact.values);
+                if(data.observed()) {
+                    strict->expected_provider_preopt_data_objects=1;
+                    strict->expected_provider_preopt_data_items=data.items;
+                    strict->expected_provider_preopt_data_bytes=data.bytes;
+                    strict->expected_provider_preopt_data_alignment=data.alignment;
+                }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt data observation: ")+data.error,path,0,0,true});
+                if(strict->expected_provider_preopt_functions!=3)
+                    strict->findings.push_back({"CXN0001","expected provider preopt emitted identities differ",path,0,0,true});
+                cxc::gpu_compile::NativeStrictExpectedProviderReturns returns;
+                std::array<cxc::gpu_compile::NativeStrictExpectedProviderReturnIdentity,3> identities{};
+                if(data.observed()&&strict->expected_provider_preopt_functions==3) {
+                    bool source_identity=true;
+                    for(unsigned i=0;i<identities.size();++i) {
+                        const auto& src=exact.plan.returns[i];auto& id=identities[i];
+                        id.symbol=lowering.existing_function_symbol(src.function);
+                        id.error=src.enumerator!=nullptr;
+                        if(id.error) {
+                            if(!src.enumerator->facts||!src.enumerator->facts->entity||
+                               src.enumerator->facts->entity->kind!=sema::EntityKind::Enumerator||
+                               src.enumerator->facts->value>255)source_identity=false;
+                            else id.enum_bits=src.enumerator->facts->value;
+                        }
+                    }
+                    if(source_identity)
+                        returns=cxc::gpu_compile::observe_strict_expected_provider_returns(p,identities,expected_provider_probe_sites);
+                    else returns.error="source identity";
+                }
+                if(returns.observed()) {
+                    strict->expected_provider_preopt_return_functions=returns.functions;
+                    strict->expected_provider_preopt_return_regions=returns.regions;
+                    strict->expected_provider_preopt_return_instructions=returns.instructions;
+                    strict->expected_provider_preopt_return_uses=returns.uses;
+                    strict->expected_provider_preopt_return_cfg_blocks=returns.cfg_blocks;
+                    strict->expected_provider_preopt_return_errors=returns.errors;
+                    strict->expected_provider_preopt_return_values=returns.values;
+                }else strict->findings.push_back({"CXN0001",std::string("expected provider preopt return observation: ")+returns.error,path,0,0,true});
+                // Transfer only the full, already checked numeric witness.
+                // The enclosing driver must independently recheck it after
+                // finish, and always refuse even if selection completes.
+                if(selection_probe&&!*selection_probe&&returns.observed()&&data.observed()&&
+                   strict->expected_provider_preopt_pending&&strict->expected_source_pending==3&&
+                   strict->findings.empty()) {
+                    selection_probe->emplace(ExpectedProviderSelectionProbe{
+                        actual,exact.values,identities,std::move(expected_provider_probe_sites)});
+                    return true;
+                }
+                strict->findings.push_back({"CXN0001",returns.observed()?
+                    "expected provider preopt normal return regions observed; physical machine/ELF/ABI and return lifetime/runtime proof remain unsupported":
+                    "expected provider preopt observation incomplete; physical ELF/ABI and return lifetime/runtime proof remain unsupported",path,0,0,true});
+                return strict_result(invocation,*strict);
+            }
+            if(importer && module_calls.size()!=module_import_result->semantic.imported_calls) {
                 std::cerr<<"ERROR: "<<path<<": native module import lowering introduced an unchecked call event\n";return false;
             }
             if (strict) {
@@ -2114,8 +2956,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // constant-call observation can be counted as compile-only.
                 std::unordered_set<const sema::FunctionEntity*> remaining(
                     checked_functions.begin(),checked_functions.end());
+                const std::unordered_set<const sema::FunctionEntity*> static_members(checked_static_members.begin(),checked_static_members.end());
                 std::unordered_set<uint32_t> indices;
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
+                std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities,array_view_entities;
+                std::unordered_map<const sema::FunctionEntity*,const sema::Entity*> enum_entities;
+                for(const auto& p:enum_parameters)
+                    if(!p.function||!p.parameter||p.parameter->kind!=sema::EntityKind::Parameter||
+                       p.parameter->owner!=p.function->scope||!enum_entities.emplace(p.function,p.parameter).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported exact enum parameter identity",path,0,0,true});
+                for(const auto& p:array_view_parameters)
+                    if(p.parameter!=0||!array_view_entities.insert(p.function).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported readonly byte view identity",path,0,0,true});
+                for(const auto& p:mutable_bool_parameters)
+                    if(p.parameter!=0||!mutable_bool_entities.insert(p.function).second)
+                        strict->findings.push_back({"CXN0001","duplicate or unsupported mutable bool parameter identity",path,0,0,true});
                 for (const auto& definition : emitted) {
                     if (!remaining.erase(definition.entity) ||
                         !indices.insert(definition.function_index).second) {
@@ -2146,8 +3001,19 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     const auto scalar=[](const sema::Type* t,bool allow_void) {
                         if(!t || t->kind!=sema::TypeKind::Fundamental)return false;
                         return t->fundamental==FundamentalType::Int || t->fundamental==FundamentalType::UnsignedInt ||
-                            t->fundamental==FundamentalType::Bool || (allow_void && t->fundamental==FundamentalType::Void);
+                            t->fundamental==FundamentalType::Bool ||
+                            (t->target==target_model::Target::Linux&&(t->fundamental==FundamentalType::UnsignedLongInt||t->fundamental==FundamentalType::LongInt)&&
+                             FundamentalTypeSize(t->fundamental,t->target)==8) ||
+                            (allow_void && t->fundamental==FundamentalType::Void);
                     };
+                    const bool direct_static_member=static_members.count(entity);
+                    if(direct_static_member&&(!entity->member||!entity->is_static||entity->has_implicit_object()||entity->is_virtual||entity->explicit_object)) {
+                        fail_abi("checked static member has an unsupported implicit object or virtual ABI");continue;
+                    }
+                    const bool direct_mutable_bool=mutable_bool_entities.count(entity);
+                    const bool direct_array_view=array_view_entities.count(entity);
+                    const auto checked_enum=enum_entities.find(entity);
+                    const bool direct_enum_entity=checked_enum!=enum_entities.end();
                     bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
                         type->param_count==sig.parameter_count && scalar(type->element,true) &&
@@ -2157,9 +3023,37 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         for(uint32_t i=0;i<type->param_count;++i) {
                             const auto* param=type->params[i];
                             const auto tag=invocation.ownership?sema::NativeStrictSummarySet::type_tag(param):255;
-                            const bool borrow=tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
-                                params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u);
-                            if((!borrow&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
+                            const bool direct_ref=direct_mutable_bool&&!invocation.ownership&&i==0&&type->param_count==1&&
+                                param->kind==sema::TypeKind::LValueReference&&!param->cv&&param->element&&
+                                param->element->kind==sema::TypeKind::Fundamental&&!param->element->cv&&
+                                param->element->fundamental==FundamentalType::Bool&&
+                                params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==1;
+                            const bool direct_view=direct_array_view&&!invocation.ownership&&i==0&&type->param_count==2&&
+                                param->kind==sema::TypeKind::LValueReference&&!param->cv&&param->element&&
+                                param->element->kind==sema::TypeKind::Array&&param->element->bound==4&&
+                                param->element->element&&param->element->element->kind==sema::TypeKind::Fundamental&&
+                                param->element->element->cv==sema::kConst&&param->element->element->fundamental==FundamentalType::UnsignedChar&&
+                                params[i].type==lowir::Type::pointer(8)&&params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==4;
+                            // Only a source-checked enum definition's exact bound parameter may
+                            // cross this ABI boundary. Width alone is not a typed proof.
+                            const auto* en=param&&param->kind==sema::TypeKind::Enum&&param->entity&&
+                                param->entity->kind==sema::EntityKind::Enum?static_cast<const sema::EnumEntity*>(param->entity):nullptr;
+                            const auto* underlying=en?en->underlying:nullptr;
+                            const bool direct_enum=direct_enum_entity&&!invocation.ownership&&i==0&&type->param_count==1&&
+                                type->element->kind==sema::TypeKind::Fundamental&&type->element->fundamental==FundamentalType::Bool&&
+                                sig.result==lowir::Type::scalar(lowir::TypeKind::U8)&&en&&en->defined&&en->scoped&&en->fixed&&
+                                en->definition&&!en->templ&&!param->cv&&param->canonical==en->type->canonical&&
+                                checked_enum->second->type&&checked_enum->second->type->canonical==param->canonical&&
+                                underlying&&underlying->kind==sema::TypeKind::Fundamental&&!underlying->cv&&
+                                underlying->target==target_model::Target::Linux&&underlying->fundamental==FundamentalType::UnsignedChar&&
+                                FundamentalTypeSize(underlying->fundamental,underlying->target)==1&&
+                                lowering.storage_type(param)==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                                params[i].type==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                                params[i].pass==ir_model::PPM_DIRECT&&!params[i].object_bytes&&!params[i].classes;
+                            if(direct_enum_entity&&!direct_enum){valid=false;break;}
+                            const bool borrow=direct_ref||direct_view||(tag>=5&&tag<=7&&params[i].type==lowir::Type::pointer(8)&&
+                                params[i].pass==ir_model::PPM_BY_ADDRESS&&params[i].object_bytes==(tag==7?1u:4u));
+                            if((!borrow&&!direct_enum&&(!scalar(param,false) || params[i].type!=lowering.storage_type(param) ||
                                params[i].pass!=ir_model::PPM_DIRECT || params[i].object_bytes)) || params[i].classes) {
                                 valid=false;break;
                             }
@@ -2192,6 +3086,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         fail_abi("unsupported or duplicate in-process function summary");continue;
                     }
                     emitted_symbols.emplace(entity,definition.symbol);
+                    if(direct_mutable_bool)strict->mutable_bool_symbols.push_back(definition.symbol);
+                    if(direct_array_view)strict->array_view_symbols.push_back(definition.symbol);
+                    if(direct_enum_entity)++strict->enum_abi_parameter_checks;
+                    if(direct_static_member)++strict->static_member_abi_checks;
                     strict->abi_source_symbols.push_back({definition.symbol,std::move(name),
                         static_cast<uint8_t>(fallback?0:(c_name?2:1)),s.metadata.binding,s.metadata.visibility});
                     emitted_entities.emplace(definition.entity,definition.function_index);
@@ -2213,7 +3111,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             strict->findings.push_back({"CXN0001","in-process call summary lacks actual checked definition or exceeds graph budget",path,
                                 unit.positions().line_of(e.location),unit.positions().column_of(e.location),true});break;
                         }
+                        if(program_unit&&support_entities.count(e.callee)) {
+                            const auto found=own.ids.find(target);
+                            if(found==own.ids.end()||own.functions[found->second].unit>=group->units.size()||
+                               !group->units[own.functions[found->second].unit].support||
+                               group->units[own.functions[found->second].unit].package!=program_unit->package) {
+                                strict->findings.push_back({"CXN0001","Strict module support call lacks checked same-package physical definition",path,
+                                    unit.positions().line_of(e.location),unit.positions().column_of(e.location),true});break;
+                            }
+                            used_support_entities.insert(e.callee);group->used_support_units.insert(own.functions[found->second].unit);
+                            ++program_unit->support_calls;++group->support_calls;
+                        }
                     }
+                    if(program_unit&&used_support_entities.size()!=support_entities.size())
+                        strict->findings.push_back({"CXN0001","Strict module provider has unused support prototype",path,0,0,true});
+                    if(program_unit&&program_unit->support)program_unit->support_functions=emitted_symbols.size();
                     ++own.units;
                 }
                 if(provider && !provider_export_entities.empty())
@@ -2225,6 +3137,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if (!remaining.count(function)) continue;
                     if (function->is_constexpr && witnessed.count(function)) {
                         ++strict->constant_only_functions;
+                        if(static_members.count(function))++strict->static_member_constant_only_checks;
                         continue;
                     }
                     const uint32_t loc = function->body && function->body->body
@@ -2234,6 +3147,50 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         loc==kNoLocation?0:unit.positions().line_of(loc),
                         loc==kNoLocation?0:unit.positions().column_of(loc),true});
                 }
+                if(!static_members.empty()) {
+                    // One bounded pass over actual lowered bodies only for
+                    // the new selected static-member proof. Match the exact
+                    // caller/callee identity multiset, not a generic call count.
+                    std::unordered_set<uint32_t> targets;
+                    std::unordered_map<uint64_t,std::size_t> expected;
+                    const auto fail_member=[&](const char* why){
+                        strict->findings.push_back({"CXN0001",why,path,0,0,true});
+                    };
+                    for(const auto* fn:static_members) {
+                        const auto it=emitted_symbols.find(fn);
+                        if(it!=emitted_symbols.end())targets.insert(it->second);
+                    }
+                    for(const auto& call:static_member_calls) {
+                        const auto from=emitted_entities.find(call.caller),to=emitted_symbols.find(call.callee);
+                        if(from==emitted_entities.end()||to==emitted_symbols.end()||!targets.count(to->second)) {
+                            fail_member("typed static member call lacks actual emitted caller/callee identity");continue;
+                        }
+                        ++expected[(uint64_t(from->second)<<32)|to->second];
+                    }
+                    const auto& program=lowering.program();
+                    std::size_t budget=1u<<18;
+                    for(const auto& [entity,index]:emitted_entities) {
+                        if(index>=program.functions.size()||!program.functions[index].body) {
+                            fail_member("static member audit lacks actual lowered function");continue;
+                        }
+                        const auto& body=*program.functions[index].body;
+                        if(body.instructions.size()>budget) {
+                            fail_member("static member lowered call audit work budget exceeded");break;
+                        }
+                        budget-=body.instructions.size();strict->static_member_lowir_work+=body.instructions.size();
+                        for(const auto& ins:body.instructions)if(ins.op==lowir::Opcode::Call&&
+                           ins.ops[0].kind==lowir::ValueKind::Symbol&&targets.count(ins.ops[0].index)) {
+                            const auto key=(uint64_t(index)<<32)|ins.ops[0].index;
+                            const auto it=expected.find(key);
+                            if(it==expected.end()||!it->second) {
+                                fail_member("actual lowered static member call lacks exact typed source edge");continue;
+                            }
+                            --it->second;++strict->static_member_lowir_calls;
+                        }
+                    }
+                    for(const auto& [edge,count]:expected)if(count)
+                        fail_member("typed static member call lacks exact actual lowered call");
+                }
                 for(const auto* fn:arithmetic_functions) {
                     const auto it=emitted_entities.find(fn);
                     if(!integer_functions||it==emitted_entities.end()||!integer_functions->try_emplace(it->second).second)
@@ -2242,6 +3199,151 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 std::unordered_map<const syntax::Expr*,const sema::FunctionEntity*> pending_integer;
                 for(const auto& c:integer_candidates)if(!pending_integer.emplace(c.expression,c.function).second)
                     strict->findings.push_back({"CXN0001","duplicate typed integer operation candidate",path,0,0,true});
+                // Exact source wide-record owner to actual lowered slot, only
+                // for the independent enum member comparison identity below.
+                struct EnumRecordOwner {
+                    const sema::FunctionEntity* function;
+                    const lower::ProgramLowering::ObjectSlotIdentity* slot=nullptr;
+                };
+                std::unordered_map<const sema::VariableEntity*,EnumRecordOwner> enum_record_owners;
+                for(const auto& o:checked_objects)if(o.wide_record)
+                    if(!enum_record_owners.emplace(o.variable,EnumRecordOwner{o.function}).second)
+                        strict->findings.push_back({"CXN0001","duplicate checked record enum owner identity",path,0,0,true});
+                if(!enum_record_owners.empty())for(const auto& o:object_slots) {
+                    auto it=enum_record_owners.find(o.variable);
+                    if(it==enum_record_owners.end())continue;
+                    if(it->second.slot)
+                        strict->findings.push_back({"CXN0001","duplicate lowered record enum owner slot",path,0,0,true});
+                    else it->second.slot=&o;
+                }
+                struct MixedUnionOwner {
+                    const sema::FunctionEntity* function;
+                    const sema::DataMember* active;
+                    const lower::ProgramLowering::ObjectSlotIdentity* slot=nullptr;
+                };
+                std::unordered_map<const sema::VariableEntity*,MixedUnionOwner> mixed_owners;
+                for(const auto& o:checked_objects)if(o.mixed_union_active)
+                    if(!mixed_owners.emplace(o.variable,MixedUnionOwner{o.function,o.mixed_union_active}).second)
+                        strict->findings.push_back({"CXN0001","duplicate checked mixed union owner identity",path,0,0,true});
+                if(!mixed_owners.empty())for(const auto& o:object_slots) {
+                    auto it=mixed_owners.find(o.variable);
+                    if(it==mixed_owners.end())continue;
+                    if(it->second.slot)strict->findings.push_back({"CXN0001","duplicate lowered mixed union owner slot",path,0,0,true});
+                    else it->second.slot=&o;
+                }
+
+                // The pending witness joins the source plan to actual
+                // emitted function, object slots, typed comparisons and
+                // the independent preoptimization transfer checker.
+                cxc::gpu_compile::UnexpectedLocalLowirInput unexpected_input;
+                const lower::ProgramLowering::ObjectSlotIdentity* unexpected_source_slot=nullptr;
+                const lower::ProgramLowering::ObjectSlotIdentity* unexpected_destination_slot=nullptr;
+                const auto unexpected_error=[&](const std::string& message) {
+                    strict->findings.push_back({"CXN0001",message,path,0,0,true});
+                };
+                if(unexpected_plan) {
+                    const auto& p=*unexpected_plan;
+                    const auto fn=emitted_entities.find(p.function);
+                    const auto& program=lowering.program();
+                    bool ok=emitted.size()==1&&checked_functions.size()==1&&checked_functions[0]==p.function&&
+                        fn!=emitted_entities.end()&&fn->second<program.functions.size()&&
+                        program.functions[fn->second].body&&object_slots.size()==2&&
+                        integer_operations.size()==2&&integer_candidates.size()==2&&
+                        p.source&&p.destination&&p.source_initializer&&p.source_initializer->kind==syntax::ExprKind::BracedInit&&
+                        p.parent&&p.parent->variable&&p.fields[0]&&p.fields[1]&&
+                        p.fields[0]->variable&&p.fields[1]->variable;
+                    if(ok)for(const auto& slot:object_slots) {
+                        if(slot.body!=program.functions[fn->second].body.get()||slot.slot>=slot.body->slots.size()||
+                           slot.body->slots[slot.slot].type!=lowir::Type::object(16,3)){ok=false;break;}
+                        if(slot.variable==p.source&&!unexpected_source_slot)unexpected_source_slot=&slot;
+                        else if(slot.variable==p.destination&&!unexpected_destination_slot)unexpected_destination_slot=&slot;
+                        else {ok=false;break;}
+                    }
+                    ok=ok&&unexpected_source_slot&&unexpected_destination_slot&&
+                       unexpected_source_slot->slot!=unexpected_destination_slot->slot;
+                    if(ok) {
+                        unexpected_input.source=unexpected_source_slot->slot;
+                        unexpected_input.destination=unexpected_destination_slot->slot;
+                        const auto& init=static_cast<const syntax::BracedInitList&>(*p.source_initializer);
+                        const auto* record=sema::ClassOf(p.source->type);
+                        const auto* owner=sema::ClassOf(p.destination->type);
+                        const auto* en=p.fields[0]->variable->type&&
+                            p.fields[0]->variable->type->kind==sema::TypeKind::Enum?
+                            static_cast<const sema::EnumEntity*>(p.fields[0]->variable->type->entity):nullptr;
+                        const auto* u=p.fields[1]->variable->type;
+                        ok=init.elements.size==2&&record&&owner&&record->key==TokenKind::KW_STRUCT&&owner->key==TokenKind::KW_CLASS&&
+                            record->layout==sema::FactState::Done&&owner->layout==sema::FactState::Done&&
+                            record->size==16&&owner->size==16&&record->alignment==8&&owner->alignment==8&&
+                            record->member_count==2&&owner->member_count==1&&owner->members==p.parent&&!p.parent->next&&
+                            !p.parent->ordinal&&!p.parent->offset&&p.parent->access==sema::Access::Private&&
+                            p.parent->variable->owner==owner->scope&&p.parent->variable->type->canonical==p.source->type->canonical&&
+                            record->members==p.fields[0]&&p.fields[0]->next==p.fields[1]&&!p.fields[1]->next&&
+                            !p.fields[0]->ordinal&&p.fields[1]->ordinal==1&&!p.fields[0]->offset&&p.fields[1]->offset==64&&
+                            p.fields[0]->access==sema::Access::Public&&p.fields[1]->access==sema::Access::Public&&
+                            en&&en->defined&&en->scoped&&en->fixed&&en->underlying&&
+                            en->underlying->kind==sema::TypeKind::Fundamental&&
+                            en->underlying->fundamental==FundamentalType::UnsignedChar&&
+                            en->underlying->target==target_model::Target::Linux&&
+                            u&&!u->cv&&u->kind==sema::TypeKind::Fundamental&&u->target==target_model::Target::Linux&&
+                            u->fundamental==FundamentalType::UnsignedLongInt&&FundamentalTypeSize(u->fundamental,u->target)==8&&
+                            lowering.storage_type(p.fields[0]->variable->type)==lowir::Type::scalar(lowir::TypeKind::U8)&&
+                            lowering.storage_type(u)==lowir::Type::scalar(lowir::TypeKind::I64);
+                        for(unsigned j=0;ok&&j<2;++j) {
+                            const auto* initial=init.elements[j];
+                            const auto* cmp=p.comparisons[j];
+                            if(!initial||!initial->facts||!initial->facts->type||!cmp||cmp->kind!=syntax::ExprKind::Binary) {ok=false;break;}
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*cmp);
+                            const auto* rhs=b.right;
+                            const auto* field=p.fields[j]->variable->type;
+                            if(b.left!=p.leaves[j]||!rhs||!rhs->facts||!rhs->facts->type||
+                               initial->facts->type->canonical!=field->canonical||rhs->facts->type->canonical!=field->canonical||
+                               (b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)) {ok=false;break;}
+                            const auto literal_bits=[&](const syntax::Expr* x,uint64_t& bits) {
+                                if(!x->facts||x->facts->category!=sema::ValueCategory::PRValue)return false;
+                                if(j==0) {
+                                    const auto* e=x->facts->entity;
+                                    if(!e||e->kind!=sema::EntityKind::Enumerator||e->type->canonical!=field->canonical)return false;
+                                    bits=static_cast<const sema::EnumeratorEntity*>(e)->value.bits;return bits<=UINT8_MAX;
+                                }
+                                if(x->kind!=syntax::ExprKind::Literal||x->facts->entity)return false;
+                                const auto& literal=static_cast<const syntax::LiteralExpr&>(*x);
+                                if(literal.floating||literal.imaginary||literal.bit_int||literal.has_string_value)return false;
+                                bits=x->facts->value;return true;
+                            };
+                            if(!literal_bits(initial,unexpected_input.initial_bits[j])||
+                               !literal_bits(rhs,unexpected_input.compare_bits[j])){ok=false;break;}
+                            unexpected_input.predicates[j]=b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne;
+                            for(const auto& op:integer_operations)if(op.expression==cmp) {
+                                if(unexpected_input.comparisons[j]!=lowir::kNoId||op.body!=unexpected_source_slot->body)ok=false;
+                                else unexpected_input.comparisons[j]=op.instruction;
+                            }
+                        }
+                    }
+                    if(!ok)unexpected_error("unexpected local LowIR witness lacks exact typed owner/field/literal/slot identity");
+                    else {
+                        const auto proof=cxc::gpu_compile::check_unexpected_local_lowir(*unexpected_source_slot->body,unexpected_input);
+                        if(!proof.accepted())unexpected_error(proof.error.empty()?"unexpected local LowIR transfer incomplete":proof.error);
+                        else {
+                            ++strict->unexpected_lowir_plans;
+                            strict->unexpected_lowir_regions+=proof.regions;
+                            strict->unexpected_lowir_loads+=proof.loads;strict->unexpected_lowir_stores+=proof.stores;
+                            strict->unexpected_lowir_getter_reads+=proof.getter_reads;strict->unexpected_lowir_compares+=proof.compares;
+                            const auto symbol=emitted_symbols.find(p.function);
+                            if(symbol==emitted_symbols.end()||symbol->second>=program.symbols.size()||
+                               unexpected_input.predicates[0]!=lowir::ComparePredicate::Ne||
+                               unexpected_input.predicates[1]!=lowir::ComparePredicate::Ne)
+                                unexpected_error("unexpected local machine contract lacks exact selected symbol/Ne identity");
+                            else {
+                                strict->unexpected_machine_symbol=symbol->second;
+                                for(unsigned j=0;j<2;++j) {
+                                    strict->unexpected_machine_initial[j]=unexpected_input.initial_bits[j];
+                                    strict->unexpected_machine_compare[j]=unexpected_input.compare_bits[j];
+                                }
+                                for(unsigned j=0;j<3;++j)strict->unexpected_machine_returns[j]=p.return_bits[j];
+                            }
+                        }
+                    }
+                }
                 std::unordered_map<uint32_t,std::unordered_set<lowir::InstId>> unique_integer;
                 for(const auto& actual:integer_operations) {
                     const auto e=pending_integer.find(actual.expression);
@@ -2251,9 +3353,265 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         actual.body==lowering.program().functions[f->second].body.get()&&
                         actual.instruction<actual.body->instructions.size()&&
                         unique_integer[f->second].insert(actual.instruction).second;
+                    lowir::SlotId enum_record_slot=lowir::kNoId;
+                    bool mixed_nested_enum=false;
                     if(valid){
                         const auto& ins=actual.body->instructions[actual.instruction];
                         const auto* src=actual.expression;
+                        const auto wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!(t->cv&~sema::kConst)&&
+                                t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::UnsignedLongInt&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
+                        const auto signed_wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!(t->cv&~sema::kConst)&&
+                                t->target==target_model::Target::Linux&&t->fundamental==FundamentalType::LongInt&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
+                        const auto effective=[](const syntax::Expr* e)->const sema::Type* {
+                            if(!e||!e->facts)return nullptr;
+                            const auto* c=e->facts->conversion;
+                            return c&&c->form==sema::ConversionForm::Standard?c->result:e->facts->type;
+                        };
+                        // Independent typed source path and same real LowIR
+                        // slot for the exact immutable active mixed alternative.
+                        struct MixedOrigin {bool applies=false,valid=false,nested=false;lowir::SlotId slot=lowir::kNoId;};
+                        const auto mixed_origin=[&]() -> MixedOrigin {
+                            if(mixed_owners.empty()||!src||src->kind!=syntax::ExprKind::Binary)return {};
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto bare=[](const syntax::Expr* x) {
+                                while(x&&x->kind==syntax::ExprKind::Paren)x=static_cast<const syntax::ParenExpr*>(x)->inner;return x;
+                            };
+                            const auto* member=bare(b.left);
+                            if(!member||member->kind!=syntax::ExprKind::Member||!member->facts||!member->facts->entity||
+                               member->facts->entity->kind!=sema::EntityKind::Variable)return {};
+                            const auto& m=static_cast<const syntax::MemberExpr&>(*member);const auto* base=bare(m.base);
+                            const bool nested=base&&base->kind==syntax::ExprKind::Member;
+                            const auto* root=nested?bare(static_cast<const syntax::MemberExpr*>(base)->base):base;
+                            const auto* v=root&&root->kind==syntax::ExprKind::Id&&root->facts?root->facts->entity:nullptr;
+                            if(!v||v->kind!=sema::EntityKind::Variable)return {};
+                            const auto it=mixed_owners.find(static_cast<const sema::VariableEntity*>(v));
+                            if(it==mixed_owners.end())return {};
+                            MixedOrigin result{true,false,nested};
+                            const auto* cls=sema::ClassOf(v->type);const auto* active=it->second.active;const auto* slot=it->second.slot;
+                            const auto* field=static_cast<const sema::VariableEntity*>(member->facts->entity);
+                            const auto* dm=field->data_member;
+                            if(!active||!active->variable||!cls||!dm||dm->variable!=field||m.op!=TokenKind::OP_DOT||
+                               !root->facts->type||root->facts->type->canonical!=v->type->canonical||root->facts->conversion||
+                               root->facts->category!=sema::ValueCategory::LValue||v->type->cv||it->second.function!=e->second||
+                               !slot||slot->body!=actual.body||slot->slot>=actual.body->slots.size()||
+                               actual.body->slots[slot->slot].type!=lowir::Type::object(16,3)||cls->key!=TokenKind::KW_UNION||
+                               cls->layout!=sema::FactState::Done||cls->size!=16||cls->alignment!=8||active->offset||
+                               !field->type||!member->facts->type||member->facts->type->canonical!=field->type->canonical||
+                               member->facts->category!=sema::ValueCategory::LValue||field->type->cv)return result;
+                            uint64_t offset=0;
+                            if(nested) {
+                                const auto& p=static_cast<const syntax::MemberExpr&>(*base);
+                                const auto* record=sema::ClassOf(active->variable->type);
+                                if(p.op!=TokenKind::OP_DOT||!base->facts||base->facts->entity!=active->variable||
+                                   !base->facts->type||base->facts->type->canonical!=active->variable->type->canonical||
+                                   base->facts->conversion||base->facts->category!=sema::ValueCategory::LValue||
+                                   active->ordinal!=1||!record||!record->scope||record->key!=TokenKind::KW_STRUCT||
+                                   record->member_count!=2||!record->members||record->layout!=sema::FactState::Done||record->size!=16||record->alignment!=8||
+                                   field->owner!=record->scope||dm->ordinal>1||dm->offset!=dm->ordinal*64||
+                                   dm!=(dm->ordinal?record->members->next:record->members))return result;
+                                offset=dm->offset/8;
+                            } else if(active!=dm||active->ordinal||field->owner!=cls->scope||!wide(field->type))return result;
+                            const auto storage=lowering.storage_type(field->type);
+                            if(ins.op!=lowir::Opcode::Compare||ins.type!=storage||ins.flags||
+                               (b.op!=TokenKind::OP_EQ&&b.op!=TokenKind::OP_NE)||!b.right||!b.right->facts)return result;
+                            const auto literal=ins.ops[1];const auto& body=*actual.body;
+                            if(!literal.is(lowir::ValueKind::Integer)||literal.index>=body.literals.size())return result;
+                            const auto& bits=body.literals[literal.index];
+                            if(bits.low!=b.right->facts->value)return result;
+                            if(wide(field->type)) {
+                                const auto* rhs=bare(b.right);
+                                if(storage!=lowir::Type::scalar(lowir::TypeKind::I64)||
+                                   !rhs||rhs->kind!=syntax::ExprKind::Literal||!rhs->facts||rhs->facts->entity||
+                                   rhs->facts->category!=sema::ValueCategory::PRValue||!wide(rhs->facts->type)||
+                                   !wide(effective(b.left))||!wide(effective(b.right))||
+                                   effective(b.left)->unqualified->canonical!=effective(b.right)->unqualified->canonical||
+                                   field->type->unqualified->canonical!=rhs->facts->type->unqualified->canonical||
+                                   rhs->facts->value!=bits.low)return result;
+                                const auto& source_literal=static_cast<const syntax::LiteralExpr&>(*rhs);
+                                if(source_literal.floating||source_literal.imaginary||source_literal.bit_int||source_literal.has_string_value)
+                                    return result;
+                                // The actual 64-bit lowering builder sign-extends its
+                                // width-neutral integer literal to both words. Verify
+                                // that representation, not a zero high word for U64.
+                                if(bits.high!=((bits.low>>63)?UINT64_MAX:uint64_t(0)))return result;
+                            } else if(bits.high)return result;
+                            const auto def=[&](lowir::Value value,lowir::Type type,lowir::Opcode opcode) {
+                                if(!value.is(lowir::ValueKind::Temp)||value.index>=body.temps.size())return lowir::kNoId;
+                                const auto& t=body.temps[value.index];
+                                if(t.type!=type||t.def>=body.instructions.size())return lowir::kNoId;
+                                const auto& i=body.instructions[t.def];
+                                return i.op==opcode&&i.result==value.index?t.def:lowir::kNoId;
+                            };
+                            const auto ptr=lowir::Type::scalar(lowir::TypeKind::Ptr);
+                            const auto load=def(ins.ops[0],storage,lowir::Opcode::Load);
+                            if(load==lowir::kNoId)return result;
+                            const auto& li=body.instructions[load];
+                            if(li.type!=storage||(li.flags&~lowir::IF_TYPED)||li.extra_count||li.next!=actual.instruction||
+                               li.ops[1].kind!=lowir::ValueKind::None||li.ops[2].kind!=lowir::ValueKind::None)return result;
+                            const auto index=[&](lowir::Value input,uint64_t off,lowir::InstId next) {
+                                const auto id=def(input,ptr,lowir::Opcode::Index);
+                                if(id==lowir::kNoId)return id;
+                                const auto& i=body.instructions[id];const auto v=i.ops[1];
+                                if(i.type!=lowir::Type::scalar(lowir::TypeKind::I8)||i.sub!=ir_model::IPK_FIELD||
+                                   i.index_bounds()!=lowir::IndexBounds::InBounds||i.flags||i.extra_count||i.next!=next||
+                                   i.ops[2].kind!=lowir::ValueKind::None||!v.is(lowir::ValueKind::Integer)||
+                                   v.index>=body.literals.size()||body.literals[v.index].high||body.literals[v.index].low!=off)return lowir::kNoId;
+                                return id;
+                            };
+                            auto first=index(li.ops[0],offset,load);if(first==lowir::kNoId)return result;
+                            if(nested){first=index(body.instructions[first].ops[0],0,first);if(first==lowir::kNoId)return result;}
+                            const auto addr=def(body.instructions[first].ops[0],ptr,lowir::Opcode::Addr);
+                            if(addr==lowir::kNoId)return result;
+                            const auto& ad=body.instructions[addr];
+                            if(!ad.ops[0].is(lowir::ValueKind::Slot)||ad.ops[0].index!=slot->slot||ad.next!=first||
+                               ad.flags||ad.extra_count||ad.ops[1].kind!=lowir::ValueKind::None||ad.ops[2].kind!=lowir::ValueKind::None)return result;
+                            result.valid=true;result.slot=slot->slot;return result;
+                        }();
+                        if(src&&src->facts&&src->facts->type&&src->kind==syntax::ExprKind::Cast&&
+                           ins.op==lowir::Opcode::Convert) {
+                            const auto& cast=static_cast<const syntax::CastExpr&>(*src);
+                            const auto* operand=cast.operand;
+                            const bool unsigned_cast=operand&&operand->facts&&wide(operand->facts->type)&&
+                                src->facts->type->fundamental==FundamentalType::UnsignedInt&&ins.type==lowir::Type::scalar(lowir::TypeKind::U32);
+                            const bool signed_cast=operand&&operand->facts&&signed_wide(operand->facts->type)&&
+                                src->facts->type->fundamental==FundamentalType::Int&&ins.type==lowir::Type::scalar(lowir::TypeKind::I32);
+                            valid=cast.cast==TokenKind::KW_STATIC_CAST&&(unsigned_cast||signed_cast)&&
+                                FundamentalTypeSize(src->facts->type->fundamental,src->facts->type->target)==4&&
+                                lowir::convert_source_type(ins)==lowir::Type::scalar(lowir::TypeKind::I64)&&
+                                ins.sub==static_cast<uint8_t>(lowir::ConvertOp::Trunc)&&!ins.flags;
+                        } else if(src&&src->facts&&signed_wide(src->facts->type)&&src->kind==syntax::ExprKind::Unary&&
+                           ins.type==lowir::Type::scalar(lowir::TypeKind::I64)) {
+                            const auto& u=static_cast<const syntax::UnaryExpr&>(*src);
+                            valid=u.op==TokenKind::OP_MINUS&&signed_wide(effective(u.operand))&&ins.op==lowir::Opcode::Unary&&
+                                ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg)&&!ins.flags;
+                        } else if(src&&src->facts&&src->facts->type&&src->kind==syntax::ExprKind::Binary&&
+                           ins.type==lowir::Type::scalar(lowir::TypeKind::U8)) {
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
+                            const auto* enumerator=b.right&&b.right->facts?b.right->facts->entity:nullptr;
+                            const auto* param=b.left&&b.left->facts?b.left->facts->entity:nullptr;
+                            const auto literal=ins.ops[1];
+                            // Retain the existing direct by-value enum parameter
+                            // path; add only an exactly matched lexical wide-record
+                            // enum member and its observed slot/field/load chain.
+                            const bool param_lhs=param&&param->kind==sema::EntityKind::Parameter&&param->owner==e->second->scope;
+                            const auto record_lhs=[&]() -> bool {
+                                if(unexpected_plan&&actual.expression==unexpected_plan->comparisons[0]) {
+                                    if(strict->unexpected_lowir_plans!=1||!unexpected_destination_slot||
+                                       actual.instruction!=unexpected_input.comparisons[0])return false;
+                                    enum_record_slot=unexpected_destination_slot->slot;mixed_nested_enum=true;return true;
+                                }
+                                if(mixed_origin.applies) {
+                                    if(!mixed_origin.valid||!mixed_origin.nested)return false;
+                                    enum_record_slot=mixed_origin.slot;mixed_nested_enum=true;return true;
+                                }
+                                if(!lhs||lhs->kind!=sema::TypeKind::Enum||!param||param->kind!=sema::EntityKind::Variable)return false;
+                                const auto bare=[](const syntax::Expr* x) {
+                                    while(x&&x->kind==syntax::ExprKind::Paren)x=static_cast<const syntax::ParenExpr*>(x)->inner;
+                                    return x;
+                                };
+                                const auto* m=bare(b.left);
+                                if(!m||m->kind!=syntax::ExprKind::Member||!m->facts||m->facts->entity!=param)return false;
+                                const auto& member=static_cast<const syntax::MemberExpr&>(*m);
+                                const auto* base=bare(member.base);
+                                const auto* v=base&&base->kind==syntax::ExprKind::Id&&base->facts?base->facts->entity:nullptr;
+                                if(member.op!=TokenKind::OP_DOT||!v||v->kind!=sema::EntityKind::Variable||!v->type||
+                                   !base->facts->type||base->facts->category!=sema::ValueCategory::LValue||base->facts->conversion||
+                                   base->facts->type->canonical!=v->type->canonical||v->type->cv)return false;
+                                const auto* owner=static_cast<const sema::VariableEntity*>(v);
+                                const auto found=enum_record_owners.find(owner);
+                                if(found==enum_record_owners.end()||found->second.function!=e->second||!found->second.slot)return false;
+                                const auto* slot=found->second.slot;
+                                const auto* cls=sema::ClassOf(owner->type);
+                                const auto* field=static_cast<const sema::VariableEntity*>(param);
+                                const auto* record=field->data_member;
+                                const auto* en=lhs->entity&&lhs->entity->kind==sema::EntityKind::Enum?
+                                    static_cast<const sema::EnumEntity*>(lhs->entity):nullptr;
+                                if(!cls||cls->key!=TokenKind::KW_STRUCT||!cls->scope||cls->member_count!=2||
+                                   cls->layout!=sema::FactState::Done||cls->size!=16||cls->alignment!=8||
+                                   !record||record!=cls->members||record->variable!=field||record->ordinal||record->offset||
+                                   field->owner!=cls->scope||!field->type||field->type->canonical!=lhs->canonical||
+                                   !en||!en->scoped||!en->fixed||!en->type||en->type->canonical!=lhs->canonical||
+                                   !en->underlying||en->underlying->kind!=sema::TypeKind::Fundamental||
+                                   en->underlying->fundamental!=FundamentalType::UnsignedChar||
+                                   en->underlying->target!=target_model::Target::Linux||
+                                   FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)!=1||
+                                   slot->body!=actual.body||slot->slot>=actual.body->slots.size()||
+                                   actual.body->slots[slot->slot].type!=lowir::Type::object(16,3))return false;
+                                // Actual observed sequence is Addr slot → byte
+                                // Index FIELD (offset zero) → full Load U8 →
+                                // Compare U8. No arbitrary pointer/read matching.
+                                const auto& body=*actual.body;
+                                const auto definition=[&](lowir::Value value,lowir::TypeKind kind,lowir::Opcode opcode) {
+                                    if(!value.is(lowir::ValueKind::Temp)||value.index>=body.temps.size())return lowir::kNoId;
+                                    const auto& temp=body.temps[value.index];
+                                    if(temp.type!=lowir::Type::scalar(kind)||temp.def>=body.instructions.size())return lowir::kNoId;
+                                    const auto& op=body.instructions[temp.def];
+                                    return op.op==opcode&&op.result==value.index?temp.def:lowir::kNoId;
+                                };
+                                const auto load_id=definition(ins.ops[0],lowir::TypeKind::U8,lowir::Opcode::Load);
+                                if(load_id==lowir::kNoId)return false;
+                                const auto& load=body.instructions[load_id];
+                                if(load.type!=lowir::Type::scalar(lowir::TypeKind::U8)||(load.flags&~lowir::IF_TYPED)||load.extra_count||
+                                   load.ops[1].kind!=lowir::ValueKind::None||load.ops[2].kind!=lowir::ValueKind::None)return false;
+                                const auto index_id=definition(load.ops[0],lowir::TypeKind::Ptr,lowir::Opcode::Index);
+                                if(index_id==lowir::kNoId)return false;
+                                const auto& index=body.instructions[index_id];const auto offset=index.ops[1];
+                                if(index.type!=lowir::Type::scalar(lowir::TypeKind::I8)||index.sub!=ir_model::IPK_FIELD||
+                                   index.index_bounds()!=lowir::IndexBounds::InBounds||index.flags||index.extra_count||
+                                   index.ops[2].kind!=lowir::ValueKind::None||!offset.is(lowir::ValueKind::Integer)||
+                                   offset.index>=body.literals.size()||body.literals[offset.index].high||body.literals[offset.index].low)return false;
+                                const auto addr_id=definition(index.ops[0],lowir::TypeKind::Ptr,lowir::Opcode::Addr);
+                                if(addr_id==lowir::kNoId)return false;
+                                const auto& addr=body.instructions[addr_id];
+                                if(!addr.ops[0].is(lowir::ValueKind::Slot)||addr.ops[0].index!=slot->slot||addr.flags||addr.extra_count||
+                                   addr.ops[1].kind!=lowir::ValueKind::None||addr.ops[2].kind!=lowir::ValueKind::None)return false;
+                                enum_record_slot=slot->slot;return true;
+                            };
+                            valid=lhs&&rhs&&lhs->kind==sema::TypeKind::Enum&&rhs->kind==sema::TypeKind::Enum&&
+                                lhs->canonical==rhs->canonical&&(param_lhs||record_lhs())&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
+                                enumerator->type->canonical==lhs->canonical&&
+                                (b.op==TokenKind::OP_EQ||b.op==TokenKind::OP_NE)&&
+                                src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&!ins.flags&&
+                                ins.sub==uint8_t(b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne)&&
+                                literal.is(lowir::ValueKind::Integer)&&literal.index<actual.body->literals.size()&&
+                                !actual.body->literals[literal.index].high&&
+                                actual.body->literals[literal.index].low==static_cast<const sema::EnumeratorEntity*>(enumerator)->value.bits;
+                        } else if(src&&src->facts&&src->facts->type&&ins.type==lowir::Type::scalar(lowir::TypeKind::I64)&&
+                           src->kind==syntax::ExprKind::Binary) {
+                            const auto& b=static_cast<const syntax::BinaryExpr&>(*src);
+                            const auto* lhs=effective(b.left);const auto* rhs=effective(b.right);
+                            const bool signed_cmp=signed_wide(lhs)&&signed_wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags;
+                            valid=wide(lhs)&&wide(rhs)&&lhs->unqualified->canonical==rhs->unqualified->canonical&&!ins.flags&&
+                                (!mixed_origin.applies||mixed_origin.valid)&&
+                                (!unexpected_plan||actual.expression!=unexpected_plan->comparisons[1]||
+                                 (strict->unexpected_lowir_plans==1&&actual.instruction==unexpected_input.comparisons[1]));
+                            if(signed_cmp) {
+                                using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
+                                switch(b.op) {case TokenKind::OP_LT:expected=C::Lt;break;case TokenKind::OP_LE:expected=C::Le;break;
+                                case TokenKind::OP_GT:expected=C::Gt;break;case TokenKind::OP_GE:expected=C::Ge;break;default:known=false;break;}
+                                valid=known&&src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&ins.sub==static_cast<uint8_t>(expected);
+                            } else if(valid&&(b.op==TokenKind::OP_MINUS||b.op==TokenKind::OP_PLUS))
+                                valid=wide(src->facts->type)&&ins.op==lowir::Opcode::Binary&&ins.sub==static_cast<uint8_t>(
+                                    b.op==TokenKind::OP_MINUS?lowir::BinaryOp::Sub:lowir::BinaryOp::Add);
+                            else if(valid) {
+                                using C=lowir::ComparePredicate;C expected=C::Eq;bool known=true;
+                                switch(b.op) {
+                                case TokenKind::OP_EQ:expected=C::Eq;break;case TokenKind::OP_NE:expected=C::Ne;break;
+                                case TokenKind::OP_LT:expected=C::Ult;break;case TokenKind::OP_LE:expected=C::Ule;break;
+                                case TokenKind::OP_GT:expected=C::Ugt;break;case TokenKind::OP_GE:expected=C::Uge;break;
+                                default:known=false;break;
+                                }
+                                valid=known&&src->facts->type->fundamental==FundamentalType::Bool&&
+                                    ins.op==lowir::Opcode::Compare&&ins.sub==static_cast<uint8_t>(expected);
+                            }
+                        } else {
                         valid=src&&src->facts&&src->facts->type&&ins.type==lowering.storage_type(src->facts->type)&&
                             (ins.type.kind()==lowir::TypeKind::I32||ins.type.kind()==lowir::TypeKind::U32);
                         if(valid&&src->kind==syntax::ExprKind::Binary){
@@ -2275,9 +3633,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             valid=ins.op==lowir::Opcode::Unary&&((op==TokenKind::OP_MINUS&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::Neg))||
                                  (op==TokenKind::OP_COMPL&&ins.sub==static_cast<uint8_t>(lowir::UnaryOp::BitNot)));
                         }else valid=false;
+                        }
                     }
                     if(!valid)strict->findings.push_back({"CXN0001","typed integer operation differs from actual lowered identity",path,0,0,true});
-                    else {integer_functions->at(f->second).push_back(actual.instruction);pending_integer.erase(e);}
+                    else {integer_functions->at(f->second).push_back({actual.instruction,enum_record_slot,mixed_nested_enum});pending_integer.erase(e);}
                 }
                 for(const auto& [expr,fn]:pending_integer)if(expr) {
                     const auto loc=expr->location;
@@ -2288,13 +3647,54 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // lowered slot and owning runtime body, while the graph lives.
                 const auto& program=lowering.program();
                 std::unordered_map<const sema::VariableEntity*,const sema::FunctionEntity*> objects;
+                std::unordered_set<const sema::VariableEntity*> wide_record_objects;
                 auto object_error=[&](const char* reason) {
                     strict->findings.push_back({"CXN0001",reason,path,0,0,true});
                 };
-                for(const auto& o:checked_objects)
+                for(const auto& tls:checked_tls) {
+                    const auto sym=lowering.existing_variable_symbol(tls.variable);
+                    if(sym>=program.symbols.size()) {object_error("checked private TLS identity has no actual LowIR symbol");continue;}
+                    const auto& symbol=program.symbols[sym];
+                    if(symbol.kind!=lowir::SymbolKind::GlobalDefinition||symbol.detail>=program.globals.size()||
+                       symbol.metadata.storage!=ir_model::GSM_THREAD_LOCAL||symbol.metadata.binding!=ir_model::SBM_INTERNAL||
+                       symbol.metadata.tls_for!=lowir::kNoId) {object_error("actual TLS storage has no exact private definition");continue;}
+                    const auto& g=program.globals[symbol.detail];
+                    if(!g.typed||g.type!=lowir::Type::scalar(tls.unsigned_value?lowir::TypeKind::U32:lowir::TypeKind::I32)||
+                       !((g.init==lowir::GlobalInit::Zero&&!tls.initial_bits)||
+                         (g.init==lowir::GlobalInit::Constant&&g.constant.kind==lowir::ValueKind::Integer&&
+                          uint32_t(g.constant.bits.low)==tls.initial_bits))) {
+                        object_error("actual TLS initializer differs from checked literal scalar");continue;
+                    }
+                    const auto n=symbol.metadata.object?symbol.metadata.object:symbol.name;
+                    if(!n||n>=program.names.size()) {object_error("actual TLS has no object spelling");continue;}
+                    strict->tls_identities.push_back({sym,tls.initial_bits,tls.unsigned_value,program.spelling(n),tls.reads,tls.writes});
+                    ++strict->tls_declaration_checks;strict->tls_read_checks+=tls.reads;strict->tls_write_checks+=tls.writes;
+                }
+                for(const auto& o:checked_objects) {
                     if(!objects.emplace(o.variable,o.function).second) object_error("duplicate checked object identity");
-                std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots;
+                    if(o.wide_record)wide_record_objects.insert(o.variable);
+                }
+                std::unordered_map<const sema::VariableEntity*,const lower::ProgramLowering::ObjectSlotIdentity*> loan_slots,view_slots;
+                std::unordered_set<const sema::VariableEntity*> view_owners;
+                for(const auto& call:array_view_calls)view_owners.insert(call.owner);
+                std::size_t provisional_cells=0;
                 for(const auto& o:object_slots) {
+                    if(invocation.provisional_runtime&&o.variable==provisional_source.private_cell) {
+                        const auto f=emitted_entities.find(provisional_source.function);
+                        const auto sym=emitted_symbols.find(provisional_source.function);
+                        const auto alloc=lowering.existing_function_symbol(provisional_source.allocate);
+                        const auto free=lowering.existing_function_symbol(provisional_source.release);
+                        if(++provisional_cells!=1||f==emitted_entities.end()||sym==emitted_symbols.end()||
+                           alloc>=program.symbols.size()||free>=program.symbols.size()||!o.body||
+                           f->second>=program.functions.size()||program.functions[f->second].body.get()!=o.body||
+                           o.slot>=o.body->slots.size()||o.body->slots[o.slot].type!=lowir::Type::pointer(8)) {
+                            object_error("provisional allocation lacks exact actual source cell and lowered call identities");continue;
+                        }
+                        strict->provisional_allocation={sym->second,alloc,free,o.slot};
+                        strict->provisional_function_index=f->second;
+                        strict->provisional_extent=provisional_source.extent;
+                        continue;
+                    }
                     if(selected_loan_slots.count(o.variable)) {
                         if(!loan_slots.emplace(o.variable,&o).second)object_error("duplicate physical lexical loan slot identity");
                         continue;
@@ -2336,6 +3736,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             dest.push_back({o.slot,i*width,storage,"<fixed-array-element>",true});
                         strict->array_physical_regions+=extent;
                         if(byte)strict->byte_physical_regions+=extent;
+                        if(view_owners.count(o.variable)&&(!byte||extent!=4||!view_slots.emplace(o.variable,&o).second))
+                            object_error("readonly byte view owner lacks distinct exact four-cell source region");
                         objects.erase(it);
                         continue;
                     }
@@ -2346,6 +3748,106 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         object_error("lowered object storage disagrees with checked class layout");continue;
                     }
                     auto& dest=(*strict_objects)[e->second];
+                    if(unexpected_plan&&o.variable==unexpected_plan->destination) {
+                        const auto& p=*unexpected_plan;
+                        if(strict->unexpected_lowir_plans!=1||!unexpected_destination_slot||
+                           unexpected_destination_slot!=&o||physical!=lowir::Type::object(16,3)||
+                           cls->members!=p.parent||!p.fields[0]||!p.fields[1]) {
+                            object_error("unexpected local physical owner lacks exact transfer witness");continue;
+                        }
+                        // Only the independently witnessed nested scalar
+                        // cells, never the full private record/padding.
+                        dest.push_back({o.slot,0,lowir::Type::scalar(lowir::TypeKind::U8),
+                            p.fields[0]->variable->name->spelling,false,true});
+                        dest.push_back({o.slot,8,lowir::Type::scalar(lowir::TypeKind::I64),
+                            p.fields[1]->variable->name->spelling,false,true});
+                        objects.erase(it);continue;
+                    }
+                    const auto mixed=mixed_owners.find(o.variable);
+                    if(mixed!=mixed_owners.end()) {
+                        // Re-establish actual active-alternative layout from
+                        // source identities and physical slot. ONLY active
+                        // disjoint scalar cells, not overlapping union facts.
+                        const auto* active=mixed->second.active;
+                        const auto* f=cls->templ;
+                        const auto* value=cls->members;const auto* error=value?value->next:nullptr;
+                        const auto wide=[](const sema::Type* t) {
+                            return t&&t->kind==sema::TypeKind::Fundamental&&!t->cv&&
+                                t->fundamental==FundamentalType::UnsignedLongInt&&t->target==target_model::Target::Linux&&
+                                FundamentalTypeSize(t->fundamental,t->target)==8;
+                        };
+                        const auto i64=lowir::Type::scalar(lowir::TypeKind::I64),u8=lowir::Type::scalar(lowir::TypeKind::U8);
+                        bool ok=cls->key==TokenKind::KW_UNION&&physical==lowir::Type::object(16,3)&&cls->member_count==2&&
+                            value&&error&&!error->next&&(active==value||active==error)&&f&&f->argument_count==2&&f->arguments&&
+                            value->variable&&error->variable&&value->variable->name&&error->variable->name&&
+                            value->variable->type&&error->variable->type&&f->arguments[0]&&f->arguments[1]&&
+                            value->variable->type->canonical==f->arguments[0]->canonical&&error->variable->type->canonical==f->arguments[1]->canonical&&
+                            !value->ordinal&&error->ordinal==1&&!value->offset&&!error->offset&&wide(value->variable->type)&&
+                            lowering.storage_type(value->variable->type)==i64;
+                        const auto* record=ok?sema::ClassOf(error->variable->type):nullptr;
+                        const auto* kind=record?record->members:nullptr;const auto* index=kind?kind->next:nullptr;
+                        const auto* kt=kind&&kind->variable?kind->variable->type:nullptr;
+                        const auto* en=kt&&kt->kind==sema::TypeKind::Enum&&kt->entity&&kt->entity->kind==sema::EntityKind::Enum?
+                            static_cast<const sema::EnumEntity*>(kt->entity):nullptr;
+                        ok=ok&&record&&record->key==TokenKind::KW_STRUCT&&record->layout==sema::FactState::Done&&
+                           record->size==16&&record->alignment==8&&record->member_count==2&&kind&&index&&!index->next&&
+                           !kind->ordinal&&index->ordinal==1&&!kind->offset&&index->offset==64&&kind->variable->name&&
+                           index->variable&&index->variable->name&&wide(index->variable->type)&&
+                           en&&en->defined&&en->scoped&&en->fixed&&!kt->cv&&en->type&&kt->canonical==en->type->canonical&&
+                           en->underlying&&en->underlying->kind==sema::TypeKind::Fundamental&&
+                           en->underlying->fundamental==FundamentalType::UnsignedChar&&
+                           en->underlying->target==target_model::Target::Linux&&FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)==1&&
+                           lowering.storage_type(kt)==u8&&lowering.storage_type(index->variable->type)==i64;
+                        if(!ok){object_error("mixed active union disagrees with exact actual local layout");continue;}
+                        if(active==value) {
+                            dest.push_back({o.slot,0,i64,value->variable->name->spelling});
+                            ++strict->mixed_union_value_regions;
+                        }else {
+                            dest.push_back({o.slot,0,u8,kind->variable->name->spelling,false,true});
+                            dest.push_back({o.slot,8,i64,index->variable->name->spelling,false,true});
+                            ++strict->mixed_union_error_enum_regions;++strict->mixed_union_error_u64_regions;
+                        }
+                        objects.erase(it);continue;
+                    }
+                    if(wide_record_objects.contains(o.variable)) {
+                        // Independent physical check of only the exact source
+                        // marked shape. No generic enum/64-bit region bypass.
+                        const bool pair=cls->member_count==2&&physical.bytes==16;
+                        const bool four=cls->member_count==4&&physical.bytes==32;
+                        bool valid=cls->key==TokenKind::KW_STRUCT&&physical.align_log2==3&&(pair||four);
+                        std::vector<cxc::gpu_compile::LowirObjectFieldRegion> fields;
+                        std::size_t enum_regions=0,u64_regions=0;
+                        uint64_t i=0;
+                        for(const auto* field=cls->members;valid&&field;field=field->next,++i) {
+                            const auto* m=field->variable;const auto* t=m?m->type:nullptr;
+                            if(i>=cls->member_count||field->ordinal!=i||field->offset!=64*i||!m||!m->name||!t||t->cv) {valid=false;break;}
+                            const bool expect_enum=pair&&i==0;
+                            const auto storage=lowering.storage_type(t);
+                            if(expect_enum) {
+                                const auto* en=t->kind==sema::TypeKind::Enum&&t->entity&&t->entity->kind==sema::EntityKind::Enum?
+                                    static_cast<const sema::EnumEntity*>(t->entity):nullptr;
+                                if(!en||!en->defined||!en->scoped||!en->fixed||!en->underlying||
+                                   t->canonical!=en->type->canonical||en->underlying->kind!=sema::TypeKind::Fundamental||
+                                   en->underlying->fundamental!=FundamentalType::UnsignedChar||
+                                   en->underlying->target!=target_model::Target::Linux||
+                                   FundamentalTypeSize(en->underlying->fundamental,en->underlying->target)!=1||
+                                   storage!=lowir::Type::scalar(lowir::TypeKind::U8)) {valid=false;break;}
+                                ++enum_regions;
+                            } else {
+                                if(t->kind!=sema::TypeKind::Fundamental||t->fundamental!=FundamentalType::UnsignedLongInt||
+                                   t->target!=target_model::Target::Linux||FundamentalTypeSize(t->fundamental,t->target)!=8||
+                                   storage!=lowir::Type::scalar(lowir::TypeKind::I64)) {valid=false;break;}
+                                ++u64_regions;
+                            }
+                            fields.push_back({o.slot,field->offset/8,storage,m->name->spelling});
+                        }
+                        if(!valid||i!=cls->member_count||enum_regions!=(pair?1:0)||u64_regions!=(pair?1:4)) {
+                            object_error("checked wide record disagrees with exact enum/U64 physical regions");continue;
+                        }
+                        dest.insert(dest.end(),fields.begin(),fields.end());
+                        strict->wide_record_enum_regions+=enum_regions;strict->wide_record_u64_regions+=u64_regions;
+                        objects.erase(it);continue;
+                    }
                     const bool union_storage=cls->key==TokenKind::KW_UNION;
                     const auto* first=cls->members;
                     bool valid_union=union_storage && first && first->variable && first->variable->type;
@@ -2373,6 +3875,39 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         ++strict->union_physical_regions;
                     }
                     objects.erase(it);
+                }
+                if(invocation.provisional_runtime&&provisional_cells!=1)
+                    object_error("provisional allocation did not lower one checked private lexical cell");
+                for(const auto& call:array_view_calls) {
+                    const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);
+                    const auto o=view_slots.find(call.owner);
+                    if(f==emitted_entities.end()||from==emitted_symbols.end()||to==emitted_symbols.end()||
+                       !array_view_entities.count(call.callee)||o==view_slots.end()||f->second>=program.functions.size()||
+                       !o->second->body||program.functions[f->second].body.get()!=o->second->body||
+                       o->second->slot>=o->second->body->slots.size()||o->second->body->slots[o->second->slot].type!=lowir::Type::object(4,0)) {
+                        object_error("readonly byte view call lacks exact actual typed caller/callee/local array slot");continue;
+                    }
+                    strict->array_view_calls.push_back({from->second,to->second,o->second->slot});
+                }
+                for(const auto& read:array_view_reads) {
+                    const auto f=emitted_symbols.find(read.function);
+                    if(f==emitted_symbols.end()||!array_view_entities.count(read.function)||read.offset>=4) {
+                        object_error("readonly byte view read lacks exact actual source function and byte offset");continue;
+                    }
+                    strict->array_view_reads.emplace_back(f->second,read.offset);
+                }
+                for(const auto& call:mutable_bool_calls) {
+                    const auto f=emitted_entities.find(call.caller),from=emitted_symbols.find(call.caller),to=emitted_symbols.find(call.callee);
+                    const auto o=loan_slots.find(call.owner);
+                    if(f==emitted_entities.end()||from==emitted_symbols.end()||to==emitted_symbols.end()||
+                       !mutable_bool_entities.count(call.callee)||o==loan_slots.end()||
+                       f->second>=program.functions.size()||!o->second->body||
+                       program.functions[f->second].body.get()!=o->second->body||
+                       o->second->slot>=o->second->body->slots.size()||
+                       o->second->body->slots[o->second->slot].type!=lowir::Type::scalar(lowir::TypeKind::U8)) {
+                        object_error("mutable bool call lacks actual typed caller/callee/local owner slot");continue;
+                    }
+                    strict->mutable_bool_calls.push_back({from->second,to->second,o->second->slot});
                 }
                 for(const auto& loan:mutable_references) {
                     const auto f=emitted_entities.find(loan.function);
@@ -2456,6 +3991,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
             record_native_diagnostic(invocation,"semantic",e.what(),&unit.positions(),e.location());
 			std::cerr << "ERROR: " << unit.describe(e.location(), e.what()) << std::endl;
+            if(!e.instantiation_context().empty()) {
+                if(invocation.diagnostic_result)
+                    invocation.diagnostic_result->add("semantic","note",e.instantiation_context(),&unit.positions(),e.location());
+                std::cerr << "NOTE: " << unit.describe(e.location(),e.instantiation_context().c_str()) << std::endl;
+            }
 			return false;
 		}
 		catch (const lower::LoweringError& e)
@@ -2468,6 +4008,30 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
 		{
 			throw unit.locate(e);
 		}
+        if(program_unit) {
+            if(program_unit->provider) {
+                std::vector<uint8_t> image;NativeModuleBmi decoded;
+                NativeModuleBmiWork written,read;std::string error;
+                if(!encode_native_module_bmi(program_bmi,image,written,error)||
+                   !decode_native_module_bmi(image,decoded,read,error)||decoded!=program_bmi||
+                   read.records!=written.records||read.bytes!=written.bytes||
+                   !group->registry.add(program_unit->module,path,std::move(decoded),read,error)) {
+                    std::cerr<<"ERROR: Strict module program typed interface read-back: "<<error<<'\n';return false;
+                }
+                program_unit->records=read.records;program_unit->bytes=read.bytes;
+            }
+            if(importer) {
+                program_unit->bindings=program_import.semantic.typed_bindings;
+                program_unit->calls=program_import.semantic.imported_calls;
+                program_unit->reuses=program_import.batch_reuses;
+                group->bindings+=program_unit->bindings;group->calls+=program_unit->calls;
+                group->reuses+=program_unit->reuses;
+                if(program_unit->provider) {
+                    group->provider_import_edges+=program_unit->reuses;
+                    group->provider_import_calls+=program_unit->calls;
+                }
+            }
+        }
 	}
 	return true;
 }
@@ -2493,14 +4057,15 @@ bool write_compile_facts(const Invocation& invocation, const lowir::Program& pro
 {
     if (invocation.compile_facts_output.empty())
         return true;
-    std::ofstream output(invocation.compile_facts_output, std::ios::binary);
-    if (!output || !cxc::gpu_compile::emit_native_compile_facts(output,program,device,input))
+    if (!write_dump_file(invocation.compile_facts_output, DumpFileMode::replace,
+            [&](cxc::support::DumpOutput& output) {
+                return cxc::gpu_compile::emit_native_compile_facts(output,program,device,input);
+            }))
     {
         std::cerr << "ERROR: cannot write " << invocation.compile_facts_output << std::endl;
         return false;
     }
-    output.close();
-    return bool(output);
+    return true;
 }
 
 void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& stats)
@@ -2519,7 +4084,7 @@ void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& sta
 // relocated fields and text symbol identities after the reader's documented
 // filtering of debugging/unwind metadata, not a second synthetic encoding.
 bool strict_elf_roundtrip(const native::object::ObjectFile& object,
-    std::vector<uint8_t>& image, std::string& error)
+    std::vector<uint8_t>& image, std::string& error,native::object::ObjectFile* observed_decoded=nullptr)
 {
     using namespace native::object;
     constexpr uint64_t byte_limit=64u<<20;
@@ -2538,6 +4103,11 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
     }
     auto content=[](const ObjectFile& file,const Section& sec) {
         const char* name=file.string(sec.name);
+        // This one nonloaded payload must survive exact serialization.
+        // The independent record reader still revalidates all actual
+        // function/call identities and machine bytes after roundtrip.
+        if(sec.kind==SectionKind::Metadata&&
+           std::strcmp(name,native::native_runtime_obligation_section)==0)return true;
         return sec.kind!=SectionKind::Null && sec.kind!=SectionKind::Metadata &&
             sec.kind!=SectionKind::MetadataStrings && !sec.elf_note &&
             std::strcmp(name,".eh_frame")!=0 && std::strncmp(name,".gcc_except_table",17)!=0;
@@ -2591,22 +4161,106 @@ bool strict_elf_roundtrip(const native::object::ObjectFile& object,
             actual.push_back(key(decoded,s,true));
     std::sort(source.begin(),source.end());std::sort(actual.begin(),actual.end());
     if(source!=actual) {error="serialized ELF text symbols disagree with placed object";return false;}
+    // The diagnostic provider route may inspect the same successful reader
+    // result; all existing callers and checks remain unchanged.
+    if(observed_decoded)*observed_decoded=std::move(decoded);
     return true;
+}
+
+// One verifier for genuine placed ObjectFile and actual serializer bytes,
+// regardless of whether the caller can publish them.
+cxc::gpu_compile::NativeProgramPhysicalAbiObservation evaluate_native_program_physical_scope(
+    const lowir::Program& program,const native::object::ObjectFile& object,
+    const native::ObjectStats& stats,std::vector<uint8_t>* program_elf_image,bool ordinary_delivery,
+    NativeProgramPhysicalScopeIdentity* origin=nullptr) {
+    cxc::gpu_compile::NativeProgramPhysicalAbiObservation physical;
+    if(stats.selected_caller_abi.observed()) {
+        // Existing independent physical verifier on actual placed ranges.
+        bool identity=stats.pruned_machine_symbols.empty();
+        uint64_t actual_bytes=0;
+        for(const auto& range:stats.retained_machine_ranges) {
+            if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=object.symbols.size()) {
+                identity=false;break;
+            }
+            const auto& sym=program.symbols[range.lowir_symbol];
+            const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+            if(!name||name>=program.names.size()||object.symbols[range.object_symbol].name>=object.strings.size()||
+               std::strcmp(program.spelling(name),object.symbol_name(range.object_symbol))) {
+                identity=false;break;
+            }
+            actual_bytes+=range.size;
+        }
+        if(!identity)physical.error="actual physical Program symbol identity";
+        else {
+            const auto generic=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges);
+            if(!generic.supported())physical.error="generic machine observation: "+generic.unsupported;
+            else if(generic.functions!=5||generic.code_bytes!=actual_bytes)
+                physical.error="generic physical range coverage differs";
+            else physical=native::observe_native_program_caller_machine(object,stats.retained_machine_ranges,
+                stats.program_caller_abi,stats.selected_caller_abi);
+            physical.generic_functions=generic.functions;physical.generic_instructions=generic.instructions;
+            physical.generic_bytes=generic.code_bytes;physical.generic_branches=generic.branch_checks;
+            physical.generic_relocations=generic.relocation_checks;
+        }
+    }
+    const auto& layout=stats.program_caller_abi.layout;
+    auto& elf=physical.layout_elf;
+    if(!layout.observed())elf.error=layout.error;
+    else if(!physical.provider_machine.observed())elf.error="layout-provider-machine-prerequisite";
+    else if(!program_elf_image||layout.symbol>=program.symbols.size())elf.error="layout-actual-image-identity";
+    else {
+        const auto& sym=program.symbols[layout.symbol];
+        const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+        if(!name||name>=program.names.size()||sym.kind!=lowir::SymbolKind::GlobalDefinition||
+            sym.metadata.linkage!=ir_model::LLM_C||sym.metadata.binding!=ir_model::SBM_STRONG||
+            sym.metadata.storage!=ir_model::GSM_READONLY)elf.error="layout-actual-program-symbol";
+        else {
+            const native::NativeExpectedProviderLayoutIdentity id{layout.symbol,program.spelling(name),
+                uint8_t(sym.metadata.visibility),layout.values};
+            const auto placed=native::observe_native_program_layout_placed(object,stats.retained_machine_ranges,
+                stats.program_caller_abi,physical,id,stats.program_layout_object_symbol);
+            if(!placed.observed())elf.error=placed.unsupported;
+            else {
+                elf.placed_object_symbol=placed.object_symbol;elf.placed_items=placed.items;
+                elf.placed_bytes=placed.bytes;elf.placed_alignment=placed.alignment;elf.group_checks=1;
+                std::vector<uint8_t> image;std::string error;native::object::ObjectFile decoded;
+                if(!strict_elf_roundtrip(object,image,error,&decoded))elf.error="layout-elf-roundtrip: "+error;
+                else {
+                    elf=native::observe_native_program_layout_decoded(object,decoded,stats.retained_machine_ranges,
+                        id,placed,image.size());
+                    if(elf.observed()) {
+                        // Retain the very same verified bytes. Only the ordinary
+                        // route supplies its existing atomic writer transaction.
+                        *program_elf_image=std::move(image);elf.exact_image_retained=true;
+                        elf.image_reused=ordinary_delivery;
+                        if(origin)*origin={&program,&object,program_elf_image,program_elf_image->data(),program_elf_image->size()};
+                    }
+                }
+            }
+        }
+    }
+    physical.entry_abi=native::reconcile_native_program_entry_abi(stats.program_caller_abi,
+        stats.selected_caller_abi,physical,stats.retained_machine_ranges,stats.program_entry_abi);
+    physical.target_abi=native::observe_native_program_target_abi(program,object,stats.retained_machine_ranges,
+        stats.program_caller_abi,stats.selected_caller_abi,physical);
+    return physical;
 }
 
 // With `lowir_output`, -S -emit-lowir: the program is written there as text
 // instead of compiled. A source LTO group shares the program and the lowering.
 bool compile_native_sources(SourceInputs sources, const Invocation& invocation, native::EhModel eh_model,
 	native::object::ObjectFile& object, const std::string* lowir_output = nullptr,
-    std::vector<uint8_t>* strict_elf = nullptr)
+    std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr,
+    std::vector<uint8_t>* program_elf_image=nullptr,NativeProgramGroupedOwnership* grouped_ownership=nullptr)
 {
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	const cxc::support::PhaseMark start = cxc::support::phase_now();
 	lowir::Program program;
 	lower::ProgramLowering lowering(program);
 	native::ObjectStats stats;
 	stats.clocks = invocation.stats;
 	stats.census = invocation.function_census;
-    stats.strict_machine = invocation.native_strict;
+    const bool proof_audit=invocation.native_strict||invocation.provisional_runtime;
+    stats.strict_machine = proof_audit;
 	const bool arm = target_model::is_aarch64(invocation.target);
 	const PreprocessorOptions& options = source_group_preprocessor(sources, invocation);
 	std::unique_ptr<native::ObjectBuilder> builder;
@@ -2623,13 +4277,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = !invocation.native_strict && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !proof_audit && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.program_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
 	if (streaming)
 		lowering.set_definition_stream(
 			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
-	lowering.set_debug_locations(invocation.native_strict || invocation.debug_info || !invocation.compile_facts_output.empty());
+	lowering.set_debug_locations(proof_audit || invocation.debug_info || !invocation.compile_facts_output.empty() || !invocation.program_facts_output.empty());
 	lowering.set_debug_types(invocation.debug_types);
 	lowering.set_host_objects(eh_model == native::EhModel::Host);
 	lowering.set_macho_objects(target_model::is_darwin(invocation.target));
@@ -2643,25 +4297,388 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	UnitWork work;
 	const Input* input = sources.begin;
     NativeStrictReport strict;
+    strict.provisional_runtime=invocation.provisional_runtime;
+    GroupedExpectedSourceCollection expected_collection;
+    expected_collection.candidate_eligible=proof_audit&&invocation.native_strict&&invocation.strict_program&&
+        invocation.ownership&&!invocation.module_program&&!invocation.provisional_runtime&&
+        invocation.exceptions==SourceExceptions::Disabled&&!options.modes.exceptions&&
+        sources.end-sources.begin==2&&eh_model==native::EhModel::Course&&
+        invocation.target==native::Target::Linux&&!arm&&!streaming&&invocation.optimizer.level==0&&
+        options.language==SourceLanguage::Cxx&&options.cxx_freestanding&&
+        options.source_lex.compile_device==cxc::gpu_compile::Device::cpu&&
+        invocation.c_environment==CEnvironment::Freestanding&&
+        !invocation.native_sdk.root.empty()&&invocation.native_sdk.freestanding_headers_selected&&
+        !lowir_output&&!program_facts_stage&&!invocation.syntax_only&&!invocation.x86_code.assembly_text;
+    const auto capture_expected_collection=[&]() {
+        strict.grouped_expected_diagnostic_collection_provider_pending=expected_collection.provider_pending;
+        strict.grouped_expected_diagnostic_collection_caller_attempted=expected_collection.caller_attempted;
+        strict.grouped_expected_diagnostic_collection_caller_source_checked=expected_collection.caller_source_checked;
+        strict.grouped_expected_diagnostic_collection_lowered_units=expected_collection.lowered_units;
+        if(expected_collection.candidate_attempted&&expected_collection.caller_attempted&&!expected_collection.caller_source_checked)
+            expected_collection.candidate_failure="candidate-caller-source-incomplete";
+        strict.grouped_expected_candidate_attempted=expected_collection.candidate_attempted;
+        strict.grouped_expected_candidate_provider_captured=expected_collection.captures[0].observed();
+        strict.grouped_expected_candidate_caller_captured=expected_collection.captures[1].observed();
+        strict.grouped_expected_candidate_failure=expected_collection.candidate_failure?expected_collection.candidate_failure:"";
+        strict.grouped_expected_candidate_provider_definitions=expected_collection.captures[0].observed()?expected_collection.captures[0].definitions:0;
+        strict.grouped_expected_candidate_caller_definitions=expected_collection.captures[1].observed()?expected_collection.captures[1].definitions:0;
+    };
+    const auto finish_expected_collection=[&]() {
+        capture_expected_collection();
+        if(expected_collection.candidate_attempted) {
+            const auto* message=expected_collection.candidate_failure?expected_collection.candidate_failure:
+                "grouped expected local Program preopt observed; machine, ELF, ABI and final admission remain unsupported";
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
+        if(strict.grouped_expected_candidate_machine_attempted) {
+            const auto message=strict.grouped_expected_candidate_machine_completed?
+                std::string("grouped expected private machine selection completed; physical ELF, ABI and final admission remain unsupported"):
+                "grouped expected private Strict backend refusal: "+strict.grouped_expected_candidate_machine_failure;
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
+        if(strict.grouped_expected_candidate_physical_attempted) {
+            const auto message=strict.grouped_expected_candidate_physical_observed?
+                std::string("grouped expected private exact physical image observed; final admission remains unsupported"):
+                "grouped expected private physical refusal: "+strict.grouped_expected_candidate_physical_failure;
+            strict.findings.push_back({"CXN0001",message,input->name,0,0,true});
+        }
+        if(!expected_collection.caller_source_checked)
+            strict.findings.push_back({"CXN0001","grouped expected caller source collection incomplete",input->name,0,0,true});
+        // Still a rejected source-only transaction, not verified lowering.
+        (void)strict_result(invocation,strict);
+        return false;
+    };
 	try
 	{
 		auto unit_start = start;
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
+        cxc::gpu_compile::NativeProgramSites group_sites;
+        std::optional<ExpectedProviderSelectionProbe> selection_probe;
 		for (const Input* source = sources.begin; source != sources.end; ++source)
 		{
 			input = source;
-			if (!lower_source(*input, invocation, lowering, work, front_ms, unit_start, invocation.native_strict ? &strict : nullptr,
-                invocation.native_strict ? &strict_dependencies : nullptr, invocation.native_strict ? &strict_objects : nullptr,
-                invocation.native_strict ? &mutable_regions : nullptr,invocation.native_strict ? &integer_functions : nullptr))
-				return false;
+            cxc::gpu_compile::NativeProgramUnitSites* group_unit=nullptr;
+            if(!invocation.program_facts_output.empty()||expected_collection.candidate_eligible) {
+                const auto index=static_cast<size_t>(source-sources.begin);
+                if(index>=group_sites.size())return false;
+                group_unit=&group_sites[index];group_unit->source=source->name;
+            }
+            GroupedExpectedSourceCollection* collect_expected=nullptr;
+            if(proof_audit&&invocation.strict_program&&sources.end-sources.begin==2&&
+               !lowir_output&&!program_facts_stage&&!invocation.x86_code.assembly_text&&
+               (source==sources.begin||expected_collection.provider_pending)) {
+                collect_expected=&expected_collection;
+                if(source!=sources.begin)expected_collection.caller_attempted=true;
+            }
+            const bool lowered=lower_source(*input, invocation, lowering, work, front_ms, unit_start, proof_audit ? &strict : nullptr,
+                proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
+                proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit,
+                proof_audit&&sources.end-sources.begin==1&&!lowir_output&&
+                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr,collect_expected);
+            if(!lowered) {
+                if(expected_collection.provider_pending) {
+                    if(source==sources.begin&&!expected_collection.caller_attempted) {
+                        if(expected_collection.candidate_attempted&&!expected_collection.captures[0].observed())
+                            return finish_expected_collection();
+                        unit_start=cxc::support::phase_now();
+                        continue;
+                    }
+                    if(expected_collection.candidate_attempted&&expected_collection.captures[0].observed()&&
+                       expected_collection.captures[1].observed()&&expected_collection.lowered_units==2) {
+                        // Both semantic arenas have now been destroyed.
+                        lowering.finish();
+                        const auto bridge=cxc::gpu_compile::join_native_program_source_bridge(program,group_sites,
+                            expected_collection.captures[0],expected_collection.captures[1]);
+                        strict.grouped_expected_candidate_bridge_observed=bridge.observed();
+                        expected_collection.candidate_failure=bridge.error;
+                        if(bridge.observed()) {
+                            for(const auto& owner:bridge.owners)if(owner.slot!=lowir::kNoId)++strict.grouped_expected_candidate_owners;
+                            for(const auto& read:bridge.reads)if(read.field.instruction!=lowir::kNoId)++strict.grouped_expected_candidate_reads;
+                            lowir::Diagnostic invalid;
+                            if(!lowir::validate_constructed_program(program,invalid)) {
+                                strict.findings.push_back({"CXN0001","invalid grouped candidate LowIR: "+lowir::describe(program,invalid),input->name,0,0,true});
+                                expected_collection.candidate_failure="candidate-invalid-lowir";
+                            }else {
+                                const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
+                                cxc::gpu_compile::NativeProgramCallerAbiSeal seal;
+                                if(cxc::gpu_compile::evaluate_native_program_preopt_scope(program,facts,group_sites,seal)) {
+                                    expected_collection.candidate_failure=cxc::gpu_compile::native_program_source_bridge_preopt(program,bridge,seal);
+                                    strict.grouped_expected_candidate_preopt_observed=expected_collection.candidate_failure==nullptr;
+                                    strict.grouped_expected_candidate_calls=seal.count;
+                                    if(strict.grouped_expected_candidate_preopt_observed&&builder&&stats.strict_machine&&
+                                       invocation.optimizer.level==0&&!streaming&&eh_model==native::EhModel::Course) {
+                                        // O0 optimize_unit is an actual no-op. Bind the
+                                        // exact same-live source and selected preopt seal.
+                                        optimize_unit(program,invocation,eh_model,options.language);
+                                        stats.program_caller_abi=seal;
+                                        const auto gate=native::NativeProgramCandidateMachineGate::bind(program,bridge,
+                                            stats.program_caller_abi,invocation.target,options.source_lex.compile_device,
+                                            eh_model,invocation.optimizer.level,stats.strict_machine,
+                                            invocation.exceptions==SourceExceptions::Disabled&&!options.modes.exceptions,
+                                            streaming,invocation.x86_code.assembly_text);
+                                        if(!gate.observed()) {
+                                            strict.grouped_expected_candidate_machine_failure=gate.error();
+                                            strict.findings.push_back({"CXN0001",std::string("grouped expected private machine gate refusal: ")+gate.error(),input->name,0,0,true});
+                                            return finish_expected_collection();
+                                        }
+                                        const auto final_input=NativeProgramGroupedFinalInput::bind(program,expected_collection.captures,
+                                            bridge,gate,stats.program_caller_abi,expected_collection.pending,
+                                            strict.findings.size(),unsigned(options.cxx_edition));
+                                        if(!final_input.observed()) {
+                                            strict.findings.push_back({"CXN0001",std::string("grouped expected final prebind refusal: ")+final_input.error(),input->name,0,0,true});
+                                            return finish_expected_collection();
+                                        }
+                                        stats.candidate_machine=&gate;
+                                        for(unsigned i=0;i<bridge.providers.size();++i)
+                                            stats.expected_provider_abi[i].function=bridge.providers[i];
+                                        strict.grouped_expected_candidate_machine_attempted=true;
+                                        native::object::ObjectFile staged;
+                                        staged.path=input->name;staged.assembly_text=false;
+                                        try {
+                                            builder->finish(staged);
+                                            strict.grouped_expected_candidate_machine_completed=true;
+                                            strict.grouped_expected_candidate_machine_failure.clear();
+                                        }catch(const native::BackendError& e) {
+                                            strict.grouped_expected_candidate_machine_failure=e.what();
+                                        }
+                                        strict.grouped_expected_candidate_machine_abi_functions=stats.abi_functions;
+                                        strict.grouped_expected_candidate_machine_abi_calls=stats.abi_calls;
+                                        strict.grouped_expected_candidate_machine_abi_parameters=stats.abi_parameter_checks;
+                                        strict.grouped_expected_candidate_machine_abi_returns=stats.abi_return_checks;
+                                        strict.grouped_expected_candidate_machine_register_arguments=stats.abi_register_arguments;
+                                        strict.grouped_expected_candidate_machine_stack_arguments=stats.abi_stack_arguments;
+                                        strict.grouped_expected_candidate_machine_stack_argument_bytes=stats.abi_stack_argument_bytes;
+                                        strict.grouped_expected_candidate_machine_provider_own_entries=stats.expected_provider_abi_entries;
+                                        strict.grouped_expected_candidate_machine_mir_instructions=stats.select.mir_instructions;
+                                        strict.grouped_expected_candidate_machine_retained=stats.retained_machine_ranges.size();
+                                        strict.grouped_expected_candidate_machine_pruned=stats.pruned_machine_symbols.size();
+                                        stats.candidate_machine=nullptr;
+                                        if(strict.grouped_expected_candidate_machine_completed) {
+                                            strict.grouped_expected_candidate_physical_attempted=true;
+                                            std::vector<uint8_t> retained;
+                                            NativeProgramPhysicalScopeIdentity origin{};
+                                            const auto physical=evaluate_native_program_physical_scope(program,staged,stats,&retained,false,&origin);
+                                            strict.grouped_expected_candidate_physical_exact_image_retained=physical.layout_elf.exact_image_retained;
+                                            auto& failure=strict.grouped_expected_candidate_physical_failure;
+                                            if(!physical.observed())failure=physical.error;
+                                            else if(!physical.control.observed())failure=physical.control.error;
+                                            else if(!physical.provider_machine.observed())failure=physical.provider_machine.error;
+                                            else if(!physical.layout_elf.observed())failure=physical.layout_elf.error;
+                                            else if(!physical.entry_abi.observed())failure=physical.entry_abi.error;
+                                            else if(!physical.target_abi.observed())failure=physical.target_abi.error;
+                                            else if(!physical.layout_elf.exact_image_retained||physical.layout_elf.image_reused||
+                                                retained.empty()||retained.size()!=physical.layout_elf.elf_bytes||
+                                                stats.abi_functions!=stats.retained_machine_ranges.size()||!stats.pruned_machine_symbols.empty())
+                                                failure="candidate retained image or machine coverage";
+                                            else failure.clear();
+                                            strict.grouped_expected_candidate_physical_observed=failure.empty();
+                                            strict.grouped_expected_candidate_physical_generic_functions=physical.generic_functions;
+                                            strict.grouped_expected_candidate_physical_generic_instructions=physical.generic_instructions;
+                                            strict.grouped_expected_candidate_physical_generic_bytes=physical.generic_bytes;
+                                            strict.grouped_expected_candidate_physical_control_hypotheses=physical.control.hypotheses;
+                                            strict.grouped_expected_candidate_physical_provider_functions=physical.provider_machine.functions;
+                                            strict.grouped_expected_candidate_physical_provider_echoes=physical.provider_machine.echoes;
+                                            strict.grouped_expected_candidate_physical_placed_items=physical.layout_elf.placed_items;
+                                            strict.grouped_expected_candidate_physical_decoded_items=physical.layout_elf.decoded_items;
+                                            strict.grouped_expected_candidate_physical_elf_bytes=physical.layout_elf.elf_bytes;
+                                            strict.grouped_expected_candidate_physical_entry_definitions=physical.entry_abi.definitions;
+                                            strict.grouped_expected_candidate_physical_target_definitions=physical.target_abi.definitions;
+                                            strict.grouped_expected_candidate_physical_target_calls=physical.target_abi.calls;
+                                            if(strict.grouped_expected_candidate_physical_observed) {
+                                                const auto ownership=NativeProgramGroupedOwnership::seal(final_input,program,staged,stats,physical,origin,retained);
+                                                if(!ownership.observed()||!grouped_ownership||!strict_elf||strict.findings.size()!=7) {
+                                                    strict.findings.push_back({"CXN0001",
+                                                        std::string("grouped expected final scoped refusal: ")+
+                                                        (ownership.observed()?"missing final transaction or exact pending rows":ownership.error()),input->name,0,0,true});
+                                                }else {
+                                                    // Prebind and seal prove only the exact typed
+                                                    // 4+3 source pending row intervals. Preserve their
+                                                    // actual diagnostic material as discharged, not errors.
+                                                    capture_expected_collection();
+                                                    for(auto& row:strict.findings)strict.grouped_expected_discharged.push_back(std::move(row));
+                                                    strict.findings.erase(strict.findings.begin(),strict.findings.begin()+7);
+                                                    strict.grouped_expected_ownership=ownership;
+                                                    strict.object_bytes=ownership.bytes();
+                                                    strict.validated_lowir=true;strict.validated_machine=true;
+                                                    strict.validated_object=true;strict.validated_abi=true;
+                                                    if(!strict_result(invocation,strict))return false;
+                                                    *grouped_ownership=ownership;
+                                                    *strict_elf=std::move(retained);
+                                                    return true;
+                                                }
+                                            }
+                                            // Any incomplete candidate remains local and refused.
+                                        }
+                                        // staged is discarded regardless of actual result.
+                                    }
+                                }else expected_collection.candidate_failure="candidate-preopt-evaluation-unavailable";
+                            }
+                        }
+                    }
+                    return finish_expected_collection();
+                }
+                return false;
+            }
+            if(collect_expected)++expected_collection.lowered_units;
+            if(expected_collection.provider_pending)return finish_expected_collection();
 			if (source + 1 != sources.end)
-				unit_start = std::chrono::steady_clock::now();
+				unit_start = cxc::support::phase_now();
 		}
-        if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
+        if (invocation.syntax_only && invocation.compile_facts_output.empty() && !proof_audit)
             return true;
         lowering.finish();
+        if(selection_probe) {
+            // No object transaction, serialization or normal acceptance is
+            // reachable. Keep the actual backend strict ABI checker enabled.
+            const auto fail=[&](const std::string& why) {
+                strict.findings.push_back({"CXN0001",why,input->name,0,0,true});
+                strict.findings.push_back({"CXN0001","expected provider physical machine/ELF/ABI and return lifetime/runtime proof remain unsupported",input->name,0,0,true});
+                (void)strict_result(invocation,strict);
+                return false;
+            };
+            ++strict.expected_provider_selection_sealed;
+            if(!proof_audit||!invocation.native_strict||invocation.provisional_runtime||
+               !stats.strict_machine||!builder||streaming||arm||eh_model!=native::EhModel::Course||
+               invocation.optimizer.level!=0||sources.end-sources.begin!=1||lowir_output||
+               program_facts_stage||invocation.x86_code.assembly_text||
+               !strict.expected_provider_preopt_pending||strict.expected_source_pending!=3||
+               !strict.findings.empty())
+                return fail("expected provider diagnostic selection route differs");
+            const auto& witness=*selection_probe;
+            // Same real O0 optimizer entry, followed by the independently
+            // checked finalized numeric data and return bodies.
+            optimize_unit(program,invocation,eh_model,options.language);
+            const auto data=cxc::gpu_compile::observe_strict_expected_provider_data(program,witness.layout,witness.values);
+            const auto returns=cxc::gpu_compile::observe_strict_expected_provider_returns(program,witness.identities,witness.sites);
+            unsigned definitions=0;
+            for(const auto& sym:program.symbols)definitions+=sym.kind==lowir::SymbolKind::FunctionDefinition;
+            if(!data.observed()||!returns.observed()||definitions!=returns.functions)
+                return fail("expected provider finalized numeric witness differs");
+            lowir::Diagnostic invalid;
+            if(!lowir::validate_constructed_program(program,invalid))
+                return fail("invalid LowIR before machine selection: "+lowir::describe(program,invalid));
+            ++strict.expected_provider_selection_structural;
+            const auto lifetime=cxc::gpu_compile::observe_strict_expected_provider_lifetime(program,witness.identities,witness.sites);
+            if(!lifetime.observed())
+                return fail("expected provider diagnostic local lifetime refusal: "+std::string(lifetime.error));
+            strict.expected_provider_lifetime_closures=lifetime.closures;
+            strict.expected_provider_lifetime_destructors=lifetime.destructors;
+            strict.expected_provider_lifetime_returns=lifetime.returns;
+            strict.expected_provider_lifetime_regions=lifetime.regions;
+            strict.expected_provider_lifetime_materialized=lifetime.materialized;
+            strict.expected_provider_lifetime_cleanup_entries=lifetime.cleanup_entries;
+            // Exactly the three source-backed numeric own definitions.
+            // This local stats instance is not an ordinary or final Strict
+            // ABI grant, and no call contract is created.
+            for(unsigned i=0;i<witness.identities.size();++i)
+                stats.expected_provider_abi[i].function=witness.identities[i].symbol;
+            ++strict.expected_provider_selection_attempts;
+            const auto observe=[&] {
+                strict.expected_provider_selection_own_abi_entries=stats.expected_provider_abi_entries;
+                capture_abi_stats(strict,stats);
+                strict.expected_provider_selection_mir_instructions=stats.select.mir_instructions;
+                strict.expected_provider_selection_retained=stats.retained_machine_ranges.size();
+                strict.expected_provider_selection_pruned=stats.pruned_machine_symbols.size();
+            };
+            native::object::ObjectFile staged;
+            try {
+                staged.path=input->name;
+                staged.assembly_text=false;
+                builder->finish(staged);
+                ++strict.expected_provider_selection_completed;
+                observe();
+            } catch(const native::BackendError& e) {
+                ++strict.expected_provider_selection_refused;
+                observe();
+                return fail("expected provider diagnostic backend refusal: "+std::string(e.what()));
+            }
+            if(strict.expected_provider_selection_own_abi_entries!=returns.functions||
+               strict.abi_functions!=returns.functions||strict.abi_calls||
+               strict.expected_provider_selection_retained!=returns.functions||
+               strict.expected_provider_selection_pruned)
+                return fail("expected provider diagnostic own ABI/selection coverage differs");
+            // Independent generic decoder still covers the whole real local
+            // object. This observation never sets validatedMachine.
+            const auto generic=native::ValidateNativeStrictMachine(staged,stats.retained_machine_ranges);
+            strict.expected_provider_generic_machine_functions=generic.functions;
+            strict.expected_provider_generic_machine_instructions=generic.instructions;
+            strict.expected_provider_generic_machine_bytes=generic.code_bytes;
+            strict.expected_provider_generic_machine_branches=generic.branch_checks;
+            strict.expected_provider_generic_machine_relocations=generic.relocation_checks;
+            strict.expected_provider_generic_machine_sections=generic.section_checks;
+            strict.expected_provider_generic_machine_symbols=generic.symbol_checks;
+            if(!generic.supported())
+                return fail("expected provider diagnostic generic machine refusal: "+generic.unsupported);
+            std::array<native::NativeExpectedProviderMachineIdentity,3> exact{};
+            for(unsigned i=0;i<exact.size();++i) {
+                const auto& id=witness.identities[i];
+                exact[i]={id.symbol,id.error,id.enum_bits};
+            }
+            // Check actual LowIR-to-object identity rather than treating
+            // a spelling as enrollment. Both names are already bound.
+            for(const auto& range:stats.retained_machine_ranges) {
+                if(range.lowir_symbol>=program.symbols.size()||range.object_symbol>=staged.symbols.size())
+                    return fail("expected provider diagnostic physical symbol bounds");
+                const auto& sym=program.symbols[range.lowir_symbol];
+                const auto name=sym.metadata.object?sym.metadata.object:sym.name;
+                if(!name||name>=program.names.size()||
+                   staged.symbols[range.object_symbol].name>=staged.strings.size()||
+                   std::strcmp(program.spelling(name),staged.symbol_name(range.object_symbol)))
+                    return fail("expected provider diagnostic physical symbol identity differs");
+            }
+            const auto physical=native::observe_expected_provider_machine(staged,stats.retained_machine_ranges,exact);
+            if(!physical.observed())
+                return fail("expected provider diagnostic independent machine refusal: "+std::string(physical.unsupported));
+            if(physical.functions!=generic.functions||physical.instructions!=generic.instructions||
+               physical.bytes!=generic.code_bytes||generic.branch_checks)
+                return fail("expected provider diagnostic generic and exact machine coverage differs");
+            strict.expected_provider_exact_machine_functions=physical.functions;
+            strict.expected_provider_exact_machine_instructions=physical.instructions;
+            strict.expected_provider_exact_machine_bytes=physical.bytes;
+            strict.expected_provider_exact_machine_stores=physical.stores;
+            strict.expected_provider_exact_machine_returns=physical.returns;
+            // One actual bound numeric layout identity from the same
+            // finalized Program. No name-based source enrollment.
+            if(witness.layout>=program.symbols.size())
+                return fail("expected provider diagnostic layout symbol bounds");
+            const auto& layout=program.symbols[witness.layout];
+            const auto name=layout.metadata.object?layout.metadata.object:layout.name;
+            if(!name||name>=program.names.size()||layout.kind!=lowir::SymbolKind::GlobalDefinition||
+               layout.metadata.linkage!=ir_model::LLM_C||layout.metadata.binding!=ir_model::SBM_STRONG||
+               layout.metadata.storage!=ir_model::GSM_READONLY)
+                return fail("expected provider diagnostic layout symbol identity differs");
+            const native::NativeExpectedProviderLayoutIdentity layout_identity{
+                witness.layout,program.spelling(name),uint8_t(layout.metadata.visibility),witness.values};
+            const auto placed=native::observe_expected_provider_layout(staged,layout_identity);
+            if(!placed.observed())
+                return fail("expected provider diagnostic placed layout refusal: "+std::string(placed.unsupported));
+            ++strict.expected_provider_placed_layout_objects;
+            strict.expected_provider_placed_layout_items=placed.items;
+            strict.expected_provider_placed_layout_bytes=placed.bytes;
+            strict.expected_provider_placed_layout_alignment=placed.alignment;
+            // Real serializer and existing reader checks, in-memory only.
+            // The decoded data symbol needs its own exact proof (the
+            // generic roundtrip independently compares text symbols).
+            std::vector<uint8_t> image;
+            std::string elf_error;
+            native::object::ObjectFile decoded;
+            if(!strict_elf_roundtrip(staged,image,elf_error,&decoded))
+                return fail("expected provider diagnostic ELF refusal: "+elf_error);
+            ++strict.expected_provider_diagnostic_elf_roundtrips;
+            strict.expected_provider_diagnostic_elf_bytes=image.size();
+            const auto reread=native::observe_expected_provider_layout(decoded,layout_identity);
+            if(!reread.observed())
+                return fail("expected provider diagnostic decoded layout refusal: "+std::string(reread.unsupported));
+            if(placed.items!=reread.items||placed.bytes!=reread.bytes||placed.alignment!=reread.alignment)
+                return fail("expected provider diagnostic placed and decoded layout coverage differs");
+            ++strict.expected_provider_decoded_layout_objects;
+            strict.expected_provider_decoded_layout_items=reread.items;
+            strict.expected_provider_decoded_layout_bytes=reread.bytes;
+            strict.expected_provider_decoded_layout_alignment=reread.alignment;
+            return fail("expected provider diagnostic local lifetime and physical observations; no final proof");
+        }
         if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
         if(invocation.module_import_result) {
             auto& plan=*invocation.module_import_result;
@@ -2703,11 +4720,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         }
         std::unordered_set<uint32_t> checked_symbols, expected_machine_symbols,checked_division_symbols;
         std::unique_ptr<NativeOutputTransaction> facts_transaction;
-        if (invocation.native_strict) {
+        if (proof_audit) {
             // A checked narrow source body is not permission to introduce an
             // unproved exception/runtime initializer or thread-local effect.
-            for(const auto& sym:program.symbols) {
-                if(sym.metadata.storage==ir_model::GSM_THREAD_LOCAL || sym.metadata.tls_for!=lowir::kNoId ||
+            std::unordered_set<uint32_t> checked_tls_symbols;
+            for(const auto& tls:strict.tls_identities)checked_tls_symbols.insert(tls.symbol);
+            for(uint32_t i=0;i<program.symbols.size();++i) {
+                const auto& sym=program.symbols[i];
+                if((sym.metadata.storage==ir_model::GSM_THREAD_LOCAL&&!checked_tls_symbols.count(i)) || sym.metadata.tls_for!=lowir::kNoId ||
                    sym.metadata.role==ir_model::SR_INIT || sym.metadata.role==ir_model::SR_FINI) {
                     strict.findings.push_back({"CXN0001","runtime initialization or TLS outside native Strict closed runtime scope",sources.begin->name,0,0,true});
                     return strict_result(invocation,strict);
@@ -2722,8 +4742,34 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 }
             }
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
-            if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions);
+            if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
+            if(strict.unexpected_lowir_pending) {
+                // Only after the exact earlier preoptimization proof may
+                // this one O0 function enter ordinary machine selection.
+                // Pending remains true until independent bytes + generic
+                // machine/ABI and exact ELF roundtrip have all passed.
+                const bool complete=strict.unexpected_lowir_plans==1&&strict.unexpected_lowir_regions==4&&
+                    strict.unexpected_lowir_loads==2&&strict.unexpected_lowir_stores==2&&
+                    strict.unexpected_lowir_getter_reads==2&&strict.unexpected_lowir_compares==2&&
+                    strict.object_memory_regions==4&&strict.object_field_reads==4&&strict.object_field_writes==4&&
+                    strict.integer_rule_checks==2&&strict.integer_rule_proved==2&&
+                    strict.enum_lowir_comparisons==1&&strict.wide_lowir_comparisons==1&&
+                    strict.unexpected_machine_symbol<program.symbols.size()&&strict.functions==1&&
+                    invocation.optimizer.level==0;
+                if(!complete) {
+                    strict.findings.push_back({"CXN0001","unexpected local exact LowIR/CFG/O0 machine prerequisites differ",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+            }
+            if(invocation.provisional_runtime) {
+                const auto& ids=strict.provisional_allocation;
+                if(!strict.provisional_lowir.covered()) {
+                    strict.findings.push_back({"CXN0001","missing provisional allocation LowIR coverage",input->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                stats.provisional_allocation_abi={ids.function,ids.allocate,ids.release};
+            }
             const std::unordered_set<uint32_t> checked(strict.runtime_function_indices.begin(),
                                                         strict.runtime_function_indices.end());
             for(uint32_t s=0;s<program.symbols.size();++s)
@@ -2733,8 +4779,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     const auto i=integer_functions.find(program.symbols[s].detail);
                     if(i!=integer_functions.end()) {
                         const auto& body=*program.functions[i->first].body;
-                        for(const auto id:i->second) {
-                            const auto& ins=body.instructions[id];
+                        for(const auto& operation:i->second) {
+                            const auto& ins=body.instructions[operation.instruction];
                             const auto op=static_cast<lowir::BinaryOp>(ins.sub);
                             if(ins.op==lowir::Opcode::Binary&&(op==lowir::BinaryOp::Div||op==lowir::BinaryOp::Mod||
                                op==lowir::BinaryOp::UDiv||op==lowir::BinaryOp::UMod)) {
@@ -2755,8 +4801,17 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 return false;
             if (invocation.syntax_only) return true;
         }
+        if(!invocation.program_facts_output.empty()) {
+            if(!program_facts_stage)return false;
+            if (!write_dump_file(*program_facts_stage, DumpFileMode::replace,
+                    [&](cxc::support::DumpOutput& file) {
+                        const auto facts=cxc::gpu_compile::analyze_lowir_facts(program,options.source_lex.compile_device);
+                        return cxc::gpu_compile::write_native_program_facts_json(
+                            file,program,facts,group_sites,&stats.program_caller_abi);
+                    })) return false;
+        }
         optimize_unit(program, invocation, eh_model, options.language);
-        if(invocation.native_strict) {
+        if(proof_audit) {
             lowir::Diagnostic invalid;
             if(!lowir::validate_constructed_program(program,invalid)) {
                 strict.findings.push_back({"CXN0001","invalid LowIR before machine selection: "+lowir::describe(program,invalid),input->name,0,0,true});
@@ -2790,7 +4845,16 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		}
 		else
 			builder->finish(object);
-        if(invocation.native_strict) {
+        if(!invocation.program_facts_output.empty()) {
+            if(!program_facts_stage||proof_audit)return false;
+            auto physical=evaluate_native_program_physical_scope(program,object,stats,program_elf_image,true);
+            if (!write_dump_file(*program_facts_stage, DumpFileMode::append,
+                    [&](cxc::support::DumpOutput& file) {
+                        return cxc::gpu_compile::finish_native_program_abi_json(
+                            file,stats.program_caller_abi,stats.selected_caller_abi,physical);
+                    })) return false;
+        }
+        if(proof_audit) {
             // Actual retained or pruned range accounting must exhaust the
             // checked selection inputs exactly. No source names or counts
             // substitute for actual function identity.
@@ -2832,7 +4896,76 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 if(expected.kind==2)++strict.abi_c_linkage_symbols;
             }
             strict.validated_abi=true;
-            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols);
+            // Match physical local ELF TLS regions and their actual initial bytes
+            // to source/LowIR identities before admitting local-exec machine code.
+            std::unordered_map<std::string,const NativeStrictReport::TlsIdentity*> tls_by_name;
+            std::unordered_map<uint32_t,uint32_t> tls_object_symbols;
+            std::unordered_map<uint32_t,bool> tls_unsigned;
+            std::unordered_set<uint64_t> tls_locations;
+            for(const auto& t:strict.tls_identities)
+                if(!tls_by_name.emplace(t.object_name,&t).second)return fail("duplicate typed TLS object name");
+            for(uint32_t i=1;i<object.symbols.size();++i) {
+                const auto& a=object.symbols[i];
+                if(a.type!=native::object::SymbolType::Tls)continue;
+                if(a.name>=object.strings.size()||!a.section||a.section>=object.sections.size()||
+                   a.binding!=native::object::Binding::Local||a.size!=4||a.value%4)
+                    return fail("actual TLS object lacks exact private scalar layout");
+                const auto found=tls_by_name.find(std::string(object.symbol_name(i)));
+                if(found==tls_by_name.end())return fail("actual TLS symbol has no checked source identity");
+                const auto& t=*found->second;const auto& section=object.sections[a.section];
+                if(a.value>section.size||section.size-a.value<4||section.align<4||
+                   !section.relocations.empty()||a.value>UINT32_MAX||
+                   !tls_locations.insert((uint64_t(a.section)<<32)|a.value).second)
+                    return fail("invalid or overlapping actual TLS physical region");
+                uint32_t bits=0;
+                if(section.kind==native::object::SectionKind::TlsData) {
+                    if(a.value>section.bytes.size()||section.bytes.size()-a.value<4)return fail("missing actual TLS initial bytes");
+                    for(unsigned j=0;j<4;++j)bits|=uint32_t(section.bytes[a.value+j])<<(j*8);
+                } else if(section.kind!=native::object::SectionKind::TlsBss)
+                    return fail("actual TLS symbol is not in physical local TLS storage");
+                if(bits!=t.initial_bits||!tls_object_symbols.emplace(t.symbol,i).second)
+                    return fail("actual TLS physical initial bytes differ from checked identity");
+                tls_unsigned.emplace(t.symbol,t.unsigned_value);++strict.tls_physical_regions;
+            }
+            if(strict.tls_physical_regions!=strict.tls_declaration_checks)
+                return fail("missing actual private TLS physical storage");
+            std::vector<native::NativeStrictTlsMachineAccess> tls_machine_accesses;
+            for(const auto& use:strict.tls_uses) {
+                const auto i=tls_object_symbols.find(use.symbol);
+                if(i==tls_object_symbols.end())return fail("private TLS machine access lacks actual object symbol");
+                tls_machine_accesses.push_back({use.function,i->second,tls_unsigned.at(use.symbol),use.reads,use.writes});
+            }
+            native::NativeAllocationMachineIdentity allocation_machine;
+            if(invocation.provisional_runtime) {
+                const auto& ids=strict.provisional_allocation;
+                allocation_machine.extent=strict.provisional_extent;
+                for(const auto& range:stats.retained_machine_ranges)if(range.lowir_symbol==ids.function) {
+                    if(allocation_machine.range.lowir_symbol!=UINT32_MAX)return fail("duplicate provisional allocation machine range");
+                    allocation_machine.range=range;
+                }
+                auto actual_external=[&](uint32_t symbol) {
+                    if(symbol>=program.symbols.size())return UINT32_MAX;
+                    const auto& s=program.symbols[symbol];
+                    if(s.kind!=lowir::SymbolKind::FunctionDeclaration||s.metadata.linkage!=ir_model::LLM_C)return UINT32_MAX;
+                    const auto name=program.spelling(s.metadata.object?s.metadata.object:s.name);
+                    uint32_t found=UINT32_MAX;
+                    for(uint32_t i=1;i<object.symbols.size();++i)
+                        if(std::string_view(object.symbol_name(i))==name) {
+                            if(found!=UINT32_MAX)return UINT32_MAX;
+                            found=i;
+                        }
+                    return found;
+                };
+                allocation_machine.allocation_symbol=actual_external(ids.allocate);
+                allocation_machine.release_symbol=actual_external(ids.release);
+                if(allocation_machine.range.lowir_symbol==UINT32_MAX||
+                   allocation_machine.allocation_symbol==UINT32_MAX||allocation_machine.release_symbol==UINT32_MAX)
+                    return fail("provisional allocation actual object/LowIR external symbol identity missing");
+            }
+            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
+                tls_machine_accesses.empty()?nullptr:&tls_machine_accesses,
+                invocation.provisional_runtime?&allocation_machine:nullptr);
+            strict.tls_relocation_checks=machine.tls_relocation_checks;
             strict.machine_functions=machine.functions;
             strict.machine_instructions=machine.instructions;
             strict.machine_code_bytes=machine.code_bytes;
@@ -2846,14 +4979,64 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.unexpected_lowir_pending) {
+                if(invocation.provisional_runtime||stats.retained_machine_ranges.size()!=1||
+                   !stats.pruned_machine_symbols.empty()||strict.abi_functions!=1||!strict.validated_abi||
+                   strict.machine_functions!=1||!strict.machine_mir_instructions||
+                   stats.retained_machine_ranges[0].lowir_symbol!=strict.unexpected_machine_symbol)
+                    return fail("unexpected local physical witness lacks one exact retained scalar function");
+                native::NativeUnexpectedLocalMachineIdentity identity;
+                identity.range=stats.retained_machine_ranges[0];
+                for(unsigned j=0;j<2;++j) {
+                    identity.initial[j]=strict.unexpected_machine_initial[j];
+                    identity.comparison[j]=strict.unexpected_machine_compare[j];
+                }
+                for(unsigned j=0;j<3;++j)identity.returns[j]=strict.unexpected_machine_returns[j];
+                const auto p=native::check_unexpected_local_machine(object,identity);
+                if(!p.covered()||p.instructions!=machine.instructions||p.bytes!=machine.code_bytes||
+                   p.branches!=machine.branch_checks)
+                    return fail("unexpected local physical machine proof: "+(p.unsupported.empty()?
+                        std::string("generic and exact witness totals differ"):p.unsupported));
+                ++strict.unexpected_machine_functions;
+                strict.unexpected_machine_regions=p.regions;strict.unexpected_machine_loads=p.loads;
+                strict.unexpected_machine_stores=p.stores;strict.unexpected_machine_compares=p.compares;
+                strict.unexpected_machine_branches=p.branches;strict.unexpected_machine_returns_checked=p.returns;
+                strict.unexpected_machine_bytes=p.bytes;strict.unexpected_machine_instructions=p.instructions;
+            }
             strict.validated_machine=true;
             std::vector<uint8_t> image;
             std::string error;
+            if(invocation.provisional_runtime) {
+                if(!native::append_native_runtime_allocation_record(object,allocation_machine,error))
+                    return fail("provisional allocation metadata: "+error);
+                strict.provisional_machine=true;
+            }
             if(!strict_elf_roundtrip(object,image,error))
                 return fail("native ELF verification failed: "+error);
             strict.object_bytes=image.size();
             strict.validated_object=true;
-            if(!strict_result(invocation,strict))return false;
+            if(strict.unexpected_lowir_pending) {
+                if(strict.unexpected_machine_functions!=1||!strict.validated_machine||
+                   !strict.validated_abi||!strict.validated_lowir||image.empty())
+                    return fail("unexpected local machine/ABI/ELF proof incomplete");
+                strict.unexpected_machine_verified=true;
+                strict.unexpected_lowir_pending=false;
+            }
+            if(invocation.provisional_runtime) {
+                native::object::ObjectFile decoded;
+                if(!native::object::decode_elf_object(image,decoded,error))return fail(error);
+                const auto record=native::read_native_runtime_allocation_record(decoded);
+                if(record.status!=native::NativeRuntimeRecordStatus::physical_candidate||
+                   record.record.lowir_correlation!=strict.provisional_allocation.function)
+                    return fail("actual serialized provisional object obligation mismatch");
+                strict.provisional_record=record.record;
+                const bool written=write_dump_file(invocation.ownership_facts, DumpFileMode::replace,
+                    [&](support::JsonSink& out) {
+                        return strict.write_provisional(out,sources.begin->name,invocation.report_original_object,
+                            invocation.native_sdk.cstdlib_archive,invocation.provisional_role);
+                    });
+                if(!written)return fail("cannot stage complete nonfinal runtime obligation receipt");
+            } else if(!strict_result(invocation,strict))return false;
             if(facts_transaction && !facts_transaction->commit()) {
                 std::cerr<<"ERROR: cannot publish native compile facts\n";return false;
             }
@@ -2871,7 +5054,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	{
         record_native_diagnostic(invocation,"preprocess",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
-		return false;
+		return expected_collection.provider_pending?finish_expected_collection():false;
 	}
 	catch (const lower::LoweringError& e)
 	{
@@ -2900,10 +5083,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	{
         record_native_diagnostic(invocation,"driver",e.what());
 		std::cerr << "ERROR: " << input->name << ": " << e.what() << std::endl;
-		return false;
+		return expected_collection.provider_pending?finish_expected_collection():false;
 	}
 	if (invocation.stats) {
-		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
+		report_unit(object.path, front_ms, cxc::support::milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
         sema::report_native_typed_facts_stats(std::cerr,object.path,invocation.typed_facts_result);
     }
 	report_census(stats);
@@ -2994,8 +5177,13 @@ bool compile_input(const Input& input, const Invocation& invocation, native::EhM
 
 bool regular_file(const std::string& path)
 {
+#if __STDC_HOSTED__
 	struct stat status;
 	return stat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode);
+#else
+	path_identity::Key key;
+	return path_identity::read(path, key);
+#endif
 }
 
 // An output that names one of the inputs would destroy it (host compilers
@@ -3020,7 +5208,7 @@ void check_output(const Invocation& invocation, const std::string& output)
 	for (const Input& input : invocation.inputs)
 	{
 		path_identity::Key in;
-		if (input.kind != Input::Kind::Library && path_identity::read(input.name, in) && in == out)
+		if (input.kind != Input::Kind::Library && path_identity::read(input.name, in) && path_identity::equal(in, out))
 			throw InvocationError("input file " + input.name + " is the same as the output file");
 	}
 }
@@ -3074,8 +5262,10 @@ void write_side_dependencies(
     if (invocation.native_strict) {
         NativeOutputTransaction transaction(file);
         if (!transaction.open()) throw InputOutputError("cannot stage " + file);
-        write_make_rule(transaction.output(),options,target,source,headers);
-        if (!transaction.commit()) throw InputOutputError("cannot publish " + file);
+        if (!write_dump_stream(transaction.output(), [&](std::ostream& output) {
+                write_make_rule(output,options,target,source,headers);
+                return bool(output);
+            }) || !transaction.commit()) throw InputOutputError("cannot publish " + file);
         return;
     }
 	std::ofstream stream(file);
@@ -3093,11 +5283,19 @@ std::string default_output_name(const Invocation& invocation, const Input& input
 	return output_name(input.name, compile_output_suffix(invocation));
 }
 
-// The exception model of a -c object: a course object (`.obj`, PA25's
-// encoding for link mode) keeps the course's runtime ABI; any other
-// object is a host object the host toolchain links, with host EH tables.
-native::EhModel object_eh_model(const std::string& output)
+// An explicitly selected installed Linux freestanding SDK already
+// supplies its own runtime and requires the internal static linker.
+// Native objects in that invocation must use its Course EH/runtime ABI
+// independently of output spelling, including CX's canonical .o paths.
+// The distinct nonselected Host/educational PA object policy remains
+// outside this installed freestanding contract.
+native::EhModel object_eh_model(const Invocation& invocation,const std::string& output)
 {
+    if(invocation.target==native::Target::Linux&&invocation.c_environment==CEnvironment::Freestanding&&
+       invocation.host_link.internal&&!invocation.native_sdk.root.empty()&&
+       (invocation.native_sdk.errno_selected||invocation.native_sdk.stdio_selected||
+        invocation.native_sdk.freestanding_headers_selected))
+        return native::EhModel::Course;
 	return ends_with(output, ".obj") ? native::EhModel::Course : native::EhModel::Host;
 }
 
@@ -3123,9 +5321,32 @@ int compile_lto_object(const Invocation& invocation)
 		sources.end != invocation.inputs.data() + invocation.inputs.size())
 		throw InvocationError("-flto=full -c requires source inputs and an explicit -o");
 	check_output(invocation, output);
+    if(!invocation.program_facts_output.empty()) {
+        NativeLinkTransactionFile obj_stage,facts_stage;
+        std::string error;
+        if(!obj_stage.prepare(output,error)||!facts_stage.prepare(invocation.program_facts_output,error)) {
+            std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+        }
+        native::object::ObjectFile obj;
+        const auto group_stage=facts_stage.stage();
+        std::vector<uint8_t> proved_ordinary_image;
+        if(!compile_native_sources(sources,invocation,object_eh_model(invocation,output),obj,nullptr,nullptr,
+                &group_stage,&proved_ordinary_image))return EXIT_FAILURE;
+        if(proved_ordinary_image.empty()) {
+            if(!write_native_output(obj,obj_stage.stage(),invocation))return EXIT_FAILURE;
+        }else if(cxc::support::file_bytes::write(obj_stage.stage().c_str(),proved_ordinary_image.data(),proved_ordinary_image.size())
+                    !=cxc::support::file_bytes::Status::ok) {
+            error="cannot write "+obj_stage.stage();
+            std::cerr<<"ERROR: "<<error<<'\n';record_native_diagnostic(invocation,"driver",error);return EXIT_FAILURE;
+        }
+        if(!obj_stage.publish(error)||!facts_stage.publish(error)) {
+            std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
+        }
+        obj_stage.commit();facts_stage.commit();return EXIT_SUCCESS;
+    }
 	native::object::ObjectFile object;
 	if (!compile_native_sources(sources, invocation,
-			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object))
+			(invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(invocation,output)), object))
 		return EXIT_FAILURE;
 	return write_native_output(object, output, invocation) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
@@ -3165,7 +5386,7 @@ int compile_module_provider(Invocation& invocation)
     std::vector<uint8_t> elf;
     const auto& original_object=invocation.report_original_object.empty()?paths[0]:invocation.report_original_object;
     const auto& original_bmi=invocation.module_original_bmi.empty()?paths[1]:invocation.module_original_bmi;
-    if(!compile_input(input,invocation,object_eh_model(original_object),object,nullptr,&elf))return EXIT_FAILURE;
+    if(!compile_input(input,invocation,object_eh_model(invocation,original_object),object,nullptr,&elf))return EXIT_FAILURE;
     if(elf.empty())return fail("missing verified native module provider object");
     std::unordered_set<std::string> exports;
     for(const auto& record:typed.exports)exports.insert(record.symbol);
@@ -3197,9 +5418,12 @@ int compile_module_provider(Invocation& invocation)
        written.records!=read.records||written.bytes!=read.bytes)
         return fail("native module BMI read-back failed: "+error);
     {
-        std::ofstream f(facts_stage.stage(),std::ios::binary);
-        write_native_module_bmi_json(f,decoded,read,input.name,original_object,original_bmi,elf.size(),written.records);
-        f.close();if(!f)return fail("cannot stage native module provider facts");
+        const bool ok=write_dump_file(facts_stage.stage(), DumpFileMode::replace,
+            [&](cxc::support::DumpOutput& f) {
+                return write_native_module_bmi_json(f,decoded,read,input.name,original_object,
+                    original_bmi,elf.size(),written.records);
+            });
+        if(!ok)return fail("cannot stage native module provider facts");
     }
     if(invocation.dependency_facts_result) {
         invocation.dependency_facts_result->object=original_object;
@@ -3250,7 +5474,7 @@ int compile_module_importer(Invocation& invocation)
     if(!object_stage.prepare(output,error)||!facts_stage.prepare(facts,error))return fail(error);
     NativeModuleImportPlan plan;invocation.module_import_result=&plan;
     native::object::ObjectFile object;
-    if(!compile_input(input,invocation,object_eh_model(original),object))return EXIT_FAILURE;
+    if(!compile_input(input,invocation,object_eh_model(invocation,original),object))return EXIT_FAILURE;
     if(!plan.semantic.accepted()||plan.semantic.typed_bindings!=plan.records)return fail("missing typed module import proof");
     // Confirm every retained imported object reference uses a real decoded
     // C symbol from the actually selected expression identities. Optimizer
@@ -3269,7 +5493,7 @@ int compile_module_importer(Invocation& invocation)
         // as STT_NOTYPE. This does not establish a function type: require its
         // independently checked actual typed LowIR declaration and exact ABI
         // representation. Course .obj keeps STT_FUNC.
-        const auto expected=object_eh_model(original)==native::EhModel::Host?
+        const auto expected=object_eh_model(invocation,original)==native::EhModel::Host?
             SymbolType::None:SymbolType::Function;
         if(!lowered.count(name)||sym.section!=kUndefinedSection||sym.binding!=Binding::Global||
            sym.visibility!=Visibility::Default||sym.type!=expected||sym.value!=0||sym.size!=0)
@@ -3323,7 +5547,7 @@ int compile_module_importer(Invocation& invocation)
 // actual validated provider readbacks, not text or supplied assertions.
 int compile_module_batch(Invocation& invocation)
 {
-    const auto start=std::chrono::steady_clock::now();
+    const auto start=cxc::support::phase_now();
     const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
     NativeModuleBatch batch;
     std::string error;
@@ -3355,7 +5579,7 @@ int compile_module_batch(Invocation& invocation)
     invocation.report_original_outputs=outputs;
     const uint32_t edition=invocation.preprocessor.cxx_edition;
     for(auto& u:batch.units) {
-        const auto unit_start=std::chrono::steady_clock::now();
+        const auto unit_start=cxc::support::phase_now();
         invocation.inputs={Input{Input::Kind::Source,u.source,false,false}};
         invocation.output=private_path(u.object);
         invocation.report_original_object=u.object;
@@ -3380,13 +5604,11 @@ int compile_module_batch(Invocation& invocation)
             status=compile_module_importer(invocation);
         }
         if(status!=EXIT_SUCCESS)return status;
-        u.elapsed_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now()-unit_start).count();
+        u.elapsed_ns=cxc::support::nanoseconds_since(unit_start);
         if(!u.object_bytes)return fail("native module batch missing actual verified object");
     }
     if(registry.reads()!=batch.providers)return fail("native module batch missing actual provider read-back");
-    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now()-start).count();
+    const auto elapsed=cxc::support::nanoseconds_since(start);
     {
         std::ofstream file(private_path(invocation.module_batch_facts),std::ios::binary);
         write_native_module_batch_facts(file,batch,edition,registry.reads(),registry.records(),registry.bytes(),elapsed);
@@ -3405,7 +5627,10 @@ int compile_native_reports(Invocation& invocation,bool importer)
         side_dependencies_path(invocation,input.name):std::string{};
     // Validate every destination before even reserving sibling staging files.
     const std::vector<std::string> paths={original,invocation.typed_facts_output,invocation.diagnostic_facts_output,
-        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output};
+        invocation.safety_report_output,dep,invocation.compile_facts_output,invocation.module_import_facts,invocation.dependency_facts_output,invocation.cpp2_facts_output,
+        invocation.provisional_runtime?invocation.ownership_facts:std::string{},
+        invocation.ordinary_module?invocation.module_bmi:std::string{},
+        invocation.ordinary_module?invocation.module_facts:std::string{}};
     for(size_t i=0;i<paths.size();++i) {
         if(paths[i].empty())continue;
         if(paths[i]=="-")throw InvocationError("native facts outputs must be regular distinct files");
@@ -3416,17 +5641,21 @@ int compile_native_reports(Invocation& invocation,bool importer)
             if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
                 throw InvocationError("native facts output aliases an imported BMI");
     }
-    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts;
-    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,&import_facts,&tu_facts,&cpp2_facts};
+    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts,provisional;
+    NativeLinkTransactionFile interface_file,provider_facts;
+    NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,
+        &import_facts,&tu_facts,&cpp2_facts,&provisional,&interface_file,&provider_facts};
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
     NativeTuDependencyFacts actual_inputs;
+    OrdinaryModuleAction module;
+    if(invocation.ordinary_module)invocation.ordinary_action=&module;
     NativeCpp2Translation actual_cpp2;
     if(!paths[8].empty())invocation.cpp2_result=&actual_cpp2;
-    if(!paths[7].empty())invocation.dependency_facts_result=&actual_inputs;
+    if(!paths[7].empty()||invocation.ordinary_module)invocation.dependency_facts_result=&actual_inputs;
     NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
     invocation.report_strict_rejected=&strict_rejected;
@@ -3440,6 +5669,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         if(invocation.dependencies.targets.empty())invocation.dependencies.targets.push_back(original);
     }
     if(!paths[5].empty())invocation.compile_facts_output=compile_facts.stage();
+    if(invocation.provisional_runtime)invocation.ownership_facts=provisional.stage();
     bool ok=false;
     try {
         if(importer) {
@@ -3447,10 +5677,29 @@ int compile_native_reports(Invocation& invocation,bool importer)
             ok=compile_module_importer(invocation)==EXIT_SUCCESS;
         } else {
             native::object::ObjectFile obj;std::vector<uint8_t> verified;
-            ok=compile_input(input,invocation,object_eh_model(original),obj,nullptr,
-                             invocation.native_strict?&verified:nullptr);
+            ok=compile_input(input,invocation,object_eh_model(invocation,original),obj,nullptr,
+                             (invocation.native_strict||invocation.provisional_runtime)?&verified:nullptr);
             if(ok) {
-                if(invocation.native_strict) {
+                if(invocation.ordinary_module) {
+                    if(!actual_inputs.complete)throw InvocationError("incomplete ordinary module dependencies");
+                    if(!invocation.module_provider.empty()) {
+                        // Reanalysis is valid for inline definitions, not
+                        // unique objects or repeated registration effects.
+                        using namespace native::object;
+                        for(const auto& symbol:obj.symbols)
+                            if(symbol.binding==Binding::Global&&symbol.section!=kUndefinedSection)
+                                throw InvocationError("ordinary module provider contains a strong definition");
+                        for(const auto& section:obj.sections)
+                            if(section.size&&(section.kind==SectionKind::InitArray||section.kind==SectionKind::FiniArray))
+                                throw InvocationError("ordinary module provider contains a dynamic initializer");
+                    }
+                    if(!strict_elf_roundtrip(obj,verified,error))
+                        throw InvocationError("ordinary module ELF round trip failed: "+error);
+                    const auto& evidence=invocation.module_provider.empty()?import_facts.stage():provider_facts.stage();
+                    if(!module.publish(interface_file.stage(),invocation.module_bmi,evidence,
+                                       original,verified.size(),error))throw InvocationError(error);
+                }
+                if(invocation.native_strict||invocation.provisional_runtime||invocation.ordinary_module) {
                     std::ofstream f(object.stage(),std::ios::binary);
                     f.write(reinterpret_cast<const char*>(verified.data()),verified.size());f.close();
                     ok=bool(f)&&!verified.empty();
@@ -3540,8 +5789,9 @@ int compile_strict_program(Invocation& invocation)
     bool rejected=false,alias_invalid=false;
     invocation.report_strict_rejected=&rejected;invocation.report_alias_invalid=&alias_invalid;
     native::object::ObjectFile obj;std::vector<uint8_t> verified;
+    NativeProgramGroupedOwnership grouped;
     bool ok=compile_native_sources({invocation.inputs.data(),invocation.inputs.data()+invocation.inputs.size()},
-                                  invocation,object_eh_model(outputs[0]),obj,nullptr,&verified);
+                                  invocation,object_eh_model(invocation,outputs[0]),obj,nullptr,&verified,nullptr,nullptr,&grouped);
     if(!ok) {
         if(rejected&&!alias_invalid) {
             if(!safety.publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
@@ -3549,10 +5799,27 @@ int compile_strict_program(Invocation& invocation)
         }
         return EXIT_FAILURE;
     }
-    if(verified.empty()||summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
+    if(verified.empty())return EXIT_FAILURE;
+    if(grouped.observed()) {
+        if(invocation.module_program||invocation.provisional_runtime||invocation.inputs.size()!=2||
+           invocation.exceptions!=SourceExceptions::Disabled||grouped.bytes()!=verified.size()||
+           summary.units||!summary.functions.empty())return EXIT_FAILURE;
+    }else if(summary.units!=invocation.inputs.size()||summary.functions.empty())return EXIT_FAILURE;
+    if(invocation.module_program && (invocation.module_program->registry.reads()!=invocation.module_program->providers ||
+       invocation.module_program->calls+invocation.module_program->support_calls!=summary.cross_edges ||
+       invocation.module_program->used_support_units.size()!=invocation.module_program->support_units)) {
+        std::cerr<<"ERROR: Strict module program actual import/support call edges or used support units disagree with checked combined source proof\n";
+        return EXIT_FAILURE;
+    }
     std::ofstream image(object.stage(),std::ios::binary);
     image.write(reinterpret_cast<const char*>(verified.data()),verified.size());image.close();
     if(!image)return EXIT_FAILURE;
+    if(grouped.observed()) {
+        const std::array<std::string,2> ordered{invocation.inputs[0].name,invocation.inputs[1].name};
+        if (!write_dump_file(facts.stage(), DumpFileMode::replace, [&](support::JsonSink& out) {
+                return grouped.write(out,ordered,unsigned(invocation.preprocessor.cxx_edition),outputs[0],verified.size());
+            })) return EXIT_FAILURE;
+    }else {
     std::ofstream out(facts.stage(),std::ios::binary);
     const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
     out<<"{\"schema\":\"cxc.native-ownership-facts.v1\",\"scope\":\"native-interprocedural-ownership-v1\",\"accepted\":true,"
@@ -3575,8 +5842,36 @@ int compile_strict_program(Invocation& invocation)
        <<",\"edges\":"<<summary.edges.size()<<",\"crossUnitEdges\":"<<summary.cross_edges
        <<",\"summaryBuilds\":"<<summary.functions.size()<<",\"summaryReuses\":"<<summary.reuses
        <<",\"borrowParameterChecks\":"<<summary.borrow_params<<",\"borrowArgumentChecks\":"<<summary.borrow_args
-       <<",\"borrowForwardChecks\":"<<summary.borrow_forward<<",\"borrowReadChecks\":"<<summary.borrow_reads<<"}}\n";
+       <<",\"borrowForwardChecks\":"<<summary.borrow_forward<<",\"borrowReadChecks\":"<<summary.borrow_reads<<'}';
+    if(invocation.module_program) {
+        const auto& group=*invocation.module_program;
+        out<<",\"moduleProgram\":{\"scope\":\"native-strict-module-program-v1\",\"manifestBytes\":"<<group.manifest_bytes
+           <<",\"providerUnits\":"<<group.providers<<",\"importerUnits\":"<<group.units.size()-group.providers-group.support_units
+           <<",\"interfaceReads\":"<<group.registry.reads()<<",\"interfaceRecords\":"<<group.registry.records()
+           <<",\"interfaceBytes\":"<<group.registry.bytes()<<",\"typedBindings\":"<<group.bindings
+           <<",\"importedCalls\":"<<group.calls<<",\"interfaceReuses\":"<<group.reuses
+           <<",\"chainScope\":\"native-strict-module-chain-v1\",\"providerImportEdges\":"<<group.provider_import_edges
+           <<",\"providerImportedCalls\":"<<group.provider_import_calls;
+        if(group.source_groups)out<<",\"groupScope\":\"native-strict-module-source-groups-v1\",\"supportUnits\":"<<group.support_units
+           <<",\"supportBindings\":"<<group.support_bindings<<",\"supportCalls\":"<<group.support_calls;
+        out<<",\"units\":[";
+        for(size_t i=0;i<group.units.size();++i) {
+            if(i)out<<',';const auto& u=group.units[i];
+            out<<"{\"kind\":\""<<(u.support?"support":u.provider?"provider":"importer")<<"\",\"source\":";quote(u.source);
+            out<<",\"module\":";quote(u.module);
+            if(group.source_groups){out<<",\"package\":";quote(u.package);
+                out<<",\"supportBindings\":"<<u.support_bindings<<",\"supportCalls\":"<<u.support_calls
+                   <<",\"supportFunctions\":"<<u.support_functions;}
+            out<<",\"imports\":[";
+            for(size_t j=0;j<u.imports.size();++j){if(j)out<<',';quote(u.imports[j]);}
+            out<<"],\"interfaceRecords\":"<<u.records<<",\"interfaceBytes\":"<<u.bytes
+               <<",\"typedBindings\":"<<u.bindings<<",\"importedCalls\":"<<u.calls<<",\"interfaceReuses\":"<<u.reuses<<'}';
+        }
+        out<<"]}";
+    }
+    out<<"}\n";
     out.close();if(!out)return EXIT_FAILURE;
+    }
     for(auto* f:files)if(!f->publish(error)){std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;}
     for(auto* f:files)f->commit();
     return EXIT_SUCCESS;
@@ -3610,7 +5905,7 @@ int compile_mode(const Invocation& invocation)
 		}
         std::vector<uint8_t> strict_elf;
         if (!compile_input(input, invocation,
-                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(output)), object,
+                (invocation.x86_code.assembly_text ? native::EhModel::Host : object_eh_model(invocation,output)), object,
                 nullptr, invocation.native_strict ? &strict_elf : nullptr))
             return EXIT_FAILURE;
 
@@ -3721,6 +6016,10 @@ int link_mode(const Invocation& invocation)
 	objects.reserve(invocation.inputs.size() + 2);
 	native::LinkStats stats;
     native::link::ArchiveSelectionState archive_selection;
+    uint32_t obligation_cstdlib_begin=UINT32_MAX,obligation_cstdlib_end=UINT32_MAX;
+    uint32_t obligation_stdio_begin=UINT32_MAX,obligation_stdio_end=UINT32_MAX;
+    std::size_t obligation_user_inputs=0;
+    bool obligation_only_objects=true;
 	auto relocation_device = native::link::RelocationDevice::cpu;
 	if (invocation.preprocessor.source_lex.compile_device == cxc::gpu_compile::Device::gpu)
 		relocation_device = native::link::RelocationDevice::gpu;
@@ -3750,6 +6049,7 @@ int link_mode(const Invocation& invocation)
 	{
 		if (next == sources.begin)
 		{
+            obligation_only_objects=false;
 			objects.emplace_back();
 			if (!compile_native_sources(sources, invocation, eh_model, objects.back())) {
 #if CPPGM_TELEMETRY_ENABLED
@@ -3761,6 +6061,11 @@ int link_mode(const Invocation& invocation)
 			continue;
 		}
 		const Input& input = *next++;
+        const bool selected=input.sdk_runtime||input.sdk_system||input.sdk_network||input.sdk_errno||
+            input.sdk_stdio||input.sdk_cstdlib||input.sdk_output||input.sdk_functional||
+            input.sdk_platform||input.sdk_process||input.sdk_memory||input.sdk_stdexcept||
+            input.sdk_worker||input.sdk_system_error||input.sdk_fs_paths;
+        if(!selected){++obligation_user_inputs;obligation_only_objects &= input.kind==Input::Kind::Object;}
 		if (input.kind == Input::Kind::Source || input.kind == Input::Kind::LowIR ||
 			input.kind == Input::Kind::Assembly)
 		{
@@ -3783,6 +6088,30 @@ int link_mode(const Invocation& invocation)
         if(invocation.sdk_network && !input.sdk_network &&
            cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.network_archive))
             throw InvocationError("Native network archive is already selected by SDK component");
+        if(invocation.sdk_errno && !input.sdk_errno && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.errno_archive))
+            throw InvocationError("Native freestanding errno archive is already selected by SDK component");
+        if(invocation.sdk_stdio && !input.sdk_stdio && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.stdio_archive))
+            throw InvocationError("Native freestanding stdio archive is already selected by SDK component");
+        if(invocation.sdk_cstdlib && !input.sdk_cstdlib && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.cstdlib_archive))
+            throw InvocationError("Native freestanding cstdlib archive is already selected by SDK component");
+        if(invocation.sdk_memory && !input.sdk_memory && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.memory_archive))
+            throw InvocationError("Native freestanding memory archive is already selected by SDK component");
+        if(invocation.sdk_stdexcept && !input.sdk_stdexcept && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.stdexcept_archive))
+            throw InvocationError("Native freestanding stdexcept archive is already selected by SDK component");
+        if(invocation.sdk_worker && !input.sdk_worker && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.worker_archive))
+            throw InvocationError("Native freestanding worker archive is already selected by SDK component");
+        if(invocation.sdk_system_error && !input.sdk_system_error && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.system_error_archive))
+            throw InvocationError("Native freestanding system_error archive is already selected by SDK component");
+        if(invocation.sdk_fs_paths && !input.sdk_fs_paths && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.fs_paths_archive))
+            throw InvocationError("Native freestanding fs_paths archive is already selected by SDK component");
+        if(invocation.sdk_process && !input.sdk_process && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.process_archive))
+            throw InvocationError("Native freestanding process archive is already selected by SDK component");
+        if(invocation.sdk_platform && !input.sdk_platform && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.platform_archive))
+            throw InvocationError("Native freestanding platform archive is already selected by SDK component");
+        if(invocation.sdk_functional && !input.sdk_functional && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.functional_archive))
+            throw InvocationError("Native freestanding functional archive is already selected by SDK component");
+        if(invocation.sdk_output && !input.sdk_output && cxc::gpu_compile::same_compile_facts_path(path,invocation.native_sdk.output_archive))
+            throw InvocationError("Native freestanding output archive is already selected by SDK component");
         if (cxc::gpu_compile::same_compile_facts_path(path,output))
             throw InvocationError("link output path is the same as a linker input");
         if (!invocation.link_facts_output.empty() &&
@@ -3793,12 +6122,110 @@ int link_mode(const Invocation& invocation)
 		if (invocation.target == native::Target::Linux || target_model::is_aarch64(invocation.target))
 		{
 			native::link::ArchiveDeviceBatch archive;
+            const auto append_begin=objects.size();
 			loaded = native::link::read_link_input(path, objects, error, invocation.target, !invocation.no_startfiles,
 			    relocation_device, &archive,
                 invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu ? &archive_selection : nullptr,
-                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:nullptr);
+                input.sdk_runtime?&invocation.native_sdk.archive_image:input.sdk_system?&invocation.native_sdk.system_archive_image:input.sdk_network?&invocation.native_sdk.network_archive_image:input.sdk_errno?&invocation.native_sdk.errno_archive_image:input.sdk_stdio?&invocation.native_sdk.stdio_archive_image:input.sdk_cstdlib?&invocation.native_sdk.cstdlib_archive_image:input.sdk_output?&invocation.native_sdk.output_archive_image:input.sdk_functional?&invocation.native_sdk.functional_archive_image:input.sdk_platform?&invocation.native_sdk.platform_archive_image:input.sdk_process?&invocation.native_sdk.process_archive_image:input.sdk_memory?&invocation.native_sdk.memory_archive_image:input.sdk_stdexcept?&invocation.native_sdk.stdexcept_archive_image:input.sdk_worker?&invocation.native_sdk.worker_archive_image:input.sdk_system_error?&invocation.native_sdk.system_error_archive_image:input.sdk_fs_paths?&invocation.native_sdk.fs_paths_archive_image:nullptr,
+                input.sdk_cstdlib && !invocation.shared_inputs.libraries.empty());
 			if (archive.archive)
 			{
+                if(input.sdk_memory) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.memory_archive_members)
+                        throw InvocationError("actual Native freestanding memory archive member closure differs");
+                    stats.sdk_memory_archive=invocation.native_sdk.memory_archive;
+                    stats.sdk_memory_members_decoded=archive.member_decodes;
+                    stats.sdk_memory_members_selected=archive.selected_members;
+                }
+                if(input.sdk_stdexcept) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.stdexcept_archive_members)
+                        throw InvocationError("actual Native freestanding stdexcept archive member closure differs");
+                    stats.sdk_stdexcept_archive=invocation.native_sdk.stdexcept_archive;
+                    stats.sdk_stdexcept_members_decoded=archive.member_decodes;
+                    stats.sdk_stdexcept_members_selected=archive.selected_members;
+                }
+                if(input.sdk_worker) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.worker_archive_members)
+                        throw InvocationError("actual Native freestanding worker archive member closure differs");
+                    stats.sdk_worker_archive=invocation.native_sdk.worker_archive;
+                    stats.sdk_worker_members_decoded=archive.member_decodes;
+                    stats.sdk_worker_members_selected=archive.selected_members;
+                }
+                if(input.sdk_system_error) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.system_error_archive_members)
+                        throw InvocationError("actual Native freestanding system_error archive member closure differs");
+                    stats.sdk_system_error_archive=invocation.native_sdk.system_error_archive;
+                    stats.sdk_system_error_members_decoded=archive.member_decodes;
+                    stats.sdk_system_error_members_selected=archive.selected_members;
+                }
+
+                if(input.sdk_fs_paths) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.fs_paths_archive_members)
+                        throw InvocationError("actual Native freestanding fs_paths archive member closure differs");
+                    stats.sdk_fs_paths_archive=invocation.native_sdk.fs_paths_archive;
+                    stats.sdk_fs_paths_members_decoded=archive.member_decodes;
+                    stats.sdk_fs_paths_members_selected=archive.selected_members;
+                }
+
+                if(input.sdk_process) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.process_archive_members)
+                        throw InvocationError("actual Native freestanding process archive member closure differs");
+                    stats.sdk_process_archive=invocation.native_sdk.process_archive;
+                    stats.sdk_process_members_decoded=archive.member_decodes;
+                    stats.sdk_process_members_selected=archive.selected_members;
+                }
+                if(input.sdk_platform) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.platform_archive_members)
+                        throw InvocationError("actual Native freestanding platform archive member closure differs");
+                    stats.sdk_platform_archive=invocation.native_sdk.platform_archive;
+                    stats.sdk_platform_members_decoded=archive.member_decodes;
+                    stats.sdk_platform_members_selected=archive.selected_members;
+                }
+                if(input.sdk_functional) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.functional_archive_members)
+                        throw InvocationError("actual Native freestanding functional archive member closure differs");
+                    stats.sdk_functional_archive=invocation.native_sdk.functional_archive;
+                    stats.sdk_functional_members_decoded=archive.member_decodes;
+                    stats.sdk_functional_members_selected=archive.selected_members;
+                }
+                if(input.sdk_output) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.output_archive_members)
+                        throw InvocationError("actual Native freestanding output archive member closure differs");
+                    stats.sdk_output_archive=invocation.native_sdk.output_archive;
+                    stats.sdk_output_members_decoded=archive.member_decodes;
+                    stats.sdk_output_members_selected=archive.selected_members;
+                }
+                if(input.sdk_cstdlib) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.cstdlib_archive_members)
+                        throw InvocationError("actual Native freestanding cstdlib archive member closure differs");
+                    if(append_begin>UINT32_MAX || objects.size()>UINT32_MAX ||
+                       obligation_cstdlib_begin!=UINT32_MAX)
+                        throw InvocationError("duplicate or oversized selected cstdlib object interval");
+                    obligation_cstdlib_begin=static_cast<uint32_t>(append_begin);
+                    obligation_cstdlib_end=static_cast<uint32_t>(objects.size());
+                    stats.sdk_cstdlib_archive=invocation.native_sdk.cstdlib_archive;
+                    stats.sdk_cstdlib_members_decoded=archive.member_decodes;
+                    stats.sdk_cstdlib_members_selected=archive.selected_members;
+                }
+                if(input.sdk_stdio) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.stdio_archive_members)
+                        throw InvocationError("actual Native freestanding stdio archive member closure differs");
+                    if(append_begin>UINT32_MAX || objects.size()>UINT32_MAX ||
+                       obligation_stdio_begin!=UINT32_MAX)
+                        throw InvocationError("duplicate or oversized selected stdio object interval");
+                    obligation_stdio_begin=static_cast<uint32_t>(append_begin);
+                    obligation_stdio_end=static_cast<uint32_t>(objects.size());
+                    stats.sdk_stdio_archive=invocation.native_sdk.stdio_archive;
+                    stats.sdk_stdio_members_decoded=archive.member_decodes;
+                    stats.sdk_stdio_members_selected=archive.selected_members;
+                }
+                if(input.sdk_errno) {
+                    if(!loaded || archive.member_decodes!=invocation.native_sdk.errno_archive_members)
+                        throw InvocationError("actual Native freestanding errno archive member closure differs");
+                    stats.sdk_errno_archive=invocation.native_sdk.errno_archive;
+                    stats.sdk_errno_members_decoded=archive.member_decodes;
+                    stats.sdk_errno_members_selected=archive.selected_members;
+                }
                 if(input.sdk_network) {
                     if(!loaded || archive.member_decodes!=invocation.native_sdk.network_archive_members)
                         throw InvocationError("actual Native network archive member closure differs");
@@ -3858,6 +6285,32 @@ int link_mode(const Invocation& invocation)
 	}
 	std::string error;
     const bool native_proof=invocation.target==native::Target::Linux && relocation_device==native::link::RelocationDevice::cpu;
+    // A metadata row is correlation only. Re-decode and independently
+    // bind the actual selected archive append interval before linking.
+    for(uint32_t i=0;i<objects.size();++i) {
+        auto row=native::read_native_runtime_allocation_record(objects[i]);
+        if(row.status==native::NativeRuntimeRecordStatus::absent)continue;
+        if(row.status!=native::NativeRuntimeRecordStatus::physical_candidate ||
+           stats.obligation.requested||i!=0||!native_proof||
+           invocation.link_facts_output.empty()||!invocation.sdk_cstdlib||
+           invocation.no_startfiles||invocation.no_standard_libraries||
+           obligation_cstdlib_begin==UINT32_MAX||obligation_cstdlib_end==UINT32_MAX)
+            throw InvocationError("native provisional runtime obligation input closure refused");
+        auto& closure=stats.obligation;
+        closure.requested=true;closure.record=std::move(row.record);
+        closure.caller_path=objects[i].path;
+        closure.input.caller=i;closure.input.machine=row.machine;
+        closure.input.selected_begin=obligation_cstdlib_begin;
+        closure.input.selected_end=obligation_cstdlib_end;
+        closure.input.selected_archive=stats.sdk_cstdlib_archive;
+        closure.input.runtime_begin=obligation_stdio_begin;
+        closure.input.runtime_end=obligation_stdio_end;
+        closure.input.runtime_archive=stats.sdk_stdio_archive;
+        closure.provider=native::link::bind_native_allocation_provider(objects,closure.input);
+        if(!closure.provider.covered())throw InvocationError(closure.provider.unsupported);
+    }
+    if(stats.obligation.requested&&(!obligation_only_objects||obligation_user_inputs!=1))
+        throw InvocationError("runtime obligation requires exactly one original explicit input object");
     NativeLinkTransactionFile image,facts_stage;
     if(native_proof && (!image.prepare(output,error) ||
         (!invocation.link_facts_output.empty() && !facts_stage.prepare(invocation.link_facts_output,error)))) {
@@ -3866,7 +6319,8 @@ int link_mode(const Invocation& invocation)
     if(!invocation.native_sdk.root.empty() && stats.sdk_root.empty())
         throw InvocationError("Native SDK runtime archive was not consumed by link");
 	const bool linked = native::link_executable(objects, native_proof?image.stage():output, error, &stats, invocation.target,
-		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device);
+		!invocation.no_startfiles, !invocation.no_standard_libraries, relocation_device,
+        invocation.shared_inputs.libraries.empty()?nullptr:&invocation.shared_inputs);
 #if CPPGM_TELEMETRY_ENABLED
 	print_archives();
 	if (invocation.stats && relocation_device != native::link::RelocationDevice::cpu)
@@ -3897,7 +6351,13 @@ int link_mode(const Invocation& invocation)
 	if (!linked)
 	{
 		// No stale executable is left behind (as the host linker removes it).
-		if(!native_proof) std::remove(output.c_str());
+		if(!native_proof) {
+#if __STDC_HOSTED__
+            std::remove(output.c_str());
+#else
+            (void)cx::native::remove_capture_file(output.c_str(),output.size()+1);
+#endif
+        }
 		std::cerr << "ERROR: " << error << std::endl;
 		return EXIT_FAILURE;
 	}
@@ -3968,7 +6428,7 @@ int link_mode(const Invocation& invocation)
 				  << " runtime_names=" << stats.runtime_members << " text_bytes=" << stats.text_bytes
 				  << " rodata_bytes=" << stats.rodata_bytes << " data_bytes=" << stats.data_bytes
 				  << " bss_bytes=" << stats.bss_bytes << " runtime_ms=" << stats.runtime_ms
-				  << " link_ms=" << stats.link_ms << " peak_rss_kb=" << peak_rss_kb() << std::endl;
+				  << " link_ms=" << stats.link_ms << " peak_rss_kb=" << cxc::support::peak_rss_kib() << std::endl;
 #endif
 	return EXIT_SUCCESS;
 }
@@ -4029,7 +6489,7 @@ bool lower_wasm_source(
 {
 	UnitWork work;
 	double front_ms = 0;
-	const auto start = std::chrono::steady_clock::now();
+	const auto start = cxc::support::phase_now();
 	if (!lower_source(input, invocation, lowering, work, front_ms, start))
 		return false;
 	if (final_source)
@@ -4037,7 +6497,7 @@ bool lower_wasm_source(
 #if CPPGM_TELEMETRY_ENABLED
 	if (invocation.stats)
 		std::cerr << "cppgm wasm frontend stats " << input.name << ": front_ms=" << front_ms
-				  << " lower_ms=" << milliseconds_since(start) - front_ms << " specializations=" << work.specializations
+				  << " lower_ms=" << cxc::support::milliseconds_since(start) - front_ms << " specializations=" << work.specializations
 				  << " instantiated_functions=" << work.instantiated_functions << " resolutions=" << work.resolutions
 				  << " candidates=" << work.candidates << std::endl;
 #endif
@@ -4331,29 +6791,42 @@ int preprocess_mode(const Invocation& invocation)
 		for (const auto& header:unit.dependency_headers(true))
 			if (same(header)) throw InvocationError("P1689 dependency output aliases an included file");
 		std::ostringstream buffer;
-		write_named_module_rule(buffer,doc,invocation.module_target);
+		const bool ordinary_scan = invocation.module_format=="cxc-p1689r5";
+		if (ordinary_scan) {
+			if (doc.has_private_fragment || (doc.has_global_fragment && doc.introducer.name.empty()) ||
+			    (!doc.introducer.name.empty() && (doc.introducer.kind!="module-interface" ||
+			        !doc.introducer.exported || !doc.introducer.attributes.empty())))
+				throw InvocationError("ordinary scan requires a primary interface or importing source");
+			for (const auto& dependency:doc.imports)
+				if (dependency.kind!="module-import" || !dependency.attributes.empty())
+					throw InvocationError("ordinary scan requires direct named module imports");
+		}
+		write_named_module_rule(buffer,doc,invocation.module_target,ordinary_scan);
 		rule_text=buffer.str();
 	}
 	if (!only_dependencies && sources.size() != 1 && !path.empty())
 		throw InvocationError("cannot specify -o with -E and several inputs");
-	std::ofstream file;
-	if (!path.empty() && path != "-")
-	{
-		check_output(invocation, path);
-		file.open(path, std::ios::binary);
-		if (!file)
-			throw InputOutputError("cannot write " + path);
-	}
-	std::ostream& out = file.is_open() ? file : std::cout;
-	PostTokenWriter output(out);
-	if (!only_dependencies && !invocation.dump_macros && !invocation.preprocess_text)
-		output.write_line("preproc " + std::to_string(sources.size()));
-	for (const Input* source : sources)
-		if (!preprocess_unit(*source, invocation, out, output))
-			return EXIT_FAILURE;
-	output.flush();
-	out.flush();
-    if (!out) return EXIT_FAILURE;
+    bool opened=false;
+    const auto emit=[&](cxc::support::DumpOutput& sink) {
+        opened=true;
+        return write_dump_stream(sink, [&](std::ostream& out) {
+            PostTokenWriter output(sink);
+            if (!only_dependencies && !invocation.dump_macros && !invocation.preprocess_text &&
+                !output.write_line("preproc " + std::to_string(sources.size()))) return false;
+            for (const Input* source : sources)
+                if (!preprocess_unit(*source, invocation, out, output)) return false;
+            if (!output.flush()) return false;
+            out.flush();
+            return bool(out);
+        });
+    };
+    if (!path.empty() && path != "-") {
+        check_output(invocation, path);
+        if (!write_dump_file(path, DumpFileMode::replace, emit)) {
+            if (!opened) throw InputOutputError("cannot write " + path);
+            return EXIT_FAILURE;
+        }
+    } else if (!emit(cxc::support::byte_output::stdout_sink())) return EXIT_FAILURE;
     if (!rule_text.empty()) {
         std::ofstream ddi(invocation.module_file,std::ios::binary);
         if (!ddi || !(ddi << rule_text).flush()) throw InputOutputError("cannot write "+invocation.module_file);
@@ -4363,27 +6836,80 @@ int preprocess_mode(const Invocation& invocation)
 
 } // namespace
 
-int debug_info_request(const std::string& arg)
-{
-	if (arg == "-g0" || arg == "-ggdb0")
-		return 0;
-	if (starts_with(arg, "-gno-") || starts_with(arg, "-gz") || arg == "-gcolumn-info" || arg == "-gpubnames" ||
-		arg == "-gsplit-dwarf" || starts_with(arg, "-gstrict-dwarf") || arg == "-grecord-gcc-switches")
-		return -1;
-	return 1;
-}
-
-int debug_type_request(const std::string& arg)
-{
-	const int level = debug_info_request(arg);
-	if (level <= 0)
-		return level;
-	return arg == "-gline-tables-only" || arg == "-g1" || arg == "-ggdb1" ? 0 : 1;
-}
-
 int run_toolchain(const std::vector<std::string>& args, const PreprocessorOptions& base)
 {
+
     Invocation invocation = parse(args, base);
+    if (!invocation.shared_inputs.libraries.empty() || !invocation.shared_inputs.runtime_path.empty()) {
+        if (invocation.shared_inputs.libraries.empty() || invocation.target!=native::Target::Linux ||
+            !invocation.sdk_cstdlib || invocation.native_sdk.root.empty() || !invocation.host_link.internal ||
+            invocation.no_startfiles || invocation.no_standard_libraries || invocation.native_strict ||
+            invocation.strict_program || invocation.compile_only || invocation.syntax_only || invocation.preprocess_only ||
+            invocation.dependencies.mode==MakeDependencies::Mode::Only || invocation.link_facts_output.empty() ||
+            invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu)
+            throw InvocationError("shared ABI needs an ordinary Linux x86-64 CPU cxclinker executable link with freestanding-runtime, shared inputs and link facts");
+        const auto output=invocation.output.empty()?std::string("a.out"):invocation.output;
+        for (const auto& path:invocation.shared_inputs.libraries) {
+            if (cxc::gpu_compile::same_compile_facts_path(path,output) ||
+                cxc::gpu_compile::same_compile_facts_path(path,invocation.link_facts_output))
+                throw InvocationError("shared input aliases a link output");
+        }
+    }
+    if(!invocation.program_facts_output.empty()) {
+        if(!invocation.whole_source_lto||!invocation.compile_only||invocation.inputs.size()!=2||
+            invocation.output.empty()||invocation.output=="-"||invocation.native_strict||invocation.strict_program||
+            invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
+            invocation.optimizer.level!=0||invocation.target!=native::Target::Linux||
+            invocation.c_environment!=CEnvironment::Freestanding||!invocation.host_link.internal||
+            invocation.native_sdk.root.empty()||!invocation.native_sdk.freestanding_headers_selected||
+            invocation.preprocessor.source_lex.compile_device!=cxc::gpu_compile::Device::cpu||
+            invocation.dependencies.mode!=MakeDependencies::Mode::None||
+            !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
+            !invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty()||
+            !invocation.dependency_facts_output.empty()||!invocation.safety_report_output.empty()||
+            !invocation.ownership_facts.empty()||!invocation.cpp2_facts_output.empty()||
+            !invocation.strict_module_manifest.empty()||!invocation.module_provider.empty()||
+            !invocation.module_bmi.empty()||!invocation.module_facts.empty()||!invocation.module_imports.empty()||
+            !invocation.module_import_facts.empty()||!invocation.module_batch.empty()||!invocation.module_batch_facts.empty()||
+            !invocation.module_file.empty()||!invocation.module_format.empty()||!invocation.module_target.empty())
+            throw InvocationError("--emit-program-facts requires ordinary selected Linux x64 CPU C++ -O0 full-LTO -c, exactly two explicit sources and distinct outputs");
+        const auto same=cxc::gpu_compile::same_compile_facts_path;
+        for(const auto& input:invocation.inputs) {
+            const auto& options=invocation.source_preprocessor(input);
+            if(input.kind!=Input::Kind::Source||input.name=="-"||ends_with(input.name,".cpp2")||
+                options.language!=SourceLanguage::Cxx||!options.cxx_freestanding)
+                throw InvocationError("--emit-program-facts requires two explicit freestanding C++ sources");
+            if(same(input.name,invocation.output)||same(input.name,invocation.program_facts_output))
+                throw InvocationError("program facts output aliases a source input");
+        }
+        if(same(invocation.inputs[0].name,invocation.inputs[1].name)||
+            same(invocation.output,invocation.program_facts_output))
+            throw InvocationError("program facts sources and outputs must be distinct");
+        check_output(invocation,invocation.output);
+        check_output(invocation,invocation.program_facts_output);
+    }
+    if(invocation.ordinary_module && (invocation.native_strict || invocation.strict_program ||
+       !invocation.strict_module_manifest.empty() || !invocation.module_batch.empty() ||
+       !invocation.module_batch_facts.empty() || !invocation.ownership_facts.empty() ||
+       !invocation.safety_report_output.empty() || !invocation.program_facts_output.empty() ||
+       !invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty() ||
+       !invocation.typed_facts_output.empty() || !invocation.cpp2_facts_output.empty()))
+        throw InvocationError("--module-ordinary is incompatible with Strict, batches and alternate provider modes");
+    NativeStrictModuleProgram module_program;
+    if(!invocation.strict_module_manifest.empty()) {
+        if(!invocation.native_strict||!invocation.compile_only||!invocation.inputs.empty()||
+           !invocation.module_batch.empty()||!invocation.module_batch_facts.empty()||
+           !invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty()||
+           !invocation.module_imports.empty()||!invocation.module_import_facts.empty()||
+           invocation.native_sdk.root.empty()||invocation.preprocessor.cxx_edition<20||invocation.preprocessor.language!=SourceLanguage::Cxx)
+            throw InvocationError("Strict module program requires an explicit same-invocation C++20+ group, no external BMI or positional source");
+        std::string error;
+        if(!read_strict_module_program(invocation.strict_module_manifest,
+              {invocation.output,invocation.safety_report_output,invocation.ownership_facts},module_program,error))
+            throw InvocationError(error);
+        for(const auto& u:module_program.units)invocation.inputs.push_back(Input{Input::Kind::Source,u.source,false,false});
+        invocation.module_program=&module_program;
+    }
     const bool provider=!invocation.module_provider.empty()||!invocation.module_bmi.empty()||!invocation.module_facts.empty();
     const bool importer=!invocation.module_imports.empty()||!invocation.module_import_facts.empty();
     const bool cpp2=std::any_of(invocation.inputs.begin(),invocation.inputs.end(),
@@ -4423,7 +6949,9 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
             throw InvocationError("native module batch requires ordinary C++20+ Linux x86-64 CPU -c, explicit manifest and facts only");
         return compile_module_batch(invocation);
     }
-    if(importer) {
+    if(invocation.ordinary_module && ((!provider&&!importer) || (provider&&!invocation.module_import_facts.empty())))
+        throw InvocationError("--module-ordinary requires one provider or importer and its corresponding facts path");
+    if(importer && !(provider && invocation.ordinary_module)) {
         if(invocation.native_strict)
             throw InvocationError("native module importer cannot prove imported body safety in Strict mode");
         if(provider||invocation.module_imports.empty()||invocation.module_import_facts.empty()||
@@ -4442,7 +6970,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     if(provider) {
         if(!native_module_name(invocation.module_provider)||invocation.module_bmi.empty()||
            invocation.module_facts.empty()||invocation.output.empty()||invocation.output=="-"||
-           !invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
+           (!invocation.native_strict&&!invocation.ordinary_module)||!invocation.compile_only||invocation.syntax_only||
            invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
            invocation.whole_source_lto||invocation.dependencies.mode!=MakeDependencies::Mode::None||
            !invocation.compile_facts_output.empty()||!invocation.link_facts_output.empty()||
@@ -4455,7 +6983,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     }
     const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
     const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty();
-    if(reporting&&((provider&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
+    if(reporting&&((provider&&!invocation.ordinary_module&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
        invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
        invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
        invocation.inputs.size()!=1||invocation.inputs.front().kind!=Input::Kind::Source||
@@ -4465,7 +6993,26 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         throw InvocationError("native facts require one Linux x86-64 CPU C++ -c source and explicit object output");
     if (!invocation.safety_report_output.empty() && !invocation.native_strict)
         throw InvocationError("Native safety report requires strict mode");
-    if(invocation.strict_program||!invocation.ownership_facts.empty()) {
+    if(!invocation.native_strict&&!invocation.strict_program&&!invocation.ownership_facts.empty()) {
+        if(!ends_with(invocation.output,".obj"))
+            throw InvocationError("provisional runtime obligation requires explicit .obj Course object output");
+        if(!invocation.sdk_cstdlib||!invocation.compile_only||invocation.typed_facts_output.empty()||
+           invocation.dependency_facts_output.empty()||invocation.inputs.size()!=1||
+           invocation.inputs.front().kind!=Input::Kind::Source||invocation.optimizer.level!=0||
+           provider||importer||invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||
+           invocation.x86_code.assembly_text||invocation.whole_source_lto||invocation.zero_automatic_variables||
+           invocation.ignore_narrowing||!invocation.link_facts_output.empty()||invocation.native_sdk.cstdlib_archive_image.empty())
+            throw InvocationError("provisional runtime obligation audit requires selected runtime, ordinary one-source -O0 -c, typed/dependency/ownership facts");
+        const auto header=invocation.native_sdk.cstdlib_include_dir+"/cx/native_allocation_api.hpp";
+        for(const auto& h:invocation.native_sdk.header_inputs)if(h.path==header) {
+            if(!invocation.provisional_role.path.empty())throw InvocationError("duplicate selected runtime allocation role");
+            invocation.provisional_role={h.path,h.text,h.device,h.inode};
+        }
+        if(invocation.provisional_role.path.empty())
+            throw InvocationError("selected SDK lacks exact pinned runtime allocation role");
+        invocation.provisional_runtime=true;
+    }
+    if(!invocation.provisional_runtime&&(invocation.strict_program||!invocation.ownership_facts.empty())) {
         if(!invocation.strict_program||!invocation.native_strict||!invocation.compile_only||invocation.syntax_only||
            invocation.ownership_facts.empty()||invocation.safety_report_output.empty()||invocation.output.empty()||
            invocation.inputs.size()<2||invocation.inputs.size()>32||invocation.target!=native::Target::Linux||
@@ -4526,7 +7073,8 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         }
     }
     if (!invocation.module_file.empty() || !invocation.module_format.empty() || !invocation.module_target.empty()) {
-        if (!invocation.preprocess_only || invocation.module_format!="p1689r5" ||
+        if (!invocation.preprocess_only ||
+            (invocation.module_format!="p1689r5" && invocation.module_format!="cxc-p1689r5") ||
             invocation.module_file.empty() || invocation.module_file=="-" || invocation.module_target.empty() ||
             invocation.dump_macros || invocation.dependencies.mode==MakeDependencies::Mode::Only)
             throw InvocationError("P1689 scan requires -E, -fdeps-format=p1689r5, -fdeps-file=PATH, -fdeps-target=OUTPUT");
@@ -4615,6 +7163,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 	}
 	if (wasm_target)
 		return wasm_mode(invocation);
+    if(invocation.ordinary_module)return compile_native_reports(invocation,false);
     if(provider)return compile_module_provider(invocation);
     if(reporting)return compile_native_reports(invocation,importer);
     if(importer)return compile_module_importer(invocation);

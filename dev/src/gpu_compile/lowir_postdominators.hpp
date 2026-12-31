@@ -2,6 +2,7 @@
 
 #include "lowir_cfg.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -40,6 +41,13 @@ struct LowirPostDominatorResult {
     std::vector<std::uint32_t> immediate_post_dominator;
     std::vector<LowirPostDominatorStatus> status;
     std::uint32_t rounds = 0;
+    // Actual bounded FIFO/edge construction observations for this analysis.
+    // Counts refer to the two mark-before-enqueue traversals, not graph size
+    // estimates; capacity is the single reused underlying vector storage.
+    std::size_t unique_successor_edges = 0;
+    std::size_t forward_enqueued = 0, forward_read = 0;
+    std::size_t reverse_enqueued = 0, reverse_read = 0;
+    std::size_t work_capacity = 0, forward_capacity = 0, reverse_capacity = 0;
 };
 
 // Computes postdominators over the statically known CFG represented by

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <algorithm>
+#include <functional>
+#include <vector>
+#include <deque>
+#include <utility>
+
+namespace std {
+// First-in first-out adapter. The underlying deque owns its elements
+// across growth and supplies stable references until an element is popped.
+template<class T,class Container=deque<T>> class queue {
+    static_assert(cx::rt::is_same<T,typename Container::value_type>::value);
+protected:
+    Container c;
+public:
+    using value_type=T;
+    using container_type=Container;
+    using size_type=typename Container::size_type;
+    using reference=typename Container::reference;
+    using const_reference=typename Container::const_reference;
+    queue()=default;
+    explicit queue(const Container& container):c(container){}
+    explicit queue(Container&& container):c(cx::rt::move(container)){}
+    bool empty() const {return c.empty();}
+    size_type size() const {return c.size();}
+    reference front(){return c.front();}
+    const_reference front() const {return c.front();}
+    reference back(){return c.back();}
+    const_reference back() const {return c.back();}
+    void push(const T& value){c.push_back(value);}
+    void push(T&& value){c.push_back(cx::rt::move(value));}
+    template<class... Args> decltype(auto) emplace(Args&&... args){
+        return c.emplace_back(cx::rt::forward<Args>(args)...);
+    }
+    void pop(){c.pop_front();}
+};
+
+// Heap adapter used by interval allocation and ordered graph traversal.
+template<class T,class Container=vector<T>,class Compare=less<typename Container::value_type>>
+class priority_queue {
+    static_assert(cx::rt::is_same<T,typename Container::value_type>::value);
+protected:
+    Container c;
+    Compare comp;
+public:
+    using value_type=T;
+    using container_type=Container;
+    using value_compare=Compare;
+    using size_type=typename Container::size_type;
+    using reference=typename Container::reference;
+    using const_reference=typename Container::const_reference;
+    priority_queue():c(),comp(){}
+    explicit priority_queue(const Compare& ordering):c(),comp(ordering){}
+    priority_queue(const Compare& ordering,const Container& values):c(values),comp(ordering){
+        std::make_heap(c.begin(),c.end(),comp);
+    }
+    priority_queue(const Compare& ordering,Container&& values):c(cx::rt::move(values)),comp(ordering){
+        std::make_heap(c.begin(),c.end(),comp);
+    }
+    bool empty() const {return c.empty();}
+    size_type size() const {return c.size();}
+    const_reference top() const {return c.front();}
+    void push(const T& value){c.push_back(value);std::push_heap(c.begin(),c.end(),comp);}
+    void push(T&& value){c.push_back(cx::rt::move(value));std::push_heap(c.begin(),c.end(),comp);}
+    template<class... Args> void emplace(Args&&... args){
+        c.emplace_back(cx::rt::forward<Args>(args)...);
+        std::push_heap(c.begin(),c.end(),comp);
+    }
+    void pop(){std::pop_heap(c.begin(),c.end(),comp);c.pop_back();}
+};
+}

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/iosfwd_declarations.hpp>
+// Native selected declaration-only header. Full stream/state/position
+// semantics remain outside this bounded component.

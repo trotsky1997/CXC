@@ -21,6 +21,40 @@ constexpr std::array<LeafRegister, 3> scratch = {
     LeafRegister::r10, LeafRegister::r11, LeafRegister::rax
 };
 
+// Only the two concrete leaf-order roles below instantiate this private
+// heap mechanic. max_values bounds owner size before sorting, and
+// root < end/2 makes both child arithmetic and accesses bounded.
+// No scratch allocation or public algorithm facade.
+template<class Record,class Before>
+void sift_leaf_order(std::vector<Record>& records,std::size_t root,
+                     std::size_t end,Before before) {
+    while(root<end/2) {
+        std::size_t child=root*2+1;
+        if(child+1<end && before(records[child],records[child+1])) ++child;
+        if(!before(records[root],records[child])) break;
+        const Record saved=records[root];
+        records[root]=records[child];records[child]=saved;root=child;
+    }
+}
+template<class Record,class Before>
+void order_leaf_records(std::vector<Record>& records,Before before) {
+    const std::size_t n=records.size();
+    for(std::size_t root=n/2;root!=0;) sift_leaf_order(records,--root,n,before);
+    for(std::size_t end=n;end>1;) {
+        --end;
+        const Record saved=records[0];
+        records[0]=records[end];records[end]=saved;
+        sift_leaf_order(records,0,end,before);
+    }
+}
+bool interval_before(const RegisterInterval& a,const RegisterInterval& b) {
+    if(a.first!=b.first) return a.first<b.first;
+    return a.value<b.value;
+}
+bool assignment_before(const LeafRegisterAssignment& a,const LeafRegisterAssignment& b) {
+    return a.value<b.value;
+}
+
 LeafRegisterPlan fallback(const char* reason) {
     LeafRegisterPlan plan;
     plan.reason = reason;
@@ -70,10 +104,7 @@ LeafRegisterPlan assign_leaf_intervals(const LowirRegisterIntervals& input,
 
     // Sort a copy so callers need not depend on interval ordering.
     auto intervals = input.intervals;
-    std::sort(intervals.begin(), intervals.end(), [](const auto& a, const auto& b) {
-        if (a.first != b.first) return a.first < b.first;
-        return a.value < b.value;
-    });
+    order_leaf_records(intervals,interval_before);
     std::unordered_set<lowir::TempId> seen;
     std::array<bool, 6> parameters_seen{};
     std::array<bool, 3> occupied{};
@@ -111,9 +142,7 @@ LeafRegisterPlan assign_leaf_intervals(const LowirRegisterIntervals& input,
     }
     for (std::uint32_t i = 0; i < parameter_count; ++i)
         if (!parameters_seen[i]) return fallback("missing parameter interval");
-    std::sort(plan.assignments.begin(), plan.assignments.end(), [](const auto& a, const auto& b) {
-        return a.value < b.value;
-    });
+    order_leaf_records(plan.assignments,assignment_before);
     plan.status = LeafAssignmentStatus::assigned;
     plan.reason = nullptr;
     return plan;

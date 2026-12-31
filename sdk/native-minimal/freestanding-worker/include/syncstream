@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#define CX_NATIVE_SELECTED_SYNCSTREAM 1
+#include <cx/syncstream.hpp>
+#undef CX_NATIVE_SELECTED_SYNCSTREAM

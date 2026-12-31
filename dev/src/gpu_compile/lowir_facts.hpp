@@ -1,4 +1,5 @@
 #pragma once
+#include "gpu_compile/native_program_facts.hpp"
 #include "lowir_cfg.hpp"
 #include "lowir_use_def.hpp"
 #include "lowir_fold.hpp"
@@ -66,7 +67,7 @@
 #include "lowir_bounded_index_observations.hpp"
 #include "lowir_integer_faults.hpp"
 #include "leaf_register_assignment.hpp"
-#include <iosfwd>
+#include "support/dump_output_fwd.h"
 #include <string>
 #include <vector>
 
@@ -185,7 +186,21 @@ struct LowirFacts {
 // every dense stage mapping. This never rewrites IR or invokes an optimizer.
 LowirFacts analyze_lowir_facts(const lowir::Program& program, Device requested,
                               std::uint32_t maximum_rounds = 4096);
-bool write_lowir_facts_json(std::ostream& output, const LowirFacts& facts,
+bool write_lowir_facts_json(cxc::support::DumpOutput& output, const LowirFacts& facts,
                             const std::string& input_name = {});
+// Distinct ordinary multi-source observation; never a Strict proof.
+struct NativeProgramCallerAbiSeal;
+struct NativeProgramSelectedAbiObservation;
+struct NativeProgramPhysicalAbiObservation;
+bool write_native_program_facts_json(cxc::support::DumpOutput& output,
+    const lowir::Program& program,const LowirFacts& facts,const NativeProgramSites& sites,
+    NativeProgramCallerAbiSeal* selected=nullptr);
+// Finish only a requested staged Program report, after actual selection.
+bool finish_native_program_abi_json(cxc::support::DumpOutput& output,
+    const NativeProgramCallerAbiSeal&,const NativeProgramSelectedAbiObservation&,
+    const NativeProgramPhysicalAbiObservation&);
+// Complete bounded owned report; refusal preserves the prior output.
+bool write_lowir_facts_json(std::string& output, std::size_t maximum_bytes,
+                            const LowirFacts& facts, const std::string& input_name = {});
 
 } }

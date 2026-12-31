@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+// Fixed membership masks for byte classifiers and model fields. Unused
+// high bits stay zero after every operation, even for a partial final word.
+namespace std {
+template<size_t N> class bitset {
+    using word = unsigned long long;
+    static constexpr size_t width = 8 * sizeof(word);
+    static constexpr size_t count_words = N / width + (N % width != 0);
+    word words_[count_words ? count_words : 1]{};
+    static constexpr word mask(size_t index) noexcept { return word(1) << (index % width); }
+    static constexpr void check(size_t index) {
+        if (index >= N) throw out_of_range("bitset index");
+    }
+    constexpr void trim() noexcept {
+        if constexpr (N == 0) words_[0] = 0;
+        else if constexpr (N % width != 0) words_[count_words - 1] &= mask(N) - 1;
+    }
+public:
+    class reference {
+        word* part_;
+        word bit_;
+        friend class bitset;
+        constexpr reference(word* part, word bit) noexcept : part_(part), bit_(bit) {}
+    public:
+        constexpr reference(const reference&) noexcept = default;
+        constexpr reference& operator=(bool value) noexcept {
+            if (value) *part_ |= bit_;
+            else *part_ &= ~bit_;
+            return *this;
+        }
+        constexpr reference& operator=(const reference& other) noexcept {
+            return *this = static_cast<bool>(other);
+        }
+        constexpr operator bool() const noexcept { return (*part_ & bit_) != 0; }
+        constexpr bool operator~() const noexcept { return (*part_ & bit_) == 0; }
+        constexpr reference& flip() noexcept { *part_ ^= bit_; return *this; }
+    };
+
+    constexpr bitset() noexcept = default;
+    constexpr bitset(unsigned long long value) noexcept {
+        words_[0] = value;
+        trim();
+    }
+    constexpr size_t size() const noexcept { return N; }
+    constexpr bool operator[](size_t index) const noexcept {
+        return (words_[index / width] & mask(index)) != 0;
+    }
+    constexpr reference operator[](size_t index) noexcept {
+        return reference(words_ + index / width, mask(index));
+    }
+    constexpr bool test(size_t index) const {
+        check(index);
+        return (*this)[index];
+    }
+    constexpr bitset& set() noexcept {
+        for (size_t i = 0; i < count_words; ++i) words_[i] = ~word(0);
+        trim();
+        return *this;
+    }
+    constexpr bitset& set(size_t index, bool value = true) {
+        check(index);
+        (*this)[index] = value;
+        return *this;
+    }
+    constexpr bitset& reset() noexcept {
+        for (size_t i = 0; i < count_words; ++i) words_[i] = 0;
+        return *this;
+    }
+    constexpr bitset& reset(size_t index) { return set(index, false); }
+    constexpr bitset& flip() noexcept {
+        for (size_t i = 0; i < count_words; ++i) words_[i] = ~words_[i];
+        trim();
+        return *this;
+    }
+    constexpr bitset& flip(size_t index) {
+        check(index);
+        words_[index / width] ^= mask(index);
+        return *this;
+    }
+    constexpr size_t count() const noexcept {
+        size_t n = 0;
+        for (size_t i = 0; i < count_words; ++i) {
+            word bits = words_[i];
+            while (bits) {
+                bits &= bits - 1;
+                ++n;
+            }
+        }
+        return n;
+    }
+    constexpr bool any() const noexcept {
+        for (size_t i = 0; i < count_words; ++i) if (words_[i]) return true;
+        return false;
+    }
+    constexpr bool none() const noexcept { return !any(); }
+    constexpr bool all() const noexcept { return count() == N; }
+    constexpr bool operator==(const bitset& other) const noexcept {
+        for (size_t i = 0; i < count_words; ++i) if (words_[i] != other.words_[i]) return false;
+        return true;
+    }
+    string to_string(char zero = '0', char one = '1') const {
+        string result(N, zero);
+        for (size_t i = 0; i < N; ++i) if ((*this)[i]) result[N - 1 - i] = one;
+        return result;
+    }
+};
+}

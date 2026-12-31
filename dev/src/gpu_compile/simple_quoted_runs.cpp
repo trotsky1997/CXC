@@ -34,7 +34,7 @@ bool collect_runs(const std::vector<std::uint32_t>& ends, SimpleQuotedRuns& resu
             result.runs.clear();
             return false;
         }
-        result.runs.emplace_back(static_cast<std::uint32_t>(i), ends[i]);
+        result.runs.push_back(SimpleQuotedRun{static_cast<std::uint32_t>(i), ends[i]});
         previous_end = end;
     }
     return true;
@@ -52,7 +52,7 @@ Outcome<SimpleQuotedRuns> simple_quoted_runs_cpu(
         const auto end = simple_quoted_detail::candidate_end(
             source.data(), columns.states.data(), source.size(), raw_limit, i);
         if (end) {
-            out.value.runs.emplace_back(static_cast<std::uint32_t>(i), end);
+            out.value.runs.push_back(SimpleQuotedRun{static_cast<std::uint32_t>(i), end});
             i = static_cast<std::size_t>(end) - 1;
         }
     }

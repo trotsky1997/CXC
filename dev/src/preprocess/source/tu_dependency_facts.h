@@ -20,14 +20,17 @@ public:
     bool complete=true,volatile_time=false,resource_embed=false;
     uint64_t probe_attempts=0,input_bytes=0,path_bytes=0;
     void content(uint64_t device,uint64_t inode,std::string_view raw);
-    void input(const std::string& path,uint64_t device,uint64_t inode);
+    void input(const std::string& path,uint64_t device,uint64_t inode,bool embedded=false);
     void probe(const std::string& path,bool opened);
-    bool cacheable()const {return complete&&!volatile_time&&!resource_embed&&!inputs_.empty();}
+    // Use only identities captured when the source manager opened a file.
+    bool observed_identity(const std::string& path,uint64_t& device,uint64_t& inode,std::string& digest)const;
+    bool cacheable()const {return complete&&!volatile_time&&(!resource_embed||embedded_count_)&&!inputs_.empty();}
     bool write(std::ostream&)const;
 private:
     using Identity=std::pair<uint64_t,uint64_t>;
     struct Content {uint64_t bytes;std::string sha256;};
-    struct Input {std::string path;Identity identity;};
+    struct Input {std::string path;Identity identity;bool embedded;};
+    size_t embedded_count_=0;
     struct Probe {std::string path;bool opened;};
     std::map<Identity,Content> contents_;
     std::map<std::string,size_t> input_index_,probe_index_;

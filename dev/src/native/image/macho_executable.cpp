@@ -160,7 +160,7 @@ bool write_macho_executable(const std::string& path, const ExecutableLayout& lay
 	}
 	const bool written = std::fwrite(out.data(), 1, out.size(), file) == out.size();
 	const bool closed = std::fclose(file) == 0;
-	if (!written || !closed || chmod(path.c_str(), kExecutableMode) != 0)
+	if (!written || !closed || set_executable_mode(path) != 0)
 	{
 		error = "cannot write executable " + path;
 		return false;

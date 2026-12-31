@@ -1,4 +1,8 @@
 #include "lowir/literals.h"
+#include "lowir/hex_float_text.h"
+#if !__STDC_HOSTED__ && defined(__linux__) && defined(__x86_64__)
+#include "lowir/native_float_text.h"
+#endif
 #include "lex/extended_float.h"
 #if __LDBL_MANT_DIG__ != 64
 #include "lex/interchange_float.h"
@@ -133,7 +137,7 @@ uint64_t nan_quiet_bit(TypeKind kind)
 	return kind == TypeKind::F32 ? 1ull << 22 : kind == TypeKind::F64 ? 1ull << 51 : kF80QuietBit;
 }
 
-#if __LDBL_MANT_DIG__ != 53
+#if __LDBL_MANT_DIG__ != 53 && (__STDC_HOSTED__ || !defined(__linux__) || !defined(__x86_64__))
 // Whether decimal text reads back as the value in the type (an f32 also
 // through a double, as a reader rounding twice would read it).
 bool reads_back(TypeKind kind, const char* text, long double value)
@@ -462,13 +466,17 @@ void append_float_literal(std::string& out, TypeKind kind, const Literal& bits, 
 		const uint64_t payload = bits.low & (quiet - 1);
 		if (exact && payload != (category == FloatClass::QuietNaN ? 0 : quiet >> 1))
 		{
-			char buffer[24];
-			const int length = std::snprintf(
-				buffer, sizeof buffer, "(0x%llx)", static_cast<unsigned long long>(payload));
-			out.append(buffer, static_cast<size_t>(length));
+			out.push_back('(');
+			detail::append_float_hex(out, payload);
+			out.push_back(')');
 		}
 		return;
 	}
+#if !__STDC_HOSTED__ && defined(__linux__) && defined(__x86_64__)
+	detail::append_native_finite(out, kind, bits, negative, marked);
+	if (suffix != '\0')
+		out.push_back(suffix);
+#else
 	char buffer[64];
 #if __LDBL_MANT_DIG__ == 53
 	// Print the target bits when the host floating type cannot hold them.
@@ -525,6 +533,7 @@ void append_float_literal(std::string& out, TypeKind kind, const Literal& bits, 
 		out.push_back(suffix);
 	else if (marked && std::strpbrk(buffer, ".ep") == nullptr)
 		out += ".0";
+#endif
 }
 
 } // namespace lowir

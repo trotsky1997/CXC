@@ -125,11 +125,11 @@ public:
     static constexpr U multiplier = a, increment = c, modulus = m, default_seed = 1;
 
     explicit constexpr linear_congruential_engine(U value = default_seed) noexcept : state_(normalize(value)) {}
-    template<class S> requires (!is_convertible_v<S, U> && !is_same_v<remove_cv_t<S>, linear_congruential_engine>)
+    template<class S> requires (!is_convertible<S, U>::value && !is_same_v<remove_cv_t<S>, linear_congruential_engine>)
     explicit linear_congruential_engine(S& seq) { seed(seq); }
 
     constexpr void seed(U value = default_seed) noexcept { state_ = normalize(value); }
-    template<class S> requires (!is_convertible_v<S, U>)
+    template<class S> requires (!is_convertible<S, U>::value)
     void seed(S& seq) {
         constexpr size_t bits = [] {
             if constexpr (m == 0) return size_t(numeric_limits<U>::digits);
@@ -206,7 +206,7 @@ public:
     static constexpr U default_seed = 5489u;
 
     explicit constexpr mersenne_twister_engine(U value = default_seed) noexcept { seed(value); }
-    template<class S> requires (!is_convertible_v<S, U> && !is_same_v<remove_cv_t<S>, mersenne_twister_engine>)
+    template<class S> requires (!is_convertible<S, U>::value && !is_same_v<remove_cv_t<S>, mersenne_twister_engine>)
     explicit mersenne_twister_engine(S& seq) { seed(seq); }
 
     constexpr void seed(U value = default_seed) noexcept {
@@ -217,7 +217,7 @@ public:
         }
         index_ = n;
     }
-    template<class S> requires (!is_convertible_v<S, U>)
+    template<class S> requires (!is_convertible<S, U>::value)
     void seed(S& seq) {
         constexpr size_t k = (w + 31) / 32;
         uint_least32_t words[n * k]{};

@@ -22,7 +22,7 @@
 #include "support/telemetry.h"
 
 #if CPPGM_TELEMETRY_ENABLED
-#include <sys/resource.h>
+#include "support/peak_rss.h"
 #endif
 
 namespace native {
@@ -278,8 +278,7 @@ bool compile_program(
 	if (stats_line != nullptr)
 	{
 		const SelectStats& s = selector.stats();
-		struct rusage usage;
-		getrusage(RUSAGE_SELF, &usage);
+		const auto peak_rss=cxc::support::peak_rss_kib();
 		std::ostringstream line;
 		line << "lowir2native_stats functions=" << s.functions << " lowir_instructions=" << s.lowir_instructions
 			 << " mir_instructions=" << s.mir_instructions << " spills=" << s.spills << " homes=" << s.homes
@@ -297,7 +296,7 @@ bool compile_program(
 			 << " short_branches=" << emit_stats.short_branches << " long_branches=" << emit_stats.long_branches
 			 << " fixups=" << emit_stats.fixups << " scratch_carried_reloads=" << emit_stats.scratch_carried_reloads
 			 << " code_bytes=" << emit_stats.code_bytes << " select_ms=" << select_ms << " encode_ms=" << encode_ms
-			 << " total_ms=" << milliseconds_since(start) << " peak_rss_kb=" << usage.ru_maxrss;
+			 << " total_ms=" << milliseconds_since(start) << " peak_rss_kb=" << peak_rss;
 		*stats_line = line.str();
 	}
 #else

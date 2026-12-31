@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/native_allocator.hpp>
+#include <iterator>
+#include <initializer_list>
+#include <vector>
+
+namespace std {
+// Segmented FIFO and stable indexed storage. Growing the circular block
+// table moves pointers only, including for non-movable element types.
+template<class T,class Allocator=allocator<T>> class deque {
+    static_assert(cx::rt::is_same<Allocator,allocator<T>>::value);
+    using traits=allocator_traits<Allocator>;
+    static constexpr size_t span=sizeof(T)<512 ? 512/sizeof(T) : 1;
+    vector<T*> blocks_;
+    Allocator alloc_;
+    size_t head_=0, offset_=0, count_=0;
+    // Positions count elements removed from the front. Surviving
+    // iterators keep the same position when the first element is erased.
+    size_t first_=0;
+    size_t slot(size_t n) const noexcept {return (head_+(offset_+n)/span)%blocks_.size();}
+    void grow() {
+        const size_t old=blocks_.size();
+        if(old>static_cast<size_t>(-1)/(2*sizeof(T*)))throw bad_alloc();
+        vector<T*> next(old ? 2*old : 4,nullptr);
+        for(size_t i=0;i<old;++i)next[i]=blocks_[(head_+i)%old];
+        blocks_.swap(next);
+        head_=0;
+    }
+    void release(size_t index) noexcept {
+        traits::deallocate(alloc_,blocks_[index],span);
+        blocks_[index]=nullptr;
+    }
+    void swap_storage(deque& other) noexcept {
+        blocks_.swap(other.blocks_);
+        size_t h=head_,o=offset_,n=count_;
+        head_=other.head_;offset_=other.offset_;count_=other.count_;
+        other.head_=h;other.offset_=o;other.count_=n;
+        const auto first=first_;first_=other.first_;other.first_=first;
+    }
+    template<bool ReadOnly> class cursor {
+        friend class deque;
+        template<bool> friend class cursor;
+        T* const* table_=nullptr;
+        size_t capacity_=0, head_=0, offset_=0, origin_=0, position_=0;
+        cursor(const deque& owner,size_t index) noexcept
+            : table_(owner.blocks_.data()),capacity_(owner.blocks_.size()),head_(owner.head_),
+              offset_(owner.offset_),origin_(owner.first_),position_(owner.first_+index) {}
+    public:
+        using iterator_category=random_access_iterator_tag;
+        using iterator_concept=random_access_iterator_tag;
+        using value_type=T;
+        using difference_type=ptrdiff_t;
+        using reference=cx::rt::conditional_t<ReadOnly,const T&,T&>;
+        using pointer=cx::rt::conditional_t<ReadOnly,const T*,T*>;
+        cursor() noexcept=default;
+        template<bool Other> requires(ReadOnly&&!Other)
+        cursor(const cursor<Other>& x) noexcept
+            : table_(x.table_),capacity_(x.capacity_),head_(x.head_),offset_(x.offset_),
+              origin_(x.origin_),position_(x.position_) {}
+        reference operator*() const noexcept {
+            const auto n=offset_+(position_-origin_);
+            return table_[(head_+n/span)%capacity_][n%span];
+        }
+        pointer operator->() const noexcept {return __builtin_addressof(operator*());}
+        reference operator[](difference_type n) const noexcept {return *(*this+n);}
+        cursor& operator++() noexcept {++position_;return *this;}
+        cursor& operator--() noexcept {--position_;return *this;}
+        cursor operator++(int) noexcept {cursor old=*this;++*this;return old;}
+        cursor operator--(int) noexcept {cursor old=*this;--*this;return old;}
+        cursor& operator+=(difference_type n) noexcept {position_+=n;return *this;}
+        cursor& operator-=(difference_type n) noexcept {position_-=n;return *this;}
+        cursor operator+(difference_type n) const noexcept {cursor copy=*this;return copy+=n;}
+        cursor operator-(difference_type n) const noexcept {cursor copy=*this;return copy-=n;}
+        friend cursor operator+(difference_type n,cursor it) noexcept {return it+=n;}
+        template<bool C> difference_type operator-(const cursor<C>& b) const noexcept {
+            return static_cast<difference_type>(position_-b.position_);
+        }
+        template<bool C> bool operator==(const cursor<C>& b) const noexcept {
+            return table_==b.table_&&position_==b.position_;
+        }
+        template<bool C> bool operator<(const cursor<C>& b) const noexcept {return *this-b<0;}
+        template<bool C> bool operator>(const cursor<C>& b) const noexcept {return b<*this;}
+        template<bool C> bool operator<=(const cursor<C>& b) const noexcept {return !(b<*this);}
+        template<bool C> bool operator>=(const cursor<C>& b) const noexcept {return !(*this<b);}
+    };
+    void remove_range(size_t begin_index,size_t end_index) {
+        if(begin_index==end_index)return;
+        const auto removed=end_index-begin_index;
+        if(begin_index<count_-end_index) {
+            for(size_t i=begin_index;i>0;--i)
+                (*this)[i+removed-1]=cx::rt::move((*this)[i-1]);
+            for(size_t i=0;i<removed;++i)pop_front();
+        }else{
+            for(size_t i=end_index;i<count_;++i)
+                (*this)[i-removed]=cx::rt::move((*this)[i]);
+            for(size_t i=0;i<removed;++i)pop_back();
+        }
+    }
+    void reverse_range(size_t first,size_t last) {
+        while(first<last && first<--last) {
+            T value(cx::rt::move((*this)[first]));
+            (*this)[first]=cx::rt::move((*this)[last]);
+            (*this)[last]=cx::rt::move(value);
+            ++first;
+        }
+    }
+public:
+    using value_type=T;
+    using size_type=size_t;
+    using difference_type=ptrdiff_t;
+    using iterator=cursor<false>;
+    using const_iterator=cursor<true>;
+    using reference=T&;
+    using const_reference=const T&;
+    deque() noexcept=default;
+    deque(initializer_list<T> values) requires (__is_constructible(T,const T&)) {
+        // The backing array is const and temporary. Keep a complete
+        // owner for the prefix until every copy has succeeded.
+        deque staged;
+        for(const auto& value:values)staged.emplace_back(value);
+        swap_storage(staged);
+    }
+    deque(const deque& other):deque() {
+        for(size_t i=0;i<other.size();++i)emplace_back(other[i]);
+    }
+    deque(deque&& other) noexcept:deque(){swap_storage(other);}
+    ~deque() noexcept {clear();}
+    deque& operator=(const deque& other){
+        if(this!=&other){deque next(other);swap_storage(next);}
+        return *this;
+    }
+    deque& operator=(deque&& other) noexcept {
+        if(this!=&other){clear();swap_storage(other);}
+        return *this;
+    }
+    bool empty() const noexcept {return count_==0;}
+    size_t size() const noexcept {return count_;}
+    iterator begin() noexcept {return iterator(*this,0);}
+    const_iterator begin() const noexcept {return const_iterator(*this,0);}
+    iterator end() noexcept {return iterator(*this,count_);}
+    const_iterator end() const noexcept {return const_iterator(*this,count_);}
+    const_iterator cbegin() const noexcept {return begin();}
+    const_iterator cend() const noexcept {return end();}
+    void swap(deque& other) noexcept {if(this!=&other)swap_storage(other);}
+    template<class Input> iterator insert(const_iterator position,Input first,Input last)
+        requires requires(Input& it) { *it; ++it; } {
+        const size_t index=position.position_-first_;
+        const size_t old=count_;
+        if(index>old)__builtin_trap();
+        if(first==last)return iterator(*this,index);
+        if(!index && old) {
+            // Consume once in input order. Prepending in reverse keeps
+            // all references to the original objects valid.
+            deque staged;
+            for(;first!=last;++first)staged.emplace_back(*first);
+            try {
+                while(!staged.empty()) {
+                    emplace_front(cx::rt::move(staged.back()));
+                    staged.pop_back();
+                }
+            } catch(...) {while(count_>old)pop_front();throw;}
+        } else {
+            // An end insertion needs no temporary and never relocates a
+            // live callback. On failure remove only the appended suffix.
+            try {for(;first!=last;++first)emplace_back(*first);}
+            catch(...) {while(count_>old)pop_back();throw;}
+            if(index!=old) {
+                reverse_range(index,old);
+                reverse_range(old,count_);
+                reverse_range(index,count_);
+            }
+        }
+        return iterator(*this,index);
+    }
+    iterator erase(const_iterator first,const_iterator last) {
+        const size_t index=first.position_-first_;
+        remove_range(index,last.position_-first_);
+        return iterator(*this,index);
+    }
+    iterator erase(const_iterator pos) {return erase(pos,pos+1);}
+    T& operator[](size_t i){return blocks_[slot(i)][(offset_+i)%span];}
+    const T& operator[](size_t i) const {return blocks_[slot(i)][(offset_+i)%span];}
+    T& front(){return (*this)[0];}
+    const T& front() const {return (*this)[0];}
+    T& back(){return (*this)[count_-1];}
+    const T& back() const {return (*this)[count_-1];}
+
+    template<class... Args> T& emplace_back(Args&&... args){
+        if(count_>=static_cast<size_t>(-1)-offset_)throw bad_alloc();
+        if((count_+offset_)/span==blocks_.size())grow();
+        const size_t index=slot(count_);
+        T* block=blocks_[index];
+        const bool fresh=!block;
+        if(fresh)block=traits::allocate(alloc_,span);
+        T* item=block+(offset_+count_)%span;
+        try {traits::construct(alloc_,item,cx::rt::forward<Args>(args)...);}
+        catch(...){if(fresh)traits::deallocate(alloc_,block,span);throw;}
+        blocks_[index]=block;++count_;
+        return *item;
+    }
+    void push_back(const T& value){emplace_back(value);}
+    void push_back(T&& value){emplace_back(cx::rt::move(value));}
+    template<class... Args> T& emplace_front(Args&&... args) {
+        if(offset_) {
+            T* item=blocks_[head_]+offset_-1;
+            traits::construct(alloc_,item,cx::rt::forward<Args>(args)...);
+            --offset_;--first_;++count_;
+            return *item;
+        }
+        // Stage the new leading block before updating any cursor position.
+        // A failed construction or table growth keeps every old block live.
+        T* block=traits::allocate(alloc_,span);
+        T* item=block+span-1;
+        try {traits::construct(alloc_,item,cx::rt::forward<Args>(args)...);}
+        catch(...){traits::deallocate(alloc_,block,span);throw;}
+        try {
+            if(!count_ ? blocks_.empty() : (count_-1)/span+1==blocks_.size())grow();
+        }catch(...){
+            traits::destroy(alloc_,item);
+            traits::deallocate(alloc_,block,span);
+            throw;
+        }
+        head_=head_ ? head_-1 : blocks_.size()-1;
+        blocks_[head_]=block;offset_=span-1;--first_;++count_;
+        return *item;
+    }
+    void push_front(const T& value){emplace_front(value);}
+    void push_front(T&& value){emplace_front(cx::rt::move(value));}
+    void pop_front() noexcept {
+        if(!count_)__builtin_trap();
+        traits::destroy(alloc_,blocks_[head_]+offset_);
+        ++first_;++offset_;--count_;
+        if(!count_||offset_==span){
+            release(head_);
+            head_=count_ ? (head_+1)%blocks_.size() : 0;
+            offset_=0;
+        }
+    }
+    void pop_back() noexcept {
+        if(!count_)__builtin_trap();
+        const size_t index=slot(--count_);
+        const size_t position=(offset_+count_)%span;
+        traits::destroy(alloc_,blocks_[index]+position);
+        if(!count_||!position)release(index);
+        if(!count_){head_=0;offset_=0;}
+    }
+    void clear() noexcept {while(count_)pop_back();}
+};
+template<class T,class Allocator,class Predicate>
+typename deque<T,Allocator>::size_type erase_if(deque<T,Allocator>& values,Predicate pred) {
+    const size_t n=values.size();
+    size_t kept=0;
+    for(size_t i=0;i<n;++i) {
+        if(pred(values[i]))continue;
+        if(kept!=i)values[kept]=cx::rt::move(values[i]);
+        ++kept;
+    }
+    while(values.size()>kept)values.pop_back();
+    return n-kept;
+}
+}

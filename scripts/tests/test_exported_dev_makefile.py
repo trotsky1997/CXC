@@ -321,10 +321,13 @@ class ExportedDevMakefileTests(unittest.TestCase):
             src = dev / "src"
             src.mkdir(parents=True)
             (dev / "Makefile").write_text(makefile)
-            if "include lowir_library.mk" in makefile:
-                (dev / "lowir_library.mk").write_text(
-                    (REPO_ROOT / "dev/lowir_library.mk").read_text()
-                )
+            # The solution Makefile shares rules with standalone tools. Keep
+            # the synthetic pptoken source list but use the real included rules.
+            for fragment in ("lowir_library.mk", "interpreter.mk", "gpu_compile.mk", "formal.mk"):
+                if f"include {fragment}" in makefile:
+                    (dev / fragment).write_bytes((REPO_ROOT / "dev" / fragment).read_bytes())
+            if "replace_stamp.py" in makefile:
+                (dev / "replace_stamp.py").write_bytes((REPO_ROOT / "dev/replace_stamp.py").read_bytes())
 
             targets = [
                 "abimangle", "pptoken", "posttoken", "ppexpr",

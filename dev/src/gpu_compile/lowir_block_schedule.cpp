@@ -34,7 +34,10 @@ LowirScheduleResult lowir_block_schedule(const lowir::FunctionBody& body){
             if(!barrier){
                 for(auto operand:inst.ops)if(operand.is(lowir::ValueKind::Temp)&&operand.index<body.temps.size()){
                     const auto def=body.temps[operand.index].def;
-                    if(auto found=stages.find(def);found!=stages.end())level=std::max(level,found->second+1);
+                    if(auto found=stages.find(def);found!=stages.end()) {
+                        const auto required=found->second+1;
+                        if(required>level)level=required;
+                    }
                 }
                 if(inst.extra_count)barrier=true;
             }

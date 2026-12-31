@@ -159,6 +159,15 @@ const Type* Analyzer::deduce_class_type(ClassEntity* templ, const syntax::Slice<
 	if (copy_initialization && list != nullptr && chosen.function->is_explicit)
 		return substitution_error(location, "an explicit deduction guide selected in copy-list initialization"),
 			   nullptr;
+    // Preserve the actual chosen declared guide and source argument
+    // before returning the selected specialization type.
+    if(!copy_initialization&&!list&&arguments.size==1&&chosen.function&&chosen.function->type) {
+        const auto* selected=chosen.function;
+        const auto* declared=selected->primary?selected->primary:PatternOf(selected);
+        if(declared&&graph_.unexpected_guide_observations.declaration(declared))
+            graph_.unexpected_guide_observations.remember_selected(templ,declared,selected,arguments[0],
+                selected->type->element,location);
+    }
 	return chosen.function->type->element;
 }
 

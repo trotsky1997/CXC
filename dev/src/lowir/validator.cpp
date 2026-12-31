@@ -854,7 +854,7 @@ bool Validator::add_edge(BlockId from, Value target)
 	if (marks_[target.index] != mark_)
 	{
 		marks_[target.index] = mark_;
-		edges_.push_back(std::make_pair(target.index, from));
+		edges_.push_back({ target.index, from });
 	}
 	return true;
 }

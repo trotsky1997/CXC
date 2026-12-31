@@ -1402,33 +1402,14 @@ static uint64_t data_item_start(uint64_t cursor, uint64_t alignment)
 
 static uint32_t seek_data_item(const Program& program, const Global& global, uint64_t want, uint64_t& at)
 {
-	const uint32_t stride = 64;
-	at = 0;
-	if (global.item_count <= 4096)
-		return 0;
-	const uint64_t key = static_cast<uint64_t>(global.first_item) << 32 | global.item_count;
-	auto& offsets = program.data_item_offsets[key];
-	if (offsets.empty())
-	{
-		offsets.reserve((global.item_count - 1) / stride + 1);
-		uint64_t cursor = 0;
-		for (uint32_t i = 0; i < global.item_count; ++i)
-		{
-			if (i % stride == 0)
-				offsets.push_back(cursor);
+	return program.data_item_offsets.seek(global.first_item, global.item_count, want, at,
+		[&](uint32_t i, uint64_t cursor) {
 			const DataItem& item = program.data_items[global.first_item + i];
 			if (item.kind == DataItemKind::Zero)
-				cursor += static_cast<uint64_t>(item.amount);
-			else
-			{
-				const Type type = item.has_address() ? program.pointer_type() : item.type;
-				cursor = data_item_start(cursor, item.placement_alignment(type)) + storage_bytes(type);
-			}
-		}
-	}
-	const auto found = std::upper_bound(offsets.begin(), offsets.end(), want) - 1;
-	at = *found;
-	return static_cast<uint32_t>(found - offsets.begin()) * stride;
+				return cursor + static_cast<uint64_t>(item.amount);
+			const Type type = item.has_address() ? program.pointer_type() : item.type;
+			return data_item_start(cursor, item.placement_alignment(type)) + storage_bytes(type);
+		});
 }
 
 bool read_readonly_address(const Program& program, SymbolId symbol, int64_t offset,

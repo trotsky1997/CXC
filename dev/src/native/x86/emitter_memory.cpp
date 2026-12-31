@@ -855,7 +855,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		}
 		else
 			asm_.lea(R11, RM::m(RBP, static_cast<int32_t>(inst.aux2)));
-		asm_.mov_load(R10, RM::rip(runtime_.eh_top, 0), 8, false);
+		asm_.mov_load(R10, runtime_.eh_address(runtime_.eh_top), 8, false);
 		asm_.mov_store(record.displaced(kEhPrev), R10, 8);
 		RM handler;
 		handler.is_reg = false;
@@ -873,7 +873,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		const Reg saved[5] = { RBX, R12, R13, R14, R15 };
 		for (unsigned k = 0; k < 5; ++k)
 			asm_.mov_store(record.displaced(kEhSaved + 8 * static_cast<int32_t>(k)), saved[k], 8);
-		asm_.mov_store(RM::rip(runtime_.eh_top, 0), R11, 8);
+		asm_.mov_store(runtime_.eh_address(runtime_.eh_top), R11, 8);
 		return;
 	}
 	// The top record: on the normal path the region's own, in a landing
@@ -885,9 +885,9 @@ void FunctionEmitter::eh(const Inst& inst)
 	case Op::EhPop:
 	{
 		const Reg prev = function_->eh_records_pushed ? R10 : R11;
-		asm_.mov_load(R11, RM::rip(runtime_.eh_top, 0), 8, false);
+		asm_.mov_load(R11, runtime_.eh_address(runtime_.eh_top), 8, false);
 		asm_.mov_load(prev, RM::m(R11, kEhPrev), 8, false);
-		asm_.mov_store(RM::rip(runtime_.eh_top, 0), prev, 8);
+		asm_.mov_store(runtime_.eh_address(runtime_.eh_top), prev, 8);
 		if (function_->eh_records_pushed)
 			asm_.lea(RSP, RM::m(R11, kEhRecordBytes));
 		return;
@@ -896,16 +896,16 @@ void FunctionEmitter::eh(const Inst& inst)
 	{
 		const Operand& v = inst.ops[0];
 		if (v.kind == OperandKind::Reg)
-			asm_.mov_store(RM::rip(runtime_.eh_payload, 0), v.reg, 8);
+			asm_.mov_store(runtime_.eh_address(runtime_.eh_payload), v.reg, 8);
 		else if (v.kind == OperandKind::Imm && fits_i32(v.imm))
-			asm_.mov_store_imm(RM::rip(runtime_.eh_payload, 0), v.imm, 8);
+			asm_.mov_store_imm(runtime_.eh_address(runtime_.eh_payload), v.imm, 8);
 		else
 		{
 			if (v.kind == OperandKind::Imm)
 				asm_.mov_ri(R11, v.imm);
 			else
 				asm_.mov_load(R11, rm(v), 8, false);
-			asm_.mov_store(RM::rip(runtime_.eh_payload, 0), R11, 8);
+			asm_.mov_store(runtime_.eh_address(runtime_.eh_payload), R11, 8);
 		}
 		asm_.jmp_symbol(runtime_.eh_dispatch);
 		return;
@@ -962,7 +962,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		// The top record, if it is this frame's active try record, becomes
 		// a cleanup record.
 		const uint32_t skip = asm_.new_label();
-		asm_.mov_load(R11, RM::rip(runtime_.eh_top, 0), 8, false);
+		asm_.mov_load(R11, runtime_.eh_address(runtime_.eh_top), 8, false);
 		asm_.op(0, true, 0x85, 1, R11, RM::r(R11)); // test r11, r11
 		asm_.jcc_short(CC_E, skip);
 		asm_.lea(R10, RM::m(RBP, kEhTry | kEhActive));
@@ -985,7 +985,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		asm_.call_symbol(runtime_.eh_catch);
 		return;
 	case Op::LoadSelector:
-		asm_.mov_load(inst.ops[0].reg, RM::rip(runtime_.eh_selector, 0), 4, false);
+		asm_.mov_load(inst.ops[0].reg, runtime_.eh_address(runtime_.eh_selector), 4, false);
 		return;
 	default:
 	{
@@ -994,7 +994,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		// the frame), so the landing's later eh_end pops an enclosing
 		// region.
 		const uint32_t taken = asm_.new_label();
-		asm_.mov_load(R11, RM::rip(runtime_.eh_top, 0), 8, false);
+		asm_.mov_load(R11, runtime_.eh_address(runtime_.eh_top), 8, false);
 		asm_.op(0, true, 0x85, 1, R11, RM::r(R11)); // test r11, r11
 		asm_.jcc_short(CC_E, taken);
 		asm_.lea(R10, RM::m(RBP, kEhTry | kEhActive));
@@ -1002,7 +1002,7 @@ void FunctionEmitter::eh(const Inst& inst)
 		asm_.jcc_short(CC_NE, taken);
 		const Reg prev = function_->eh_records_pushed ? R10 : R11;
 		asm_.mov_load(prev, RM::m(R11, kEhPrev), 8, false);
-		asm_.mov_store(RM::rip(runtime_.eh_top, 0), prev, 8);
+		asm_.mov_store(runtime_.eh_address(runtime_.eh_top), prev, 8);
 		if (function_->eh_records_pushed)
 			asm_.lea(RSP, RM::m(R11, kEhRecordBytes));
 		asm_.bind(taken);
@@ -1013,7 +1013,7 @@ void FunctionEmitter::eh(const Inst& inst)
 			: (kind == TypeKind::I16 || kind == TypeKind::U16
 					  ? 2
 					  : (kind == TypeKind::I32 || kind == TypeKind::U32 ? 4 : 8));
-		asm_.mov_load(inst.ops[0].reg, RM::rip(runtime_.eh_payload, 0), width, sign);
+		asm_.mov_load(inst.ops[0].reg, runtime_.eh_address(runtime_.eh_payload), width, sign);
 		return;
 	}
 	}

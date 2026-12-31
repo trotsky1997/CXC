@@ -681,6 +681,9 @@ private:
 	void branch(const RValue& condition, lowir::BlockId if_true, lowir::BlockId if_false,
 		lowir::BranchPrediction prediction = lowir::BranchPrediction::None);
 	void terminate(const lowir::Instruction& inst);
+	void check_contract_predicate(const syntax::Expr& predicate);
+	void check_contracts(const sema::FunctionEntity& target, bool post, const lowir::Value* arguments = nullptr,
+		const lowir::Value* result = nullptr);
 	lowir::InstId emit(const lowir::Instruction& inst);
 	// An index or copy of an address reached through a union member is one
 	// too (mark_untyped).
@@ -1772,6 +1775,11 @@ private:
 	// A non-static data member of the object `object` points to, which has
 	// class `from` (the member's class or one derived from it, or an
 	// anonymous class's object holding it or held with it, 9.5p5).
+    void lower_unexpected_local_copy(const sema::NativeStrictUnexpectedPlan&,const sema::VariableEntity*,
+        const Place&,lowir::Value,const syntax::Initializer*,uint32_t);
+    RValue lower_unexpected_local_read(const sema::NativeStrictUnexpectedPlan&,const syntax::Expr&,unsigned);
+    bool lower_expected_projection_read(const syntax::Expr&,RValue&);
+    bool lower_expected_provider_return(const syntax::ValueStmt&,const sema::ClassEntity*,lowir::Value);
 	Place member_place(lowir::Value object, const sema::ClassEntity* from, const sema::VariableEntity* member,
 		const sema::Type* type, uint32_t location, BaseAccess access = BaseAccess::Table);
 	// The object of class `from` moved to the object of class `to` when

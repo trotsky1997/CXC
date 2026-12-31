@@ -54,7 +54,7 @@ std::vector<LowirDirectReturnAlias> project_lowir_direct_return_aliases(
         call.instruction = edge.instruction;
         const auto* summary = find_returns(returns, edge.callee);
         if (!summary || summary->returns.empty()) {
-            call.evidence.emplace_back();
+            call.evidence.push_back(LowirDirectReturnAliasEvidence{});
         } else {
             for (const auto& observation : summary->returns) {
                 if (observation.evidence.empty()) {

@@ -1,4 +1,5 @@
 #include "lex/interchange_float.h"
+#include "lex/interchange_word_shift.h"
 #include "lex/extended_float.h"
 
 #include <cstddef>
@@ -54,22 +55,7 @@ void MultiplyPowerOfTen(Big& a, int64_t count)
 
 void ShiftLeft(Big& a, int64_t bits)
 {
-	if (a.empty() || bits == 0)
-		return;
-	const unsigned rest = static_cast<unsigned>(bits % 32);
-	if (rest != 0)
-	{
-		uint32_t carry = 0;
-		for (uint32_t& word : a)
-		{
-			const uint32_t next = word >> (32 - rest);
-			word = (word << rest) | carry;
-			carry = next;
-		}
-		if (carry != 0)
-			a.push_back(carry);
-	}
-	a.insert(a.begin(), static_cast<size_t>(bits / 32), 0u);
+	cxc::lex::detail::ShiftInterchangeWordsLeft(a, bits);
 }
 
 void ShiftRightOne(Big& a)

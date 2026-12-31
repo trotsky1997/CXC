@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cx/math_near_zero.hpp"
+#define CX_RT_PRIVATE_MATH 1
 #include "cx/math_binary.hpp"
+#undef CX_RT_PRIVATE_MATH
 #include "cx/math_scale.hpp"
 #include "cx/math_log.hpp"
 #include "cx/errno.hpp"

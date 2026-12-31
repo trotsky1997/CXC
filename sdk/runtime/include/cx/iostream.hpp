@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_IOSTREAM
+#include <istream>
+#include <cx/stdio_text.hpp>
+#else
 #include "istream.hpp"
 #include "stdio_text.hpp"
+#endif
 namespace cx::detail::streams {
 // Borrow the self FILE resolver. No streambuf closes a standard FILE or imports
 // the host FILE layout. Delayed lookup also avoids startup initialization order.

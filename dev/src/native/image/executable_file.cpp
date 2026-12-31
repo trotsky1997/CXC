@@ -36,7 +36,7 @@ void program_header(std::vector<uint8_t>& out, uint32_t type, uint32_t flags, ui
 } // namespace
 
 ExecutableLayout layout_executable(uint64_t text_bytes, uint64_t rodata_bytes, uint64_t data_bytes, uint64_t bss_bytes,
-	uint64_t text_align, uint64_t rodata_align, uint64_t data_align, uint64_t bss_align, Target target,bool static_tls)
+	uint64_t text_align, uint64_t rodata_align, uint64_t data_align, uint64_t bss_align, Target target,bool static_tls,bool shared)
 {
 	if (target_model::is_darwin(target))
 		return layout_macho_executable(
@@ -50,9 +50,10 @@ ExecutableLayout layout_executable(uint64_t text_bytes, uint64_t rodata_bytes, u
 	layout.has_rodata = rodata_bytes != 0;
 	layout.has_data = data_bytes != 0 || bss_bytes != 0;
 	layout.has_tls=static_tls;
-	layout.headers = 2 + (layout.has_rodata ? 1 : 0) + (layout.has_data ? 1 : 0) + (static_tls?1:0);
-	layout.text_offset = align_up(
-		object::kElfHeaderBytes + object::kProgramHeaderBytes * layout.headers, text_align > 16 ? text_align : 16);
+	layout.shared=shared;
+	layout.headers = 2 + (layout.has_rodata ? 1 : 0) + (layout.has_data ? 1 : 0) + (static_tls?1:0) + (shared?4:0);
+	layout.text_offset = align_up(object::kElfHeaderBytes + object::kProgramHeaderBytes * layout.headers +
+        (shared?sizeof(linux_x64_interpreter):0), text_align > 16 ? text_align : 16);
 	const uint64_t text_end = layout.text_offset + text_bytes;
 	layout.rodata_offset = align_up(text_end, rodata_align > kPage ? rodata_align : kPage);
 	const uint64_t rodata_end = layout.rodata_offset + rodata_bytes;
@@ -90,11 +91,20 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 	object::put16(out, 0);
 	object::put16(out, 0);
 	object::put16(out, 0);
+    if(layout.shared) {
+        const uint64_t bytes=layout.headers*object::kProgramHeaderBytes;
+        const uint64_t interp=object::kElfHeaderBytes+bytes;
+        if(layout.target!=Target::Linux||!layout.has_data||interp+sizeof(linux_x64_interpreter)>layout.text_offset) {
+            error="invalid shared ELF layout";return false;
+        }
+        program_header(out,6,4,object::kElfHeaderBytes,kBase+object::kElfHeaderBytes,bytes,bytes,8);
+        program_header(out,3,4,interp,kBase+interp,sizeof(linux_x64_interpreter),sizeof(linux_x64_interpreter),1);
+    }
 	program_header(out, 1, 5, 0, kBase, text_end, text_end, kPage);
 	if (layout.has_rodata)
 		program_header(out, 1, 4, layout.rodata_offset, layout.rodata_address, rodata.size(), rodata.size(), kPage);
 	uint64_t data_file_bytes = data.size();
-	while (data_file_bytes > 0 && data[data_file_bytes - 1] == 0)
+	while (!layout.shared && data_file_bytes > 0 && data[data_file_bytes - 1] == 0)
 		--data_file_bytes;
     if(layout.has_tls) {
         if(!layout.has_data || layout.tls_offset<layout.data_offset ||
@@ -110,7 +120,15 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 			layout.bss_address + bss_bytes - layout.data_address, kPage);
     if(layout.has_tls) program_header(out,7,4,layout.tls_offset,layout.tls_address,
         layout.tls_file_bytes,layout.tls_memory_bytes,layout.tls_align);
+    if(layout.shared) {
+        program_header(out,2,6,layout.dynamic_offset,kBase+layout.dynamic_offset,
+                       layout.dynamic_bytes,layout.dynamic_bytes,8);
+        program_header(out,0x6474e552,4,layout.relro_offset,kBase+layout.relro_offset,
+                       layout.relro_bytes,layout.relro_bytes,1);
+    }
 	program_header(out, 0x6474e551, 6, 0, 0, 0, 0, 16); // PT_GNU_STACK
+    if(layout.shared)
+        out.insert(out.end(),linux_x64_interpreter,linux_x64_interpreter+sizeof(linux_x64_interpreter));
 	out.resize(layout.text_offset, 0);
 	std::FILE* file = std::fopen(path.c_str(), "wb");
 	if (file == nullptr)
@@ -147,7 +165,7 @@ bool write_executable_file(const std::string& path, const ExecutableLayout& layo
 		error = "cannot write " + path;
 		return false;
 	}
-	if(chmod(path.c_str(), kExecutableMode)!=0) {error="cannot set executable mode on "+path;return false;}
+	if(set_executable_mode(path)!=0) {error="cannot set executable mode on "+path;return false;}
 	return true;
 }
 

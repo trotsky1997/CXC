@@ -100,7 +100,7 @@ std::vector<LowirCopyLifetimeEffect> observe_lowir_copy_lifetime_effects(
             [&copy](const LowirMemoryInitializationCopy& row) {
                 return row.instruction == copy.instruction;
             });
-        if (init != initializations.end()) effect.initialization = *init;
+        if (init != initializations.end()) effect.publish_initialization(*init);
         for (const auto& epoch : epochs) {
             if (epoch.instruction == copy.instruction)
                 effect.stack_epoch_accesses.push_back(epoch);

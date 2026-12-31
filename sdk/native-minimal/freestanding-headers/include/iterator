@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cx/iterator_core.hpp>
+#include <cx/utility_core.hpp>
+namespace std {
+using cx::rt::output_iterator_tag;
+using cx::rt::input_iterator_tag;
+using cx::rt::forward_iterator_tag;
+using cx::rt::bidirectional_iterator_tag;
+using cx::rt::random_access_iterator_tag;
+using cx::rt::iterator_traits;
+using cx::rt::advance;
+using cx::rt::next;
+using cx::rt::prev;
+using cx::rt::distance;
+
+// Pointers and segmented random access cursors both yield genuine lvalues.
+// Preserve their cv qualification and reject proxies that an xvalue cast
+// would leave dangling.
+template<class Iterator> class move_iterator {
+    using traits=iterator_traits<Iterator>;
+    using source_reference=decltype(*cx::rt::declval<const Iterator&>());
+    static_assert(cx::rt::is_lvalue_reference<source_reference>::value &&
+                  cx::rt::is_same<source_reference,typename traits::reference>::value &&
+                  cx::rt::is_same<typename traits::iterator_category,random_access_iterator_tag>::value,
+                  "selected move iterator requires a random access lvalue range");
+    Iterator current_{};
+public:
+    using iterator_type=Iterator;
+    using iterator_category=random_access_iterator_tag;
+    using iterator_concept=iterator_category;
+    using value_type=typename traits::value_type;
+    using difference_type=typename traits::difference_type;
+    using pointer=Iterator;
+    using reference=cx::rt::remove_reference_t<source_reference>&&;
+    constexpr move_iterator()=default;
+    explicit constexpr move_iterator(Iterator base) noexcept(noexcept(Iterator(cx::rt::move(base))))
+        : current_(cx::rt::move(base)) {}
+    constexpr const iterator_type& base() const & noexcept { return current_; }
+    constexpr iterator_type base() && noexcept(noexcept(Iterator(cx::rt::move(current_)))) { return cx::rt::move(current_); }
+    constexpr reference operator*() const noexcept(noexcept(*current_)) { return static_cast<reference>(*current_); }
+    constexpr pointer operator->() const noexcept(noexcept(Iterator(current_))) { return current_; }
+    constexpr reference operator[](difference_type n) const noexcept(noexcept(current_[n])) { return static_cast<reference>(current_[n]); }
+    constexpr move_iterator& operator++() { ++current_; return *this; }
+    constexpr move_iterator operator++(int) { auto old=*this; ++*this; return old; }
+    constexpr move_iterator& operator--() { --current_; return *this; }
+    constexpr move_iterator operator--(int) { auto old=*this; --*this; return old; }
+    constexpr move_iterator& operator+=(difference_type n) { if (n) current_+=n; return *this; }
+    constexpr move_iterator& operator-=(difference_type n) { if (n) current_-=n; return *this; }
+    constexpr move_iterator operator+(difference_type n) const { auto it=*this; return it+=n; }
+    constexpr move_iterator operator-(difference_type n) const { auto it=*this; return it-=n; }
+    friend constexpr move_iterator operator+(difference_type n,move_iterator it) { return it+=n; }
+    constexpr difference_type operator-(const move_iterator& other) const {
+        return current_==other.current_ ? 0 : current_-other.current_;
+    }
+    constexpr bool operator==(const move_iterator& other) const { return current_==other.current_; }
+    constexpr bool operator!=(const move_iterator& other) const { return current_!=other.current_; }
+    constexpr bool operator<(const move_iterator& other) const { return current_<other.current_; }
+    constexpr bool operator>(const move_iterator& other) const { return current_>other.current_; }
+    constexpr bool operator<=(const move_iterator& other) const { return current_<=other.current_; }
+    constexpr bool operator>=(const move_iterator& other) const { return current_>=other.current_; }
+};
+template<class It> constexpr move_iterator<It> make_move_iterator(It position)
+    noexcept(noexcept(move_iterator<It>(cx::rt::move(position)))) {
+    return move_iterator<It>(cx::rt::move(position));
+}
+
+// Finite member range access. The trailing expression is an actual
+// substitution requirement, preserving mutable/const member selection.
+// A temporary owner may bind the const overload in an unevaluated
+// expression; this does not extend its lifetime or validate a range.
+template<class C> constexpr auto begin(C& owner) -> decltype(owner.begin()) {
+    return owner.begin();
+}
+template<class C> constexpr auto begin(const C& owner) -> decltype(owner.begin()) {
+    return owner.begin();
+}
+template<class C> constexpr auto end(C& owner) -> decltype(owner.end()) {
+    return owner.end();
+}
+template<class C> constexpr auto end(const C& owner) -> decltype(owner.end()) {
+    return owner.end();
+}
+// Actual built-in array extent, no pointer-only or inferred bounds.
+template<class T, decltype(sizeof(0)) N>
+constexpr T* begin(T (&owner)[N]) noexcept { return owner; }
+template<class T, decltype(sizeof(0)) N>
+constexpr T* end(T (&owner)[N]) noexcept { return owner+N; }
+// Exact built-in array extent; deduction requires the actual array
+// reference, not an inferred pointer extent or reads of the elements.
+template<class T, decltype(sizeof(0)) N>
+constexpr decltype(sizeof(0)) size(const T (&)[N]) noexcept { return N; }
+
+// Finite same-base reverse adapter. A real base points one past the
+// referred element; the owner/range must be live and reachable. Only
+// selected bidirectional/random categories with actual lvalue reference
+// are admitted. Arithmetic uses the underlying expressions on demand;
+// a bidirectional owner without those operations cannot use arithmetic.
+template<class Iterator> class reverse_iterator {
+    using Traits=iterator_traits<Iterator>;
+public:
+    using iterator_type=Iterator;
+    using iterator_category=typename Traits::iterator_category;
+    using iterator_concept=iterator_category;
+    using value_type=typename Traits::value_type;
+    using difference_type=typename Traits::difference_type;
+    using pointer=typename Traits::pointer;
+    using reference=typename Traits::reference;
+    static_assert(cx::rt::is_same<iterator_category,bidirectional_iterator_tag>::value ||
+                  cx::rt::is_same<iterator_category,random_access_iterator_tag>::value,
+                  "selected reverse_iterator requires bidirectional or random access");
+    static_assert(cx::rt::is_lvalue_reference<reference>::value,
+                  "selected reverse_iterator requires genuine lvalue dereference");
+    static_assert(cx::rt::is_same<difference_type,typename iterator_traits<char*>::difference_type>::value,
+                  "selected reverse_iterator requires native signed pointer difference");
+protected:
+    Iterator current{};
+public:
+    constexpr reverse_iterator()=default;
+    constexpr explicit reverse_iterator(Iterator base) : current(base) {}
+    constexpr Iterator base() const {return current;}
+    constexpr reference operator*() const {
+        Iterator previous=current;--previous;return *previous;
+    }
+    constexpr pointer operator->() const {
+        Iterator previous=current;--previous;
+        if constexpr(cx::rt::is_pointer<Iterator>::value)return previous;
+        else return previous.operator->();
+    }
+    constexpr reverse_iterator& operator++(){--current;return *this;}
+    constexpr reverse_iterator operator++(int){reverse_iterator old=*this;--current;return old;}
+    constexpr reverse_iterator& operator--(){++current;return *this;}
+    constexpr reverse_iterator operator--(int){reverse_iterator old=*this;++current;return old;}
+    constexpr reverse_iterator& operator+=(difference_type n){current-=n;return *this;}
+    constexpr reverse_iterator& operator-=(difference_type n){current+=n;return *this;}
+    constexpr reverse_iterator operator+(difference_type n) const {return reverse_iterator(current-n);}
+    constexpr reverse_iterator operator-(difference_type n) const {return reverse_iterator(current+n);}
+    constexpr difference_type operator-(const reverse_iterator& other) const {return other.current-current;}
+    constexpr reference operator[](difference_type n) const {return *(*this+n);}
+    friend constexpr bool operator==(const reverse_iterator& a,const reverse_iterator& b){return a.current==b.current;}
+    friend constexpr bool operator!=(const reverse_iterator& a,const reverse_iterator& b){return !(a==b);}
+};
+
+// Actual append adapter borrows one live lvalue owner. It owns no
+// separate storage or cursor position: assignment is one push_back,
+// dereference and increment do not mutate the container.
+template<class Container> class back_insert_iterator {
+protected:
+    Container* container;
+public:
+    using iterator_category=output_iterator_tag;
+    using value_type=void;
+    using difference_type=typename iterator_traits<char*>::difference_type;
+    using pointer=void;
+    using reference=void;
+    using container_type=Container;
+    constexpr explicit back_insert_iterator(Container& owner) noexcept
+        : container(__builtin_addressof(owner)) {}
+    constexpr back_insert_iterator& operator=(const typename Container::value_type& item) {
+        container->push_back(item);return *this;
+    }
+    constexpr back_insert_iterator& operator=(typename Container::value_type&& item) {
+        container->push_back(cx::rt::move(item));return *this;
+    }
+    constexpr back_insert_iterator& operator*() noexcept {return *this;}
+    constexpr back_insert_iterator& operator++() noexcept {return *this;}
+    constexpr back_insert_iterator operator++(int) noexcept {return *this;}
+};
+template<class Container> constexpr back_insert_iterator<Container> back_inserter(Container& owner) noexcept {
+    return back_insert_iterator<Container>(owner);
+}
+
+// Actual output adapter: every assignment inserts one owned value.
+// No inferred range traversal or separate buffer.
+template<class Container> class front_insert_iterator {
+    Container* container_;
+public:
+    using container_type=Container;
+    explicit front_insert_iterator(Container& container) noexcept : container_(__builtin_addressof(container)) {}
+    front_insert_iterator& operator=(const typename Container::value_type& item) {
+        container_->push_front(item);return *this;
+    }
+    front_insert_iterator& operator=(typename Container::value_type&& item) {
+        container_->push_front(cx::rt::move(item));return *this;
+    }
+    front_insert_iterator& operator*() noexcept { return *this; }
+    front_insert_iterator& operator++() noexcept { return *this; }
+    front_insert_iterator operator++(int) noexcept { return *this; }
+};
+template<class Container> front_insert_iterator<Container> front_inserter(Container& container) noexcept {
+    return front_insert_iterator<Container>(container);
+}
+// Positional output adapter for actual insert(position,value) providers.
+// Position must be a live iterator into this container; the adapter never
+// validates arbitrary foreign/stale positions or external owner mutation.
+// Refresh the cursor only after the genuine insertion succeeds.
+template<class Container> class insert_iterator {
+    Container* container_;
+    typename Container::iterator position_;
+public:
+    using container_type=Container;
+    constexpr insert_iterator(Container& container,typename Container::iterator position)
+        : container_(__builtin_addressof(container)),position_(position) {}
+    constexpr insert_iterator& operator=(const typename Container::value_type& item) {
+        position_=container_->insert(position_,item);++position_;return *this;
+    }
+    constexpr insert_iterator& operator=(typename Container::value_type&& item) {
+        position_=container_->insert(position_,cx::rt::move(item));++position_;return *this;
+    }
+    constexpr insert_iterator& operator*() noexcept {return *this;}
+    constexpr insert_iterator& operator++() noexcept {return *this;}
+    constexpr insert_iterator& operator++(int) noexcept {return *this;}
+};
+template<class Container> constexpr insert_iterator<Container> inserter(
+    Container& container,typename Container::iterator position) {
+    return insert_iterator<Container>(container,position);
+}
+}
+
+#include <iosfwd>
+namespace std {
+// Single-pass input. Copies observe their streambuf's current get position.
+// An end comparison inspects the next byte without consuming it.
+template<class C,class Traits=char_traits<C>> class istreambuf_iterator {
+    basic_streambuf<C,Traits>* buffer_=nullptr;
+    bool ended() const {
+        return !buffer_ || Traits::eq_int_type(buffer_->sgetc(),Traits::eof());
+    }
+    class proxy {
+        C value_;
+    public:
+        explicit proxy(C value):value_(value){}
+        C operator*() const {return value_;}
+    };
+public:
+    using iterator_category=input_iterator_tag;
+    using value_type=C;
+    using difference_type=typename Traits::off_type;
+    using pointer=void;
+    using reference=C;
+    using char_type=C;
+    using traits_type=Traits;
+    using int_type=typename Traits::int_type;
+    using streambuf_type=basic_streambuf<C,Traits>;
+    using istream_type=basic_istream<C,Traits>;
+    constexpr istreambuf_iterator() noexcept=default;
+    istreambuf_iterator(istream_type& input) noexcept:buffer_(input.rdbuf()){}
+    istreambuf_iterator(streambuf_type* source) noexcept:buffer_(source){}
+    C operator*() const {return Traits::to_char_type(buffer_->sgetc());}
+    istreambuf_iterator& operator++(){buffer_->sbumpc();return *this;}
+    proxy operator++(int){return proxy(Traits::to_char_type(buffer_->sbumpc()));}
+    bool equal(const istreambuf_iterator& other) const {return ended()==other.ended();}
+    bool operator==(const istreambuf_iterator& other) const {return equal(other);}
+    bool operator!=(const istreambuf_iterator& other) const {return !equal(other);}
+};
+}

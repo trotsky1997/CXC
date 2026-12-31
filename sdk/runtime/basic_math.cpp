@@ -10,7 +10,8 @@ struct Format {
     static const unsigned fraction_bits = FractionBits;
     static const int exponent_bias = ExponentBias;
     static const Bits fraction_mask = (static_cast<Bits>(1) << FractionBits) - 1;
-    static const Bits exponent_mask = static_cast<Bits>(0x7ff) << FractionBits;
+    // Exclude the sign in both binary32 (8 exponent bits) and binary64 (11).
+    static const Bits exponent_mask = static_cast<Bits>(2 * ExponentBias + 1) << FractionBits;
     static const Bits sign_mask = static_cast<Bits>(1) << (sizeof(Bits) * 8 - 1);
 };
 
@@ -59,7 +60,7 @@ static T truncate_value(T value) noexcept {
     const Bits all_ones = F::exponent_mask >> F::fraction_bits;
 
     // Preserve infinities and NaNs, including their payloads and sign.
-    if (exponent_field == all_ones || exponent_field == 0)
+    if (exponent_field == all_ones)
         return value;
 
     const int exponent = static_cast<int>(exponent_field) - F::exponent_bias;

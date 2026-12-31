@@ -356,8 +356,25 @@ struct SubobjectInit
 	FunctionEntity* parameter_copy;
 };
 
+struct ContractAssertion
+{
+	const syntax::Expr* predicate;
+	const Entity* result;
+	bool post;
+};
+
+struct FunctionContracts
+{
+	const Scope* parameters;
+	const ContractAssertion* assertions;
+	uint32_t count;
+	bool has_pre;
+	bool has_post;
+};
+
 struct FunctionEntity : Entity
 {
+	const FunctionContracts* contracts = nullptr;
 	// The printed name (a constructor's class name, `~C`, `operator+`).
 	const char* label;
 	bool defined;

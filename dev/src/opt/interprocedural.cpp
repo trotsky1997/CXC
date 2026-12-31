@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "opt/interprocedural.h"
 
 #include <limits>
@@ -483,7 +484,7 @@ bool infer_function_memory(Program& program)
 	return any;
 }
 
-bool specialize_arguments(Program& program, OptimizerStats& stats, const std::function<void(SymbolId)>& simplify)
+bool specialize_arguments(Program& program, OptimizerStats& stats, const Simplifier& simplify)
 {
 	CallGraph graph;
 	build_call_graph(program, graph);

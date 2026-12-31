@@ -3,6 +3,7 @@
 // for correctness and a small bootstrap footprint, not high allocation rates.
 using usize = __SIZE_TYPE__;
 using uptr = __UINTPTR_TYPE__;
+#include "include/cx/checked_allocation_extent.hpp"
 
 #if defined(_WIN64)
 extern "C"
@@ -38,9 +39,9 @@ extern "C" void* cxcrt_allocate(usize size, usize alignment) noexcept
 	if (!size)
 		size = 1;
 	usize overhead = alignment - 1 + sizeof(Block);
-	if (size > __PTRDIFF_MAX__ || overhead > __PTRDIFF_MAX__ - size)
+	const usize extent = cx::rt::checked_allocation_extent(size, overhead);
+	if (!extent)
 		return nullptr;
-	const usize extent = size + overhead;
 #ifdef _WIN64
 	void* base = HeapAlloc(GetProcessHeap(), 0, extent);
 	if (!base)

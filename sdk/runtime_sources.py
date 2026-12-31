@@ -15,6 +15,15 @@ SDK = Path(__file__).resolve().parent
 ROOT = SDK.parent
 NAMES = ("cxlibc", "cxlibcpp", "cxcabi", "cxcrt", "cxcunwind")
 OVERLAYS = tuple(sorted(p.name for p in (SDK / "libstdcxx/cxlib").iterdir() if p.is_file()))
+# These files are built by install_native_minimal.py. Mixing its Linux
+# implementation with the five cross-SDK archives would change their ABI.
+# verify_workspace checks this partition against the installer's own members.
+NATIVE_ONLY = frozenset({
+    "loopback_foundation", "math_power_extended", "math_reduced_trig", "mkdtemp",
+    "native_abort", "native_memory_allocation", "native_output", "native_physical_memory",
+    "native_pinned_regular_read_linux", "native_platform_linux", "native_process_linux",
+    "native_stdexcept", "native_system_error", "system_foundation",
+})
 
 
 def sources(root=ROOT):
@@ -37,8 +46,13 @@ def sources(root=ROOT):
                 raise ValueError("unexpected or duplicate source " + source)
             seen.add(file.stem)
         units[name] = list(native["sources"])
-    if seen != {p.stem for p in (root / "sdk/runtime").glob("*.cpp")}:
-        raise ValueError("CX runtime has unassigned translation units")
+    if overlap := seen & NATIVE_ONLY:
+        raise ValueError("Native-only files assigned to cross-SDK archives: " + ", ".join(sorted(overlap)))
+    for stem in NATIVE_ONLY:
+        _ordinary_file(root / "sdk/runtime" / (stem + ".cpp"))
+    extra = {p.stem for p in (root / "sdk/runtime").glob("*.cpp")} - seen - NATIVE_ONLY
+    if extra:
+        raise ValueError("CX runtime has unassigned translation units: " + ", ".join(sorted(extra)))
     return units
 
 

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 
 #include "lex/token_kind.h"
 #include "sema/binding_records.h"
@@ -266,12 +267,15 @@ struct NameEntry
 class SemanticError : public std::runtime_error
 {
 public:
-	SemanticError(uint32_t location, const char* message) : std::runtime_error(message), location_(location) {}
+	SemanticError(uint32_t location, const char* message, const std::string& context = {})
+        : std::runtime_error(message), location_(location), instantiation_context_(context) {}
 
 	uint32_t location() const { return location_; }
+    const std::string& instantiation_context() const {return instantiation_context_;}
 
 private:
 	uint32_t location_;
+    std::string instantiation_context_;
 };
 
 } // namespace sema

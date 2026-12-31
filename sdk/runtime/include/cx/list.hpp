@@ -6,6 +6,11 @@
 #ifndef _GLIBCXX_LIST
 #define _GLIBCXX_LIST 1
 #include "linked_container.hpp"
+#ifdef CX_NATIVE_SELECTED_LIST
+#include <algorithm>
+#include <functional>
+#include <initializer_list>
+#endif
 
 namespace std {
 template<class T, class Allocator = allocator<T>>
@@ -13,6 +18,9 @@ class list {
     static_assert(is_same_v<Allocator, allocator<T>>, "self list supports std::allocator");
     static_assert(is_object_v<T> && !is_array_v<T> && is_same_v<T, remove_cv_t<T>>
         && is_nothrow_destructible_v<T>, "list needs an unqualified object with noexcept destruction");
+#ifdef CX_NATIVE_SELECTED_LIST
+    static_assert(alignof(T) <= 16, "selected list element exceeds allocator alignment");
+#endif
     struct node_base { node_base* previous; node_base* next; bool value; };
     struct node : node_base {
         T item;
@@ -95,10 +103,16 @@ public:
     list(size_type count, const T& item, const Allocator& = Allocator()) requires is_copy_constructible_v<T> : list() {
         insert(end(), count, item);
     }
+#ifdef CX_NATIVE_SELECTED_LIST
+    template<class It, class End> requires requires(It i, End e) { *i; ++i; i != e; }
+#else
     template<input_iterator It, sentinel_for<It> End>
+#endif
     list(It first, End last, const Allocator& = Allocator()) : list() { insert(end(), first, last); }
+#ifndef CX_NATIVE_SELECTED_LIST
     template<ranges::input_range R>
     list(from_range_t, R&& range, const Allocator& = Allocator()) : list(ranges::begin(range), ranges::end(range)) {}
+#endif
     list(initializer_list<T> values, const Allocator& alloc = Allocator()) requires is_copy_constructible_v<T>
         : list(values.begin(), values.end(), alloc) {}
     list(const list& other) requires is_copy_constructible_v<T> : list(other.begin(), other.end()) {}
@@ -161,7 +175,12 @@ public:
         if (staged.empty()) return iterator(position.position_);
         auto first = staged.begin(); splice(position, staged); return first;
     }
-    template<input_iterator It, sentinel_for<It> End> iterator insert(const_iterator position, It first, End last) {
+#ifdef CX_NATIVE_SELECTED_LIST
+    template<class It, class End> requires requires(It i, End e) { *i; ++i; i != e; }
+#else
+    template<input_iterator It, sentinel_for<It> End>
+#endif
+    iterator insert(const_iterator position, It first, End last) {
         if (!position.position_) cx::detail::linked::failure();
         list staged;
         for (; first != last; ++first) { if (staged.size_ == max_size() - size_) cx::detail::linked::failure(); staged.emplace_back(*first); }
@@ -171,11 +190,13 @@ public:
     iterator insert(const_iterator position, initializer_list<T> values) requires is_copy_constructible_v<T> {
         return insert(position, values.begin(), values.end());
     }
+#ifndef CX_NATIVE_SELECTED_LIST
     template<ranges::input_range R> iterator insert_range(const_iterator position, R&& range) {
         return insert(position, ranges::begin(range), ranges::end(range));
     }
     template<ranges::input_range R> void append_range(R&& range) { insert_range(end(), std::forward<R>(range)); }
     template<ranges::input_range R> void prepend_range(R&& range) { insert_range(begin(), std::forward<R>(range)); }
+#endif
     iterator erase(const_iterator position) noexcept {
         auto* removed = position.position_;
         if (!removed || !removed->value) cx::detail::linked::failure();
@@ -200,10 +221,17 @@ public:
         if (count <= size_) { while (size_ > count) pop_back(); return; }
         insert(end(), count - size_, item);
     }
-    template<input_iterator It, sentinel_for<It> End> void assign(It first, End last) { list staged(first, last); swap(staged); }
+#ifdef CX_NATIVE_SELECTED_LIST
+    template<class It, class End> requires requires(It i, End e) { *i; ++i; i != e; }
+#else
+    template<input_iterator It, sentinel_for<It> End>
+#endif
+    void assign(It first, End last) { list staged(first, last); swap(staged); }
     void assign(size_type count, const T& item) requires is_copy_constructible_v<T> { list staged(count, item); swap(staged); }
     void assign(initializer_list<T> values) requires is_copy_constructible_v<T> { assign(values.begin(), values.end()); }
+#ifndef CX_NATIVE_SELECTED_LIST
     template<ranges::input_range R> void assign_range(R&& range) { assign(ranges::begin(range), ranges::end(range)); }
+#endif
     void swap(list& other) noexcept {
         if (this == &other) return;
         list temporary; temporary.take(*this); take(other); other.take(temporary);
@@ -277,7 +305,8 @@ public:
     template<class Predicate> size_type unique(Predicate equal) {
         size_type removed = 0;
         if (empty()) return removed;
-        auto previous = begin(), current = std::next(previous);
+        auto previous = begin(), current = previous;
+        ++current;
         while (current != end()) {
             if (equal(*previous, *current)) { current = erase(current); ++removed; }
             else { previous = current; ++current; }
@@ -288,17 +317,21 @@ public:
     friend bool operator==(const list& a, const list& b) requires requires(const T& item) { bool(item == item); } {
         return a.size_ == b.size_ && std::equal(a.begin(), a.end(), b.begin());
     }
+#ifndef CX_NATIVE_SELECTED_LIST
     friend auto operator<=>(const list& a, const list& b)
         requires (requires(const T& item) { item <=> item; } || requires(const T& item) { bool(item < item); }) {
         return std::lexicographical_compare_three_way(a.begin(), a.end(), b.begin(), b.end(),
             [](const T& x, const T& y) { return cx::detail::linked::compare(x, y); });
     }
+#endif
     friend void swap(list& a, list& b) noexcept { a.swap(b); }
 };
+#ifndef CX_NATIVE_SELECTED_LIST
 template<input_iterator It, sentinel_for<It> End, class Alloc = allocator<iter_value_t<It>>>
 list(It, End, Alloc = Alloc()) -> list<iter_value_t<It>, Alloc>;
 template<ranges::input_range R, class Alloc = allocator<ranges::range_value_t<R>>>
 list(from_range_t, R&&, Alloc = Alloc()) -> list<ranges::range_value_t<R>, Alloc>;
+#endif
 template<class T, class Alloc, class U = T> typename list<T, Alloc>::size_type erase(list<T, Alloc>& values, const U& item) {
     return values.remove_if([&](const T& candidate) { return candidate == item; });
 }

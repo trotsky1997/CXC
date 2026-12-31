@@ -1,6 +1,7 @@
 #include "sema/analyzer.h"
 
 #include "lex/interchange_float.h"
+#include "types/fundamental_type_count.h"
 #include "support/small_list.h"
 
 namespace sema {

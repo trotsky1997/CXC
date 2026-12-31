@@ -4,6 +4,7 @@
 #include "include/cx/stdio_position.hpp"
 #include "include/cx/stdio_temporary.hpp"
 #include "include/cx/wchar.hpp"
+#include "include/cx/errno.hpp"
 
 using usize = __SIZE_TYPE__;
 extern "C" void* cxcrt_allocate(usize, usize) noexcept;
@@ -292,6 +293,72 @@ extern "C" FILE* cx_stdio_adopt_native(__UINTPTR_TYPE__ handle,unsigned access) 
     *file={handle,access|allocated,0};
     return file;
 }
+
+#if defined(__linux__) && defined(__x86_64__)
+namespace {
+long descriptor_status(int fd,int command,long value=0) noexcept
+{
+    for(unsigned attempt=0;attempt<8;++attempt) {
+        const long result=kernel(72,fd,command,value);
+        if(result!=-4)return result;
+    }
+    return -4;
+}
+}
+
+extern "C" FILE* fdopen(int fd,const char* mode)
+{
+    if(!mode || !*mode) {error_number(CX_EINVAL);return nullptr;}
+    const bool append=mode[0]=='a';
+    if(mode[0]!='r' && mode[0]!='w' && !append) {
+        error_number(CX_EINVAL);return nullptr;
+    }
+    bool update=false,binary=false;
+    for(unsigned i=1;mode[i];++i) {
+        if(mode[i]=='+'&&!update)update=true;
+        else if(mode[i]=='b'&&!binary)binary=true;
+        else {error_number(CX_EINVAL);return nullptr;}
+    }
+    const unsigned access=update?readable|writable:mode[0]=='r'?readable:writable;
+    // Check actual open-file access before creating a stream. O_PATH is not
+    // readable merely because its O_ACCMODE bits happen to be zero.
+    const long current=descriptor_status(fd,3); // F_GETFL
+    if(current<0) {error_number(cx_errno_from_os(-current));return nullptr;}
+    constexpr long append_flag=02000,path_flag=010000000;
+    const long access_mode=current&3;
+    if((current&path_flag) || access_mode==3) {
+        error_number(CX_EBADF);return nullptr;
+    }
+    if(((access&readable)&&access_mode==1) || ((access&writable)&&access_mode==0)) {
+        error_number(CX_EINVAL);return nullptr;
+    }
+    // Allocate first, so allocation failure cannot mutate the open file
+    // description. On any failed flag update, release only the new stream
+    // storage: the caller still owns the untouched raw descriptor.
+    FILE* file=cx_stdio_adopt_native(static_cast<usize>(fd),access);
+    if(!file)return nullptr;
+    if(append && !(current&append_flag)) {
+        const long status=descriptor_status(fd,4,current|append_flag); // F_SETFL
+        if(status<0) {
+            cxcrt_deallocate(file);
+            error_number(cx_errno_from_os(-status));return nullptr;
+        }
+    }
+    // No open/truncate/seek/dup operation: preserve descriptor position and
+    // make append writes atomic through the actual kernel status flag.
+    return file;
+}
+
+extern "C" int fileno(FILE* file)
+{
+    FileLock lock(file);
+    if(!usable(file,0))return -1;
+    if(file->handle>0x7fffffffUL) {
+        file_error(file,CX_EBADF);return -1;
+    }
+    return static_cast<int>(file->handle);
+}
+#endif
 
 extern "C" FILE* fopen(const char* name, const char* mode)
 {

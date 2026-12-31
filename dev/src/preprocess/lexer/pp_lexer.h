@@ -239,6 +239,7 @@ private:
 	bool digit_separators_;
 	bool utf8_character_literals_;
 	bool cxx20_;
+	bool cxx26_;
 	bool unicode_identifiers_;
 	bool cxx23_;
 	bool legacy_comment_bytes_;

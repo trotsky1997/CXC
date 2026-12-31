@@ -1,4 +1,7 @@
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_program_caller_abi.hpp"
+#include "native/object/native_program_candidate_machine.hpp"
+#include "native/object/native_program_entry_abi.hpp"
 #include "native/object/host_builtins.h"
 #include "native/object/object_compiler.h"
 #include "native/object/gpu_leaf.h"
@@ -8,7 +11,7 @@
 #include "lowir/startup_sections.h"
 
 #include <algorithm>
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstring>
 
 #include "native/backend_error.h"
@@ -31,11 +34,6 @@ using object::SectionKind;
 using object::SymbolType;
 
 namespace {
-
-double milliseconds_since(std::chrono::steady_clock::time_point start)
-{
-	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
 
 uint64_t align_up(uint64_t value, uint64_t align)
 {
@@ -394,6 +392,7 @@ uint32_t ObjectCompiler::named_section(lowir::NameId name, SectionKind kind)
 
 void ObjectCompiler::declare_symbols()
 {
+    runtime_.eh_thread_local = image_.target == Target::Linux && eh_model_ == EhModel::Course;
 	const char* const names[] = { kEhTopSymbol, kEhPayloadSymbol, kEhSelectorSymbol, kEhDispatchSymbol,
 		kEhUncaughtSymbol, kEhCatchSymbol };
 	uint32_t* const slots[] = { &runtime_.eh_top, &runtime_.eh_payload, &runtime_.eh_selector, &runtime_.eh_dispatch,
@@ -513,10 +512,10 @@ bool ObjectCompiler::emit_device_leaf(lowir::SymbolId symbol)
 		++stats_.device_leaf_fallbacks;
 		return false;
 	}
-	const auto phase = stats_.clocks ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+	const auto phase = stats_.clocks ? cxc::support::phase_now() : cxc::support::PhaseMark();
 	const auto generated = generate_leaf_object_code(program_, symbol, image_.target, compile_device_);
 	if (stats_.clocks)
-		stats_.encode_ms += milliseconds_since(phase);
+		stats_.encode_ms += cxc::support::milliseconds_since(phase);
 	if (generated.state == LeafObjectState::Unsupported)
 	{
 		++stats_.device_leaf_fallbacks;
@@ -567,6 +566,14 @@ bool ObjectCompiler::emit_device_leaf(lowir::SymbolId symbol)
 
 void ObjectCompiler::function(lowir::SymbolId symbol)
 {
+    const auto* candidate=stats_.candidate_machine;
+    using cxc::gpu_compile::NativeProgramEntryRole;
+    const auto candidate_role=candidate?candidate->role(program_,stats_.program_caller_abi,symbol):NativeProgramEntryRole::none;
+    if(candidate&&(!stats_.strict_machine||candidate_role==NativeProgramEntryRole::none||
+        compile_device_!=cxc::gpu_compile::Device::cpu||eh_model_!=EhModel::Course||
+        image_.target!=Target::Linux||jump_thunk(symbol)))
+        throw BackendError("candidate machine role or placement identity");
+
 	if (target_model::is_i386(image_.target))
 	{
 		opt::legalize_i386_word_pairs(program_, symbol);
@@ -601,10 +608,38 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 	}
 	if (extra_preserved == 0 && emit_device_leaf(symbol))
 		return;
-    mir_.record_abi_calls=stats_.strict_machine;
+    const bool observe_caller=!stats_.strict_machine&&stats_.program_caller_abi.observed()&&
+        stats_.program_caller_abi.caller==symbol;
+    const bool observe_entry=!stats_.strict_machine&&native_program_entry_role(stats_.program_caller_abi,symbol)!=
+        cxc::gpu_compile::NativeProgramEntryRole::none;
+    mir_.record_abi_calls=stats_.strict_machine||observe_caller||observe_entry;
     auto check_abi=[&] {
+        if(observe_caller)stats_.selected_caller_abi=observe_native_program_caller_abi(stats_.program_caller_abi,mir_);
+        if(observe_entry)collect_native_program_entry_abi(stats_.program_entry_abi,
+            observe_native_program_entry_abi(program_,stats_.program_caller_abi,symbol,mir_));
         if(!stats_.strict_machine)return;
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_);
+        NativeProgramCandidateAbiBoundary candidate_boundary;
+        const NativeProgramCandidateAbiBoundary* scoped=nullptr;
+        if(candidate) {
+            candidate_boundary=candidate->observe(program_,stats_.program_caller_abi,symbol,mir_);
+            if(!candidate_boundary.observed())
+                throw BackendError(std::string("candidate selected ABI: ")+candidate_boundary.error());
+            collect_native_program_entry_abi(stats_.program_entry_abi,candidate_boundary.entry());
+            if(candidate_role==NativeProgramEntryRole::caller)stats_.selected_caller_abi=candidate_boundary.calls();
+            if(candidate_role!=NativeProgramEntryRole::provider)scoped=&candidate_boundary;
+        }
+        const auto* allocation=stats_.provisional_allocation_abi.function==symbol?
+            &stats_.provisional_allocation_abi:nullptr;
+        const NativeStrictExpectedProviderAbiIdentity* provider=nullptr;
+        for(const auto& selected:stats_.expected_provider_abi) {
+            if(selected.function!=symbol)continue;
+            if(provider)throw BackendError("duplicate selected provider own ABI identity");
+            provider=&selected;
+        }
+        if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
+            throw BackendError("candidate own provider ABI identity");
+        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
+        if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
         stats_.abi_parameter_checks+=proof.parameter_checks;
@@ -624,15 +659,15 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
 	else
 	{
 		const SelectStats before = selector_.stats();
-		std::chrono::steady_clock::time_point phase = std::chrono::steady_clock::now();
+		cxc::support::PhaseMark phase = cxc::support::phase_now();
 		selector_.select(symbol, mir_, extra_preserved);
-		stats_.select_ms += milliseconds_since(phase);
+		stats_.select_ms += cxc::support::milliseconds_since(phase);
 		if (stats_.census)
 			append_function_census(program_, mir_, before, selector_.stats(), stats_.census_lines);
         check_abi();
-		phase = std::chrono::steady_clock::now();
+		phase = cxc::support::phase_now();
 		emitter_.emit(mir_);
-		stats_.encode_ms += milliseconds_since(phase);
+		stats_.encode_ms += cxc::support::milliseconds_since(phase);
 	}
 	const auto& strings = emitter_.assembly_strings();
 	if (!strings.empty())
@@ -1261,10 +1296,14 @@ uint32_t ObjectCompiler::object_symbol(uint32_t image_symbol)
 		{
 			const char* name = runtime_names_[image_symbol - Image::kLocalSymbols];
 			symbol.name = out_->add_string(name, std::strlen(name));
-			symbol.binding = Binding::Global;
-		}
-		else
-			symbol.type = SymbolType::Object;
+            symbol.binding = Binding::Global;
+            if (runtime_.eh_thread_local &&
+                (image_symbol == runtime_.eh_top || image_symbol == runtime_.eh_payload ||
+                 image_symbol == runtime_.eh_selector))
+                symbol.type = SymbolType::Tls;
+        }
+        else
+            symbol.type = SymbolType::Object;
 		return object_symbol_[index] = out_->add_symbol(symbol);
 	}
 	const lowir::Symbol& s = program_.symbols[image_symbol];
@@ -1680,13 +1719,20 @@ void ObjectCompiler::finish(ObjectFile& out)
 	if (program_.assembly && !program_.assembly->functions.empty())
 		add_aliases();
 	place_inline_modules();
+    // Read only an already placed actual Program symbol identity. Calling
+    // object_symbol() here could create a missing symbol, which is not proof.
+    if(stats_.selected_caller_abi.observed()&&stats_.program_caller_abi.layout.observed()) {
+        const auto symbol=stats_.program_caller_abi.layout.symbol;
+        if(symbol<program_.symbols.size()&&symbol<object_symbol_.size()&&object_symbol_[symbol])
+            stats_.program_layout_object_symbol=object_symbol_[symbol];
+    }
     for(const auto& range:ranges_) {
         if(range.dropped) {
-            if(stats_.strict_machine) stats_.pruned_machine_symbols.push_back(range.symbol);
+            if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
         }
         ++stats_.retained_functions;
-        if(stats_.strict_machine)
+        if(stats_.strict_machine||stats_.selected_caller_abi.observed())
             stats_.retained_machine_ranges.push_back({range.symbol,object_symbol(range.symbol),
                 range.section,range.base,range.end-range.start});
     }

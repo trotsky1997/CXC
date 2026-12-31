@@ -1,4 +1,6 @@
 #include "lowir_reaching_defs.hpp"
+#include "lowir_reaching_state_equality.hpp"
+#include "lowir_reaching_use_append.hpp"
 #include <algorithm>
 #include <set>
 
@@ -39,7 +41,7 @@ Outcome<LowirReachingDefinitions> reaching_definitions(const LowirInitFacts& gra
                     output[slot].clear();
                     output[slot].insert(graph.node_to_inst[i]);
                 }
-            if(reachable[i]!=reaches || before[i]!=input || after[i]!=output)changed=true;
+            if(reachable[i]!=reaches || !detail::same_reaching_state(before[i],input) || !detail::same_reaching_state(after[i],output))changed=true;
             reachable[i]=reaches;before[i]=std::move(input);after[i]=std::move(output);
             for(const auto& defs:after[i]) {
                 if(defs.size()>1000000-total){result.error="reaching definition storage limit";return result;}
@@ -51,8 +53,7 @@ Outcome<LowirReachingDefinitions> reaching_definitions(const LowirInitFacts& gra
     for(std::size_t i=1;i<n;++i)if(reachable[i]) {
         for(std::size_t slot=0;slot<slots;++slot)if(graph.nodes[i].use_mask & (std::uint64_t{1}<<slot)) {
             const auto& definitions=before[i][slot];
-            result.value.loads.push_back({graph.fact_to_slot[slot],graph.node_to_inst[i],
-                                           {definitions.begin(),definitions.end()}});
+            detail::append_reaching_definition_use(result.value.loads,graph.fact_to_slot[slot],graph.node_to_inst[i],definitions);
         }
     }
     return result;

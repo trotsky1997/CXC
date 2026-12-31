@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_FSTREAM
+#include <istream>
+#include <cx/stdio_text.hpp>
+#include <cx/native_filesystem_path.hpp>
+#include <string>
+#if defined(__linux__) && defined(__x86_64__) && __has_include(<cx/native_linux_io.hpp>) && __has_include(<sys/stat.h>)
+#include <sys/stat.h>
+#define CX_FILEBUF_REGULAR_FILES 1
+#endif
+#else
 #include "istream.hpp"
 #include "stdio_text.hpp"
 #include "filesystem_path.hpp"
 #include <string>
+#endif
+#include <cstdlib>
 namespace std {
 template<class C,class Traits> class basic_filebuf : public basic_streambuf<C,Traits> {
-    static_assert(is_same_v<C,char>&&is_same_v<Traits,char_traits<char>>,
+    static_assert(is_same<C,char>::value&&is_same<Traits,char_traits<char>>::value,
         "self filebuf currently supports char byte streams with standard traits");
     FILE* file_=nullptr;
     ios_base::openmode mode_=0;
@@ -14,15 +26,58 @@ template<class C,class Traits> class basic_filebuf : public basic_streambuf<C,Tr
     enum class direction {none,input,output};
     direction direction_=direction::none;
     bool failed_=false;
+    bool unbuffered_=false;
+    bool direct_=false;
+    // A partial read can return a valid prefix and a subsequent error.
+    // Deliver those bytes first and report the fault at the next boundary.
+    bool read_fault_=false;
+    enum : int { block_size=16384 };
+    // The base owns only cursors. This object owns one shared allocation
+    // for mutually exclusive get and put areas, transferred along with them.
+    C* block_=nullptr;
+    // fread fills its complete request. Never read ahead on a pipe or
+    // character device, where doing so could block an interactive producer.
+    bool acquire()noexcept{
+        if(block_)return true;
+        if(unbuffered_||direct_)return false;
+#ifdef CX_FILEBUF_REGULAR_FILES
+        struct stat info{};
+        if(::fstat(::fileno(file_),&info)==0&&S_ISREG(info.st_mode))
+            block_=static_cast<C*>(std::malloc(block_size));
+#endif
+        direct_=block_==nullptr;
+        return block_!=nullptr;
+    }
+    streamsize available()const noexcept{
+        return this->gptr()?this->egptr()-this->gptr():0;
+    }
+    void discard_input()noexcept{
+        this->setg(nullptr,nullptr,nullptr);cached_=Traits::eof();read_fault_=false;
+    }
+    bool drain()noexcept{
+        if(!this->pbase()||this->pptr()==this->pbase())return true;
+        const size_t used=static_cast<size_t>(this->pptr()-this->pbase());
+        ::clearerr(file_);
+        const size_t sent=::fwrite(block_,1,used,file_);
+        this->setp(block_,block_+block_size);
+        if(sent!=used){
+            if(sent)Traits::move(block_,block_+sent,used-sent);
+            this->pbump(static_cast<int>(used-sent));failed_=true;return false;
+        }
+        return true;
+    }
     bool has_cache()const noexcept{return !Traits::eq_int_type(cached_,Traits::eof());}
     bool rewind_cache()noexcept{
-        if(!has_cache())return true;
-        if(::cx_fseek64(file_,-1,SEEK_CUR)!=0){failed_=true;return false;}
-        cached_=Traits::eof();return true;
+        const auto unread=available()+(has_cache()?1:0);
+        if(unread&&::cx_fseek64(file_,-unread,SEEK_CUR)!=0){failed_=true;return false;}
+        discard_input();return true;
     }
     bool input()noexcept{
         if(!file_||!(mode_&ios_base::in)){failed_=true;return false;}
-        if(direction_==direction::output&&::fflush(file_)!=0){failed_=true;return false;}
+        if(direction_==direction::output){
+            if(!drain()||::fflush(file_)!=0){failed_=true;return false;}
+            this->setp(nullptr,nullptr);
+        }
         direction_=direction::input;failed_=false;return true;
     }
     bool output()noexcept{
@@ -33,15 +88,22 @@ template<class C,class Traits> class basic_filebuf : public basic_streambuf<C,Tr
         direction_=direction::output;failed_=false;return true;
     }
     bool logical_position(long long& position)noexcept{
+        if(!drain())return false;
         position=::cx_ftell64(file_);
-        if(position<0){failed_=true;return false;}
-        if(has_cache()){if(!position){failed_=true;return false;}--position;}
+        const auto unread=available()+(has_cache()?1:0);
+        if(position<unread){failed_=true;return false;}
+        position-=unread;
         return true;
     }
     void take(basic_filebuf& other)noexcept{
-        file_=std::exchange(other.file_,nullptr);mode_=std::exchange(other.mode_,0);
-        cached_=std::exchange(other.cached_,Traits::eof());direction_=std::exchange(other.direction_,direction::none);
-        failed_=std::exchange(other.failed_,false);
+        file_=::cx::detail::streams::replace_value(other.file_,nullptr);mode_=::cx::detail::streams::replace_value(other.mode_,0);
+        cached_=::cx::detail::streams::replace_value(other.cached_,Traits::eof());direction_=::cx::detail::streams::replace_value(other.direction_,direction::none);
+        failed_=::cx::detail::streams::replace_value(other.failed_,false);
+        unbuffered_=::cx::detail::streams::replace_value(other.unbuffered_,false);
+        direct_=::cx::detail::streams::replace_value(other.direct_,false);
+        read_fault_=::cx::detail::streams::replace_value(other.read_fault_,false);
+        block_=::cx::detail::streams::replace_value(other.block_,nullptr);
+        other.setg(nullptr,nullptr,nullptr);other.setp(nullptr,nullptr);
     }
 public:
     using char_type=C;using traits_type=Traits;using int_type=typename Traits::int_type;
@@ -79,47 +141,102 @@ public:
     basic_filebuf* close()noexcept{
         if(!file_)return nullptr;
         const bool synchronized=sync()==0;
-        auto* owned=std::exchange(file_,nullptr);
+        auto* owned=::cx::detail::streams::replace_value(file_,nullptr);
         const bool closed=::fclose(owned)==0;
+        discard_input();this->setp(nullptr,nullptr);
+        std::free(block_);block_=nullptr;direct_=false;
         mode_=0;cached_=Traits::eof();direction_=direction::none;failed_=!synchronized||!closed;
         return failed_?nullptr:this;
     }
     void swap(basic_filebuf& other)noexcept{
         basic_streambuf<C,Traits>::swap(other);
-        std::swap(file_,other.file_);std::swap(mode_,other.mode_);std::swap(cached_,other.cached_);
-        std::swap(direction_,other.direction_);std::swap(failed_,other.failed_);
+        ::cx::detail::streams::swap_value(file_,other.file_);::cx::detail::streams::swap_value(mode_,other.mode_);::cx::detail::streams::swap_value(cached_,other.cached_);
+        ::cx::detail::streams::swap_value(direction_,other.direction_);::cx::detail::streams::swap_value(failed_,other.failed_);
+        ::cx::detail::streams::swap_value(unbuffered_,other.unbuffered_);
+        ::cx::detail::streams::swap_value(direct_,other.direct_);
+        ::cx::detail::streams::swap_value(read_fault_,other.read_fault_);
+        ::cx::detail::streams::swap_value(block_,other.block_);
     }
 protected:
+    basic_streambuf<C,Traits>* setbuf(C* buffer,streamsize count)override{
+        // pubsetbuf(nullptr, 0) may follow open, before the first transfer.
+        if(!buffer&&!count&&direction_==direction::none&&!block_)unbuffered_=true;
+        return this;
+    }
     int_type underflow()override{
         if(!input())return Traits::eof();
+        if(available())return Traits::to_int_type(*this->gptr());
         if(has_cache())return cached_;
+        if(read_fault_){read_fault_=false;failed_=true;return Traits::eof();}
+        if(acquire()){
+            ::clearerr(file_);
+            const size_t got=::fread(block_,1,block_size,file_);
+            this->setg(block_,block_,block_+got);
+            if(!got){failed_=::ferror(file_)!=0;return Traits::eof();}
+            read_fault_=::ferror(file_)!=0;
+            return Traits::to_int_type(block_[0]);
+        }
         ::clearerr(file_);const int value=::fgetc(file_);
         if(value==EOF){failed_=::ferror(file_)!=0;return Traits::eof();}
         cached_=Traits::to_int_type(static_cast<char>(value));return cached_;
     }
-    int_type uflow()override{const auto value=underflow();if(!Traits::eq_int_type(value,Traits::eof()))cached_=Traits::eof();return value;}
+    int_type uflow()override{
+        const auto value=underflow();
+        if(!Traits::eq_int_type(value,Traits::eof())){
+            if(available())this->gbump(1);else cached_=Traits::eof();
+        }
+        return value;
+    }
     streamsize xsgetn(C* destination,streamsize count)override{
         if(!input()||count<=0)return 0;
         streamsize done=0;
         if(has_cache()){destination[done++]=Traits::to_char_type(cached_);cached_=Traits::eof();}
-        if(done<count){::clearerr(file_);done+=static_cast<streamsize>(::fread(destination+done,1,static_cast<size_t>(count-done),file_));failed_=::ferror(file_)!=0;}
+        while(done<count){
+            const auto left=count-done;
+            const auto buffered=available();
+            if(buffered){
+                const auto used=buffered<left?buffered:left;
+                Traits::move(destination+done,this->gptr(),static_cast<size_t>(used));
+                this->gbump(static_cast<int>(used));done+=used;continue;
+            }
+            if(read_fault_){read_fault_=false;failed_=true;break;}
+            if(left<block_size&&acquire()){
+                if(Traits::eq_int_type(underflow(),Traits::eof()))break;
+                continue;
+            }
+            discard_input();::clearerr(file_);
+            done+=static_cast<streamsize>(::fread(destination+done,1,static_cast<size_t>(left),file_));
+            failed_=::ferror(file_)!=0;break;
+        }
         return done;
     }
     int_type overflow(int_type character=Traits::eof())override{
         if(Traits::eq_int_type(character,Traits::eof()))return sync()==0?Traits::not_eof(character):Traits::eof();
         if(!output())return Traits::eof();
+        if(acquire()){
+            if(!drain())return Traits::eof();
+            this->setp(block_,block_+block_size);
+            block_[0]=Traits::to_char_type(character);this->pbump(1);return character;
+        }
         ::clearerr(file_);
         if(::fputc(static_cast<unsigned char>(Traits::to_char_type(character)),file_)==EOF){failed_=true;return Traits::eof();}
         return character;
     }
     streamsize xsputn(const C* source,streamsize count)override{
         if(!output()||count<=0)return 0;
+        if(count<block_size&&acquire()){
+            if(!this->pbase())this->setp(block_,block_+block_size);
+            if(this->epptr()-this->pptr()<count&&!drain())return 0;
+            Traits::move(this->pptr(),source,static_cast<size_t>(count));
+            this->pbump(static_cast<int>(count));return count;
+        }
+        if(!drain())return 0;
         ::clearerr(file_);const auto done=::fwrite(source,1,static_cast<size_t>(count),file_);
         failed_=done!=static_cast<size_t>(count);return static_cast<streamsize>(done);
     }
     int sync()override{
         if(!file_)return -1;
-        if(!rewind_cache())return -1;
+        if(!drain()||!rewind_cache())return -1;
         if(::fflush(file_)!=0){failed_=true;return -1;}
         return 0;
     }
@@ -129,6 +246,7 @@ protected:
         long long current;
         if(!logical_position(current)||current<=0)return Traits::eof();
         if(::cx_fseek64(file_,current-1,SEEK_SET)!=0){failed_=true;return Traits::eof();}
+        discard_input();
         ::clearerr(file_);const int previous=::fgetc(file_);
         if(previous==EOF){failed_=::ferror(file_)!=0;(void)::cx_fseek64(file_,current,SEEK_SET);cached_=Traits::eof();return Traits::eof();}
         const auto saved=Traits::to_int_type(static_cast<char>(previous));
@@ -139,6 +257,7 @@ protected:
     }
     pos_type seekoff(off_type offset,ios_base::seekdir way,ios_base::openmode)override{
         if(!file_)return pos_type(off_type(-1));
+        if(!drain())return pos_type(off_type(-1));
         long long adjusted=static_cast<long long>(offset);
         int origin;
         if(way==ios_base::beg)origin=SEEK_SET;
@@ -151,7 +270,8 @@ protected:
             adjusted+=current;origin=SEEK_SET;
         }else return pos_type(off_type(-1));
         if(::cx_fseek64(file_,adjusted,origin)!=0){failed_=true;return pos_type(off_type(-1));}
-        cached_=Traits::eof();direction_=direction::none;failed_=false;::clearerr(file_);
+        discard_input();this->setp(nullptr,nullptr);
+        direction_=direction::none;failed_=false;::clearerr(file_);
         const auto position=::cx_ftell64(file_);if(position<0){failed_=true;return pos_type(off_type(-1));}
         return pos_type(static_cast<off_type>(position));
     }
@@ -159,6 +279,7 @@ protected:
 };
 template<class C,class Traits>void swap(basic_filebuf<C,Traits>& a,basic_filebuf<C,Traits>& b)noexcept{a.swap(b);}
 }
+#undef CX_FILEBUF_REGULAR_FILES
 namespace cx::detail::streams {
 template<class Base,class C,class Traits,unsigned Required,unsigned Default=Required>
 class file_stream:public Base {
@@ -166,7 +287,7 @@ class file_stream:public Base {
     void attach()noexcept{std::basic_ios<C,Traits>::set_rdbuf(&buffer_);}
     void move_state(file_stream& other)noexcept{
         std::basic_ios<C,Traits>::move(other);
-        if constexpr(std::is_base_of_v<std::basic_istream<C,Traits>,Base>)std::basic_istream<C,Traits>::__take_count(other);
+        if constexpr(std::is_base_of<std::basic_istream<C,Traits>,Base>::value)std::basic_istream<C,Traits>::__take_count(other);
     }
 public:
     using char_type=C;using traits_type=Traits;using int_type=typename Traits::int_type;
@@ -188,7 +309,7 @@ public:
     void close(){if(!buffer_.close())this->setstate(std::ios_base::failbit);}
     void swap(file_stream& other)noexcept{
         buffer_.swap(other.buffer_);std::basic_ios<C,Traits>::swap(other);
-        if constexpr(std::is_base_of_v<std::basic_istream<C,Traits>,Base>)std::basic_istream<C,Traits>::__swap_count(other);
+        if constexpr(std::is_base_of<std::basic_istream<C,Traits>,Base>::value)std::basic_istream<C,Traits>::__swap_count(other);
     }
 };
 }

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace cxc { namespace gpu_compile {
@@ -38,7 +39,17 @@ struct LowirCopyLifetimeEffect {
     LowirCopyLocalRange source_range;
     LowirCopyLocalRange destination_range;
     LowirCopyOriginMatch origin_match;
-    std::optional<LowirMemoryInitializationCopy> initialization;
+    // The actual owned observation is larger than the selected optional
+    // storage bound. Empty and present are explicit; the record is only
+    // meaningful when its tag is set. Complete the owned copy before
+    // publishing, so a failed source copy cannot expose a new observation.
+    bool initialization_present = false;
+    LowirMemoryInitializationCopy initialization;
+    void publish_initialization(const LowirMemoryInitializationCopy& observation) {
+        LowirMemoryInitializationCopy staged(observation);
+        initialization = std::move(staged);
+        initialization_present = true;
+    }
     // Only findings for this instruction are attached. The existing epoch
     // analysis currently reports loads and stores, so copies normally have none.
     std::vector<LowirStackEpochAccess> stack_epoch_accesses;

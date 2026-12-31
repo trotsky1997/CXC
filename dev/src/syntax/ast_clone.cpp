@@ -1019,6 +1019,7 @@ Initializer* SyntaxCloner::initializer(const Initializer* initializer)
 	Initializer* result = copy(initializer);
 	result->expression = expr(initializer->expression);
 	result->arguments = exprs(initializer->arguments);
+	result->parenthesized_aggregate = nullptr;
 	return result;
 }
 

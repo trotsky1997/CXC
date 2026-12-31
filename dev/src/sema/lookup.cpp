@@ -175,7 +175,7 @@ uint64_t NameLookup::key_of(const Scope* scope, const Identifier* name)
 
 void NameLookup::grow()
 {
-	std::vector<Slot, ZeroedAllocator<Slot>> old(slots_.size() * 2);
+	cxc::support::ZeroedSlots<Slot> old(slots_.doubled_size());
 	old.swap(slots_);
 	const uint64_t mask = slots_.size() - 1;
 	slot_mask_ = mask;
@@ -236,7 +236,12 @@ const NameEntry* NameLookup::find(const Scope* scope, const Identifier* name) co
 	while (slots_[index].key != 0)
 	{
 		if (slots_[index].key == key)
-			return &entries_[slots_[index].entry];
+		{
+			const auto* entry = &entries_[slots_[index].entry];
+			if (definition_view_ && limit_ != kNoLimit && scope->kind == ScopeKind::Namespace)
+				return definition_view_->at(limit_, key, entry);
+			return entry;
+		}
 		index = (index + 1) & mask;
 		++name_find_probes_;
 	}
@@ -494,7 +499,7 @@ NameLookup::OverloadSlot* NameLookup::overload_slot(
 {
 	if (insert && (overload_count_ + 1) * 2 > overloads_.size())
 	{
-		std::vector<OverloadSlot, ZeroedAllocator<OverloadSlot>> old(overloads_.size() * 2);
+		cxc::support::ZeroedSlots<OverloadSlot> old(overloads_.doubled_size());
 		old.swap(overloads_);
 		overload_count_ = 0;
 		for (const OverloadSlot& slot : old)
@@ -632,6 +637,14 @@ FunctionList* NameLookup::declared_by_limit(const NameEntry& entry) const
 		if (functions == nullptr || functions->binding->ordinal <= limit_)
 			return functions;
 		functions = functions->next;
+	}
+	// A frozen module view owns its own NameEntry values, which cannot
+	// be indexed into the live table's checkpoint array.
+	if (definition_view_)
+	{
+		while (functions && functions->binding->ordinal > limit_)
+			functions = functions->next;
+		return functions;
 	}
 	const uint32_t index = static_cast<uint32_t>(&entry - entries_.data());
 	Checkpoints* checkpoints = checkpoints_.find(index);
@@ -990,7 +1003,7 @@ NameLookup::MemberSlot* NameLookup::member_slot(
 {
 	if (insert && (member_count_ + 1) * 2 > members_.size() && member_count_ < member_limit())
 	{
-		std::vector<MemberSlot, ZeroedAllocator<MemberSlot>> old(members_.size() * 2);
+		cxc::support::ZeroedSlots<MemberSlot> old(members_.doubled_size());
 		old.swap(members_);
 		member_count_ = 0;
 		for (const MemberSlot& slot : old)

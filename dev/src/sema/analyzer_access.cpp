@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include "sema/ordinary_module_events.h"
 
 #include "preprocess/preprocessor.h"
 #include "lex/identifier_table.h"
@@ -126,6 +127,8 @@ void Analyzer::declare_in(Scope* scope, Binding* binding)
 			(binding->entity->kind == EntityKind::Class || binding->entity->kind == EntityKind::Enum);
 	}
 	names_.declare(scope, binding, tag_only);
+    if(ordinary_module_ && scope->kind==ScopeKind::Namespace)
+        ordinary_module_->bind(*scope,*binding);
 }
 
 Access Analyzer::redeclared_access(const Scope* scope, const Binding* binding) const

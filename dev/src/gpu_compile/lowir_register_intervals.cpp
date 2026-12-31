@@ -4,6 +4,37 @@
 #include <limits>
 
 namespace cxc::gpu_compile {
+namespace {
+bool interval_before(const RegisterInterval& a,const RegisterInterval& b) {
+    return a.first<b.first || (a.first==b.first && a.value<b.value);
+}
+
+// The interval owner constructs exactly one record per TempId. Sentinel
+// compaction preserves those unique values; the (first,value) order has
+// no equivalent keys, so the prior stable order is reproduced exactly.
+// This local heap uses no scratch allocation. root<end/2 bounds 2*root+1.
+void sift_intervals(std::vector<RegisterInterval>& values,std::size_t root,std::size_t end) {
+    while(root<end/2) {
+        std::size_t child=root*2+1;
+        if(child+1<end && interval_before(values[child],values[child+1])) ++child;
+        if(!interval_before(values[root],values[child])) break;
+        const RegisterInterval saved=values[root];
+        values[root]=values[child];values[child]=saved;
+        root=child;
+    }
+}
+void order_intervals(std::vector<RegisterInterval>& values) {
+    const std::size_t n=values.size();
+    for(std::size_t root=n/2;root!=0;) sift_intervals(values,--root,n);
+    for(std::size_t end=n;end>1;) {
+        --end;
+        const RegisterInterval saved=values[0];
+        values[0]=values[end];values[end]=saved;
+        sift_intervals(values,0,end);
+    }
+}
+} // namespace
+
 Outcome<LowirRegisterIntervals> register_intervals(const lowir::FunctionBody& body,
                                                   const LowirLiveness& liveness) {
     Outcome<LowirRegisterIntervals> result;
@@ -29,8 +60,8 @@ Outcome<LowirRegisterIntervals> register_intervals(const lowir::FunctionBody& bo
     auto mark=[&](std::uint32_t value,std::uint32_t ordinal,bool across){
         if(value>=intervals.size())return false;
         auto& interval=intervals[value];
-        interval.first=std::min(interval.first,ordinal);
-        interval.last=std::max(interval.last,ordinal);
+        if(ordinal<interval.first) interval.first=ordinal;
+        if(ordinal>interval.last) interval.last=ordinal;
         interval.crosses_block|=across;
         return true;
     };
@@ -63,11 +94,14 @@ Outcome<LowirRegisterIntervals> register_intervals(const lowir::FunctionBody& bo
             result.error="unknown live-out temporary";return result;
         }
     }
-    intervals.erase(std::remove_if(intervals.begin(),intervals.end(),
-        [](const auto& interval){return interval.first==UINT32_MAX;}),intervals.end());
-    std::stable_sort(intervals.begin(),intervals.end(),[](const auto& a,const auto& b){
-        return a.first<b.first || (a.first==b.first && a.value<b.value);
-    });
+    std::size_t kept=0;
+    for(std::size_t i=0;i<intervals.size();++i) {
+        if(intervals[i].first==UINT32_MAX) continue;
+        if(kept!=i) intervals[kept]=intervals[i];
+        ++kept;
+    }
+    intervals.resize(kept);
+    order_intervals(intervals);
     return result;
 }
 }

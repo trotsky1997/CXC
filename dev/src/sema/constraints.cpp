@@ -52,11 +52,38 @@ ExprFacts* Analyzer::requires_expression(const syntax::RequiresExpr& expr, Scope
 	++unevaluated_;
 	if (templated)
 	{
+		bool valid_parameters = false;
+		{
+			SoftSubstitution substitution(*this);
+			valid_parameters = requirement_parameters(expr, scope) && !substitution.failed();
+		}
+		// An unqualified, nondependent call in a requirement is bound when
+		// the template is declared. Do not turn a missing declaration into
+		// a false condition by probing inside soft substitution. The local
+		// requirement parameters must already be in scope for this lookup.
+		if (valid_parameters && template_depth_ != 0)
+			for (const syntax::Requirement& requirement : expr.requirements)
+			{
+				if (requirement.kind == syntax::RequirementKind::Type)
+					continue;
+				const syntax::Expr* operand = requirement.expression;
+				while (operand->kind == syntax::ExprKind::Paren)
+					operand = static_cast<const syntax::ParenExpr*>(operand)->inner;
+				if (operand->kind != syntax::ExprKind::Call)
+					continue;
+				const auto& call = static_cast<const syntax::CallExpr&>(*operand);
+				if (call.callee->kind != syntax::ExprKind::Id)
+					continue;
+				const auto& name = *static_cast<const syntax::IdExpr*>(call.callee)->name;
+				if (!name.qualified() && !name.global && name.last().kind == syntax::NameComponentKind::Identifier &&
+					!name.last().has_arguments && !dependent_arguments(call, scope))
+					check_unbound_callee(call, name, scope);
+			}
 		SoftSubstitution substitution(*this);
-		result->value = requirements_satisfied(expr, scope) && !substitution.failed();
+		result->value = valid_parameters && requirements_satisfied(expr, scope) && !substitution.failed();
 	}
 	else
-		result->value = requirements_satisfied(expr, scope);
+		result->value = requirement_parameters(expr, scope) && requirements_satisfied(expr, scope);
 	unevaluated_ = saved_unevaluated;
 	expression_scope_ = saved_expression_scope;
 	if ((result->flags & kValueDependentUse) != 0)
@@ -118,8 +145,6 @@ bool Analyzer::requirement_parameters(const syntax::RequiresExpr& expr, Scope*& 
 
 bool Analyzer::requirements_satisfied(const syntax::RequiresExpr& expr, Scope* scope)
 {
-	if (!requirement_parameters(expr, scope))
-		return false;
 	const auto defer = [&]() {
 		const_cast<ExprFacts*>(expr.facts)->flags |= kValueDependentUse;
 		return false;

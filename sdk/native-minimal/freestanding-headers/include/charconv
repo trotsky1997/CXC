@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+// Actual counted conversion paths for integers and binary32/64.
+#define CX_NATIVE_SELECTED_CHARCONV 1
+#include <cx/charconv_integer.hpp>
+#undef CX_NATIVE_SELECTED_CHARCONV
+#include <cx/charconv_float.hpp>

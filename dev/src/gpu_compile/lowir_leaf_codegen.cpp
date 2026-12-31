@@ -1,4 +1,5 @@
 #include "lowir_leaf_codegen.hpp"
+#include "target_model.h"
 
 namespace gpu_compile {
 namespace {

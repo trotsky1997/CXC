@@ -241,6 +241,18 @@ Stmt* Parser::parse_unlabeled_statement(Attribute* attributes, const ParseToken&
 		stmt->expression = coroutine_operation(TokenKind::KW_CO_RETURN, operand, start);
 		return stmt;
 	}
+	if (cxx26_ && !c_source_ && token.is_identifier() &&
+		at_identifier(identifiers_.intern("contract_assert", 15)) && at(TokenKind::OP_LPAREN, 1))
+	{
+		next();
+		next();
+		auto* stmt = make<ExpressionStmt>(StmtKind::Expression, start);
+		stmt->contract_assertion = true;
+		stmt->expression = parse_expression();
+		if (!stmt->expression || !expect(TokenKind::OP_RPAREN) || !expect(TokenKind::OP_SEMICOLON))
+			return nullptr;
+		return stmt;
+	}
 	// `co_await e;`, `co_yield e;` and GNU's `__real__ e ...;` are no
 	// declarations.
 	const uint8_t part = token.is_identifier() ? gnu_names_.kind(token.identifier) : 0;

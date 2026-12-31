@@ -1,8 +1,7 @@
 #pragma once
 
-#include <functional>
-
 #include "opt/call_graph.h"
+#include "opt/simplifier.h"
 
 // Interprocedural argument propagation (PA33 O2+): an internal, unobserved,
 // nonrecursive, fixed-arity definition whose every direct call passes the
@@ -24,10 +23,10 @@ bool infer_function_memory(lowir::Program& program);
 // repeatability, bounded-write or parameter-position facts are inferred.
 bool infer_optimized_readonly(lowir::Program& program, lowir::SymbolId symbol);
 
-bool share_query_misses(lowir::Program& program, const std::function<void(lowir::SymbolId)>& simplify);
-bool scalarize_private_snapshots(lowir::Program& program, const std::function<void(lowir::SymbolId)>& simplify);
+bool share_query_misses(lowir::Program& program, const Simplifier& simplify);
+bool scalarize_private_snapshots(lowir::Program& program, const Simplifier& simplify);
 bool specialize_arguments(
-	lowir::Program& program, OptimizerStats& stats, const std::function<void(lowir::SymbolId)>& simplify);
+	lowir::Program& program, OptimizerStats& stats, const Simplifier& simplify);
 
 // Callee copies (O2+): a call passing a defined function for a parameter its
 // callee (a fixed-arity, inlinable definition of at most 400 instructions)
@@ -40,7 +39,7 @@ bool copy_for_callees(lowir::Program& program, OptimizerStats& stats);
 // through a proven write-only, noncapturing parameter can share a bounded
 // copy with just those writes removed, retaining its return and other effects.
 bool elide_private_allocations(
-	lowir::Program& program, OptimizerStats& stats, const std::function<void(lowir::SymbolId)>& simplify);
+	lowir::Program& program, OptimizerStats& stats, const Simplifier& simplify);
 
 // O2+: redirect calls through call-and-return wrappers, composing parameter
 // permutations and constants without copying a body or changing signatures.

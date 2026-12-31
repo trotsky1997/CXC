@@ -487,6 +487,18 @@ lowir::Value FunctionLowering::chained_elements(const syntax::BracedInitList& li
 	const uint64_t size = lowering_.size_of(element, list.location);
 	ElementCount count = ElementCount();
 	const size_t counted = push_counted(array, storage.storage, count);
+	// A tracked full-expression has one landing, including paths which
+	// never reached this array. Keep its partial cleanup in the chain
+	// until that landing is built; its count is zero on every path except
+	// between completing an element and completing the array.
+	const bool tracked = tracked_.active && !tracked_.made && list.elements.size > 1;
+	if (tracked)
+	{
+		lowir::Instruction clear = lowir::make_instruction(lowir::Opcode::Store, i64);
+		clear.ops[0] = integer(i64, 0).value;
+		clear.ops[1] = lowir::Value::slot(count.slot);
+		track_reset(clear);
+	}
 	const size_t saved_members = aggregate_members_;
 	const bool saved_regions = member_regions_;
 	aggregate_members_ = SIZE_MAX;
@@ -511,6 +523,13 @@ lowir::Value FunctionLowering::chained_elements(const syntax::BracedInitList& li
 	}
 	aggregate_members_ = saved_members;
 	member_regions_ = saved_regions;
+	if (tracked)
+	{
+		Place slot = Place();
+		slot.storage = lowir::Value::slot(count.slot);
+		store(i64, integer(i64, 0), slot);
+		cleanups_[counted].temporary = true;
+	}
 	end_counted(counted);
 	uint32_t saved = 0;
 	if (list.elements.size <= 8 && !destructor_may_throw(element))

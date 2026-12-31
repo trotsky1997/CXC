@@ -1,4 +1,4 @@
-#include "gpu_compile/native_strict_lifetime_policy.hpp"
+#include "gpu_compile/native_strict_lifetime_policy_detail.hpp"
 
 #include <utility>
 
@@ -390,21 +390,14 @@ NativeStrictLifetimePolicyResult evaluate_native_strict_lifetime_policy(
     return result;
 }
 
-NativeStrictLifetimeFunctionReport evaluate_native_strict_stack_epochs(
-    const lowir::FunctionBody& body,
+void detail::complete_standalone_stack_epoch_policy(
+    NativeStrictLifetimeFunctionReport& report,
+    const std::vector<LowirStackEpochAccess>& epochs,
     lowir::SymbolId symbol,
     const std::string& function_name,
     const std::string& source_file,
     lowir::DebugLocation location)
 {
-    NativeStrictLifetimeFunctionReport report;
-    report.symbol = symbol;
-    report.name = function_name;
-    report.source_file = source_file;
-    report.location = location;
-
-    const std::vector<LowirStackEpochAccess> epochs =
-        lowir_stack_epoch_accesses(body);
     append_epoch_accesses(report, epochs, symbol, function_name, source_file);
 
     append_finding(
@@ -418,7 +411,6 @@ NativeStrictLifetimeFunctionReport evaluate_native_strict_stack_epochs(
             "lifetime guarantee"));
 
     finalize_function_status(report);
-    return report;
 }
 
 }} // namespace cxc::gpu_compile

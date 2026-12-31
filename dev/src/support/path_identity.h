@@ -12,6 +12,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif !__STDC_HOSTED__
+#include <cx/filesystem_path_native.hpp>
 #else
 #include <sys/stat.h>
 #endif
@@ -20,6 +22,13 @@
 // stat() returns zero in st_ino and would coalesce unrelated headers.
 namespace path_identity {
 typedef std::pair<uint64_t, uint64_t> Key;
+
+// Identity requires both fields to match. The selected utility header
+// also supplies same-type equality and lexicographic ordering for sets.
+inline bool equal(const Key& left, const Key& right)
+{
+	return left.first == right.first && left.second == right.second;
+}
 
 inline bool read(const std::string& path, Key& key, bool directory = false)
 {
@@ -36,6 +45,14 @@ inline bool read(const std::string& path, Key& key, bool directory = false)
 		return false;
 	key.first = info.dwVolumeSerialNumber;
 	key.second = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+#elif !__STDC_HOSTED__
+	// Follow aliases as stat does, but pass the full counted name to the SDK.
+	cx_fs_info info{};
+	if (cx_fs_status(path.c_str(), path.size(), true, &info) != 0 ||
+		info.type != (directory ? CX_FS_DIRECTORY : CX_FS_REGULAR))
+		return false;
+	key.first = static_cast<uint64_t>(info.device);
+	key.second = static_cast<uint64_t>(info.inode);
 #else
 	struct stat status;
 	if (::stat(path.c_str(), &status) != 0 || !(directory ? S_ISDIR(status.st_mode) : S_ISREG(status.st_mode)))

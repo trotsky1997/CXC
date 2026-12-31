@@ -204,7 +204,7 @@ struct Allocation
 class AllocationElision
 {
 public:
-	AllocationElision(Program& program, OptimizerStats& stats, const std::function<void(SymbolId)>& simplify)
+	AllocationElision(Program& program, OptimizerStats& stats, const Simplifier& simplify)
 		: program_(program), stats_(stats), simplify_(simplify)
 	{}
 	bool run();
@@ -217,18 +217,18 @@ private:
 		const std::vector<uint32_t>& index);
 	Program& program_;
 	OptimizerStats& stats_;
-	const std::function<void(SymbolId)>& simplify_;
-	std::map<std::pair<SymbolId, uint32_t>, Slice> slices_;
+	const Simplifier& simplify_;
+	std::map<SymbolId, std::map<uint32_t, Slice>> slices_;
 	uint32_t names_ = 0, copies_ = 0;
 	uint64_t copied_ = 0;
 };
 
 Slice& AllocationElision::slice(SymbolId symbol, uint32_t parameter)
 {
-	const auto key = std::make_pair(symbol, parameter);
-	auto found = slices_.find(key);
-	if (found == slices_.end())
-		found = slices_.emplace(key, write_only_parameter(program_, symbol, parameter)).first;
+	auto& parameters = slices_[symbol];
+	auto found = parameters.find(parameter);
+	if (found == parameters.end())
+		found = parameters.emplace(parameter, write_only_parameter(program_, symbol, parameter)).first;
 	return found->second;
 }
 
@@ -423,11 +423,18 @@ bool AllocationElision::caller(SymbolId symbol)
 	simplify_(symbol);
 	// A cached unmaterialized slice referred to this body's instruction ids.
 	// A previously made copy remains valid and can still be shared.
-	for (auto it = slices_.lower_bound(std::make_pair(symbol, 0u)); it != slices_.end() && it->first.first == symbol;)
-		if (it->second.copy == kNoId)
-			it = slices_.erase(it);
-		else
-			++it;
+	auto owner = slices_.find(symbol);
+	if (owner != slices_.end())
+	{
+		auto& parameters = owner->second;
+		for (auto it = parameters.begin(); it != parameters.end();)
+			if (it->second.copy == kNoId)
+				it = parameters.erase(it);
+			else
+				++it;
+		if (parameters.empty())
+			slices_.erase(owner);
+	}
 	return true;
 }
 
@@ -444,7 +451,7 @@ bool AllocationElision::run()
 
 } // namespace
 
-bool elide_private_allocations(Program& program, OptimizerStats& stats, const std::function<void(SymbolId)>& simplify)
+bool elide_private_allocations(Program& program, OptimizerStats& stats, const Simplifier& simplify)
 {
 	AllocationElision pass(program, stats, simplify);
 	return pass.run();

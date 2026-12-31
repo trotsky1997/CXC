@@ -22,7 +22,7 @@ public:
 	FrameExpander(Analyzer& analyzer, const Scope* scope);
 
 	syntax::PackExpander* get() { return packs_.empty() ? nullptr : this; }
-	void add(const Identifier* name, uint32_t count) { packs_.push_back(std::make_pair(name, count)); }
+	void add(const Identifier* name, uint32_t count) { packs_.push_back({ name, count }); }
 
 	int32_t pack_length(const Identifier* name) override;
 	const Identifier* element_name(const Identifier* name, uint32_t index) override;

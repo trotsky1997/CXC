@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include <algorithm>
 
 #include <cstdio>
 #include <cstring>
@@ -901,10 +902,32 @@ void Analyzer::base_classes(ClassEntity* entity, const syntax::ClassSpecifier& s
 		if (type == nullptr)
 			error(base.location, "an invalid decltype-specifier as a base");
 		type = type->unqualified;
+        // Retain only actual exact single builtin trait base selection.
+        // The actual dependent result or concrete cloned expression is
+        // observed without reconstructing a base or evaluating the trait.
+        if(semantic()&&specifier.bases.size==1&&base.name&&base.name->components.size==1&&
+           base.name->last().has_arguments&&base.name->last().arguments.size==1) {
+            const auto& a=base.name->last().arguments[0];
+            if(!a.type&&!a.pack&&a.expression&&a.expression->kind==syntax::ExprKind::BuiltinTrait) {
+                const auto& trait=static_cast<const syntax::BuiltinTraitExpr&>(*a.expression);
+                if(trait.trait==GnuTrait::IsTriviallyCopyable&&trait.types.size==1&&!trait.operand)
+                    graph_.trivial_copy_observations.remember_base(entity,a.expression,type);
+            }
+        }
 		// A dependent base waits for the instantiations (README: resolved
 		// and validated then); the pattern records that it was one.
 		if (template_depth_ != 0 && dependent_type(type))
 		{
+            // Keep actual resolved type only for the written exact one-arg
+            // OR base form. The ordinary dependent-layout behavior below
+            // is unchanged; this does not instantiate anything.
+            if(semantic()&&base.name&&base.name->components.size==1&&base.name->last().has_arguments&&
+               base.name->last().arguments.size==1) {
+                const auto& a=base.name->last().arguments[0];
+                if(!a.type&&!a.pack&&a.expression&&a.expression->kind==syntax::ExprKind::Binary&&
+                   static_cast<const syntax::BinaryExpr*>(a.expression)->op==TokenKind::OP_LOR)
+                    graph_.logical_or_bases.remember(&base,type);
+            }
 			base.dependent = true;
 			entity->dependent_bases = true;
 			continue;
@@ -1197,8 +1220,26 @@ Entity* Analyzer::elaborated_class(
 			explicit_specialization_ = false;
 			return specialized_class(name, key, scope);
 		}
-		if (lone_declaration && !is_friend && template_scope_ != nullptr && scope == template_scope_)
-			return partial_specialization(name, key, scope);
+		if (lone_declaration && !is_friend && template_scope_ != nullptr && scope == template_scope_) {
+            auto* entity=partial_specialization(name,key,scope);
+            const auto* f=entity?entity->templ:nullptr;
+            const auto* h=f?f->head:nullptr;
+            if(f&&f->role==TemplateRole::Partial&&f->argument_count==2&&f->arguments&&
+               f->arguments[0]&&!f->arguments[0]->cv&&IsVoid(f->arguments[0])&&
+               h&&h->count==1&&h->trailing_pack==1&&h->parameters&&h->parameters[0]&&
+               !h->parameters[0]->non_type&&!h->parameters[0]->template_template&&!h->parameters[0]->pack&&
+               f->arguments[1]&&h->parameters[0]->type&&
+               f->arguments[1]->canonical==h->parameters[0]->type->canonical) {
+                const auto old=void_forward_partial_sites_.find(&name);
+                if(old!=PointerMap::kMissing) {
+                    if(void_forward_partials_[old]!=entity)void_forward_partials_[old]=nullptr;
+                }else if(void_forward_partials_.size()<PointerMap::kMissing) {
+                    void_forward_partial_sites_.set(&name,static_cast<uint32_t>(void_forward_partials_.size()));
+                    void_forward_partials_.push_back(entity);
+                }
+            }
+            return entity;
+        }
 		if (lone_declaration && !is_friend)
 			error(name.location, "a class template-id declared outside a class template specialization's declaration");
 		// 14.5.4p8: a friend declaration does not declare a partial

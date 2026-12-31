@@ -1,9 +1,9 @@
 #include "lowir_call_graph.hpp"
 
 #include <algorithm>
-#include <functional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace cxc { namespace gpu_compile {
 namespace {
@@ -16,6 +16,37 @@ bool is_call(const lowir::Instruction& instruction)
 lowir::SymbolId direct_callee(const lowir::Instruction& instruction)
 {
     return instruction.ops[0].index;
+}
+
+void visit(std::size_t v, LowirCallGraph& graph,
+           const std::vector<std::vector<std::size_t>>& adjacency,
+           const std::unordered_map<lowir::SymbolId, std::size_t>& node_index,
+           std::vector<int>& index, std::vector<int>& low,
+           std::vector<std::size_t>& stack, std::vector<uint8_t>& on_stack,
+           std::vector<std::size_t>& component_of, int& next)
+{
+    index[v] = low[v] = next++;
+    stack.push_back(v); on_stack[v] = 1;
+    for (std::size_t w : adjacency[v]) {
+        if (index[w] < 0) { visit(w, graph, adjacency, node_index, index, low, stack, on_stack, component_of, next); low[v] = std::min(low[v], low[w]); }
+        else if (on_stack[w]) low[v] = std::min(low[v], index[w]);
+    }
+    if (low[v] != index[v]) return;
+    LowirCallComponent component;
+    while (true) {
+        std::size_t w = stack.back(); stack.pop_back(); on_stack[w] = 0;
+        component.functions.push_back(graph.functions[w]);
+        component_of[w] = graph.components.size();
+        if (w == v) break;
+    }
+    bool recursive = component.functions.size() > 1;
+    if (!recursive) {
+        // Every popped member comes from graph.functions, whose index was inserted once.
+        const std::size_t only = node_index.find(component.functions.front())->second;
+        for (std::size_t target : adjacency[only]) if (target == only) recursive = true;
+    }
+    component.kind = recursive ? LowirCallComponentKind::recursive : LowirCallComponentKind::acyclic;
+    graph.components.push_back(std::move(component));
 }
 
 }
@@ -34,7 +65,9 @@ LowirCallGraph build_lowir_call_graph(const lowir::Program& program)
     }
 
     std::unordered_map<lowir::SymbolId, std::size_t> node_index;
-    for (std::size_t i = 0; i < graph.functions.size(); ++i) node_index[graph.functions[i]] = i;
+    // The symbol scan visits each ID once; graph.functions contains exactly the
+    // definition IDs inserted into definitions. Each key is therefore unique.
+    for (std::size_t i = 0; i < graph.functions.size(); ++i) node_index.try_emplace(graph.functions[i], i);
     std::vector<std::vector<std::size_t>> adjacency(graph.functions.size());
 
     for (lowir::SymbolId caller : graph.functions) {
@@ -69,8 +102,11 @@ LowirCallGraph build_lowir_call_graph(const lowir::Program& program)
                 } else {
                     edge.target_kind = LowirCallTargetKind::unresolved;
                 }
-                if (edge.target_kind == LowirCallTargetKind::defined_function)
-                    adjacency[node_index[caller]].push_back(node_index[edge.callee]);
+                if (edge.target_kind == LowirCallTargetKind::defined_function) {
+                    // caller comes from graph.functions; definitions.count above
+                    // proved the callee belongs to that very same indexed set.
+                    adjacency[node_index.find(caller)->second].push_back(node_index.find(edge.callee)->second);
+                }
             }
             graph.edges.push_back(edge);
         }
@@ -83,36 +119,15 @@ LowirCallGraph build_lowir_call_graph(const lowir::Program& program)
     std::vector<uint8_t> on_stack(count, 0);
     std::vector<std::size_t> component_of(count, 0);
     int next = 0;
-    std::function<void(std::size_t)> visit = [&](std::size_t v) {
-        index[v] = low[v] = next++;
-        stack.push_back(v); on_stack[v] = 1;
-        for (std::size_t w : adjacency[v]) {
-            if (index[w] < 0) { visit(w); low[v] = std::min(low[v], low[w]); }
-            else if (on_stack[w]) low[v] = std::min(low[v], index[w]);
-        }
-        if (low[v] != index[v]) return;
-        LowirCallComponent component;
-        while (true) {
-            std::size_t w = stack.back(); stack.pop_back(); on_stack[w] = 0;
-            component.functions.push_back(graph.functions[w]);
-            component_of[w] = graph.components.size();
-            if (w == v) break;
-        }
-        bool recursive = component.functions.size() > 1;
-        if (!recursive) {
-            const std::size_t only = node_index[component.functions.front()];
-            for (std::size_t target : adjacency[only]) if (target == only) recursive = true;
-        }
-        component.kind = recursive ? LowirCallComponentKind::recursive : LowirCallComponentKind::acyclic;
-        graph.components.push_back(std::move(component));
-    };
-    for (std::size_t i = 0; i < count; ++i) if (index[i] < 0) visit(i);
+    for (std::size_t i = 0; i < count; ++i) if (index[i] < 0) visit(i, graph, adjacency, node_index, index, low, stack, on_stack, component_of, next);
 
     graph.recursive_edges.reserve(graph.edges.size());
     for (const LowirCallEdge& edge : graph.edges) {
         bool recursive = false;
         if (edge.target_kind == LowirCallTargetKind::defined_function) {
-            const std::size_t from = node_index[edge.caller], to = node_index[edge.callee];
+            // This kind is set only after the membership test above; both IDs
+            // were indexed before any edge and no index entry is erased.
+            const std::size_t from = node_index.find(edge.caller)->second, to = node_index.find(edge.callee)->second;
             recursive = component_of[from] == component_of[to] &&
                 graph.components[component_of[from]].kind == LowirCallComponentKind::recursive;
         }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "filesystem_native.hpp"
-extern "C" int cx_fs_canonical(const cx_fs_char*,__SIZE_TYPE__,cx_fs_char**,__SIZE_TYPE__*) noexcept;
-extern "C" int cx_fs_read_symlink(const cx_fs_char*,__SIZE_TYPE__,cx_fs_char**,__SIZE_TYPE__*) noexcept;
-extern "C" int cx_fs_create_link(const cx_fs_char*,__SIZE_TYPE__,const cx_fs_char*,__SIZE_TYPE__,unsigned) noexcept;
+#include "filesystem_path_native.hpp"
 #ifndef CX_FS_LINKS_NATIVE_ONLY
+#if defined(CX_NATIVE_SELECTED_DIRECTORY)
+#include "filesystem_directory.hpp"
+#else
 #include "filesystem.hpp"
+#endif
 namespace std::filesystem {
+#if !defined(CX_NATIVE_SELECTED_DIRECTORY)
 inline path canonical(const path& p,error_code& code) {
     cx::detail::fs::returned_path out;
     cx::detail::fs::error(code,cx_fs_canonical(p.c_str(),p.native().size(),&out.data,&out.size));
@@ -16,6 +18,7 @@ inline path canonical(const path& p) {
     error_code code;auto out=canonical(p,code);
     if(code)cx::detail::fs::raise("canonical",p,code);return out;
 }
+#endif
 inline path read_symlink(const path& p,error_code& code) {
     cx::detail::fs::returned_path out;
     cx::detail::fs::error(code,cx_fs_read_symlink(p.c_str(),p.native().size(),&out.data,&out.size));

@@ -1,7 +1,7 @@
 #include "gpu_compile/lowir_stack_address_store.hpp"
 
 #include <algorithm>
-#include <tuple>
+#include <utility>
 
 namespace cxc { namespace gpu_compile {
 namespace {
@@ -17,6 +17,45 @@ const LowirPointerOriginRow* find_row(const LowirPointerOrigins& origins, lowir:
     const auto it = std::lower_bound(origins.rows.begin(), origins.rows.end(), temp,
         [](const LowirPointerOriginRow& row, lowir::TempId id) { return row.temp < id; });
     return it != origins.rows.end() && it->temp == temp ? &*it : nullptr;
+}
+
+bool stack_store_before(const LowirStackAddressStore& a, const LowirStackAddressStore& b)
+{
+    if (a.instruction != b.instruction) return a.instruction < b.instruction;
+    if (a.slot != b.slot) return a.slot < b.slot;
+    if (a.destination != b.destination)
+        return static_cast<std::uint8_t>(a.destination) < static_cast<std::uint8_t>(b.destination);
+    return a.symbol < b.symbol;
+}
+
+void exchange_stack_store(LowirStackAddressStore& a, LowirStackAddressStore& b)
+{
+    LowirStackAddressStore saved = std::move(a);
+    a = std::move(b);
+    b = std::move(saved);
+}
+
+void sift_stack_stores(std::vector<LowirStackAddressStore>& rows, std::size_t root, std::size_t end)
+{
+    // root < end/2 bounds child arithmetic and access. Move complete rows.
+    while (root < end / 2) {
+        std::size_t child = root * 2 + 1;
+        if (child + 1 < end && stack_store_before(rows[child], rows[child + 1])) ++child;
+        if (!stack_store_before(rows[root], rows[child])) break;
+        exchange_stack_store(rows[root], rows[child]);
+        root = child;
+    }
+}
+
+void order_stack_stores(std::vector<LowirStackAddressStore>& rows)
+{
+    const std::size_t n = rows.size();
+    for (std::size_t root = n / 2; root != 0;) sift_stack_stores(rows, --root, n);
+    for (std::size_t end = n; end > 1;) {
+        --end;
+        exchange_stack_store(rows[0], rows[end]);
+        sift_stack_stores(rows, 0, end);
+    }
 }
 
 } // namespace
@@ -77,11 +116,7 @@ std::vector<LowirStackAddressStore> lowir_stack_address_stores(
             id = inst.next;
         }
     }
-    std::sort(result.begin(), result.end(), [](const LowirStackAddressStore& a,
-                                               const LowirStackAddressStore& b) {
-        return std::tie(a.instruction, a.slot, a.destination, a.symbol) <
-               std::tie(b.instruction, b.slot, b.destination, b.symbol);
-    });
+    order_stack_stores(result);
     return result;
 }
 

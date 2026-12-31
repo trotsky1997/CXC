@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_SSTREAM
+#include <istream>
+#include <algorithm>
+#include <string_view>
+#else
 #include "istream.hpp"
 #include <string_view>
+#endif
 namespace std {
 template<class C,class Traits,class Alloc> class basic_stringbuf : public basic_streambuf<C,Traits> {
     using string_type=basic_string<C,Traits,Alloc>;
@@ -15,9 +21,9 @@ public:
     explicit basic_stringbuf(ios_base::openmode mode=ios_base::in|ios_base::out):mode_(mode){}
     explicit basic_stringbuf(const string_type& text,ios_base::openmode mode=ios_base::in|ios_base::out):text_(text),mode_(mode){reset_positions();}
     explicit basic_stringbuf(string_type&& text,ios_base::openmode mode=ios_base::in|ios_base::out):text_(std::move(text)),mode_(mode){reset_positions();}
-    basic_stringbuf(basic_stringbuf&& other)noexcept:basic_streambuf<C,Traits>(other),text_(std::move(other.text_)),get_(std::exchange(other.get_,0)),put_(std::exchange(other.put_,0)),mode_(other.mode_){}
+    basic_stringbuf(basic_stringbuf&& other)noexcept:basic_streambuf<C,Traits>(other),text_(std::move(other.text_)),get_(::cx::detail::streams::replace_value(other.get_,0)),put_(::cx::detail::streams::replace_value(other.put_,0)),mode_(other.mode_){}
     basic_stringbuf& operator=(basic_stringbuf&& other)noexcept{
-        if(this!=&other){basic_streambuf<C,Traits>::operator=(other);text_=std::move(other.text_);get_=std::exchange(other.get_,0);put_=std::exchange(other.put_,0);mode_=other.mode_;}return *this;
+        if(this!=&other){basic_streambuf<C,Traits>::operator=(other);text_=std::move(other.text_);get_=::cx::detail::streams::replace_value(other.get_,0);put_=::cx::detail::streams::replace_value(other.put_,0);mode_=other.mode_;}return *this;
     }
     basic_stringbuf(const basic_stringbuf&)=delete;basic_stringbuf& operator=(const basic_stringbuf&)=delete;
     ~basic_stringbuf()override=default;
@@ -29,7 +35,7 @@ public:
     basic_string_view<C,Traits> view()const noexcept{return {text_.data(),text_.size()};}
     void swap(basic_stringbuf& other)noexcept{
         basic_streambuf<C,Traits>::swap(other);
-        text_.swap(other.text_);std::swap(get_,other.get_);std::swap(put_,other.put_);std::swap(mode_,other.mode_);
+        text_.swap(other.text_);::cx::detail::streams::swap_value(get_,other.get_);::cx::detail::streams::swap_value(put_,other.put_);::cx::detail::streams::swap_value(mode_,other.mode_);
     }
 protected:
     int_type underflow()override{return (mode_&ios_base::in)&&get_<text_.size()?Traits::to_int_type(text_[get_]):Traits::eof();}
@@ -95,7 +101,7 @@ class string_stream : public Base {
     void attach()noexcept{std::basic_ios<C,Traits>::set_rdbuf(&buffer_);}
     void move_state(string_stream& other)noexcept{
         std::basic_ios<C,Traits>::move(other);
-        if constexpr(std::is_base_of_v<std::basic_istream<C,Traits>,Base>)std::basic_istream<C,Traits>::__take_count(other);
+        if constexpr(std::is_base_of<std::basic_istream<C,Traits>,Base>::value)std::basic_istream<C,Traits>::__take_count(other);
     }
 public:
     using char_type=C;using traits_type=Traits;using allocator_type=Alloc;
@@ -118,7 +124,7 @@ public:
     std::basic_string_view<C,Traits> view()const noexcept{return buffer_.view();}
     void swap(string_stream& other)noexcept{
         buffer_.swap(other.buffer_);std::basic_ios<C,Traits>::swap(other);
-        if constexpr(std::is_base_of_v<std::basic_istream<C,Traits>,Base>)std::basic_istream<C,Traits>::__swap_count(other);
+        if constexpr(std::is_base_of<std::basic_istream<C,Traits>,Base>::value)std::basic_istream<C,Traits>::__swap_count(other);
     }
 };
 }

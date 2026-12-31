@@ -136,7 +136,10 @@ bool Deducible(const Type* type, uint32_t depth, uint32_t level)
 		}
 		if (type->kind != TypeKind::Function)
 			return false;
-		if (type->owner != nullptr)
+		// A fixed noexcept specification is a bool Value, without a
+		// parameter entity. Only a dependent specification can itself
+		// deduce an argument. The return type may still be deducible.
+		if (type->owner != nullptr && type->owner->kind != TypeKind::Value)
 		{
 			const TemplateParameterEntity* parameter = DirectBoundParameter(type->owner);
 			if (parameter != nullptr && parameter->depth == depth)

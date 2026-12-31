@@ -383,6 +383,17 @@ void SyntaxRenderer::function_qualifier(const FunctionQualifier& qualifier)
 		text("->");
 		type_id(*qualifier.trailing);
 		break;
+	case FunctionQualifierKind::Precondition:
+	case FunctionQualifierKind::Postcondition:
+		text(qualifier.kind == FunctionQualifierKind::Precondition ? "pre(" : "post(");
+		if (qualifier.virt)
+		{
+			identifier(qualifier.virt);
+			text(": ");
+		}
+		expression(*qualifier.noexcept_operand);
+		text(")");
+		break;
 	case FunctionQualifierKind::Requires:
 		text("requires ");
 		expression(*qualifier.noexcept_operand);
@@ -945,8 +956,12 @@ void SyntaxRenderer::statement(const Stmt& stmt)
 		text("}");
 		break;
 	case StmtKind::Expression:
+		if (static_cast<const ExpressionStmt&>(stmt).contract_assertion)
+			text("contract_assert(");
 		if (static_cast<const ExpressionStmt&>(stmt).expression != nullptr)
 			expression(*static_cast<const ExpressionStmt&>(stmt).expression);
+		if (static_cast<const ExpressionStmt&>(stmt).contract_assertion)
+			text(")");
 		text(";");
 		break;
 	case StmtKind::Declaration:

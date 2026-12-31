@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#if defined(CX_NATIVE_SELECTED_DIRECTORY)
+#include "native_filesystem.hpp"
+namespace cx::detail::fs {
+using cx::rt::native_fs_detail::error;
+using cx::rt::native_fs_detail::raise;
+using cx::rt::native_fs_detail::returned_path;
+}
+#else
 #include "filesystem.hpp"
+#endif
 
 namespace std::filesystem {
 enum class directory_options:unsigned {none=0,follow_directory_symlink=1,skip_permission_denied=2};
@@ -73,7 +82,7 @@ class directory_iterator {
         cx_fs_directory* directory=nullptr;
         bool ended=false;
         explicit state(const filesystem::path& p):root(p){}
-        void finish()noexcept{ended=true;cx_fs_directory_close(std::exchange(directory,nullptr));}
+        void finish()noexcept{ended=true;auto* previous=directory;directory=nullptr;cx_fs_directory_close(previous);}
         ~state(){cx_fs_directory_close(directory);}
     };
     shared_ptr<state> state_;
@@ -85,7 +94,8 @@ class directory_iterator {
         if(error||!name.data){state_->finish();return;}
         // The name owns its storage across allocation and path construction.
         // No metadata query is required to publish an enumerated entry.
-        state_->entry.from_iterator(state_->root/name.take());
+        try {state_->entry.from_iterator(state_->root/name.take());}
+        catch(...){state_->finish();throw;}
     }
     void initialize(const filesystem::path& p,directory_options options,error_code& code){
         if(unsigned(options)&~3u){cx::detail::fs::error(code,CX_EINVAL);return;}
@@ -117,7 +127,7 @@ public:
     struct postincrement_proxy {directory_entry entry;const directory_entry& operator*()const noexcept{return entry;}const directory_entry* operator->()const noexcept{return &entry;}};
     postincrement_proxy operator++(int){postincrement_proxy old{**this};++*this;return old;}
     friend bool operator==(const directory_iterator& a,const directory_iterator& b)noexcept{
-        return a.ended()||b.ended()?a.ended()&&b.ended():a.state_==b.state_;
+        return a.ended()||b.ended()?a.ended()&&b.ended():a.state_.get()==b.state_.get();
     }
 };
 inline directory_iterator begin(directory_iterator value)noexcept{return value;}
@@ -130,7 +140,9 @@ inline bool is_empty(const path& p,error_code& code){
 }
 inline bool is_empty(const path& p){error_code code;bool result=is_empty(p,code);if(code)cx::detail::fs::raise("is_empty",p,code);return result;}
 }
+#if !defined(CX_NATIVE_SELECTED_DIRECTORY)
 namespace std::ranges {
 template<>inline constexpr bool enable_borrowed_range<std::filesystem::directory_iterator> = true;
 template<>inline constexpr bool enable_view<std::filesystem::directory_iterator> = true;
 }
+#endif

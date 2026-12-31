@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Normal filesystem operations using the OS ABI, without a host CRT or FILE.
+#if defined(CX_NATIVE_SELECTED_FS_PATHS)
+#if !defined(__linux__) || !defined(__x86_64__) || __STDC_HOSTED__
+#error "selected counted filesystem paths require Linux x64 freestanding"
+#endif
+#include "include/cx/filesystem_path_native.hpp"
+#else
 #include "include/cx/filesystem_native.hpp"
+#endif
+#include "filesystem_path_validation.hpp"
 #include "include/cx/errno.hpp"
 using usize=__SIZE_TYPE__;
 extern "C" void* cxcrt_allocate(usize,usize) noexcept;
 extern "C" void cxcrt_deallocate(void*) noexcept;
+#if !defined(CX_NATIVE_SELECTED_FS_PATHS)
 extern "C" char* getenv(const char*);
+#endif
 
 #if defined(_WIN64)
 extern "C" {
@@ -35,11 +45,7 @@ __declspec(dllimport) int __stdcall SetCurrentDirectoryW(const wchar_t*);
 #endif
 
 namespace {
-int valid_path(const cx_fs_char* text,usize size) noexcept {
-    if(!text)return CX_EINVAL;
-    for(usize i=0;i<size;++i)if(text[i]==0)return CX_EINVAL;
-    return text[size]==0?0:CX_EINVAL;
-}
+using cx::native::filesystem_detail::validate_counted_path;
 bool same_file(const cx_fs_info& a,const cx_fs_info& b) noexcept {
     return a.device==b.device && a.inode==b.inode;
 }
@@ -76,7 +82,7 @@ struct native_path {
     wchar_t* owned=nullptr;
     int error=0;
     native_path(const wchar_t* text,usize size) noexcept {
-        error=valid_path(text,size);if(error)return;
+        error=validate_counted_path(text,size);if(error)return;
         if(size>32766){error=CX_ENAMETOOLONG;return;}
         value=text;
         if(size<248 || (size>=4&&text[0]==L'\\'&&text[1]==L'\\'&&(text[2]==L'?'||text[2]==L'.')&&text[3]==L'\\'))return;
@@ -139,6 +145,9 @@ struct kernel_stat {
     unsigned long accessed_seconds,accessed_nanoseconds,modified_seconds,modified_nanoseconds,changed_seconds,changed_nanoseconds;
     long reserved[3];
 };
+static_assert(sizeof(kernel_stat)==144 && alignof(kernel_stat)==8);
+static_assert(__builtin_offsetof(kernel_stat,mode)==24 && __builtin_offsetof(kernel_stat,size)==48 &&
+              __builtin_offsetof(kernel_stat,modified_seconds)==88 && __builtin_offsetof(kernel_stat,modified_nanoseconds)==96);
 int os_error(long result) noexcept {return result<0?cx_errno_from_os(-result):0;}
 void information(const kernel_stat& source,cx_fs_info& out) noexcept {
     out={};
@@ -160,6 +169,9 @@ struct handle {
     int close() noexcept {if(value<0)return 0;auto fd=value;value=-1;return os_error(kernel(3,fd));}
 };
 long open_file(const char* path,long flags,long permissions=0) noexcept {
+    // Reject FIFOs by their opened kind without waiting for a remote
+    // reader or writer. O_NONBLOCK has no effect on regular disk files.
+    flags |= 04000;
     long fd;do{fd=kernel(257,-100,reinterpret_cast<long>(path),flags,permissions);}while(fd==-CX_EINTR);
     return fd;
 }
@@ -175,21 +187,24 @@ extern "C" int cx_fs_status(const cx_fs_char* text,usize size,bool follow,cx_fs_
     if(file.value==invalid_handle)return os_error(GetLastError());
     return information(file.value,follow,*out);
 #else
-    if(auto error=valid_path(text,size))return error;
+    if(auto error=validate_counted_path(text,size))return error;
     kernel_stat info{};long result;
     do{result=kernel(262,-100,reinterpret_cast<long>(text),reinterpret_cast<long>(&info),follow?0:256);}while(result==-CX_EINTR);
     if(result<0)return os_error(result);information(info,*out);return 0;
 #endif
 }
 extern "C" int cx_fs_create_directory(const cx_fs_char* text,usize size,bool* created) noexcept {
+    return cx_fs_create_directory_mode(text,size,0777,created);
+}
+extern "C" int cx_fs_create_directory_mode(const cx_fs_char* text,usize size,unsigned mode,bool* created) noexcept {
     if(!created)return CX_EINVAL;*created=false;
 #if defined(_WIN64)
     native_path path(text,size);if(path.error)return path.error;
     if(CreateDirectoryW(path.value,nullptr)){*created=true;return 0;}
     auto error=os_error(GetLastError());
 #else
-    if(auto error=valid_path(text,size))return error;
-    auto result=kernel(258,-100,reinterpret_cast<long>(text),0777);
+    if(auto error=validate_counted_path(text,size))return error;
+    auto result=kernel(258,-100,reinterpret_cast<long>(text),mode&07777);
     if(result==0){*created=true;return 0;}auto error=os_error(result);
 #endif
     if(error==CX_EEXIST){cx_fs_info info{};auto status=cx_fs_status(text,size,true,&info);if(!status&&info.type==CX_FS_DIRECTORY)return 0;}
@@ -204,9 +219,9 @@ extern "C" int cx_fs_remove(const cx_fs_char* text,usize size,bool* removed) noe
     const auto ok=(attributes&0x10)?RemoveDirectoryW(path.value):DeleteFileW(path.value);
     if(ok){*removed=true;return 0;}auto error=os_error(GetLastError());
 #else
-    if(auto error=valid_path(text,size))return error;
+    if(auto error=validate_counted_path(text,size))return error;
     cx_fs_info info{};auto error=cx_fs_status(text,size,false,&info);
-    if(error==CX_ENOENT||error==CX_ENOTDIR)return 0;if(error)return error;
+    if(error==CX_ENOENT)return 0;if(error)return error;
     auto result=kernel(263,-100,reinterpret_cast<long>(text),info.type==CX_FS_DIRECTORY?512:0);
     if(!result){*removed=true;return 0;}error=os_error(result);
 #endif
@@ -217,10 +232,11 @@ extern "C" int cx_fs_rename(const cx_fs_char* from,usize from_size,const cx_fs_c
     native_path source(from,from_size),target(to,to_size);if(source.error)return source.error;if(target.error)return target.error;
     return MoveFileExW(source.value,target.value,1|8)?0:os_error(GetLastError());
 #else
-    if(auto error=valid_path(from,from_size))return error;if(auto error=valid_path(to,to_size))return error;
+    if(auto error=validate_counted_path(from,from_size))return error;if(auto error=validate_counted_path(to,to_size))return error;
     return os_error(kernel(264,-100,reinterpret_cast<long>(from),-100,reinterpret_cast<long>(to)));
 #endif
 }
+#if !defined(CX_NATIVE_SELECTED_FS_PATHS)
 extern "C" int cx_fs_resize(const cx_fs_char* text,usize size,unsigned long long length) noexcept {
     if(length>0x7fffffffffffffffULL)return CX_EFBIG;
 #if defined(_WIN64)
@@ -230,10 +246,11 @@ extern "C" int cx_fs_resize(const cx_fs_char* text,usize size,unsigned long long
     if(!SetFilePointerEx(file.value,static_cast<long long>(length),nullptr,0)||!SetEndOfFile(file.value))return os_error(GetLastError());
     return file.close();
 #else
-    if(auto error=valid_path(text,size))return error;
+    if(auto error=validate_counted_path(text,size))return error;
     return os_error(kernel(76,reinterpret_cast<long>(text),static_cast<long>(length)));
 #endif
 }
+#endif
 extern "C" int cx_fs_copy_file(const cx_fs_char* from,usize from_size,const cx_fs_char* to,usize to_size,unsigned options,bool* copied) noexcept {
     if(!copied || (options!=0&&options!=1&&options!=2&&options!=4))return CX_EINVAL;*copied=false;
     cx_fs_info source_info{},target_info{};bool existed=false;
@@ -243,18 +260,18 @@ extern "C" int cx_fs_copy_file(const cx_fs_char* from,usize from_size,const cx_f
     if(source.value==invalid_handle)return os_error(GetLastError());
     if(auto error=information(source.value,true,source_info))return error;
 #else
-    if(auto error=valid_path(from,from_size))return error;if(auto error=valid_path(to,to_size))return error;
+    if(auto error=validate_counted_path(from,from_size))return error;if(auto error=validate_counted_path(to,to_size))return error;
     handle source(open_file(from,0x80000));if(source.value<0)return os_error(source.value);
     kernel_stat native_source{};auto result=kernel(5,source.value,reinterpret_cast<long>(&native_source));if(result<0)return os_error(result);
     information(native_source,source_info);
 #endif
-    if(source_info.type!=CX_FS_REGULAR)return source_info.type==CX_FS_DIRECTORY?CX_EISDIR:CX_EINVAL;
+    if(source_info.type!=CX_FS_REGULAR)return CX_EINVAL;
     auto target_status=cx_fs_status(to,to_size,true,&target_info);
     if(target_status!=CX_ENOENT&&target_status!=CX_ENOTDIR&&target_status)return target_status;
     if(!target_status){
         existed=true;
         if(same_file(source_info,target_info))return CX_EEXIST;
-        if(target_info.type!=CX_FS_REGULAR)return target_info.type==CX_FS_DIRECTORY?CX_EISDIR:CX_EINVAL;
+        if(target_info.type!=CX_FS_REGULAR)return CX_EINVAL;
         if(options==1)return 0;if(options==0)return CX_EEXIST;if(options==4&&!newer(source_info,target_info))return 0;
     }
 #if defined(_WIN64)
@@ -298,7 +315,7 @@ extern "C" int cx_fs_copy_file(const cx_fs_char* from,usize from_size,const cx_f
         }
     }
 #if !defined(_WIN64)
-    if(!existed){result=kernel(91,target.value,source_info.permissions&0777);if(result<0)return os_error(result);}
+    result=kernel(91,target.value,source_info.permissions&0777);if(result<0)return os_error(result);
 #endif
     if(auto error=target.close())return error;if(auto error=source.close())return error;
     *copied=true;return 0;
@@ -318,9 +335,18 @@ extern "C" int cx_fs_current_path(cx_fs_char** out,usize* length) noexcept {
         if(capacity>32767)return CX_ENAMETOOLONG;
 #else
         auto used=kernel(79,reinterpret_cast<long>(buffer),static_cast<long>(capacity));
-        if(used>0){if(buffer[0]!='/'){cxcrt_deallocate(buffer);return CX_ENOENT;}*out=buffer;*length=static_cast<usize>(used)-1;return 0;}
-        cxcrt_deallocate(buffer);if(used!=-CX_ERANGE)return os_error(used);
-        if(capacity>usize(-1)/2)return CX_ENOMEM;capacity*=2;
+        if(used>0){
+            if(static_cast<usize>(used)>capacity||used<2||buffer[used-1]!=0){cxcrt_deallocate(buffer);return CX_EIO;}
+            if(buffer[0]!='/'){cxcrt_deallocate(buffer);return CX_ENOENT;}
+            *out=buffer;*length=static_cast<usize>(used)-1;return 0;
+        }
+        cxcrt_deallocate(buffer);if(used!=-CX_ERANGE)return used==0?CX_EIO:os_error(used);
+#if defined(CX_NATIVE_SELECTED_FS_PATHS)
+        if(capacity>cx::native::filesystem_detail::path_limit/2)return CX_ENAMETOOLONG;
+#else
+        if(capacity>usize(-1)/2)return CX_ENOMEM;
+#endif
+        capacity*=2;
 #endif
     }
 }
@@ -329,12 +355,12 @@ extern "C" int cx_fs_set_current_path(const cx_fs_char* text,usize size) noexcep
     native_path path(text,size);if(path.error)return path.error;
     return SetCurrentDirectoryW(path.value)?0:os_error(GetLastError());
 #else
-    if(auto error=valid_path(text,size))return error;return os_error(kernel(80,reinterpret_cast<long>(text)));
+    if(auto error=validate_counted_path(text,size))return error;return os_error(kernel(80,reinterpret_cast<long>(text)));
 #endif
 }
 extern "C" int cx_fs_absolute(const cx_fs_char* text,usize size,cx_fs_char** out,usize* length) noexcept {
     if(!out||!length)return CX_EINVAL;*out=nullptr;*length=0;
-    if(auto error=valid_path(text,size))return error;
+    if(auto error=validate_counted_path(text,size))return error;
 #if defined(_WIN64)
     auto required=GetFullPathNameW(text,0,nullptr,nullptr);
     if(!required)return os_error(GetLastError());
@@ -353,6 +379,9 @@ extern "C" int cx_fs_absolute(const cx_fs_char* text,usize size,cx_fs_char** out
     if(!absolute){if(auto error=cx_fs_current_path(&cwd,&cwd_size))return error;}
     const usize separator=!absolute&&cwd_size&&cwd[cwd_size-1]!='/'?1:0;
     if(size>usize(-1)-cwd_size-separator-1){cxcrt_deallocate(cwd);return CX_ENAMETOOLONG;}
+#if defined(CX_NATIVE_SELECTED_FS_PATHS)
+    if(cwd_size+separator+size>cx::native::filesystem_detail::path_limit){cxcrt_deallocate(cwd);return CX_ENAMETOOLONG;}
+#endif
     auto* result=static_cast<char*>(cxcrt_allocate(cwd_size+separator+size+1,alignof(char)));
     if(!result){cxcrt_deallocate(cwd);return CX_ENOMEM;}
     usize position=0;for(;position<cwd_size;++position)result[position]=cwd[position];
@@ -360,6 +389,7 @@ extern "C" int cx_fs_absolute(const cx_fs_char* text,usize size,cx_fs_char** out
     cxcrt_deallocate(cwd);*out=result;*length=position;return 0;
 #endif
 }
+#if !defined(CX_NATIVE_SELECTED_FS_PATHS)
 extern "C" int cx_fs_temp_path(cx_fs_char** out,usize* length) noexcept {
     if(!out||!length)return CX_EINVAL;*out=nullptr;*length=0;
 #if defined(_WIN64)
@@ -384,3 +414,4 @@ extern "C" int cx_fs_temp_path(cx_fs_char** out,usize* length) noexcept {
     for(usize i=0;i<=size;++i)buffer[i]=selected[i];*out=buffer;*length=size;return 0;
 #endif
 }
+#endif

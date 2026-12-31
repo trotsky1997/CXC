@@ -59,13 +59,23 @@ TranslationUnit* Parser::parse_translation_unit()
 	return unit;
 }
 
-bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool scan, bool provider)
+bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool scan, bool provider,
+                                          OrdinaryModuleSyntax* ordinary)
 {
     result = {};
     if (c_source_ || !cxx20_) return fail();
     char marker;
     stack_base_ = reinterpret_cast<uintptr_t>(&marker);
     ModuleIntentDocument pending;
+    if (ordinary) {
+        // The selected runtime requires the actual compiler declarations.
+        // They precede, and never belong to, the user's module fragments.
+        while (!tok().is_end() && location() >= ordinary->builtin_begin && location() < ordinary->builtin_end) {
+            auto* d=parse_declaration(DeclContext::Namespace);
+            if (!d) return false;
+            ordinary->prelude.push_back(d);
+        }
+    }
     auto first = inspect_native_module_intent(tokens_);
     bool global_fragment=false, private_fragment=false, ordinary_in_purview=false;
     std::size_t spelling_bytes=0;
@@ -89,7 +99,10 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
     auto can_export=[&] {
         return !private_fragment&&!pending.introducer.name.empty()&&pending.introducer.exported;
     };
-    if (!scan && (!first || !first->complete_introducer)) return fail();
+    // A non-module consumer can include headers before its first
+    // named import. Retain them in a separate pre-import namespace
+    // view. The ordinary source checker verifies their actual origins.
+    if (!scan && !ordinary && (!first || !first->complete_introducer)) return fail();
     if (first && first->kind=="global-module-fragment" && !first->exported) {
         global_fragment=true;
         pending.has_global_fragment=true;
@@ -98,7 +111,8 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
     }
     const auto fragment=[&]{
         return private_fragment ? WrittenModuleFragment::Private :
-            (global_fragment && pending.introducer.name.empty()) ? WrittenModuleFragment::Global :
+            ((global_fragment || (ordinary && pending.imports.empty())) &&
+             pending.introducer.name.empty()) ? WrittenModuleFragment::Global :
             WrittenModuleFragment::Purview;
     };
 
@@ -143,7 +157,7 @@ bool Parser::parse_module_intent_document(ModuleIntentDocument& result, bool sca
                 (intent->exported && !can_export()))
                 throw ParseError(intent->location,"import or export is outside the permitted module prefix");
             auto dependency=*intent;
-            dependency.fragment=fragment();
+            dependency.fragment=ordinary&&!global_fragment?WrittenModuleFragment::Purview:fragment();
             if (dependency.kind=="partition-import") {
                 if (pending.introducer.name.empty()) return fail();
                 dependency.name=pending.introducer.name.substr(0,pending.introducer.name.find(':')) + dependency.name;

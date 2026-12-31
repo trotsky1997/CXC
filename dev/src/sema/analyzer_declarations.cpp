@@ -2569,9 +2569,10 @@ void Analyzer::note_user_provided(const FunctionEntity* function, const syntax::
 	if (owner->kind != ScopeKind::Class)
 		return;
 	ClassEntity* entity = static_cast<ClassEntity*>(owner->entity);
-	// CWG1518: an explicit constructor excludes aggregate initialization,
-	// including one defaulted on its first declaration.
-	entity->not_aggregate = entity->not_aggregate || (function->constructor && function->is_explicit);
+	// C++20 excludes any user-declared constructor, even one first
+	// defaulted or deleted. Earlier editions exclude explicit constructors
+	// (CWG1518) and the user-provided constructors handled below.
+	entity->not_aggregate = entity->not_aggregate || (function->constructor && (cxx20_ || function->is_explicit));
 	if (initializer != nullptr &&
 		(initializer->kind == syntax::InitializerKind::Default || initializer->kind == syntax::InitializerKind::Delete))
 		return;
@@ -2976,6 +2977,8 @@ Binding* Analyzer::declare_function(const Specifiers& specifiers, const Declarat
 	// class only (3.4.2p4).
 	if (invisible && befriending != nullptr && !pattern_friend)
 		names_.befriend(befriending->scope, binding);
+	if (semantic() && info.function_suffix != nullptr)
+		declare_contracts(function, info, first);
 	// A template's definition keeps its own parameter names and template
 	// parameter scope (its instantiations use them).
 	const bool keep_definition = was_defined && !definition && (templated || pattern_member);
@@ -3000,6 +3003,79 @@ Binding* Analyzer::declare_function(const Specifiers& specifiers, const Declarat
 		default_argument_names(function, info.parameters, info.after);
 	redeclared_ = !first;
 	return binding;
+}
+
+void Analyzer::declare_contracts(FunctionEntity* function, const DeclaratorInfo& info, bool first)
+{
+	using K = syntax::FunctionQualifierKind;
+	const auto& suffix = *info.function_suffix;
+	uint32_t count = 0;
+	bool pre = false, post = false;
+	for (const syntax::FunctionQualifier& part : suffix.qualifiers)
+	{
+		if (part.kind != K::Precondition && part.kind != K::Postcondition)
+			continue;
+		++count;
+		pre |= part.kind == K::Precondition;
+		post |= part.kind == K::Postcondition;
+	}
+	if (!count)
+		return;
+	if (!first)
+		error(info.location, "contract assertions require the first declaration");
+	if (function->is_virtual && cxx_edition_ < 29)
+		error(info.location, "contracts on virtual functions require C++29");
+	const Type* type = function->type->canonical;
+	if (template_depth_ || function->templated || function->constructor || function->destructor ||
+		function->explicit_object || function->is_operator || function->is_constexpr ||
+		function->placeholder_result || type->variadic || ClassOf(type->element) || !info.parameters)
+		error(info.location, "unsupported contract declaration");
+	// Use a separate parameter scope, so a later definition can rename
+	// parameters without changing the meaning of the predicates.
+	Scope* scope = new_scope(ScopeKind::Function, info.after, nullptr, function, function->label);
+	for (uint32_t i = 0; i < type->param_count; ++i)
+	{
+		const Type* parameter = type->params[i];
+		if (ClassOf(parameter) || parameter->is_reference())
+			error(info.location, "contracts require scalar parameters");
+		declare_parameter(scope, *info.parameters, i, types_.qualified(parameter, parameter->cv | kConst));
+	}
+	ContractAssertion* assertions = arena_.allocate_array<ContractAssertion>(count);
+	uint32_t next = 0;
+	BodyContext context = BodyContext();
+	context.function = function;
+	context.contract_predicate = true;
+	context.enclosing = body_;
+	if (function->has_implicit_object())
+		context.this_type = types_.pointer(types_.qualified(function->owner->entity->type, type->function_cv | kConst));
+	body_ = &context;
+	for (const syntax::FunctionQualifier& part : suffix.qualifiers)
+	{
+		if (part.kind != K::Precondition && part.kind != K::Postcondition)
+			continue;
+		Scope* predicate_scope = scope;
+		Entity* result = nullptr;
+		if (part.virt)
+		{
+			if (IsVoid(type->element))
+				error(part.location, "a postcondition result binding requires a non-void result");
+			if (names_.find(scope, part.virt))
+				error(part.location, "a result binding conflicts with a parameter");
+			predicate_scope = new_scope(ScopeKind::Block, scope, nullptr, nullptr, nullptr);
+			const auto* value = type->element->is_reference() ? type->element->element : type->element;
+			const auto* observed = types_.qualified(value, value->cv | kConst);
+			result = new_entity<Entity>(EntityKind::Parameter, part.virt, predicate_scope, observed);
+			declare_in(predicate_scope, new_binding(BindingKind::Parameter, part.virt, result, observed));
+		}
+		const syntax::Expr& predicate = *part.noexcept_operand;
+		if (typed_value(predicate, predicate_scope))
+			convert_to_bool(predicate);
+		assertions[next++] = ContractAssertion{ &predicate, result, part.kind == K::Postcondition };
+	}
+	body_ = context.enclosing;
+	FunctionContracts* contracts = arena_.allocate_array<FunctionContracts>(1);
+	*contracts = FunctionContracts{ scope, assertions, count, pre, post };
+	function->contracts = contracts;
 }
 
 void Analyzer::note_c_inline_declaration(

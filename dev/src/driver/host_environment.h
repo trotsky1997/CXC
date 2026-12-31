@@ -1,5 +1,6 @@
 #pragma once
 
+#include "driver/builtin_template_declarations.h"
 #include "preprocess/preprocessor.h"
 #include "native/target.h"
 
@@ -42,9 +43,6 @@ void configure_target_environment(PreprocessorOptions& options, native::Target t
 
 // Canonicalize the GNU include search chains by filesystem identity.
 void prune_include_paths(PreprocessorOptions& options);
-
-// Builtin templates have language semantics independent of va_list or layout.
-const char* builtin_template_declarations();
 
 // Whether `-stdlib=<name>` agrees with the standard library selection
 // cppgm was built with (CPPGM_STDLIB_FLAGS), or, for a build that made

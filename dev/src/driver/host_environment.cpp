@@ -2,20 +2,25 @@
 #include "driver/aarch64_environment.h"
 #include "driver/integer_predefines.h"
 
+#if __STDC_HOSTED__
 #include <dirent.h>
 #include <sys/stat.h>
-#include "support/path_identity.h"
 #include <unistd.h>
 
 #include <algorithm>
 #include <cstring>
+#endif
+#include "support/path_identity.h"
+
 #include <string>
 #include <vector>
 
+#if __STDC_HOSTED__
 #include "cppgm_builtin_host_config.h"
+#include "support/version.h"
+#endif
 #include "driver/wasm_environment.h"
 #include "support/tool_errors.h"
-#include "support/version.h"
 
 namespace driver {
 
@@ -48,7 +53,7 @@ void prune_include_paths(PreprocessorOptions& options)
 			return true;
 		for (const path_identity::Key& other : seen)
 		{
-			if (other == id)
+			if (path_identity::equal(other, id))
 				return false;
 		}
 		seen.push_back(id);
@@ -77,7 +82,7 @@ void prune_include_paths(PreprocessorOptions& options)
 		const std::vector<std::string>& angle = user.empty() ? system : user;
 		path_identity::Key before, after;
 		if (!quote.empty() && !angle.empty() && identity(quote.back(), before) && identity(angle.front(), after) &&
-			before == after)
+			path_identity::equal(before, after))
 			quote.pop_back();
 		options.quote_include_paths.swap(quote);
 	}
@@ -109,8 +114,11 @@ void configure_target_atomics(PreprocessorOptions& options, bool wasm_atomics)
 	const bool wasm = target_model::is_wasm(options.target);
 	const bool c_source = options.language == SourceLanguage::C;
 	options.atomics_enabled = !wasm || wasm_atomics;
+#if __STDC_HOSTED__
+	// Only a hosted build imports the C++ host's atomic predefines.
 	if (!c_source && options.target == native::host_target() && options.target != native::Target::AArch64Linux)
 		return;
+#endif
 	// Every scalar type covered by these header macros fits in an inline
 	// atomic on the enabled targets.
 	static_assert(target_model::inline_atomic_max_bytes >= 8, "scalar atomics include long long");
@@ -177,6 +185,7 @@ void configure_target_environment(PreprocessorOptions& options, native::Target t
 
 namespace {
 
+#if __STDC_HOSTED__
 // The names the preprocessor predefines itself (preprocess/preprocessor.cpp,
 // [cpp.predefined] 16.8), whose host definitions are not read.
 bool OwnMacro(const char* name, size_t length)
@@ -314,6 +323,7 @@ std::string HostMacroText(const FeatureModes& modes, bool strict)
 	}
 	return text;
 }
+#endif
 
 // GCC's builtin types: __builtin_va_list, as it declares it for the x86-64
 // psABI (3.5.7), an array of one __va_list_tag (the library builtins whose
@@ -325,28 +335,7 @@ const char kBuiltinDeclarations[] =
 	"void* reg_save_area; };\n"
 	"typedef __va_list_tag __builtin_va_list[1];\n";
 
-const char kBuiltinTemplateDeclarations[] =
-	// Clang's builtin templates (GCC 14's too) as alias templates:
-	// __make_integer_seq<S, T, N> is S<T, 0, ..., N-1> (by __integer_pack)
-	// and __type_pack_element<I, T...> the I-th type of the pack.
-	"template<template<class _Tp, _Tp...> class _Sp, class _Tp, _Tp _Np> using __make_integer_seq = "
-	"_Sp<_Tp, __integer_pack(_Np)...>;\n"
-	"template<unsigned long _Ip, class... _Tp> struct __cppgm_type_pack_element;\n"
-	"template<class _Hp, class... _Tp> struct __cppgm_type_pack_element<0, _Hp, _Tp...> { typedef _Hp type; };\n"
-	"template<unsigned long _Ip, class _Hp, class... _Tp> struct __cppgm_type_pack_element<_Ip, _Hp, _Tp...> "
-	": __cppgm_type_pack_element<_Ip - 1, _Tp...> {};\n"
-	"template<unsigned long _Ip, class... _Tp> using __type_pack_element = "
-	"typename __cppgm_type_pack_element<_Ip, _Tp...>::type;\n";
-
-} // namespace
-
-const char* builtin_template_declarations()
-{
-	return kBuiltinTemplateDeclarations;
-}
-
-namespace {
-
+#if __STDC_HOSTED__
 bool IsDirectory(const std::string& path)
 {
 	struct stat status;
@@ -589,12 +578,26 @@ void InstallationDirectories(const GccInstallation& built, const GccInstallation
 		}
 	}
 }
+#endif
 
 } // namespace
 
 bool add_host_environment(PreprocessorOptions& options, native::Target target, StandardIncludes includes,
 	const std::string& gcc_install_dir, std::string& error)
 {
+    // The seed and a self-built compiler must derive the same Linux
+    // freestanding ABI. Never import the maintenance compiler's predefined
+    // macros into a selected freestanding C++ translation unit.
+    if (options.cxx_freestanding && options.language == SourceLanguage::Cxx &&
+        target == native::Target::Linux && includes == StandardIncludes::None && gcc_install_dir.empty()) {
+        options.modes.language = options.cxx_edition;
+        options.hosted = false;
+        options.host_predefines.clear();
+        options.builtin_declarations = kBuiltinDeclarations;
+        options.builtin_declarations += builtin_template_declarations();
+        return true;
+    }
+#if __STDC_HOSTED__
 	options.modes.language = options.cxx_edition;
 	options.hosted = true;
 	const native::Target host = native::host_target();
@@ -656,8 +659,13 @@ bool add_host_environment(PreprocessorOptions& options, native::Target target, S
 				   "--gcc-install-dir=<dir>, or pass the header directories with -nostdinc -isystem <dir>"
 				 : "\nnote: pass the header directories with -nostdinc -isystem <dir>");
 	return true;
+#else
+	error = "the freestanding driver requires Linux x64 C++ without host headers or a GCC installation";
+	return false;
+#endif
 }
 
+#if __STDC_HOSTED__
 bool host_stdlib_selected(const std::string& name)
 {
 	// The build's flags, word by word: the last -stdlib= is its selection.
@@ -727,5 +735,21 @@ std::string host_query(const std::string& flag)
 	}
 	return cppgm_builtin_host_config::kSearchDirs;
 }
+#else
+bool host_stdlib_selected(const std::string&)
+{
+	return false;
+}
+
+std::vector<std::string> host_link_command()
+{
+	throw InvocationError("no host linker is configured for the freestanding driver");
+}
+
+std::string host_query(const std::string&)
+{
+	throw InvocationError("host toolchain queries are unavailable in the freestanding driver");
+}
+#endif
 
 } // namespace driver

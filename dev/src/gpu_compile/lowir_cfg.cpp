@@ -29,7 +29,7 @@ bool add_target(const lowir::FunctionBody& body,
     for (const auto& edge : edges)
         if (edge.first == to && edge.second == from)
             return true;
-    edges.emplace_back(to, from);
+    edges.push_back(std::pair<std::uint32_t, std::uint32_t>{to, from});
     return true;
 }
 

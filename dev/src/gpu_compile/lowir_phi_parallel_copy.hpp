@@ -3,7 +3,6 @@
 #include "lowir_critical_edges.hpp"
 
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -58,10 +57,6 @@ struct PhiCopyPlan {
 // dependencies. Scratch IDs start at zero and are local to this plan.
 PhiCopyPlan order_phi_copies(const std::vector<PhiCopyDependency>& dependencies);
 
-// The caller supplies the LowIR Value-to-TempId projection. Return nullopt
-// for every non-temporary value. No source values are converted or rewritten.
-using PhiSourceTemporary = std::function<std::optional<lowir::TempId>(const lowir::Value&)>;
-
 struct EdgePhiCopyPlan {
     lowir::BlockId predecessor{};
     lowir::BlockId successor{};
@@ -79,9 +74,10 @@ struct PhiParallelCopyResult {
 
 // Read-only planning in the same order as CriticalEdgeResult::edges.
 // Transfer indices refer to the corresponding original edge. The caller
-// retains the CriticalEdgeResult while consuming the plans.
+// retains the CriticalEdgeResult while consuming the plans. The actual
+// LowIR source kind determines whether an operand reads a temporary;
+// non-temporary values retain their original kind and transfer index.
 PhiParallelCopyResult plan_phi_parallel_copies(
-    const CriticalEdgeResult& critical_edges,
-    const PhiSourceTemporary& source_temporary);
+    const CriticalEdgeResult& critical_edges);
 
 } } // namespace cxc::gpu_compile

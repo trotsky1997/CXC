@@ -27,6 +27,7 @@ TARGETS = \
 	cppgm
 
 CXX ?= g++
+PYTHON3 ?= python3
 CPPGM_HOST_CXX ?= $(CXX)
 V ?= 0
 Q = $(if $(filter 1,$(V)),,@)
@@ -73,7 +74,7 @@ frontend_obj_basenames = $(FRONTEND_OBJ_BASENAMES_$(1))
 frontend_objs = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(call frontend_obj_basenames,$(1))))
 entry_obj = $(OBJDIR)/entry/$(1).o
 runner_obj = $(if $(filter 1,$(CPPGM_TEST_RUNNER)),$(OBJDIR)/test_runner_enabled.o)
-link_objs = $(call entry_obj,$(1)) $(call frontend_objs,$(1)) $(call runner_obj)
+link_objs = $(call entry_obj,$(1)) $(call frontend_objs,$(1)) $(if $(filter cppgm,$(1)),$(CXC_PINNED_READ_OBJ)) $(call runner_obj)
 all_obj_basenames = $(sort $(foreach target,$(TARGETS),$(call frontend_obj_basenames,$(target))))
 COMPILE_CONFIG_STAMP = $(OBJDIR)/.compile_config
 # The tool binaries live in dev/ and are shared by every toolchain cell, while
@@ -95,12 +96,33 @@ CXC_LINK_FLAGS ?=
 CXC_RESOURCE ?=
 CXC_ENGINE_OBJS = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CXC_NATIVE_SOURCE_IDS)))
 CXC_ENTRY_OBJS = $(OBJDIR)/entry/cxc.o $(OBJDIR)/entry/cxc_native.o
+# The maintenance driver owns this source header; selected Native
+# freestanding-runtime resolves only its installed canonical SDK identity.
+CXC_ENTRY_OWNED_INC = $(if $(filter --sdk-component=freestanding-runtime,$(CC_FLAGS)),,-I../sdk/runtime/include)
+# These two Linux driver owners consume the same pinned-read API as cxc.cpp.
+# Restrict source includes to maintenance objects. Native builds use the SDK.
+$(OBJDIR)/driver/native_sdk_discovery.o $(OBJDIR)/driver/native_module_bmi.o: INC += $(CXC_ENTRY_OWNED_INC)
+# A maintenance compiler and CPPgm use the real Linux x64 file owner.
+# Detect the compiler target (including cross builds), not the build host.
+# A selected Native build obtains this provider from its SDK archive.
+ifneq ($(CXC_ENTRY_OWNED_INC),)
+CXC_MAINTENANCE_TARGET := $(shell $(CXX) -dumpmachine 2>/dev/null)
+ifneq ($(and $(filter x86_64-%,$(CXC_MAINTENANCE_TARGET)),$(findstring linux,$(CXC_MAINTENANCE_TARGET))),)
+CXC_PINNED_READ_OBJ := $(OBJDIR)/runtime/native_pinned_regular_read_linux.o
+CXC_ENGINE_OBJS += $(CXC_PINNED_READ_OBJ)
+$(CXC_PINNED_READ_OBJ): ../sdk/runtime/native_pinned_regular_read_linux.cpp $(COMPILE_CONFIG_STAMP)
+	@mkdir -p $(@D) $(DEPDIR)/runtime
+	$(call quiet,CXX,$@)
+	$(Q)$(CXX) $(CC_FLAGS) -c -MT $@ -MMD -MP -MF $(DEPDIR)/runtime/native_pinned_regular_read_linux.d -o $@ $<
+-include $(DEPDIR)/runtime/native_pinned_regular_read_linux.d
+endif
+endif
 include gpu_compile.mk
 include formal.mk
 $(OBJDIR)/entry/cxc.o: cxc.cpp cxc_interpret.h cxc_interpret_input_plan.h $(COMPILE_CONFIG_STAMP)
 	@mkdir -p $(@D) $(DEPDIR)/entry
 	$(call quiet,CXX,$@)
-	$(Q)$(CXX) $(CC_FLAGS) $(INC) -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc.d -o $@ $<
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_ENTRY_OWNED_INC) -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc.d -o $@ $<
 
 $(OBJDIR)/entry/cxc_native.o: cppgm.cpp $(COMPILE_CONFIG_STAMP)
 	@mkdir -p $(@D) $(DEPDIR)/entry
@@ -143,7 +165,7 @@ CXC_GNU_EXTRA_LIBS ?=
 $(OBJDIR)/entry/cxc_gnu.o: cxc.cpp cxc_interpret.h cxc_interpret_input_plan.h $(COMPILE_CONFIG_STAMP)
 	@mkdir -p $(@D) $(DEPDIR)/entry
 	$(call quiet,CXX,$@)
-	$(Q)$(CXX) $(CC_FLAGS) $(INC) -DCXC_LINK_GNU -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc_gnu.d -o $@ $<
+	$(Q)$(CXX) $(CC_FLAGS) $(INC) $(CXC_ENTRY_OWNED_INC) -DCXC_LINK_GNU -c -MT $@ -MMD -MP -MF $(DEPDIR)/entry/cxc_gnu.d -o $@ $<
 
 $(OBJDIR)/entry/gnu_main.o: $(CXC_GNU_DIR)/gcc-main.o
 	@mkdir -p $(@D)
@@ -194,22 +216,25 @@ $(OBJDIR):
 
 FORCE:
 
+# Only the hosted driver consumes the build compiler's configuration.
+ifneq ($(CXC_ENTRY_OWNED_INC),)
 $(BUILTIN_HOST_CONFIG): FORCE
 	@mkdir -p $(dir $@)
 	@CPPGM_BUILD_HOST_CXX='$(CPPGM_HOST_CXX)' \
 		CPPGM_STDLIB_FLAGS='$(CPPGM_STDLIB_FLAGS)' \
 		perl gen_builtin_host_config.pl > $@.tmp
-	@if ! cmp -s $@.tmp $@ 2>/dev/null; then mv -f $@.tmp $@; else rm -f $@.tmp; fi
+	@$(PYTHON3) replace_stamp.py "$@.tmp" "$@"
 
 $(OBJDIR)/$(FRONTEND_BUILTIN_CONFIG_SOURCE_ID).o: $(BUILTIN_HOST_CONFIG)
+endif
 
 $(TOOLCHAIN_STAMP): FORCE
 	@printf '%s\n%s\n%s\n' "$(CXX)" "$(CPPGM_STDLIB_FLAGS)" "$(OBJ)" > $@.tmp
-	@if ! cmp -s $@.tmp $@ 2>/dev/null; then mv -f $@.tmp $@; else rm -f $@.tmp; fi
+	@$(PYTHON3) replace_stamp.py "$@.tmp" "$@"
 
 $(COMPILE_CONFIG_STAMP): FORCE | $(OBJDIR)
 	@printf '%s\n%s\n' "$(CC_FLAGS)" "$(ENTRY_CC_FLAGS)" > $@.tmp
-	@if ! cmp -s $@.tmp $@ 2>/dev/null; then mv -f $@.tmp $@; else rm -f $@.tmp; fi
+	@$(PYTHON3) replace_stamp.py "$@.tmp" "$@"
 
 $(RUNNER_STATE_STAMP): FORCE | $(OBJDIR)
 	@current=$$(cat $@ 2>/dev/null || true); \

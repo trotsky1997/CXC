@@ -59,13 +59,17 @@ bool valid_this_return(const Program& program, const Signature& signature)
 
 const char* validate_argument_facts(const Program& program, const FunctionBody& body, InstId& instruction)
 {
-	std::map<std::pair<InstId, uint32_t>, uint8_t> seen;
+	// Facts are ordered by instruction. Track the fields of each argument
+	// only until the next call, even if a call's arguments interleave.
+	std::map<uint32_t, uint8_t> seen;
 	InstId previous = 0;
 	for (const ArgumentFacts& fact : body.argument_facts)
 	{
 		instruction = fact.call;
 		if (fact.call >= body.instructions.size() || fact.call < previous)
 			return "invalid or unordered argument fact instruction";
+		if (fact.call != previous)
+			seen.clear();
 		previous = fact.call;
 		const Instruction& call = body.instructions[fact.call];
 		if ((call.op != Opcode::Call && call.op != Opcode::VaArg) ||
@@ -129,7 +133,7 @@ const char* validate_argument_facts(const Program& program, const FunctionBody& 
 		}
 		const uint8_t fields = (fact.classes != 0 ? 1 : 0) | (fact.type() != TypeKind::Void ? 2 : 0) |
 			(shape.element != ir_model::AggregateElement::None ? 4 : 0);
-		uint8_t& prior = seen[{ fact.call, fact.argument }];
+		uint8_t& prior = seen[fact.argument];
 		if (fields == 0 || (prior & fields) != 0)
 			return "empty or duplicate argument fact";
 		prior |= fields;

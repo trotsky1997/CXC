@@ -3,23 +3,11 @@
 #include "lowir_critical_edges.hpp"
 #include "lowir_constprop.hpp"
 
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace cxc { namespace gpu_compile {
-
-// Describes the original LowIR operand without changing its representation.
-struct PhiConstantOperand {
-    enum class Kind { literal, temporary, other };
-    Kind kind = Kind::other;
-    std::optional<std::uint64_t> literal;
-    lowir::TempId temporary = lowir::kNoId;
-};
-
-// Decode using the same integer literal semantics as the LowIR folder.
-using PhiConstantDecoder = std::function<PhiConstantOperand(const lowir::Value&)>;
 
 enum class PhiConstantStatus {
     literal,
@@ -48,8 +36,10 @@ struct PhiConstantResult {
 // evaluated in the predecessor's original value space. Transfers are simultaneous.
 // A missing or unconverged propagation result cannot establish a temporary constant.
 // Duplicate transfers to the same destination on the same edge are ambiguous.
+// Read the actual literal table: only in-range Integer operands with zero
+// high half are literal constants; Temp operands retain their original ID.
 PhiConstantResult lowir_phi_constants(const CriticalEdgeResult& edges,
                                     const ConstPropResult& propagation,
-                                    const PhiConstantDecoder& decode);
+                                    const std::vector<lowir::Literal>& literals);
 
 } } // namespace cxc::gpu_compile

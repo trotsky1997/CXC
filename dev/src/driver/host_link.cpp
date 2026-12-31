@@ -1,15 +1,19 @@
 #include "driver/host_link.h"
 
+#include "support/tool_errors.h"
+
+// A freestanding compiler can parse the same options but must never
+// discover or launch a maintenance host linker, even on Linux.
+#if __STDC_HOSTED__ && (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
+#define CPPGM_POSIX_HOST_LINKER 1
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#include "support/tool_errors.h"
-
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#define CPPGM_POSIX_HOST_LINKER 0
 #endif
 
 namespace driver {
@@ -47,7 +51,7 @@ bool parse_host_link_option(
 
 bool host_link_available(native::Target target)
 {
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
+#if CPPGM_POSIX_HOST_LINKER
 	return target == native::host_target();
 #else
 	(void)target;
@@ -57,7 +61,7 @@ bool host_link_available(native::Target target)
 
 int run_host_linker(const std::vector<std::string>& command)
 {
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
+#if CPPGM_POSIX_HOST_LINKER
 	std::vector<char*> argv;
 	argv.reserve(command.size() + 1);
 	for (const std::string& arg : command)
@@ -97,7 +101,7 @@ int run_host_linker(const std::vector<std::string>& command)
 
 HostLinkObjects::~HostLinkObjects()
 {
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
+#if CPPGM_POSIX_HOST_LINKER
 	for (const std::string& path : paths_)
 		std::remove(path.c_str());
 	if (!directory_.empty())
@@ -107,7 +111,7 @@ HostLinkObjects::~HostLinkObjects()
 
 const std::string& HostLinkObjects::add()
 {
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__wasm__)
+#if CPPGM_POSIX_HOST_LINKER
 	if (directory_.empty())
 	{
 		char name[] = "/tmp/cppgm-link-XXXXXX";

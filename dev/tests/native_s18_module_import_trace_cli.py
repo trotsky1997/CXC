@@ -134,7 +134,7 @@ def main():
 
         sdk=json.loads(run("same-sdk-inspect",[str(cxc),"sdk","inspect","--root",str(root),"--target","linux-x64","--json"]).stdout)
         assert sdk["accepted"] is True and sdk["driver"]==str(cxc) and sdk["sysroot"]==str(sysroot)
-        assert sdk["work"]["headerFiles"]==8 and sdk["work"]["archiveMembers"]==2,sdk
+        assert sdk["work"]["headerFiles"]==10 and sdk["work"]["archiveMembers"]==2,sdk
         archive=Path(sdk["components"]["libraries"]["path"])
         print("actual same installed Native SDK "+json.dumps({"root":str(root),"work":sdk["work"],"archive":str(archive)},sort_keys=True),flush=True)
         base=[str(cxc),"--backend=native","--compile-device=cpu","--target=linux","--sysroot="+str(sysroot),"-O0"]

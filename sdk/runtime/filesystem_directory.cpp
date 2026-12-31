@@ -97,16 +97,22 @@ extern "C" int cx_fs_directory_next(cx_fs_directory* directory,cx_fs_char** out,
         if(directory->position==directory->available){
             long count;do{count=kernel(217,directory->handle,reinterpret_cast<long>(directory->data),sizeof(directory->data));}while(count==-CX_EINTR);
             if(count<0)return cx_errno_from_os(-count);if(!count)return 0;
+            if(static_cast<usize>(count)>sizeof(directory->data))return CX_EIO;
             directory->position=0;directory->available=static_cast<usize>(count);
         }
         const auto position=directory->position;
-        if(directory->available-position<20)return CX_EIO;
+        // Linux x86-64 getdents64 records have a 19-byte prefix, a
+        // nonempty terminated name and padding to the next 8-byte boundary.
+        if(position>directory->available||directory->available-position<24)return CX_EIO;
         const auto* record=directory->data+position;
         const usize record_size=usize(record[16])|(usize(record[17])<<8);
-        if(record_size<20||record_size>directory->available-position)return CX_EIO;
+        if(record_size<24||record_size%8||record_size>directory->available-position)return CX_EIO;
         const auto* name=reinterpret_cast<const char*>(record+19);
-        usize size=0;while(size<record_size-19&&name[size])++size;
-        if(size==record_size-19)return CX_EIO;
+        usize size=0;while(size<record_size-19&&name[size]){
+            if(name[size]=='/')return CX_EIO;
+            ++size;
+        }
+        if(!size||size==record_size-19)return CX_EIO;
         directory->position+=record_size;
         int entry_type=CX_FS_UNKNOWN;
         switch(record[18]){case 1:entry_type=CX_FS_FIFO;break;case 2:entry_type=CX_FS_CHARACTER;break;

@@ -2,6 +2,7 @@
 
 #include "lowir_cfg.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -37,6 +38,10 @@ struct LowirControlDependence {
 
     // Nodes that cannot reach any real exit in the supplied CFG.
     std::vector<std::uint8_t> cannot_reach_exit;
+    // Actual bounded reverse reachability FIFO observations. All placed
+    // nodes (even entry-unreachable) are eligible; no estimated counts.
+    std::size_t reverse_enqueued = 0, reverse_read = 0;
+    std::size_t work_capacity = 0, reverse_capacity = 0;
 };
 
 // Computes postdominance and control dependence over every placed CFG node,

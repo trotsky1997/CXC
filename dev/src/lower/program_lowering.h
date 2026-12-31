@@ -25,6 +25,9 @@ struct CArrayConstant;
 struct CInitializer;
 class Analyzer;
 struct ConstValue;
+struct NativeStrictUnexpectedPlan;
+struct NativeExpectedProjectionPlan;
+struct NativeExpectedProviderPlan;
 }
 
 // Procedural source-to-LowIR lowering: the analyzed translation units,
@@ -35,6 +38,7 @@ struct ConstValue;
 // semantic graph and layouts and releases nothing it does not own, so the
 // caller may discard the unit afterwards. FunctionLowering
 // (lower/function_lowering.h) lowers one body.
+namespace cxc { namespace gpu_compile { struct NativeProgramUnitSites; } }
 namespace lower {
 
 // A scalar member a small class's copy moves (ProgramLowering::moved_fields).
@@ -86,6 +90,15 @@ const sema::FunctionEntity* OutermostFunction(const sema::FunctionEntity* functi
 // Work counters (spec section 9): they observe the lowering, never drive it.
 struct LoweringCounters
 {
+    telemetry::Counter unexpected_fieldwise_plans=0,unexpected_fieldwise_loads=0,unexpected_fieldwise_stores=0,unexpected_fieldwise_getter_reads=0;
+    telemetry::Counter expected_projection_plans=0,expected_projection_reads=0;
+    telemetry::Counter expected_provider_plans=0,expected_provider_returns=0,expected_provider_stores=0;
+    telemetry::Counter expected_projection_layout_requests=0,expected_projection_layout_successes=0;
+    telemetry::Counter expected_projection_attempts=0,expected_projection_reason=0,expected_projection_rows=0,
+        expected_projection_verified=0,expected_projection_row=0,expected_projection_layout_present=0,
+        expected_projection_layout_complete=0,expected_projection_layout_state=0,
+        expected_projection_layout_known=0,expected_projection_size=0,expected_projection_align=0,
+        expected_projection_field_known=0,expected_projection_field_ordinal=0,expected_projection_field_offset_bits=0;
 	telemetry::Counter units = 0;
 	telemetry::Counter functions = 0;
 	telemetry::Counter declarations = 0;
@@ -465,7 +478,11 @@ public:
         std::vector<ObjectSlotIdentity>* object_slots = nullptr,
         const std::unordered_set<const sema::VariableEntity*>* loan_slots = nullptr,
         const std::unordered_set<const syntax::Expr*>* integer_candidates=nullptr,
-        std::vector<IntegerOperationIdentity>* integer_operations=nullptr);
+        std::vector<IntegerOperationIdentity>* integer_operations=nullptr,
+        const sema::NativeStrictUnexpectedPlan* unexpected_plan=nullptr,
+        const sema::NativeExpectedProjectionPlan* expected_projection=nullptr,
+        const sema::NativeExpectedProviderPlan* expected_provider=nullptr,
+        cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr);
 	// Declares what was referenced but never defined and ends the
 	// initialization function; the program is complete afterwards.
 	void finish();
@@ -627,6 +644,9 @@ public:
 	lowir::SymbolId function_symbol(const sema::FunctionEntity* function);
 	lowir::SymbolId inline_copy(const sema::FunctionEntity* function);
 	lowir::SymbolId variable_symbol(const sema::VariableEntity* variable);
+    // Observe the actual lowering map without creating a missing symbol.
+    lowir::SymbolId existing_variable_symbol(const sema::VariableEntity* v) const {return symbols_.find(v);}
+    lowir::SymbolId existing_function_symbol(const sema::FunctionEntity* f) const {return symbols_.find(f);}
 	// A constructor's or destructor's ABI entry (Itanium 5.1.4.3): the
 	// complete entry is the function's symbol; a constructor's base entry
 	// is a definition of its own (a destructor's base subobjects use the
@@ -1542,6 +1562,14 @@ private:
     std::vector<ObjectSlotIdentity>* object_slot_identities_ = nullptr;
     const std::unordered_set<const sema::VariableEntity*>* loan_slot_entities_=nullptr;
     const std::unordered_set<const syntax::Expr*>* integer_candidate_entities_=nullptr;
+    const sema::NativeStrictUnexpectedPlan* unexpected_plan_=nullptr;
+    const sema::NativeExpectedProjectionPlan* expected_projection_=nullptr;
+    const sema::NativeExpectedProviderPlan* expected_provider_=nullptr;
+    cxc::gpu_compile::NativeProgramUnitSites* program_sites_=nullptr;
+    uint8_t expected_provider_mask_=0;
+    uint8_t expected_projection_mask_=0;
+    bool unexpected_copy_consumed_=false;
+    uint8_t unexpected_getter_mask_=0;
     std::vector<IntegerOperationIdentity>* integer_operation_identities_=nullptr;
 	struct CConstantDefinition
 	{

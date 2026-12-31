@@ -62,6 +62,7 @@ public:
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
         std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
         std::vector<NativeModuleImportCall>* imported_calls=nullptr);
+    void observe_ordinary_module(struct OrdinaryModuleEvents& sink) { ordinary_module_=&sink; }
 	bool c_source() const { return c_source_; }
 	bool c_freestanding() const { return c_freestanding_; }
 	// The two distinguished placeholder types retained in declared signatures.
@@ -82,6 +83,7 @@ public:
 	// gates contradict are dropped -- a constexpr non-static member function
 	// is not implicitly const (7.1.5p8 in C++11) and may return void (N3652).
 	void set_cxx_edition(uint8_t edition, bool diagnose_extensions);
+	bool assignment_rhs_first() const { return cxx17_; }
 	// -fno-exceptions (hosted -c): allocation and deallocation functions'
 	// redeclarations are not compared (check_redeclared_exceptions).
 	void set_exceptions(bool on) { exceptions_ = on; }
@@ -231,6 +233,13 @@ public:
 	// How many of a dependent specialization's arguments an unresolved
 	// name's qualifier spells (see class_templates.cpp).
 	uint32_t qualifier_arguments(const TemplateHead* head, const Type* const* arguments, uint32_t count);
+    // Read only an existing canonical one-type-argument class instance; no
+    // substitution, demand, instantiation or request counter increment.
+    const ClassEntity* existing_unary_class_specialization(const ClassEntity* primary,const Type* argument);
+    const ClassEntity* existing_binary_class_specialization(const ClassEntity* primary,const Type* first,const Type* second);
+    const ClassEntity* observed_void_forward_partial(const syntax::Name* name) const;
+    bool no_existing_void_first_class_specialization(const ClassEntity* primary) const;
+    const ClassEntity* existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no);
 	// The member functions explicit instantiation definitions name (14.7.2),
 	// which the lowering emits as object roots.
 	const std::vector<const FunctionEntity*>& explicit_instantiations() const { return explicit_instantiations_; }
@@ -254,6 +263,8 @@ private:
     void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,
                                    std::vector<NativeModuleImportBinding>&,Scope*);
 	friend struct AnalyzerClassCompleter;
+	// Read existing declaration constraints and cached specializations only.
+	friend struct NativeStrictTemplateAudit;
 	friend class ConstantEvaluator;
 	friend class ConstantInterpreter;
 
@@ -407,6 +418,7 @@ private:
 	void check_c_record_member(ClassEntity* entity, const Entity* variable, uint32_t location, bool quiet_c_extensions);
 	void note_user_provided(const FunctionEntity* function, const syntax::Initializer* initializer);
 	void note_deleted_reason(FunctionEntity* function, const syntax::Initializer* initializer);
+	void declare_contracts(FunctionEntity* function, const DeclaratorInfo& info, bool first);
 	Binding* declare_function(const Specifiers& specifiers, const DeclaratorInfo& info, Scope* scope, bool definition,
 		uint32_t location, bool deleted = false);
 	Binding* qualified_friend(
@@ -1569,11 +1581,12 @@ private:
 	// 8.5p16: initializes an object (or reference) of `type`; returns the
 	// constructor a class object runs.
 	FunctionEntity* initialize_class(ClassEntity* entity, const Type* type, const syntax::Initializer& init,
-		Scope* scope, uint32_t location, bool complete_object = true);
+		Scope* scope, uint32_t location, bool complete_object = true, bool finite_parenthesized = false);
 	FunctionEntity* direct_initialization(ClassEntity* entity, const syntax::Slice<syntax::Expr*>& arguments,
 		uint32_t location, bool complete_object = true);
 	ExprFacts* class_prvalue(const syntax::Expr& expr, const Type* type, const syntax::Initializer& view, Scope* scope);
 	bool parenthesized_aggregate(ClassEntity* entity, const syntax::Slice<syntax::Expr*>& arguments, Scope* scope);
+    void initialize_flat_parenthesized_aggregate(ClassEntity* entity,const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location);
 	bool same_class_source(const ClassEntity* entity, const syntax::Expr& source);
 	FunctionEntity* copy_initialization(ClassEntity* entity, const syntax::Expr& source, ConstructionKind kind,
 		uint32_t location, bool in_place = false, const Candidate* chosen = nullptr, bool complete_object = true);
@@ -1584,7 +1597,10 @@ private:
 	FunctionEntity* initialize_decomposition_array(
 		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location);
 	FunctionEntity* initialize_object(
-		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location);
+		const Type* type, const syntax::Initializer& init, Scope* scope, uint32_t location, bool finite_parenthesized = false);
+    // Shared bounded C++20 arithmetic scalar array parenthesized form.
+    // False means not this shape; a recognized invalid initializer diagnoses.
+    bool initialize_parenthesized_scalar_array(const Type* type,const syntax::Initializer& init,Scope* scope,uint32_t location);
 	void constructor_plan(FunctionEntity* constructor, ClassEntity* entity, const syntax::CtorInitializer* list,
 		Scope* scope, uint32_t location);
 	void member_plans(const ClassEntity* entity, SubobjectInit* out);
@@ -2987,6 +3003,13 @@ private:
 		uint32_t linked;
 	};
 	std::vector<ClassInstantiation> class_instantiations_;
+    // Narrow observation only for the actual five-assert/one-member
+    // concrete clone currently being analyzed; no semantic demand.
+    const ClassInstantiation* expected_alternative_frame() const;
+    const VariableEntity* expected_bool_read(const syntax::Expr* e,bool expected,bool promotion);
+    bool expected_direct_bool_constant(const VariableEntity* v,bool expected);
+    uint32_t consume_expected_assert_demands(const ClassInstantiation& frame,const syntax::StaticAssertDecl& decl,size_t begin);
+    bool consume_expected_valid_demand(const VariableEntity* v,const syntax::Expr& bound,size_t begin);
 	// Partial ordering's unique types, by index (see synthesized_type).
 	std::vector<const Type*> synthesized_;
 	std::vector<Candidate> candidates_;
@@ -3077,6 +3100,10 @@ private:
 	// The class and function template specializations declared so far,
 	// by template and (canonical) arguments; owned by the unit's analysis.
 	FlatMap<SpecializationKey, Entity*, SpecializationHash> specializations_;
+    // Only actual elaborated lone partial declarations with the exact
+    // void/own-type parameter shape; conflicting observation is a tombstone.
+    PointerMap void_forward_partial_sites_;
+    std::vector<const ClassEntity*> void_forward_partials_;
 	// Immutable concept definition + canonical arguments, within this
 	// target's unit. Definitions cannot be redeclared, so entries do not
 	// invalidate; explicit in-progress state detects recursive satisfaction.
@@ -3213,6 +3240,7 @@ private:
 	// call_naming_class), by call.
 	PointerMap naming_index_;
 	std::vector<const ClassEntity*> namings_;
+    OrdinaryModuleEvents* ordinary_module_=nullptr;
 };
 
 } // namespace sema

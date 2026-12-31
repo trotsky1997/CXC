@@ -34,7 +34,7 @@ bool collect_runs(const std::vector<std::uint8_t>& flags,
                 result.runs.clear();
                 return false;
             }
-            result.runs.emplace_back(begin, static_cast<std::uint32_t>(i + 1));
+            result.runs.push_back(PhysicalDecimalRun{begin, static_cast<std::uint32_t>(i + 1)});
             open = false;
         }
     }
@@ -62,8 +62,8 @@ Outcome<PhysicalDecimalRuns> physical_decimal_runs_cpu(const std::string& source
         }
         const std::size_t begin = i++;
         while (i < source.size() && physical_decimal_detail::decimal_byte(source[i])) ++i;
-        out.value.runs.emplace_back(static_cast<std::uint32_t>(begin),
-                                    static_cast<std::uint32_t>(i));
+        out.value.runs.push_back(PhysicalDecimalRun{static_cast<std::uint32_t>(begin),
+                                    static_cast<std::uint32_t>(i)});
     }
     return out;
 }

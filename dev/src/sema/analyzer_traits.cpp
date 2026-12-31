@@ -395,6 +395,17 @@ ExprFacts* Analyzer::builtin_trait(const syntax::BuiltinTraitExpr& expr, Scope* 
 	ExprFacts* facts = new_facts(expr, trait_result_type(expr.trait), ValueCategory::PRValue);
 	facts->value = value;
 	facts->flags |= kFolded;
+    if(semantic()&&expr.trait==GnuTrait::IsSame&&types.size()==2&&
+       types[0]->kind==TypeKind::Class&&types[1]->kind==TypeKind::Class&&
+       !types[0]->cv&&!types[1]->cv) {
+        const auto* a=ClassType(types[0]);const auto* b=ClassType(types[1]);
+        if(a&&b&&a->templ&&b->templ&&a->templ->role==TemplateRole::Specialization&&
+           b->templ->role==TemplateRole::Specialization&&!a->templ->dependent&&!b->templ->dependent&&
+           a->templ->pattern&&a->templ->pattern==b->templ->pattern)
+            graph_.class_identity_assertion_observations.remember_fold(&expr,types[0],types[1],facts->type,value);
+    }
+    if(semantic()&&expr.trait==GnuTrait::IsTriviallyCopyable&&types.size()==1&&!dependent_type(types[0]))
+        graph_.trivial_copy_observations.remember_fold(&expr,types[0],facts->type,value);
 	return facts;
 }
 
@@ -592,6 +603,17 @@ bool Analyzer::trait_constant(const syntax::BuiltinTraitExpr& expr, Scope* scope
 	if (!trait_value(expr.trait, types.data(), static_cast<uint32_t>(types.size()), expr.location, scope, result))
 		return false;
 	value = Constant{ result, trait_result_type(expr.trait) };
+    if(semantic()&&expr.trait==GnuTrait::IsSame&&types.size()==2&&
+       types[0]->kind==TypeKind::Class&&types[1]->kind==TypeKind::Class&&
+       !types[0]->cv&&!types[1]->cv) {
+        const auto* a=ClassType(types[0]);const auto* b=ClassType(types[1]);
+        if(a&&b&&a->templ&&b->templ&&a->templ->role==TemplateRole::Specialization&&
+           b->templ->role==TemplateRole::Specialization&&!a->templ->dependent&&!b->templ->dependent&&
+           a->templ->pattern&&a->templ->pattern==b->templ->pattern)
+            graph_.class_identity_assertion_observations.remember_fold(&expr,types[0],types[1],value.type,result);
+    }
+    if(semantic()&&expr.trait==GnuTrait::IsTriviallyCopyable&&types.size()==1)
+        graph_.trivial_copy_observations.remember_fold(&expr,types[0],value.type,result);
 	return true;
 }
 
@@ -1953,6 +1975,55 @@ syntax::Expr* Analyzer::declval_operand(const Type* type, uint32_t location, boo
 	return operand;
 }
 
+namespace {
+// A scalar default member expression may call a nontrivial function even
+// when it cannot throw. Inspect only the subexpressions that participate in
+// its initialization, not the operands of sizeof or an unused initializer.
+bool TrivialScalarInitializer(const syntax::Expr* expression, uint32_t depth)
+{
+    if(!expression)return true;
+    if(depth>256)return false;
+    const syntax::Expr* e=expression;
+    while(e->kind==syntax::ExprKind::Paren)e=static_cast<const syntax::ParenExpr*>(e)->inner;
+    if(e->facts&&((e->facts->flags&(kOperatorCall|kUserLiteral|kUserConverted))||
+                  (e->facts->conversion&&e->facts->conversion->constructor)))return false;
+    using Kind=syntax::ExprKind;
+    switch(e->kind) {
+    case Kind::Id: case Kind::Literal: case Kind::KeywordLiteral:
+    case Kind::Sizeof: case Kind::SizeofPack: case Kind::TypeTrait:
+    case Kind::Concept: case Kind::Requires:
+        return true;
+    case Kind::Member:
+        return TrivialScalarInitializer(static_cast<const syntax::MemberExpr*>(e)->base,depth+1);
+    case Kind::Cast:
+        return TrivialScalarInitializer(static_cast<const syntax::CastExpr*>(e)->operand,depth+1);
+    case Kind::Unary: case Kind::Postfix:
+        return TrivialScalarInitializer(static_cast<const syntax::UnaryExpr*>(e)->operand,depth+1);
+    case Kind::Binary: case Kind::Assign: {
+        const auto* b=static_cast<const syntax::BinaryExpr*>(e);
+        return TrivialScalarInitializer(b->left,depth+1)&&TrivialScalarInitializer(b->right,depth+1);
+    }
+    case Kind::Conditional: {
+        const auto* c=static_cast<const syntax::ConditionalExpr*>(e);
+        return TrivialScalarInitializer(c->condition,depth+1)&&
+               TrivialScalarInitializer(c->then_expr,depth+1)&&TrivialScalarInitializer(c->else_expr,depth+1);
+    }
+    case Kind::BracedInit:
+        for(const auto* item:static_cast<const syntax::BracedInitList*>(e)->elements)
+            if(!TrivialScalarInitializer(item,depth+1))return false;
+        return true;
+    case Kind::FunctionalCast: {
+        const auto* cast=static_cast<const syntax::FunctionalCastExpr*>(e);
+        if(!e->facts||!e->facts->type||!IsScalar(e->facts->type))return false;
+        for(const auto* item:cast->arguments)
+            if(!TrivialScalarInitializer(item,depth+1))return false;
+        return TrivialScalarInitializer(cast->braced,depth+1);
+    }
+    default:return false;
+    }
+}
+}
+
 bool Analyzer::trait_constructible(const Type* target, const Type* const* arguments, uint32_t count, uint32_t location,
 	Scope* scope, bool& nothrow, bool& trivial)
 {
@@ -1975,11 +2046,30 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		return false;
 	if (target->kind == TypeKind::Array)
 	{
-		// An array of known bound is value-initialized; nothing else
-		// initializes an array from parenthesized values in C++11.
-		if (target->bound == 0 || count != 0)
-			return false;
-		return trait_constructible(WithoutArrays(target), nullptr, 0, location, scope, nothrow, trivial);
+        // Preserve prior value-initialization and pre-C++20 behavior.
+        if(count==0)return target->bound!=0&&trait_constructible(WithoutArrays(target),nullptr,0,location,scope,nothrow,trivial);
+        if(!cxx20_)return false;
+        if(target->has_array_bound()&&count>target->bound)return false;
+        // C++20 [dcl.init.general] and [meta.unary.prop]: use the same
+        // actual scalar array copy-initializer as the local object. An
+        // unsupported potentially valid positive is not silently false.
+        if(!target->has_array_bound()||!target->bound||target->runtime_array()||!target->element||
+           target->element->kind!=TypeKind::Fundamental||!IsArithmetic(target->element))
+            error(location,"Native parenthesized array constructibility requires a known one-dimensional arithmetic scalar array");
+        if(target->bound>64)error(location,"Native parenthesized scalar array initialization exceeds bounded extent 64");
+        SmallList<syntax::Expr*,4> operands;
+        for(uint32_t i=0;i<count;++i)operands.push_back(declval_operand(arguments[i],location));
+        syntax::Initializer init=syntax::Initializer();init.kind=syntax::InitializerKind::Parenthesized;
+        init.location=location;init.arguments={operands.data(),static_cast<uint32_t>(operands.size())};
+        SoftSubstitution soft(*this);
+        ++unevaluated_;const uint32_t saved_throwing=potentially_throwing_;
+        BodyContext* saved=body_;BodyContext context=BodyContext();if(body_==nullptr)body_=&context;
+        const bool recognized=initialize_parenthesized_scalar_array(target,init,scope,location);
+        if(recognized&&!soft.failed())check_destruction(target,scope,location);
+        body_=saved;potentially_throwing_=saved_throwing;--unevaluated_;
+        // All selected arithmetic copies are genuine standard conversions;
+        // omitted elements are scalar value-initialized, no class operations.
+        return recognized&&!soft.failed();
 	}
 	if (target->is_reference() ? count != 1 : (ClassType(target) == nullptr && count > 1))
 		return false;
@@ -2008,7 +2098,7 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		BodyContext context = BodyContext();
 		if (body_ == nullptr)
 			body_ = &context;
-		constructor = initialize_object(target, init, scope, location);
+		constructor = initialize_object(target, init, scope, location,true);
 		if (target->is_reference())
 		{
 			const Conversion* binding = operands[0]->facts != nullptr ? operands[0]->facts->conversion : nullptr;
@@ -2035,6 +2125,24 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		for (uint32_t i = count; nothrow && constructor->default_arguments != nullptr && i < type->param_count; ++i)
 			nothrow = constructor->default_arguments[i] == nullptr || !may_throw(*constructor->default_arguments[i], 0);
 	}
+    if(entity&&init.parenthesized_aggregate) {
+        uint32_t ordinal=0;
+        for(const auto* member=entity->members;member;member=member->next) {
+            if(ordinal++<count)continue;
+            const auto* variable=static_cast<const VariableEntity*>(member->variable);
+            if(!variable->member_initializer) {
+                if(auto* object=ClassType(variable->type)) {
+                    const auto* selected=queried_default_constructor(object);
+                    if(!selected||selected->deleted)return false;
+                    nothrow=nothrow&&function_nothrow(selected);
+                    trivial=trivial&&selected->trivial;
+                }
+                continue;
+            }
+            nothrow=nothrow&&!variable->throwing_initializer;
+            trivial=trivial&&TrivialScalarInitializer(variable->member_initializer->expression,0);
+        }
+    }
 	// Nor does its destruction throw (as GCC and Clang count it).
 	const ClassEntity* destroyed_class = destroyed != nullptr ? ClassType(WithoutArrays(destroyed)) : nullptr;
 	if (destroyed_class != nullptr && destroyed_class->destructor != nullptr &&
@@ -2054,7 +2162,7 @@ bool Analyzer::trait_constructible(const Type* target, const Type* const* argume
 		const Conversion* conversion = operand->facts != nullptr ? operand->facts->conversion : nullptr;
 		if (conversion != nullptr && conversion->constructor != nullptr)
 		{
-			trivial = false;
+			trivial = trivial && init.parenthesized_aggregate && conversion->constructor->trivial;
 			nothrow = nothrow && function_nothrow(conversion->constructor);
 		}
 	}

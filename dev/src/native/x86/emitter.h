@@ -30,7 +30,12 @@ struct RuntimeSymbols
 	// The selector of the landing being dispatched, and the routine one
 	// catch clause calls (match the clause's type, then set the selector).
 	uint32_t eh_selector = 0;
-	uint32_t eh_catch = 0;
+    uint32_t eh_catch = 0;
+    // Only the Linux x64 Course object/link model supplies genuine STT_TLS.
+    bool eh_thread_local = false;
+    RM eh_address(uint32_t symbol) const {
+        return eh_thread_local ? RM::tls(symbol) : RM::rip(symbol, 0);
+    }
 	// The host model's _Unwind_Resume.
 	uint32_t unwind_resume = 0;
 	uint32_t i386_got = kNoLabel;

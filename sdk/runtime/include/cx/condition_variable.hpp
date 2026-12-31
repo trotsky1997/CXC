@@ -7,8 +7,13 @@
 #include <chrono>
 #include <type_traits>
 #include "condition_state.hpp"
+#ifdef CX_NATIVE_SELECTED_CONDITION
+#include <mutex>
+#include <stop_token>
+#else
 #include "mutex.hpp"
 #include "stop_token.hpp"
+#endif
 
 namespace std
 {
@@ -107,7 +112,7 @@ void sleep_on(wait_queue& queue, Lock& lock, const void* owner, wait_timer timer
 {
 	wait_node node;
 	if (!enqueue(queue, node, owner))
-		std::terminate();
+		::cx::detail::stop::fail_stop();
 	lock.unlock();
 	park(node, timer);
 	lock.lock();
@@ -160,7 +165,7 @@ class condition_variable
 	static mutex* owner(unique_lock<mutex>& lock)
 	{
 		if (!lock.owns_lock())
-			terminate();
+			::cx::detail::stop::fail_stop();
 		return lock.mutex();
 	}
 
@@ -211,12 +216,12 @@ class condition_variable_any
     template<class Lock>
     void stop_sleep(Lock& lock,const stop_token& token,cx::detail::wait_timer timer={}){
         cx::detail::wait_node pending;
-        if(!cx::detail::enqueue(queue_,pending,&queue_))terminate();
+        if(!cx::detail::enqueue(queue_,pending,&queue_))::cx::detail::stop::fail_stop();
         // Cover a stop request whose callback ran before this node was queued.
         if(token.stop_requested())notify_all();
         lock.unlock();cx::detail::park(pending,timer);
 #if defined(__cpp_exceptions)
-        try{lock.lock();}catch(...){terminate();}
+        try{lock.lock();}catch(...){::cx::detail::stop::fail_stop();}
 #else
         lock.lock();
 #endif
@@ -295,6 +300,7 @@ public:
     }
 };
 
+#ifndef CX_NATIVE_SELECTED_CONDITION
 inline void notify_all_at_thread_exit(condition_variable& cv, unique_lock<mutex> lock)
 {
 	if (!lock.owns_lock())
@@ -304,4 +310,5 @@ inline void notify_all_at_thread_exit(condition_variable& cv, unique_lock<mutex>
 		static_cast<condition_variable*>(condition)->notify_all();
 	}, &cv, lock.release());
 }
+#endif
 }

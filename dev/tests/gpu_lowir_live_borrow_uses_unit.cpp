@@ -1,4 +1,5 @@
 #include "gpu_compile/lowir_live_borrow_uses.hpp"
+#include "gpu_compile/live_alias_batch.hpp"
 
 #include <cassert>
 #include <vector>
@@ -18,6 +19,8 @@ struct Fixture {
 
     Fixture() {
         body.temps.resize(3);
+        body.temps[0].type = body.pointer_type();
+        body.temps[1].type = body.pointer_type();
         body.slots.resize(2);
         body.blocks.resize(1);
         body.instructions.resize(3);
@@ -51,6 +54,29 @@ struct Fixture {
         return analyze_lowir_live_borrow_uses(body, live, origins, facts, blocks);
     }
 };
+
+// Actual CPU pair planner must retain the exact prefix, even when the
+// cap bisects one pointer's candidates or is exhausted before its row.
+void bounded_pair_prefix() {
+    std::vector<LiveAliasPointer> pointers(2);
+    for (auto& pointer : pointers) {
+        pointer.point=7;pointer.origin=4;pointer.liveness=kAliasLiveAcross;
+    }
+    std::vector<LiveAliasEffect> effects(2);
+    for (auto& effect : effects) {
+        effect.point=7;effect.origin=4;effect.kind=AliasEffectKind::local_write;
+    }
+    for (std::uint64_t cap=0;cap<=5;++cap) {
+        const auto result=evaluate_live_alias_batch(pointers,effects,Device::cpu,cap);
+        assert(result && result.used==Device::cpu && result.value.total_candidates==4);
+        const auto expected=cap<4?cap:4;
+        assert(result.value.candidates.size()==expected && result.value.truncated==(cap<4));
+        for (std::uint64_t i=0;i<expected;++i) {
+            assert(result.value.candidates[i].pointer_index==i/2);
+            assert(result.value.candidates[i].effect_index==i%2);
+        }
+    }
+}
 
 void direct_write_reports_only_related_live_pointer() {
     Fixture f;
@@ -145,6 +171,7 @@ void incomplete_view_is_rejected() {
 } // namespace
 
 int main() {
+    bounded_pair_prefix();
     direct_write_reports_only_related_live_pointer();
     dead_pointer_is_not_reported();
     pointer_write_uses_origins();

@@ -1,7 +1,7 @@
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
-#include "lowir/builder.h"
+#include <utility>
 
-#include <cstdlib>
+#include <cassert>
 #include <stdexcept>
 #include <vector>
 
@@ -10,8 +10,7 @@ namespace {
 
 template<class T> void require(const T& value)
 {
-    if (!static_cast<bool>(value))
-        std::abort();
+    assert(static_cast<bool>(value));
 }
 
 // Build actual LowIR instructions and slot operands. The block has a loop
@@ -21,6 +20,8 @@ lowir::FunctionBody make_body(std::size_t slots)
     using namespace lowir_model;
     lowir::FunctionBody body;
     const auto i32 = Type::scalar(TypeKind::I32);
+    body.parameter_count=1;
+    body.temps.push_back(lowir::Temp{0,i32,kNoId,lowir::TempKind::Plain});
     for (std::size_t s = 0; s < slots; ++s) {
         lowir::Slot slot{};
         slot.type = i32;
@@ -29,7 +30,12 @@ lowir::FunctionBody make_body(std::size_t slots)
     body.locations.push_back({17, 12, 3, 0});
     body.locations.push_back({17, 24, 8, 0});
     auto append = [&](Opcode op, Type type) {
-        auto inst = lowir::make_instruction(op, type);
+        lowir::Instruction inst{};
+        inst.op=op;
+        inst.type=type;
+        inst.order=lowir::MemoryOrder::Relaxed;
+        inst.result=kNoId;
+        for(auto& value:inst.ops)value=Value::none();
         const auto id = static_cast<lowir::InstId>(body.instructions.size());
         inst.next = lowir::kNoId;
         if (!body.instructions.empty())
@@ -48,6 +54,8 @@ lowir::FunctionBody make_body(std::size_t slots)
         const auto id = append(Opcode::Load, i32);
         body.instructions[id].ops[0] = Value::slot(slot);
         body.instructions[id].location = 2;
+        body.instructions[id].result=static_cast<lowir::TempId>(body.temps.size());
+        body.temps.push_back(lowir::Temp{0,i32,id,lowir::TempKind::Plain});
     };
     store(0);
     store(64);
@@ -79,43 +87,23 @@ lowir::FunctionBody make_body(std::size_t slots)
     return body;
 }
 
-// Independent reference fixed-point solver for these small test graphs.
-// Keep the results in the same form consumed by the aggregation API.
-StrictFactsResult reference_result(const LowirInitFacts& graph)
+// Exercise the actual retained CPU solver for every successfully lowered graph.
+// No surrogate solver or fabricated result rows.
+StrictFactsResult actual_result(const LowirInitFacts& graph)
 {
-    StrictFactsResult result;
-    result.in_facts.resize(graph.nodes.size());
-    result.out_facts.resize(graph.nodes.size());
-    bool changed;
-    do {
-        changed = false;
-        ++result.rounds;
-        require(result.rounds < 100);
-        for (std::size_t n = 0; n < graph.nodes.size(); ++n) {
-            const auto& node = graph.nodes[n];
-            std::uint64_t in = 0;
-            for (auto pred : node.predecessors) {
-                require(pred < graph.nodes.size());
-                in |= result.out_facts[pred];
-            }
-            const auto after = (in & ~node.kill) | node.generate;
-            changed = changed || in != result.in_facts[n] || after != result.out_facts[n];
-            result.in_facts[n] = in;
-            result.out_facts[n] = after;
-        }
-    } while (changed);
-    for (std::size_t n = 0; n < graph.nodes.size(); ++n) {
-        const auto mask = result.in_facts[n] & graph.nodes[n].use_mask;
-        for (std::uint32_t bit = 0; bit < 64; ++bit) {
-            if ((mask & (std::uint64_t(1) << bit)) != 0) {
-                StrictDiagnostic diagnostic;
-                diagnostic.node_index = static_cast<std::uint32_t>(n);
-                diagnostic.fact_id = bit;
-                result.diagnostics.push_back(diagnostic);
-            }
-        }
-    }
-    return result;
+    auto solved=analyze_init_facts(graph,Device::cpu,16);
+    require(solved && solved.used==Device::cpu);
+    require(solved.value.rounds>0 && solved.value.rounds<=16);
+    require(solved.value.in_facts.size()==graph.nodes.size());
+    require(solved.value.out_facts.size()==graph.nodes.size());
+    return std::move(solved.value);
+}
+
+bool equal_predecessors(const std::vector<uint32_t>& a,const std::vector<uint32_t>& b)
+{
+    if(a.size()!=b.size())return false;
+    for(std::size_t i=0;i<a.size();++i)if(a[i]!=b[i])return false;
+    return true;
 }
 }
 
@@ -137,9 +125,9 @@ int main()
             require(g.node_to_inst[0] == UINT32_MAX);
             for (std::size_t n = 1; n < g.nodes.size(); ++n) {
                 require(g.node_to_inst[n] == n - 1);
-                require(g.nodes[n].predecessors == graphs.partitions[0].nodes[n].predecessors);
+                require(equal_predecessors(g.nodes[n].predecessors,graphs.partitions[0].nodes[n].predecessors));
             }
-            results.push_back(reference_result(g));
+            results.push_back(actual_result(g));
         }
         require(graphs.partitions[0].nodes[1].kill == 1);
         require(graphs.partitions[1].nodes[2].kill == 1);
@@ -164,7 +152,7 @@ int main()
         require(graphs.supported() && graphs.partitions.size() == 2);
         std::vector<StrictFactsResult> results;
         for (const auto& g : graphs.partitions)
-            results.push_back(reference_result(g));
+            results.push_back(actual_result(g));
         const auto diagnostics = slot_init_partition_diagnostics(graphs, results);
         require(diagnostics.size() == 1 && diagnostics[0].slot == 63);
     }

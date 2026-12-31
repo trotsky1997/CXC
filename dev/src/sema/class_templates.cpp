@@ -1,4 +1,5 @@
 #include "sema/template_packs.h"
+#include "sema/template_target.h"
 
 #include <algorithm>
 #include <cstring>
@@ -237,6 +238,7 @@ TemplateHead* Analyzer::template_head(
 	head->argument_defaults = nullptr;
 	head->shape = nullptr;
 	head->deduction_origins = nullptr;
+	head->target = TemplateTarget::Type;
 	head->trailing_pack = head->count != 0 && parameters.back()->pack ? head->count - 1 : head->count;
 	head->ordinal = definition_point();
 	if (cxx20_ && (HasTypeConstraints(list) || (current_template_constraint() != nullptr && &list == template_list_)))
@@ -1007,6 +1009,12 @@ const Type* Analyzer::matched_template_element(const TemplateParameterEntity* pa
 			error(location, "a template template-parameter's argument that is no template");
 		return nullptr;
 	}
+	if (ParameterTarget(parameter) != ArgumentTarget(element))
+	{
+		if (fatal)
+			error(location, "a template argument of the wrong template kind");
+		return nullptr;
+	}
 	if (argument->kind == TypeKind::Expansion)
 		return argument;
 	const TemplateHead* own = TemplateHeadOf(argument);
@@ -1451,6 +1459,65 @@ bool Analyzer::own_arguments(const TemplateHead* head, const Type* const* canoni
 			return false;
 	}
 	return true;
+}
+
+const ClassEntity* Analyzer::existing_unary_class_specialization(const ClassEntity* primary,const Type* argument)
+{
+    if(!primary||!argument||!argument->canonical)return nullptr;
+    const Type* canonical=argument->canonical;
+    const SpecializationKey key{primary,&canonical,1};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
+}
+
+const ClassEntity* Analyzer::existing_binary_class_specialization(const ClassEntity* primary,const Type* first,const Type* second)
+{
+    const auto* head=primary&&primary->templ?primary->templ->head:nullptr;
+    if(!head||head->count!=2||!head->parameters||head->trailing_pack!=2||
+       !head->parameters[0]||!head->parameters[1]||head->parameters[0]->non_type||head->parameters[1]->non_type||
+       head->parameters[0]->template_template||head->parameters[1]->template_template||
+       !first||!first->canonical||!second||!second->canonical)return nullptr;
+    const Type* canonical[2]={first->canonical,second->canonical};
+    const SpecializationKey key{primary,canonical,2};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
+}
+
+const ClassEntity* Analyzer::observed_void_forward_partial(const syntax::Name* name) const
+{
+    if(!name)return nullptr;
+    const auto i=void_forward_partial_sites_.find(name);
+    return i==PointerMap::kMissing?nullptr:void_forward_partials_[i];
+}
+
+bool Analyzer::no_existing_void_first_class_specialization(const ClassEntity* primary) const
+{
+    if(!primary||!primary->templ||primary->templ->role!=TemplateRole::Template)return false;
+    // All actual cached keys for this primary, including incomplete,
+    // explicitly specialized or dependent requests. A void-first key
+    // conservatively blocks the inert forward-declaration rule.
+    return specializations_.visit_bounded(262144,[&](const SpecializationKey& key,Entity* const& entity) {
+        if(key.primary!=primary)return true;
+        if(!entity||entity->kind!=EntityKind::Class||key.count!=2||!key.arguments||!key.arguments[0]||
+           !key.arguments[0]->canonical)return false;
+        const auto* cl=static_cast<const ClassEntity*>(entity);
+        const auto* f=cl->templ;
+        if(!f||f->pattern!=primary||f->role!=TemplateRole::Specialization||f->argument_count!=2||
+           !f->arguments||f->arguments[0]!=key.arguments[0]||f->arguments[1]!=key.arguments[1])return false;
+        return !IsVoid(key.arguments[0]);
+    });
+}
+
+const ClassEntity* Analyzer::existing_bool_selector_specialization(const ClassEntity* primary,const Type* boolean,const Type* yes,const Type* no)
+{
+    if(!primary||!primary->templ||!primary->templ->head||primary->templ->head->count!=3||
+       !boolean||!boolean->canonical||boolean->kind!=TypeKind::Value||boolean->entity||boolean->bound>1||
+       !boolean->element||boolean->element->kind!=TypeKind::Fundamental||boolean->element->fundamental!=FundamentalType::Bool||
+       !yes||!yes->canonical||!no||!no->canonical)return nullptr;
+    const Type* canonical[3]={boolean->canonical,yes->canonical,no->canonical};
+    const SpecializationKey key{primary,canonical,3};
+    auto* found=specializations_.find(key);
+    return found&&*found&&(*found)->kind==EntityKind::Class?static_cast<const ClassEntity*>(*found):nullptr;
 }
 
 ClassEntity* Analyzer::class_specialization(
@@ -2271,6 +2338,20 @@ void Analyzer::bind_argument(Scope* frame, Binding* binding, const Type* argumen
 	if (parameter->pack && argument != nullptr && argument->kind == TypeKind::Pack)
 	{
 		bind_pack(frame, parameter, argument, element);
+		return;
+	}
+	// A non-type template argument binds the real declaration in the
+	// substitution frame so concept satisfaction and variable template
+	// specialization follow their normal lookup and instantiation rules.
+	if (argument && argument->kind == TypeKind::Template && ParameterTarget(parameter) != TemplateTarget::Type)
+	{
+		if (ArgumentTarget(argument) != ParameterTarget(parameter))
+			error(0, "a template binding of the wrong template kind");
+		const auto kind = ParameterTarget(parameter) == TemplateTarget::Concept
+			? BindingKind::Concept : BindingKind::Variable;
+		Binding* actual = new_binding(kind, parameter->name, argument->entity, argument->entity->type);
+		actual->hidden = true;
+		declare_in(frame, actual);
 		return;
 	}
 	Binding* alias = parameter->value_type != nullptr
@@ -3312,12 +3393,14 @@ void Analyzer::link_declared_member_patterns(const FunctionEntity* function)
 	const FunctionEntity* member = function->primary != nullptr ? function->primary : function;
 	if (PatternOf(member) != nullptr || member->primary != nullptr)
 		return;
-	for (auto i = class_instantiations_.rbegin(); i != class_instantiations_.rend(); ++i)
+	for (size_t i = class_instantiations_.size(); i-- > 0;)
 	{
-		if (i->entity->scope != member->owner)
+		const auto& frame = class_instantiations_[i];
+		if (frame.entity->scope != member->owner)
 			continue;
-		link_member_patterns(*i->pattern, *i->copy, i->linked, i->declared);
-		i->linked = std::max(i->linked, i->declared);
+		link_member_patterns(*frame.pattern, *frame.copy, frame.linked, frame.declared);
+		auto& current = class_instantiations_[i];
+		current.linked = std::max(current.linked, current.declared);
 		return;
 	}
 }

@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "regex_constants.hpp"
+#if defined(CX_RT_NATIVE_REGEX)
+#include <memory>
+#include <vector>
+#include <iterator>
+#include <algorithm>
+#include <compare>
+#include <type_traits>
+#include <utility>
+#else
 #include "memory.hpp"
+#endif
 #include <expected>
 #include <limits>
 

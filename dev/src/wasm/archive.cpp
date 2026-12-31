@@ -3,7 +3,11 @@
 #include "support/archive.h"
 #include <algorithm>
 #include <fstream>
+#if __STDC_HOSTED__
 #include <sys/stat.h>
+#else
+#include <cx/filesystem_path_native.hpp>
+#endif
 #include "support/path_identity.h"
 
 namespace wasm {
@@ -36,9 +40,16 @@ Bytes read_link_file(const std::string& path)
 	if (!file)
 		throw WasmError("cannot read Wasm link input: " + path);
 	Bytes bytes;
+#if __STDC_HOSTED__
 	struct stat status;
 	if (::stat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode) && status.st_size > 0)
 		bytes.data.reserve(static_cast<size_t>(status.st_size));
+#else
+	cx_fs_info status{};
+	if (cx_fs_status(path.c_str(), path.size(), true, &status) == 0 &&
+		status.type == CX_FS_REGULAR && status.size > 0)
+		bytes.data.reserve(static_cast<size_t>(status.size));
+#endif
 	char chunk[65536];
 	while (file)
 	{

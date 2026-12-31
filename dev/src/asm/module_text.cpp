@@ -1,4 +1,5 @@
 #include "asm/module_text.h"
+#include <utility>
 
 #include <algorithm>
 #include <cctype>

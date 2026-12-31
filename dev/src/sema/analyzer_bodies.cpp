@@ -1,4 +1,5 @@
 #include "sema/analyzer.h"
+#include "sema/template_target.h"
 
 #include <algorithm>
 #include <cstring>
@@ -232,6 +233,8 @@ bool Analyzer::function_body(FunctionEntity* function, const Type* type, const s
 	const bool coroutine = body.body != nullptr && (body.body->function_body_syntax & syntax::kCoroutineOperation) != 0;
 	if (semantic() && coroutine)
 	{
+		if (function->contracts)
+			error(body_location, "contracted coroutines are not supported");
 		if (lambda != nullptr && !lambda->expr->is_constexpr && !lambda->expr->is_consteval)
 		{
 			function->is_constexpr = false;
@@ -649,7 +652,17 @@ void Analyzer::scoped_statement(const syntax::Stmt& stmt, Scope* scope, BodyCont
 	case syntax::StmtKind::Compound:
 		return compound(static_cast<const syntax::CompoundStmt&>(stmt), scope, false);
 	case syntax::StmtKind::Expression:
-		return expression(static_cast<const syntax::ExpressionStmt&>(stmt).expression, scope);
+	{
+		const auto& statement = static_cast<const syntax::ExpressionStmt&>(stmt);
+		if (!statement.contract_assertion || !body || body->pattern)
+			return expression(statement.expression, scope);
+		const bool saved = body->contract_predicate;
+		body->contract_predicate = true;
+		if (deferrable_expression(statement.expression, scope))
+			convert_to_bool(*statement.expression);
+		body->contract_predicate = saved;
+		return;
+	}
 	case syntax::StmtKind::Asm:
 		if (body != nullptr && body->lambda != nullptr)
 			body->constexpr_lambda_ineligible = true;
@@ -1539,6 +1552,24 @@ const Binding* Analyzer::check_id_expression(
 	const syntax::NameComponent& last = name.last();
 	if (last.kind != syntax::NameComponentKind::Identifier)
 		return nullptr;
+	// V<T> with a variable template parameter V has neither storage nor
+	// a known value type before substitution. Check the inner template
+	// head now, then resolve the real variable in each instantiation.
+	if (template_depth_ != 0 && cxx_edition_ >= 26 && !name.qualified() && last.has_arguments)
+	{
+		const LookupResult found = unqualified(scope, last.identifier, LookupFilter::Ordinary);
+		const TemplateHead* head = found.found() && !found.ambiguous
+			? TargetHead(found.binding, TemplateTarget::Variable) : nullptr;
+		if (head)
+		{
+			TypeList given, matched;
+			if (!template_arguments(last, scope, given, head) ||
+				!match_template_arguments(head, given.data(), static_cast<uint32_t>(given.size()), matched, false, name.location))
+				substitution_error(name.location, "a variable template parameter requires matching arguments");
+			names_.note_dependent_use();
+			return nullptr;
+		}
+	}
 	LookupResult result = LookupResult();
 	if (!name.qualified() && !last.has_arguments)
 	{
@@ -1933,7 +1964,8 @@ void Analyzer::expression(const syntax::Expr* expr, Scope* scope, bool expanded)
 	// An instantiation's cloner can replace a singleton pack by one
 	// element. Validate the complete expression before that replacement
 	// so a missing expansion cannot become an ordinary call (14.5.3p5).
-	if (!expanded && template_depth_ != 0 && semantic() && scope->has_parameter_packs &&
+	if (!expanded && !(capture_scan_ && capture_scan_->scanning_expansion) &&
+        template_depth_ != 0 && semantic() && scope->has_parameter_packs &&
 		expression_packs(*expr, scope) != nullptr)
 		error(expr->location, "an expression names an unexpanded parameter pack");
 	expression_walk(expr, scope);
@@ -2242,7 +2274,18 @@ void Analyzer::expression_names(const syntax::Expr& expr, Scope* scope, bool une
 		// A lambda's body is outside PA6's statement slice, but a templated
 		// lambda's walk sees the names it uses (scan_nested_lambda).
 		if (capture_scan_ != nullptr && !unevaluated)
+        {
+            // The outer expression's pack walk already accounts for
+            // references in this lambda. Its individual statements are
+            // patterns until the enclosing expansion substitutes them.
+            struct Restore {
+                bool& flag;
+                bool saved;
+                ~Restore() { flag=saved; }
+            } restore{capture_scan_->scanning_expansion,capture_scan_->scanning_expansion};
+            capture_scan_->scanning_expansion |= pack_pattern;
 			scan_nested_lambda(static_cast<const syntax::LambdaExpr&>(expr), scope);
+        }
 		return;
 	default:
 		// Literals, `this` (which a templated lambda's capture-default

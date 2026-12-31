@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef CX_NATIVE_SELECTED_ISTREAM
+#include <ostream>
+#include <charconv>
+#include <cx/float_parse.hpp>
+#else
 #include "ostream.hpp"
 #include "float_parse.hpp"
+#endif
+#include "stream_value_ops.hpp"
 namespace cx::detail::streams {
 template<class C> bool space(C c)noexcept{return c==C(' ')||c==C('\t')||c==C('\n')||c==C('\r')||c==C('\f')||c==C('\v');}
 }
@@ -16,7 +23,11 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
 #endif
     }
     char ascii(typename Traits::int_type value)const{return Traits::eq_int_type(value,Traits::eof())?'\0':this->narrow(Traits::to_char_type(value),'\0');}
+#ifdef CX_NATIVE_SELECTED_ISTREAM
+    bool whitespace(C value)const{return cx::detail::streams::space(value);}
+#else
     bool whitespace(C value)const{return use_facet<ctype<C>>(this->getloc()).is(ctype_base::space,value);}
+#endif
     void ended(ios_base::iostate state){this->setstate(this->rdbuf()&&this->rdbuf()->__io_failed()?ios_base::badbit:state);}
     template<class I> basic_istream& integer(I& output,bool* entered=nullptr){
         sentry gate(*this);if(!gate)return *this;
@@ -24,10 +35,12 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
         guarded([&]{
             using U=make_unsigned_t<I>;
             auto* buffer=this->rdbuf();auto peek=[&]{return ascii(buffer->sgetc());};
+#ifndef CX_NATIVE_SELECTED_ISTREAM
             const auto selected=this->getloc();const auto& punctuation=use_facet<numpunct<C>>(selected);
             const auto grouping=punctuation.grouping();const auto separator=punctuation.thousands_sep();
             const bool grouped=cx::detail::locales::grouping_enabled(grouping);
             vector<size_t> groups;
+#endif
             bool negative=false,any=false,overflow=false;
             auto character=peek();if(character=='-'||character=='+'){negative=character=='-';buffer->sbumpc();}
             const auto flags=this->flags()&ios_base::basefield;
@@ -42,10 +55,12 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
             const U limit=is_signed_v<I>?(negative?U(0)-U(numeric_limits<I>::min()):U(numeric_limits<I>::max())):numeric_limits<U>::max();
             U value=0;
             while(true){
+#ifndef CX_NATIVE_SELECTED_ISTREAM
                 auto next=buffer->sgetc();
                 if(grouped&&!Traits::eq_int_type(next,Traits::eof())&&Traits::eq(Traits::to_char_type(next),separator)){
                     groups.push_back(group_size);group_size=0;buffer->sbumpc();continue;
                 }
+#endif
                 const char c=peek();const unsigned digit=c>='0'&&c<='9'?unsigned(c-'0'):c>='a'&&c<='f'?unsigned(c-'a'+10):c>='A'&&c<='F'?unsigned(c-'A'+10):36u;
                 if(digit>=unsigned(base))break;
                 any=true;++group_size;buffer->sbumpc();
@@ -57,7 +72,9 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
             else if(overflow){output=negative&&is_signed_v<I>?numeric_limits<I>::min():numeric_limits<I>::max();this->setstate(ios_base::failbit);}
             else if constexpr(is_signed_v<I>){output=negative?(value>U(numeric_limits<I>::max())?numeric_limits<I>::min():I(-static_cast<I>(value))):static_cast<I>(value);}
             else output=negative?U(0)-value:value;
+#ifndef CX_NATIVE_SELECTED_ISTREAM
             if(!groups.empty()){groups.push_back(group_size);if(!cx::detail::locales::valid_grouping(groups,grouping))this->setstate(ios_base::failbit);}
+#endif
             return true;
         },false);return *this;
     }
@@ -65,10 +82,15 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
         sentry gate(*this);if(!gate)return *this;
         guarded([&]{
             auto* buffer=this->rdbuf();auto peek=[&]{return ascii(buffer->sgetc());};
+#ifndef CX_NATIVE_SELECTED_ISTREAM
             const auto selected=this->getloc();const auto& punctuation=use_facet<numpunct<C>>(selected);
             const auto decimal=punctuation.decimal_point(),separator=punctuation.thousands_sep();
             const auto grouping=punctuation.grouping();const bool grouped=cx::detail::locales::grouping_enabled(grouping);
-            vector<size_t> groups;size_t group_size=0;
+            vector<size_t> groups;
+#else
+            const C decimal=C('.');
+#endif
+            size_t group_size=0;
             string token;auto c=peek();if(c=='-'||c=='+'){buffer->sbumpc();if(c=='-')token.push_back(c);}
             bool any=false,hexadecimal=false;
             if(peek()=='0'){
@@ -82,14 +104,19 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
             };
             auto digits=[&]{while(digit(peek())){any=true;token.push_back(peek());buffer->sbumpc();}};
             while(true){
+#ifndef CX_NATIVE_SELECTED_ISTREAM
                 auto next=buffer->sgetc();
                 if(grouped&&!Traits::eq_int_type(next,Traits::eof())&&Traits::eq(Traits::to_char_type(next),separator)){
                     groups.push_back(group_size);group_size=0;buffer->sbumpc();continue;
                 }
+#endif
                 if(!digit(peek()))break;
                 any=true;++group_size;token.push_back(peek());buffer->sbumpc();
             }
-            bool grouping_ok=true;if(!groups.empty()){groups.push_back(group_size);grouping_ok=cx::detail::locales::valid_grouping(groups,grouping);}
+            bool grouping_ok=true;
+#ifndef CX_NATIVE_SELECTED_ISTREAM
+            if(!groups.empty()){groups.push_back(group_size);grouping_ok=cx::detail::locales::valid_grouping(groups,grouping);}
+#endif
             auto next=buffer->sgetc();if(!Traits::eq_int_type(next,Traits::eof())&&Traits::eq(Traits::to_char_type(next),decimal)){token.push_back('.');buffer->sbumpc();digits();}
             bool exponent_valid=true;
             if(any&&(hexadecimal?(peek()=='p'||peek()=='P'):(peek()=='e'||peek()=='E'))){
@@ -156,10 +183,10 @@ template<class C,class Traits> class basic_istream : virtual public basic_ios<C,
     }
 protected:
     basic_istream()=default;
-    basic_istream(basic_istream&& other):count_(std::exchange(other.count_,0)){this->move(other);}
-    void swap(basic_istream& other)noexcept{basic_ios<C,Traits>::swap(other);std::swap(count_,other.count_);}
-    void __take_count(basic_istream& other)noexcept{count_=std::exchange(other.count_,0);}
-    void __swap_count(basic_istream& other)noexcept{std::swap(count_,other.count_);}
+    basic_istream(basic_istream&& other):count_(::cx::detail::streams::replace_value(other.count_,0)){this->move(other);}
+    void swap(basic_istream& other)noexcept{basic_ios<C,Traits>::swap(other);::cx::detail::streams::swap_value(count_,other.count_);}
+    void __take_count(basic_istream& other)noexcept{count_=::cx::detail::streams::replace_value(other.count_,0);}
+    void __swap_count(basic_istream& other)noexcept{::cx::detail::streams::swap_value(count_,other.count_);}
 public:
     using char_type=C;using traits_type=Traits;using int_type=typename Traits::int_type;
     using pos_type=typename Traits::pos_type;using off_type=typename Traits::off_type;
@@ -198,8 +225,13 @@ public:
         if(!(this->flags()&ios_base::boolalpha)){long long number=0;bool entered=false;integer(number,&entered);if(entered){value=number!=0;if(number!=0&&number!=1)this->setstate(ios_base::failbit);}return *this;}
         sentry gate(*this);if(!gate)return *this;
         guarded([&]{
-            auto* buffer=this->rdbuf();const auto selected=this->getloc();const auto& punctuation=use_facet<numpunct<C>>(selected);
+            auto* buffer=this->rdbuf();
+#ifdef CX_NATIVE_SELECTED_ISTREAM
+            const string_view yes="true",no="false";
+#else
+            const auto selected=this->getloc();const auto& punctuation=use_facet<numpunct<C>>(selected);
             const auto yes=punctuation.truename(),no=punctuation.falsename();
+#endif
             bool possible_yes=true,possible_no=true,success=false;size_t position=0;value=false;
             for(;;){
                 const bool complete_yes=possible_yes&&position==yes.size(),complete_no=possible_no&&position==no.size();
@@ -226,7 +258,7 @@ public:
     basic_istream& get(C& character){auto c=get();if(!Traits::eq_int_type(c,Traits::eof()))character=Traits::to_char_type(c);return *this;}
     basic_istream& get(C* destination,streamsize capacity,C delimiter){return characters(destination,capacity,delimiter,false);}
     basic_istream& get(C* destination,streamsize capacity){return get(destination,capacity,this->widen('\n'));}
-    basic_istream& get(basic_streambuf<C,Traits>& destination,C delimiter){return transfer(std::addressof(destination),true,delimiter,true);}
+    basic_istream& get(basic_streambuf<C,Traits>& destination,C delimiter){return transfer(__builtin_addressof(destination),true,delimiter,true);}
     basic_istream& get(basic_streambuf<C,Traits>& destination){return get(destination,this->widen('\n'));}
     basic_istream& getline(C* destination,streamsize capacity,C delimiter){return characters(destination,capacity,delimiter,true);}
     basic_istream& getline(C* destination,streamsize capacity){return getline(destination,capacity,this->widen('\n'));}

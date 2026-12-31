@@ -1,4 +1,6 @@
 #include "syntax/ast_printer.h"
+#include "syntax/ast.h"
+#include "support/dump_output.h"
 
 #include "lex/identifier_table.h"
 #include "syntax/ast_render.h"
@@ -67,8 +69,9 @@ const size_t kFlushThreshold = 1 << 16;
 class AstDumper
 {
 public:
-	explicit AstDumper(std::ostream& stream) : stream_(stream), depth_(0) {}
-	~AstDumper() { flush(); }
+	explicit AstDumper(cxc::support::DumpOutput& stream,cxc::support::DumpIndent indent)
+		: stream_(stream,indent), depth_(0) {}
+	bool finish() { flush(); return stream_.finish(); }
 
 	void unit(const TranslationUnit& unit);
 
@@ -112,11 +115,11 @@ private:
 
 	void flush()
 	{
-		stream_.write(out_.data(), static_cast<std::streamsize>(out_.size()));
+		stream_.write(out_.data(),out_.size());
 		out_.clear();
 	}
 
-	std::ostream& stream_;
+	cxc::support::PhysicalDumpLines stream_;
 	std::string out_;
 	unsigned depth_;
 	// Chain nodes whose left operand is being printed (see expression).
@@ -663,6 +666,14 @@ void AstDumper::declarator_suffix(const DeclaratorSuffix& suffix)
 			type_id(*qualifier.trailing);
 			close();
 			break;
+		case FunctionQualifierKind::Precondition:
+		case FunctionQualifierKind::Postcondition:
+			open(qualifier.kind == FunctionQualifierKind::Precondition ? "precondition" : "postcondition");
+			if (qualifier.virt != nullptr)
+				line("result-binding", "TT_IDENTIFIER:" + Spelling(qualifier.virt));
+			expression(*qualifier.noexcept_operand);
+			close();
+			break;
 		case FunctionQualifierKind::Requires:
 			open("requires-clause");
 			expression(*qualifier.noexcept_operand);
@@ -806,7 +817,7 @@ void AstDumper::statement(const Stmt& stmt)
 		close();
 		break;
 	case StmtKind::Expression:
-		open("expression-statement");
+		open(static_cast<const ExpressionStmt&>(stmt).contract_assertion ? "contract-assertion" : "expression-statement");
 		if (static_cast<const ExpressionStmt&>(stmt).expression != nullptr)
 			expression(*static_cast<const ExpressionStmt&>(stmt).expression);
 		close();
@@ -1418,9 +1429,11 @@ void AstDumper::operand(const Expr& expr)
 
 } // namespace
 
-void PrintTranslationUnit(const TranslationUnit& unit, std::ostream& out)
+bool PrintTranslationUnit(const TranslationUnit& unit,cxc::support::DumpOutput& out,cxc::support::DumpIndent indent)
 {
-	AstDumper(out).unit(unit);
+	AstDumper dumper(out,indent);
+	dumper.unit(unit);
+	return dumper.finish();
 }
 
 } // namespace syntax

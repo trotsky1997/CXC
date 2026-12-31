@@ -7,5 +7,47 @@ using ::size_t;
 using ::ptrdiff_t;
 using ::max_align_t;
 using nullptr_t = decltype(nullptr);
+
+#if __cplusplus >= 201703L
+enum class byte : unsigned char {};
+namespace selected_byte_detail {
+template<class Integer,class Result,bool Integral=__is_integral(Integer)> struct enabled {};
+template<class Integer,class Result> struct enabled<Integer,Result,true> { using type=Result; };
+template<class Integer,class Result> using result=typename enabled<Integer,Result>::type;
+}
+template<class Integer>
+constexpr selected_byte_detail::result<Integer,Integer> to_integer(byte value) noexcept {
+    return static_cast<Integer>(value);
+}
+template<class Integer>
+constexpr selected_byte_detail::result<Integer,byte> operator<<(byte value,Integer shift) noexcept {
+    return static_cast<byte>(static_cast<unsigned int>(value)<<shift);
+}
+template<class Integer>
+constexpr selected_byte_detail::result<Integer,byte> operator>>(byte value,Integer shift) noexcept {
+    return static_cast<byte>(static_cast<unsigned int>(value)>>shift);
+}
+template<class Integer>
+constexpr selected_byte_detail::result<Integer,byte&> operator<<=(byte& value,Integer shift) noexcept {
+    return value=value<<shift;
+}
+template<class Integer>
+constexpr selected_byte_detail::result<Integer,byte&> operator>>=(byte& value,Integer shift) noexcept {
+    return value=value>>shift;
+}
+constexpr byte operator|(byte a,byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned int>(a)|static_cast<unsigned int>(b));
+}
+constexpr byte operator&(byte a,byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned int>(a)&static_cast<unsigned int>(b));
+}
+constexpr byte operator^(byte a,byte b) noexcept {
+    return static_cast<byte>(static_cast<unsigned int>(a)^static_cast<unsigned int>(b));
+}
+constexpr byte operator~(byte value) noexcept { return static_cast<byte>(~static_cast<unsigned int>(value)); }
+constexpr byte& operator|=(byte& a,byte b) noexcept { return a=a|b; }
+constexpr byte& operator&=(byte& a,byte b) noexcept { return a=a&b; }
+constexpr byte& operator^=(byte& a,byte b) noexcept { return a=a^b; }
+#endif
 }
 #endif
