@@ -146,6 +146,9 @@ public:
 	int32_t label_position(uint32_t label) const { return label_pos_[label]; }
 	// Patches every label reference; false if a label is unbound.
 	bool resolve_labels();
+	// x86-64 rel32 sites in emission order, with cumulative bytes saved.
+	// A false result requires discarding this pass and re-encoding.
+	bool compact_branches(const std::vector<int32_t>& sites, const std::vector<int64_t>& saved);
 	bool record_label_references(std::vector<CodeLabelReference>& output) const;
 	void reset_labels();
 

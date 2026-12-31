@@ -436,9 +436,7 @@ void FunctionSelector::prepass_block(uint32_t b)
 	int32_t next_early[32];
 	for (unsigned r = 0; r < 32; ++r)
 		next_clobber[r] = next_early[r] = INT_MAX;
-	block_insts_.clear();
-	for (lowir::InstId i = body.blocks[blocks_[b].id].first; i != kNoId; i = body.instructions[i].next)
-		block_insts_.push_back(i);
+	const BlockInfo& block = blocks_[b];
 	// The registers some instruction below clobbered (the others still
 	// hold INT_MAX).
 	uint32_t touched = 0;
@@ -465,7 +463,7 @@ void FunctionSelector::prepass_block(uint32_t b)
 	// loads rcx first) or a divide's dividend (which loads rax first): that
 	// early clobber is the value's own load, so it may be computed there.
 	std::vector<std::pair<uint32_t, int32_t>> counts, dividends;
-	for (size_t k = block_insts_.size(); k-- > 0;)
+	for (uint32_t k = block.first + block.count; k-- > block.first;)
 	{
 		const uint32_t id = block_insts_[k];
 		if (!live(id))
@@ -630,7 +628,8 @@ void FunctionSelector::retained_uses(uint32_t b, const int32_t* first_clobber, c
 				last[slot] = pos;
 		}
 	};
-	for (size_t k = 0; k < block_insts_.size(); ++k)
+	const BlockInfo& block = blocks_[b];
+	for (uint32_t k = block.first; k < block.first + block.count; ++k)
 	{
 		const uint32_t id = block_insts_[k];
 		const Instruction& inst = body.instructions[id];

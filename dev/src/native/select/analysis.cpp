@@ -46,6 +46,7 @@ void FunctionSelector::reset(lowir::SymbolId symbol, Function& out)
 	out.symbol = symbol;
 	const lowir::FunctionBody& body = *body_;
 	blocks_.assign(body.layout.size(), BlockInfo());
+	block_insts_.clear();
 	layout_of_.assign(body.blocks.size(), kNoId);
 	succ_first_.assign(body.layout.size() + 1, 0);
 	succs_.clear();
@@ -206,8 +207,14 @@ void FunctionSelector::build_cfg()
 	{
 		if (!blocks_[b].reachable)
 			continue;
+		// Materialize each reachable list just once. Selection preserves
+		// the LowIR instruction order even when it prunes a host EH block.
+		blocks_[b].first = static_cast<uint32_t>(block_insts_.size());
 		for (lowir::InstId i = body.blocks[blocks_[b].id].first; i != kNoId; i = body.instructions[i].next)
+		{
 			marks_[i] |= IM_REACHABLE;
+			block_insts_.push_back(i);
+		}
 	}
 	reachable_preds();
 }
@@ -882,9 +889,9 @@ void FunctionSelector::resolve_aliases()
 			? static_cast<int>(literal(v).low)
 			: -1;
 	};
-	for_each_inst([&](uint32_t id, uint32_t) {
+	auto classify = [&](uint32_t id, uint32_t) {
 		const Instruction& inst = body.instructions[id];
-		if (level_ < 1 || (marks_[id] & IM_DEAD) || inst.result == kNoId || !inst.type.is_integer() ||
+		if ((marks_[id] & IM_DEAD) || inst.result == kNoId || !inst.type.is_integer() ||
 			inst.type.kind() == TypeKind::I128)
 			return;
 		const TypeKind kind = inst.type.kind();
@@ -983,7 +990,9 @@ void FunctionSelector::resolve_aliases()
 			r = 64;
 		fits_[inst.result] = static_cast<uint8_t>(r);
 		done[inst.result] = 1;
-	});
+	};
+	if (level_ >= 1)
+		for_each_inst(classify);
 	find_low_reads();
 	// Whether one operand reads the temporary, counted the first time it is
 	// asked (only a function with the magnitude idiom asks).
@@ -1408,10 +1417,8 @@ void FunctionSelector::eliminate_dead()
 	{
 		if (!blocks_[b].reachable)
 			continue;
-		block_insts_.clear();
-		for (lowir::InstId i = body.blocks[blocks_[b].id].first; i != kNoId; i = body.instructions[i].next)
-			block_insts_.push_back(i);
-		for (size_t k = block_insts_.size(); k-- > 0;)
+		const BlockInfo& block = blocks_[b];
+		for (uint32_t k = block.first + block.count; k-- > block.first;)
 		{
 			const uint32_t i = block_insts_[k];
 			const Instruction& inst = body.instructions[i];

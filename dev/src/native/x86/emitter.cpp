@@ -484,7 +484,7 @@ void FunctionEmitter::emit(const Function& function)
 	branch_conditional_.clear();
 	relax_pass_ = false;
 	encode(function);
-	// The second encode: branch length is the only encoding that depends on
+	// Branch relaxation: branch length is the only encoding that depends on
 	// position (the tables' padding follows the code), so a layout's offsets
 	// are the first encode's less the bytes the branches already short
 	// before them save. With the branches laid out (O1+) or a loop head to
@@ -519,10 +519,18 @@ void FunctionEmitter::emit(const Function& function)
 				short_[i] = shortened = true;
         }
     }
-	if (shortened || !loop_heads_.empty())
+	const bool changed = shortened || !loop_heads_.empty();
+	const bool pad = changed && measure_short_loops(function);
+	// At O0, course x86-64 text can often reuse every non-branch byte.
+	// Keep the second encoding for position-sensitive records outside the
+	// assembler: alignment, assembly, debug locations and host unwind info.
+	const bool compacted = shortened && eh_model_ == EhModel::Course && !i386() && !function.branches_laid_out &&
+		loop_heads_.empty() && !function.assembly && !code_options_.assembly_text && locations_.empty() &&
+		tables_.empty() && asm_.compact_branches(branch_offset_, relax_saved_);
+	if (changed && !compacted)
 	{
 		text.resize(base_);
-		if (measure_short_loops(function))
+		if (pad)
 		{
 			// Retain a stable starting phase in the widest window this layout
 			// uses, so preceding code cannot change its internal loop padding.

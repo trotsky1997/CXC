@@ -396,8 +396,9 @@ void FunctionSelector::emit_block(uint32_t b)
 	if (b == 0 && blocks_[0].preds == 0)
 		emit_entry();
 	const size_t before = out_->blocks.size();
-	for (lowir::InstId i = body.blocks[blocks_[b].id].first; i != kNoId; i = body.instructions[i].next)
-		emit_inst(i);
+	const BlockInfo& block = blocks_[b];
+	for (uint32_t k = block.first; k < block.first + block.count; ++k)
+		emit_inst(block_insts_[k]);
 	if (out_->blocks.size() == before)
 		end_mir_block();
 	uint32_t intact = avail_in_;
