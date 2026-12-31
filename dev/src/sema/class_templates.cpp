@@ -1673,7 +1673,15 @@ Binding* Analyzer::template_id_binding(const Binding* found, const syntax::NameC
 		const SpecializationKey given = SpecializationKey{ templ, arguments.data(),
 			static_cast<uint32_t>(arguments.size()) };
 		if (Entity** found_given = specializations_.find(given))
+		{
 			specialization = static_cast<ClassEntity*>(*found_given);
+			// This short-key hit bypasses class_specialization. It is
+			// nevertheless a second use of the same concrete or dependent
+			// class, just as if all arguments had been spelled out again.
+			auto* facts = specialization->templ;
+			if (facts && facts->dependent_repeats < UINT8_MAX)
+				++facts->dependent_repeats;
+		}
 		else
 		{
 			SpecializationKey key = given;

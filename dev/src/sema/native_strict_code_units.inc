@@ -375,7 +375,8 @@
         const auto* f=c->templ;
         if(!f||f->role!=TemplateRole::Specialization||f->arguments!=key.arguments||f->argument_count!=1||
            f->pattern!=key.primary||f->dependent||f->explicit_instantiation||f->extern_instantiation||
-           f->partial||f->alias_stand_in||f->primary_arguments||f->dependent_repeats||f->definition||
+           f->partial||f->alias_stand_in||f->primary_arguments||
+           f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)||f->definition||
            f->definition_parameters||c->owner!=f->pattern->owner||c->name!=f->pattern->name)return false;
         if(c==units_.position) {
             if(units_.position_seen)return false;

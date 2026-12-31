@@ -691,7 +691,7 @@ class Check {
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c);
+            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c);
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
             return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
@@ -740,6 +740,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
         if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
@@ -1366,6 +1367,7 @@ class Check {
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_code_units.inc"
+#include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3400,6 +3402,7 @@ class Check {
                     !element_declaration(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
+                    !view_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&
@@ -3418,7 +3421,7 @@ class Check {
                 if(!summaries_) {
                     fixed_storage_use(a,item.lexical);
                     if(!sequence_concrete_alias(a,item.lexical)&&
-                       !forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
+                       !view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))

@@ -134,7 +134,7 @@
             if(cls&&(iterator_traits_.contains(cls)||(cls->templ&&iterator_traits_.contains(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of type-only iterator traits");return false;
             }
-            if(!cls||forwards_.contains(cls)||unit_family_class(cls)||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
+            if(!cls||forwards_.contains(cls)||unit_family_class(cls)||view_family(cls)||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only class template");return false;
             }
         }
@@ -201,7 +201,7 @@
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
-            valid_forward=unit_instance(key,entity);
+            valid_forward=view_instance(key,entity);
             valid_sequence=!sequence_.list||sequence_instance(key,entity);
             valid_range=!range_.active()||range_.specialization(key,entity);
             valid_tag=tag_instance(key,entity);
