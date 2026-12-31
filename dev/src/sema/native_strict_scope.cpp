@@ -23,6 +23,7 @@
 #include "lex/identifier_table.h"
 #include "sema/string_literals.h"
 #include "lex/gnu_builtins.h"
+#include <initializer_list>
 #include <string_view>
 
 #include <unordered_map>
@@ -690,12 +691,13 @@ class Check {
     }
     bool check_opaque_demand(const FunctionEntity* f) {
         if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
-           !interfaces_.active()&&!forwards_.active()&&!emit_.digits)return true;
+           !interfaces_.active()&&!forwards_.active()&&!emit_.digits&&!decimal_.primary)return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
             interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||
-                (c&&(c==emit_.digits||c==emit_.record));
+                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||
+                     (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
             return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
@@ -744,9 +746,10 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
-        if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node,bool root) {
@@ -1379,6 +1382,7 @@ class Check {
 #include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_view_writer.inc"
 #include "sema/native_strict_view_emitter.inc"
+#include "sema/native_strict_decimal_digits.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3354,6 +3358,7 @@ class Check {
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
+                   decimal_root(f,entity,item.lexical)||
                    writer_root(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
@@ -3422,6 +3427,7 @@ class Check {
                     !unit_template(td,item.lexical)&&
                     !view_template(td,item.lexical)&&
                     !writer_template(td,item.lexical)&&
+                    !decimal_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&
@@ -3440,6 +3446,7 @@ class Check {
                 if(!summaries_) {
                     fixed_storage_use(a,item.lexical);
                     if(!sequence_concrete_alias(a,item.lexical)&&
+                       !decimal_alias(a,item.lexical)&&
                        !view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !alloc_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&

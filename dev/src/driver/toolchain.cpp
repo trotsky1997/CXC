@@ -2727,6 +2727,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             const sema::FunctionEntity* borrowed_lookup=nullptr;
             std::vector<const sema::FunctionEntity*> unused_terminators;
             std::vector<const sema::FunctionEntity*> dormant_view_methods;
+            std::vector<const sema::FunctionEntity*> dormant_decimal_methods;
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
@@ -3318,6 +3319,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->unused_terminators+=unused_terminators.size();
                 dormant_view_methods=std::move(result.dormant_view_methods);
                 strict->dormant_view_methods+=dormant_view_methods.size();
+                dormant_decimal_methods=std::move(result.dormant_decimal_methods);
+                strict->dormant_decimal_methods+=dormant_decimal_methods.size();
                 strict->dormant_view_failure_calls+=result.dormant_view_failure_calls;
                 inline_owners=std::move(result.inline_owner_functions);
                 strict->inline_owner_functions+=inline_owners.size();
@@ -3500,6 +3503,20 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 ++strict->constant_object_absent;
+            }
+            if(strict&&!dormant_decimal_methods.empty()) {
+                std::unordered_set<const sema::FunctionEntity*> seen;
+                for(const auto* f:dormant_decimal_methods) {
+                    if(!f||!seen.insert(f).second||lowering.has_function_entry(f)) {
+                        strict->findings.push_back({"CXN0001","decimal method has a duplicate or lowered entry",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                    ++strict->absent_decimal_methods;
+                }
+                for(const auto* f:dormant_view_methods)if(seen.contains(f)) {
+                    strict->findings.push_back({"CXN0001","decimal and view method identities overlap",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
             }
             if(strict)for(const auto* f:dormant_view_methods) {
                 if(!f||lowering.has_function_entry(f)) {

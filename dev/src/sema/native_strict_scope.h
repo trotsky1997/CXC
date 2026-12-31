@@ -131,6 +131,7 @@ struct NativeStrictScopeResult
     std::size_t borrowed_table_uses=0;
     std::vector<const FunctionEntity*> unused_terminators;
     std::vector<const FunctionEntity*> dormant_view_methods;
+    std::vector<const FunctionEntity*> dormant_decimal_methods;
     std::size_t dormant_view_failure_calls=0;
     std::vector<const FunctionEntity*> inline_owner_functions;
     std::size_t inline_owner_classes=0,inline_owner_instances=0,inline_owner_calls=0;
