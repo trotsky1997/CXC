@@ -25,9 +25,12 @@
         std::unordered_set<const FunctionEntity*> functions;
     } up_;
     using UP=UniqueDeclarations;
-    bool up_register(const FunctionEntity* f) {
+    bool quiet_method(const FunctionEntity* f) {
         return alloc_quiet(f)&&!f->implicit&&!f->instantiated&&!f->primary&&!PatternOf(f)&&!ArgumentsOf(f)&&
-            f->instantiation==FactState::NotStarted&&up_.members.insert(f).second&&up_.functions.insert(f).second;
+            f->instantiation==FactState::NotStarted;
+    }
+    bool up_register(const FunctionEntity* f) {
+        return quiet_method(f)&&up_.members.insert(f).second&&up_.functions.insert(f).second;
     }
     bool up_form(const ClassEntity* c,const ClassEntity* family,const Type* first,const Type* second,
                  unsigned loc,unsigned repeats,unsigned shortened=0) {
@@ -252,7 +255,7 @@
     const FunctionEntity* up_method(const Decl* item,const Scope* owner,unsigned nargs,
                                     unsigned templates=0,bool ce=false,bool nt=true,
                                     bool deleted=false,bool defaulted=false,bool grouped=false,
-                                    bool reset=false,bool stat=false) {
+                                    bool reset=false,bool stat=false,bool unique=true) {
         if(!item||!step(item->location))return nullptr;
         const auto* t=item->kind==DeclKind::Template||item->kind==DeclKind::ConstrainedTemplate?
             static_cast<const TemplateDecl*>(item):nullptr;
@@ -327,7 +330,7 @@
             }
             if(arg)return nullptr;
         }
-        return up_register(f)?f:nullptr;
+        return (unique?up_register(f):quiet_method(f))?f:nullptr;
     }
     const Expr* up_requirement(const FunctionEntity* f) {
         const auto* q=NativeStrictTemplateAudit::dormant_condition(analyzer_,f);

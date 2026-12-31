@@ -97,7 +97,7 @@
         const auto* base=same_type_base(family,false);
         return base&&base->templ&&n->last().identifier==trivial_copy_value_member(base->templ->pattern)?&x:nullptr;
     }
-    const VariableEntity* opt_field(const ClassEntity* c,const Decl* d,const DataMember* m) {
+    const VariableEntity* initialized_private_field(const ClassEntity* c,const Decl* d,const DataMember* m) {
         if(!d||d->kind!=DeclKind::Simple||!step(d->location))return nullptr;
         const auto& s=static_cast<const SimpleDecl&>(*d);
         if(s.attributes||s.decomposition||s.declarators.size!=1)return nullptr;
@@ -112,9 +112,12 @@
            v->member!=bool(m)||v->is_static==bool(m)||v->is_constexpr==bool(m)||v->is_mutable||
            v->member_initializer!=x.initializer||v->alignment_request||v->data_member!=m||
            v->is_thread_local||v->constructor||!checked_type(v->type)||
-           (m&&(m->variable!=v||m->access!=Access::Private||m->packed||m->overlapping||m->bit_field))||
-           !opt_.members.insert(v).second)return nullptr;
+           (m&&(m->variable!=v||m->access!=Access::Private||m->packed||m->overlapping||m->bit_field)))return nullptr;
         return v;
+    }
+    const VariableEntity* opt_field(const ClassEntity* c,const Decl* d,const DataMember* m) {
+        const auto* v=initialized_private_field(c,d,m);
+        return v&&opt_.members.insert(v).second?v:nullptr;
     }
     static bool opt_bool(const Type* t,bool constant=false) {
         return t&&t->kind==TypeKind::Fundamental&&t->cv==(constant?kConst:0)&&t->fundamental==FundamentalType::Bool;

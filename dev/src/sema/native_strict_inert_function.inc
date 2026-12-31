@@ -133,6 +133,10 @@
         if(!complete_elements()) {
             unknown(UINT32_MAX,"incomplete declaration-only element transformation");return false;
         }
+        if(!forwards_.transfer_position(stream_.primary)) {
+            unknown(UINT32_MAX,"unproved completion of a stream position template");
+            return false;
+        }
         if(!forwards_.transfer_allocator()) {
             unknown(UINT32_MAX,"unproved definition or request of a forward-declared allocation policy");
             return false;

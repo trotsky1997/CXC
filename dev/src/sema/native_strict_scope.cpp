@@ -845,7 +845,7 @@ class Check {
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
             interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
-                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||
+                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||stream_class(c)||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
@@ -1537,6 +1537,7 @@ class Check {
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_multibyte.inc"
+#include "sema/native_strict_stream_position.inc"
 #include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
@@ -3607,6 +3608,7 @@ class Check {
                     !alloc_declaration(td,item.lexical)&&
                     !opt_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
+                    !stream_template(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
                     !view_template(td,item.lexical)&&
@@ -3637,7 +3639,7 @@ class Check {
                     if(!sequence_concrete_alias(a,item.lexical)&&
                        !formatter_alias(a,item.lexical)&&
                        !decimal_alias(a,item.lexical)&&
-                       !view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
+                       !stream_alias(a,item.lexical)&&!view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !alloc_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);

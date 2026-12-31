@@ -53,8 +53,10 @@
     }
     bool unit_primary(const ClassEntity* c,const Scope* ns,const NameComponent& part,TokenKind key) {
         const auto* f=c?c->templ:nullptr;
-        return f&&forwards_.contains(c)&&invoke_tag(c,ns,part)&&c->key==key&&!c->complete&&!c->scope&&
-            !f->definition&&f->role==TemplateRole::Template&&f->head&&f->head->count==1&&
+        return f&&forwards_.contains(c)&&invoke_tag(c,ns,part)&&c->key==key&&
+            ((!c->complete&&!c->scope&&!f->definition)||
+             (key==TokenKind::KW_CLASS&&forwards_.pending_position(c)))&&
+            f->role==TemplateRole::Template&&f->head&&f->head->count==1&&
             (!f->head->defaults||!f->head->defaults[0])&&!f->partials&&!f->partial_positions&&!f->explicit_specialization;
     }
     const Binding* unit_alias(const Decl* a,const ClassEntity* c) {
@@ -401,7 +403,8 @@
            // A separately audited owner alias accounts for one more
            // request only for that same narrow explicit specialization.
            f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)+
-               2u*unsigned(view_complete_&&c==units_.narrow)+unsigned(forwards_.narrow_alias(c))||f->definition||
+               2u*unsigned(view_complete_&&c==units_.narrow)+unsigned(forwards_.narrow_alias(c))+
+               unsigned(c==units_.position&&stream_.alias)||f->definition||
            f->definition_parameters||c->owner!=f->pattern->owner||c->name!=f->pattern->name)return false;
         if(c==units_.position) {
             if(units_.position_seen)return false;
@@ -434,6 +437,7 @@
         return true;
     }
     bool unit_finish() {
+        if(!stream_finish())return false;
         if(!units_.policy)return true;
         if(!units_.family||!units_.position_seen||!units_.roles[0].derived)return false;
         for(unsigned i=1;i<5;++i) {

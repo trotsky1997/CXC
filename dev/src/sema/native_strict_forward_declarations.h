@@ -160,7 +160,7 @@ public:
         ++s.out_.lookup_identity_checks;
         return true;
     }
-    bool allocator_parameter(const ClassEntity* c,const TemplateParameterEntity* p) {
+    bool completion_parameter(const ClassEntity* c,const TemplateParameterEntity* p) {
         if(!c||!p||!completions_.contains(c)||!declarations_.contains(c)||!c->templ||
            c->templ->head->parameters[0]!=p||!p->canonical||p->index||p->depth)return false;
         const auto* scope=c->templ->definition_parameters;
@@ -173,6 +173,16 @@ public:
         return actual->owner==scope&&actual->name==p->name&&!actual->index&&!actual->depth&&
             !actual->pack&&!actual->template_template&&!actual->non_type&&actual->canonical==p->canonical&&
             s.same_type(actual->type,p->type);
+    }
+    bool pending_position(const ClassEntity* c) const {
+        return declarations_.contains(c)&&completions_.contains(c);
+    }
+    bool transfer_position(const ClassEntity* c) {
+        if(!c)return true;
+        const auto it=completions_.find(c);
+        if(it==completions_.end()||!s.step(it->second->location)||declarations_.erase(c)!=1)return false;
+        completions_.erase(it);
+        return true;
     }
     bool transfer_allocator() {
         const auto* primary=s.alloc_.type;
