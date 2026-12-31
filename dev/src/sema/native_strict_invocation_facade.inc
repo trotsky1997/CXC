@@ -60,6 +60,7 @@
         shape_delegates_.insert(c);
         return true;
     }
+    std::unordered_map<const AliasTemplateEntity*,const ClassEntity*> invoke_aliases_;
     bool invoke_alias(const TemplateDecl& t,const Scope* owner) {
         if(invoke_results_.empty()||t.parameters->parameters.size!=2||!step(t.location))return false;
         const auto& a=static_cast<const AliasDecl&>(*t.declaration);
@@ -83,5 +84,6 @@
         const auto* origin=invoke_result_id(n->components[0],p->qualifier,owner,h);
         if(!origin||invoke_selectors_.at(origin).member!=p->name)return false;
         ++out_.lookup_identity_checks;
+        invoke_aliases_.emplace(alias,ClassOf(p->qualifier)->templ->pattern);
         return true;
     }

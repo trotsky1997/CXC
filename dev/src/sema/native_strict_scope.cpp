@@ -44,6 +44,24 @@ struct NativeStrictTemplateAudit {
     static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
         return !a.template_constraint(h);
     }
+    // A dependent concept-id is never evaluated. A previously formed
+    // result (even false) or a normalization request disqualifies it.
+    static bool dormant_constraints(const Analyzer& a,std::size_t& budget,
+                                    const std::unordered_set<const Entity*>& declarations) {
+        const auto clear=[&](const auto& table) {
+            if(table.capacity()>budget)return false;
+            budget-=table.capacity();
+            return table.visit_bounded(table.capacity(),[&](const SpecializationKey& k,const auto&) {
+                return k.primary&&!declarations.contains(k.primary);
+            });
+        };
+        return clear(a.concept_evaluations_)&&clear(a.constraint_normalizations_);
+    }
+    static const Type* formed_invoke_result(Analyzer& a,const AliasTemplateEntity* alias,
+                                             const SpecializationKey& key) {
+        const auto* b=a.alias_specializations_.find(SpecializationKey{alias,key.arguments,key.count});
+        return b&&*b?(*b)->type:nullptr;
+    }
     // A dependent explicit-specifier is kept separately from the
     // function entity. Read its original expression and lexical scope.
     static const ConstraintPredicate* constructor(const Analyzer& a,const FunctionEntity* f,
@@ -563,6 +581,7 @@ class Check {
 #include "sema/native_strict_dispatch_tag.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
+#include "sema/native_strict_dormant_concepts.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -3328,6 +3347,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !dormant_concept(td,item.lexical)&&
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&

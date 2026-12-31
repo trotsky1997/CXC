@@ -96,6 +96,7 @@
         if(comparison_.next!=Comparison::Less&&comparison_.next!=Comparison::Done) {
             unknown(UINT32_MAX,"incomplete declaration-only integer comparison");return false;
         }
+        if(!audit_dormant_concepts())return false;
         if(!complete_tags()) {
             unknown(UINT32_MAX,"incomplete or demanded dispatch tag declaration");return false;
         }
@@ -105,7 +106,7 @@
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(concepts_.identities.empty()&&sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -236,6 +237,7 @@
         if(comparison_.next==Comparison::Done&&comparison_.seen!=2047) {
             unknown(UINT32_MAX,"missing dependent integer comparison formation");return false;
         }
+        if(!complete_concepts())return false;
         if(!sequence_.expected.empty()) {
             unknown(UINT32_MAX,"missing dependent bounded integer sequence formation");return false;
         }

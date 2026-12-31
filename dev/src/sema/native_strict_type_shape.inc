@@ -103,7 +103,8 @@
     }
     std::unordered_set<const ClassEntity*> forwarded_shapes_;
     bool shape_instance(const SpecializationKey& key,const Entity* entity) {
-        if(shape_value_demand(key.primary))return comparison_variable(key,entity);
+        if(shape_value_demand(key.primary))return key.primary==concepts_.accepts?
+            callable_formation(key,entity):comparison_variable(key,entity);
         if(shape_value_demand(entity)||
            invocation_demand(key.primary)||invocation_demand(entity))return false;
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
@@ -118,6 +119,10 @@
            f->definition_state!=FactState::NotStarted||c->complete||c->scope||c->layout!=FactState::NotStarted||
            c->owner!=primary->owner||c->name!=primary->name||!checked_type(c->type)||ClassOf(c->type)!=c||
            !key.arguments||f->argument_count!=primary->templ->head->count||!f->arguments)return false;
+        if(primary==concepts_.base&&f->specialization_location==concepts_.base_location)
+            return derived_formation(key,c,false);
+        if(primary==concepts_.convertible&&f->specialization_location==concepts_.convertible_location)
+            return derived_formation(key,c,true);
         if(c==comparison_.conversion&&comparison_.next==Comparison::Done) {
             if((comparison_.seen&1024)||key.count!=1||key.arguments[0]!=comparison_.second||
                key.arguments[0]!=f->arguments[0])return false;

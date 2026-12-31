@@ -375,19 +375,24 @@
     }
     // A conditional variable template-id has a cache entry even before
     // its initializer or value is selected. Count canonical hits as well.
-    bool comparison_variable(const SpecializationKey& key,const Entity* entity) {
-        if(!entity||entity->kind!=EntityKind::Variable||comparison_.next!=Comparison::Done)return false;
+    bool dormant_variable(const SpecializationKey& key,const Entity* entity,unsigned arity) {
+        if(!entity||entity->kind!=EntityKind::Variable)return false;
         const auto* v=static_cast<const VariableEntity*>(entity);
         const auto* f=v->templ;
-        const bool same=key.primary==comparison_.same;
         if(!f||f->pattern!=key.primary||!inert_shape_values_.contains(f->pattern)||
-           key.count!=(same?2u:1u)||!key.arguments||f->arguments!=key.arguments||f->argument_count!=key.count||
+           key.count!=arity||!key.arguments||f->arguments!=key.arguments||f->argument_count!=key.count||
            v->defined||!v->is_constexpr||v->constant!=ConstantState::Unknown||f->explicit_definition||
            f->initializer||f->bound||f->parameters||f->scope||f->head||f->demanded||f->auto_type||
            f->state!=FactState::NotStarted||f->partials||f->partial_positions||f->next_partial||!f->binding||
            !f->binding->hidden||f->binding->entity!=v||f->binding->declared_in!=v->owner||
            !same_type(f->binding->type,v->type)||!same_type(v->type,key.primary->type)||
            v->name!=key.primary->name||v->owner!=key.primary->owner)return false;
+        return true;
+    }
+    bool comparison_variable(const SpecializationKey& key,const Entity* entity) {
+        const bool same=key.primary==comparison_.same;
+        if(comparison_.next!=Comparison::Done||!dormant_variable(key,entity,same?2u:1u))return false;
+        const auto* f=static_cast<const VariableEntity*>(entity)->templ;
         unsigned bit=0;
         const auto* first=key.arguments[0];
         if(same&&first==comparison_.plain) {
