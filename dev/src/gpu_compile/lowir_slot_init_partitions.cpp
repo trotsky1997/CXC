@@ -1,6 +1,7 @@
 #include "lowir_slot_init_partitions.hpp"
 #include "native_strict_pair_lowir.hpp"
 #include "native_strict_integral_lowir.hpp"
+#include "native_strict_byte_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -480,6 +481,9 @@ struct PairTransfer {
     // A word-output call writes one field only. The return of its body
     // must read the very same field. Unused in the pair-only path.
     uint32_t read_member=kNoId,write_member=kNoId;
+    // Pair and mixed-word transfers use two fields. The independent
+    // packed-byte contract authorizes only its own six-field transfers.
+    uint8_t members=2;
 };
 LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
     const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {},
@@ -688,11 +692,15 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                         node.kill = access.bit;
                 }
                 if(pair) {
-                    const auto both=[&](uint32_t first,uint64_t& mask) {
-                        if(first>=field_facts.size()||field_facts.size()-first<2||
-                           regions[first].slot!=regions[first+1].slot)return false;
-                        for(unsigned k=0;k<2;++k)if(field_facts[first+k].partition==p)
-                            mask|=field_facts[first+k].bit;
+                    const auto whole=[&](uint32_t first,uint64_t& mask) {
+                        const auto count=pair->members;
+                        if((count!=2&&count!=6)||first>=field_facts.size()||
+                           field_facts.size()-first<count)return false;
+                        for(unsigned k=0;k<count;++k) {
+                            if(regions[first].slot!=regions[first+k].slot)return false;
+                            const auto& fact=field_facts[first+k];
+                            if(fact.partition==p)mask|=fact.bit;
+                        }
                         return true;
                     };
                     const auto member=[&](uint32_t id,uint64_t& mask) {
@@ -704,11 +712,11 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                     if(!member(pair->read_member,node.use_mask)||!member(pair->write_member,node.kill)) {
                         fail("output transfer lacks its exact field fact",id);return out;
                     }
-                    for(auto read:pair->reads)if(!both(read,node.use_mask)) {
-                        fail("pair read lacks both initialization facts",id);return out;
+                    for(auto read:pair->reads)if(!whole(read,node.use_mask)) {
+                        fail("record read lacks exact initialization facts",id);return out;
                     }
-                    if(pair->write!=kNoId&&!both(pair->write,node.kill)) {
-                        fail("pair write lacks both initialization facts",id);return out;
+                    if(pair->write!=kNoId&&!whole(pair->write,node.kill)) {
+                        fail("record write lacks exact initialization facts",id);return out;
                     }
                 }
                 if(aliases) for(auto owner:aliases->call_reads[id]) {
@@ -784,6 +792,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 
 #include "native_strict_pair_lowir.inc"
 #include "native_strict_integral_lowir.inc"
+#include "native_strict_byte_lowir.inc"
 
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
