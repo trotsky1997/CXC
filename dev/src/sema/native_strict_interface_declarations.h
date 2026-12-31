@@ -10,7 +10,7 @@
 
 namespace sema::strict_interface {
 using namespace syntax;
-// Body-free interfaces are not constructible records in the Strict value
+// Declaration-only interfaces and literal-only leaf observers are not constructible records in the Strict value
 // domain. Check their actual member bindings, override chain and language
 // types. No layout, virtual dispatch, constructor or handler is authorized.
 template<class Source>
@@ -47,7 +47,7 @@ class Declarations {
         return true;
     }
     bool signature(const ClassEntity* c,const Binding* b,const FunctionEntity* f,const Declarator* w,
-                   unsigned n,bool cv,bool nt,bool over,bool priv=false,bool later=false) {
+                   unsigned n,bool cv,bool nt,bool over,bool priv=false,bool later=false,bool literal=false) {
         if(!b||!f||b->kind!=BindingKind::Function||b->access!=(priv?Access::Private:Access::Public)||
            b->introduced_by_using||b->hidden||b->invisible||b->declared_in!=c->scope||!s.binding_identity(b)||
            f->owner!=c->scope||!f->has_implicit_object()||!f->name||f->name!=b->name||
@@ -55,8 +55,8 @@ class Declarations {
            f->implicit||f->instantiated||f->is_consteval||f->is_constexpr||f->templ||f->template_parameters||
            f->constraint_predicate||f->contracts||f->conversion||f->inherited||
            ((f->inits||f->init_count)&&!f->defaulted&&!later)||
-           f->primary||f->default_arguments||(!later&&(f->scope||f->delegation||f->delegate||f->definition_location))||
-           f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||(!later&&f->body)||
+           f->primary||f->default_arguments||(!later&&(f->delegation||f->delegate||(!literal&&(f->scope||f->definition_location))))||
+           f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||(!later&&!literal&&f->body)||
            f->instantiation!=FactState::NotStarted||f->unanalyzed_body||!s.explicit_abi_supported(f)||
            f->builtin!=BuiltinFunction::None||f->internal_linkage||f->c_linkage||f->overrides_other_base||
            f->noexcept_pending||f->exception_spec!=nt||f->nothrow!=nt||s.graph_.throw_specification(f)||
@@ -306,6 +306,70 @@ class Declarations {
         return m.size==4&&!r.type->members&&!r.type->last_member&&!r.type->member_count&&(!base||base->create)&&access(m[0])&&
             default_constructor(r,m[1],base)&&destructor(r,m[2],base,true)&&observer(r,m[3],base,true);
     }
+    // A class with no data may derive from a directly checked exception
+    // interface and override its observer with a single returned string
+    // literal. No runtime use of the class, vtable or overrides is proved.
+    bool deleting_operator(const FunctionEntity* f) {
+        if(!f||!f->name||f->owner!=s.graph_.global||!f->is_operator||f->operator_array||
+           f->operator_token!=TokenKind::KW_DELETE||f->allocation!=AllocationRole::Delete||
+           f->member||f->defined||f->body||f->deleted||f->is_inline||f->used||f->internal_linkage||
+           f->c_linkage||f->templated||f->instantiated||f->contracts||f->default_arguments||
+           f->noexcept_pending||!f->nothrow||!s.explicit_abi_supported(f)||s.graph_.symbol_attributes(f)||
+           s.graph_.asm_label(f)||!s.checked_type(f->type))return false;
+        const auto* t=f->type->canonical;
+        if(t->kind!=TypeKind::Function||t->function_cv||t->variadic||t->param_count!=1||
+           !t->params||!IsVoid(t->element)||!s.new_pointer(t->params[0]))return false;
+        const auto* group=s.graph_.names.find(s.graph_.global,f->name);
+        unsigned matches=0;
+        for(const auto* p=group?group->functions:nullptr;p;p=p->next) {
+            if(!s.step(UINT32_MAX))return false;
+            if(s.function(p->binding)==f)++matches;
+        }
+        // A separate declaration-only new/delete facade, if any, owns
+        // its own complete, pre-deduplication provider-use audit.
+        return matches==1&&(s.inert_new_providers_.contains(f)||(!invoked(f)&&!f->odr_use_observations));
+    }
+    bool literal_leaf(Record& r,const ClassSpecifier& w,const Record* base) {
+        const auto* c=r.type;
+        const auto& m=w.members;
+        const auto* v=c->virtuals;
+        const auto* t=c->destructor;
+        if(!base||!base->create||base->type->base_count||base->type->members||base->type->templ||
+           !base->destroy||base->destroy->defined||!base->observe||base->observe->defined||
+           !access(m[0])||c->members||c->last_member||c->member_count||!c->dynamic||!c->polymorphic||
+           !v||v->vtable_size!=3||v->vtable||v->group||v->pure_count||v->secondary_bases||v->key_function||
+           v->primary_base!=c->bases||v->virtual_bases||v->virtual_base_count||
+           !deleting_operator(v->deleting_deallocator))return false;
+        if(!t||t->owner!=c->scope||!t->implicit||!t->destructor||t->constructor||t->defaulted||!t->defined||
+           t->deleted||t->body||t->scope||t->templ||t->instantiated||!t->is_virtual||t->is_override||
+           t->overridden!=base->destroy||t->vtable_slot||!t->is_inline||!t->nothrow||
+           t->odr_use_observations||invoked(t)||!function_type(t,0,false)||!IsVoid(t->type->element))return false;
+        if(m.size==3) {
+            if(!default_constructor(r,m[1],base)||r.create->odr_use_observations)return false;
+        }else if(m.size!=2||c->default_constructor||c->implicit_default_constructor)return false;
+        const auto* item=m[m.size-1];
+        if(item->kind!=DeclKind::Function)return false;
+        const auto& d=static_cast<const FunctionDecl&>(*item);
+        const auto* f=s.function(d.declared);
+        if(!signature(c,d.declared,f,d.declarator,0,true,true,true,false,false,true)||
+           !f->body||f->body!=&d.body||!d.body.body||d.body.ctor_initializer||d.body.try_block||d.body.reserved_call||
+           !f->scope||f->scope->parent!=c->scope||f->scope->entity!=f||f->scope->kind!=ScopeKind::Function||
+           f->definition_location!=d.location+1||f->definition_ordinal!=d.declared->ordinal||
+           d.attributes||d.specifiers.size!=2||!token(d.specifiers[0],TokenKind::KW_CONST)||
+           !token(d.specifiers[1],TokenKind::KW_CHAR)||
+           !s.cast_reference_declarator(d.declarator,TokenKind::OP_STAR,false,true)||
+           !s.expected_param_name(d.declarator->name,f->name)||f->constructor||f->destructor||
+           f->is_operator||f->is_explicit||f->defaulted||!f->defined||!f->is_inline||!f->inline_member||
+           f->synthesized||f->copy_kind!=CopyKind::None||!text_type(f->type->element)||
+           !f->is_virtual||f->overridden!=base->observe||base->observe->name!=f->name||f->vtable_slot!=2||
+           s.graph_.symbol_attributes(f)||s.graph_.asm_label(f)||f->odr_use_observations||invoked(f))return false;
+        const auto& statements=d.body.body->items;
+        typename Source::Query query{};
+        if(statements.size!=1||!s.query_literal(query,s.inert_return(statements[0]),Source::QueryAtom::Read))
+            return false;
+        r.destroy=t;r.observe=f;
+        return true;
+    }
     bool hierarchy(const ClassEntity* c,const ClassSpecifier& w,const Record*& base) {
         if(c->base_count!=w.bases.size||c->base_count>1||w.has_base_clause!=bool(c->base_count))return false;
         if(!c->base_count)return !c->bases&&!c->last_base;
@@ -318,7 +382,8 @@ class Declarations {
             return false;
         const auto* parent=static_cast<const ClassEntity*>(edge->base);
         const auto pos=seen_.find(parent);
-        if(pos==seen_.end()||!parent->dynamic||!pos->second.destroy||!pos->second.observe)return false;
+        if(pos==seen_.end()||!parent->dynamic||!pos->second.destroy||!pos->second.observe||
+           pos->second.observe->defined)return false;
         base=&pos->second;
         return true;
     }
@@ -346,7 +411,7 @@ public:
            d.specifier.kind!=DeclSpecKind::Class)return false;
         const auto* w=d.specifier.class_specifier;
         if(!w||w->key!=TokenKind::KW_CLASS||w->final||w->pack||w->attributes||w->storage||
-           w->members.size<4||w->members.size>9||!Source::plain_name(w->name)||w->name->qualified()||w->name->typename_keyword)return false;
+           w->members.size<2||w->members.size>9||!Source::plain_name(w->name)||w->name->qualified()||w->name->typename_keyword)return false;
         const auto* entry=s.graph_.names.find(owner,w->name->last().identifier);
         const auto* tag=entry&&entry->type==entry->tag&&!entry->value?entry->tag:nullptr;
         if(!tag||!tag->entity||tag->entity->kind!=EntityKind::Class||tag->kind!=BindingKind::Type||
@@ -355,7 +420,7 @@ public:
         const auto* c=static_cast<const ClassEntity*>(tag->entity);
         if(c->templ||!c->complete||c->anonymous||c->owner!=owner||c->name!=tag->name||c->key!=w->key||
            !c->scope||c->scope->parent!=owner||c->scope->kind!=ScopeKind::Class||c->scope->directives||
-           c->scope->entity!=c||!c->not_aggregate||!c->user_declared_constructor||c->empty||
+           c->scope->entity!=c||c->not_aggregate!=(w->members.size!=2)||c->user_declared_constructor!=(w->members.size!=2)||c->empty||
            c->members_initialized||c->dependent_bases||c->inherits_constructors||
            c->has_conversion_functions||c->pack||c->packed||c->may_alias||c->alignment_request||
            c->layout!=FactState::NotStarted||!s.checked_type(c->type)||c->type->cv||
@@ -364,7 +429,9 @@ public:
         Record r{c};
         const Record* base=nullptr;
         if(!hierarchy(c,*w,base))return false;
-        if(w->members.size==4) {
+        if(w->members.size<4) {
+            if(!literal_leaf(r,*w,base))return false;
+        }else if(w->members.size==4) {
             if(!simple_interface(r,*w,base)||!virtual_members(r))return false;
         }else if(!message_interface(r,*w,base))return false;
         for(const auto* f:{c->copy_constructor,c->move_constructor,c->copy_assignment,c->move_assignment})
