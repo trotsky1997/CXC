@@ -117,7 +117,7 @@ VariableEntity* Analyzer::variable_specialization(
 		auto* cached = static_cast<VariableEntity*>(*found);
 		// A dependent variable template-id can use the same canonical key
 		// in more than one unrelated declaration. Account for those hits.
-		if (cached->templ && cached->templ->specialization_repeats < 3)
+		if (cached->templ && cached->templ->specialization_repeats < UINT8_MAX)
 			++cached->templ->specialization_repeats;
 		return cached;
 	}

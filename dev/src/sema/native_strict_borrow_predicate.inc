@@ -65,6 +65,7 @@
         if(transform_named_class(removal,op.target)!=cv_compositions_.at(op.cv).inner)return false;
         return selector_written_type_arg(removal->components[0].arguments[0],id);
     }
+    std::unordered_set<const Entity*> borrow_predicates_;
     bool borrow_predicate(const VariableEntity* v,const Binding* b,const TemplateHead* h,const Expr* init) {
         const auto* owner=v->owner;
         const auto* target=owner->parent;
@@ -82,7 +83,7 @@
         if(!borrow_guard(op,extent_negation(guard->left),0))return false;
         if(!borrow_guard(op,guard->right,1))return false;
         if(!borrow_match(op,both->right,true))return false;
-        if(!inert_shape_values_.insert(v).second)return false;
+        if(!inert_shape_values_.insert(v).second||!borrow_predicates_.insert(v).second)return false;
         ++out_.lookup_identity_checks;
         return true;
     }

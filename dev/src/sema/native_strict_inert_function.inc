@@ -96,7 +96,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -147,7 +147,7 @@
             if(cls&&(iterator_traits_.contains(cls)||(cls->templ&&iterator_traits_.contains(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of type-only iterator traits");return false;
             }
-            if(!cls||forwards_.contains(cls)||unit_family_class(cls)||view_family(cls)||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
+            if(!cls||borrowed_family(cls)||forwards_.contains(cls)||unit_family_class(cls)||view_family(cls)||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only class template");return false;
             }
         }
@@ -225,12 +225,15 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
+        bool valid_loan=true;
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
             if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
-            valid_forward=view_instance(key,entity);
+            bool opaque_source=false;
+            if(!loan_formation(key,entity,opaque_source)){valid_loan=false;return false;}
+            valid_forward=view_instance(key,entity,opaque_source);
             valid_sequence=!sequence_.list||sequence_instance(key,entity);
             valid_range=!range_.active()||range_.specialization(key,entity);
             valid_tag=tag_instance(key,entity);
@@ -244,7 +247,8 @@
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      opt_.forms,
                                                      budget_,selected,probe,instance,check_traits,inline_instances_)) {
-            if(!valid_optional)unknown(UINT32_MAX,"specialization of a declaration-only conditional owner member");
+            if(!valid_loan)unknown(UINT32_MAX,"additional or demanded borrowed-range specialization");
+            else if(!valid_optional)unknown(UINT32_MAX,"specialization of a declaration-only conditional owner member");
             else if(!valid_allocator)unknown(UINT32_MAX,"allocator specialization requires an independent storage and lifetime proof");
             else if(!valid_slot)unknown(UINT32_MAX,"unproved inline storage specialization requires a lifetime check");
             else if(!valid_forward)unknown(UINT32_MAX,"unaccounted specialization of a declaration-only opaque template");
@@ -279,6 +283,9 @@
         }
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
+        }
+        if(!loan_finish()) {
+            unknown(UINT32_MAX,"missing borrowed-range declaration or dependent request");return false;
         }
         if(!extent_projection_complete()) {
             unknown(UINT32_MAX,"incomplete extent projection or missing dependent base");return false;

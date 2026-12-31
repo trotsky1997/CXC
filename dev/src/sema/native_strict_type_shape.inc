@@ -107,6 +107,7 @@
     }
     std::unordered_set<const ClassEntity*> forwarded_shapes_;
     bool shape_instance(const SpecializationKey& key,const Entity* entity) {
+        if(key.primary==loan_.compatibility)return loan_condition(key,entity);
         if(!extent_checks_.empty()&&extent_checks_.contains(key.primary))
             return extent_variable(key,entity);
         if(shape_value_demand(key.primary))return key.primary==concepts_.accepts?

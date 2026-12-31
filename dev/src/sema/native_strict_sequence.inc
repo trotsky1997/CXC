@@ -35,7 +35,8 @@
     // Only the formal parameter list. The caller must separately check the
     // exact head constraint, or prove its absence via sequence_head.
     bool sequence_parameters(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
-                             unsigned type_count,bool extent,bool test,bool pack,IndexKind indices) {
+                             unsigned type_count,bool extent,bool test,bool pack,IndexKind indices,
+                             const Expr* last_default=nullptr,const Scope* home=nullptr) {
         // Indexed projections put the position before the element type.
         const unsigned first=indices==IndexKind::Indexed?1:0;
         if(first&&(type_count!=1||test||pack))return false;
@@ -47,8 +48,9 @@
         for(unsigned i=0;i<size;++i) {
             const auto* p=h->parameters[i];
             const auto* w=t.parameters->parameters[i];
+            const auto* init=i+1==size?last_default:nullptr;
             if(!p||!w||p->owner!=scope||!p->name||(h->defaults&&h->defaults[i])||
-               (h->default_values&&h->default_values[i]))return false;
+               (h->default_values?h->default_values[i]:nullptr)!=init)return false;
             if(i>=first&&i<first+type_count) {
                 if(!selector_type_head(w,p,scope,i,false,nullptr,nullptr))return false;
             }else if(i==2&&test) {
@@ -60,13 +62,13 @@
                 if(!canonical||canonical->canonical!=canonical||!canonical->non_type||canonical->pack!=p->pack||
                    canonical->index!=i||canonical->depth!=p->depth||!same_type(canonical->type,p->type)||
                    !p->non_type||p->template_template||p->index!=i||p->pack!=(i==h->trailing_pack)||
-                   w->pack!=p->pack||nttp_name(w)!=p->name||w->default_value||w->default_type||
+                   w->pack!=p->pack||nttp_name(w)!=p->name||w->default_value!=init||w->default_type||
                    w->specifiers.size!=1||w->specifiers[0].kind!=DeclSpecKind::Name||!checked_type(p->value_type)||
                    !b||b->kind!=BindingKind::TemplateValue||b->entity!=p||b->declared_in!=scope||
                    !same_type(b->type,p->value_type))return false;
                 const auto* n=w->specifiers[0].name;
                 if(indices!=IndexKind::Declared) {
-                    if(!sequence_index_type(n,scope,owner,h->ordinal,p->value_type,indices))return false;
+                    if(!sequence_index_type(n,scope,home?home:owner,h->ordinal,p->value_type,indices))return false;
                 }else if(type_count) {
                     if(!expected_param_name(n,h->parameters[0]->name)||!same_type(p->value_type,h->parameters[0]->type))return false;
                 }else if(!sequence_size(n,p->value_type,scope,owner))return false;

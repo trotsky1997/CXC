@@ -367,9 +367,11 @@
         ++out_.lookup_identity_checks;
         return true;
     }
-    bool unit_instance(const SpecializationKey& key,const Entity* e) {
+    bool unit_instance(const SpecializationKey& key,const Entity* e,bool opaque_source) {
         if(!units_.policy||!key.primary||(key.primary!=units_.policy&&key.primary!=units_.family&&
-            key.primary!=units_.position->templ->pattern))return forwards_.instance(key,e);
+            key.primary!=units_.position->templ->pattern))
+            return opaque_source||forwards_.instance(key,e);
+        if(opaque_source)return false;
         if(!e||e->kind!=EntityKind::Class||key.count!=1||!key.arguments)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto* f=c->templ;

@@ -3,7 +3,7 @@
 // a layout, constraint result, specialization or implicit special member.
     const ClassEntity* inert_record_primary(const TemplateDecl& t,const Scope* owner,const ClassSpecifier* w,
                                             uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT,
-                                            bool fixed_extent=false) {
+                                            bool fixed_extent=false,const Expr* extent_default=nullptr) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
            t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
@@ -24,9 +24,9 @@
            c->key!=w->key||!same_type(tag->type,c->type)||ClassOf(c->type)!=c||c->type->cv||
            c->layout!=FactState::NotStarted||!c->complete||c->anonymous||c->dynamic||c->polymorphic||
            c->bases||c->base_count||c->dependent_bases||c->has_conversion_functions||c->inherits_constructors||
-           c->members_initialized||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
+           c->members_initialized!=bool(extent_default)||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
         if(fixed_extent) {
-            if(count!=2||!sequence_head(t,h,owner,1,true,false,false,IndexKind::Storage)||
+            if(count!=2||!sequence_parameters(t,h,owner,1,true,false,false,IndexKind::Storage,extent_default)||
                h->parameters[0]->owner!=f->definition_parameters||
                graph_.names.find(c->scope,h->parameters[0]->name)||graph_.names.find(c->scope,h->parameters[1]->name))
                 return nullptr;
@@ -171,10 +171,10 @@
         bool tag() const {return kind==DefaultMapped||kind==MappedPack;}
         unsigned arity() const {return !tag()?1u:kind==DefaultMapped?2u:3u;}
     };
-    bool record_form_identity(const ClassEntity* c,const ClassEntity* form,bool guide) {
+    bool record_form_identity(const ClassEntity* c,const ClassEntity* form,bool guide,bool concrete=false) {
         const auto* facts=form?form->templ:nullptr;
         if(!facts||facts->role!=TemplateRole::Specialization||facts->pattern!=c||
-           !facts->dependent||facts->primary_arguments!=guide||facts->argument_count!=2||!facts->arguments||
+           facts->dependent==concrete||facts->primary_arguments!=guide||facts->argument_count!=2||!facts->arguments||
            facts->explicit_specialization||facts->explicit_instantiation||facts->extern_instantiation||
            facts->alias_stand_in||facts->partial||facts->partials||facts->enclosing||facts->definition||
            facts->definition_state!=FactState::NotStarted||form->complete||form->scope||form->members||

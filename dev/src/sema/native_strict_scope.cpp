@@ -85,14 +85,19 @@ struct NativeStrictTemplateAudit {
         const auto* predicate=a.function_constraint(f);
         return !HeadOf(f)||predicate==a.template_constraint(HeadOf(f))?predicate:nullptr;
     }
+    static bool explicit_condition(const Analyzer& a,const FunctionEntity* f,const syntax::Expr* expr,const Scope* scope) {
+        const auto i=a.explicit_index_.find(f);
+        return i<a.explicits_.size()&&a.explicits_[i].condition==expr&&a.explicits_[i].scope==scope;
+    }
     // Deduction guides are deliberately absent from ordinary lookup.
-    // Return the unique user-declared guide only when no implicit
+    // Return one of an exact set of declared guides only when no implicit
     // deduction candidate has been requested.
-    static const FunctionEntity* declared_guide(const Analyzer& a,const ClassEntity* cls) {
+    static const FunctionEntity* declared_guide(const Analyzer& a,const ClassEntity* cls,
+                                                unsigned count=1,unsigned position=0) {
         const auto i=a.class_deduction_index_.find(cls);
         if(i>=a.class_deduction_sets_.size())return nullptr;
         const auto& set=a.class_deduction_sets_[i];
-        return set.implicit.empty()&&set.declared.size()==1?set.declared[0]:nullptr;
+        return set.implicit.empty()&&set.declared.size()==count&&position<count?set.declared[position]:nullptr;
     }
     // Alias substitutions are canonicalized independently of class
     // specializations. Lookup only; never substitute in the safety check.
@@ -716,7 +721,7 @@ class Check {
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||
+            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
                 (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
@@ -1419,6 +1424,7 @@ class Check {
 #include "sema/native_strict_ordering.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
+#include "sema/native_strict_borrowed_range.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
@@ -3461,6 +3467,7 @@ class Check {
                     !decimal_template(td,item.lexical)&&
                     !expansion_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
+                    !borrowed_range(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&
                     !inert_shape_predicate(td,item.lexical)&&
