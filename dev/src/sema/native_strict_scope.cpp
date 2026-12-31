@@ -3609,6 +3609,7 @@ class Check {
                 }
                 if(exception_bridge(f,entity,item.lexical)||byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
+                   query_forward(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
                    string_operator_root(f,entity,item.lexical)||

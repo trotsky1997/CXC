@@ -335,7 +335,7 @@
             add&&index(add->left)&&query_number(q,add->right,1,A::Uint);
     }
 
-    bool dormant_query_declaration(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope,unsigned max_args=2) {
+    bool dormant_query_declaration(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope,unsigned max_args=2,bool nullary=false) {
         if(!f||!f->is_inline||f->is_constexpr||f->is_consteval||f->nothrow||f->noexcept_pending||
            !f->defined||f->definition_location!=d.location+1||f->c_linkage||f->internal_linkage||
            f->inline_member||f->member||f->is_static||f->is_operator||f->implicit||f->explicit_object||
@@ -356,7 +356,7 @@
         if(!decl||!expected_param_name(decl->name,f->name)||decl->suffixes.size!=1||decl->attributes||
            decl->nested||decl->abstract||decl->pack!=PackPosition::None||decl->c_prototype_star||
            decl->c_nested_type_attributes||sig->kind!=TypeKind::Function||sig->variadic||sig->function_cv||
-           !sig->params||(!sig->param_count||sig->param_count>max_args)||!f->parameters||
+           (sig->param_count?!sig->params:!nullary)||sig->param_count>max_args||!f->parameters||
            f->parameters->ellipsis||f->parameters->has_defaults||f->parameters->parameters.size!=sig->param_count)
             return false;
         const auto& suffix=decl->suffixes[0];
@@ -364,6 +364,7 @@
             return false;
         return true;
     }
+#include "sema/native_strict_text_forward.inc"
     bool dormant_text(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope) {
         if(scope==graph_.global||!dormant_query_declaration(d,f,scope))return false;
         const auto* sig=f->type->canonical;
@@ -429,7 +430,9 @@
            !m.compare||!m.measure||m.compare==m.measure||m.calls!=4||!idx.table||!m.table||idx.table==m.table)
             return fail("incomplete dormant text-query proof");
         for(const auto* f:{sw.f,idx.f,m.f}) {
-            if(f->odr_use_observations||f->demand_node||f->definition_demanded||definitions_.contains(f))
+            if(f==forward_query_.target&&forward_query_.forward) {
+                if(!query_forward_edges())return fail("unaccounted text-query forwarder");
+            }else if(f->odr_use_observations||f->demand_node||f->definition_demanded||definitions_.contains(f))
                 return fail("external demand on a dormant text query");
         }
         // Neither deduplication of repeated root demands nor an additional
@@ -452,6 +455,8 @@
         }
         if(seen!=3)return fail("missing dormant text-query call");
         out_.dormant_text_functions={sw.f,idx.f,m.f};
+        if(forward_query_.ordinal)out_.dormant_text_relays.push_back(forward_query_.ordinal);
+        if(forward_query_.forward)out_.dormant_text_relays.push_back(forward_query_.forward);
         out_.dormant_text_tables={idx.table,m.table};
         out_.dormant_text_callees={m.compare,m.measure};
         out_.dormant_text_calls=m.calls;

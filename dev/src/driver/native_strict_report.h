@@ -294,6 +294,7 @@ struct NativeStrictReport {
     std::size_t dormant_shared_functions=0,dormant_shared_forms=0,dormant_shared_requests=0;
     std::size_t dormant_shared_alias_requests=0,dormant_shared_not_lowered=0;
     std::size_t dormant_unique_functions=0,dormant_unique_formations=0,dormant_unique_keys=0,dormant_unique_not_lowered=0;
+    std::size_t dormant_text_relays=0,dormant_text_relays_absent=0;
     std::size_t dormant_text_bridges=0,dormant_text_bridges_absent=0;
     std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
     std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
@@ -535,6 +536,8 @@ struct NativeStrictReport {
         dormant_predicates==dormant_enum_unions+dormant_guarded_reads/2&&
         dormant_enum_points+dormant_enum_ranges>=2*dormant_enum_unions&&
         dormant_enum_points+dormant_enum_ranges<=64*dormant_enum_unions&&
+        dormant_text_relays==dormant_text_relays_absent&&
+        (!dormant_text_relays||(dormant_text_relays<=2&&dormant_text_functions==3))&&
         dormant_text_bridges==dormant_text_bridges_absent&&
         (!dormant_text_bridges||(dormant_text_bridges==2&&dormant_text_functions==3&&byte_service_class_checks))&&
         ((!dormant_text_functions&&!dormant_text_tables&&!dormant_text_calls&&!dormant_text_literals&&
@@ -1436,6 +1439,8 @@ struct NativeStrictReport {
             << ",\"dormantExceptionFunctions\":" << dormant_exception_functions
             << ",\"dormantExceptionEdges\":" << dormant_exception_edges
             << ",\"dormantExceptionNotLowered\":" << dormant_exception_not_lowered
+            << ",\"dormantTextRelays\":" << dormant_text_relays
+            << ",\"dormantTextRelaysAbsent\":" << dormant_text_relays_absent
             << ",\"dormantTextBridges\":" << dormant_text_bridges
             << ",\"dormantTextBridgesAbsent\":" << dormant_text_bridges_absent
             << ",\"dormantTextFunctions\":" << dormant_text_functions

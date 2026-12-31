@@ -2740,7 +2740,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             const sema::FunctionEntity *dormant_throw=nullptr,*throw_ctor=nullptr;
             std::vector<const sema::FunctionEntity*> dormant_counts;
             const sema::VariableEntity* dormant_count_limit=nullptr;
-            std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees,dormant_text_bridges;
+            std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees,dormant_text_bridges,dormant_text_relays;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
@@ -3391,6 +3391,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_text_callees=std::move(result.dormant_text_callees);
                 dormant_text_bridges=std::move(result.dormant_text_bridges);
                 strict->dormant_text_bridges+=dormant_text_bridges.size();
+                dormant_text_relays=std::move(result.dormant_text_relays);
+                strict->dormant_text_relays+=dormant_text_relays.size();
                 strict->dormant_text_functions+=dormant_text.size();
                 strict->dormant_text_tables+=dormant_text_tables.size();
                 strict->dormant_text_calls+=result.dormant_text_calls;
@@ -3602,15 +3604,16 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 ++strict->inline_owner_absent;
             }
-            if(strict&&(!dormant_text.empty()||!dormant_text_tables.empty()||!dormant_text_callees.empty()||!dormant_text_bridges.empty())) {
+            if(strict&&(!dormant_text.empty()||!dormant_text_tables.empty()||!dormant_text_callees.empty()||
+                        !dormant_text_bridges.empty()||!dormant_text_relays.empty())) {
                 // No demand, including a lowered reference without a body,
                 // may cross this non-executable query boundary.
                 bool closed=dormant_text.size()==3&&dormant_text_tables.size()==2&&dormant_text_callees.size()==2&&
-                    (dormant_text_bridges.empty()||dormant_text_bridges.size()==2)&&
+                    (dormant_text_bridges.empty()||dormant_text_bridges.size()==2)&&dormant_text_relays.size()<=2&&
                     !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
                     !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
                 std::unordered_set<const sema::FunctionEntity*> unique;
-                for(const auto* list:{&dormant_text,&dormant_text_callees,&dormant_text_bridges})
+                for(const auto* list:{&dormant_text,&dormant_text_callees,&dormant_text_bridges,&dormant_text_relays})
                     for(const auto* f:*list)
                         if(!f||!unique.insert(f).second||lowering.existing_function_symbol(f)!=lowir::kNoId)
                             closed=false;
@@ -3625,6 +3628,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_text_tables_not_lowered+=dormant_text_tables.size();
                 strict->dormant_text_callees_not_lowered+=dormant_text_callees.size();
                 strict->dormant_text_bridges_absent+=dormant_text_bridges.size();
+                strict->dormant_text_relays_absent+=dormant_text_relays.size();
             }
             if(strict&&!dormant_predicates.empty()) {
                 std::unordered_set<const sema::FunctionEntity*> isolated_predicates;

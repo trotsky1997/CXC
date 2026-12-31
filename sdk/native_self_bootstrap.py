@@ -1461,7 +1461,7 @@ def checked_unique_declarations(s):
 def checked_text_queries(s):
     """Match the two C prototypes against the query and optional byte-service closures."""
     names=("Functions","Tables","Calls","Literals","NotLowered","TablesNotLowered",
-           "CalleesNotLowered","Bridges","BridgesAbsent")
+           "CalleesNotLowered","Bridges","BridgesAbsent","Relays","RelaysAbsent")
     fields=tuple("dormantText"+suffix for suffix in names)
     keys={k for k in s if k.startswith("dormantText") and not k.startswith("dormantTextFold")}
     if not keys:
@@ -1471,11 +1471,11 @@ def checked_text_queries(s):
     values=tuple(s[k] for k in fields)
     if not any(values):
         return True
-    literals,bridges=values[3],values[7]
+    literals,bridges,relays=values[3],values[7],values[9]
     if bridges and (type(s.get("byteServiceClassChecks")) is not int or s["byteServiceClassChecks"]<=0):
         return False
     return ("emptyTranslationUnit" not in s and 7<=literals<=195 and bridges in (0,2)
-            and values==(3,2,4,literals,3,2,2,bridges,bridges))
+            and 0<=relays<=2 and values==(3,2,4,literals,3,2,2,bridges,bridges,relays,relays))
 
 
 def checked_text_fold(s):

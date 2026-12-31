@@ -25,8 +25,12 @@ def controls(s):
         del partial[k]
         require(not checked_text_queries(partial), k)
         for v in [False, str(s[k]), -1, 0, 999]:
+            if type(v) is int and v == s[k]:
+                continue
             require(not checked_text_queries({**s, k: v}), k)
-    for change in [{"emptyTranslationUnit": True}, {"byteServiceClassChecks": 0},
+    if s["dormantTextBridges"]:
+        require(not checked_text_queries({**s, "byteServiceClassChecks": 0}), "missing class evidence")
+    for change in [{"emptyTranslationUnit": True},
                    {"dormantTextNew": 1}, {"dormantTextBridges": 1, "dormantTextBridgesAbsent": 1}]:
         require(not checked_text_queries({**s, **change}), str(change))
 
