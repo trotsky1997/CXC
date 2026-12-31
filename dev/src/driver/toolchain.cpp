@@ -2296,7 +2296,7 @@ void check_strict_integer_functions(const lowir::Program& program,const std::str
     if(report.wide_comparisons!=report.wide_lowir_comparisons||
        report.wide_subtractions!=report.wide_lowir_subtractions||
        report.wide_narrowings!=report.wide_lowir_narrowings||report.wide_additions!=report.wide_lowir_additions||
-       report.enum_comparison_checks!=report.enum_lowir_comparisons||
+       report.enum_comparison_checks!=report.enum_lowir_comparisons+report.unused_inline_enum_functions||
        report.wide_range_additions!=report.wide_range_lowir_additions||
        report.wide_signed_comparisons!=report.wide_signed_lowir_comparisons||report.wide_signed_narrowings!=report.wide_signed_lowir_narrowings||
        report.wide_signed_literal_negations!=report.wide_signed_lowir_literal_negations)
@@ -3608,11 +3608,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 if(provider && !provider_export_entities.empty())
                     strict->findings.push_back({"CXN0001","native module typed export has no actual checked lowered definition",path,0,0,true});
+                std::unordered_map<const sema::FunctionEntity*,const syntax::Expr*> undemanded_tests;
+                for(const auto& p:enum_parameters) {
+                    if(!p.undemanded_test||!remaining.count(p.function))continue;
+                    if(!p.function||!enum_entities.contains(p.function)||emitted_entities.contains(p.function)||
+                       lowering.existing_function_symbol(p.function)!=lowir::kNoId||
+                       !undemanded_tests.emplace(p.function,p.undemanded_test).second)
+                        strict->findings.push_back({"CXN0001","undemanded inline enum body has inconsistent lowering identity",path,0,0,true});
+                }
                 std::unordered_set<const sema::FunctionEntity*> witnessed;
                 for (const auto& proof : graph.constant_call_proofs)
                     witnessed.insert(proof.function);
                 for (const auto* function : checked_functions) {
                     if (!remaining.count(function)) continue;
+                    if(undemanded_tests.contains(function)) {
+                        ++strict->unused_inline_enum_functions;
+                        continue;
+                    }
                     if (function->is_constexpr && witnessed.count(function)) {
                         ++strict->constant_only_functions;
                         if(static_members.count(function))++strict->static_member_constant_only_checks;
@@ -3670,13 +3682,22 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         fail_member("typed static member call lacks exact actual lowered call");
                 }
                 for(const auto* fn:arithmetic_functions) {
+                    if(undemanded_tests.contains(fn))continue;
                     const auto it=emitted_entities.find(fn);
                     if(!integer_functions||it==emitted_entities.end()||!integer_functions->try_emplace(it->second).second)
                         strict->findings.push_back({"CXN0001","typed integer rule function lacks unique emitted body",path,0,0,true});
                 }
                 std::unordered_map<const syntax::Expr*,const sema::FunctionEntity*> pending_integer;
-                for(const auto& c:integer_candidates)if(!pending_integer.emplace(c.expression,c.function).second)
-                    strict->findings.push_back({"CXN0001","duplicate typed integer operation candidate",path,0,0,true});
+                for(const auto& c:integer_candidates) {
+                    if(const auto it=undemanded_tests.find(c.function);it!=undemanded_tests.end()) {
+                        if(it->second!=c.expression||!it->second)
+                            strict->findings.push_back({"CXN0001","unexpected arithmetic in unused inline enum body",path,0,0,true});
+                        else it->second=nullptr;
+                    } else if(!pending_integer.emplace(c.expression,c.function).second)
+                        strict->findings.push_back({"CXN0001","duplicate typed integer operation candidate",path,0,0,true});
+                }
+                for(const auto& [fn,op]:undemanded_tests)if(op)
+                    strict->findings.push_back({"CXN0001","unmatched unused inline enum test",path,0,0,true});
                 // Exact source wide-record owner to actual lowered slot, only
                 // for the independent enum member comparison identity below.
                 struct EnumRecordOwner {
@@ -4055,9 +4076,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             valid=lhs&&rhs&&lhs->kind==sema::TypeKind::Enum&&rhs->kind==sema::TypeKind::Enum&&
                                 lhs->canonical==rhs->canonical&&(param_lhs||record_lhs())&&enumerator&&enumerator->kind==sema::EntityKind::Enumerator&&
                                 enumerator->type->canonical==lhs->canonical&&
-                                (b.op==TokenKind::OP_EQ||b.op==TokenKind::OP_NE)&&
+                                (b.op==TokenKind::OP_EQ||b.op==TokenKind::OP_NE||(param_lhs&&b.op==TokenKind::OP_LE))&&
                                 src->facts->type->fundamental==FundamentalType::Bool&&ins.op==lowir::Opcode::Compare&&!ins.flags&&
-                                ins.sub==uint8_t(b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:lowir::ComparePredicate::Ne)&&
+                                ins.sub==uint8_t(b.op==TokenKind::OP_EQ?lowir::ComparePredicate::Eq:
+                                    b.op==TokenKind::OP_NE?lowir::ComparePredicate::Ne:lowir::ComparePredicate::Ule)&&
                                 literal.is(lowir::ValueKind::Integer)&&literal.index<actual.body->literals.size()&&
                                 !actual.body->literals[literal.index].high&&
                                 actual.body->literals[literal.index].low==static_cast<const sema::EnumeratorEntity*>(enumerator)->value.bits;

@@ -28,7 +28,11 @@ struct NativeStrictObjectIdentity { const FunctionEntity* function; const Variab
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
-struct NativeStrictEnumParameter {const FunctionEntity* function;const Entity* parameter;};
+struct NativeStrictEnumParameter {
+    const FunctionEntity* function;
+    const Entity* parameter;
+    const syntax::Expr* undemanded_test=nullptr;
+};
 struct NativeStrictArrayViewParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
 struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};

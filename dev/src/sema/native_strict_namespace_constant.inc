@@ -40,7 +40,7 @@
     }
     // Independently compare the nonnegative value operands of ABI
     // assertions. Stay within the typed, folded, built-in integer domain.
-    bool abi_constant_term(const Expr* term,uint64_t& value) {
+    bool abi_constant_term(const Scope* owner,const Expr* term,uint64_t& value) {
         const auto* e=bare(term);
         if(!e||!step(e->location)||!plain_prvalue(e)||!checked_type(e->facts->type)||
            (e->facts->flags&(kRuntimeSize|kRuntimeSizeOperand|kUserLiteral|kUserConverted|kValueDependentUse|
@@ -53,6 +53,29 @@
         if(e->kind==ExprKind::Literal) {
             const auto& l=static_cast<const LiteralExpr&>(*e);
             return !l.floating&&!l.imaginary&&!l.bit_int&&!l.has_string_value&&int32(e->facts->type)&&value<=2147483647u;
+        }
+        if(!pair_records_.empty()&&wide_unsigned(e->facts->type)) {
+            const TypeId* id=nullptr;
+            const bool alignment=e->kind==ExprKind::TypeTrait;
+            if(alignment) {
+                const auto& t=static_cast<const TypeTraitExpr&>(*e);
+                if(t.keyword!=TokenKind::KW_ALIGNOF||t.c_standard_alignof||t.operand)return false;
+                id=t.type;
+            } else if(e->kind==ExprKind::Sizeof) {
+                const auto& s=static_cast<const SizeofExpr&>(*e);
+                if(!s.operand)id=s.type;
+            }
+            if(id&&!id->declarator&&id->specifiers.size==1&&id->specifiers[0].kind==DeclSpecKind::Name) {
+                const auto* n=id->specifiers[0].name;
+                if(!plain_name(n)||n->global||n->components.size!=1)return false;
+                const auto* slot=graph_.names.find(owner,n->last().identifier);
+                const auto* b=slot?slot->type:nullptr;
+                if(!b||slot->value||b->declared_in!=owner||b->introduced_by_using||b->hidden||b->invisible||
+                   b->aligned_alias||!binding_identity(b)||!pair_record(b->type)||
+                   (b->kind!=BindingKind::TypeAlias&&b->kind!=BindingKind::Type))return false;
+                uint64_t size=0,align=0;
+                return analyzer_.object_layout(b->type,size,align)&&size==16&&align==8&&value==(alignment?align:size);
+            }
         }
         if(e->kind!=ExprKind::Sizeof||!wide_unsigned(e->facts->type))return false;
         const auto& s=static_cast<const SizeofExpr&>(*e);
@@ -90,7 +113,7 @@
                 pending.push_back(b.left);pending.push_back(b.right);continue;
             }
             uint64_t a=0,z=0;
-            if(b.op!=TokenKind::OP_EQ||!abi_constant_term(b.left,a)||!abi_constant_term(b.right,z)||a!=z)return false;
+            if(b.op!=TokenKind::OP_EQ||!abi_constant_term(owner,b.left,a)||!abi_constant_term(owner,b.right,z)||a!=z)return false;
         }
         ++out_.constant_value_checks;
         return true;

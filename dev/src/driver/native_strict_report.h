@@ -232,7 +232,7 @@ struct NativeStrictReport {
     std::uint64_t machine_functions=0, machine_instructions=0, machine_code_bytes=0, machine_branch_checks=0;
     std::uint64_t machine_relocation_checks=0, machine_section_checks=0, machine_symbol_checks=0;
     std::uint64_t machine_mir_instructions=0, machine_pruned_functions=0, object_bytes=0;
-    std::size_t source_functions_checked = 0, constant_only_functions = 0;
+    std::size_t source_functions_checked = 0, constant_only_functions = 0, unused_inline_enum_functions = 0;
     // Actual function records associated with a checked source entity. Never
     // serialized as a count-only substitute for LowIR body verification.
     std::vector<uint32_t> runtime_function_indices;
@@ -307,7 +307,7 @@ struct NativeStrictReport {
     bool empty_translation_unit=false, empty_lowir=false, empty_object=false;
     bool empty_source_proved() const {
         return empty_translation_unit && empty_lowir && validated_lowir &&
-            !functions && !source_functions_checked && !constant_only_functions &&
+            !functions && !source_functions_checked && !constant_only_functions && !unused_inline_enum_functions &&
             !initialized_functions && !statements && !expressions && !returns &&
             !cfg_nodes && !cfg_blocks && !cfg_instructions && runtime_function_indices.empty() &&
             abi_source_symbols.empty() && tls_identities.empty();
@@ -321,7 +321,7 @@ struct NativeStrictReport {
     }
     bool source_accepted() const { return findings.empty() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
-        functions + constant_only_functions == source_functions_checked &&
+        functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
@@ -435,7 +435,8 @@ struct NativeStrictReport {
           validated_lowir&&validated_machine&&validated_abi&&validated_object))&&
         reference_or_operand_checks/2==reference_or_concrete_checks&&reference_or_operand_checks%2==0&&
         reference_or_value_checks==reference_or_concrete_checks&&(!reference_or_concrete_checks||reference_or_pattern_checks)&&
-        enum_comparison_checks==enum_lowir_comparisons&&enum_parameter_checks==enum_abi_parameter_checks&&
+        enum_comparison_checks==enum_lowir_comparisons+unused_inline_enum_functions&&
+        enum_parameter_checks==enum_abi_parameter_checks+unused_inline_enum_functions&&
         (!enum_parameter_checks||enum_declaration_checks)&&
         wide_range_additions==wide_range_lowir_additions&&(!wide_range_additions||wide_range_guard_edges>=3) &&
         wide_signed_comparisons==wide_signed_lowir_comparisons&&wide_signed_narrowings==wide_signed_lowir_narrowings&&
@@ -559,6 +560,7 @@ struct NativeStrictReport {
             << (empty_object ? ",\"emptyObject\":true" : "")
             << ",\"sourceFunctionsChecked\":" << source_functions_checked
             << ",\"constantOnlyFunctions\":" << constant_only_functions
+            << ",\"unusedInlineEnumFunctions\":" << unused_inline_enum_functions
             << ",\"statements\":" << statements << ",\"expressions\":" << expressions
             << ",\"returns\":" << returns << ",\"referenceBindings\":" << reference_bindings
             << ",\"builtinDeclarationsSkipped\":" << builtin_declarations_skipped

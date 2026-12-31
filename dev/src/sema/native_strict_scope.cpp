@@ -28,6 +28,9 @@ namespace sema {
 // contexts. Inspect Analyzer::specialize's actual cache once, charging
 // its entire capacity to the same per-unit Strict work budget.
 struct NativeStrictTemplateAudit {
+    static bool trivial_record(Analyzer& a,const Type* t) {
+        return a.standard_layout(t)&&a.trivially_copyable(t);
+    }
     // Recover only the recorded source constraint. No satisfaction query.
     static bool constraint(const Analyzer& a,const FunctionEntity* f,const ConstraintPredicate*& c) {
         c=a.function_constraint(f);
@@ -345,6 +348,14 @@ class Check {
             provider=static_cast<const FunctionEntity*>(binding->entity);
     }
     std::unordered_map<const ClassEntity*,std::vector<const DataMember*>> class_shapes_;
+    // Closed by-value records never enter the existing local aggregate
+    // domain. Every use needs its own source, LowIR and ABI witness.
+    std::unordered_set<const ClassEntity*> pair_records_;
+    const ClassEntity* pair_record(const Type* t) {
+        if(!t||t->kind!=TypeKind::Class||t->cv||!t->entity||t->entity->kind!=EntityKind::Class)return nullptr;
+        const auto* cls=static_cast<const ClassEntity*>(t->entity);
+        return pair_records_.contains(cls)&&same_type(t,cls->type)?cls:nullptr;
+    }
     std::unordered_set<const ClassEntity*> wide_record_classes_;
     std::unordered_set<const Expr*> wide_record_read_operands_;
     // Exact actual namespace declarations, indexed once on first written enum.
@@ -1175,15 +1186,17 @@ class Check {
         }
         if(member || cls->last_member!=fields.back()) {reject();return;}
         if(class_shapes_.count(cls))return;
-        // Exact useful structural shapes, not named classes or arbitrary
-        // aggregates: scoped fixed U8 enum + U64, or four U64 fields.
+        const bool pair_value=!summaries_&&wide_record&&fields.size()==2&&
+            wide_unsigned(fields[0]->variable->type)&&
+            (wide_unsigned(fields[1]->variable->type)||
+             (scalar(fields[1]->variable->type)&&fields[1]->variable->type->fundamental==FundamentalType::Bool));
         if(wide_record) {
             const bool pair=fields.size()==2&&(enum_type(fields[0]->variable->type)||
                 (grouped_record&&grouped_declaration_enum_type(fields[0]->variable->type)))&&wide_unsigned(fields[1]->variable->type);
             if(grouped_record&&(cls!=grouped_expected_->record||!pair||
                fields[0]->variable!=grouped_expected_->kind||fields[1]->variable!=grouped_expected_->index||
                grouped_observation_->record_declarations)){reject();return;}
-            if(grouped_record||independent_record) {
+            if(grouped_record||independent_record||pair_value) {
                 const auto* name=cls->owner&&cls->name?graph_.names.find(cls->owner,cls->name):nullptr;
                 const auto* b=name?name->tag:nullptr;
                 if(!b||b->kind!=BindingKind::Type||b->entity!=cls||b->name!=cls->name||
@@ -1192,7 +1205,7 @@ class Check {
             bool four=fields.size()==4;
             if(four)for(auto* field:fields)four=four&&wide_unsigned(field->variable->type);
             if(independent_record&&(!four||grouped_record)){reject();return;}
-            if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four)) {reject();return;}
+            if(is_union||written->key!=TokenKind::KW_STRUCT||!cls->owner||cls->owner->kind!=ScopeKind::Namespace||(!pair&&!four&&!pair_value)) {reject();return;}
         }
         // Ask the existing analyzer once for the actual lazy layout, only
         // after the complete shape is eligible. The same data survives into
@@ -1228,6 +1241,12 @@ class Check {
                 ++grouped_observation_->independent_records;grouped_observation_->independent_fields+=fields.size();
                 grouped_observation_->independent_bytes+=size;
                 return; // exact declaration layout only; no old runtime maps/counters
+            }
+            if(pair_value) {
+                if(!NativeStrictTemplateAudit::trivial_record(analyzer_,cls->type)||
+                   !pair_records_.insert(cls).second) {reject();return;}
+                ++out_.object_layout_checks;
+                return;
             }
             wide_record_classes_.insert(cls);++out_.wide_record_layout_checks;
             out_.wide_record_enum_fields+=fields.size()==2?1:0;
@@ -1396,6 +1415,12 @@ class Check {
            !binding->entity || binding->entity->kind!=EntityKind::Typedef ||
            !binding_identity(binding)) {
             unknown(loc,"type alias outside the checked native scalar type identity");return false;
+        }
+        if(!summaries_&&pair_record(binding->type)&&binding->declared_in&&
+           binding->declared_in->kind==ScopeKind::Namespace&&binding->declared_in==binding->entity->owner&&
+           !binding->hidden&&!binding->invisible&&!binding->introduced_by_using) {
+            ++out_.sdk_inert_type_alias_checks;
+            return true;
         }
         if(bounded_array_type(binding->type)) {
             if(!checked_type(binding->type->element)) {
@@ -2433,9 +2458,9 @@ class Check {
                     const bool record_read=wide_record_member(bare(x.left));
                     if(constant_initializer||(!record_read&&(!enum_parameter_||named(x.left)!=enum_parameter_))||
                        !enumerator_value(x.right)||!enum_type(left)||!enum_type(right)||!same_type(left,right)||
-                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE)||
+                       (x.op!=TokenKind::OP_EQ&&x.op!=TokenKind::OP_NE&&(record_read||x.op!=TokenKind::OP_LE))||
                        x.facts->type->fundamental!=FundamentalType::Bool) {
-                        unknown(x.location,"enum comparison requires actual by-value parameter and same-enum enumerator equality");break;
+                        unknown(x.location,"enum comparison requires checked parameter or field and supported same-enum enumerator test");break;
                     }
                     if(arithmetic_candidate(&x)) {
                         if(record_read)wide_record_read_operands_.insert(bare(x.left));
@@ -3285,6 +3310,24 @@ class Check {
         std::unordered_map<const FunctionEntity*,std::vector<const FunctionEntity*>> targets;
         for(auto* f:order_)incoming[f]=0;
         for(const auto& e:edges_){++incoming[e.to];targets[e.from].push_back(e.to);}
+        // Record a single effect-free enum test with no source calls to
+        // this inline function. Every statement was checked above. The
+        // driver must independently prove that no symbol was requested,
+        // and that this exact expression is the sole matching candidate.
+        if(!summaries_)for(auto& p:out_.enum_parameters) {
+            const auto* f=p.function;
+            if(!f->is_inline||f->used||f->definition_demanded||f->internal_linkage||f->denotes||
+               !f->body||!f->body->body||!incoming.contains(f)||incoming.at(f)!=0||
+               f->body->body->items.size!=1)continue;
+            const auto* stmt=f->body->body->items[0];
+            if(!stmt||stmt->kind!=StmtKind::Return)continue;
+            const auto* e=bare(static_cast<const ValueStmt*>(stmt)->value);
+            if(!e||e->kind!=ExprKind::Binary||!e->facts||!plain_prvalue(e))continue;
+            const auto& op=static_cast<const BinaryExpr&>(*e);
+            if((op.op==TokenKind::OP_EQ||op.op==TokenKind::OP_NE||op.op==TokenKind::OP_LE)&&
+               named(op.left)==p.parameter&&enumerator_value(op.right)&&
+               same_type(p.parameter->type,arithmetic_operand_type(op.right)))p.undemanded_test=e;
+        }
         std::vector<const FunctionEntity*> work;
         for(auto* f:order_)if(incoming[f]==0)work.push_back(f);
         while(!work.empty()){

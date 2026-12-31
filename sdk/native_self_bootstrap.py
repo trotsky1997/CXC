@@ -390,14 +390,22 @@ def checked_evidence(policy,s,diag,dep,source,obj):
     if (any(type(s[k]) is not int or s[k]<0 for k in counters) or s["unsafe"] or s["errors"] or
             s["objectBytes"]!=obj.stat().st_size or not physical_elf(obj,s)):
         return False
+    unused=s.get("unusedInlineEnumFunctions",0)
+    if type(unused) is not int or unused<0:
+        return False
+    if unused:
+        for source,physical in (("enumComparisonChecks","enumLowirComparisons"),("enumParameterChecks","enumAbiParameterChecks")):
+            if (type(s.get(source)) is not int or type(s.get(physical)) is not int or
+                    s[physical]<0 or s[source]!=s[physical]+unused):
+                return False
     empty=("emptyTranslationUnit","emptyLowIR","emptyObject")
     if any(k in s for k in empty):
         zero=counters[:-1]+("statements expressions returns cfgBlocks cfgInstructions machineRelocationChecks "
                             "machineBranchChecks abiCalls abiReturnChecks abiParameterChecks abiRegisterArguments "
                             "abiStackArguments abiStackArgumentBytes").split()
-        if not all(s.get(k) is True for k in empty) or any(type(s[k]) is not int or s[k]!=0 for k in zero):
+        if unused or not all(s.get(k) is True for k in empty) or any(type(s[k]) is not int or s[k]!=0 for k in zero):
             return False
-    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"] or
+    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"]+unused or
             not s["cfgWorkSteps"]>=s["cfgNodes"]>=s["functions"]>=s["machineFunctions"]>0 or
             s["abiFunctions"]!=s["machineFunctions"]+s["machinePrunedFunctions"] or
             s["abiSymbolChecks"]!=s["machineFunctions"] or not s["machineMirInstructions"] or
