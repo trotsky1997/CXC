@@ -2,6 +2,7 @@
 #include "native_strict_pair_lowir.hpp"
 #include "native_strict_integral_lowir.hpp"
 #include "native_strict_byte_lowir.hpp"
+#include "native_strict_string_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -844,6 +845,7 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 #include "native_strict_pair_lowir.inc"
 #include "native_strict_integral_lowir.inc"
 #include "native_strict_byte_lowir.inc"
+#include "native_strict_string_lowir.inc"
 
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
