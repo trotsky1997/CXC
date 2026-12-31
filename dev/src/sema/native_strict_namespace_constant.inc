@@ -30,8 +30,11 @@
            !v->owner->entity||v->owner->entity->kind!=EntityKind::Namespace||
            !v->owner->entity->name||!converted_to(e,v->type))return false;
         uint32_t value=0;
+        // A namespace const has the same read-only object obligation as a
+        // constexpr here. Require the typed literal and its exact conversion,
+        // never just the value recorded by the constant evaluator.
         if(e->kind==ExprKind::Literal)
-            return v->is_constexpr&&private_unsigned_term(e,value)&&v->value.bits==value;
+            return private_unsigned_term(e,value)&&v->value.bits==value;
         if(!plain_prvalue(e)||!uint32(e->facts->type)||e->kind!=ExprKind::Binary||
            (e->facts->flags&(kUserLiteral|kUserConverted|kDependentUse|kValueDependentUse)))return false;
         const auto& sum=static_cast<const BinaryExpr&>(*e);

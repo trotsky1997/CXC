@@ -1842,6 +1842,7 @@ class Check {
         // entity IDs are checked at every subsequent use.
         if(!plain_name(d.target))unknown(d.location,"namespace alias outside the checked named lookup scope");
     }
+#include "sema/native_strict_enum_import.inc"
     void using_declaration(const UsingDecl& d) {
         for(const auto* part=&d;part;part=part->following) {
             if(!step(part->location))return;
@@ -3739,6 +3740,11 @@ class Check {
                    !float_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !abi_constant_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
                     unknown(d->location,"declaration outside native scalar scope");
+                break;
+            case DeclKind::UsingDirective:
+                if(pending.empty()||pending.back().lexical!=item.lexical||
+                   !enum_import(static_cast<const UsingDecl&>(*d),item.lexical,pending.back().declaration))
+                    unknown(d->location,"namespace directive outside checked parameter lookup");
                 break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;
