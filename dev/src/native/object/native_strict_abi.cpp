@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_abi.h"
-#include "native/object/native_strict_parser_abi.h"
+#include "native/object/native_strict_parser_forward.h"
+#include "gpu_compile/native_strict_parser_forward_lowir.hpp"
 #include "native/object/object_file.h"
 #include "gpu_compile/native_strict_parser_lowir.hpp"
 #include "native/object/native_strict_arithmetic.hpp"
@@ -58,6 +59,7 @@ struct Boundary {
 };
 
 #include "native/object/native_strict_parser_mir.inc"
+#include "native/object/native_strict_parser_forward_mir.inc"
 
 class Check {
     const lowir::Program& program_;
@@ -69,6 +71,7 @@ class Check {
     const NativeProgramCandidateAbiBoundary* candidate_;
     const NativeStrictArithmeticAbi* arithmetic_;
     const ParserContracts* parser_=nullptr;
+    const NativeStrictParserForward* forward_=nullptr;
     std::unordered_map<uint32_t,NativeStrictArithmeticFunction> arithmetic_owners_;
     std::size_t allocation_calls_=0,release_calls_=0;
     bool allocation_boundary(uint32_t symbol) const {
@@ -103,9 +106,13 @@ class Check {
             reject("ABI call symbol outside actual unit");return nullptr;
         }
         const auto& s=program_.symbols[symbol];
+        const bool imported=forward_&&symbol==forward_->lowir->target;
+        if(forward_&&!imported&&symbol!=symbol_) {
+            reject("parser forwarder has an unrelated ABI boundary");return nullptr;
+        }
         const bool external=allocation_boundary(symbol);
         const bool alloc=external&&symbol==allocation_->allocate;
-        if(s.kind!=(external?lowir::SymbolKind::FunctionDeclaration:lowir::SymbolKind::FunctionDefinition)||
+        if(s.kind!=((external||imported)?lowir::SymbolKind::FunctionDeclaration:lowir::SymbolKind::FunctionDefinition)||
            s.detail>=program_.functions.size()||!s.name||s.name>=program_.names.size()||
            (s.metadata.object&&s.metadata.object>=program_.names.size())||
            (s.metadata.linkage!=ir_model::LLM_DEFAULT&&s.metadata.linkage!=ir_model::LLM_C)) {
@@ -169,7 +176,7 @@ class Check {
             const bool output=arithmetic_&&p.type==Type::pointer(8);
             // parser_unit checks every position, object extent and pass
             // mode of each role before any boundary can be consulted.
-            const bool parser_address=parser_&&p.type==Type::pointer(8);
+            const bool parser_address=(parser_||forward_)&&p.type==Type::pointer(8);
             const bool release_pointer=external&&!alloc&&i==0&&p.type==Type::pointer(8)&&
                 p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
             const bool provider_result=provider&&i==0&&p.type==Type::pointer(8)&&
@@ -517,8 +524,12 @@ public:
           const NativeStrictExpectedProviderAbiIdentity* provider,const NativeProgramCandidateAbiBoundary* candidate,
           const NativeStrictArithmeticAbi* arithmetic)
         :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider),candidate_(candidate),arithmetic_(arithmetic){}
-    NativeStrictAbiResult run(const ParserContracts* parser=nullptr) {
-        parser_=parser;
+    NativeStrictAbiResult run(const ParserContracts* parser=nullptr,const NativeStrictParserForward* forward=nullptr) {
+        parser_=parser;forward_=forward;
+        if(forward_&&(parser_||arithmetic_||allocation_||provider_||candidate_||
+                       !forward_unit(program_,*forward_)||symbol_!=forward_->lowir->caller)) {
+            reject("invalid parser forwarder ABI roles, signatures or provider");return std::move(out_);
+        }
         if(parser_&&(arithmetic_||allocation_||provider_||candidate_||
                      !parser_unit(program_,*parser_)||!parser_member(*parser_,symbol_))) {
             reject("invalid or mixed parser ABI roles");return std::move(out_);
@@ -536,6 +547,8 @@ public:
         if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)&&(!arithmetic_||arithmetic_mir())) {
             if(allocation_&&symbol_==allocation_->function&&
                (allocation_calls_!=1||release_calls_!=1))reject("provisional allocation ABI plan and actual calls differ");
+            else if(forward_&&!forward_mir(program_,*forward_->lowir,machine_,out_.transfers))
+                reject("parser forwarder changed one of its exact arguments, direct call or return");
             else if(parser_&&!ParserMir(program_,*parser_,machine_,out_.transfers).run())
                 reject("selected parser MIR differs from exact roles, operands or LowIR call sites");
             else if(out_.calls!=machine_.abi_calls.size())
@@ -554,6 +567,7 @@ NativeStrictAbiResult ValidateNativeStrictParserAbi(const lowir::Program& progra
     return Check(program,symbol,function,nullptr,nullptr,nullptr,nullptr).run(&parser);
 }
 #include "native/object/native_strict_parser_binding.inc"
+#include "native/object/native_strict_parser_forward_binding.inc"
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
                                                 const Function& function,const NativeStrictAllocationAbiIdentity* allocation,
                                                 const NativeStrictExpectedProviderAbiIdentity* provider,

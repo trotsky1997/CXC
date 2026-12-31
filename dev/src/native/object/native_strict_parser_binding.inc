@@ -95,6 +95,8 @@ bool BindNativeStrictParserMachine(const lowir::Program& p,const object::ObjectF
         }
         plan.tests.push_back(row);
     }
+    result.export_name_=p.spelling(p.symbols[plan.parse].metadata.object);
+    result.placed_=&obj;
     result.machine=std::move(plan);
     result.bound=true;
     return true;

@@ -149,9 +149,11 @@ def ordinary_object_accepted(action,diagnostic,dependency,object_path):
 STRICT_IDS=("stage","generation","producer","producerSha256","sysroot","sdkComponent","sdkSha256")
 INVALID=(OSError,KeyError,TypeError,ValueError,AttributeError,IndexError,RecursionError,struct.error)
 
+def _record_bytes(value):
+    return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()
+
 def record_digest(value):
-    wire=json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False)
-    return hashlib.sha256(wire.encode()).hexdigest()
+    return hashlib.sha256(_record_bytes(value)).hexdigest()
 
 def action_digest(row):
     return record_digest({k:v for k,v in row.items() if k not in ("accepted","actionSha256")})
@@ -207,10 +209,14 @@ def base_command(producer,sysroot,component):
         cmd.extend([f"--sdk-component={component}","-ffreestanding"])
     return cmd
 
-def compile_command(base,root,item,directory,strict):
+def compile_command(base,root,item,directory,strict,*,provider=None):
     cmd=[*base,"-O0","-fno-strict-aliasing",f"-I{root/'dev/src'}",*item["flags"]]
     if strict:
-        cmd.extend(["--strict",f"--safety-report={directory/'safety.jsonl'}"])
+        cmd.append("--strict")
+        if provider is not None:
+            source,folder=provider
+            cmd.extend([f"--strict-provider={source}",f"--strict-provider-dir={folder}"])
+        cmd.append(f"--safety-report={directory/'safety.jsonl'}")
     return [*cmd,f"--diagnostic-facts={directory/'diagnostics.json'}",
             f"--dependency-facts={directory/'dependencies.json'}","-c",item["source"],"-o",str(directory/"unit.obj")]
 
@@ -1673,14 +1679,14 @@ def checked_constant_bodies(proof):
                     for row,bits in zip(rows,(255,0,0,1))))
 
 
-def inline_constant_elf(stream,sections,proof):
+def inline_constant_elf(stream,sections,proof,*,reserved=()):
     """Bind scalar and mask claims to the actual, bounded ET_REL tables."""
     try:
-        return _constant_elf(stream,sections,proof)
+        return _constant_elf(stream,sections,proof,reserved)
     except (KeyError,TypeError,ValueError,IndexError,OverflowError,OSError,struct.error):
         return False
 
-def _constant_elf(stream,sections,proof):
+def _constant_elf(stream,sections,proof,reserved=()):
     if not checked_constant_bodies(proof) or not checked_empty_storage(proof):
         return False
     wanted={}
@@ -1769,6 +1775,11 @@ def _constant_elf(stream,sections,proof):
     section_names=[string(labels,s[0]) for s in sections]
     symbols=read(offset,length)
     if any(symbols[:24]):
+        return False
+    # No other TU may provide or import either end of a verified parser
+    # edge. Check actual non-local names even under another proof family.
+    if reserved and any(info>>4 and string(names,name) in reserved
+                        for name,info,_,_,_,_ in struct.iter_unpack("<IBBHQQ",symbols)):
         return False
     if any(k.startswith("parserUnit") for k in proof):
         return (_checked_parser_evidence(proof) and
@@ -1882,7 +1893,7 @@ def _constant_elf(stream,sections,proof):
     return _pair_machine_elf(sections,symbols,read,proof)
 
 
-def physical_elf(path,proof,*,executable=False):
+def physical_elf(path,proof,*,executable=False,reserved=()):
     if not direct_file(path) or not elf_file(path,executable):
         return False
     size=path.stat().st_size
@@ -1925,12 +1936,12 @@ def physical_elf(path,proof,*,executable=False):
             if kind==2 and stride==24 and length>=24:
                 symbols=True
         return (symbols and type(proof.get("machineCodeBytes")) is int and 0<proof["machineCodeBytes"]<=text
-                and inline_constant_elf(stream,sections,proof))
+                and inline_constant_elf(stream,sections,proof,reserved=reserved))
 
 def strict_safety(path):
     rows=strict_json(path,lines=True)
-    # Each production command has exactly one TU. Grouped discharge and
-    # provisional runtime-obligation modes require distinct command proofs.
+    # Each TU has its own policy and summary, including the two files
+    # produced by one explicit provider + caller command.
     if len(rows)!=2 or rows[0]["kind"]!="policy" or rows[1]["kind"]!="summary":
         raise ValueError("expected one Strict policy and one summary")
     return rows[0],rows[1]
@@ -2109,7 +2120,7 @@ def checked_borrowed_table(s):
             s["borrowedTableAbsent"] is True and s["borrowedLookupAbsent"] is True and
             type(s["borrowedTableUses"]) is int and s["borrowedTableUses"]==2))
 
-def checked_evidence(policy,s,diag,dep,source,obj):
+def checked_evidence(policy,s,diag,dep,source,obj,*,reserved=()):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
             not checked_shared_declarations(s) or not checked_throw_declarations(s) or
@@ -2131,7 +2142,7 @@ def checked_evidence(policy,s,diag,dep,source,obj):
               "cfgNodes cfgWorkSteps abiFunctions abiSymbolChecks machineFunctions machinePrunedFunctions "
               "machineMirInstructions machineInstructions machineCodeBytes objectBytes").split()
     if (any(type(s[k]) is not int or s[k]<0 for k in counters) or s["unsafe"] or s["errors"] or
-            s["objectBytes"]!=obj.stat().st_size or not physical_elf(obj,s)):
+            s["objectBytes"]!=obj.stat().st_size or not physical_elf(obj,s,reserved=reserved)):
         return False
     unused=s.get("unusedInlineEnumFunctions",0)
     if type(unused) is not int or unused<0:
@@ -2194,7 +2205,10 @@ def physical_inputs(dep,root,sysroot,source_sha,seen):
 def strict_object_accepted(action,policy,summary,diagnostic,dependency,object_path,*,identity=None,seen=None):
     return verify_strict_object(action,object_path,identity,seen,(policy,summary,diagnostic,dependency))
 
-def verify_strict_object(action,object_path,identity,seen,expected=None,*,parser_rows=None):
+def verify_strict_object(action,object_path,identity,seen,expected=None,*,parser_rows=None,reserved=()):
+    return _verify_strict_object(action,object_path,identity,seen,expected,parser_rows,reserved)
+
+def _verify_strict_object(action,object_path,identity,seen,expected,parser_rows,reserved,paired=None):
     try:
         if action.get("rc")!=0 or action.get("stage")!="S40strict" or not object_path.is_absolute():
             return False
@@ -2213,8 +2227,15 @@ def verify_strict_object(action,object_path,identity,seen,expected=None,*,parser
         if identity is None:
             identity=strict_identity(Path(action["producer"]),sysroot,action["sdkComponent"],output)
         base=base_command(identity["producer"],sysroot,identity["sdkComponent"])
+        if paired is None:
+            if (any(key.startswith("strictPair") for key in action) or
+                    (ident in PARSER_IDS and (output/"objects"/PARSER_IDS[0]/"compile.pair.json").exists())):
+                return False
+            argv,prefix=compile_command(base,root,item,directory,True),directory/"compile"
+        else:
+            argv,prefix,headers=paired
         if (not identity_matches(action,identity) or output.name!="generation"+str(identity["generation"]) or
-                not process_matches(action,compile_command(base,root,item,directory,True),root/"dev",directory/"compile")):
+                not process_matches(action,argv,root/"dev",prefix)):
             return False
         for key,sha,name in (("object","objectSha256","unit.obj"),("safetyReport","safetySha256","safety.jsonl"),
                              ("diagnosticFacts","diagnosticSha256","diagnostics.json"),
@@ -2230,10 +2251,20 @@ def verify_strict_object(action,object_path,identity,seen,expected=None,*,parser
         for key,value in zip(("safetyPolicy","safetySummary"),safety):
             if key in action and record_digest(action[key])!=record_digest(value):
                 return False
-        if (not checked_evidence(*safety,diag,dep,action["source"],object_path) or
+        if (not checked_evidence(*safety,diag,dep,action["source"],object_path,reserved=reserved) or
                 not physical_inputs(dep,root,sysroot,action["sourceSha256"],{} if seen is None else seen)):
             return False
         summary=safety[1]
+        if paired is None:
+            if summary.get("parserUnitRole")=="caller":
+                return False
+        else:
+            if (summary.get("parserUnitRole")!=action["strictPairRole"] or
+                    dep.get("cacheable") is not True or dep.get("volatileTime") is not False or
+                    dep.get("resourceEmbed") is not False):
+                return False
+            headers.append({row["path"]:record_digest(row) for row in dep["inputs"]
+                            if row["path"]!=dep["source"]})
         if parser_rows is not None and "parserUnitRole" in summary:
             owner,=(row["name"] for row in summary["parserUnitFunctions"] if row["binding"]==1)
             parser_rows.append((owner,summary["parserUnitExternal"]))
@@ -2250,6 +2281,10 @@ def strict_link_accepted(link,identity,actions,root,output):
                 any(a["accepted"] is not True or not identity_matches(a,identity) or
                     a["object"]!=str(output/"objects"/a["id"]/"unit.obj") or
                     sha256(a["object"])!=a["objectSha256"] for a in actions)):
+            return False
+        members=_parser_members(actions)
+        if ((members and not verify_strict_pair(root,output,*members,identity=identity)) or
+                any("strictPairRole" in a and not (members and a["id"] in PARSER_IDS) for a in actions)):
             return False
         base=base_command(identity["producer"],identity["sysroot"],identity["sdkComponent"])
         argv=[*base,"--linker=cxclinker","--link-facts",facts,*objects,"-o",binary]
@@ -2279,11 +2314,14 @@ def strict_link_accepted(link,identity,actions,root,output):
 def compile_native_unit(root,base,output,item,*,identity=None,seen=None):
     directory=output/"objects"/item["id"]
     directory.mkdir(parents=True)
+    action,_=invoke(compile_command(base,root,item,directory,identity is not None),root/"dev",directory/"compile")
+    return _unit_action(action,item,directory,identity,seen)
+
+def _unit_action(action,item,directory,identity,seen):
     obj=directory/"unit.obj"
     safety=directory/"safety.jsonl"
     diagnostic=directory/"diagnostics.json"
     dependency=directory/"dependencies.json"
-    action,_=invoke(compile_command(base,root,item,directory,identity is not None),root/"dev",directory/"compile")
     action.update(id=item["id"],source=item["source"],sourceSha256=item["sha256"],object=str(obj),
                   diagnosticFacts=str(diagnostic),dependencyFacts=str(dependency),
                   objectBytes=obj.stat().st_size if obj.is_file() and not obj.is_symlink() else 0)
@@ -2291,7 +2329,14 @@ def compile_native_unit(root,base,output,item,*,identity=None,seen=None):
         # Keep the (large) policy and summary in one raw JSONL file. Digest
         # the exact bytes, including whitespace, before accepting the row.
         action.update(identity,safetyReport=str(safety),accepted=False)
-        if action["rc"]==0:
+        if "strictPairRole" in action:
+            # The provider can finish before the caller is refused. Retain
+            # every available file, but admission waits for the whole pair.
+            for key,file in (("objectSha256",obj),("diagnosticSha256",diagnostic),
+                             ("dependencySha256",dependency),("safetySha256",safety)):
+                if direct_file(file):
+                    action[key]=sha256(file)
+        elif action["rc"]==0:
             try:
                 action.update(objectSha256=sha256(obj),diagnosticSha256=sha256(diagnostic),
                               dependencySha256=sha256(dependency),safetySha256=sha256(safety))
@@ -2305,6 +2350,131 @@ def compile_native_unit(root,base,output,item,*,identity=None,seen=None):
             action.update(objectSha256=sha256(obj),diagnosticSha256=sha256(diagnostic),
                           dependencySha256=sha256(dependency))
     return action
+
+# Only this production graph edge has a closed mixed-TU command. The
+# inventory selects the command, never the proof of either participant.
+PARSER_IDS=("native/target","target/target")
+PARSER_ROLES=("caller","parser")
+PAIR_PROCESS=("argv","cwd","rc","startedNs","elapsedNs","timedOut","stdout","stderr")
+
+def _parser_members(items):
+    members={}
+    for item in items:
+        ident=item["id"]
+        if ident in PARSER_IDS:
+            if ident in members:
+                raise ValueError("duplicate Strict parser unit")
+            members[ident]=item
+    return tuple(members[key] for key in PARSER_IDS) if len(members)==2 else ()
+
+def _parser_inputs(root,items):
+    for ident,item in zip(PARSER_IDS,items):
+        path=root/source_relative(ident)
+        if (item["id"]!=ident or item["flags"]!=[] or not path.is_absolute() or
+                path.resolve(strict=True)!=path or item["source"]!=str(path) or
+                item["sha256"]!=sha256(path)):
+            raise ValueError("Strict parser input differs: "+ident)
+    if Path(items[0]["source"]).samefile(items[1]["source"]):
+        raise ValueError("aliased Strict parser inputs")
+
+def _parser_command(root,base,output,caller,provider):
+    first,second=(output/"objects"/ident for ident in PARSER_IDS)
+    return compile_command(base,root,caller,first,True,provider=(provider["source"],second)),first/"compile"
+
+def _pair_record(actions):
+    # One physical process record. Bind both TU ledgers and actual streams
+    # before adding its digest to each independently ordered action.
+    caller,provider=actions
+    process={k:caller[k] for k in PAIR_PROCESS}
+    if (type(process["startedNs"]) is not int or process["startedNs"]<=0 or
+            record_digest(process)!=record_digest({k:provider[k] for k in PAIR_PROCESS})):
+        raise ValueError("different Strict parser processes")
+    for key in ("stdout","stderr"):
+        path=Path(process[key])
+        if not direct_file(path):
+            raise ValueError("invalid Strict parser stream")
+        process[key+"Sha256"]=sha256(path)
+    units=[{k:v for k,v in a.items() if k not in PAIR_PROCESS and
+            k not in ("strictPairSha256","accepted","actionSha256")} for a in actions]
+    return dict(schema="cxc.native-strict-parser-pair.v1",process=process,units=units)
+
+def verify_strict_pair(root,output,caller,provider,*,identity,seen=None,parser_rows=None):
+    """Authenticate both files as one operation, never as independent compiles."""
+    return (all(isinstance(a,dict) and a.get("accepted") is True for a in (caller,provider)) and
+            _verify_strict_pair(root,output,caller,provider,identity,seen,parser_rows))
+
+def _verify_strict_pair(root,output,caller,provider,identity,seen,parser_rows):
+    try:
+        actions=(caller,provider)
+        if (identity["stage"]!="S40strict" or type(identity["generation"]) is not int or
+                identity["generation"] not in (1,2) or output.name!="generation"+str(identity["generation"]) or
+                identity["producer"]!=str(Path(identity["sysroot"]).parent/"bin/cxc")):
+            return False
+        base=base_command(identity["producer"],identity["sysroot"],identity["sdkComponent"])
+        items=[dict(id=a["id"],source=a["source"],flags=[],sha256=a["sourceSha256"]) for a in actions]
+        _parser_inputs(root,items)
+        argv,prefix=_parser_command(root,base,output,*items)
+        side=prefix.with_suffix(".pair.json")
+        if (not direct_file(side) or side.stat().st_size>MAX_REPORT or
+                any(p.name.startswith("compile.") for p in (output/"objects"/PARSER_IDS[1]).iterdir())):
+            return False
+        digest=sha256(side)
+        rows=[]
+        headers=[]
+        if seen is None:
+            seen={}
+        for role,a in zip(PARSER_ROLES,actions):
+            obj=output/"objects"/a["id"]/"unit.obj"
+            if (a["cwd"]!=str(root/"dev") or a["strictPairRole"]!=role or a["strictPairSha256"]!=digest or
+                    not _verify_strict_object(a,obj,identity,seen,None,rows,(),(argv,prefix,headers))):
+                return False
+        # Match the compiler's captured-header relation, including physical
+        # identity and file contents. An alternate same-byte tree is distinct.
+        customer,source=headers
+        if (not source or provider["source"] in customer or caller["source"] in source or
+                not source.items()<=customer.items()):
+            return False
+        # The owner and the imported name have both been verified against
+        # the object symbol tables, the PLT fixup and the machine proofs.
+        (owner,external),(definition,other)=rows
+        if (not external or definition!=external or owner==definition or other or
+                record_digest(_pair_record(actions))!=digest):
+            return False
+        if parser_rows is not None:
+            parser_rows.extend(rows)
+        return True
+    except INVALID:
+        return False
+
+def compile_native_pair(root,base,output,caller,provider,*,identity,seen=None):
+    """Submit one Strict command, then publish caller and provider in that order."""
+    items=(caller,provider)
+    _parser_inputs(root,items)
+    if (not output.is_absolute() or not identity or identity["stage"]!="S40strict" or
+            output.name!="generation"+str(identity["generation"]) or
+            base!=base_command(identity["producer"],identity["sysroot"],identity["sdkComponent"])):
+        raise ValueError("Strict parser command identity differs")
+    directories=[output/"objects"/key for key in PARSER_IDS]
+    for directory in directories:
+        directory.mkdir(parents=True)
+    argv,prefix=_parser_command(root,base,output,*items)
+    started=time.time_ns()
+    process,_=invoke(argv,root/"dev",prefix)
+    actions=[]
+    for role,item,directory in zip(PARSER_ROLES,items,directories):
+        row=dict(process,argv=list(process["argv"]),startedNs=started,strictPairRole=role)
+        actions.append(_unit_action(row,item,directory,identity,seen))
+    wire=_record_bytes(_pair_record(actions))
+    with prefix.with_suffix(".pair.json").open("xb") as report:
+        report.write(wire)
+    digest=hashlib.sha256(wire).hexdigest()
+    for a in actions:
+        a["strictPairSha256"]=digest
+        a["actionSha256"]=action_digest(a)
+    accepted=process["accepted"] and _verify_strict_pair(root,output,*actions,identity,seen,None)
+    for a in actions:
+        a["accepted"]=accepted
+    return actions
 
 def link_native_units(root,base,output,actions,*,identity=None):
     binary=output/"cxc"
@@ -2361,12 +2531,22 @@ def checked_strict_actions(root,output,inventory,state,identity):
             state["attempted"]!=len(inventory) or state["accepted"]!=len(inventory) or state["notAttempted"]!=0 or
             any(state[k]!=identity[k] for k in STRICT_IDS)):
         raise ValueError("Strict generation or action count differs")
+    paired=_parser_members(inventory)
+    reserved=()
+    if paired:
+        _parser_inputs(root,paired)
+        actions=_parser_members(state["actions"])
+        if not actions or not verify_strict_pair(root,output,*actions,identity=identity,seen=seen,parser_rows=parser_rows):
+            raise ValueError("Strict parser pair differs")
+        reserved=tuple(name.encode() for name,_ in parser_rows)
     for action,item in zip(state["actions"],inventory):
         directory=output/"objects"/item["id"]
         if (action["accepted"] is not True or action["id"]!=item["id"] or
                 action["source"]!=item["source"] or action["sourceSha256"]!=item["sha256"] or
                 action["cwd"]!=str(root/"dev") or action["object"]!=str(directory/"unit.obj") or
-                not verify_strict_object(action,directory/"unit.obj",identity,seen,parser_rows=parser_rows)):
+                (not (paired and item["id"] in PARSER_IDS) and
+                 not verify_strict_object(action,directory/"unit.obj",identity,seen,parser_rows=parser_rows,
+                                          reserved=reserved))):
             raise ValueError("Strict object or report changed: "+item["id"])
     if not checked_parser_closure(parser_rows):
         raise ValueError("Strict parser provider absent or ambiguous")
@@ -2465,14 +2645,24 @@ def run_generation(root, producer, sysroot, output, source_inventory, state, che
         return {"phase":"version","message":"actual Native CXC producer identity query rejected"}
     base=base_command(producer,sysroot,component)
     observed={}
-    def compile_unit(item):
-        return compile_native_unit(root,base,output,item,identity=identity,seen=observed)
+    members=_parser_members(source_inventory) if strict else ()
 
     # Parallel compiles publish in authoritative Make order. Every failure
     # remains visible and prevents the link, even in the last worker.
     first_error=None
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for action in pool.map(compile_unit,source_inventory):
+        pending=[]
+        pair=None
+        for item in source_inventory:
+            if members and item["id"] in PARSER_IDS:
+                if pair is None:
+                    pair=pool.submit(compile_native_pair,root,base,output,*members,identity=identity,seen=observed)
+                pending.append((pair,PARSER_IDS.index(item["id"])))
+            else:
+                future=pool.submit(compile_native_unit,root,base,output,item,identity=identity,seen=observed)
+                pending.append((future,None))
+        for future,index in pending:
+            action=future.result() if index is None else future.result()[index]
             state["actions"].append(action)
             state["attempted"]+=1
             state["accepted"]+=int(action["accepted"])

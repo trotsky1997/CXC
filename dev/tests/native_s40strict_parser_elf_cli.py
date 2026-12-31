@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Compile or replay the Strict target parser and perturb their physical evidence."""
+"""Compile or replay the two Strict target owners and perturb their physical evidence."""
 
 import argparse
 import json
@@ -163,18 +163,20 @@ def compile_actions(c):
     # Exercise the real production command and the same pre-link closure
     # replay. This two-TU observation is not a full bootstrap generation.
     out = c.work / "generation1"
-    ids = ("target/target",)
+    ids = ("native/target", "target/target")
     inventory = sdk.build_inventory(ROOT, ids)[2:]
     identity = sdk.strict_identity(c.compiler, c.sysroot, "freestanding-runtime", out)
     base = sdk.base_command(c.compiler, c.sysroot, identity["sdkComponent"])
-    rows = []
     for item in inventory:
         item["sha256"] = sdk.sha256(item["source"])
-        rows.append(sdk.compile_native_unit(ROOT, base, out, item, identity=identity))
+    rows = sdk.compile_native_pair(ROOT, base, out, *inventory, identity=identity)
     state = dict(**identity, actions=rows, attempted=len(rows), accepted=sum(row["accepted"] for row in rows),
                  notAttempted=0, completeGeneration=False, sourceInventory=inventory)
     (c.work / "observation.json").write_text(json.dumps(state, indent=2) + "\n")
-    require(state["accepted"] == 1, "production Strict object refused")
+    require(state["accepted"] == 2, "production Strict pair refused")
+    for row in rows:
+        require(not sdk.verify_strict_object(row, Path(row["object"]), identity, {}),
+                "split pair admitted as standalone")
     sdk.checked_strict_actions(ROOT, out, inventory, state, identity)
     # The independent matrix tests embedded NULs, a long vendor component
     # and preservation of the output value on all failed parses.
@@ -182,9 +184,7 @@ def compile_actions(c):
     driver = c.compile_source(ROOT / "dev/tests/fixtures/native_entry_consumers/target_matrix.cpp", "matrix",
                               [ROOT / "dev/src" / h for h in ("native/target.h", "target/target.h", "target_model.h",
                                                                "target_model_records.h", "target_model_target.h")])
-    # A baseline ordinary consumer is not a Strict generation member.
-    caller = c.compile_source(ROOT / "dev/src/native/target.cpp", "forwarder")
-    c.link_and_run("targets", [driver, caller, rows[0]["object"]])
+    c.link_and_run("targets", [driver, *(r["object"] for r in rows)])
     return [Path(r["object"]).parent for r in rows]
 
 
@@ -192,21 +192,31 @@ def main():
     arg = argparse.ArgumentParser(description=__doc__)
     arg.add_argument("--cxc", type=Path)
     arg.add_argument("--parser", type=Path)
+    arg.add_argument("--caller", type=Path)
     arg.add_argument("--directory", type=Path, required=True)
     args = arg.parse_args()
     if args.cxc:
-        if args.parser:
+        if args.parser or args.caller:
             arg.error("choose compilation or offline replay")
-        args.parser, = compile_actions(NativeCheck(args.cxc, args.directory, edition=29))
+        args.caller, args.parser = compile_actions(NativeCheck(args.cxc, args.directory, edition=29))
     else:
-        if not args.parser:
-            arg.error("offline replay requires --parser")
+        if not args.parser or not args.caller:
+            arg.error("offline replay requires both --parser and --caller")
         args.directory.mkdir(parents=True, exist_ok=False)
+    results = {}
+    rows = []
     with tempfile.TemporaryDirectory(dir=args.directory) as tmp:
-        folder = args.parser.resolve(strict=True)
-        _, s = sdk.strict_safety(folder / "safety.jsonl")
-        require(s["accepted"] is True and s["parserUnitRole"] == "parser", "parser")
-        results = {"parser": verify(folder / "unit.obj", s, Path(tmp).resolve() / "changed.o")}
+        for kind, folder in (("parser", args.parser), ("caller", args.caller)):
+            folder = folder.resolve(strict=True)
+            _, s = sdk.strict_safety(folder / "safety.jsonl")
+            require(s["accepted"] is True and s["parserUnitRole"] == kind, kind)
+            results[kind] = verify(folder / "unit.obj", s, Path(tmp).resolve() / "changed.o")
+            owner, = (r["name"] for r in s["parserUnitFunctions"] if r["binding"] == 1)
+            rows.append((owner, s["parserUnitExternal"]))
+    require(sdk.checked_parser_closure(rows[::-1]), "missing provider")
+    require(not sdk.checked_parser_closure(rows[1:]), "unverified external")
+    require(not sdk.checked_parser_closure([*rows, rows[0]]), "duplicate provider")
+    require(not sdk.checked_parser_closure([rows[0], (rows[1][0], rows[1][1] + "x")]), "wrong provider")
     (args.directory / "mutations.json").write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results))
 

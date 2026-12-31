@@ -25,6 +25,16 @@ struct NativeParserTest {
     uint32_t ordinal=UINT32_MAX,result=UINT32_MAX,prefix_length=0;
     bool exact=false,group_end=false;
 };
+// Value identity across graphs. Semantic pointers never escape their unit.
+struct NativeParserInterface {
+    std::vector<std::string> names;
+    uint32_t bytes=0,alignment=0,storage_offset=0,data_offset=0,size_offset=0,empty_offset=0;
+    bool operator==(const NativeParserInterface&) const = default;
+};
+struct NativeParserForwardSource {
+    const FunctionEntity *forward=nullptr,*target=nullptr;
+    const syntax::Expr* call=nullptr;
+};
 struct NativeParserSource {
     const FunctionEntity *parse=nullptr,*matches=nullptr,*spelling=nullptr;
     const FunctionEntity* readers[4]{};

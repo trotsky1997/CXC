@@ -11,6 +11,12 @@ struct NativeStrictParserAbi {
     const cxc::gpu_compile::NativeParserContracts* contracts=nullptr;
     NativeStrictParserMachinePlan machine{};
     bool bound=false;
+private:
+    friend class NativeStrictParserEntry;
+    friend bool BindNativeStrictParserMachine(const lowir::Program&,const object::ObjectFile&,
+        const std::vector<uint32_t>&,const std::vector<MachineFunctionRange>&,NativeStrictParserAbi&);
+    const object::ObjectFile* placed_=nullptr;
+    std::string export_name_;
 };
 NativeStrictAbiResult ValidateNativeStrictParserAbi(const lowir::Program&,uint32_t,
     const Function&,const cxc::gpu_compile::NativeParserContracts&);

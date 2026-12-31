@@ -220,7 +220,7 @@ struct NativeStrictReport {
     std::uint64_t cfg_nodes = 0, cfg_edges = 0, cfg_work_steps = 0, cfg_edge_work_steps = 0;
     std::uint64_t cfg_rounds = 0, cfg_blocks = 0, cfg_instructions = 0;
     std::uint64_t cfg_schedule_node_steps = 0, cfg_schedule_edge_steps = 0;
-    bool parser_source=false,parser_cpu=false;
+    bool parser_source=false,parser_forward=false,parser_cpu=false;
     bool validated_lowir = false, validated_machine = false, validated_object = false, validated_abi=false;
     std::uint64_t abi_functions=0,abi_calls=0,abi_parameter_checks=0,abi_return_checks=0;
     std::uint64_t abi_register_arguments=0,abi_stack_arguments=0,abi_stack_argument_bytes=0;
@@ -375,6 +375,13 @@ struct NativeStrictReport {
     StrictParserLedger parser_unit;
     bool parser_machine_proved() const {
         const auto& g=parser_unit;
+        if(parser_forward)return !parser_source&&parser_cpu&&g.verified&&g.caller&&
+            g.functions.size()==1&&g.tests.empty()&&g.spelling.empty()&&!g.external.empty()&&
+            !g.machine_literals&&g.literals.empty()&&g.references.size()==1&&g.machine_calls==1&&
+            functions==1&&machine_functions==1&&!machine_pruned_functions&&runtime_call_checks==1&&
+            abi_calls==1&&abi_functions==1&&abi_symbol_checks==1&&abi_mangled_symbols==1&&
+            !abi_c_linkage_symbols&&!abi_stack_arguments&&!abi_stack_argument_bytes&&
+            abi_register_arguments==4&&abi_parameter_checks==4&&abi_return_checks==3;
         if(!parser_source)return g==StrictParserLedger{};
         if(!parser_cpu||!g.verified||g.caller||g.functions.size()!=7||g.tests.empty()||
            g.tests.size()>256||g.spelling.size()<2||g.spelling.size()>65||
@@ -494,7 +501,10 @@ struct NativeStrictReport {
             !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
     }
     bool source_accepted() const { return findings.empty() &&
-        (parser_source?(parser_cpu&&functions==7&&!dormant_adapter_functions&&
+        (parser_forward?(!parser_source&&parser_cpu&&functions==1&&!dormant_adapter_functions&&
+            dormant_text_relays==2&&!byte_unit.source_functions&&!integral.source_functions&&!pair.functions&&
+            dormant_text_functions==3&&dormant_string_functions==150&&dormant_text_bridges==2):
+         parser_source?(parser_cpu&&functions==7&&!dormant_adapter_functions&&
             !dormant_text_relays&&!byte_unit.source_functions&&!integral.source_functions&&!pair.functions&&
             dormant_text_functions==2&&dormant_string_functions==148&&dormant_text_bridges==2):!parser_cpu) &&
         byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&

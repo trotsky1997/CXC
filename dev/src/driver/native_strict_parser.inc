@@ -122,3 +122,40 @@ struct StrictParserSource {
         return true;
     }
 };
+
+// Bind semantic occurrences while their graph is live. The imported
+// declaration acquires its own LowIR signature only in lowering.finish().
+template<class Positions>
+bool select_parser_forward(const sema::NativeParserForwardSource& src,const StrictParserExport& provider,
+    const std::unordered_map<const sema::FunctionEntity*,lowir::SymbolId>& emitted,
+    lower::ProgramLowering& lowering,const Positions& positions,
+    const std::vector<lower::ProgramLowering::IntegerOperationIdentity>& actual,StrictParser& state) {
+    const auto& p=lowering.program();
+    if(emitted.size()!=1||!emitted.contains(src.forward)||state.by_index.size()!=1||
+       !src.call||!src.call->facts||src.call->facts->entity!=src.target||actual.size()!=1||
+       actual[0].expression!=src.call||!actual[0].body||state.interface!=provider.interface||
+       !provider.entry.observed())return false;
+    const auto caller=lowering.existing_function_symbol(src.forward);
+    const auto target=lowering.existing_function_symbol(src.target);
+    if(caller!=emitted.at(src.forward)||caller==target||caller>=p.symbols.size()||
+       target>=p.symbols.size()||p.symbols[caller].detail>=p.functions.size())return false;
+    const auto& fn=p.functions[p.symbols[caller].detail];
+    auto& t=state.forward;
+    const auto id=actual[0].instruction;
+    if(!fn.body||fn.body.get()!=actual[0].body||id>=fn.body->instructions.size())return false;
+    const auto& ins=fn.body->instructions[id];
+    if(ins.op!=lowir::Opcode::Call||ins.ops[0]!=lowir::Value::symbol(target)||
+       !ins.location||ins.location>fn.body->locations.size())return false;
+    const auto loc=fn.body->location_of(ins);
+    const auto point=src.call->location;
+    if(!loc.file||loc.file>=p.names.size()||!loc.line||!loc.column||point==UINT32_MAX||
+       loc.line!=positions.line_of(point)||loc.column!=positions.column_of(point)||
+       positions.file_of(point)!=p.spelling(loc.file))return false;
+    t.caller={0,caller,fn.signature};
+    t.target={1,target,lowir::kNoId};
+    t.target_object=provider.entry.name();
+    t.call=id;t.result_bytes=1;
+    t.text_bytes=state.interface.bytes;t.text_alignment=state.interface.alignment;
+    return t.text_bytes==40&&t.text_alignment==8&&state.interface.storage_offset==0&&
+           state.interface.data_offset==0&&state.interface.size_offset==8&&state.interface.empty_offset==33;
+}

@@ -39,6 +39,7 @@
 #include "native/object/native_program_candidate_machine.hpp"
 #include "driver/native_grouped_expected_admission.hpp"
 #include "native/object/native_strict_parser_abi.h"
+#include "native/object/native_strict_parser_forward.h"
 #include "native/object/native_program_target_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
@@ -46,6 +47,7 @@
 #include "gpu_compile/native_strict_integral_lowir.hpp"
 #include "gpu_compile/native_strict_byte_lowir.hpp"
 #include "gpu_compile/native_strict_parser_lowir.hpp"
+#include "gpu_compile/native_strict_parser_forward_lowir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -163,6 +165,13 @@ struct OrdinaryRecheckSession {
     native::object::ObjectFile object;
 };
 struct PreparedHeaderUnit;
+// Only two fresh actions in the same transaction can share this export.
+// No serialized receipt, user symbol or object file can construct it.
+struct StrictParserExport {
+    sema::NativeParserInterface interface;
+    native::NativeStrictParserEntry entry;
+};
+
 struct Invocation
 {
 	std::string source_language;
@@ -179,6 +188,9 @@ struct Invocation
     std::string program_facts_output;
 	bool native_strict = false;
     bool strict_program=false;
+    std::string strict_provider,strict_provider_dir;
+    StrictParserExport* parser_export=nullptr;
+    const StrictParserExport* parser_import=nullptr;
     bool provisional_runtime=false;
     sema::NativeAllocationRoleSource provisional_role;
     std::string strict_module_manifest;
@@ -920,6 +932,13 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
         else if (arg == "-emit-lowir")
             invocation.emit_lowir = true;
         else if(arg=="--strict-program") invocation.strict_program=true;
+        else if(starts_with(arg,"--strict-provider=")||starts_with(arg,"--strict-provider-dir=")) {
+            auto& out=starts_with(arg,"--strict-provider=")?invocation.strict_provider:invocation.strict_provider_dir;
+            const auto value=arg.substr(arg.find('=')+1);
+            if(!out.empty()||value.empty()||!std::filesystem::path(value).is_absolute())
+                throw InvocationError("Strict provider options require unique absolute paths");
+            out=value;
+        }
         else if(starts_with(arg,"--strict-module-program=")) {
             const auto path=arg.substr(sizeof("--strict-module-program=")-1);
             if(path.empty()||path=="-"||!invocation.strict_module_manifest.empty())
@@ -1711,6 +1730,9 @@ struct StrictByte {
 };
 
 struct StrictParser {
+    sema::NativeParserInterface interface;
+    cxc::gpu_compile::NativeParserForwardContracts forward;
+    cxc::gpu_compile::NativeParserForwardEffects forwarded;
     cxc::gpu_compile::NativeParserContracts table;
     std::unordered_map<uint32_t,lowir::SymbolId> by_index;
     std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativeParserEffects> effects;
@@ -2148,7 +2170,7 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         auto& parser=pairs.parser;
         const auto binding=parser.by_index.find(index);
         const bool parsed=binding!=parser.by_index.end();
-        if(parsed!=report.parser_source||(parsed&&(pair_body||integral_body||byte_body||empty||!regions.empty()||
+        if(parsed!=(report.parser_source||report.parser_forward)||(parsed&&(pair_body||integral_body||byte_body||empty||!regions.empty()||
            mutable_regions.count(index)||summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
            binding->second>=program.symbols.size()||program.symbols[binding->second].detail!=index))) {
             report.findings.push_back(location(function.location,"CXN0001","counted parser storage ownership mismatch",true));
@@ -2198,6 +2220,8 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         NativeIntegralEffects arithmetic{};
         NativeByteEffects byte_effects{};
         const auto graphs = empty ? lower_closed_empty_slot_init_partitions(body,*empty) :
+             report.parser_forward ? lower_native_strict_parser_forward_partitions(program,parsed_id,
+                parser.forward,parser.forwarded) :
              reader ? lower_native_strict_string_partitions(program,parsed_id,parser.table.readers,parser.readers[parsed_id]) :
              parsed ? lower_native_strict_parser_partitions(program,parsed_id,parser.table,parser.effects[parsed_id]) :
              byte_body ? lower_native_strict_byte_partitions(program,row->second,
@@ -2336,6 +2360,15 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             report.findings.push_back(location(d.location, "CXN1003",
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
+    }
+    if(report.parser_forward&&report.findings.empty()) {
+        const auto& state=pairs.parser;
+        const auto& f=state.forwarded;
+        if(report.validated_lowir&&report.functions==1&&report.initialized_functions==1&&
+           state.by_index.size()==1&&state.readers.empty()&&state.effects.empty()&&
+           f.inputs==2&&f.arguments==2&&f.calls==1&&f.returns==1&&f.abi.observed()&&
+           report.runtime_call_checks==1)report.parser_cpu=true;
+        else report.findings.push_back(location({},"CXN0001","incomplete parser forwarding proof",true));
     }
     if(report.parser_source&&report.findings.empty()) {
         const auto& state=pairs.parser;
@@ -2788,6 +2821,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             sema::NativeStrictIntegralPlan integral_plan;
             sema::NativeStrictBytePlan byte_plan;
             sema::NativeParserSource parser_plan;
+            sema::NativeParserForwardSource forwarding;
             std::optional<StrictParserSource> parser_source;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
@@ -2922,7 +2956,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations,
                         expected_collection&&expected_collection->candidate_eligible&&!options.modes.exceptions?&candidate_source:nullptr):
                     sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
-                        invocation.provisional_runtime?&invocation.provisional_role:nullptr,true);
+                        invocation.provisional_runtime?&invocation.provisional_role:nullptr,true,invocation.parser_import!=nullptr);
                 strict->grouped_expected_provider_declaration_witnesses+=grouped_declarations.provider_witnesses;
                 strict->grouped_expected_caller_declaration_witnesses+=grouped_declarations.caller_witnesses;
                 strict->grouped_expected_enum_declarations+=grouped_declarations.enum_declarations;
@@ -3362,6 +3396,21 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.aggregates)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 parser_plan=std::move(result.parser);
+                forwarding=result.parser_forward;
+                if(pairs&&(parser_plan.parse||forwarding.forward))
+                    pairs->parser.interface=std::move(result.parser_interface);
+                if(forwarding.forward||invocation.parser_import) {
+                    const auto* contract=invocation.parser_import;
+                    if(!pairs||!contract||!contract->entry.observed()||invocation.parser_export||
+                       pairs->parser.interface!=contract->interface||!forwarding.forward||!forwarding.target||
+                       !forwarding.call||parser_plan.parse||byte_plan.record||integral_plan.record||
+                       !checked_pair_functions.empty()||!pair_calls.empty()||invocation.ownership||
+                       invocation.strict_program||invocation.provisional_runtime||provider||importer||
+                       program_unit||program_sites||expected_collection||strict->empty_translation_unit||
+                       !static_member_calls.empty()||!selected_integer_candidates.empty()||
+                       !selected_integer_candidates.insert(forwarding.call).second)
+                        strict->findings.push_back({"CXN0001","forwarding interface differs from checked definition",path,0,0,true});
+                }
                 if(parser_plan.parse) {
                     if(!pairs||byte_plan.record||integral_plan.record||!checked_pair_functions.empty()||
                        !pair_calls.empty()||invocation.ownership||invocation.strict_program||invocation.provisional_runtime||
@@ -4172,7 +4221,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             }
                         }
                     }
-                    if(parser_source) {
+                    if(forwarding.forward) {
+                        if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
+                           checked_pair||entity!=forwarding.forward||!pairs||
+                           !pairs->parser.by_index.emplace(definition.function_index,definition.symbol).second) {
+                            fail_abi("unmatched forwarding definition");continue;
+                        }
+                        pairs->parser.forward.caller_object=definition.abi_object_name;
+                    } else if(parser_source) {
                         if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
                            checked_pair||!parser_source->definition(entity,definition.function_index,definition.symbol,
                                                                     program,pairs->parser)) {
@@ -4229,6 +4285,18 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
+                }
+                if(forwarding.forward) {
+                    if(!pairs||!invocation.parser_import||
+                       !select_parser_forward(forwarding,*invocation.parser_import,emitted_symbols,lowering,
+                                              unit.positions(),integer_operations,pairs->parser)) {
+                        strict->findings.push_back({"CXN0001","forwarding call lost its source or LowIR identity",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                    // The unique selected Call now belongs to the forwarding
+                    // contract. The scalar pass consumes arithmetic only.
+                    integer_operations.clear();
+                    strict->parser_forward=true;
                 }
                 if(parser_source) {
                     if(!parser_source->finish(emitted_symbols,lowering,lowering.program(),unit.positions(),
@@ -5632,6 +5700,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
         StrictObjectRegions strict_objects;
         StrictPairs strict_pairs;
         native::NativeStrictParserAbi parser_abi;
+        native::NativeStrictParserForward parser_forward;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
         cxc::gpu_compile::NativeProgramSites group_sites;
         std::optional<ExpectedProviderSelectionProbe> selection_probe;
@@ -6029,7 +6098,26 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return strict_result(invocation,strict);
                 }
             }
+            if(strict.parser_forward) {
+                auto& target=strict_pairs.parser.forward.target;
+                if(!invocation.parser_import||target.symbol>=program.symbols.size()||
+                   program.symbols[target.symbol].detail>=program.functions.size()||
+                   program.symbols[target.symbol].kind!=lowir::SymbolKind::FunctionDeclaration) {
+                    strict.findings.push_back({"CXN0001","missing lowered parser import",sources.begin->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                target.signature=program.functions[program.symbols[target.symbol].detail].signature;
+            }
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,strict_pairs,invocation.ownership);
+            if(strict.parser_forward) {
+                if(!strict.parser_cpu||invocation.optimizer.level!=0||!strict.source_accepted()) {
+                    strict.findings.push_back({"CXN0001","forwarder requires complete O0 CPU and source proof",sources.begin->name,0,0,true});
+                    return strict_result(invocation,strict);
+                }
+                parser_forward.lowir=&strict_pairs.parser.forwarded.abi;
+                parser_forward.provider=&invocation.parser_import->entry;
+                stats.parser_forward=&parser_forward;
+            }
             if(strict.parser_source) {
                 if(!strict.parser_cpu||invocation.optimizer.level!=0||!strict.source_accepted()) {
                     strict.findings.push_back({"CXN0001","parser requires complete O0 CPU and source proof",sources.begin->name,0,0,true});
@@ -6269,6 +6357,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return fail("provisional allocation actual object/LowIR external symbol identity missing");
             }
             const auto machine=strict.empty_translation_unit ? check_empty_strict_machine(object,stats,program) :
+                strict.parser_forward ? native::ValidateNativeStrictParserForwardMachine(
+                    object,stats.retained_machine_ranges,parser_forward) :
                 strict.parser_source ? native::ValidateNativeStrictParserMachine(
                     object,stats.retained_machine_ranges,parser_abi.machine) :
                 native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
@@ -6288,6 +6378,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.parser_forward&&(!parser_forward.placed(object)||
+                !strict.parser_unit.build_caller(object,stats.retained_machine_ranges,machine,parser_forward.target_object)||
+                !strict.parser_machine_proved()||strict.parser_unit.external!=invocation.parser_import->entry.name()))
+                return fail("forwarding object differs from its call or verified provider");
             if(strict.parser_source&&(!parser_abi.bound||
                 !strict.parser_unit.build(object,parser_abi.machine,stats.retained_machine_ranges,machine)||
                 !strict.parser_machine_proved()))
@@ -6400,6 +6494,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     });
                 if(!written)return fail("cannot stage complete nonfinal runtime obligation receipt");
             } else if(!strict_result(invocation,strict))return false;
+            if(auto* exported=invocation.parser_export) {
+                if(!strict.accepted()||!strict.parser_source||strict.parser_forward||invocation.parser_import||
+                   !strict.parser_machine_proved()||exported->entry.observed())return false;
+                exported->entry=native::NativeStrictParserEntry::observe(object,stats);
+                if(!exported->entry.observed())return false;
+                exported->interface=std::move(strict_pairs.parser.interface);
+            }
+            if(invocation.parser_import&&!strict.parser_forward)return false;
             if(facts_transaction && !facts_transaction->commit()) {
                 std::cerr<<"ERROR: cannot publish native compile facts\n";return false;
             }
@@ -7094,7 +7196,12 @@ int analyze_native_observations(Invocation& v)
     return EXIT_SUCCESS;
 }
 
-int compile_native_reports(Invocation& invocation,bool importer)
+struct StrictPairStaging {
+    NativeLinkTransactionFile files[4];
+    NativeTuDependencyFacts inputs;
+};
+int compile_native_reports(Invocation& invocation,bool importer,StrictPairStaging* pending=nullptr,
+                           const std::vector<std::string>* joint_outputs=nullptr)
 {
     const auto original=invocation.output;
     const auto& input=invocation.inputs.front();
@@ -7117,10 +7224,13 @@ int compile_native_reports(Invocation& invocation,bool importer)
             if(cxc::gpu_compile::same_compile_facts_path(paths[i],mapping.path))
                 throw InvocationError("native facts output aliases an imported BMI");
     }
-    NativeLinkTransactionFile object,typed,diagnostic,safety,dependency,compile_facts,import_facts,tu_facts,cpp2_facts,provisional;
+    NativeLinkTransactionFile local[4],typed,dependency,compile_facts,import_facts,cpp2_facts,provisional;
+    auto* actions=pending?pending->files:local;
+    auto& object=actions[0];auto& diagnostic=actions[1];auto& safety=actions[2];auto& tu_facts=actions[3];
     NativeLinkTransactionFile interface_file,provider_facts,include_events,query_facts,recheck_output;
     NativeLinkTransactionFile* files[]={&object,&typed,&diagnostic,&safety,&dependency,&compile_facts,
         &import_facts,&tu_facts,&cpp2_facts,&provisional,&interface_file,&provider_facts,&include_events,&query_facts,&recheck_output};
+    if(pending&&(!joint_outputs||!invocation.native_strict||invocation.prepared_header||importer))return EXIT_FAILURE;
     std::string error;
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->prepare(paths[i],error)){
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
@@ -7128,7 +7238,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
     sema::NativeTypedFactsReport facts;
     facts.impact_only=invocation.impact_only;
     NativeTuDependencyFacts fresh_actual_inputs;
-    auto& actual_inputs=invocation.prepared_header?invocation.prepared_header->inputs:fresh_actual_inputs;
+    auto& actual_inputs=pending?pending->inputs:
+        invocation.prepared_header?invocation.prepared_header->inputs:fresh_actual_inputs;
     OrdinaryModuleAction module;
     if(invocation.ordinary_module)invocation.ordinary_action=&module;
     NativeCpp2Translation actual_cpp2;
@@ -7142,7 +7253,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
     auto& diagnostics=invocation.prepared_header?invocation.prepared_header->diagnostics:fresh_diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
     invocation.report_strict_rejected=&strict_rejected;
-    invocation.report_original_outputs=paths;invocation.report_original_object=original;
+    invocation.report_original_outputs=joint_outputs?*joint_outputs:paths;
+    invocation.report_original_object=original;
     invocation.report_alias_invalid=&alias_invalid;
     if(!paths[1].empty())invocation.typed_facts_result=&facts;
     if(!paths[2].empty())invocation.diagnostic_result=&diagnostics;
@@ -7236,6 +7348,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
         if(!ok)record_native_diagnostic(invocation,"driver","cannot stage native include trace");
     }
     if(!diagnostics.complete())ok=false;
+    // A rejected pair must leave *both* users' previous output sets intact.
+    if(pending&&!ok)return EXIT_FAILURE;
     // Preserve the established Strict failure receipt contract, but never
     // publish an accepted Strict receipt when a later facts stage failed.
     if(!ok&&!alias_invalid&&strict_rejected&&!paths[3].empty()){
@@ -7256,6 +7370,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         }
     }
     if(!ok)return EXIT_FAILURE;
+    if(pending)return EXIT_SUCCESS;
     // Facts are admitted only together with the actual successful object.
     // Each rename is reversible until the entire output set is published.
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty()&&!files[i]->publish(error)){
@@ -7264,6 +7379,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty())files[i]->commit();
     return EXIT_SUCCESS;
 }
+
+#include "driver/native_strict_parser_pair.inc"
 
 // Exactly two actions, same in-memory invocation, fresh semantic and
 // publication transactions. No action or filename is read from stdin.
@@ -8407,6 +8524,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
 
     Invocation invocation = parse(args, base);
+    check_parser_pair_options(invocation);
     check_ordinary_recheck(invocation);
     if(invocation.analysis_completion&&(!invocation.syntax_only||invocation.preprocessor.cxx_edition!=29||
        (invocation.header_batch.empty()&&invocation.analysis_facts_output.empty())||
@@ -8754,6 +8872,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
     if(!invocation.recheck_private.empty())return compile_ordinary_recheck(invocation);
     if(invocation.ordinary_module)return compile_native_reports(invocation,false);
     if(provider)return compile_module_provider(invocation);
+    if(!invocation.strict_provider.empty())return compile_parser_pair(invocation,parse(args,base));
     if(reporting)return compile_native_reports(invocation,importer);
     if(importer)return compile_module_importer(invocation);
 	if (link_for_host(invocation))

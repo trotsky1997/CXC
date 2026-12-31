@@ -110,6 +110,8 @@ struct NativeStrictExpectedProviderSource {
 struct NativeStrictScopeResult
 {
     NativeParserSource parser{};
+    NativeParserForwardSource parser_forward{};
+    NativeParserInterface parser_interface{};
     NativeStrictExpectedProviderSource expected_provider_source{};
     bool expected_provider_lowir_pending=false;
     bool empty_translation_unit=false;
@@ -281,7 +283,7 @@ NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                const NativeStrictSummarySet* summaries=nullptr,
                                                const NativeAllocationRoleSource* allocation_role=nullptr,
                                                // Only the driver joining this exact plan through machine proof.
-                                               bool byte_pipeline=false);
+                                               bool byte_pipeline=false,bool parser_forward=false);
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
     const NativeStrictUnexpectedPlan& exact,bool observe_lowir=false);

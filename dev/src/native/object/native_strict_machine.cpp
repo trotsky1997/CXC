@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_machine.h"
-#include "native/object/native_strict_parser_plan.h"
+#include "native/object/native_strict_parser_forward.h"
+#include "gpu_compile/native_strict_parser_forward_lowir.hpp"
 #include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
@@ -668,6 +669,7 @@ class Validator {
 public:
     Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation)
         :object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls),allocation_(allocation){}
+#include "native/object/native_strict_parser_forward_machine.inc"
     NativeStrictMachineResult run(const NativeStrictParserMachinePlan* parser=nullptr) {
         if(!check_object()||!check_ranges())return std::move(out_);
         if(parser&&(tls_||division_symbols_||allocation_||!parser_roles(object_,ranges_,*parser))) {
@@ -714,6 +716,10 @@ public:
         return std::move(out_);
     }
 };
+}
+NativeStrictMachineResult ValidateNativeStrictParserForwardMachine(const object::ObjectFile& object,
+    const std::vector<MachineFunctionRange>& ranges,const NativeStrictParserForward& forward) {
+    return Validator(object,ranges,nullptr,nullptr,nullptr).forward(forward);
 }
 NativeStrictMachineResult ValidateNativeStrictParserMachine(const object::ObjectFile& object,
     const std::vector<MachineFunctionRange>& ranges,const NativeStrictParserMachinePlan& plan) {

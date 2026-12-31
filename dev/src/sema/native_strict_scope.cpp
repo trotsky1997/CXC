@@ -919,6 +919,7 @@ class Check {
         };
         if(!f||!f->type||!f->type->canonical||f->type->canonical->kind!=TypeKind::Function)return reject();
         if(parser_active_&&f==parser_.parse&&text_owner_.closed)return true;
+        if(parser_forward_demand(f))return true;
         const auto* home=f->owner;
         if(home&&home->kind==ScopeKind::Class&&home->entity&&home->entity->kind==EntityKind::Class&&
            blocked(static_cast<const ClassEntity*>(home->entity)))return reject();
@@ -1883,6 +1884,7 @@ class Check {
 #include "sema/native_strict_parser_groups.inc"
 #include "sema/native_strict_parser_vendor.inc"
 #include "sema/native_strict_parser_owner.inc"
+#include "sema/native_strict_parser_forward.inc"
     void using_declaration(const UsingDecl& d) {
         for(const auto* part=&d;part;part=part->following) {
             if(!step(part->location))return;
@@ -3671,6 +3673,10 @@ class Check {
                     selector_declarations_.insert(entity);
                 if(entity==parser_helper_)parser_helper_decl_=&f;
                 if(entity==parser_entry_)parser_entry_decl_=&f;
+                if(parser_forward_.enabled&&!entity->is_inline) {
+                    if(parser_forward_.decl)unknown(d->location,"duplicate forwarding definition");
+                    parser_forward_.decl=&f;
+                }
                 if(definitions_.emplace(entity,Definition{&f.body,d->location}).second)order_.push_back(entity);
                 break;
             }
@@ -3793,6 +3799,10 @@ class Check {
                 if(pending.empty()||pending.back().lexical!=item.lexical||
                    !enum_import(static_cast<const UsingDecl&>(*d),item.lexical,pending.back().declaration))
                     unknown(d->location,"namespace directive outside checked parameter lookup");
+                else if(parser_forward_.enabled) {
+                    if(parser_forward_.imported)unknown(d->location,"duplicate forwarding import");
+                    parser_forward_.imported=static_cast<const SimpleDecl*>(pending.back().declaration);
+                }
                 break;
             case DeclKind::SpecialMember:
                 if(!interfaces_.adapter_definition(static_cast<const SpecialMemberDecl&>(*d),item.lexical))
@@ -4005,7 +4015,9 @@ public:
          grouped_expected_(grouped_expected),grouped_observation_(grouped_observation),grouped_candidate_(grouped_candidate),allocation_role_(allocation_role),
          unexpected_enrolled_(unexpected),unexpected_observe_lowir_(observe_lowir),
          expected_provider_witness_(expected_provider_witness){}
-    NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end) {
+    NativeStrictScopeResult run(const TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,
+                                bool forwarding=false) {
+        parser_forward_.enabled=forwarding;
         builtin_begin_=builtin_begin;builtin_end_=builtin_end;
         // Independent origin and exact selected consumption evidence.
         // No runtime declaration admission follows from any row.
@@ -4096,6 +4108,7 @@ public:
         if(!string_graph())unknown(UINT32_MAX,"unmatched owning string body graph");
         if(!prepare_parser())
             unknown(UINT32_MAX,"counted text matcher is not closed");
+        if(!parser_prepare_forward())unknown(UINT32_MAX,"forwarded reference arguments or parser import differ");
         if(!prepare_inline_closure())
             unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
         if(!prepare_view_closure())
@@ -4128,6 +4141,7 @@ public:
             }
             out_.checked_functions.push_back(f);
             if(parser_active_&&(f==parser_.parse||f==parser_.matches))continue;
+            if(parser_forward_.active&&f==parser_forward_.forward)continue;
             if(static_scalar_members_.contains(f)) {
                 out_.checked_static_members.push_back(f);++out_.static_member_body_checks;
             }
@@ -4203,6 +4217,9 @@ public:
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
         if(!parser_finish())unknown(UINT32_MAX,"counted text parser is not a closed read-only unit");
+        if(!parser_finish_forward())unknown(UINT32_MAX,"parser forwarding graph is not closed");
+        if((parser_forward_.active||parser_active_)&&!parser_interface())
+            unknown(UINT32_MAX,"incomplete counted text reference interface");
         if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
@@ -4344,8 +4361,11 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
     }
     return false;
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role,bool byte_pipeline) {
-    auto result=Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role,bool byte_pipeline,bool parser_forward) {
+    auto result=Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end,
+        byte_pipeline&&parser_forward);
+    if(parser_forward&&(!byte_pipeline||!result.parser_forward.forward)&&result.findings.empty())
+        result.findings.push_back({"CXN0001","missing parser forward proof",UINT32_MAX,true});
     if(result.parser.parse&&!byte_pipeline&&result.findings.empty())
         result.findings.push_back({"CXN0001","counted parser source checked; physical proof required",UINT32_MAX,true});
     if(result.bytes.record&&!byte_pipeline&&result.findings.empty())

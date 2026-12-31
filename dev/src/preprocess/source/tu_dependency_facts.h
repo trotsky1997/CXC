@@ -34,6 +34,9 @@ public:
     static bool direct_absolute_path(const std::string& path);
     // Use only identities captured when the source manager opened a file.
     bool observed_identity(const std::string& path,uint64_t& device,uint64_t& inode,std::string& digest)const;
+    // Every header in this action must be the identical observed input
+    // of the consumer. Never reopen a path to reconstruct this proof.
+    bool headers_covered_by(const NativeTuDependencyFacts& consumer) const;
     bool cacheable()const {return complete&&!volatile_time&&(!resource_embed||embedded_count_)&&!inputs_.empty();}
     struct PrefixCounts { size_t inputs, probes; };
     PrefixCounts counts() const { return {inputs_.size(), probes_.size()}; }
